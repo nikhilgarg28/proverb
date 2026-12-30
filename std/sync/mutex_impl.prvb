@@ -5,7 +5,7 @@ use foundation::mem::{Loc, size_of};
 use std::lifetime::lend_exclusive;
 use std::sync::latched::Latched;
 use std::sync::latching::Full;
-use std::sync::lock::{Lock, end, free, hold};
+use std::sync::lock::{Lock, end, free, hold, try_hold};
 
 // The value with a byte beside it: a place in memory holds one value only if it
 // takes room, and a `T` may take none.
@@ -20,6 +20,10 @@ struct Mutex<T: ?Discard> {
 }
 
 struct Locking<T: ?Discard> {
+    way: Trying<T>,
+}
+
+struct Trying<T: ?Discard> {
     lock: Lock<Seat<T>>,
 }
 
@@ -38,7 +42,7 @@ impl<T: ?Discard> Mutex<T> {
             return Result::Err(value);
         }
         match Lock::new(seat) {
-            Result::Ok(lock) => Result::Ok(Mutex { inner: Locking { lock } }),
+            Result::Ok(lock) => Result::Ok(Mutex { inner: Locking { way: Trying { lock } } }),
             Result::Err(seat) => {
                 let Seat { value, mark: _ } = seat;
                 Result::Err(value)
@@ -50,9 +54,14 @@ impl<T: ?Discard> Mutex<T> {
         &self.inner
     }
 
+    fn try_lock(&self) -> (scope: &Trying<T>) {
+        &self.inner.way
+    }
+
     fn into_inner(self) -> T needs(&Heap, m: &mut Malloc) {
         let Mutex { inner } = self;
-        let Locking { lock } = inner;
+        let Locking { way } = inner;
+        let Trying { lock } = way;
         let Lock { ptr, a, at, owned } = lock;
         let Seat { value, mark: _ } = end<Seat<T>, a>(ptr, owned);
         value
@@ -67,7 +76,7 @@ impl<A: ?Discard> Fungible for Locked<A> {
 
 impl<T: ?Discard> During for Locking<T> {
     logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop {
-        v.a === s.lock.a
+        v.a === s.way.lock.a
     }
 
     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
@@ -75,7 +84,11 @@ impl<T: ?Discard> During for Locking<T> {
         gives(
             Locked<T>,
             @(
-                Self::entered<{ k }>(self, x)
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
             ),
             @(Self::kept(self, kept)),
         )
@@ -83,13 +96,15 @@ impl<T: ?Discard> During for Locking<T> {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let (seat, key) = hold<
             Seat<T>,
-            { self.lock.a },
+            {
+                self.way.lock.a
+            },
             k,
-        >(self.lock.ptr, &self.lock.owned)
-            # (self.lock.at, _, _);
+        >(self.way.lock.ptr, &self.way.lock.owned)
+            # (self.way.lock.at, _, _);
         let mut seat = seat;
         let x = lend_exclusive<k, T>(&mut seat.value);
-        (x, Unlock { a: self.lock.a, key }) # (held, _, _)
+        (x, Unlock { a: self.way.lock.a, key }) # (held, _, _)
     }
 
     fn exit<k: Lifetime>(&self, kept: Unlock<T>)
@@ -103,13 +118,84 @@ impl<T: ?Discard> During for Locking<T> {
         )
     {
         let Locked { _stays: _ } = held;
-        let there: @(kept.a === self.lock.a) = fits;
+        let there: @(kept.a === self.way.lock.a) = fits;
         let Unlock { a: b, key } = kept;
         free<
             Seat<T>,
-            { self.lock.a },
+            {
+                self.way.lock.a
+            },
             b,
-        >(self.lock.ptr, &self.lock.owned, key)
-            # (self.lock.at, there)
+        >(self.way.lock.ptr, &self.way.lock.owned, key)
+            # (self.way.lock.at, there)
+    }
+}
+
+impl<T: ?Discard> During for Trying<T> {
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop {
+        match v {
+            Option::Some(u) => u.a === s.lock.a,
+            Option::None => true,
+        }
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: Option<RefMut<k, T>>, kept: Option<Unlock<T>>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        )
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        match try_hold<
+            Seat<T>,
+            {
+                self.lock.a
+            },
+            k,
+        >(self.lock.ptr, &self.lock.owned)
+            # (self.lock.at, _) {
+            Option::Some((seat, key)) => {
+                let mut seat = seat;
+                let x = lend_exclusive<k, T>(&mut seat.value);
+                (Option::Some(x), Option::Some(Unlock { a: self.lock.a, key })) # (held, _, _)
+            },
+            Option::None => (Option::None, Option::None) # (held, _, _),
+        }
+    }
+
+    fn exit<k: Lifetime>(&self, kept: Option<Unlock<T>>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        )
+    {
+        let Locked { _stays: _ } = held;
+        match kept {
+            Option::Some(u) => {
+                let there: @(u.a === self.lock.a) = _;
+                let Unlock { a: b, key } = u;
+                free<
+                    Seat<T>,
+                    {
+                        self.lock.a
+                    },
+                    b,
+                >(self.lock.ptr, &self.lock.owned, key)
+                    # (self.lock.at, there)
+            },
+            Option::None => {},
+        }
     }
 }

@@ -2677,4 +2677,7 @@ pub logic fn induction(
 // (`logic.choice`). Nothing else is known of it, and it doesn't run.
 #[attr(Erase)]
 pub trusted "What is proven to exist can be named (`logic.choice`)"
-fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (x: X, is: @(p(x)));
+fn witness<X: ?Send + Logical + Copy>(p: X -> Prop, h: @(exists |x: X| p(x))) -> (
+    x: X,
+    is: @(p(x)),
+);

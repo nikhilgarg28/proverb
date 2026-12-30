@@ -563,9 +563,9 @@ logic fn spare_over<T: ?Discard>(
                     <Latched as Corp>::owns(part(spare<T>(a, n, al)), b)
                         ==> <Latched as Corp>::brings(b, u, d) ==> !<Latched as Corp>::owns(d, l)
     ) =
-        |b: Loc| |_u: Word| |_d: Latch| |o: @(<Latched as Corp>::owns(part(spare<T>(a, n, al)), b))| |
-            _q,
-        | {
+        |b: Loc| |_u: Word| |_d: Latch| |
+            o: @(<Latched as Corp>::owns(part(spare<T>(a, n, al)), b)),
+        | |_q| {
             let no = unvalued_owns(spare<T>(a, n, al), b, is);
             unreachable(no(o))
         };

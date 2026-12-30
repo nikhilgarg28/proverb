@@ -106,7 +106,9 @@ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k
     gives(@(reference === place));
 
 // A lock (`std.sync`) lends its value with it for the time of a block.
-pub(crate) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+pub(
+    crate
+) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
 fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));
@@ -204,7 +206,11 @@ pub trait Scope: ?Send {
 
     fn enter(&self) -> (
         k: Self::Key,
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
     )
         needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
@@ -274,7 +280,11 @@ pub trait ScopeMut: ?Send {
 
     fn enter(&mut self) -> (
         k: Self::Key,
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
     )
         needs(&Self::Needs, &mut Self::NeedsMut, &mut Self::Holds)
         gives(
@@ -387,7 +397,11 @@ where
     logic fn kept(s: ModelOf<Self>, v: ModelOf<Self::Kept>) -> Prop;
 
     fn enter<k: Self::Key>(&self) -> (
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
         kept: Self::Kept,
     )
         needs(
@@ -473,7 +487,11 @@ where
     ) -> Prop;
 
     fn enter<k: Self::Key>(&mut self) -> (
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
         kept: Self::Kept,
     )
         needs(

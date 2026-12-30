@@ -1,15 +1,7 @@
 // A lock's block while the lock is made, and while it ends.
 
 use foundation::corp::atomic::{Atom, bare_may, begin, begins, ends, finish};
-use foundation::corp::{
-    Holding,
-    exchanges,
-    exchanges_equal,
-    stores,
-    store_at,
-    takes,
-    take_at,
-};
+use foundation::corp::{Holding, exchanges, exchanges_equal, stores, store_at, takes, take_at};
 use foundation::logical::{Nat, Snap, congr, subst, sym, trans};
 use foundation::mem::{Loc, Ptr};
 use foundation::perm::Charter;

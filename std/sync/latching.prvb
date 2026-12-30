@@ -6,7 +6,11 @@ use foundation::corp::atomic::{
     Acquire,
     Atom,
     Release,
+    Relaxed,
+    Taken,
     acquired,
+    compare_exchange,
+    loads,
     step_from,
     step_from_of,
     steps_at,
@@ -38,7 +42,7 @@ use foundation::corp::{
     holding_of,
     no_claim,
 };
-use foundation::logical::{Nat, Snap, congr, subst, sym, witness};
+use foundation::logical::{Nat, Snap, congr, subst, sym, trans, witness};
 use foundation::marker::Typed;
 use foundation::mem::{Loc, Ptr, layout_size};
 use foundation::perm::Charter;
@@ -54,6 +58,7 @@ use std::sync::locking::{
     half,
     key_left,
     lock_step,
+    look,
     no_late,
     nothing_kept,
     pick,
@@ -379,6 +384,24 @@ logic fn key_named<T: ?Discard>(
     subst(found, |q: HeapStake| l === key(spot<T>(a), q), is)
 }
 
+// The key, from what a step on a free lock brought.
+fn key_of<T: ?Discard, a: Loc, seed: Snap<T>, w: Word, d: Latch, l: Latch>(
+    mine: &Claim<Latched, Loc, Half<T>, a>,
+    more: Taken<Latch, Latched, Acquire, l>,
+) -> Claim<Latched, Loc, Full<T>, a>
+    needs(e: @(w === open_word()), c: @(l === brought(spot<T>(a), full<T>(a, seed))(w)(d)))
+{
+    let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
+    let k = brought_key(spot<T>(a), full<T>(a, seed), w, d, e);
+    let is: @(l === key(spot<T>(a), pick(spot<T>(a), full<T>(a, seed), d.heap))) = _;
+    let some = picked_holds(spot<T>(a), full<T>(a, seed), d.heap, full_fits<T>(a, seed));
+    let (x, same) =
+        witness(|x: Snap<T>| pick(spot<T>(a), full<T>(a, seed), d.heap) === full<T>(a, x), some);
+    let found: @(pick(spot<T>(a), full<T>(a, seed), d.heap) === full<T>(a, x)) = same;
+    let as_key = key_named<T>(a, l, seed, d.heap, x, is, found);
+    claim_of<Latch, Latched, Loc, Full<T>, l, a>(acquired(more), full_of<T>(x))
+}
+
 // Writes `mark` and takes the lock if it was free. A 1 over a 2 forgets those
 // that are asleep, so whoever fails with 1 goes on with 2.
 pub fn try_take<T: ?Discard, a: Loc>(
@@ -444,33 +467,21 @@ pub fn try_take<T: ?Discard, a: Loc>(
     ) = came;
     if old == 0 {
         let e: @(<u32 as Atom>::word(snap!(old)) === open_word()) = opens(snap!(old), _);
-        let k =
-            brought_key(
-                spot<T>(a),
-                full<T>(a, mine.state.seed),
-                <u32 as Atom>::word(snap!(old)),
+        Some(
+            key_of<
+                T,
+                a,
+                {
+                    mine.state.seed
+                },
+                {
+                    <u32 as Atom>::word(snap!(old))
+                },
                 d,
-                e,
-            );
-        let is: @(l === key(spot<T>(a), pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap))) = _;
-        let some =
-            picked_holds(
-                spot<T>(a),
-                full<T>(a, mine.state.seed),
-                d.heap,
-                full_fits<T>(a, mine.state.seed),
-            );
-        let (x, same) =
-            witness(
-                |x: Snap<T>| pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap)
-                    === full<T>(a, x),
-                some,
-            );
-        let found: @(
-            pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap) === full<T>(a, x)
-        ) = same;
-        let as_key = key_named<T>(a, l, mine.state.seed, d.heap, x, is, found);
-        Some(claim_of<Latch, Latched, Loc, Full<T>, l, a>(acquired(more), full_of<T>(x)))
+                l,
+            >(&mine, more)
+                # (e, c),
+        )
     } else {
         let e: @(<u32 as Atom>::word(snap!(old)) !== open_word()) = busy(snap!(old), _);
         let k =
@@ -483,6 +494,115 @@ pub fn try_take<T: ?Discard, a: Loc>(
             );
         let is: @(l === nothing_kept()) = _;
         let none: @(l === <Latch as Charter>::empty()) = is;
+        end_claim(acquired(more));
+        None
+    }
+}
+
+logic fn none_either(
+    b: bool,
+    l: Latch,
+    y: @(b ==> l === nothing_kept()),
+    n: @(!b ==> l === nothing_kept()),
+) -> @(l === nothing_kept()) {
+    if h: b {
+        _
+    } else {
+        _
+    }
+}
+
+// Takes the lock if it is free, and otherwise leaves the word as it is. So
+// one that doesn't wait can't make the holder forget those that are asleep.
+pub fn take_if_free<T: ?Discard, a: Loc>(
+    p: Ptr<u32>,
+    mine: &Claim<Latched, Loc, Half<T>, a>,
+) -> Option<Claim<Latched, Loc, Full<T>, a>>
+    needs(at: @(p.loc() === a))
+{
+    let marks = busy(snap!(1u32), _);
+    let held: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&mine);
+    let z: @(a.addr().off === 0) = _;
+    let ok =
+        lock_from<T>(
+            a,
+            p.loc(),
+            mine.state.seed,
+            z,
+            at,
+            <u32 as Atom>::word(snap!(0u32)),
+            snap!(1u32),
+            marks,
+        );
+    let not: @(
+        forall |u: Snap<u32>|
+            loads<Latched>(
+                p.loc(),
+                <Latch as Charter>::join(half(spot<T>(a)), nothing_kept()),
+                no_late(),
+                <u32 as Atom>::word(u),
+            )
+    ) =
+        |u: Snap<u32>| look(
+            p.loc(),
+            <Latch as Charter>::join(half(spot<T>(a)), nothing_kept()),
+            <u32 as Atom>::word(u),
+        );
+    let here = half_steps(spot<T>(a), nothing_kept(), p.loc(), at);
+    let hand = nothing_held();
+    let (g, l, k, d, done, old, got, more, copy) # (_seen, same, other) =
+        compare_exchange(
+            p,
+            0,
+            1,
+            Acquire {},
+            Relaxed {},
+            &holding_of<
+                Latch,
+                Latched,
+                Loc,
+                Half<T>,
+                {
+                    half(spot<T>(a))
+                },
+                a,
+            >(&mine),
+            hand,
+            nothing_kept(),
+            brought(spot<T>(a), full<T>(a, mine.state.seed)),
+            no_late(),
+            no_late(),
+            no_late(),
+        );
+    let gn: @(g === <Latch as Charter>::empty()) = none_either(snap!(done), g, _, _);
+    let kn: @(k === <Latch as Charter>::empty()) = none_either(snap!(done), k, _, _);
+    end_claim(got);
+    end_claim(acquired(copy));
+    if done {
+        let e: @(<u32 as Atom>::word(snap!(old)) === open_word()) = trans(_, opens(snap!(0u32), _));
+        let c: @(
+            l
+                === brought(spot<T>(a), full<T>(a, mine.state.seed))(
+                    <u32 as Atom>::word(snap!(old)),
+                )(d)
+        ) = _;
+        Some(
+            key_of<
+                T,
+                a,
+                {
+                    mine.state.seed
+                },
+                {
+                    <u32 as Atom>::word(snap!(old))
+                },
+                d,
+                l,
+            >(&mine, more)
+                # (e, c),
+        )
+    } else {
+        let none: @(l === <Latch as Charter>::empty()) = _;
         end_claim(acquired(more));
         None
     }

@@ -28,6 +28,10 @@ impl<T: ?Discard> Mutex<T> {
     // block frees the lock.
     pub fn lock(&self) -> (scope: &Locking<T>);
 
+    // Takes the lock for a `using` block if it is free, and doesn't wait: the
+    // block gets the value or `None`, and can't wait in either case.
+    pub fn try_lock(&self) -> (scope: &Trying<T>);
+
     // Ends the lock and gives its value. Nobody can have it borrowed.
     pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc);
 }
@@ -35,6 +39,12 @@ impl<T: ?Discard> Mutex<T> {
 // What a block of `lock` is entered with.
 #[derive(!Discard)]
 pub struct Locking<T: ?Discard> {
+    ..,
+}
+
+// What a block of `try_lock` is entered with.
+#[derive(!Discard)]
+pub struct Trying<T: ?Discard> {
     ..,
 }
 
@@ -81,12 +91,62 @@ impl<T: ?Discard> During for Locking<T> {
         gives(
             Locked<T>,
             @(
-                Self::entered<{ k }>(self, x)
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
             ),
             @(Self::kept(self, kept)),
         );
 
     fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        );
+}
+
+impl<T: ?Discard> During for Trying<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = Option<RefMut<k, T>>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = Option<Unlock<T>>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<Option<RefMut<k, T>>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop;
+
+    fn enter<k: Lifetime>(&self) -> (x: Option<RefMut<k, T>>, kept: Option<Unlock<T>>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        );
+
+    fn exit<k: Lifetime>(&self, kept: Option<Unlock<T>>)
         needs(
             held: Locked<T>,
             @Dead(k),

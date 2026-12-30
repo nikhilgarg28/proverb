@@ -51,6 +51,7 @@ use std::sync::latching::{
     half_holds,
     half_of,
     take,
+    take_if_free,
     try_take,
     value_of_mut,
 };
@@ -245,6 +246,23 @@ pub fn hold<T: ?Discard, a: Loc, k: Lifetime>(p: Ptr<u32>, own: &Owned<T, a>) ->
     (x, key)
 }
 
+// The same without waiting: nothing if somebody has the lock.
+pub fn try_hold<T: ?Discard, a: Loc, k: Lifetime>(p: Ptr<u32>, own: &Owned<T, a>) -> (
+    r: Option<(x: RefMut<k, T>, key: Claim<Latched, Loc, Full<T>, a>)>,
+)
+    needs(at: @(p.loc() === a), &Alive<k>)
+{
+    match take_if_free<T, a>(p, &own.half) {
+        Option::Some(c) => {
+            let mut key = c;
+            let v = value_ptr<T, a>(p, &own.spare);
+            let x = lend_exclusive<k, T>(&mut value_of_mut<T, a>(v, &mut key));
+            Option::Some((x, key))
+        },
+        Option::None => Option::None,
+    }
+}
+
 // The same right, for the place `a` that `b` is.
 logic fn same_key<T: ?Discard>(a: Loc, b: Loc, x: Snap<T>, is: @(b === a)) -> @(
     key(spot<T>(b), full<T>(b, x)) === key(spot<T>(a), full<T>(a, x))
@@ -273,7 +291,9 @@ pub fn free<T: ?Discard, a: Loc, b: Loc>(
             Latched,
             Loc,
             Full<T>,
-            { key(spot<T>(b), full<T>(b, x)) },
+            {
+                key(spot<T>(b), full<T>(b, x))
+            },
             b,
         >(claim);
     let h =
