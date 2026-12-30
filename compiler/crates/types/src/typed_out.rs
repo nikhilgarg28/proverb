@@ -2117,7 +2117,17 @@ impl<'a> Emit<'a> {
                 gives.push(promise);
                 Some(result)
             }
-            None => result,
+            None => match self.sealed_value(decl, f) {
+                // other modules know its value from this alone (`const.use`)
+                Some(value) => {
+                    let constant = self.constant_expr(decl, &value, f.ret, None)?;
+                    let constant = self.snapshot(ret, constant);
+                    let (result, promise) = self.promise(decl, ret, constant);
+                    gives.push(promise);
+                    Some(result)
+                }
+                None => result,
+            },
         };
         self.given_tys = gives.iter().map(|g| g.ty).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
@@ -2192,7 +2202,13 @@ impl<'a> Emit<'a> {
                 return unsupported(decl, "a constant without an initializer");
             }
             let was = std::mem::replace(&mut self.logic, f.logic);
-            let value = init.map(|init| (init, self.value(init)));
+            let value = init.map(|init| {
+                let value = match self.sealed_value(decl, f) {
+                    Some(value) => self.constant_expr(init, &value, f.ret, None),
+                    None => self.value(init),
+                };
+                (init, value)
+            });
             self.logic = was;
             match value {
                 Some((init, value)) => {
@@ -2313,7 +2329,26 @@ impl<'a> Emit<'a> {
         default: bool,
     ) -> R<(t::LocalId, t::Give)> {
         let callee = self.any_callee(name)?.1;
-        Ok(self.promise(name, ret, callee, default))
+        let constant = self.promised_constant(name, ret, callee, default);
+        Ok(self.promise(name, ret, constant))
+    }
+
+    /// The value of the constant that `decl` declares, if it has a struct
+    /// that some module which can name the constant may not build
+    /// (`perm.struct`): there a use of the constant calls its function
+    /// (`constant_use`). What a proof knows of a handle does not say yet that
+    /// it is the one in the constant, so a value with one is left out.
+    fn sealed_value(&self, decl: Node<'a>, f: &FnSig) -> Option<ConstValue> {
+        if decl.kind() != K::ConstItem || f.logic || f.trait_owner.is_some() {
+            return None;
+        }
+        let item = self.sigs.identities.item_at(f.file, f.node)?;
+        let reader = crate::items::Reader::new(self.resolved);
+        let value = crate::constants::const_value(&reader, self.sigs, item).ok()?;
+        let path = module_path(self.resolved, f.file);
+        let vis = self.resolved.world.item(item).vis;
+        let reach = &path[..depth(vis, path).unwrap_or(0)];
+        (!value.holds_handle() && !self.seen_from(reach, &value, f.ret)).then_some(value)
     }
 
     /// The function that gives the value of a constant that an implementation
@@ -2345,7 +2380,8 @@ impl<'a> Emit<'a> {
         };
         let (model, default) = (callee(model.model), callee(constant.default));
         let outer = std::mem::take(&mut self.locals);
-        let (result, promise) = self.promise(decl, ret, model, false);
+        let model = self.promised_constant(decl, ret, model, false);
+        let (result, promise) = self.promise(decl, ret, model);
         let locals = std::mem::replace(&mut self.locals, outer);
         let node = t::NodeId(decl.index());
         let value = t::Expr {
@@ -2388,16 +2424,14 @@ impl<'a> Emit<'a> {
         Ok((name, f))
     }
 
-    /// A local for the result of a function that gives a constant's value,
-    /// and its promise, given the constant for proofs.
-    fn promise(
+    /// The constant that proofs read, whose logic function is `callee`.
+    fn promised_constant(
         &mut self,
         name: Node<'a>,
         ret: t::TyId,
         callee: t::Callee,
         default: bool,
-    ) -> (t::LocalId, t::Give) {
-        let result = self.declare(name, "value", ret, false);
+    ) -> t::Expr {
         let term = |kind| t::Expr {
             node: t::NodeId(name.index()),
             ty: ret,
@@ -2414,13 +2448,44 @@ impl<'a> Emit<'a> {
                 call: Box::new(constant),
             });
         }
+        constant
+    }
+
+    /// `snap!(value)`, for a value of type `ty`.
+    fn snapshot(&mut self, ty: t::TyId, value: t::Expr) -> t::Expr {
+        t::Expr {
+            node: value.node,
+            ty: self.intern(t::Ty::Snap(ty)),
+            role: t::Role::Term,
+            kind: t::ExprKind::Snap(Box::new(value)),
+        }
+    }
+
+    /// A local for the result of a function that gives a constant's value,
+    /// and its promise, given the constant for proofs or its snapshot.
+    fn promise(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        constant: t::Expr,
+    ) -> (t::LocalId, t::Give) {
+        let result = self.declare(name, "value", ret, false);
+        let mut value = t::Expr {
+            node: t::NodeId(name.index()),
+            ty: ret,
+            role: t::Role::Term,
+            kind: t::ExprKind::Local(result),
+        };
+        if matches!(constant.kind, t::ExprKind::Snap(_)) {
+            value = self.snapshot(ret, value);
+        }
         let equation = t::Expr {
             node: t::NodeId(name.index()),
             ty: self.intern(t::Ty::Prop),
             role: t::Role::Prop,
             kind: t::ExprKind::LogicOp {
                 op: t::LogicOp::StrictEq,
-                args: vec![term(t::ExprKind::Local(result)), constant],
+                args: vec![value, constant],
             },
         };
         let id = t::TermId(self.terms.len() as u32);
@@ -4476,8 +4541,9 @@ impl<'a> Emit<'a> {
             if let Some(value) = literal(value) {
                 return Ok(t::ExprKind::Lit(value));
             }
+            // no call is recorded for a constant's name in logical code
             if let Some(&ty) = self.body.exprs.get(&n.index())
-                && self.sees(value, ty)
+                && (self.sees(value, ty) || !self.body.calls.contains_key(&n.index()))
             {
                 return Ok(self.constant_expr(n, value, ty, None)?.kind);
             }
@@ -4501,6 +4567,11 @@ impl<'a> Emit<'a> {
     /// Whether this module sees every struct a constant of type `ty`
     /// builds (`perm.struct`).
     fn sees(&self, value: &ConstValue, ty: Ty) -> bool {
+        self.seen_from(module_path(self.resolved, self.file), value, ty)
+    }
+
+    /// `sees`, for the module `here`.
+    fn seen_from(&self, here: &[String], value: &ConstValue, ty: Ty) -> bool {
         let (values, types): (Vec<&ConstValue>, Vec<Ty>) = match (value, self.view.kind(ty)) {
             (ConstValue::Tuple(vs), Kind::Tuple(l)) => {
                 (vs.iter().collect(), self.view.list(l).to_vec())
@@ -4515,8 +4586,6 @@ impl<'a> Emit<'a> {
             ),
             (ConstValue::Struct(fs), Kind::Adt(item, _)) => {
                 let adt = &self.sigs.adts[&item];
-                let world = &self.resolved.world;
-                let here = &world.module(world.file(self.file).module).path;
                 if sealed_scope(self.resolved, adt).is_some_and(|scope| !here.starts_with(scope)) {
                     return false;
                 }
@@ -4530,7 +4599,10 @@ impl<'a> Emit<'a> {
             // a type parameter's value is not looked into
             _ => return literal(value).is_some(),
         };
-        values.iter().zip(types).all(|(v, t)| self.sees(v, t))
+        values
+            .iter()
+            .zip(types)
+            .all(|(v, t)| self.seen_from(here, v, t))
     }
 
     /// An end of a range pattern: a literal or a constant.
@@ -8787,22 +8859,33 @@ pub(crate) fn sealed_scope<'r>(
     resolved: &'r Resolved,
     adt: &crate::items::AdtSig,
 ) -> Option<&'r [String]> {
-    use proverb_resolve::Vis;
-    let world = &resolved.world;
-    let path = &world.module(world.file(adt.file).module).path;
+    let path = module_path(resolved, adt.file);
     let depth = adt
         .fields
         .iter()
         .map(|f| f.vis)
-        .chain(std::iter::once(world.item(adt.item).vis))
-        .filter_map(|vis| match vis {
-            Vis::Public => None,
-            Vis::File | Vis::Module => Some(path.len()),
-            Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
-            Vis::Package => Some(path.len().min(1)),
-        })
+        .chain(std::iter::once(resolved.world.item(adt.item).vis))
+        .filter_map(|vis| depth(vis, path))
         .max()?;
     Some(&path[..depth.min(path.len())])
+}
+
+/// The path of the module that `file` belongs to.
+fn module_path(resolved: &Resolved, file: FileId) -> &[String] {
+    let world = &resolved.world;
+    &world.module(world.file(file).module).path
+}
+
+/// How much of the module path `path` names the module that sees what is
+/// declared there with the visibility `vis`, or nothing if every module does.
+fn depth(vis: proverb_resolve::Vis, path: &[String]) -> Option<usize> {
+    use proverb_resolve::Vis;
+    match vis {
+        Vis::Public => None,
+        Vis::File | Vis::Module => Some(path.len()),
+        Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
+        Vis::Package => Some(path.len().min(1)),
+    }
 }
 
 /// Whether a declaration implements `Drop`.

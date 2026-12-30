@@ -9454,7 +9454,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.sigs.fns[fid.0 as usize].ret
                     }
                     ItemKind::Const | ItemKind::Static => {
+                        // in logical code it is its value, also outside the
+                        // module of a type with private fields (`const.use`)
                         if item.kind == ItemKind::Const
+                            && !self.logic
                             && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
                         {
                             self.calls.push((n.index(), fid, Vec::new()));

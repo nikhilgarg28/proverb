@@ -68,6 +68,19 @@ impl ConstValue {
             Self::Static(id, _) => into.push(*id),
         }
     }
+
+    /// Whether a handle is a part of the value.
+    pub(crate) fn holds_handle(&self) -> bool {
+        match self {
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => false,
+            Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
+                parts.iter().any(Self::holds_handle)
+            }
+            Self::Struct(fields) => fields.iter().any(|(_, v)| v.holds_handle()),
+            Self::Repeat(v, _) => v.holds_handle(),
+            Self::Placed(..) | Self::Static(..) => true,
+        }
+    }
 }
 
 /// Why an initializer has no value here.

@@ -5088,8 +5088,11 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
   let place := parts[0]!
   changesPlace place
   let a ← expr place none
-  -- only a place is assigned (`P0220`)
-  if (← placeRoot place).isNone then
+  -- only a place is assigned, which a const parameter is not (`P0220`)
+  let assigned := match ← placeRoot place with
+    | none => false
+    | some root => (root.bind f.constParam).isNone
+  if !assigned then
     report "P0220" n
     let _ ← expr parts[1]! (some .unknown)
     expect n unit exp

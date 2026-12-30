@@ -1,0 +1,64 @@
+error[P0209]: `Self::BLOCK` cannot be a pattern: its value is not known
+ --> app/main.prvb:1:77
+  |
+1 | trait Cipher { const BLOCK: usize; fn default(n: usize) -> bool { match n { Self::BLOCK => true, _ => false } } }
+  |                                                                             ^^^^^^^^^^^ it depends on a generic parameter
+help: compare the value with `==` instead, in an `if`
+
+error[P0209]: `C::BLOCK` cannot be a pattern: its value is not known
+ --> app/main.prvb:2:58
+  |
+2 | fn of_parameter<C: Cipher>(n: usize) -> bool { match n { C::BLOCK => true, _ => false } }
+  |                                                          ^^^^^^^^ it depends on a generic parameter
+help: compare the value with `==` instead, in an `if`
+
+error[P0209]: `Self::HALF` cannot be a pattern: its value is not known
+ --> app/main.prvb:4:92
+  |
+4 | impl<const N: usize> Ring<N> { const HALF: usize = 3; fn own(n: usize) -> bool { match n { Self::HALF => true, _ => false } } }
+  |                                                                                            ^^^^^^^^^^ it depends on a generic parameter
+help: compare the value with `==` instead, in an `if`
+
+error[P0200]: expected `usize`, found `u32`
+ --> app/main.prvb:9:44
+  |
+9 | fn other_type(n: usize) -> u32 { match n { Aes::KEY => 1, LIMIT => 2, _ => 0 } }
+  |                                            ^^^^^^^^ this is `u32`
+
+error[P0200]: expected `usize`, found `u32`
+ --> app/main.prvb:9:59
+  |
+9 | fn other_type(n: usize) -> u32 { match n { Aes::KEY => 1, LIMIT => 2, _ => 0 } }
+  |                                                           ^^^^^ this is `u32`
+
+error[P0203]: `Aes` has no constant `NONE`
+  --> app/main.prvb:10:48
+   |
+10 | fn no_constant(n: u32) -> u32 { match n { Aes::NONE => 2, _ => 0 } }
+   |                                                ^^^^ not found
+
+error[P0241]: no value reaches this arm
+  --> app/main.prvb:11:54
+   |
+11 | fn covered(n: u32) -> u32 { match n { Aes::KEY => 1, 7 => 2, _ => 3 } }
+   |                                                      ^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove the arm, or move it before the ones that match its values
+
+error[P0214]: `0` and `8` are not matched by the `match` on `u32`
+  --> app/main.prvb:12:29
+   |
+12 | fn not_all(n: u32) -> u32 { match n { Aes::KEY => 1 } }
+   |                             ^^^^^ values no arm matches
+help: add an arm for `0` and `8`, or `_ => ..` for every value not matched
+
+error[P0241]: no value reaches this arm
+  --> app/main.prvb:13:65
+   |
+13 | fn trait_constant(n: usize) -> u32 { match n { Aes::BLOCK => 1, 16 => 2, _ => 3 } }
+   |                                                                 ^^ every value it matches is matched before it
+   |
+   = the arms are tried in order, and an arm with a guard matches only when its guard is true
+help: remove the arm, or move it before the ones that match its values
+
