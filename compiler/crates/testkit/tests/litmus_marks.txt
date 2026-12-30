@@ -1372,7 +1372,7 @@ values-drop/drop-missing-bound.reject.prvb:8 P0259: reported
 values-drop/drop-self-overwritten-open.reject.prvb:15 P0304: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
-values-drop/tuple-through-generic-without-need.reject.prvb:12 P0224: reported
+values-drop/tuple-through-generic-without-need.reject.prvb:11 P0224: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/generic-enum-shared-array.reject.prvb:14 P0312: reported
