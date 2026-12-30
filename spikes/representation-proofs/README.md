@@ -255,7 +255,11 @@ test the proposed compiler boundary against current Core and the machine.
   Both implementations check that a single loan has a whole value.
   Only separate yields may use a list of components. The theorem
   `restore_single` assumes the usual typing invariant for whole values.
-  General setters must still preserve that invariant.
+  `released_snapshot` extracts the exact value supplied to the
+  final contract from a successful run of `releases`. It also proves
+  that child loans are gone and all owner writes succeeded. A mutation
+  substituting the entry variable for the final value must fail.
+  General setters must still preserve the typing invariant.
 * [FieldLens](../../lean/Proverb/CoreSpec/FieldLens.lean) characterizes
   a one-field wrapper's restoration obligation. A setter uses the
   replacement's dependent proof. It preserves the exact typed parts

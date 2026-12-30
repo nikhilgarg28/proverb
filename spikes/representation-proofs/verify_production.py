@@ -67,6 +67,8 @@ def mutants(tmp):
          "S.gst (S.Vs.ghost (dst.point y).val)"),
         ("WriteProjection", "put x y) z = put x z", "put x y) z = put x y",
          "case cons"),
+        ("ReleaseGuard", "σ.bind (finalName result) t) binds finals = .ok",
+         "σ.bind (finalName result) (K.var name)) binds finals = .ok", "Application type mismatch"),
         ("ReleaseGuard", "c = .whole value ∧", "yieldedWhole c = .ok [value] ∧",
          "⊢ False"),
         ("Consuming", "src : Writer S.Vs (lower x.ty) A)\n    (dst : Reader S.Vs (lower u) B) {a",

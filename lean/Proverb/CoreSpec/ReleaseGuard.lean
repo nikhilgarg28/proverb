@@ -100,6 +100,55 @@ theorem restore_single {K : Logic M L} {scope : List (String × L)} {l : Local M
   obtain ⟨t,whole,eq⟩ := h
   exact ⟨t,⟨whole,typed t whole⟩,eq⟩
 
+/-- Recover the actual term threaded into final contracts by a successful
+single-place release. In particular this term is the entire restored
+value, after all children have been closed. -/
+theorem released_snapshot [DecidableEq M]
+    {K : Logic M L} {D : Decls M L} {O : Oracle M L}
+    {before after : State M L} {name : String} {binds : List String}
+    {h : Hold M L} {l : Local M L} {σ : Inst M L}
+    {finals : List (String × L)} {ws : List (RPlace M × M)} {result : String}
+    (held : before.holds.find? (·.name == name) = some h)
+    (accessor : h.kind = .accessor σ finals ws result)
+    (look : before.lookup name = some l) (single : l.access = .lent true)
+    (typed : ∀ t, l.content = .whole t → K.hasType before.logic t (K.snap l.ty))
+    (release : releases K D O before name binds = .ok after) :
+    (∀ e ∈ before.held, e.1.root ≠ .loc name) ∧
+    ∃ t s ι, reassembled K before.logic l.ty l.content t ∧
+      writesAll K D O (before.dropHold name) ws = .ok s ∧
+      gives K s (σ.bind (finalName result) t) binds finals = .ok (after, ι) := by
+  have free := no_live_child release
+  refine ⟨free, ?_⟩
+  have children : (before.held.all fun e => e.1.root != .loc name) = true := by
+    simpa [List.all_eq_true] using free
+  unfold releases at release
+  rw [held] at release
+  cases entered : (!h.entered || h.exited) with
+  | false =>
+    simp only [entered, need] at release
+    cases release
+  | true =>
+    simp only [entered, children, need, look, accessor, ite_true] at release
+    cases values : accessorValues l with
+    | error => rw [values] at release; cases release
+    | ok ts =>
+      obtain ⟨t,ready,rfl⟩ := restore_single single typed values
+      rw [values] at release
+      cases stored : writesAll K D O (before.dropHold name) ws with
+      | error => rw [stored] at release; cases release
+      | ok s =>
+        rw [stored] at release
+        change (do
+          let out ← gives K s (σ.bind (finalName result) t) binds finals
+          pure out.1) = (Except.ok after : Chk _) at release
+        cases provided : gives K s (σ.bind (finalName result) t) binds finals with
+        | error => rw [provided] at release; cases release
+        | ok pair =>
+          obtain ⟨actual, ι⟩ := pair
+          rw [provided] at release
+          cases release
+          exact ⟨t,s,ι,ready,rfl,provided⟩
+
 theorem one_result {K : Logic M L} {scope : List (String × L)} {ty : CTy M L}
     {c : Content M L} {v : M} (ok : reassembled K scope ty c v) :
     yieldedWhole c = .ok [v] ∧ K.hasType scope v (K.snap ty) := by
