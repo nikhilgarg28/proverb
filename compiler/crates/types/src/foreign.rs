@@ -1001,6 +1001,232 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
     errors
 }
 
+/// What a trusted import lists for the functions that it may call
+/// (`foreign.roots.import`): each root that the type of a parameter lists, in
+/// that mode or by value, and `&mut Suspend`; and which thread each of its
+/// `ThreadId` parameters is (`foreign.thread.object`).
+fn callbacks_of(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    f: &FnSig,
+) -> Option<(Span, String, &'static str)> {
+    let interner = &sigs.interner;
+    let world = &reader.resolved().world;
+    let own: Vec<(Mode, Ty)> = (f.needs.iter().filter_map(|need| need.permission))
+        .map(|i| (f.contract_tys[i].mode, f.contract_tys[i].ty))
+        .collect();
+    let lists = |mode: Mode, t: Ty| {
+        own.iter()
+            .any(|&(m, u)| u == t && (m == mode || m == Mode::Val))
+    };
+    let rooted: Vec<ItemId> = roots(reader, sigs).map(|(root, _)| root).collect();
+    let shown = |t| crate::show(reader, sigs, &f.generics, t);
+    for p in &f.params {
+        let mut entries = vec![];
+        callback_entries(sigs, p.ty, &mut Vec::new(), &mut entries);
+        for (mode, t) in entries {
+            let Kind::Adt(id, _) = interner.global_kind(t) else {
+                continue;
+            };
+            let suspend = world.is_lang(id, "suspend");
+            if !(suspend || rooted.contains(&id)) || lists(mode, t) {
+                continue;
+            }
+            let (verb, what) = match mode {
+                Mode::Val => ("takes", shown(t)),
+                Mode::Shr => ("borrows", format!("&{}", shown(t))),
+                Mode::Mut => ("borrows", format!("&mut {}", shown(t))),
+            };
+            let why = format!("`{}` may call `{}`, so it {verb} `{what}` too", f.name, p.name);
+            return Some((p.span, why, "list it in the `needs` of the declaration"));
+        }
+    }
+    // a thread that only a callback's `needs` names is no thread the call says
+    for (i, g) in f.generics.iter().enumerate() {
+        if !is_thread_id(reader, sigs, f, i) {
+            continue;
+        }
+        let named = |t: Ty| names_outside_entries(sigs, t, i as u32);
+        if !f.params.iter().any(|p| named(p.ty)) && !own.iter().any(|&(_, t)| named(t)) {
+            let why = format!(
+                "no parameter and no `Current` says which thread `{}` is",
+                g.name
+            );
+            return Some((f.name_span, why, "borrow the `Current` of that thread"));
+        }
+    }
+    None
+}
+
+/// The entries of the `extern fn` types in `t`, at any depth.
+fn callback_entries(sigs: &Sigs, t: Ty, seen: &mut Vec<ItemId>, out: &mut Vec<(Mode, Ty)>) {
+    let interner = &sigs.interner;
+    let all = |list, seen: &mut Vec<ItemId>, out: &mut Vec<(Mode, Ty)>| {
+        for &t in interner.global_list(list) {
+            callback_entries(sigs, t, seen, out);
+        }
+    };
+    match interner.global_kind(t) {
+        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => callback_entries(sigs, t, seen, out),
+        Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => all(l, seen, out),
+        Kind::Adt(id, args) => {
+            all(args, seen, out);
+            if let Some(d) = sigs.adts.get(&id).filter(|d| d.foreign)
+                && !seen.contains(&id)
+            {
+                seen.push(id);
+                for f in &d.fields {
+                    callback_entries(sigs, f.ty, seen, out);
+                }
+            }
+        }
+        Kind::FnPtr(params, ret, true) => {
+            for &p in interner.global_list(params) {
+                match interner.global_kind(p) {
+                    Kind::Entry(t, false) => out.push(match interner.global_kind(t) {
+                        Kind::Lent(t, true) => (Mode::Mut, t),
+                        Kind::Lent(t, false) => (Mode::Shr, t),
+                        _ => (Mode::Val, t),
+                    }),
+                    _ => callback_entries(sigs, p, seen, out),
+                }
+            }
+            callback_entries(sigs, ret, seen, out);
+        }
+        _ => {}
+    }
+}
+
+/// Whether `t` names the logical parameter `i` other than in an entry of a
+/// function's type.
+fn names_outside_entries(sigs: &Sigs, t: Ty, i: u32) -> bool {
+    let interner = &sigs.interner;
+    let named = |t| names_outside_entries(sigs, t, i);
+    let any = |l| interner.global_list(l).iter().any(|&t| named(t));
+    match interner.global_kind(t) {
+        Kind::Param(j) => i == j,
+        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => named(t),
+        Kind::Tuple(l) | Kind::Std(Std::Ptr, l) | Kind::Adt(_, l) => any(l),
+        Kind::FnPtr(params, ret, _) => {
+            let params = interner.global_list(params);
+            params
+                .iter()
+                .any(|&p| !matches!(interner.global_kind(p), Kind::Entry(..)) && named(p))
+                || named(ret)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the generic parameter `i` of `f` is a thread's id.
+fn is_thread_id(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig, i: usize) -> bool {
+    let world = &reader.resolved().world;
+    let lang = |t| matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
+        if world.is_lang(id, "thread_id"));
+    (f.generics[i].opaque_index).is_some_and(|id| world.is_lang(id, "thread_id"))
+        || f.logical_tys.get(i).copied().flatten().is_some_and(lang)
+}
+
+/// The type in `t` that lacks `Send` where nothing keeps it on one thread.
+/// `bound`: the function that passes `t` borrows a `Current`.
+fn leaves_its_thread(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    f: &FnSig,
+    t: Ty,
+    bound: bool,
+) -> Option<Ty> {
+    let interner = &sigs.interner;
+    let lang = |t, name: &str| matches!(interner.global_kind(t), Kind::Adt(id, _)
+        if reader.resolved().world.is_lang(id, name));
+    let next = |t, bound| leaves_its_thread(reader, sigs, f, t, bound);
+    match interner.global_kind(t) {
+        Kind::Lent(t, _) => next(t, bound),
+        // a named result, part by part
+        Kind::Tuple(parts) => (interner.global_list(parts).iter()).find_map(|&t| next(t, bound)),
+        Kind::FnPtr(params, ret, true) => {
+            let params = interner.global_list(params);
+            let entry = |p| match interner.global_kind(p) {
+                Kind::Entry(t, _) => Some(match interner.global_kind(t) {
+                    Kind::Lent(t, _) => t,
+                    _ => t,
+                }),
+                _ => None,
+            };
+            let bound = (params.iter()).any(|&p| entry(p).is_some_and(|t| lang(t, "current")));
+            (params.iter().map(|&p| entry(p).unwrap_or(p)))
+                .chain([ret])
+                .find_map(|t| next(t, bound))
+        }
+        _ => {
+            if bound || lang(t, "current") || lang(t, "suspend") {
+                return None;
+            }
+            let store = crate::ty::Types::new(interner);
+            let asked = crate::queries::Asked {
+                copy: false,
+                discard: false,
+                send: true,
+            };
+            let scope = (f.file, &f.generics[..], &[][..]);
+            let missing =
+                crate::queries::associated_value_classes(reader, sigs, &store, scope, t, asked);
+            matches!(missing, Ok(Some(crate::queries::Class::Send))).then_some(t)
+        }
+    }
+}
+
+/// A type that lacks `Send` crosses only where the function borrows the
+/// `Current` of a thread (`foreign.thread.send`): in the signature of a
+/// function that C knows, and in that of each `extern fn` type there, which
+/// counts as a function of its own.
+pub(crate) fn thread_bound(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let lang = |t, name: &str| matches!(sigs.interner.global_kind(t), Kind::Adt(id, _)
+        if reader.resolved().world.is_lang(id, name));
+    let mut errors = vec![];
+    for (_, f) in sigs.fns.beside_image() {
+        if f.logic || sigs.done(f.file) {
+            continue;
+        }
+        let decl = reader.node(f.file, f.node);
+        if decl.child(K::Extern).is_none() && !crate::objects::imported(decl) {
+            continue;
+        }
+        let needs = f.needs.iter().filter_map(|need| {
+            let entry = &f.contract_tys[need.permission?];
+            Some((need.span, entry.ty))
+        });
+        let receiver = (f.receiver.zip(f.owner))
+            .map(|(_, owner)| (f.name_span, sigs.impls[owner.0 as usize].self_ty));
+        let parts = (receiver.into_iter())
+            .chain(f.params.iter().map(|p| (p.span, p.ty)))
+            .chain([(f.ret_span.unwrap_or(f.name_span), f.ret)])
+            .chain(needs.clone());
+        let bound = needs.into_iter().any(|(_, t)| lang(t, "current"));
+        if crate::objects::imported(decl)
+            && let Some((span, why, help)) = callbacks_of(reader, sigs, f)
+        {
+            let text = format!("`{}` cannot be a C function", f.name);
+            let d = Diagnostic::new(codes::FOREIGN_ENTRY, text, span, why);
+            errors.push((f.file, d.help(help.to_string())));
+        }
+        for (span, ty) in parts {
+            if let Some(ty) = leaves_its_thread(reader, sigs, f, ty, bound) {
+                let text = format!("`{}` cannot pass this between threads", f.name);
+                let why = format!(
+                    "`{}` lacks `Send`, so it crosses only where the function borrows a `Current`",
+                    crate::show(reader, sigs, &f.generics, ty)
+                );
+                let d = Diagnostic::new(codes::FOREIGN_ENTRY, text, span, why);
+                let help = "list `&Current<t>` in `needs`, so that it stays on that thread";
+                errors.push((f.file, d.help(help.to_string())));
+                break;
+            }
+        }
+    }
+    errors
+}
+
 /// A type parameter of an imported function (`foreign.callback`): C sees a
 /// `void *`, so it stands only behind a pointer and has no bound. One that only
 /// permissions and logical types name has nothing in C.
