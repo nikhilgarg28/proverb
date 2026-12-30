@@ -51,7 +51,9 @@ fn a_large_result_assigned_to_a_borrowed_argument_keeps_a_temporary() {
 
 #[test]
 fn a_large_result_assigned_to_a_field_keeps_a_temporary() {
-    assert_source_returns_42(include_str!("source-runs/large-move-field-destination.prvb"));
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-field-destination.prvb"
+    ));
 }
 
 #[test]
