@@ -33,8 +33,14 @@ pub(super) type Row = (Table, usize);
 
 /// Every name in the text and the terms of the rows of a program. A name
 /// that a local variable has too only makes more rows look related.
+///
+/// Each row is in one part. The parts share nothing, so that they can be
+/// filled side by side.
+pub(super) struct Naming(pub Vec<Part>);
+
+/// The names in some of the rows, by numbers of its own.
 #[derive(Default)]
-pub(super) struct Naming {
+pub(super) struct Part {
     pub numbers: Numbers,
     /// the rows that hold each name
     rows: Vec<FxSet<Row>>,
@@ -101,13 +107,7 @@ impl Numbers {
     }
 }
 
-/// The names in some rows, by numbers of their own.
-pub(super) struct Part {
-    pub numbers: Numbers,
-    pub rows: Vec<(Row, Box<[u32]>)>,
-}
-
-impl Naming {
+impl Part {
     /// Note the names that the row `at` holds now.
     pub fn set(&mut self, at: Row, found: Box<[u32]>) {
         self.remove(at);
@@ -118,20 +118,6 @@ impl Naming {
         self.names.insert(at, found);
     }
 
-    /// Note rows that were not there before.
-    pub fn take(&mut self, part: Part) {
-        let mut numbers = vec![0; part.numbers.0.len()];
-        for (name, number) in &part.numbers.0 {
-            numbers[*number as usize] = self.numbers.number(name);
-        }
-        for (at, mut found) in part.rows {
-            for name in &mut found {
-                *name = numbers[*name as usize];
-            }
-            self.set(at, found);
-        }
-    }
-
     pub fn remove(&mut self, at: Row) {
         for name in self.names.remove(&at).unwrap_or_default() {
             self.rows[name as usize].remove(&at);
@@ -139,10 +125,25 @@ impl Naming {
     }
 
     /// The rows that hold a name.
-    pub fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
+    fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
         let number = self.numbers.0.get(name);
         let rows = number.map(|&number| &self.rows[number as usize]);
         rows.into_iter().flatten().copied()
+    }
+}
+
+impl Naming {
+    /// The part that a row is in, or the one that a new row goes to.
+    pub fn part(&mut self, at: Row) -> &mut Part {
+        let parts = &self.0;
+        let last = parts.len() - 1;
+        let its = parts.iter().position(|part| part.names.contains_key(&at));
+        &mut self.0[its.unwrap_or(last)]
+    }
+
+    /// The rows that hold a name.
+    pub fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
+        self.0.iter().flat_map(move |part| part.holding(name))
     }
 
     /// The rows that lead to one of `names`, and those names with the ones
@@ -174,25 +175,31 @@ impl Naming {
     #[cfg(debug_assertions)]
     pub fn assert_same(&self, other: &Self) {
         let texts = |m: &Self| {
-            let mut texts = vec![""; m.numbers.0.len()];
-            for (text, &number) in &m.numbers.0 {
-                texts[number as usize] = text;
+            let mut all = std::collections::BTreeMap::new();
+            for part in &m.0 {
+                let mut texts = vec![""; part.numbers.0.len()];
+                for (text, &number) in &part.numbers.0 {
+                    texts[number as usize] = text;
+                }
+                for (&row, names) in &part.names {
+                    let text = |&n: &u32| Box::<str>::from(texts[n as usize]);
+                    let mut names: Vec<_> = names.iter().map(text).collect();
+                    names.sort_unstable();
+                    assert!(all.insert(row, names).is_none(), "{row:?} in two parts");
+                }
             }
-            let rows = m.names.iter().map(|(&row, names)| {
-                let mut names: Vec<_> = names.iter().map(|&n| texts[n as usize].into()).collect();
-                names.sort_unstable();
-                (row, names)
-            });
-            rows.collect::<std::collections::BTreeMap<_, Vec<Box<str>>>>()
+            all
         };
         let (a, b) = (texts(self), texts(other));
         for (row, names) in &a {
             assert_eq!(Some(names), b.get(row), "the names in {row:?}");
         }
         assert_eq!(a.len(), b.len(), "the rows with names");
-        for (number, rows) in self.rows.iter().enumerate() {
-            for row in rows {
-                assert!(self.names[row].contains(&(number as u32)));
+        for part in &self.0 {
+            for (number, rows) in part.rows.iter().enumerate() {
+                for row in rows {
+                    assert!(part.names[row].contains(&(number as u32)));
+                }
             }
         }
     }

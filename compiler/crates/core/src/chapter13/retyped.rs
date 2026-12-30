@@ -276,16 +276,18 @@ impl Naming {
         ] {
             rows.extend((from..len).map(|i| (table, i)));
         }
-        let runs: Vec<_> = rows.chunks(1024).collect();
-        let parts = proverb_work::map_items(runs.len(), threads, |run| {
-            let mut numbers = Numbers::default();
-            let names = |&at: &Row| Some((at, numbers.of(st, library, at, now, proofs)?));
-            let rows = runs[run].iter().filter_map(names).collect();
-            Part { numbers, rows }
-        });
-        let mut naming = Self::default();
-        parts.into_iter().for_each(|part| naming.take(part));
-        naming
+        // Every question asks each part, so there are few of them.
+        let size = rows.len().div_ceil(64).max(1024);
+        let count = rows.len().div_ceil(size).max(1);
+        Self(proverb_work::map_items(count, threads, |i| {
+            let mut part = Part::default();
+            for &at in rows.iter().skip(i * size).take(size) {
+                if let Some(found) = part.numbers.of(st, library, at, now, proofs) {
+                    part.set(at, found);
+                }
+            }
+            part
+        }))
     }
 
     /// Note what stands at a position now.
@@ -297,9 +299,10 @@ impl Naming {
         now: Revision<'_>,
         proofs: &FxMap<String, BodyFills>,
     ) {
-        match self.numbers.of(st, library, at, now, proofs) {
-            Some(names) => self.set(at, names),
-            None => self.remove(at),
+        let part = self.part(at);
+        match part.numbers.of(st, library, at, now, proofs) {
+            Some(names) => part.set(at, names),
+            None => part.remove(at),
         }
     }
 }
