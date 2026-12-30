@@ -3766,7 +3766,7 @@ impl<'p> Impls<'p, '_> {
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
     /// transitively, each supertrait at its arguments, with `Self` the
     /// receiver and the trait's parameters `b`'s arguments, breadth first
-    /// (`Kernel.Program.closureAt`).
+    /// (`Kernel.Program.closureAt`). Requires an acyclic supertrait graph.
     pub fn closure_at(&self, st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
         let mut todo = std::collections::VecDeque::from([b.clone()]);
@@ -3856,16 +3856,21 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// The traits a bound on `i` brings, by name
-    /// (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        self.closure_at(st, &me, &Bound::new(i))
-            .into_iter()
-            .map(|b| b.r#trait)
-            .collect()
+    /// The traits a bound on `i` brings, once per name regardless of arguments.
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        let mut names = vec![Name::new(i)];
+        let mut next = 0;
+        while next < names.len() {
+            if let Some(tr) = declared(&self.program.traits, &names[next]) {
+                for s in &tr.supers {
+                    if !names.contains(&s.r#trait) {
+                        names.push(s.r#trait);
+                    }
+                }
+            }
+            next += 1;
+        }
+        names
     }
 
     /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
@@ -5327,9 +5332,14 @@ impl<'p> Admission<'p> {
     /// Admit an inductive type that waited, once the definitions it names
     /// are admitted (`core.syntax.decls`).
     pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
+        self.admit_group(st, vec![i])
+    }
+
+    /// The same for types that are declared together (RFC 0127).
+    pub fn admit_group(&mut self, st: &mut Store, types: Vec<Inductive>) -> Result<(), Unadmitted> {
         self.0.kept.take();
         self.0
-            .with_env(st, |env| env.admit_inductive(i))
+            .with_env(st, |env| env.admit_group(types))
             .map_err(Unadmitted::inductive)
     }
 
@@ -5781,8 +5791,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        self.impls().bound_closure(st, i)
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        self.impls().bound_closure(i)
     }
 
     /// [`Impls::norm_ty`].
@@ -6794,6 +6804,7 @@ impl<'p> Kernel<'p> {
             params,
             is_struct,
             variants,
+            group: vec![],
             recursive: false,
         })
     }
@@ -8263,12 +8274,26 @@ impl<'p> Kernel<'p> {
 
     /// `t` with its head reduced by beta, let, iota and primitive steps,
     /// unfolding no named definition; `None` when the kernel does not
-    /// represent it or it is already in that form. A proof-search
+    /// represent it or it is already in that form. Case analysis on a known
+    /// variant is its arm also where it is a definition
+    /// ([`super::snaps::Eliminator`]). A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
-            let w = env.whnf_opaque_id_here(lowered)?;
+            let mut w = env.whnf_opaque_id_here(lowered)?;
+            while let Some(head) = env.head_constant(w)
+                && let Some((ty, by)) = super::snaps::Eliminator::read(&head)
+                && by.defined()
+            {
+                let arm = env.whnf_unfolding_id_here(w, &head)?;
+                // on no known variant, its recursor is left
+                let left = format!("{ty}.rec");
+                if env.head_constant(arm).is_some_and(|h| h == left) {
+                    break;
+                }
+                w = arm;
+            }
             Ok((w != lowered).then(|| written(env, scope, w)))
         })
         .ok()?
@@ -10359,6 +10384,7 @@ mod graph_tests {
         // `name`, made from one value of `field`
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
             level_params: 0,
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),

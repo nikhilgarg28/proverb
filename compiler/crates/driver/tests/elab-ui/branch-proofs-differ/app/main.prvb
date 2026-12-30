@@ -1,0 +1,8 @@
+// the branches prove different things of the value
+fn same(n: u32) -> (r: u32) gives(@(r === n)) { n }
+
+fn main() -> u32 {
+    let c = true;
+    let r # _h = if c { same(3) } else { same(4) };
+    r
+}
