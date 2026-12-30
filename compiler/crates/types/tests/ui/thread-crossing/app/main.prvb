@@ -7,6 +7,10 @@ import c "window.h" {
 
     trusted "shows the window"
     fn window_show(w: &mut window);
+
+    // it may call `f`, so it needs what `f` needs
+    trusted "calls f"
+    fn each(f: extern fn() needs(&Abort));
 }
 
 pub struct Local { n: u32, stay: OneThread }

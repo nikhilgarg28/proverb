@@ -225,6 +225,56 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
     return some (ret.getD kw)
   return none
 
+/-- The entries of the `extern fn` types in a type, at any depth, through the
+fields of the `extern` structs in it. -/
+private partial def callbackEntries (w : World) (t : Ty) :
+    StateM (List String × List (Mode × Ty)) Unit := do
+  match t with
+  | .lent t _ | .slice t | .array t _ | .ptr t => callbackEntries w t
+  | .tuple ts => ts.forM (callbackEntries w)
+  | .adt key args =>
+    args.forM (callbackEntries w)
+    if let some a := w.adts[key]? then
+      if w.files[a.file]!.src.has a.node "Extern" && !(← get).1.contains key then
+        modify fun (seen, out) => (key :: seen, out)
+        for field in a.fields do callbackEntries w field.ty
+  | .fnPtr ps r true =>
+    for p in ps do
+      match p with
+      | .entry t false =>
+        let found := lentParam t
+        modify fun (seen, out) => (seen, out ++ [found])
+      | p => callbackEntries w p
+    callbackEntries w r
+  | _ => pure ()
+
+/-- `foreign.roots.import`: a declaration that may call a function lists each
+root that the function's type lists, in that mode or by value, and `&mut
+Suspend`; and a parameter or a `Current` says which thread each of its
+`ThreadId` parameters is (`foreign.thread.object`). The place of the first
+that is missing. -/
+def callbackRootsError (w : World) (s : FnSig) : Option Nat := Id.run do
+  let f := w.files[s.file]!.src
+  if !isImported f s.node then return none
+  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner }
+  let own := (((f.child s.node "Needs").map f.nodes).getD #[]).toList.filterMap fun item =>
+    if f.kind item != "ContractItem" then none else
+    ((f.nodes item).find? (fun t => isType (f.kind t))).map (modeTy w sc)
+  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn", "suspend"]
+  let ps := ((f.child s.node "Params").map f.nodes).getD #[]
+  for p in s.params do
+    let (_, _, entries) := (callbackEntries w p.ty |>.run ([], []))
+    for (mode, t) in entries do
+      let .adt key _ := t | continue
+      if !roots.any (isLang w (.item key)) then continue
+      if !own.any (fun (m, u) => u == t && (m == mode || m == .val)) then
+        return some ((ps.find? (fun n => f.child n "Ident" == some p.decl)).getD p.decl)
+  for h : i in [0:s.generics.size] do
+    if threadId w s s.generics[i] then
+      if !(s.params.any (fun p => names i p.ty) || own.any (fun (_, t) => names i t)) then
+        return some ((f.child s.node "Ident").getD s.node)
+  return none
+
 /-- `foreign.borrow.result`: a declaration without a body returns `&mut` only if
 it borrows something with `&mut`, a parameter or an entry of `needs`. -/
 def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
