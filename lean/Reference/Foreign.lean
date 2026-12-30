@@ -153,7 +153,7 @@ private def lentRoot (w : World) (s : FnSig) (item : Nat) : Option Ty := do
   if is "current" then if mode == .shr then some ty else none
   else if !args.isEmpty then none
   else if is "suspend" then if mode == .mut then some ty else none
-  else if mode != .mut && ["root.abort", "root.heap", "root.globals", "root.spawn"].any is
+  else if mode != .mut && ["root.abort", "root.heap", "root.globals", "root.spawn", "root.deadlock"].any is
     then some ty else none
 
 /-- Whether a parameter is a `ThreadId`, which a foreign caller doesn't write. -/
@@ -604,7 +604,7 @@ def foreignPermissions (w : World) (sc : TyScope) (s : FnSig) : Array Nat := Id.
   if !f.has s.node "TrustedNote" || f.has s.node "Block" ||
     (w.lang.get? "start").any (w.fnOf[·]?.any fun i => w.fns[i]!.node == s.node && w.fns[i]!.file == s.file)
   then return #[]
-  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn"]
+  let roots := ["root.abort", "root.heap", "root.globals", "root.spawn", "root.deadlock"]
   let given := holdsSealed w s.file ("mem.fresh" :: "share" :: "foreign" :: "c.str" :: roots) []
   let changed := holdsSealed w s.file ("share" :: "suspend" :: roots) []
   let name := (f.child s.node "Ident").getD s.node

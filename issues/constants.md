@@ -179,3 +179,9 @@ A Lean model of it showed one more circle, through a supertrait. Nikhil agreed t
 `[u8; C::BLOCK]` was in its first draft. A size may need a constant that needs that size, and two reviews broke every
 rule that judges one declaration at a time. It gets RFC 0213. Nikhil chose that the core follows the arguments of a whole program
 itself, as `const.eval.order` does (17:51 UTC).
+
+### 2026-12-30, a constant of a type parameter as a length
+
+[RFC 0213](../design/rfcs/0213-lengths-from-constants.md) lets the core hold `[u8; C::BLOCK]`. Nikhil accepted it (19:47 UTC,
+[decision](../design/decisions/rfc-0213-accepted.md)). A review found a circle that `const.eval.order` misses, through an associated type of a type that a trait value
+hides. The RFC revises that rule.

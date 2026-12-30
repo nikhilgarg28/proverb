@@ -107,6 +107,8 @@ struct Shared<'a> {
     /// Of the C library, where a body here takes or returns system memory.
     aligned_alloc: Option<Decl>,
     free: Option<Decl>,
+    /// The C library's way to call the system, for waits.
+    syscall: Option<Decl>,
     /// Writes a message to `stderr`. A unit reports it to its host instead.
     fputs: Option<Decl>,
     abort: Decl,
@@ -858,6 +860,11 @@ fn emit_input(
         true => Some(imported(&mut module, "free", &[I64], None)?),
         false => None,
     };
+    let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+    let syscall = match statements().any(waits) {
+        true => Some(imported(&mut module, "syscall", &[I64; 5], Some(I64))?),
+        false => None,
+    };
     let mut imports = HashMap::new();
     for &id in &function_ids {
         let f = &p.functions[id];
@@ -1051,6 +1058,7 @@ fn emit_input(
         imports: &imports,
         aligned_alloc,
         free,
+        syscall,
         fputs,
         abort,
         wide_div_rem,

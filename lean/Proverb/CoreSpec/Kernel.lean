@@ -320,6 +320,31 @@ def Fields.vars : Fields → List String
 end
 
 mutual
+/-- The structs, enums and unions whose snapshot types the term writes. -/
+def KTm.snapNames : KTm → List String
+  | .app f a => f.snapNames ++ a.snapNames
+  | .lam d b | .pi d b => d.snapNames ++ b.snapNames
+  | .letE A v b => A.snapNames ++ v.snapNames ++ b.snapNames
+  | .field t _ | .isBool t _ => t.snapNames
+  | .setField t _ v => t.snapNames ++ v.snapNames
+  | .record s vs | .variant s _ vs => s.snapNames ++ vs.snapNames
+  | .shapeTy s => s.snapNames
+  | .cases s t R _ arms => s.snapNames ++ t.snapNames ++ R.snapNames ++ arms.snapNames
+  | .model t R => t.snapNames ++ R.snapNames
+  | _ => []
+def KTms.snapNames : KTms → List String
+  | .nil => []
+  | .cons t rest => t.snapNames ++ rest.snapNames
+def Shape.snapNames : Shape → List String
+  | .scalar A | .proof A => A.snapNames
+  | .record _ fs => fs.snapNames
+  | .named n as => n :: as.snapNames
+def Fields.snapNames : Fields → List String
+  | .nil => []
+  | .cons _ s rest => s.snapNames ++ rest.snapNames
+end
+
+mutual
 /-- A bound variable of the term points outside it, from `d` binders in. -/
 def KTm.loose (d : Nat) : KTm → Bool
   | .bound i => i ≥ d
@@ -1677,7 +1702,11 @@ structure SnapDecl where
   /-- Each variant's fields, over the parameters by name: a struct's one is
   `mk`. A field's shape is under the binders of those before it. -/
   variants : List (String × Fields) := []
-  /-- Whether a field's type mentions the type itself. -/
+  /-- The declarations that contain each other, this one among them, in the
+  order of their names (`types.group`); none for one that is alone. Their
+  snapshot types are declared together. -/
+  group : List String := []
+  /-- Whether a field's type mentions the type itself or one of its group. -/
   recursive : Bool := false
   deriving DecidableEq, Inhabited
 
@@ -1691,6 +1720,11 @@ def SnapDecl.ctor (d : SnapDecl) (v : String) : String :=
 
 /-- The kernel's name of the definition that reads a struct's field. -/
 def SnapDecl.get (d : SnapDecl) (f : String) : String := d.type ++ ".get#" ++ f
+
+/-- The names of the types that the snapshot type is declared with, itself
+among them. -/
+def SnapDecl.members (d : SnapDecl) : List String :=
+  if d.group.isEmpty then [d.name] else d.group
 
 /-- A snapshot only keeps the used part of the declaration's telescope.
 Keep the level indices of its remaining type parameters. -/
@@ -1706,10 +1740,11 @@ def SnapDecl.arity (d : SnapDecl) : Option Nat :=
   if d.levels.isEmpty then none else some d.levels.length
 
 /-- The kernel's name of case analysis into `Sort u`: the recursor, and for
-a type that mentions itself, whose recursor also takes what is known of its
-parts, a definition by it. -/
+a type that mentions itself or one of its group, whose recursor also takes
+what is known of its parts, a definition by it. `us` are the type's own
+levels. -/
 def SnapDecl.casesFn (d : SnapDecl) (u : Nat) (us : List ProofKernel.Univ) : KTerm :=
-  if d.recursive then .constant s!"{d.type}.cases{u}" us else .constant (d.type ++ ".rec") (us ++ [.num u])
+  if d.recursive then .constant s!"{d.type}.cases#{u}" us else .constant (d.type ++ ".rec") (us ++ [.num u])
 
 /-- The fields of each variant at arguments for the parameters. -/
 def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Fields) :=
@@ -1873,9 +1908,13 @@ def Program.closureAt (P : Program) (T : Ty) (b : Bound) : List Bound :=
 def Bound.isAt (J : String) (args : List Ty) (b : Bound) : Bool :=
   b.trait == J && b.args == args
 
-/-- The traits a bound on `I` brings, by name. -/
+/-- The traits a bound on `I` brings, by name: a cycle can give its bounds
+larger arguments at every step, but names only finitely many traits. -/
 def Program.boundClosure (P : Program) (I : String) : List String :=
-  (P.closureAt (.param "Self") { trait := I }).map (·.trait)
+  let supers (b : Bound) : List Bound := match P.traits.find? (·.name == b.trait) with
+    | none => []
+    | some t => t.supers.map fun S => { trait := S.trait }
+  (walkBounds id (fun _ => false) supers (P.traits.length + 1) [{ trait := I }] [] []).1.map (·.trait)
 
 /-- The index positions of a pattern type against a type of the same
 structure, pairwise: each index of a struct, enum or union in `p` with the
@@ -4434,7 +4473,23 @@ partial def Program.snapDecls (P : Program) (banned : List String) : List SnapDe
   let rec go (snaps : List SnapDecl) : List SnapDecl :=
     let next := snaps.filterMap fun d => { P with snaps }.snapTemplate d.name
     if next == snaps then snaps else go next
-  go (names.map fun n => { name := n, isStruct := P.structs.any (·.name == n) })
+  grouped (go (names.map fun n => { name := n, isStruct := P.structs.any (·.name == n) }))
+where
+  /-- Each declaration with its group (`types.group`): those that it reaches
+  through the fields' types and that reach it. -/
+  grouped (snaps : List SnapDecl) : List SnapDecl :=
+    let named := snaps.map fun d => (d.name, (d.variants.flatMap (·.2.snapNames)).eraseDups)
+    let step (reached : List String) : List String :=
+      (reached ++ reached.flatMap fun n => (named.lookup n).getD []).eraseDups
+    let rec close (reached : List String) : List String :=
+      let next := step reached
+      if next.length == reached.length then reached else close next
+    let reach := named.map fun (n, first) => (n, close first)
+    let reaches (a b : String) : Bool := ((reach.lookup a).getD []).contains b
+    let names := (snaps.map (·.name)).eraseDups
+    snaps.map fun d =>
+      let group := names.filter fun n => n == d.name || (reaches d.name n && reaches n d.name)
+      if group.length > 1 then { d with group := group.mergeSort (· ≤ ·) } else d
 
 /-- The constants a kernel term names. -/
 def constantsOf : KTerm → List String
@@ -4462,21 +4517,37 @@ def SnapDecl.inductiveOf (D : TypeDecls) (d : SnapDecl) :
   let self (k : Nat) : KTerm := kapps (kc d.type d.levels) ((List.range n).reverse.map (.bound <| · + k))
   let ctors := variants.map fun (v, ts) =>
     { name := d.ctor v, type := closePi es (ts.foldr (fun (t, _) b => .pi t b) (self ts.length)) : ProofKernel.Ctor }
-  return ({ levelParams? := d.arity, name := d.type, params := n, type := closePi es (.sort (d.levels.foldl ProofKernel.Univ.max (RuntimeModel.productLevel (variants.flatMap Prod.snd)))), ctors }, es, variants.map (·.2))
+  let fieldsLevel := RuntimeModel.productLevel (variants.flatMap Prod.snd)
+  let level := d.levels.foldl ProofKernel.Univ.max fieldsLevel
+  return ({ levelParams? := d.arity, name := d.type, params := n, type := closePi es (.sort level), ctors
+            group := d.group.map (· ++ ".snap") }, es, variants.map (·.2))
 
-/-- Case analysis of a type that mentions itself, into `Sort u`, from the
-type `rec` of its recursor at that universe. The recursor has a motive for
-the type and one for each type its fields nest it in, then a case for each
-constructor of those, which also takes what the motives give for the parts.
-Here the other motives are trivial and what is known of a part is not
-used. -/
+/-- Whether a field's type of a snapshot type's declaration mentions the
+type itself or one of its group. -/
+def mentionsGroup (i : ProofKernel.Inductive) : Bool :=
+  let rec inField : KTerm → Bool
+    | .pi t b => (constantsOf t).any (fun c => c == i.name || i.group.contains c) || inField b
+    | _ => false
+  i.ctors.any (inField ·.type)
+
+/-- What an application applies. -/
+def headOf : KTerm → KTerm
+  | .app f _ => headOf f
+  | t => t
+
+/-- Case analysis of a type that mentions itself or one of its group, into
+`Sort u`, from the type `rec` of its recursor at that universe. The recursor
+has a motive for each type of the group and one for each type their fields
+nest them in, then a case for each constructor of those, which also takes
+what the motives give for the parts. Here the motives of other types are
+trivial and what is known of a part is not used. -/
 def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) (u : Nat)
     (recTy : KTerm) : Except String ProofKernel.Definition := do
   let n := es.length
   let arms := fields.length
   let ps (k : Nat) : List KTerm := (List.range n).reverse.map (.bound <| · + k)
   let self (k : Nat) : KTerm := kapps (kc d.type d.levels) (ps k)
-  let name := s!"{d.type}.cases{u}"
+  let name := s!"{d.type}.cases#{u}"
   -- the parameters, the motive, the arms, the value
   let motive : KTerm := .pi (self 0) (.sort u)
   let armTys := (fields.zip d.variants).mapIdx fun i (ts, v, _) =>
@@ -4491,6 +4562,8 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
   let (triv, star) : KTerm × KTerm := if u == 0 then (kc "True", kc "True.intro")
     else (kc "PUnit" [1], kc "PUnit.unit" [1])
   let mut ty := recTy
+  -- how many of the type's own cases have come
+  let mut own := 0
   for p in ps depth do
     let .pi _ b := ty | throw "the recursor has too few parameters"
     ty := EnumModel.instantiate p b
@@ -4503,28 +4576,27 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
     let .pi A b := ty | break
     -- past the cases comes the value
     if A == self depth then break
-    let arg ← if sortOf A then
-        if args.isEmpty then pure (.bound (arms + 1) : KTerm) else
-          let .pi T _ := A | throw "a motive that takes nothing"
-          pure (.lam T triv)
-      else
-        let rec doms : KTerm → List KTerm
-          | .pi T b => T :: doms b
-          | _ => []
-        let Ts := doms A
-        let motives := (args.takeWhile (·.2)).length
-        let i := args.length - motives
-        if i < arms then
-          let m := (fields.getD i []).length
-          let k := Ts.length
-          pure (Ts.foldr .lam (kapps (.bound (arms - i + k)) ((List.range m).map fun j => .bound (k - 1 - j))))
-        else pure (Ts.foldr .lam star)
-    args := args ++ [(arg, sortOf A)]
-    ty := EnumModel.instantiate arg b
+    if sortOf A then
+      let .pi T _ := A | throw "a motive that takes nothing"
+      args := args ++ [if T == self depth then .bound (arms + 1) else .lam T triv]
+    else
+      let rec doms : KTerm → List KTerm × KTerm
+        | .pi T b => let (Ts, e) := doms b; (T :: Ts, e)
+        | e => ([], e)
+      let (Ts, to) := doms A
+      let k := Ts.length
+      -- a case that gives the motive of the type is one of its own
+      if headOf to == .bound (arms + 1 + k) then
+        let m := (fields.getD own []).length
+        args := args ++ [Ts.foldr .lam
+          (kapps (.bound (arms - own + k)) ((List.range m).map fun j => .bound (k - 1 - j)))]
+        own := own + 1
+      else args := args ++ [Ts.foldr .lam star]
+    ty := EnumModel.instantiate (args.getLastD triv) b
   return { name, levelParams? := d.arity
            type := closePi es (close .pi (.app (.bound (arms + 1)) (.bound 0)))
            value := closeLam es (close .lam
-             (kapps (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) (ps depth ++ args.map (·.1) ++ [.bound 0]))) }
+             (kapps (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) (ps depth ++ args ++ [.bound 0]))) }
 
 /-- The definitions that read a struct's fields. The type of a field that
 names those before it is read at those fields of the value. -/
@@ -4583,42 +4655,51 @@ private partial def want (P : Program) (path : List String) (names : List String
       | some i => if i.after.all s.done.contains && !s.done.contains i.name then ind P path i s else s
       | none => s
 private partial def ind (P : Program) (path : List String) (i : ProofKernel.Inductive) (s : Sequence) : Sequence :=
-  if path.contains i.name then s else
-  let s := want P (i.name :: path) (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)) s
-  if s.done.contains i.name then s else s.push i
+  if path.contains i.name || s.done.contains i.name then s else
+  -- its group stands side by side
+  let group := if i.group.isEmpty then [i]
+    else i.group.filterMap fun n => P.inductives.find? (·.name == n)
+  let types := group.map (·.name)
+  let names := group.flatMap fun m => constantsOf m.type ++ m.ctors.flatMap (constantsOf ·.type)
+  let s := want P (types ++ path) (names.filter (!types.contains ·)) s
+  if types.any s.done.contains then s else group.foldl (·.push ·) s
 private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : Sequence) : Sequence :=
   if s.done.contains d.type || s.banned.contains d.name then s else
-  -- types that contain each other
+  let refused (s : Sequence) : Sequence := { s with banned := s.banned ++ d.members }
+  -- a cycle through a logical type
   if path.contains d.type then
-    { s with banned := s.banned ++ (d.name :: ((path.takeWhile (· != d.type)).filterMap fun c =>
-        (P.snapOwner c).map (·.name))) }
-  else match d.inductiveOf P.types with
-  | .error _ => { s with banned := s.banned ++ [d.name] }
-  | .ok (i, _, _) =>
-    let names := (constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)).filter (!·.startsWith (d.type ++ "."))
-    let recursive := names.contains d.type && i.ctors.any fun k =>
-      (constantsOf k.type).count d.type > 1
-    let s := want P (d.type :: path) (names.filter (· != d.type)) s
+    refused { s with banned := s.banned ++ (path.takeWhile (· != d.type)).filterMap fun c =>
+        (P.snapOwner c).map (·.name) }
+  else
+  let group := d.members.filterMap fun n => P.snaps.find? (·.name == n)
+  let types := group.map (·.type)
+  match group.mapM (·.inductiveOf P.types) with
+  | .error _ => refused s
+  | .ok first =>
+    let names := first.flatMap fun (i, _, _) => constantsOf i.type ++ i.ctors.flatMap (constantsOf ·.type)
+    let names := names.filter fun c => !group.any fun e => c == e.type || c.startsWith (e.type ++ ".")
+    let s := want P (types ++ path) names s
     if s.banned.contains d.name then s else
-    let d := { d with recursive }
+    let group := (group.zip first).map fun (e, i, _, _) => { e with recursive := mentionsGroup i }
     -- again, now that the types it names are known to mention themselves
     -- or not (`SnapDecl.casesFn`)
-    let snaps := P.snaps.map fun e => (s.snaps.find? (·.name == e.name)).getD e
-    match d.inductiveOf { P.types with snaps } with
-    | .error _ => { s with banned := s.banned ++ [d.name] }
-    | .ok (i, es, fields) =>
+    let snaps := P.snaps.map fun e => ((s.snaps ++ group).find? (·.name == e.name)).getD e
+    match group.mapM (·.inductiveOf { P.types with snaps }) with
+    | .error _ => refused s
+    | .ok made =>
     let before := s.definitions
-    let s := s.push i
-    let refused := { s with banned := s.banned ++ [d.name] }
-    let cases : Except String (List ProofKernel.Definition) := if !recursive then pure [] else
-      [0, 1].mapM fun (u : Nat) => do
-        let ty ← ProofKernel.infer P.env before (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) s.inductives P.reserved
-        d.casesDef es fields u ty
-    match cases with
-    | .error _ => refused
-    | .ok cases =>
-      let defs := cases ++ d.getDefs es fields
-      { s with definitions := s.definitions ++ defs, snaps := s.snaps ++ [d]
+    let s := made.foldl (fun s (i, _, _) => s.push i) s
+    let definitionsOf (e : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) :
+        Except String (List ProofKernel.Definition) := do
+      let cases ← if !e.recursive then pure [] else [0, 1].mapM fun (u : Nat) => do
+        let ty ← ProofKernel.infer P.env before (.constant (e.type ++ ".rec") (e.levels ++ [.num u])) s.inductives P.reserved
+        e.casesDef es fields u ty
+      return cases ++ e.getDefs es fields
+    match (group.zip made).mapM fun (e, _, es, fields) => definitionsOf e es fields with
+    | .error _ => refused s
+    | .ok defs =>
+      let defs := defs.flatten
+      { s with definitions := s.definitions ++ defs, snaps := s.snaps ++ group
                done := defs.map (·.name) ++ s.done }
 end
 
@@ -6525,10 +6606,8 @@ def Program.implsOk (P : Program) : Chk Unit := do
       for S in t.supers do
         unless P.traits.any (·.name == S.trait) do
           throw (err "core.check.trait" s!"no trait {S.trait}, a supertrait of {t.name}")
-        if (P.boundClosure S.trait).contains t.name then
-          throw (err "core.check.trait" s!"{t.name} is its own supertrait")
       -- the dictionaries its interface takes are of its supertraits
-      let closure := (t.supers.flatMap fun S => P.closureAt (.param "Self") S).map (·.trait)
+      let closure := t.supers.flatMap fun S => P.boundClosure S.trait
       for S in t.superDicts do
         unless closure.contains S.trait do
           throw (err "core.check.trait" s!"{t.name}'s interface takes a dictionary of {S.trait}, which is not its supertrait")
@@ -7189,6 +7268,11 @@ def Program.check (P : Program) : Chk Unit := do
   for t in P.traits do
     for (m, sig) in t.members do
       once s!"{t.name}::{m}" (t.lead.map (·.name) ++ t.indices.map (·.1)) sig
+  -- Reject cycles by name before following bounds whose arguments may grow.
+  for t in P.traits do
+    for S in t.supers do
+      if (P.boundClosure S.trait).contains t.name then
+        throw { decl := t.name, rule := "core.check.trait", detail := s!"{t.name} is its own supertrait" }
   let P ← P.prepareTypes
   P.argumentsOk (levels := false)
   P.foreignOk

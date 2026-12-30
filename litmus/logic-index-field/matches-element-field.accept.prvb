@@ -1,0 +1,24 @@
+//~ question: May a proposition use `matches!` on a field of an array's element?
+//~ spec: logic.capture, logic.index.list, logic.matches
+
+use std::heap::Slot;
+
+struct Pair { x: Slot<u32>, y: Slot<u64> }
+
+// Writing `a[0].x` and `a[1].y` leaves what is known of the other fields.
+fn main() -> u32 {
+    let mut a: [Pair; 2] = [
+        Pair { x: Slot::Uninit, y: Slot::Uninit },
+        Pair { x: Slot::Uninit, y: Slot::Uninit },
+    ];
+    a[0].x = Slot::Init(1);
+    let _first: @(matches!(a[0].x, Slot::Init(_))) = _;
+    a[1].y = Slot::Init(2);
+    let _all: @(
+        matches!(a[0].x, Slot::Init(_))
+            && matches!(a[0].y, Slot::Uninit)
+            && matches!(a[1].x, Slot::Uninit)
+            && a[1].y === Slot::Init(2)
+    ) = _;
+    0
+}
