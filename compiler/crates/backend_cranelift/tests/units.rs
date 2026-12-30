@@ -49,12 +49,7 @@ fn undefined(unit: &UnitPlan) -> Vec<String> {
     let output = backend.unwrap().emit_unit(&unit.unit(), false).unwrap();
     let object = object::File::parse(&output.object[..]).unwrap();
     let undefined = object.symbols().filter(|s| s.is_undefined());
-    // macOS writes `_name` for a name of C.
-    let c_name = |name: &str| match cfg!(target_os = "macos") {
-        true => name.strip_prefix('_').unwrap_or(name).to_owned(),
-        false => name.to_owned(),
-    };
-    let mut names: Vec<_> = undefined.map(|s| c_name(s.name().unwrap())).collect();
+    let mut names: Vec<_> = undefined.map(|s| s.name().unwrap().to_owned()).collect();
     names.retain(|name| !name.is_empty() && name != "jitter_abort");
     names.sort();
     names

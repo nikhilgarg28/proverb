@@ -599,7 +599,7 @@ const HELP: &str = "usage: proverb test [CARGO OPTIONS] [FILTER ...] [-- HARNESS
   --cache | --no-cache          go on from earlier commands, or do everything again
                                 (default: --cache, and --no-cache with --release)
   --jit | --aot                 compile the tests into memory, or write an executable
-                                (default: --jit on Linux x86-64, and --aot with --release)
+                                (default: --jit where it works, and --aot with --release)
 \
   --no-run | --no-fail-fast
 \
