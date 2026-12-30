@@ -15401,7 +15401,9 @@ impl<'a> Body<'a> {
                 // what the block declares is dropped while it still holds
                 // its permissions, so before a period ends (`values.drop`)
                 if !exit.periods.is_empty() {
-                    self.drop_inside(&exit.place, returned)?;
+                    let held = exit.periods.iter().map(|p| p.held.clone());
+                    let kept: Vec<c::Ty> = returned.iter().cloned().chain(held).collect();
+                    self.drop_inside(&exit.place, &kept)?;
                 }
                 for period in exit.periods.iter() {
                     if !ended.contains_key(&period.place) {
