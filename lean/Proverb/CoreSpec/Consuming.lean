@@ -221,4 +221,26 @@ theorem structural_move (src : PartLaw S.Vs enc accepts A s)
   obtain ⟨read,parts,_⟩ := transport_parts (S := S) src dst marks same
   exact ⟨b,same,fun _ => Coerce.parts_one same,parts,read⟩
 
+/-- The exclusive loan fixes its part count at entry. For each
+replacement with that count, ReturnsAt supplies the reverse witness.
+It is unique and restoring it exchanges the new holdings, without
+requiring any particular contents of padding. -/
+theorem structural_restore (src : PartLaw S.Vs enc accepts A s)
+    (dst : PartLaw S.Vs enc accepts B t) (marks : (u : K.B) → K.Val u → List D)
+    (back : Coerce.ReturnsAt A B) (entry : A.Val) (y : B.Val)
+    (count : (A.parts entry).length = (B.parts y).length) :
+    ∃ x, Coerce.Same A B x y ∧ (∀ a, Coerce.Same A B a y → x = a) ∧
+      Coerce.fields marks B y = Coerce.fields marks A x ∧
+      S.Vs.encode (dst.repr y) = S.Vs.encode (src.repr x) ∧
+      (∀ bs, S.Vs.decode t bs (S.Vs.ghost (dst.repr y)) = some (dst.repr y) →
+        S.Vs.decode s bs (S.Vs.ghost (src.repr x)) = some (src.repr x)) ∧
+      (∀ mem : Mem S.Vs, ∀ frame : Holding S.F,
+        Inv S ⟨mem,join (S.gst (S.Vs.ghost (dst.repr y))) frame⟩ →
+        Inv S ⟨mem,join (S.gst (S.Vs.ghost (src.repr x))) frame⟩) := by
+  obtain ⟨x,same⟩ := back y ⟨entry,count⟩
+  have rev := Coerce.parts_back same
+  obtain ⟨read,parts,hold⟩ := transport_parts (S := S) dst src marks rev
+  have bytes := (PartEncoding.same_encoding dst.toRealizes src.toRealizes rev).1
+  exact ⟨x,same,fun _ h => Coerce.parts_one rev (Coerce.parts_back h),parts,bytes,read,hold⟩
+
 end Proverb.CoreSpec.Kernel.Protection

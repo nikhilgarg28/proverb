@@ -273,3 +273,32 @@ its own existence proof. The implication from a common byte image to a
 permitted move must separately account for construction authority and
 the protected occurrences. The conditional byte selector still needs
 both premises for a general `transmute`.
+
+### 2026-12-30, directional field matches and restoration
+
+A target may forget ordinary data in its padding. In the driver example
+the source has a tag at 0, flags at 1, a code at 2 and a number at 4.
+The target keeps the tag and number. In the reverse direction there is
+no readable field at 1. A target witness containing zero cannot supply
+the missing initialization.
+
+Foundation sees a local type key and byte offset for each accessible
+field. It can propose which fields to forget. Core checks coverage,
+offset, exact type, equality at each retained position and the absence
+of protected obligations at every skipped position. Both the slot and
+the type of an empty array matter. The rule applies only to the explicit
+move and shared read. The symmetric structural key remains unchanged.
+
+The machine proof uses the executable projection algorithm on actual
+field values. Arbitrary contents of target holes are permitted. Changing
+the offset test or letting the planner forget a protected part breaks
+that proof. For mutable records, the individual field codecs and equality
+of the ordered fields give transport both ways and equality of the stored
+images. This still requires the lens equations and all legal edits of the
+target. A one-way projection is insufficient.
+
+For a structural loan the count on entry fixes which replacements are
+reachable. `structural_restore` uses `ReturnsAt` to obtain a unique reverse
+witness at that count, with its exact protected occurrences, encoding and
+holdings. On a single release, `released_snapshot` tracks the reassembled
+snapshot through the actual checker into the final contract.
