@@ -4,8 +4,8 @@ bool_fields.reject.prvb	reject	types.primitive
 declared_n_move_first.prvb	reject	values.moved
 declared_n_read_first.prvb	accept
 expression_arm.accept.prvb	accept
-few.reject.prvb	gap	variant constructor arity
-many.reject.prvb	gap	variant constructor arity
+few.reject.prvb	reject	types.enum
+many.reject.prvb	reject	types.enum
 missing.reject.prvb	reject	types.struct.literal
 move_first.reject.prvb	reject	values.moved
 nested.accept.prvb	accept

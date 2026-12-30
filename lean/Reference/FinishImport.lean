@@ -106,6 +106,13 @@ def variantPath (f : File) (n : Nat) : Option (String × String) := do
     f.kind i == "PathSeg" && (f.nodes i).isEmpty)
   return (← (ident f ty).toOption,← (ident f tag).toOption)
 
+private partial def assignmentPlace (f : File) (n : Nat) :
+    Except String (String × List String) := do
+  if f.kind n == "FieldExpr" then
+    let (root, path) ← assignmentPlace f (← node f n 0)
+    return (root, path ++ [← fieldName f n])
+  return (← simplePath f n, [])
+
 partial def atom (f : File) (n : Nat) : Except String Atom := do
   match f.kind n with
   | "PathExpr" =>
@@ -120,7 +127,9 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     unless f.has n "Minus" do throw "unsupported prefix expression"
     let e ← node f n 0
     integer (f.text (← child f e "Int")) true
-  | "FieldExpr" => return .field (← simplePath f (← node f n 0)) (← fieldName f n)
+  | "FieldExpr" =>
+    let (x,path) ← assignmentPlace f n
+    return match path with | [field] => .field x field | _ => .nested x path
   | "CallExpr" =>
     if let some (ty,tag) := variantPath f (← node f n 0) then
       let args := f.nodes (← child f n "Args")
@@ -168,13 +177,6 @@ def tailAtom (f : File) (b : Nat) : Option Atom := do
 
 -- The CST distinguishes a written semicolon, an expression in tail
 -- position and a control-flow statement with its own braces.
-private partial def assignmentPlace (f : File) (n : Nat) :
-    Except String (String × List String) := do
-  if f.kind n == "FieldExpr" then
-    let (root, path) ← assignmentPlace f (← node f n 0)
-    return (root, path ++ [← fieldName f n])
-  return (← simplePath f n, [])
-
 private def simpleBinder (f : File) (n : Nat) : Except String (Option String) := do
   match f.kind n with
   | "WildPat" => pure none
@@ -207,6 +209,14 @@ private def enumPattern (f : File) (n : Nat) : Except String EnumPattern := do
     | throw "qualified enum variant outside fragment"
   return ⟨f.text typeName,f.text variant,← (f.nodes n).toList.mapM (simpleBinder f)⟩
 
+private def patternRoot (f : File) (n : Nat) : Except String (String × (Tree → Tree)) := do
+  match ← atom f n with
+  | .localVar x => return (x,id)
+  | .field .. | .nested .. => throw "pattern on field place"
+  | value =>
+    let x := "$temporary." ++ toString n
+    return (x,fun body => .bind x value body)
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -228,8 +238,8 @@ where
         if ["WildPat","TuplePat","StructPat"].contains (f.kind pattern) then
           unless !f.has st "Colon" && f.has st "Eq" do throw "annotated or deferred pattern"
           let value ← ns.back?.require "missing pattern initializer"
-          unless f.kind value == "PathExpr" do throw "pattern on temporary initializer"
-          return .letPlace (← letPlacePattern f pattern) (← simplePath f value) (← next ())
+          let (root,wrap) ← patternRoot f value
+          return wrap (.letPlace (← letPlacePattern f pattern) root (← next ()))
         let pat ← child f st "IdentPat"
         let x ← ident f pat
         let annotated := f.has st "Colon"
@@ -245,7 +255,7 @@ where
           let b ← block f cs r false (← child f e "Block")
           return .loop b (← next ())
         | "MatchExpr" =>
-          let root ← simplePath f (← node f e 0)
+          let (root,wrap) ← patternRoot f (← node f e 0)
           let arms := (f.nodes e).drop 1
           if let #[arm] := arms then
             let pat ← node f arm 0
@@ -254,7 +264,7 @@ where
               let b ← node f arm 1
               let body ← if f.kind b == "Block" then block f cs r false b
                 else pure (.statement (← atom f b) .done)
-              return .matchPlace (← letPlacePattern f pat) root body (← next ())
+              return wrap (.matchPlace (← letPlacePattern f pat) root body (← next ()))
           let returns := outer && rest.isEmpty && !f.has st "Semi" && r != .unit
           let arms ← arms.toList.mapM fun arm => do
             unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded or unknown match arm"
@@ -264,8 +274,8 @@ where
               else if returns then pure (.ret (← atom f b))
               else pure (.statement (← atom f b) .done)
             return (pattern,body)
-          if returns then return .matchEnum root arms .done
-          return .matchEnum root arms (← next ())
+          if returns then return wrap (.matchEnum root arms .done)
+          return wrap (.matchEnum root arms (← next ()))
         | "IfExpr" =>
           let (c,l,rhs) ← armParts f e
           -- A final unit statement retains its source join before the
@@ -352,17 +362,20 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
   let body ← block f cs r true (← child f item "Block")
   return (name,{params,result := r,needs := (requires.getD #[]).toList},body)
 
-def derivesCopy (f : File) (n : Nat) : Except String Bool := do
+def classes (f : File) (n : Nat) : Except String (Bool × Bool) := do
   match ((f.nodes n).filter (f.kind · == "Bounds")).toList with
-  | [] => return false
+  | [] => return (false,false)
   | [a] =>
     let #[b] := f.nodes a | throw "aggregate attribute outside fragment"
     let t ← node f b 0
-    unless f.kind b == "Bound" && (← simplePath f t) == "Copy" &&
+    unless f.kind b == "Bound" &&
         (f.children a).toList.map (f.kind ·) ==
           ["Hash","LBracket","Ident","LParen","Bound","RParen","RBracket"] do
       throw "aggregate attribute outside fragment"
-    return true
+    match ← simplePath f t, f.has b "Bang" with
+    | "Copy",false => return (true,false)
+    | "Discard",true => return (false,true)
+    | _,_ => throw "aggregate attribute outside fragment"
   | _ => throw "aggregate attribute outside fragment"
 
 def convert (f : File) : Except String (List Input) := do
@@ -390,7 +403,8 @@ def convert (f : File) : Except String (List Input) := do
       unless ns.all (fun x => ["Bounds","FieldList"].contains (f.kind x)) &&
           !f.isPermRecord n && !f.has n "Logical" do
         throw "record declaration outside fragment"
-      let copy ← derivesCopy f n
+      let (copy,linear) ← classes f n
+      if linear then w := {w with linearNames := name::w.linearNames}
       let fl ← child f n "FieldList"
       let fields ← (f.nodes fl).mapM fun fld => do
         unless f.kind fld == "Field" && (f.nodes fld).size == 1 do throw "record field outside fragment"
@@ -400,7 +414,8 @@ def convert (f : File) : Except String (List Input) := do
       let name ← ident f n
       unless (f.nodes n).all (fun item => ["Bounds","VariantList"].contains (f.kind item)) &&
           !f.has n "Logical" do throw "enum declaration outside fragment"
-      let copy ← derivesCopy f n
+      let (copy,linear) ← classes f n
+      if linear then w := {w with linearNames := name::w.linearNames}
       let variants ← (f.nodes (← child f n "VariantList")).mapM fun item => do
         let tag ← ident f item
         let fields ← match f.nodes item with

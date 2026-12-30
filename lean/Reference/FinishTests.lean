@@ -51,7 +51,7 @@ def declaredChecks : List (String × String) :=
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 198
+#guard corpus.length == 201
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -102,6 +102,9 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "types.array" => part == "array element type"
         | "ops.statement.value" | "ops.statement.result" => part == "statement result"
         | "types.class.copy" => part == "Copy declaration"
+        | "types.enum" => part == "payload count"
+        | "ops.pat.linear" => part == "discardable parts"
+        | "ops.pat.forms" => part == "pattern count"
         | "ops.pat.let-place" => part == "ignored parts"
         | "values.open.owned" => ["owned field access","owned payload access"].contains part
         | "values.match.move" => ["arm payload","ignored parts"].contains part

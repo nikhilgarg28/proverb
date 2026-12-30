@@ -146,6 +146,18 @@ macro "plainWrite" : tactic => `(tactic| (
   · intros; rfl
   · rfl))
 
+macro "ownedPlace" : tactic => `(tactic| first
+  | exact PlaceOk.loc rfl
+  | exact PlaceOk.openField (PlaceOk.loc rfl) rfl
+  | exact PlaceOk.openField (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl)
+
+macro "ownedWrite" : tactic => `(tactic| (
+  plainWrite
+  first
+  | exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩
+  | exact ⟨_,_,_,rfl,rfl,Replace.opened rfl Replace.here,rfl⟩
+  | exact ⟨_,_,_,rfl,rfl,Replace.opened rfl (Replace.opened rfl Replace.here),rfl⟩))
+
 macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.const ConstOk.unit
   | exact OperandOk.const ConstOk.bool
@@ -155,6 +167,8 @@ macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
       rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
+  | exact OperandOk.move (PlaceOk.openField (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl)
+      (fun h => nomatch h) rfl (fragmentValue _ _ _) rfl ⟨by emptyMem,rfl,trivial⟩ (by ownedWrite)
   | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
       rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
 
@@ -257,6 +271,7 @@ macro "callProof" : tactic => `(tactic| (
          · first
            | exact OperandUses.move (PlaceOk.loc rfl)
            | exact OperandUses.move (PlaceOk.openField (PlaceOk.loc rfl) rfl)
+           | exact OperandUses.move (PlaceOk.openField (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl)
            | exact OperandUses.copy (PlaceOk.loc rfl)
            | exact OperandUses.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl)
          · rfl
@@ -470,12 +485,12 @@ elab "rhsProof" : tactic => withMainContext do
     | some ``RVal.replace => `(tactic| (
         apply RValOk.replace
         · opProof
-        · exact PlaceOk.loc rfl
+        · ownedPlace
         · rfl
         · rfl
         · exact ⟨by emptyMem, rfl, trivial⟩
         · rfl
-        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+        · ownedWrite))
     | head => throwError "no right-hand-side proof for {head}"
   withoutRecover (evalTactic tactic)
 
@@ -624,45 +639,34 @@ elab "coreBodyProof" : tactic => withMainContext do
     | some ``Stmt.jump => `(tactic| (apply Checks.jump rfl; arriveProof))
     | some ``Stmt.unpack => `(tactic| (
         apply Checks.unpack
-        · exact PlaceOk.loc rfl
+        · ownedPlace
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
         · exact ⟨by emptyMem,rfl,trivial⟩
-        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+        · ownedWrite))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
         · freshId
         · rfl
         · exact fragmentValue _ _ _))
-    | some ``Stmt.assign =>
-      let place := body.getAppArgs[body.getAppNumArgs - 3]!
-      if place.isAppOf ``Place.field then
-        `(tactic| (
-          apply Checks.assign
-          · exact PlaceOk.openField (PlaceOk.loc rfl) rfl
-          · exact ⟨by emptyMem, rfl, trivial⟩
-          · rfl
-          · rhsProof
-          · rfl
-          · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.opened rfl Replace.here,rfl⟩))
-      else `(tactic| (
+    | some ``Stmt.assign => `(tactic| (
         apply Checks.assign
-        · exact PlaceOk.loc rfl
+        · ownedPlace
         · exact ⟨by emptyMem, rfl, trivial⟩
         · rfl
         · rhsProof
         · rfl
-        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+        · ownedWrite))
     | some ``Stmt.pack => `(tactic| (
         apply Checks.pack
-        · exact PlaceOk.loc rfl
+        · ownedPlace
         · rfl
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
         · exact ⟨by emptyMem, rfl, trivial⟩
-        · plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩))
+        · ownedWrite))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"
   withoutRecover (evalTactic tactic)
