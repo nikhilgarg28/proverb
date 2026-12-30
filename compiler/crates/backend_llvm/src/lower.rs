@@ -1530,6 +1530,25 @@ impl Lower<'_> {
             let ptr = self.stack(l.ty);
             self.locals.push(ptr);
         }
+        // A local that every `return` returns, and that is not a
+        // parameter, lives at the result address from the start: its
+        // writes are the result, and the return has nothing to copy.
+        if matches!(self.abi.result, Pass::Pointer) && !self.abi.foreign {
+            let mut returned = vec![];
+            for s in &self.f.statements {
+                if let Stmt::Return(Operand::Read(p)) = s
+                    && let Some(l) = p.as_local()
+                    && !returned.contains(&l)
+                {
+                    returned.push(l);
+                }
+            }
+            if let [l] = returned.as_slice()
+                && !self.f.params.iter().any(|a| a.local == *l)
+            {
+                self.locals[l.0] = "%a0".into();
+            }
+        }
         let mut next = usize::from(matches!(self.abi.result, Pass::Pointer));
         for (a, pass) in self.f.params.iter().zip(self.abi.args.clone()) {
             if matches!(pass, Pass::Void) {
