@@ -8,13 +8,10 @@
   "entry": "app",
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "depends on itself"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
+    "contains": "needs its own value"
   },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Int { const LEN: usize; type Unsigned: Int; }\nstruct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }\nstruct Pad<C> { c: C }\nstruct K {}\nimpl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }\nimpl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }\nlogic fn size() -> @(size_of<Buf<K>>() === size_of<Buf<K>>()) { refl!() }\nfn main() {}\n"
+    "app/src/main.prvb": "trait Tr2 { type Z; }\ntrait Tr { type Un: Tr2; }\nstruct W<D> { d: D }\nimpl<D: Tr> W<D> { const H: usize = if size_of<<D::Un as Tr2>::Z>() == 0 { 1 } else { 0 }; }\nstruct Buf<D: Tr> { b: [u8; W<D>::H] }\nstruct E<D> { d: D }\nimpl<D: Tr> Tr2 for E<D> { type Z = Buf<D>; }\nstruct Unit {}\nimpl Tr for Unit { type Un = E<Unit>; }\nlogic fn size() -> @(size_of<Buf<Unit>>() === size_of<Buf<Unit>>()) { refl!() }\nfn main() {}\n"
   }
 }

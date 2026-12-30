@@ -8,7 +8,7 @@
   "entry": "app",
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "depends on itself"
+    "contains": "needs its own value"
   },
   "unparsed": {
     "app/src/main.prvb": "a trait constant without a value awaits its grammar"

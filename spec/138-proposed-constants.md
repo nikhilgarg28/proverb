@@ -692,29 +692,34 @@ struct Tag<const K: Kind> {}                          // reject: `Kind` needs `T
 ```
 
 r[core.check.const.value]
-A constant as a const argument is its value once its arguments name no type parameter and no const parameter. The
-kernel checks that the constant's model at these arguments is equal to the value by computation. The arithmetic that found the value is not trusted.
-A constant whose arguments name a hidden type has no value
-(`types.arg.const.hidden`), and an instance that needs one is refused.
+A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
+core gets the values in a table, from a constant and its arguments to the value. For each entry the
+kernel checks by computation that the constant's model at these arguments is the value, where a constant and a size that this
+needs are read from the table too. So the arithmetic that found the value is not trusted. This happens after `core.check.const.order` has accepted the program, so it
+ends. A constant that is not in the table is the same only as itself, and an instance that needs its value is refused, as for a hidden
+type (`types.arg.const.hidden`).
 
 r[core.check.const.order]
-The core judges `const.eval.order` itself for a program that has a constant as a const argument. It starts from each declaration with
-its parameters unknown, and follows whatever a declaration names at the arguments given there: constants, statics,
-types with their sizes and lengths, functions, logic fns, laws and the members of implementations, each with its signature, its body and its proofs. An unknown
-constant leads to nothing. If a constant, a static or a declared type leads back to itself at the same arguments, the program is refused. A
-circle of logic fns and laws alone is judged by their own rules, as today. The limit of
-[gen.recursion](17-generic-declarations.md) holds, and a program that reaches it is refused.
+The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument.
+What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
+what stands behind a pointer, but a pointer needs nothing. These points are added:
 
-No program in which this fails is built, and nothing that it proves counts.
+- The proofs in a declaration are those that the core checks, so a proof that a search has found is among them.
+- A constant as a const argument is followed as that constant at its arguments, also where its value is known.
+- An unknown type is known by every equality that the core's comparison of types uses there.
+- Where a trait value is made, the associated types that its member tables and type records lead to are named as well,
+  and `const.eval.order` is revised in this point.
 
 ```
 trait Int { const LEN: usize; type Unsigned: Int; }
 struct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }
 struct Pad<C> { c: C }
 impl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }
+struct J {}
+impl Int for J { const LEN: usize = 1; type Unsigned = Pad<u32>; }             // accept: Buf<J> needs Pad<u32>::LEN and the size of u32
 
-impl Int for J { const LEN: usize = 1; type Unsigned = Pad<u32>; }
-fn j() -> usize { size_of<Buf<J>>() }                 // accept: it leads to Pad<u32>::LEN and the size of u32
-impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }
-fn k() -> usize { size_of<Buf<K>>() }                 // reject: Buf<K> leads to Pad<Buf<K>>::LEN, and that to the size of Buf<K>
+struct K {}
+impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }          // reject: Buf<K> needs Pad<Buf<K>>::LEN, which needs the size of Buf<K>
+
+struct Block<C: Int> { next: Ptr<Block<C>>, b: [u8; C::LEN] }                  // accept: behind the pointer it needs nothing
 ```
