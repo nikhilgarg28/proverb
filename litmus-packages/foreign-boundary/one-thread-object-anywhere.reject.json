@@ -1,0 +1,17 @@
+{
+  "question": "Is an object that holds an `Rc` rejected where any thread may call the function?",
+  "spec": [
+    "foreign.thread.send",
+    "types.class.send"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::rc::Rc;\nuse std::thread::{Current, ThreadId};\n\npub struct Doc { parts: Rc<u32>, count: u32 }\n\npub extern fn doc_parts(d: &Doc) -> u32 { d.count }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Doc` is not `Send`, and `doc_parts` does not borrow the `Current` of its thread"
+  }
+}

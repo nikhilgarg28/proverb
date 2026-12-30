@@ -1,0 +1,19 @@
+{
+  "question": "Does a hole open a definition that no equation opens?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.unfold.open",
+    "logic.unfold.scope",
+    "logic.hole.principle"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn relation(n: Nat) -> Prop { n === n }\n\nlogic fn stated(m: Nat, n: Nat, h: @(m === n)) -> @(relation(n)) { _ }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "no fact in scope proves what this needs"
+  }
+}

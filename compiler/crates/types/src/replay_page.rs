@@ -250,14 +250,13 @@ impl Page {
         &self,
         cache: &dyn SourceCache,
         entries: impl ExactSizeIterator<Item = Option<&'a Candidate>>,
-    ) -> usize {
-        if self.matches() * 2 < self.count
-            && let Some(bytes) = pack(entries)
-        {
-            cache.write(STAGE, self.key, self.key, [0; 32], bytes);
-            return 1;
-        }
-        0
+    ) -> bool {
+        let bytes = (self.matches() * 2 < self.count).then(|| pack(entries));
+        let Some(bytes) = bytes.flatten() else {
+            return false;
+        };
+        cache.write(STAGE, self.key, self.key, [0; 32], bytes);
+        true
     }
 }
 

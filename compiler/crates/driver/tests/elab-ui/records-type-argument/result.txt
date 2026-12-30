@@ -1,8 +1,2 @@
-exit: 1
-error[P0300]: the compiler does not support generic code at a type that holds typed records yet
-  --> app/main.prvb:12:5
-   |
-12 |     count<HeapStake, x>(kept)
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^ not supported yet
-help: This is a limitation of the compiler, not an error in the program. Please report it with a small example.
-
+exit: 0
+Checked app/main.prvb

@@ -1,0 +1,13 @@
+{
+  "question": "May a function list `Suspend` without an import?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0192",
+  "issue": "issues/names-of-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn later(n: u32) -> u32 needs(&mut Suspend) { n }\n\nfn both(a: u32) -> u32 needs(&mut Suspend) { later(later(a)) }\n"
+  }
+}

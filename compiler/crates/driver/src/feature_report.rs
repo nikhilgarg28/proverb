@@ -1,5 +1,6 @@
 //! Inspect the actual build projection, without source loading or proof checking.
 
+use crate::exit::ExitCode;
 use crate::{
     build_options::{Mode, Options},
     manifest::{self, Member, Resolution},
@@ -10,7 +11,6 @@ use proverb_syntax::configuration::Atom;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::ExitCode;
 
 const HELP: &str = "usage: proverb features [<directory>] [--manifest-path PATH]
        [--workspace | --package NAME] [--lib | --bin NAME]

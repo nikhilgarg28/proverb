@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\nuse std::ops::abort;\n\npub fn end<k: ArenaKey>(a: Arena<k, Malloc>, v: Vec<u8, Arena<k, Malloc>>) needs(&Abort)\n    gives(a: Arena<k, Malloc>, @(a.live() === 0)) { if !a.is_unused() { abort() } }\n"
+    "app/main.prvb": "use std::alloc::{Arena, ArenaKey, Malloc};\nuse std::ops::abort;\n\npub fn end<k: ArenaKey>(mut a: Arena<k, Malloc>, v: Vec<u8, Arena<k, Malloc>>) needs(&Abort)\n    gives(a: Arena<k, Malloc>, @(a.live() === 0)) { if !a.is_unused() { abort() } }\n"
   },
   "error": {
     "path": "app/main.prvb",
