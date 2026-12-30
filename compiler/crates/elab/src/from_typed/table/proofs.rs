@@ -137,7 +137,7 @@ impl Table {
                 let there = mk::bound(st, (fields - 1 - i) as u32);
                 say(st, there)
             };
-            return x.by_cases(st, at, Some(x.ctor));
+            return x.by_cases(cx.k, st, at, Some(x.ctor));
         }
         Some(match op {
             Op::Record(s) => {

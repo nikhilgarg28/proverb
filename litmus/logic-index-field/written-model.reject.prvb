@@ -1,0 +1,20 @@
+//~ question: Is a field of an element refused the value that the element's written model gives a field of that name?
+//~ spec: logic.capture, logic.index.list, types.logical.model.replace
+
+use std::marker::Logical;
+
+#[derive(Logical)]
+pub struct Shown { pub v: Nat }
+
+struct Meter { v: u32 }
+
+impl Model for Meter {
+    type M = Shown;
+    logic fn model(s: Snap<Self>) -> Shown { Shown { v: u32::model(s.v) + 1 } }
+}
+
+fn main() -> u32 {
+    let a: [Meter; 2] = [Meter { v: 1 }, Meter { v: 5 }];
+    let _field: @(a[0].v === 2) = _; //~ error[P0312]: no fact in scope proves what this needs
+    0
+}

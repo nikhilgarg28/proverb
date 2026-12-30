@@ -4,13 +4,13 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, computes, declarations_of, described, sizes};
+use super::super::{FnOrigins, bound_name, computes, declarations_of, described, has_cases, sizes};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
 use crate::entry::{self, Functions};
 use proverb_core::chapter13::lookup::{self, declared};
-use proverb_core::chapter13::snaps::{self, SnapDecl};
+use proverb_core::chapter13::snaps::{self, Eliminator, SnapDecl};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
@@ -1061,8 +1061,9 @@ impl Snapshot {
 
     /// The snapshot types of the structs, enums and unions that the edits
     /// reach, with what the kernel declares for each. None if one that
-    /// mentions itself is another one: its case analysis is written from the
-    /// type of its recursor, which a kernel gives that has admitted it.
+    /// mentions itself or one of its group is another one: its case analysis
+    /// is written from the type of its recursor, which a kernel gives that has
+    /// admitted it.
     fn snapshots(
         &self,
         st: &mut Store,
@@ -1111,13 +1112,14 @@ impl Snapshot {
                 return None;
             }
             d.recursive = read.recursive;
+            d.group.clone_from(&read.group);
             declare(&mut linked, &d);
             found.push(d);
         }
         let mut same = HashSet::new();
         for mut d in found {
             let made = d.inductive(st, linked.types(), None).ok()?;
-            d.recursive = snaps::mentions_itself(&made.inductive);
+            d.recursive = snaps::mentions_group(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
             let old = declared(&program.inductives, &now.name);
@@ -1129,7 +1131,9 @@ impl Snapshot {
             {
                 return None;
             }
-            let kept = old.is_some_and(|old| old.params == now.params && old.ctors == now.ctors);
+            let kept = old.is_some_and(|old| {
+                (old.params, &old.ctors, &old.group) == (now.params, &now.ctors, &now.group)
+            });
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
                 continue;
@@ -1163,9 +1167,13 @@ impl Snapshot {
         let (library, program) = (&assembly.library, &mut assembly.program);
         let of = || Admission::of(library, program);
         let mut admission = assembly.admission.take().unwrap_or_else(of);
-        // Only a whole assembly defines a type's measure.
-        let measured = |ty: &String| admission.has(&sizes::by_name(ty));
-        if old.iter().any(measured) {
+        // What only a whole assembly writes for a type: its measure, and its
+        // case analysis when its recursor has more motives.
+        let written = |ty: &String| {
+            let defined = |name: &String| admission.has(name) && !old.contains(name);
+            defined(&sizes::by_name(ty)) || defined(&Eliminator::Cases.constant(ty, &[], 0).0)
+        };
+        if old.iter().any(written) || now.inductives.iter().any(has_cases) {
             return None;
         }
         let names =

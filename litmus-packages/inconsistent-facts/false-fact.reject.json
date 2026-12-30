@@ -1,0 +1,16 @@
+{
+  "question": "Can a False fact finish an unrelated goal without explicit elimination?",
+  "spec": [
+    "logic.hole.fact"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::logical::{False};\n\nlogic fn unrelated(q: Prop, h: @(False)) -> @(q) { _ }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

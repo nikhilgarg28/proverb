@@ -26,12 +26,15 @@ use proverb_core::chapter13::lookup::{Named, declared, name_key};
 use proverb_core::layered::{Keyed, LayeredMap, LayeredSet, LayeredVec};
 use proverb_core::proof_kernel::{Certified, CheckedLogicEnv, Definition, Definitions};
 use proverb_core::shared::{SharedTerm, SharedTm};
+use proverb_work::graph::components;
 use std::fmt;
 use std::mem;
 use std::sync::{Arc, OnceLock};
 
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::error::{Unfound, Why};
+use proverb_core::chapter13::snaps::Eliminator;
+use proverb_core::proof_kernel::Level;
 use proverb_store::terms::Store;
 use proverb_typed as t;
 
@@ -62,6 +65,7 @@ mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
+mod cycles;
 mod entries;
 mod evidence;
 mod exact;
@@ -154,6 +158,10 @@ const PRED: &str = "$pointerWidthPred";
 struct LogicSignature {
     concrete: c::TmTree,
     symbolic: Option<Box<c::TmTree>>,
+    /// Of a fn that is in a cycle ([`Env::logic_cycles`]), what the others
+    /// need for its calls.
+    #[serde(default)]
+    measured: Option<Box<fuel::Shape>>,
 }
 
 impl LogicSignature {
@@ -354,15 +362,22 @@ pub struct Env {
     /// Whether the snapshot type of a run-time struct, enum or union names the
     /// exact types of its type arguments ([`used_params`]).
     pub exact_params: LayeredMap<String, used_params::ExactParams>,
-    /// The run-time types that have no snapshot type, by path, and, of those
-    /// that contain themselves in a way proofs cannot follow, what keeps
-    /// them from having one ([`no_snapshot`]).
-    pub unnamed: BTreeSet<String>,
+    /// The run-time types that have no snapshot type, and the logical ones
+    /// whose fields do not lower, by path, each with the
+    /// group it is declared in, itself among them, and, of those that contain
+    /// themselves in a way proofs cannot follow, what keeps them from having
+    /// one ([`no_snapshot`]).
+    pub unnamed: BTreeMap<String, BTreeSet<String>>,
     pub no_snapshot: BTreeMap<String, no_snapshot::NoSnapshot>,
     /// How each parameter's declared type fixes its indices, by logic fn
     /// path (`ParamIndices`). A snapshot has no indices, so a call checks
     /// them against its arguments' types here.
     pub param_indices: LayeredMap<String, Vec<Option<ParamIndices>>>,
+    /// Each logic fn that others call and that calls them, with all of these,
+    /// itself among them, in the order of their paths
+    /// (`logic.fn.total.group`).
+    #[serde(default)]
+    pub logic_cycles: LayeredMap<String, Vec<String>>,
     /// The run-time functions whose result's type a call takes from the
     /// declaration: one with proof parts (`-> Option<(x: u32, @(x <
     /// limit))>`), or an index written as a term (`Grant<T, a, {full()}>`).
@@ -675,6 +690,7 @@ impl Env {
         self.used_params.freeze();
         self.exact_params.freeze();
         self.param_indices.freeze();
+        self.logic_cycles.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
         self.field_witnesses.freeze();
@@ -1049,6 +1065,70 @@ pub struct LogicalAdt {
     /// type. Empty for a logical one.
     pub snapshots: BTreeSet<usize>,
     pub ctors: Vec<LogicalCtor>,
+    /// Whether a field has the type inside another, or one that contains it:
+    /// its recursor then has a motive for more than one type, and a `match`
+    /// is written with a definition by it (`core.decl.inductive.cases`).
+    #[serde(default)]
+    pub nested: bool,
+}
+
+impl LogicalAdt {
+    /// Whether a field of the type `ty` is the type itself: at its own
+    /// parameters, and then at its own levels too.
+    fn is_itself(&self, ty: &c::TmTree) -> bool {
+        trees::spine(ty).is_some_and(|(head, _, args)| {
+            let own =
+                |(x, a): (&String, &&c::TmTree)| matches!(a, c::TmTree::Var { x: y } if x == y);
+            head == self.name
+                && args.len() == self.params.len()
+                && self.params.iter().zip(&args).all(own)
+        })
+    }
+
+    /// How many of `fields` have the type itself: a case by induction has a
+    /// hypothesis for each.
+    fn own_fields(&self, fields: &[(String, c::TmTree)]) -> usize {
+        fields.iter().filter(|f| self.is_itself(&f.1)).count()
+    }
+
+    /// How many hypotheses the case with `fields` has in a `match` that uses
+    /// none.
+    fn hypotheses(&self, fields: &[(String, c::TmTree)]) -> usize {
+        match self.for_cases().hypotheses() {
+            true => self.own_fields(fields),
+            false => 0,
+        }
+    }
+
+    /// How a `match` that uses no hypothesis takes a value apart.
+    fn for_cases(&self) -> Eliminator {
+        match self.nested {
+            true => Eliminator::Cases,
+            false => Eliminator::Recursor,
+        }
+    }
+
+    /// Case analysis `by` this into `Sort u`; none for a type of a higher
+    /// universe where it is a definition. The type is named `path`, which is
+    /// not `name` for a model of a higher universe, and is at the levels `us`.
+    fn eliminator(
+        &self,
+        by: Eliminator,
+        path: &str,
+        mut us: Vec<Level>,
+        u: Level,
+    ) -> Option<c::TmTree> {
+        let into = match (by, &u) {
+            (Eliminator::Recursor, _) => 0,
+            (_, Level::Num(n)) if by.goes_into(*n) => *n,
+            _ => return None,
+        };
+        let (name, _) = by.constant(path, &[], into);
+        if by == Eliminator::Recursor {
+            us.push(u);
+        }
+        Some(c::tree::at_levels(&name, us))
+    }
 }
 
 /// A constructor's name and its fields with their types.
@@ -1524,9 +1604,10 @@ impl Env {
             runtime_params: LayeredMap::new(),
             used_params: LayeredMap::new(),
             exact_params: LayeredMap::new(),
-            unnamed: BTreeSet::new(),
+            unnamed: BTreeMap::new(),
             no_snapshot: BTreeMap::new(),
             param_indices: LayeredMap::new(),
+            logic_cycles: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
             source_logic: BTreeMap::new(),
@@ -1595,6 +1676,31 @@ impl Env {
         self.exact_params.extend(exact);
     }
 
+    /// Fills [`Env::logic_cycles`] for the logic fns of `inputs`. A trait's
+    /// members, and an implementation's of one, can be in no such cycle, nor
+    /// can a fn without a measure: each keeps the one it is on a cycle of
+    /// definitions (`logical_cycles`).
+    fn read_logic_cycles(
+        &mut self,
+        inputs: &DeclarationIndex<'_>,
+        implementations: &[(&t::TypedDecl, &t::ImplDecl, &t::TraitRef)],
+    ) {
+        let mut fns: BTreeMap<&str, &t::TypedDecl> = (inputs.functions.iter())
+            .filter(|(_, f)| f.decreases.is_some() && f.body.is_some())
+            .map(|(d, _)| (d.path_of(d.path), *d))
+            .filter(|(path, _)| !self.members.contains_key(*path))
+            .collect();
+        if fns.len() < 2 {
+            return;
+        }
+        for (d, i, _) in implementations {
+            for (_, f) in &i.members {
+                fns.remove(d.path_of(*f));
+            }
+        }
+        self.logic_cycles.extend(cycles::of(&fns));
+    }
+
     /// [`Self::with`], on up to `threads` workers, which never change the
     /// view.
     pub(crate) fn with_inputs(
@@ -1612,6 +1718,17 @@ impl Env {
         // runtime functions without proof parameters leave no work here
         // after their header has been recorded.
         let mut aggregates = Vec::new();
+        // The `Drop` trait's path, wherever its declaration stands: a `drop`
+        // of an implementation for a type with no declaration of its own
+        // (a tuple) is a drop function too.
+        let drop_traits: std::collections::BTreeSet<&str> = decls
+            .iter()
+            .filter_map(|d| {
+                let d = d.borrow();
+                (d.lang.as_deref() == Some("drop") && matches!(d.kind, t::DeclKind::Trait(_)))
+                    .then(|| d.path_of(d.path))
+            })
+            .collect();
         let snapshots = env.model_snapshots(decls);
         let mut implementations = Vec::new();
         let mut traits = Vec::new();
@@ -1734,6 +1851,11 @@ impl Env {
                 t::DeclKind::Impl(i) => {
                     if let Some(tr) = &i.r#trait {
                         implementations.push((d, i, tr));
+                        if drop_traits.contains(d.path_of(tr.r#trait)) {
+                            for (_, f) in &i.members {
+                                env.drop_fns.insert(d.path_of(*f).to_string());
+                            }
+                        }
                     }
                     let path = path.to_string();
                     let members: BTreeMap<String, String> = i
@@ -1950,6 +2072,7 @@ impl Env {
             }
         }
         env.read_used_params(&inputs, &implementations, &aggregates);
+        env.read_logic_cycles(&inputs, &implementations);
         // A value index in a stored type needs an ordinary carrier (mach.type.arg).
         for item in decls {
             let d = item.borrow();
@@ -2306,8 +2429,15 @@ impl Env {
         layouts.place(st, &mut env, true);
         let unnamed = layouts.unnamed.iter().map(|(_, d)| *d);
         let unnamed: Vec<&t::TypedDecl> = unnamed.chain(layouts.pending.iter().copied()).collect();
-        let paths = unnamed.iter().map(|d| d.path_of(d.path).to_string());
-        env.unnamed.extend(paths);
+        env.unnamed.extend(no_snapshot::groups(&unnamed));
+        // a logical one may be left because its proof is about itself
+        // (`types.logical.recursive.contents`), and what contains it need not
+        // be left
+        if !layouts.unshaped.is_empty() {
+            let groups = no_snapshot::groups(&aggregates);
+            let left = layouts.unshaped.iter().map(|d| d.path_of(d.path));
+            (env.unnamed).extend(left.map(|path| (path.to_string(), groups[path].clone())));
+        }
         let explained = no_snapshot::explain(&env, &unnamed);
         env.no_snapshot.extend(explained);
         // Only unresolved witnesses can depend on the receiver's field
@@ -2671,16 +2801,17 @@ fn text_place(name: &str, value: &str) -> c::StaticDecl {
 }
 
 impl deciding::Declarations for Env {
-    fn constructors(&self, name: &str) -> Option<decision::Constructors> {
+    fn constructors(&self, name: &str, by: Eliminator) -> Option<decision::Constructors> {
         if name == "Bool" {
             return Some(decision::Constructors::bool());
         }
         let adt = opening::adt(self, name)?;
         let own = |ty: &c::TmTree| match opening::spine(ty) {
+            _ if !by.hypotheses() => Some(false),
             Some((head, _, _)) if head == name => Some(true),
             // a type inside another type of its own fields has more than one
             // motive
-            _ if ty.constants().contains(name) => None,
+            _ if !by.defined() && ty.constants().contains(name) => None,
             _ => Some(false),
         };
         Some(decision::Constructors {
@@ -2998,7 +3129,16 @@ impl From<Unproved> for SourceError {
         Self {
             file: value.file,
             code: 312,
-            message: SourceMessage::Plain(Unproved::MESSAGE),
+            message: match &value.below {
+                Some(f) => SourceMessage::Text(
+                    format!(
+                        "cannot prove that `{}`'s measure here is less than `{f}`'s",
+                        value.callee
+                    )
+                    .into(),
+                ),
+                None => SourceMessage::Plain(Unproved::MESSAGE),
+            },
             help: value.help(),
         }
     }
@@ -3011,6 +3151,9 @@ pub struct Unproved {
     /// The fn whose `needs` it is; empty for a proof written as `_` or
     /// asked for by `prove!`.
     pub callee: String,
+    /// The fn whose measure that of `callee` is to be below, where that is
+    /// what it proves.
+    pub below: Option<String>,
     /// What the search says of its failure, if anything.
     pub why: Option<String>,
 }
@@ -3023,6 +3166,12 @@ impl Unproved {
         if let Some(why) = &self.why {
             let (first, rest) = why.split_at(why.chars().next().map_or(0, char::len_utf8));
             return format!("{}{rest}.", first.to_uppercase());
+        }
+        if let Some(f) = &self.below {
+            return format!(
+                "`{f}` and `{}` call each other, so each call goes to a smaller measure. Call it at a smaller value, or give one of them a larger measure, such as `2 * n + 1` for `2 * n`.",
+                self.callee
+            );
         }
         if self.callee.is_empty() {
             return "Establish the fact with `needs` or an `if` around it, or write its proof."
@@ -3102,7 +3251,7 @@ pub enum Elaborated {
     /// (`gen.std.decidable-eq`).
     Trait(
         c::TraitDecl,
-        Option<proverb_core::proof_kernel::Inductive>,
+        Option<Box<proverb_core::proof_kernel::Inductive>>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
     /// An implementation of a trait, with the functions of the constants
@@ -3167,6 +3316,17 @@ pub struct Pending {
     /// The declaration, where an error with no hole of its own is shown.
     pub node: t::NodeId,
     pub def: LogicDef,
+}
+
+impl Pending {
+    /// The fns that are defined together with this one, itself among them:
+    /// none where it calls no other that calls it (`logic.fn.total.group`).
+    fn cycle(&self) -> &[fuel::Shape] {
+        match &self.def.fuel {
+            Some(fuel) if fuel.group.len() > 1 => &fuel.group,
+            _ => &[],
+        }
+    }
 }
 
 /// The decider of a logic fn marked `#[decidable]` (`logic.decide.fn`),
@@ -4016,7 +4176,11 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive, deciders))
+            Ok(Elaborated::Trait(
+                trait_decl,
+                inductive.map(Box::new),
+                deciders,
+            ))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -4494,6 +4658,9 @@ impl Layouts<'_, '_> {
                 let before = self.unnamed.len();
                 (self.unnamed).retain(|(name, d)| !env.declare_snapshot(st, d, name));
                 if self.unnamed.len() == before {
+                    env.declare_groups(st, &mut self.unnamed);
+                }
+                if self.unnamed.len() == before {
                     break;
                 }
                 added = true;
@@ -4688,7 +4855,7 @@ fn build_interface(
         // to a default still cannot contain its own witness.
         for (m, md, f) in order::ordered(
             fields,
-            |(_, md, _)| md.path_of(md.path),
+            |(_, md, _)| vec![md.path_of(md.path)],
             |(_, md, _)| {
                 let mut uses: BTreeSet<_> = md.paths.iter().map(|p| &**p).collect();
                 uses.remove(md.path_of(md.path));
@@ -5663,6 +5830,7 @@ fn assemble<'d>(
         p.snaps.push(d);
         p.inductives.push(i);
     }
+    group_logical_types(p.inductives.make_mut());
     p.inductives = inductives_in_order(mem::take(p.inductives.make_mut())).into();
     // what each definition uses, for the search for cycles and for the order
     // Share the ready rows while admission puts them in dependency order.
@@ -5686,6 +5854,7 @@ fn assemble<'d>(
     let mut logic = None;
     let mut sigs = None;
     if !p.snaps.is_empty()
+        || p.inductives.iter().any(has_cases)
         || !open.pending.is_empty()
         || !open.deciders.is_empty()
         || !open.propositions.is_empty()
@@ -5749,21 +5918,78 @@ fn assemble<'d>(
     Ok((p, origins, logic))
 }
 
+/// Give each of `items` that names others that name it the group it is declared
+/// in, in the order of their paths (`core.decl.inductive.group`). A snapshot
+/// type has its group already ([`Env::declare_groups`]).
+fn group_logical_types(items: &mut [proverb_core::proof_kernel::Inductive]) {
+    let index: BTreeMap<&str, usize> = (items.iter().enumerate())
+        .map(|(j, i)| (i.name.as_str(), j))
+        .collect();
+    let uses: Vec<Vec<usize>> = (items.iter())
+        .map(|i| {
+            let used = i.ctors.iter().flat_map(|ctor| ctor.r#type.constants());
+            used.filter_map(|u| index.get(u).copied()).collect()
+        })
+        .collect();
+    let mut groups: Vec<Vec<usize>> = vec![];
+    components(&uses, |group| {
+        if group.len() > 1 {
+            groups.push(group.to_vec());
+        }
+    });
+    for group in groups {
+        let mut names: Vec<String> = group.iter().map(|&j| items[j].name.clone()).collect();
+        names.sort();
+        for j in group {
+            if items[j].group.is_empty() {
+                items[j].group = names.clone();
+            }
+        }
+    }
+}
+
+/// `items`, each after those that its constructors name, with those that are
+/// declared together side by side.
 fn inductives_in_order(
     items: Vec<proverb_core::proof_kernel::Inductive>,
 ) -> Vec<proverb_core::proof_kernel::Inductive> {
-    order::ordered(
-        items,
-        |i| &i.name,
-        |i| {
-            let mut used = BTreeSet::new();
-            for ctor in &i.ctors {
-                used.extend(ctor.r#type.constants());
+    let ordered = order::ordered(
+        declared_together(items),
+        |group| group.iter().map(|i| i.name.as_str()).collect(),
+        |group| {
+            let ctors = group.iter().flat_map(|i| &i.ctors);
+            let mut used: BTreeSet<&str> = ctors.flat_map(|ctor| ctor.r#type.constants()).collect();
+            for i in group {
+                used.remove(i.name.as_str());
             }
-            used.remove(i.name.as_str());
             used
         },
-    )
+    );
+    ordered.into_iter().flatten().collect()
+}
+
+/// `items` by group: each with the types that it is declared with, in the
+/// group's order.
+fn declared_together(
+    items: Vec<proverb_core::proof_kernel::Inductive>,
+) -> Vec<Vec<proverb_core::proof_kernel::Inductive>> {
+    let mut out: Vec<Vec<proverb_core::proof_kernel::Inductive>> = vec![];
+    let mut place: BTreeMap<String, usize> = BTreeMap::new();
+    for i in items {
+        let next = out.len();
+        let at = match i.group.first() {
+            Some(first) => *place.entry(first.clone()).or_insert(next),
+            None => next,
+        };
+        match out.get_mut(at) {
+            Some(group) => group.push(i),
+            None => out.push(vec![i]),
+        }
+    }
+    for group in &mut out {
+        group.sort_by_key(|i| i.group.iter().position(|n| *n == i.name));
+    }
+    out
 }
 
 /// The names an inductive type's declaration uses.
@@ -5842,6 +6068,7 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
     // definitions follow a snapshot type
     let snaps: Vec<String> = p.snaps.iter().map(|d| d.type_name()).collect();
     let mut late: BTreeSet<&str> = snaps.iter().map(String::as_str).collect();
+    late.extend((p.inductives.iter().filter(|i| has_cases(i))).map(|i| i.name.as_str()));
     loop {
         let before = late.len();
         for (name, used) in &uses {
@@ -5922,6 +6149,12 @@ fn in_order<T>(items: &mut Vec<T>, name: impl Fn(&T) -> &str, uses: impl Fn(&T) 
     items.extend(order.iter().filter_map(|&i| left[i].take()));
 }
 
+/// Whether definitions follow the logical type `i`: case analysis on it
+/// (`core.decl.inductive.cases`). A snapshot type has its own.
+fn has_cases(i: &proverb_core::proof_kernel::Inductive) -> bool {
+    c::snaps::owner(&i.name).is_none() && c::snaps::has_more_motives(i)
+}
+
 /// What `p` declares, without its definitions and executable code.
 fn declarations_of(p: &c::Program) -> c::Program {
     c::Program {
@@ -5976,12 +6209,8 @@ fn fill_definitions(
     // Admission reads the data and logic declarations. Keep client
     // executable bodies and signatures out of the temporary program.
     // An inductive that names a definition waits until it is admitted.
-    let waiting: Vec<proverb_core::proof_kernel::Inductive> = p
-        .inductives
-        .iter()
-        .filter(|i| late.contains(&i.name))
-        .cloned()
-        .collect();
+    let waiting = (p.inductives.iter()).filter(|i| late.contains(&i.name));
+    let waiting = declared_together(waiting.cloned().collect());
     let mut search = declarations_of(p).linked_after(base.program);
     search.fns.clear();
     search.bodies.clear();
@@ -6001,8 +6230,25 @@ fn fill_definitions(
     let names_of: Vec<Vec<String>> = propositions.iter().map(|d| d.names()).collect();
     let mut computes = computes::Computes::new(env);
     let mut items: Vec<order::Item<'_>> = vec![];
+    // What a pending definition is at its own turn: a fn that is in a cycle
+    // with others is only its functional, and all of them are defined once
+    // each has that.
+    let functionals = pending.iter().map(|d| match d.cycle() {
+        [] => None,
+        _ => Some(fuel::body_name(&d.name)),
+    });
+    let functionals: Vec<Option<String>> = functionals.collect();
+    let cycles = pending.iter().filter(|d| !d.cycle().is_empty());
+    let cycles = cycles.filter(|d| d.def.fuel.as_ref().is_some_and(|fuel| fuel.me == 0));
+    let cycles = cycles.map(|d| ((d.file, d.node), d.cycle().to_vec()));
+    let cycles: Vec<((u32, t::NodeId), Vec<fuel::Shape>)> = cycles.collect();
+    let bodies_of = |shapes: &[fuel::Shape]| -> Vec<String> {
+        shapes.iter().map(|s| fuel::body_name(&s.path)).collect()
+    };
+    let cycle_bodies: Vec<Vec<String>> = cycles.iter().map(|(_, s)| bodies_of(s)).collect();
     let names = ready.iter().map(|d| d.name.as_str());
-    let names = names.chain(pending.iter().map(|d| d.name.as_str()));
+    let pending_names = pending.iter().zip(&functionals);
+    let names = names.chain(pending_names.map(|(d, f)| f.as_deref().unwrap_or(&d.name)));
     for (name, uses) in names.zip(uses) {
         items.push(order::Item::new([name], uses));
     }
@@ -6018,16 +6264,23 @@ fn fill_definitions(
     for (d, names) in propositions.iter().zip(&names_of) {
         items.push(order::Item::new(names.iter().map(String::as_str), d.uses()));
     }
-    for i in &waiting {
+    for group in &waiting {
         // a term names a snapshot type by its struct, enum or union
-        let of = c::snaps::declared_as(&p.snaps, &i.name);
-        let names = [i.name.as_str()].into_iter();
-        let names = names.chain(of.map(|d| d.name.as_str()));
-        items.push(order::Item::new(names, inductive_uses(i)));
+        let of =
+            |i: &proverb_core::proof_kernel::Inductive| c::snaps::declared_as(&p.snaps, &i.name);
+        let names = group.iter().map(|i| i.name.as_str());
+        let names = names.chain(group.iter().filter_map(of).map(|d| d.name.as_str()));
+        let uses = group.iter().flat_map(inductive_uses).collect();
+        items.push(order::Item::new(names, uses));
     }
     for d in &sizes {
         let uses = d.uses.iter().map(String::as_str).collect();
         items.push(order::Item::new(d.names.iter().map(String::as_str), uses));
+    }
+    for ((_, shapes), bodies) in cycles.iter().zip(&cycle_bodies) {
+        let uses = bodies.iter().map(String::as_str).collect();
+        let names = shapes.iter().map(|s| s.path.as_str());
+        items.push(order::Item::new(names, uses));
     }
     let size_names = sizes
         .iter()
@@ -6066,7 +6319,7 @@ fn fill_definitions(
         propositions
             .iter()
             .flat_map(|d| d.uses())
-            .chain(waiting.iter().flat_map(inductive_uses))
+            .chain(waiting.iter().flatten().flat_map(inductive_uses))
             .collect(),
     );
     let mut placed = 0;
@@ -6074,23 +6327,33 @@ fn fill_definitions(
     p.inductives.make_mut().retain(|i| !late.contains(&i.name));
     let mut waiting: Vec<_> = waiting.into_iter().map(Some).collect();
     let first_size = first_declared + propositions.len() + waiting.len();
+    let first_cycle = first_size + sizes.len();
     for (turn, step) in steps.iter().enumerate() {
         let i = step.item;
+        if let Some(i) = i.checked_sub(first_cycle) {
+            let (at, shapes) = &cycles[i];
+            let value = |body: &String| {
+                let mut all = p.definitions.iter().rev();
+                let d = all.find(|d| d.name == *body).expect("admitted before");
+                c::tree::embed(&d.value)
+            };
+            let values: Vec<_> = cycle_bodies[i].iter().map(value).collect();
+            let mut made = vec![];
+            admit_recursion(st, &mut k, env, sources, *at, shapes, &values, &mut made)?;
+            p.definitions.extend(made);
+            continue;
+        }
         if let Some(d) = i.checked_sub(first_size).map(|i| &sizes[i]) {
-            let rec = format!("{}.rec", d.name);
+            let first = &d.group[0].name;
+            let rec = format!("{first}.rec");
             let stored = |name: &str| env.size_functions(name);
-            let level_params = k.view().level_params_of(&d.name);
-            let made = sizes::definitions(
-                st,
-                &d.name,
-                d.fields.as_deref(),
-                &stored,
-                level_params,
-                |st, u| k.view().recursor_type(st, &rec, u),
-            );
+            let level_params = k.view().level_params_of(first);
+            let made = sizes::definitions(st, &d.group, &stored, level_params, |st, u| {
+                k.view().recursor_type(st, &rec, u)
+            });
             let refused = |name: &str, error| sources.not_admitted(name, error, None);
-            let made = made
-                .map_err(|why| refused(&d.name, c::kernel::Unadmitted::snapshot(&d.name, why)))?;
+            let made =
+                made.map_err(|why| refused(first, c::kernel::Unadmitted::snapshot(first, why)))?;
             for d in made {
                 k.admit_definition_located(st, d.clone())
                     .map_err(|error| refused(&d.name, error))?;
@@ -6112,12 +6375,21 @@ fn fill_definitions(
             }
             placed = p.definitions.len();
             let Some(d) = propositions.get(i) else {
-                let mut ind = waiting[i - propositions.len()].take().unwrap();
-                places.declare(&mut ind);
-                k.admit_inductive(st, ind.clone())
-                    .map_err(|error| sources.not_admitted(&ind.name, error, None))?;
-                if let Some(d) = c::snaps::declared_as(&p.snaps, &ind.name) {
-                    let made = snaps::definitions(st, k.view(), d, search.types());
+                let mut group = waiting[i - propositions.len()].take().unwrap();
+                places.declare(&mut group);
+                k.admit_group(st, group.clone())
+                    .map_err(|error| sources.not_admitted(&group[0].name, error, None))?;
+                for ind in &group {
+                    let made = match c::snaps::declared_as(&p.snaps, &ind.name) {
+                        Some(d) => snaps::definitions(st, k.view(), d, search.types()),
+                        None if has_cases(ind) => {
+                            let rec = format!("{}.rec", ind.name);
+                            c::snaps::logical_cases(st, ind, |st, u| {
+                                k.view().recursor_type(st, &rec, u)
+                            })
+                        }
+                        None => continue,
+                    };
                     let made = made.map_err(|why| {
                         sources.not_admitted(
                             &ind.name,
@@ -6131,7 +6403,7 @@ fn fill_definitions(
                         p.definitions.push(d);
                     }
                 }
-                p.inductives.push(ind);
+                p.inductives.extend(group);
                 continue;
             };
             let at = Some((d.file, d.node));
@@ -6140,7 +6412,7 @@ fn fill_definitions(
                 return unsupported(d.node, "a proposition of this form");
             };
             let mut admit = |st: &mut Store, mut i: proverb_core::proof_kernel::Inductive| {
-                places.declare(&mut i);
+                places.declare(std::slice::from_mut(&mut i));
                 k.admit_inductive(st, i.clone())
                     .map_err(|error| sources.not_admitted(&i.name, error, at))?;
                 p.inductives.push(i);
@@ -6359,8 +6631,13 @@ fn admit_filled(
     let value = c::kernel::lower_closed_at(st, env.type_decls(), value).or_else(refused)?;
     if let Some(shape) = &def.fuel {
         let at = (file, decl);
-        let equation = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
-        if shape.level == 1 {
+        if shape.group.len() > 1 {
+            // the fn itself is defined once each fn of its cycle has this
+            admit_functional(st, k, env, sources, at, shape, value, &mut made)?;
+            return Ok(made);
+        }
+        let equation = admit_measured(st, k, env, sources, at, shape, value, &mut made)?;
+        if shape.own().level == 1 {
             // The standard library's power (language item
             // `logic.pow`): its recursion equations, from its equation,
             // and from them `pow(2, n) = pow2(n)` ([`pow2_lemma`]), by
@@ -6422,11 +6699,9 @@ fn admit_filled(
     Ok(made)
 }
 
-/// Admits the logic fn `name` with a measure (`logic.fn.total`), whose
-/// functional is `functional`: `f.body`, `f.fuel`, `f`, then the equation
-/// `f.unfold`. Gives whether it has that equation: a fn whose body a
-/// congruence does not pass is left without, and `unfold!` of it then finds no
-/// proof. Adds each definition admitted to `made`, in order.
+/// Admits a logic fn with a measure that is in no cycle with others
+/// (`logic.fn.total`), whose functional is `functional`: `f.body`, `f.fuel`,
+/// `f`, then the equation `f.unfold`. Gives whether it has that equation.
 #[allow(clippy::too_many_arguments)]
 fn admit_measured(
     st: &mut Store,
@@ -6434,52 +6709,94 @@ fn admit_measured(
     env: &Env,
     sources: &Sources,
     at: (u32, t::NodeId),
-    name: &str,
     shape: &fuel::Fuel,
     functional: SharedTerm,
     made: &mut Vec<proverb_core::proof_kernel::Definition>,
 ) -> R<bool> {
-    let lower = |st: &mut Store, t: &c::TmTree| {
+    let body = c::tree::embed(&functional);
+    admit_functional(st, k, env, sources, at, shape, functional, made)?;
+    admit_recursion(st, k, env, sources, at, &shape.group, &[body], made)
+}
+
+/// A definition that the recursion of a logic fn at `at` is made of.
+fn fuel_definition(
+    st: &mut Store,
+    env: &Env,
+    at: (u32, t::NodeId),
+    d: &fuel::Def,
+) -> R<proverb_core::proof_kernel::Definition> {
+    let mut lower = |t: &c::TmTree| {
         c::tree::lower_closed_at(st, env.type_decls(), t)
             .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))
     };
-    let mut defs = vec![proverb_core::proof_kernel::Definition {
+    Ok(proverb_core::proof_kernel::Definition {
+        level_params: 0,
+        name: d.name.clone(),
+        r#type: lower(&d.ty)?,
+        value: lower(&d.value)?,
+        opaque_body: false,
+    })
+}
+
+/// Admits `f.body`, the functional of a logic fn with a measure, and adds it
+/// to `made`.
+#[allow(clippy::too_many_arguments)]
+fn admit_functional(
+    st: &mut Store,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    at: (u32, t::NodeId),
+    shape: &fuel::Fuel,
+    functional: SharedTerm,
+    made: &mut Vec<proverb_core::proof_kernel::Definition>,
+) -> R<()> {
+    let name = &shape.own().path;
+    let ty = c::tree::lower_closed_at(st, env.type_decls(), &fuel::body_type(shape))
+        .or_else(|_| unsupported(at.1, "a logic fn the proof checker does not represent"))?;
+    let d = proverb_core::proof_kernel::Definition {
         level_params: 0,
         name: fuel::body_name(name),
-        r#type: lower(st, &fuel::body_type(shape))?,
-        value: functional.clone(),
+        r#type: ty,
+        value: functional,
         opaque_body: false,
-    }];
-    for f in fuel::definitions(name, shape) {
-        defs.push(proverb_core::proof_kernel::Definition {
-            level_params: 0,
-            name: f.name,
-            r#type: lower(st, &f.ty)?,
-            value: lower(st, &f.value)?,
-            opaque_body: false,
-        });
-    }
-    for d in defs {
+    };
+    k.admit_definition_located(st, d.clone())
+        .map_err(|error| sources.not_admitted(name, error, Some(at)))?;
+    made.push(d);
+    Ok(())
+}
+
+/// Admits the recursion that defines the logic fns `shapes`, whose
+/// functionals, `functionals`, are admitted, then each fn, then their
+/// equations. Gives whether they have those: where a congruence does not pass
+/// the body of one they are left without, and `unfold!` of them then finds no
+/// proof. Adds each definition admitted to `made`, in order.
+#[allow(clippy::too_many_arguments)]
+fn admit_recursion(
+    st: &mut Store,
+    k: &mut c::kernel::Admission<'_>,
+    env: &Env,
+    sources: &Sources,
+    at: (u32, t::NodeId),
+    shapes: &[fuel::Shape],
+    functionals: &[c::TmTree],
+    made: &mut Vec<proverb_core::proof_kernel::Definition>,
+) -> R<bool> {
+    for d in fuel::definitions(shapes) {
+        let d = fuel_definition(st, env, at, &d)?;
         k.admit_definition_located(st, d.clone())
-            .map_err(|error| sources.not_admitted(name, error, Some(at)))?;
+            .map_err(|error| sources.not_admitted(&shapes[0].path, error, Some(at)))?;
         made.push(d);
     }
-    if shape.level != 1 {
+    if shapes.iter().all(|shape| shape.level != 1) {
         return Ok(false);
     }
-    let functional = c::tree::embed(&functional);
-    let theorems = fuel::equation(k.view(), st, name, shape, &functional);
-    let Ok(theorems) = theorems else {
+    let Ok(theorems) = fuel::equations(k.view(), st, shapes, functionals) else {
         return Ok(false);
     };
     for t in theorems {
-        let d = proverb_core::proof_kernel::Definition {
-            level_params: 0,
-            name: t.name,
-            r#type: lower(st, &t.ty)?,
-            value: lower(st, &t.value)?,
-            opaque_body: false,
-        };
+        let d = fuel_definition(st, env, at, &t)?;
         if k.admit_definition(st, d.clone()).is_err() {
             return Ok(false);
         }
@@ -6551,7 +6868,7 @@ fn admit_decider(
             let mut made = vec![];
             for (name, shape, value) in [(&name, &shape, &functional), (&ok, &ok_shape, &proof)] {
                 let value = lower(st, value)?;
-                let whole = admit_measured(st, k, env, sources, at, name, shape, value, &mut made)?;
+                let whole = admit_measured(st, k, env, sources, at, shape, value, &mut made)?;
                 // the proof reads the decider by its equation
                 if !whole && *name == d.name {
                     return unsupported(d.node, equation);
@@ -6635,8 +6952,12 @@ fn unfilled(
     let hole = holes.iter().find(|h| h.id == id);
     let node = hole.map_or(node, |h| h.node);
     let unproved = |why| {
-        let callee = hole.map(|h| h.callee.clone()).unwrap_or_default();
-        let e = Unproved { file, callee, why };
+        let e = Unproved {
+            file,
+            callee: hole.map(|h| h.callee.clone()).unwrap_or_default(),
+            below: hole.and_then(|h| h.below.clone()),
+            why,
+        };
         error(node, "a proof", Some(e.into()), false)
     };
     match why {
@@ -7030,6 +7351,20 @@ fn logical_cycles(
         .collect();
     let mut index: BTreeMap<&str, usize> = defs.iter().enumerate().map(|(i, d)| (d.0, i)).collect();
     index.extend(brought.iter().map(|(x, i)| (x.as_str(), *i)));
+    // The fns that are defined by one recursion are the first of them: its
+    // terms name no other by a call (`logic.fn.total.group`).
+    let first_pending = p.definitions.len();
+    let mut cycles: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for d in pending.iter().filter(|d| !d.cycle().is_empty()) {
+        let member = |s: &fuel::Shape| index.get(s.path.as_str()).copied();
+        let members: Vec<usize> = d.cycle().iter().filter_map(member).collect();
+        cycles.insert(members[0], members);
+    }
+    for (&first, members) in &cycles {
+        for &i in members {
+            index.insert(defs[i].0, first);
+        }
+    }
     let mut edges: Vec<Vec<usize>> = uses
         .iter()
         .chain(&others)
@@ -7046,6 +7381,12 @@ fn logical_cycles(
     };
     for (i, uses) in edges.iter_mut().enumerate() {
         uses.extend(asked(i).into_iter().filter(|&used| used == i));
+    }
+    for (&first, members) in &cycles {
+        for &i in members.iter().filter(|&&i| i != first) {
+            let uses = mem::take(&mut edges[i]);
+            edges[first].extend(uses);
+        }
     }
     // Most batches have no cycle, and a search from each definition would
     // walk all that it uses.
@@ -7088,10 +7429,25 @@ fn logical_cycles(
     else {
         return Ok(());
     };
+    if let Some(members) = path.iter().find_map(|i| cycles.get(i)) {
+        let of = |i: usize| &pending[i - first_pending];
+        let names: Vec<String> = members.iter().map(|&i| defs[i].0.to_string()).collect();
+        for &i in members {
+            if let Some(other) = cycles::in_signature(env, defs[i].0, &names) {
+                let at = (of(i).file, of(i).node);
+                let n = names.len();
+                return Err(cycles::signature_names(env, at, defs[i].0, &other, n));
+            }
+        }
+    }
     let declared = path.iter().any(|&i| i >= first_proposition);
     let by_strategy = path
         .iter()
         .any(|&i| asked(i).iter().any(|i| path.contains(i)));
+    // a measure allows calls, not a proof by a fact that is being proved
+    if !by_strategy && let Some(error) = cycles::lacks_measure(env, p, st, &path, &defs) {
+        return Err(error);
+    }
     // a fn, its equation and the proofs in its signature are written at one
     // place: one step of the chain
     let place = |i: usize| defs[i].1.ok_or(defs[i].0);
@@ -7262,7 +7618,7 @@ fn shorten_paths(text: &str) -> String {
 fn in_admission_order(p: &mut c::Program, base: &c::Program) {
     use proverb_core::proof_kernel::{Definition, Inductive};
     enum Item {
-        Inductive(Inductive),
+        Inductives(Vec<Inductive>),
         Definition(Definition),
     }
     let inductives = mem::take(p.inductives.make_mut());
@@ -7277,34 +7633,33 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
         .map(|i| i.name.clone())
         .chain(definitions.iter().map(|d| d.name.clone()))
         .collect();
-    let items: Vec<(String, BTreeSet<String>, Item)> = inductives
+    let items: Vec<(Vec<String>, BTreeSet<String>, Item)> = declared_together(inductives)
         .into_iter()
-        .map(|i| {
-            let used = inductive_uses(&i).into_iter().map(belongs).collect();
-            (i.name.clone(), used, Item::Inductive(i))
+        .map(|group| {
+            let used = group.iter().flat_map(inductive_uses).map(belongs).collect();
+            let names = group.iter().map(|i| i.name.clone()).collect();
+            (names, used, Item::Inductives(group))
         })
         .chain(definitions.into_iter().map(|d| {
             let mut used = d.r#type.constants();
             used.extend(d.value.constants());
             let used = used.into_iter().map(belongs).collect();
-            (d.name.clone(), used, Item::Definition(d))
+            (vec![d.name.clone()], used, Item::Definition(d))
         }))
         .collect();
     let sorted = order::ordered(
         items,
-        |(name, ..)| name,
-        |(name, used, _)| {
-            used.iter()
-                .map(String::as_str)
-                .filter(|u| u != name)
-                .collect()
+        |(names, ..)| names.iter().map(String::as_str).collect(),
+        |(names, used, _)| {
+            let others = used.iter().filter(|u| !names.contains(u));
+            others.map(String::as_str).collect()
         },
     );
     let mut places = Places::after(
         base,
         sorted
             .iter()
-            .filter(|(.., item)| matches!(item, Item::Inductive(_)))
+            .filter(|(.., item)| matches!(item, Item::Inductives(_)))
             .flat_map(|(_, used, _)| used.iter().map(String::as_str))
             .filter(|u| !own.contains(*u))
             .collect(),
@@ -7315,9 +7670,9 @@ fn in_admission_order(p: &mut c::Program, base: &c::Program) {
                 places.define(&d.name);
                 p.definitions.push(d);
             }
-            Item::Inductive(mut i) => {
-                places.declare(&mut i);
-                p.inductives.push(i);
+            Item::Inductives(mut group) => {
+                places.declare(&mut group);
+                p.inductives.extend(group);
             }
         }
     }
@@ -7371,17 +7726,16 @@ impl Places {
         self.names.push(name.to_string());
     }
 
-    /// Place `i` after the last definition it uses, directly or through
-    /// another declaration.
-    fn declare(&mut self, i: &mut proverb_core::proof_kernel::Inductive) {
-        let last = inductive_uses(i)
-            .into_iter()
-            .filter_map(|u| self.at.get(u))
-            .max()
-            .copied();
-        i.after = last.map(|at| self.names[at].clone());
-        if let Some(at) = last {
-            self.put(i, at);
+    /// Place `group`, types that are declared together, after the last
+    /// definition that one uses, directly or through another declaration.
+    fn declare(&mut self, group: &mut [proverb_core::proof_kernel::Inductive]) {
+        let uses = group.iter().flat_map(inductive_uses);
+        let last = uses.filter_map(|u| self.at.get(u)).max().copied();
+        for i in group {
+            i.after = last.map(|at| self.names[at].clone());
+            if let Some(at) = last {
+                self.put(i, at);
+            }
         }
     }
 
@@ -10602,6 +10956,9 @@ struct Seg {
     /// by the local (see `Body::name_values`). A path starts with its
     /// parent's: what a path binds is not bound past its end.
     values: BTreeMap<String, String>,
+    /// The proof that this path hands on under each name that a `let` after
+    /// a form with branches gives it (`fn.contract.tail.branches`).
+    given: BTreeMap<t::LocalId, String>,
 }
 
 impl Seg {
@@ -10611,6 +10968,7 @@ impl Seg {
             flow,
             tail: None,
             values: BTreeMap::new(),
+            given: BTreeMap::new(),
         }
     }
 
@@ -10991,6 +11349,11 @@ struct Body<'a> {
     /// the local each entry on the way goes to (`fn.contract.tail`).
     passed_on: &'a [t::PassedOn],
     passed_to: BTreeMap<t::LocalId, t::LocalId>,
+    /// The proofs that a `let` names of the form with branches at the node,
+    /// until its join point is made.
+    naming: BTreeMap<t::NodeId, Vec<t::LocalId>>,
+    /// Those of each join point, and the form's value.
+    named_at: BTreeMap<String, (Vec<t::LocalId>, Option<String>)>,
     /// The node of the source form being elaborated.
     at: t::NodeId,
     /// The body's locals, and after them one for each value that a `drop`
@@ -12042,6 +12405,8 @@ impl<'a> Body<'a> {
             passed_to: (f.passed_on.iter())
                 .flat_map(|p| p.from.iter().map(|&x| (x, p.local)))
                 .collect(),
+            naming: BTreeMap::new(),
+            named_at: BTreeMap::new(),
             at,
             locals: Cow::Borrowed(&f.locals),
             given_by_drop: BTreeMap::new(),
@@ -14713,6 +15078,7 @@ impl<'a> Body<'a> {
     fn on_path<T>(&mut self, flow: Flow, f: impl FnOnce(&mut Self) -> R<T>) -> R<(T, Seg)> {
         let path = Seg {
             values: self.seg.values.clone(),
+            given: self.seg.given.clone(),
             ..Seg::new(flow)
         };
         let parent = mem::replace(&mut self.seg, path);
@@ -16298,17 +16664,71 @@ impl<'a> Body<'a> {
         let r = self
             .declare_passed_on(e.node)
             .and_then(|()| self.expr_at(e, dest));
+        self.take_named(e.node);
         self.leaving = leaving;
         self.at = outer;
         r
     }
 
-    /// Declare, where the form at `form` stands, the locals of what it hands
-    /// on: the last call of each path writes them (`fn.contract.tail`).
-    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+    /// What the form at `form` hands on.
+    fn passed_by(&self, form: t::NodeId) -> impl Iterator<Item = &'a t::PassedOn> + use<'a> {
         let first = self.passed_on.partition_point(|p| p.form < form);
-        let of_form = self.passed_on[first..].iter();
-        for p in of_form.take_while(|p| p.form == form) {
+        self.passed_on[first..]
+            .iter()
+            .take_while(move |p| p.form == form)
+    }
+
+    fn is_proof_local(&self, x: t::LocalId) -> bool {
+        let ty = self.locals[x.0 as usize].ty;
+        matches!(self.tys.d.ty(ty), t::Ty::Proof(_))
+    }
+
+    /// Name the proof `x` where it stands, for the end of the form with
+    /// branches that this path takes it to.
+    fn give_proof(&mut self, x: t::LocalId) {
+        if let Some(&to) = self.passed_to.get(&x) {
+            self.seg.given.insert(to, self.local(x));
+        }
+    }
+
+    /// The proofs that a `let` names of the form at `form` are facts after it.
+    fn take_named(&mut self, form: t::NodeId) {
+        self.naming.remove(&form);
+        if self.ended() {
+            return;
+        }
+        for p in self.passed_by(form) {
+            if self.is_proof_local(p.local) {
+                if self.level > 0 {
+                    self.scoped_facts.push((self.local(p.local), self.level));
+                }
+                self.contract.push(p.local);
+                self.give_proof(p.local);
+            }
+        }
+    }
+
+    /// The join point `j` ends the form at hand, whose value goes to `dest`:
+    /// it takes the proofs that a `let` names of the form.
+    fn join_named(&mut self, j: &str, dest: &Dest) {
+        if let Some(proofs) = self.naming.remove(&self.at) {
+            let value = match dest {
+                Dest::Place(c::Place::Loc { x }, _) => Some(x.clone()),
+                _ => None,
+            };
+            self.named_at.insert(j.to_string(), (proofs, value));
+        }
+    }
+
+    /// Declare, where the form at `form` stands, the locals of what it hands
+    /// on: the last call of each path writes them (`fn.contract.tail`). A
+    /// proof is named at the form's end instead.
+    fn declare_passed_on(&mut self, form: t::NodeId) -> R<()> {
+        for p in self.passed_by(form) {
+            if self.is_proof_local(p.local) {
+                self.naming.entry(form).or_default().push(p.local);
+                continue;
+            }
             let ty = self.locals[p.local.0 as usize].ty;
             let ty = self.body_ty(form, ty)?;
             self.declare(self.local(p.local), ty);
@@ -17091,7 +17511,21 @@ impl<'a> Body<'a> {
         mut params: Vec<(String, c::LogicalTy)>,
         rest: Closed,
     ) -> R<()> {
-        let (flow, listed) = self.merge(scope, arrivals)?;
+        let (flow, mut listed) = self.merge(scope, arrivals)?;
+        if let Some((proofs, value)) = self.named_at.remove(&j) {
+            for x in proofs {
+                let id = self.next_id;
+                self.next_id += 1;
+                let r#type = self.id(&c::TmTree::Hole { id });
+                params.push((self.local(x), c::LogicalTy::Ty { r#type }));
+            }
+            // what they prove of the form's value is told by its name
+            for l in &mut listed {
+                if l.fields.is_empty() && Some(&l.place) == value.as_ref() {
+                    l.var = self.fresh(common::FORM_VALUE);
+                }
+            }
+        }
         let kept = self.join_kept(&j, &mut params)?;
         self.push(Frame::Join {
             j,
@@ -17138,7 +17572,9 @@ impl<'a> Body<'a> {
     /// finishes, where the facts of its tests still stand: it jumps to `j`,
     /// the end of the form, with the flow `arrival`.
     fn only_branch(&mut self, j: String, live: Arm, arrival: &Flow) -> R<()> {
-        let alone = !self.join_proofs.contains_key(&j) && self.proved_again(&j).is_empty();
+        let alone = !self.join_proofs.contains_key(&j)
+            && !self.named_at.contains_key(&j)
+            && self.proved_again(&j).is_empty();
         // Nested guards introduce no branch locals. Keep them around
         // the continuation, so a surviving short-circuit path keeps
         // the facts for every operand it actually tested.
@@ -17939,6 +18375,7 @@ impl<'a> Body<'a> {
     /// Where `dest` is the body's result, make the join point `j` carry
     /// the `gives` at the result's value there.
     fn result_join(&mut self, j: &str, dest: &Dest) {
+        self.join_named(j, dest);
         let (Dest::Place(c::Place::Loc { x }, _), Some(r), Some(rg)) =
             (dest, &self.result_temp, &self.result_gives)
         else {
@@ -18044,6 +18481,16 @@ impl<'a> Body<'a> {
 
     /// The same, with the proofs `args` it carries.
     fn jump_with(&mut self, j: String, mut args: Vec<c::LArg>) -> c::Stmt {
+        for x in self
+            .named_at
+            .get(&j)
+            .map_or(vec![], |named| named.0.clone())
+        {
+            let given = self.seg.given.get(&x).cloned();
+            let x = given.unwrap_or_else(|| self.local(x));
+            let t = self.id(&c::TmTree::Var { x });
+            args.push(c::LArg::Term { t });
+        }
         self.leave_kept(&j, &mut args);
         c::Stmt::Jump { j, args }
     }
@@ -19723,6 +20170,7 @@ impl<'a> Body<'a> {
                 self.scoped_facts.push((x, self.level));
             }
             self.contract.push(g.local);
+            self.give_proof(g.local);
         }
         for (i, g) in values.iter().enumerate() {
             let part = c::Place::Field {
@@ -20749,6 +21197,7 @@ impl<'a> Body<'a> {
                         };
                         *name = self.local(g.local);
                         self.contract.push(g.local);
+                        self.give_proof(g.local);
                     }
                 }
                 value_slots.sort_unstable();

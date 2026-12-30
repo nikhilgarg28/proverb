@@ -47,10 +47,10 @@ use super::linear::Eliminator;
 use super::readings::{Scoped, follows, reading};
 use super::term::{
     Along, At, Sought, Tm, abstract_term, aligned, any, applied_after, args_of, beta_head,
-    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts,
-    field, has_loose, head, head_const, holds, is_const, is_nat, konst, lets, negation, occurs, pi,
-    plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used, value_parts,
-    visit,
+    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, elimination,
+    eliminator, eq_at, eq_parts, field, has_loose, head, head_const, holds, into, is_const,
+    is_elimination, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
+    spine, split_last, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps, open_bodies};
 
@@ -149,11 +149,6 @@ pub(super) fn first_same(
 fn known_cases(st: &Store, t: Tm) -> bool {
     matches!(st.tm_view(head(st, t)), View::Cases { t, .. }
         if matches!(st.tm_view(t), View::Variant { .. }))
-}
-
-/// Whether `t` is a recursor applied.
-fn is_rec(st: &Store, t: Tm) -> bool {
-    head_const(st, t).is_some_and(|h| h.ends_with(".rec"))
 }
 
 /// `t` with its head reduced under `l`, where it reduces.
@@ -2483,7 +2478,7 @@ fn moved_to_arm(
     if !moved {
         return None;
     }
-    while is_rec(st, t)
+    while is_elimination(st, t)
         && let Some(arm) = arm_at(k, st, l, t)
         && arm != t
     {
@@ -2504,7 +2499,7 @@ fn computed_at_known(
     kept: &mut Moved,
 ) -> Option<Tm> {
     let t = zeta_head(st, t);
-    (moved || is_rec(st, t)).then(|| computed(k, st, l, t, &mut kept.computed))
+    (moved || is_elimination(st, t)).then(|| computed(k, st, l, t, &mut kept.computed))
 }
 
 /// What reading one scope along equations says of terms, for the next scope:
@@ -3075,7 +3070,7 @@ fn derive_reporting(
     // A `match` goal on a known value is its arm: the recursor, or the
     // case analysis of a snapshot, reduces by iota, unfolding no
     // definition.
-    if (is_rec(st, goal) || known_cases(st, goal))
+    if (is_elimination(st, goal) || known_cases(st, goal))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
         // with the matches and fields of written-out values inside it
@@ -3850,12 +3845,14 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
                 && !occurs(st, t, elements)
                 && !occurs(st, t, bound);
         }
-        let Some(ind) = rec.strip_suffix(".rec").and_then(|name| k.inductive(name)) else {
+        let Some((name, _)) = eliminator(rec, levels, 1) else {
+            return false;
+        };
+        let Some(ind) = k.inductive(name) else {
             return false;
         };
         let params = ind.params as usize;
-        if levels.last() != Some(&1)
-            || ind.ctors.len() != 1
+        if ind.ctors.len() != 1
             || args.len() != params + 2
             || args.iter().any(|a| occurs(st, t, *a))
         {
@@ -3967,13 +3964,13 @@ fn opened_matches(
     let eqs = case_values(k, st, l);
     let mut moves = Moves::new(st, None, &eqs, Moved::default());
     for (x, a) in l {
-        let Some(p) = prop_of(a).filter(|p| is_rec(st, *p)) else {
+        let Some(p) = prop_of(a).filter(|p| is_elimination(st, *p)) else {
             continue;
         };
         let x = mk::var(st, x);
         let (p, pf, _) = moves.fact(st, p, x, 0);
         let mut t = p;
-        while is_rec(st, t)
+        while is_elimination(st, t)
             && let Some(r) = reduce_head(k, st, l, t)
         {
             t = r;
@@ -3981,7 +3978,7 @@ fn opened_matches(
         // a snapshot's payload, read off the pair it is written as
         let t = pair_parts(st, t, &mut FxMap::default());
         // a match left stuck on its value does not compute
-        if (t != p || pf != x) && !is_rec(st, t) {
+        if (t != p || pf != x) && !is_elimination(st, t) {
             opened.push((format!("$open.{}", opened.len()), t, pf));
         }
     }
@@ -4669,9 +4666,15 @@ impl<'p> CtorValue<'p> {
     }
 
     /// The constructor `j`'s field types at the parameters, each under the
-    /// fields before it, and how many fields are recursive; `None` for a
-    /// recursive field under arguments.
-    pub(super) fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
+    /// fields before it, and for how many of them its case has an induction
+    /// hypothesis, if it has `hypotheses`; `None` then for a field that has
+    /// the type inside another.
+    pub(super) fn telescope(
+        &self,
+        st: &mut Store,
+        j: usize,
+        hypotheses: bool,
+    ) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
         let t = c::tree::id(st, &declared);
         let mut t = c::instantiate_levels(st, t, &self.levels)?;
@@ -4683,7 +4686,7 @@ impl<'p> CtorValue<'p> {
         }
         let mut recursive = 0;
         let me = mk::c(st, &self.ind.name, &self.levels);
-        while let Some((domain, body)) = pi(st, declared) {
+        while hypotheses && let Some((domain, body)) = pi(st, declared) {
             if head_const(st, domain) == Some(&self.ind.name) {
                 recursive += 1;
             } else if occurs(st, me, domain) {
@@ -4710,14 +4713,16 @@ impl<'p> CtorValue<'p> {
     /// when `only` names one.
     pub(super) fn by_cases(
         &self,
+        k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         at: impl Fn(&mut Store, usize, usize) -> Tm,
         only: Option<usize>,
     ) -> Option<Tm> {
         let sort = mk::sort(st, 0);
+        let by = c::snaps::Eliminator::for_cases(k.types(), self.ind);
         let mut minors = vec![];
         for j in 0..self.ind.ctors.len() {
-            let (mut fields, recursive) = self.telescope(st, j)?;
+            let (mut fields, recursive) = self.telescope(st, j, by.hypotheses())?;
             let body = match only {
                 Some(o) if o != j => konst(st, "True"),
                 _ => {
@@ -4732,11 +4737,9 @@ impl<'p> CtorValue<'p> {
         let name = mk::c(st, &self.ind.name, &self.levels);
         let self_ty = mk::apps(st, name, self.params.iter().copied());
         let motive = mk::lam(st, self_ty, sort);
-        let mut levels = self.levels.clone();
-        levels.push(1);
-        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &levels);
         let value = mk::bound(st, 1);
         let args = self.params.iter().copied().chain([motive]);
+        let rec = by.at(st, &self.ind.name, &self.levels, 1);
         Some(mk::apps(st, rec, args.chain(minors).chain([value])))
     }
 }
@@ -4816,7 +4819,7 @@ pub(super) fn constructors_differ(
         }
         let left = x.ctor;
         let at = |st: &mut Store, j, _| konst(st, if j == left { "True" } else { "False" });
-        let Some(motive) = x.by_cases(st, at, None) else {
+        let Some(motive) = x.by_cases(k, st, at, None) else {
             continue;
         };
         let intro = konst(st, "True.intro");
@@ -4906,7 +4909,7 @@ pub(super) fn injections_of(
         if x.ctor != y.ctor {
             continue;
         }
-        let Some((tys, _)) = x.telescope(st, x.ctor) else {
+        let Some((tys, _)) = x.telescope(st, x.ctor, false) else {
             continue;
         };
         for (i, &fty) in tys.iter().enumerate() {
@@ -4930,7 +4933,7 @@ pub(super) fn injections_of(
                 let field = (k - 1 - i) as u32;
                 tm!(st, ["Eq" @[u] fty xi {field}])
             };
-            let Some(motive) = x.by_cases(st, at, Some(x.ctor)) else {
+            let Some(motive) = x.by_cases(k, st, at, Some(x.ctor)) else {
                 continue;
             };
             let refl = tm!(st, ["Eq.refl" @[u] fty xi]);
@@ -5439,7 +5442,7 @@ fn field_reader(
         fields: vec![],
         written: None,
     };
-    let (fields, _) = value.telescope(st, 0)?;
+    let (fields, _) = value.telescope(st, 0, false)?;
     if fields.len() != n || fields.iter().any(|f| has_loose(st, *f)) {
         return None;
     }
@@ -5448,9 +5451,12 @@ fn field_reader(
     for f in fields.iter().rev() {
         case = mk::lam(st, *f, case);
     }
-    let mut levels = value.levels;
-    levels.push(k.sort_of(st, l, &fields[i])?);
-    let rec = mk::c(st, &format!("{}.rec", ind.name), &levels);
+    let by = c::snaps::Eliminator::for_cases(k.types(), ind);
+    let u = k.sort_of(st, l, &fields[i])?;
+    if !by.goes_into(u) {
+        return None;
+    }
+    let rec = by.at(st, &ind.name, &value.levels, u);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 
@@ -5474,9 +5480,10 @@ fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<
     let [.., motive, case] = *args else {
         return None;
     };
-    // The final recursor level is the sort of the field being read.
-    let level = *levels.last()?;
-    if !name.ends_with(".rec") || level == 0 || args.iter().any(|&a| has_loose(st, a)) {
+    // The sort of the field being read.
+    let (_, by) = c::snaps::Eliminator::read(name)?;
+    let level = into(name, by, levels)?;
+    if level == 0 || args.iter().any(|&a| has_loose(st, a)) {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -5575,7 +5582,7 @@ fn reduces_to_false(
     t: Tm,
 ) -> bool {
     let t = zeta_head(st, t);
-    is_rec(st, t) && reduce_head(k, st, l, t).is_some_and(|r| is_const(st, r, "False"))
+    is_elimination(st, t) && reduce_head(k, st, l, t).is_some_and(|r| is_const(st, r, "False"))
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the
@@ -5658,12 +5665,9 @@ fn returned_match(
     // a fact in a conjunction, too
     let parts = known.iter().filter(|part| !props.contains(part));
     for &(proof, fact) in props.iter().chain(&tags).chain(parts) {
-        let Some((rec, levels, args)) = spine(st, fact) else {
+        let Some((.., args)) = elimination(st, fact, 1) else {
             continue;
         };
-        if !rec.ends_with(".rec") || levels.last() != Some(&1) {
-            continue;
-        }
         // A generic enum maps its payloads with explicit cases. The
         // resulting certificate is checked against the original goal.
         let Some((model, t)) = args.last().and_then(|m| Some((*m, modeled(st, *m)?))) else {
@@ -5816,7 +5820,7 @@ fn written_tags(
         };
         let ctor = written.ctor;
         let at = |st: &mut Store, j, _| konst(st, if j == ctor { "True" } else { "False" });
-        let Some(motive) = written.by_cases(st, at, None) else {
+        let Some(motive) = written.by_cases(k, st, at, None) else {
             continue;
         };
         let intro = konst(st, "True.intro");
@@ -5868,7 +5872,7 @@ fn computed(
         // a projection or match of what is now a value written out
         // computes too
         let eliminates = spine(st, r).is_some_and(|(h, _, args)| {
-            (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
+            (h == "PSigma.fst" || h == "PSigma.snd" || c::snaps::eliminates(h).is_some())
                 && match Eliminator::named(k, st, h) {
                     Some(by) => args.get(by.of()),
                     None => args.last(),
@@ -6112,9 +6116,7 @@ fn read_match(
     known: &Facts,
     (mut g, mut f): (Tm, Tm),
 ) -> Option<(Tm, Tm)> {
-    if !spine(st, f).is_some_and(|(r, lv, _)| r.ends_with(".rec") && lv == [1]) {
-        return None;
-    }
+    elimination(st, f, 1)?;
     let mut moved = false;
     // each round reads one more known value, then computes
     for _ in 0..MATCH_ROUNDS {
@@ -6707,6 +6709,7 @@ mod comparison_tests {
         };
         let mut program = c::prelude().clone();
         program.inductives.push(Inductive {
+            group: vec![],
             level_params: 0,
             name: "test::S".into(),
             params: 0,
@@ -6859,6 +6862,7 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            group: vec![],
             level_params: 0,
             name: name.into(),
             params: 0,
