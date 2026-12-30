@@ -1,0 +1,10 @@
+//~ question: Can a program make a second handle to the storage of a shared type?
+//~ spec: static.shared
+//~ rfc: 0134
+
+use std::marker::{Global, Stored};
+use std::sync::Atomic;
+
+fn second(p: Ptr<Stored<u64, ()>>) -> Atomic<u64> {
+    <Atomic<u64> as Global>::at(p) //~ error[P0229]: only the use of a static calls `at`
+}

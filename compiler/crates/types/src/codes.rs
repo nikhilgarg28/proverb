@@ -84,6 +84,9 @@ pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
 /// `types.owner.circle`: a type whose value could own itself
 pub const OWNER_CIRCLE: Code = Code(338);
+/// `static.shared`: an implementation of `Global` that keeps its value
+/// elsewhere, or that nothing vouches for
+pub const GLOBAL_IMPL: Code = Code(340);
 /// `gen.recursion`: a declared type that uses itself at ever larger types;
 /// elaboration reports the calls that do
 pub const GROWING_RECURSION: Code = Code(237);

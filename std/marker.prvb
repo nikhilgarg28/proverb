@@ -3,3 +3,31 @@
 // `Closed` are declared by `mod.std.builtin` and have no source.
 
 pub use foundation::marker::{Drop, OneThread};
+
+// A type that a `static` may have although it changes (`static.shared`): what
+// is written after `=` is a `Start`, and the static's name is the handle to
+// its storage.
+//
+//     static NEXT: Atomic<u64> = 0;
+//
+// Outside std an implementation is `trusted`: its handle is all that reaches
+// the storage, two handles made from one place are the same one, and zero
+// bytes are a good `state`.
+#[attr(Lang { item: "mem.global" })]
+pub trait Global {
+    // What is written after `=`.
+    type Start;
+    // Where it is kept: a `Stored<Self::Start, T>`.
+    type Storage;
+
+    // The handle to the storage. Only the use of a static calls it.
+    fn at(place: Ptr<Self::Storage>) -> Self;
+}
+
+// The storage of a shared static: the written value, and what else its type
+// needs, which has only zero bytes at first.
+#[attr(Lang { item: "mem.stored" })]
+pub struct Stored<S, T> {
+    pub start: S,
+    pub state: T,
+}

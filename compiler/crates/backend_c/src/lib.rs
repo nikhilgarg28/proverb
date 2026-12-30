@@ -450,6 +450,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
+                // no part of the storage: `initializer` leaves it out
+                Operand::Unit => "0".into(),
                 _ => unreachable!("verified static initializer"),
             })
         };

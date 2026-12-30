@@ -1,0 +1,17 @@
+//~ question: May a type of a program be the type of a shared static?
+//~ spec: static.shared
+//~ rfc: 0134
+
+use std::marker::{Global, Stored};
+
+pub struct Mine { pub n: u32 }
+
+impl Global for Mine {
+    type Start = u32;
+    type Storage = Stored<u32, ()>;
+    trusted "nothing is read or written through it" fn at(place: Ptr<Stored<u32, ()>>) -> Mine { Mine { n: 1 } }
+}
+
+static ONE: Mine = 7;
+
+fn n() -> u32 needs(&std::perm::Globals) { ONE.n }

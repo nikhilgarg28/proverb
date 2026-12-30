@@ -1,0 +1,49 @@
+//~ exit 42
+// Statics that change through a shared handle (`static.shared`): in loops,
+// before an early return, as the head of a match and lent twice at once.
+use std::perm::Globals;
+use std::sync::{AcqRel, Atomic, Relaxed, SeqCst};
+
+static SEEN: Atomic<u32> = 0;
+static FLAG: Atomic<bool> = false;
+static LOW: Atomic<i8> = -3;
+
+struct Pair { a: u32, b: u32 }
+
+fn early(n: u32) -> u32 needs(&Globals) {
+    let seen = &SEEN;
+    if n > 3 {
+        return seen.fetch_add(100, Relaxed {});
+    }
+    let mut i: u32 = 0;
+    loop {
+        if i == n { break; }
+        let again = &SEEN;
+        let _ = again.fetch_add(1, AcqRel {});
+        i = i.wrapping_add(1);
+    }
+    match FLAG.swap(true, SeqCst {}) {
+        true => seen.load(SeqCst {}),
+        false => 7,
+    }
+}
+
+fn both(x: &Atomic<u32>, y: &Atomic<u32>) -> u32 {
+    x.fetch_add(1, Relaxed {}).wrapping_add(y.fetch_add(1, Relaxed {}))
+}
+
+fn main() -> u32 needs(Globals) {
+    let a = early(2);
+    let b = early(3);
+    let c = early(9);
+    let d = both(&SEEN, &SEEN);
+    let p = Pair { a: SEEN.load(Relaxed {}), b: 1 };
+    if a != 7 { return 1; }
+    if b != 5 { return 2; }
+    if c != 5 { return 3; }
+    if d != 211 { return 4; }
+    if p.a != 107 { return 5; }
+    if LOW.fetch_sub(1, Relaxed {}) != -3 { return 6; }
+    if LOW.load(Relaxed {}) != -4 { return 8; }
+    42
+}

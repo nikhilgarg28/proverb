@@ -34,9 +34,11 @@ const ROOTS: [&str; 4] = ["root.abort", "root.heap", "root.globals", "root.spawn
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
-    let start = world.lang_item("start").map(|id| {
-        let item = world.item(id);
-        (item.file, item.node)
+    // std's two grants: `start` gives the roots to the entry, and
+    // `static.fixed` a static's storage to its handles (`static.shared`)
+    let grants = ["start", "static.fixed"].map(|lang| {
+        let item = world.item(world.lang_item(lang)?);
+        Some((item.file, item.node))
     });
     let sealed = |exempt: &[&str]| Sealed {
         reader,
@@ -63,8 +65,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
     let mut origins = FastMap::default();
     let mut errors = vec![];
     for f in sigs.pending_functions() {
-        // `start` is std's one grant of the roots to the entry
-        if start == Some((f.file, f.node)) {
+        if grants.contains(&Some((f.file, f.node))) {
             continue;
         }
         let decl = reader.node(f.file, f.node);

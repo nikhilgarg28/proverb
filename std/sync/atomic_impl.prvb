@@ -71,6 +71,7 @@ use foundation::logical::{Nat, Snap, bit_and, bit_or, bit_xor, congr, subst, sym
 use foundation::mem::{FULL, Loc, is_pow2, layout_align, layout_align_is_pow2, layout_size};
 use foundation::typed::{Rec, Word, atomic_rec};
 use foundation::perm::Charter;
+use std::sync::fixed::{Fixed, shared_static};
 
 logic fn none() -> HeapStake {
     <HeapStake as Charter>::empty()
@@ -1111,4 +1112,26 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
     end_claim(got);
     end_claim(acquired(more));
     old
+}
+
+// A shared static (`static.shared`): the number lies in the static itself.
+impl<T: Atom + Copy + Typed> Global for Atomic<T> {
+    fn at(place: Ptr<Stored<T, ()>>) -> Atomic<T> {
+        let ptr: Ptr<T> = place.cast();
+        let a = ptr.loc();
+        let Fixed { right, n, sized, rest, ticket, carved, from } = shared_static<T, a>();
+        let ok = shared_ok<T>(shared<T>(), a);
+        let cell =
+            corp::claim<
+                HeapStake,
+                Heap,
+                Loc,
+                Shared<T>,
+                {
+                    shared_cell<T>(a)
+                },
+                a,
+            >(right, shared<T>());
+        Atomic { ptr, a, at: _, cell, n, sized, rest, carved, ticket, from: _ }
+    }
 }

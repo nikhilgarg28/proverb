@@ -536,6 +536,10 @@ impl Sigs {
             crate::send::reach_all(&reader, self);
         }
         crate::implied_equalities(self);
+        let mut changed = changes.collect.iter().chain(&changes.gone);
+        if !functions_only || changed.any(|d| d.kind == K::StaticItem) {
+            crate::statics::find(&reader, self);
+        }
         crate::defaults::lower(&reader, self);
 
         // The reports on these, and on those that asked for an
@@ -614,6 +618,7 @@ impl Sigs {
         self.traits.remove(&id);
         self.interface_fns.remove(&id);
         self.values.remove(&id);
+        self.shared.remove(&id);
         self.props.remove(&id);
         self.aliases.remove(&id);
         self.fn_of_item.remove(&id);
