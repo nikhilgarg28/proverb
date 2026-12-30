@@ -11044,6 +11044,7 @@ struct Body<'a> {
     /// Core sees these moves as a read followed by a clear. Preserve
     /// the distinction for diagnosing a later use of the local.
     opaque_moves: BTreeSet<String>,
+    opaque_parameters: BTreeSet<String>,
     /// Source types of fields that can be listed independently at a join.
     opaque_fields: BTreeMap<String, BTreeMap<Vec<String>, (t::NodeId, t::TyId)>>,
     opaque: &'a [(t::NodeId, t::OpaqueUse)],
@@ -11913,6 +11914,7 @@ impl<'a> Body<'a> {
             exits: BTreeMap::new(),
             used_up: BTreeMap::new(),
             opaque_moves: BTreeSet::new(),
+            opaque_parameters: BTreeSet::new(),
             opaque_fields: BTreeMap::new(),
             moved_reads: vec![],
             leaving: None,
@@ -12053,28 +12055,6 @@ impl<'a> Body<'a> {
     }
 
     fn run(&mut self, b: &t::Block) -> R<Closed> {
-        // Keep the source telescope in the logical context. These definitions
-        // specialize to the witness in Core, but are parameters during search.
-        let mut declared = BTreeSet::new();
-        for (node, u) in self.opaque {
-            let Some((_, params)) = &u.public else {
-                continue;
-            };
-            for (name, ty) in params {
-                if !declared.insert(name.clone()) {
-                    continue;
-                }
-                let Ok(args) = self.tys.type_arg_terms(*node, *ty) else {
-                    continue;
-                };
-                // Readers of nested types can mention layout and exact type
-                // arguments as well as the snapshot and model.
-                let binders = logic::type_var_binders(self.tys.env.pointer_width, name);
-                for ((x, ty), value) in binders.into_iter().zip(args) {
-                    self.let_fact(x, &ty, &value);
-                }
-            }
-        }
         // a logical parameter that is `mut` is a kept binding
         // (`logic.kept`)
         for h in self.contract.clone() {
@@ -13035,7 +13015,20 @@ impl<'a> Body<'a> {
             self.seg.flow.open.remove(x);
         }
         self.wrote(&p);
+        let mut changed = BTreeSet::new();
+        if !self.opaque.is_empty()
+            && let c::RVal::Call { args, .. } = &r
+        {
+            for arg in args {
+                if matches!(arg, c::Arg::Mut { .. } | c::Arg::Muts { .. }) {
+                    changed.extend(lent_roots(arg));
+                }
+            }
+        }
         self.push(Frame::Assign { p, r, value });
+        for x in changed {
+            self.record_local(&x);
+        }
         self.at = value;
     }
 
@@ -14722,6 +14715,7 @@ impl<'a> Body<'a> {
             ..Seg::new(flow)
         };
         let parent = mem::replace(&mut self.seg, path);
+        let parameters = self.opaque_parameters.clone();
         let kept = self.kept.clone();
         let proofs = self.kept_now();
         let facts = self.scoped_facts.len();
@@ -14736,6 +14730,7 @@ impl<'a> Body<'a> {
             self.names[h.0 as usize] = x;
         }
         self.kept = kept;
+        self.opaque_parameters = parameters;
         self.scoped_facts.truncate(facts);
         let path = mem::replace(&mut self.seg, parent);
         Ok((r?, path))
@@ -16254,8 +16249,104 @@ impl<'a> Body<'a> {
     /// Keep the source abstraction on each newly bound witness, including
     /// parts extracted by a pattern from a compound return value.
     fn record_opaque(&mut self, node: t::NodeId, ty: t::TyId, place: &c::Place) {
-        if let Some((public, _)) = self.source_use(node).and_then(|u| u.public.as_ref())
-            && let Ok([domain, range, reader, ..]) = self.tys.type_arg_terms(node, *public)
+        let Some((public, parameters)) = self.source_use(node).and_then(|u| u.public.clone())
+        else {
+            return;
+        };
+        // A witness can mention logical locals (in particular a lifetime
+        // introduced by using). Its telescope starts at the first snapshot
+        // on this path, when the witness is in scope.
+        for (name, concrete) in &parameters {
+            if self.opaque_parameters.contains(name) {
+                continue;
+            }
+            let Ok(args) = self.tys.type_arg_terms(node, *concrete) else {
+                return;
+            };
+            self.opaque_parameters.insert(name.clone());
+            let binders = logic::type_var_binders(self.tys.env.pointer_width, name);
+            for ((x, ty), value) in binders.into_iter().zip(args) {
+                self.let_fact(x, &ty, &value);
+            }
+        }
+        self.record_snapshot(node, ty, public, place);
+        if let Ok(shape) = self.tys.snapshot_shape(node, public) {
+            let mut parts = vec![];
+            self.opaque_parts(node, ty, public, &mut parts);
+            self.record_components(node, &shape, &parts, place);
+        }
+    }
+
+    // Pair source arguments by position before looking through fields.
+    // A field may itself be a compound argument, e.g. M<(S, bool)>.
+    fn opaque_parts(
+        &self,
+        node: t::NodeId,
+        ty: t::TyId,
+        public: t::TyId,
+        parts: &mut Vec<(c::ShapeTree, t::TyId, t::TyId)>,
+    ) {
+        if ty == public || parts.iter().any(|(_, _, p)| *p == public) {
+            return;
+        }
+        if let Ok(s) = self.tys.snapshot_shape(node, public) {
+            parts.push((s, ty, public));
+        }
+        match (self.tys.d.ty(ty), self.tys.d.ty(public)) {
+            (t::Ty::Tuple(ts), t::Ty::Tuple(ps))
+            | (t::Ty::Adt { args: ts, .. }, t::Ty::Adt { args: ps, .. }) => {
+                for (&t, &p) in ts.iter().zip(ps) {
+                    self.opaque_parts(node, t, p, parts);
+                }
+            }
+            (t::Ty::Array { elem: t, .. }, t::Ty::Array { elem: p, .. }) => {
+                self.opaque_parts(node, *t, *p, parts)
+            }
+            _ => {}
+        }
+    }
+
+    // Contracts can project a component without binding it to a local.
+    // Follow the public shape, never selecting fields by representation.
+    fn record_components(
+        &mut self,
+        node: t::NodeId,
+        shape: &c::ShapeTree,
+        parts: &[(c::ShapeTree, t::TyId, t::TyId)],
+        place: &c::Place,
+    ) {
+        let Some(fields) = self.tys.env.fields_of(shape) else {
+            return;
+        };
+        for (f, field) in fields {
+            if !field.any_var(&|x| x.starts_with("$some")) {
+                continue;
+            }
+            let p = c::Place::Field {
+                p: Box::new(place.clone()),
+                f,
+            };
+            if let Some((_, ty, public)) = parts.iter().find(|(s, _, _)| *s == field) {
+                self.record_snapshot(node, *ty, *public, &p);
+            }
+            self.record_components(node, &field, parts, &p);
+        }
+    }
+
+    fn record_snapshot(&mut self, node: t::NodeId, ty: t::TyId, public: t::TyId, place: &c::Place) {
+        let concrete_ty = ty;
+        if let Ok(
+            [
+                domain,
+                range,
+                reader,
+                layout,
+                exact,
+                snap_ty,
+                model_ty,
+                arg_ty,
+            ],
+        ) = self.tys.type_arg_terms(node, public)
             && let Some(t) = self.place_snapshot(place)
             && let Ok(snap) = self.tys.snapshot_type(node, ty)
             && let Ok(model) = self.tys.model_type(node, ty)
@@ -16281,6 +16372,38 @@ impl<'a> Body<'a> {
             let reader = self.id(&reader);
             let ty = c::terms::mk::pi(self.st, domain, range);
             self.let_known(format!("{x}.public"), ty, reader);
+            if !matches!(self.tys.d.ty(public), t::Ty::Param(_)) {
+                let binders = logic::type_var_binders(self.tys.env.pointer_width, &x);
+                for ((name, ty), arg) in binders
+                    .into_iter()
+                    .skip(3)
+                    .zip([layout, exact, snap_ty, model_ty, arg_ty])
+                {
+                    self.let_fact(name, &ty, &arg);
+                }
+            }
+            if let t::Ty::Array { elem, .. } = self.tys.d.ty(public)
+                && let t::Ty::Array { elem: actual, .. } = self.tys.d.ty(concrete_ty)
+                && let Ok([domain, range, reader, ..]) = self.tys.type_arg_terms(node, *elem)
+                && let Ok(snap) = self.tys.snapshot_type(node, *actual)
+                && let Ok(model) = self.tys.model_type(node, *actual)
+                && let Ok(body) = self.tys.model_of(node, *actual, c::TmTree::Bound { i: 0 })
+            {
+                let direct = c::TmTree::Lam {
+                    domain: Arc::new(snap.clone()),
+                    body: Arc::new(body),
+                };
+                let ty = c::TmTree::Pi {
+                    domain: Arc::new(snap),
+                    body: Arc::new(model),
+                };
+                self.let_fact(format!("{x}.direct"), &ty, &direct);
+                let domain = self.id(&domain);
+                let range = self.id(&range);
+                let reader = self.id(&reader);
+                let ty = c::terms::mk::pi(self.st, domain, range);
+                self.let_known(format!("{x}.element"), ty, reader);
+            }
         }
     }
 

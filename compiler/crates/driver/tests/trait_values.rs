@@ -71,7 +71,7 @@ fn main() -> u32 {
 }
 ",
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     assert!(
         !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0310"),
         "{out:?}"
@@ -110,7 +110,7 @@ fn eat<T>(_v: T) {}
         ("let _x: Some<|T: Show + ?Discard| -> T> = 1u32;", "P0311"),
     ] {
         w.write("main.prvb", format!("{prelude} fn main() {{ {body} }}"));
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             !out.status.success() && err.contains(code) && !err.contains("P0907"),
@@ -127,7 +127,7 @@ fn a_returned_payload_borrow_requires_a_borrowed_owner() {
         "main.prvb",
         format!("{src}\nfn owned(m: Message) -> &u32 {{ let Any::<F>(p) = &m; p.1 }}"),
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success() && err.contains("P0307") && !err.contains("P0907"),
@@ -242,7 +242,7 @@ fn end<T: ?Discard>(_v: T) { loop {} }
                 fn main() {{ {body} }}"
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() == expected.is_empty()
@@ -271,7 +271,7 @@ fn opaque_results_hide_singleton_models_and_private_bounds() {
                  fn main() {{ let a = make(); let b = make(); prove!({goal}); }}"
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             assert_eq!(out.status.success(), success, "{witness}, {goal}: {out:?}");
             if !success {
                 assert!(
@@ -295,7 +295,7 @@ fn opaque_results_hide_singleton_models_and_private_bounds() {
         fn main() {}
     ",
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     assert!(
         !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0225"),
         "{out:?}"
@@ -315,7 +315,7 @@ fn a_trait_value_itself_cannot_be_an_impl_receiver() {
         fn main() {}
     ",
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     assert!(
         !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0225"),
         "{out:?}"
@@ -338,7 +338,7 @@ fn main() {{ send(hidden()); }}
 "
             ),
         );
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         assert_eq!(out.status.success(), accepted, "{out:?}");
         if !accepted {
             let error = String::from_utf8_lossy(&out.stderr);
@@ -360,7 +360,7 @@ fn clear(v: &mut Vec<Message, Malloc>) { v.clear(); }
 fn main() {}
 ",
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     let error = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
@@ -404,7 +404,7 @@ fn pass<T: ?Discard>(t:T)->T{t}
         ),
     ] {
         w.write("main.prvb", format!("{prelude} fn main() {{ {body} }}"));
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() == code.is_empty() && err.contains(code) && !err.contains("P09"),
@@ -469,7 +469,7 @@ fn main() {{}}
 "
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() == ok && (ok || err.contains("P0312")) && !err.contains("P09"),
@@ -485,7 +485,7 @@ fn mk() -> Some<|S:Copy|->S> { Empty {} }
 fn main(){let a=mk();let b=mk();prove!(a===b);}
 "#,
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("P0312"));
 }
 #[test]
@@ -510,7 +510,7 @@ fn main() {{}}
 "
             ),
         );
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() == missing.is_empty()
@@ -537,7 +537,7 @@ fn sum<I: Iterator<Item = u32>>(source: I) -> u32 needs(&I::Needs, &mut I::Needs
 fn main() {}
 "#,
     );
-    let out = w.run(&["check", "main.prvb"]);
+    let out = check_opaque(&w);
     assert!(
         out.status.success(),
         "{}",
@@ -598,7 +598,7 @@ fn test(c: bool) {{ {body} }}
 fn main() {{}}"
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() == code.is_empty()
@@ -626,7 +626,7 @@ fn h0() -> Some<|S: Mk| -> S> {{ 3u32 }}
 fn main() -> u32 {{ let m = h0().mk(); let _k = m; m.tag() }}"
             ),
         );
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() == ok && (ok || err.contains("P0310")),
@@ -687,7 +687,7 @@ fn opaque_proofs_agree_with_generic_callers() {
                 fn main(){{}}"
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() == valid
@@ -738,7 +738,7 @@ fn f(c:bool){{{body}}}
 fn main(){{}}"
                 ),
             );
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 out.status.success() == valid
@@ -815,7 +815,7 @@ fn main() {}
             }
         }
         w.write("main.prvb", program);
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         assert!(
             out.status.success(),
             "{witness}: {}",
@@ -853,7 +853,7 @@ fn different<T:Copy>(x:T,y:T)->(r:bool) gives(@(r === true ==> !(x === y))) {{fa
 fn main(){{let a={source};let b={source};{claim}}}"
                     ),
                 );
-                let out = w.run(&["check", "main.prvb"]);
+                let out = check_opaque(&w);
                 let err = String::from_utf8_lossy(&out.stderr);
                 assert!(
                     out.status.success() == ok
@@ -901,13 +901,57 @@ fn main() needs(Heap, Abort) {
 "#
             .replace("VALUE", source),
         );
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         assert!(
             out.status.success(),
             "{source}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+// A successful proof of an unrelated proposition can mask a lost
+// contract. Check the translation itself, even for expected rejections.
+fn check_opaque(w: &Workspace) -> std::process::Output {
+    let out = w
+        .command(&["check", "main.prvb"])
+        .env("PROVERB_TRACE_OPAQUE", "1")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("omitted opaque fact"), "{err}");
+    out
+}
+
+#[test]
+fn opaque_witnesses_may_capture_a_scoped_lifetime() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use std::lifetime::{Lifetime, Ref};
+struct Table { a: u32, b: u32 }
+trait Tag { fn tag(&self) -> u32; }
+impl<k: Lifetime> Tag for Ref<k, Table> { fn tag(&self) -> u32 { 7u32 } }
+fn hide<T: Tag>(t: T) -> Some<|S: Tag| -> S> { t }
+fn main() {
+    let t = Table { a: 5u32, b: 42u32 };
+    using t.lend() as r { let h = hide(r); };
+    using t.lend() as r {
+        let h = if true { hide(r) } else { hide(r) };
+        let other = Table { a: 1u32, b: 2u32 };
+        using other.lend() as r2 { let g = hide(r2); let _x = g.tag(); };
+        let _n = h.tag();
+    };
+}
+"#,
+    );
+    let out = check_opaque(&w);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -919,6 +963,9 @@ struct M<T> { v:T, n:u32 }
 fn same<T:Copy>(x:T) -> (r:T) gives(@(r === x)) { x }
 logic fn id<T:Logical + Copy>(x:T) -> T { x }
 fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
+fn mkm<A:Copy>(x:A) -> (r:M<A>) gives(@(r.v === x)) { M {v:x,n:1} }
+fn sw<A:Copy,B:Copy>(x:A,y:B) -> (r:(B,A)) gives(@(r.0 === y), @(r.1 === x)) { (y,x) }
+fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { p=v; }
 fn main() {}
 "#;
     // Keep witnesses with the same representation as the ordinary fields,
@@ -940,10 +987,36 @@ fn main() {}
         };
         let mut header = prelude.to_string();
         if hidden != "generic" {
-            header.push_str(&format!("fn mk()->Some<|S:Copy|->S>{{{hidden}}}\n"));
+            header.push_str(&format!("fn mk()->Some<|S:Copy|->S>{{{hidden}}}\nfn pair()->Some<|S:Copy|->(S,S)>{{({hidden},{hidden})}}\n"));
         }
         let mut valid = header.clone();
+        let pair = if hidden == "generic" {
+            "(a,c)"
+        } else {
+            "pair()"
+        };
+        let projection = format!("let p={pair}; prove!(id(p.0)===id(p.0));");
         for (i, body) in [
+            projection.as_str(),
+            "let r=mkm(a); prove!(r.v===a);",
+            "let r=sw(a,2u32); prove!(r.1===a); prove!(r.0===2u32);",
+            "let mut x=a; setp(&mut x,c); prove!(x===c);",
+            "let p=[a,c]; let mut i=0usize; while i<2 {let x=p[i];let b=same(x);prove!(b===x);i=i+1;}",
+            "let r=mkm((a,c)); prove!(r.v===(a,c));",
+            "let r=mkm((a,true)); prove!(r.v===(a,true));",
+            "let r=mkm((true,a)); prove!(r.v===(true,a));",
+            "let r=mkm(Some(a)); prove!(r.v===Some(a));",
+            "let p=mkm(a); let r=mkm(p); prove!(r.v===p);",
+            "let p=[a,c]; let r=mkm(p); prove!(r.v===p);",
+            "let r=sw((a,c),2u32); prove!(r.1===(a,c));",
+            "let r=sw(a,c); let s=sw(r.0,r.1); prove!(s.0===a);",
+            "let mut p=M{v:a,n:1}; setp(&mut p.v,c); prove!(p.v===c);",
+            "let mut p=(a,c); setp(&mut p.0,c); prove!(p.0===c);",
+            "let mut p=[a,c]; setp(&mut p[0],c); prove!(p[0]===c);",
+            "let mut p=(a,c); setp(&mut p,(c,a)); prove!(p===(c,a));",
+            "let p=[a,c]; let mut i=0usize; while i<2 {let b=same(p[i]);prove!(b===p[i]);i=i+1;}",
+            "let p=[a,c]; let mut i=0usize; while i<2 {prove!(id(p[i])===id(p[i]));i=i+1;}",
+            "let p=[(a,true),(c,false)]; let mut i=0usize; while i<2 {let x=p[i];prove!(x===p[i]);i=i+1;}",
             "let mut x=a; if n<5 { x=c; } let b=same(x); if n<10 { let m=n+1; } prove!(b===x);",
             "let mut x=a; while n<5 { let b=same(x); prove!(b===x); x=c; } let b=same(x); prove!(x===b);",
             "let mut x=a; while n<5 { x=same(x); } let b=same(x); if n<10 { let m=n+1; }",
@@ -977,7 +1050,7 @@ fn main() {}
             valid.push_str(&caller(i,body));
         }
         w.write("main.prvb", valid);
-        let out = w.run(&["check", "main.prvb"]);
+        let out = check_opaque(&w);
         assert!(
             out.status.success(),
             "{hidden}: {}",
@@ -985,6 +1058,12 @@ fn main() {}
         );
         // Check negatives separately so a failure cannot mask another claim.
         for body in [
+            "let r=mkm(a); prove!(r.v===c);",
+            "let r=sw(a,2u32); prove!(r.1===c);",
+            "let mut x=a; setp(&mut x,c); prove!(x===a);",
+            "let r=mkm((a,c)); prove!(r.v===(c,a));",
+            "let mut p=[a,c]; setp(&mut p[0],c); prove!(p[0]===a);",
+            "let p=[a,c];let mut i=0usize;while i<2 {let b=same(p[i]);prove!(b===a);i=i+1;}",
             "let x=if n<4 {a} else {c}; prove!(x===a);",
             "let p=[a,c]; prove!(p[1]===a);",
             "let p=[(a,false)]; let q=[(a,true)]; prove!(p===q);",
@@ -998,7 +1077,7 @@ fn main() {}
             "let b=same(a); prove!(id(snap!(b))===id(snap!(a)));",
         ] {
             w.write("main.prvb", format!("{header}{}", caller(0, body)));
-            let out = w.run(&["check", "main.prvb"]);
+            let out = check_opaque(&w);
             let err = String::from_utf8_lossy(&out.stderr);
             assert!(
                 !out.status.success() && err.contains("P0312") && !err.contains("P09"),
