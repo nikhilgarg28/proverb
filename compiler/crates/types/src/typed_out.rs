@@ -2186,9 +2186,8 @@ impl<'a> Emit<'a> {
         // a constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
             // a trait's may have none (`const.trait`)
-            let init = crate::constants::initializer(decl).filter(|_| {
-                f.logic || f.trait_owner.is_none() || is_default(f, decl)
-            });
+            let init = crate::constants::initializer(decl)
+                .filter(|_| f.logic || f.trait_owner.is_none() || is_default(f, decl));
             if init.is_none() && f.trait_owner.is_none() {
                 return unsupported(decl, "a constant without an initializer");
             }

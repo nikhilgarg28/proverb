@@ -333,9 +333,7 @@ impl<'a> Declarations<'a> {
             for f in &defaults {
                 let decl = cx.reader.node(f.file, f.node);
                 let decl = decl.constant_named().unwrap_or(decl);
-                if let Err(why) =
-                    crate::constants::is_expression(&cx.reader, sigs, f.file, decl)
-                {
+                if let Err(why) = crate::constants::is_expression(&cx.reader, sigs, f.file, decl) {
                     errors.push(no_value(f.file, f.name_span, why));
                 }
             }

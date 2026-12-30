@@ -112,7 +112,8 @@ impl Index {
     /// cannot.
     fn open_body(&self, resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Diagnostic> {
         let f = &sigs.fns[id.0 as usize];
-        let (kind, private) = Self::held(sigs, id).then(|| self.exposed(resolved, sigs, id, id))??;
+        let (kind, private) =
+            Self::held(sigs, id).then(|| self.exposed(resolved, sigs, id, id))??;
         let name = &f.name;
         let message = format!("the open body of `{name}` names the private {kind} `{private}`");
         let label = format!("some callers of `{name}` cannot name `{private}`");

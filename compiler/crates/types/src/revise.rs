@@ -6,8 +6,8 @@
 
 use crate::associated::Root;
 use crate::items::{
-    AdtSig, ConstantFns, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
-    inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
+    AdtSig, ConstantFns, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig,
+    collect_declaration, inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
 };
 use crate::record::{Dep, Recording};
 use crate::ty::{FastMap, Kind, Store, Ty};
