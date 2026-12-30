@@ -1,0 +1,16 @@
+{
+  "question": "May an initializer reach a constant of an associated type through a constant of another implementation?",
+  "spec": [
+    "const.impl.projected"
+  ],
+  "rfc": "0210",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "associated type"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Int { const BITS: u32; type Unsigned: Int; }\nstruct Pad<C> { c: C }\nstruct Wide<C> { c: C }\nimpl<C: Int> Pad<C> { const SIZE: u32 = C::BITS; }\nimpl<C: Int> Int for Wide<C> { const BITS: u32 = Pad<C::Unsigned>::SIZE; type Unsigned = C; }\nfn main() {}\n"
+  }
+}

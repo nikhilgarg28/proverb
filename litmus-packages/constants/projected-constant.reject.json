@@ -1,15 +1,16 @@
 {
-  "question": "May a type stand for a parameter if a constant that nobody asks for would need itself?",
+  "question": "May an initializer name a constant of an associated type of a type parameter, if nobody asks for the constant?",
   "spec": [
-    "const.eval.order"
+    "const.impl.projected"
   ],
-  "rfc": "0138",
+  "rfc": "0210",
   "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "associated type"
+  },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/main.prvb": "trait Tagged { const N: u32; }\ntrait Family { type Next: Tagged; }\nstruct Wrap<F> { f: F }\nstruct Unit {}\nimpl Family for Unit { type Next = Wrap<Unit>; }\nimpl<F: Family> Tagged for Wrap<F> { const N: u32 = <F::Next as Tagged>::N; }\nfn drop_it<T: Tagged>(x: T) -> u32 { 0 }\nfn main() -> u32 { drop_it(Wrap<Unit> { f: Unit {} }) }\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "a struct value with type arguments, `Wrap<Unit> { .. }`, does not parse"
   }
 }
