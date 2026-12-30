@@ -204,8 +204,8 @@ program that wants such fibers on several threads calls `fiber::run` in each of 
 
 r[fiber.memory]
 A fiber starts with a block of memory of a fixed small size, and holds there only what has to
-outlive a wait. If a call that may wait needs more, the fiber gets a further block, and gives it
-back when the call returns. If there is no memory for one, the process ends, as when a thread has
+outlive a wait. If a call that may wait needs more, the fiber gets a further block. It gives
+that back when the call returns, or at its next wait if it keeps it for another call. If there is no memory for one, the process ends, as when a thread has
 no stack left. No signature shows this. A fiber for which the compiler can tell that the first
 block is enough never needs another.
 

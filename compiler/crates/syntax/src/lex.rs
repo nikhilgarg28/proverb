@@ -29,7 +29,7 @@ pub struct Lexed {
     pub diags: Vec<Diagnostic>,
 }
 
-const INT_SUFFIXES: &[&str] = &[
+pub(crate) const INT_SUFFIXES: &[&str] = &[
     "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
 ];
 const FLOAT_SUFFIXES: &[&str] = &["f32", "f64"];

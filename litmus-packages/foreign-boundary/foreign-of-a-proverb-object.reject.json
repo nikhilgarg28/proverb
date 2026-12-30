@@ -1,0 +1,16 @@
+{
+  "question": "Is a `Foreign` of a type that Proverb code declares rejected?",
+  "spec": [
+    "foreign.own"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::ffi::Foreign;\n\npub struct Parser { depth: u32, seen: usize }\n\npub fn parser_seen(p: &Foreign<Parser>) -> usize { p.get().seen }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "`Foreign` holds what foreign code made, and `Parser` is a Proverb type"
+  }
+}

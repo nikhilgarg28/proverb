@@ -1,0 +1,1508 @@
+// Atomic steps (RFC 0134 `mach.atomic`, `mach.atomic.step`): what a thread
+// may do at a place that other threads use at the same time, and the order
+// that this needs. The Lean model is `lean/Proverb/Machine/Race.lean` and
+// `Protocols.lean`.
+//
+// Where a Corp allows it, a claim lies with the value there, its deposit.
+// A step takes the deposit and leaves another one, all at once.
+
+use foundation::corp::atomic::known::Known;
+use foundation::corp::{Access, Corp, Holding, View, exchanges, may, view};
+use foundation::logical::{Model, Nat, Snap, bit_and, bit_or, bit_xor, integer_bits, pow, to_nat};
+use foundation::marker::{Copy, Phantom, Typed, typeid};
+use foundation::mem::{Ptr, layout_size};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::proof::Goal;
+use foundation::typed::{Loc, Mem, Word, after_store, atomic_rec, clearable, fits, with_rec};
+
+#[path = "seen.prvb"]
+pub mod seen;
+
+// ---------------------------------------------------------------------
+// Orders
+// ---------------------------------------------------------------------
+
+// No promise about other places.
+#[attr(Lang { item: "order.relaxed" })]
+#[derive(Copy)]
+pub struct Relaxed {}
+
+// What the step takes can be used after it.
+#[attr(Lang { item: "order.acquire" })]
+#[derive(Copy)]
+pub struct Acquire {}
+
+// What the step leaves was finished before it.
+#[attr(Lang { item: "order.release" })]
+#[derive(Copy)]
+pub struct Release {}
+
+// Both.
+#[attr(Lang { item: "order.acq_rel" })]
+#[derive(Copy)]
+pub struct AcqRel {}
+
+// Both, and in one order with all other `SeqCst` steps. A proof gets no more
+// from it than from `AcqRel`.
+#[attr(Lang { item: "order.seq_cst" })]
+#[derive(Copy)]
+pub struct SeqCst {}
+
+// The traits below are for the types of this module alone, since a backend
+// has to know what they stand for: nobody else can name `Known`.
+#[path = "known.prvb"]
+mod known;
+
+impl Known for Relaxed {}
+
+impl Known for Acquire {}
+
+impl Known for Release {}
+
+impl Known for AcqRel {}
+
+impl Known for SeqCst {}
+
+impl Known for u8 {}
+
+impl Known for u16 {}
+
+impl Known for u32 {}
+
+impl Known for u64 {}
+
+impl Known for usize {}
+
+impl Known for i8 {}
+
+impl Known for i16 {}
+
+impl Known for i32 {}
+
+impl Known for i64 {}
+
+impl Known for isize {}
+
+impl Known for bool {}
+
+// An order for a step that reads and writes in one.
+pub trait StepOrder: Known {
+    logic fn acquires() -> bool;
+
+    logic fn releases() -> bool;
+}
+
+impl StepOrder for Relaxed {
+    logic fn acquires() -> bool {
+        false
+    }
+
+    logic fn releases() -> bool {
+        false
+    }
+}
+
+impl StepOrder for Acquire {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        false
+    }
+}
+
+impl StepOrder for Release {
+    logic fn acquires() -> bool {
+        false
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+impl StepOrder for AcqRel {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+impl StepOrder for SeqCst {
+    logic fn acquires() -> bool {
+        true
+    }
+
+    logic fn releases() -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------
+// What a step may do
+// ---------------------------------------------------------------------
+
+// Two claims in one.
+pub logic fn both<S: ?Send + Charter>(x: S, y: S) -> S {
+    S::join(x, y)
+}
+
+// In every state of the books that `x` allows, `a` is a place of a `T` for
+// atomic steps, in a live block.
+pub logic fn steps_at<K: ?Send + Corp, T: Typed>(x: <K as Corp>::Stake, a: Loc) -> Prop {
+    may<K>(x, a, layout_size<T>(), Access::Atomic)
+        && (
+            forall |v: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                                && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                        )
+        )
+}
+
+// A deposit that owns nothing (`corp.owns`).
+pub logic fn bare<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
+    forall |l: Loc| !K::owns(d, l)
+}
+
+// A Corp whose deposits may own something: whenever such a deposit lies at
+// `l`, another claim owns `l`, and that one is no deposit, wherever it might
+// lie. A claim that owns something can't be dropped, so what lies at a place
+// always has somebody who can still get at it.
+pub logic fn anchored<K: ?Send + Corp>() -> Prop {
+    forall |l: Loc|
+        forall |w: Word|
+            forall |d: <K as Corp>::Stake|
+                K::brings(l, w, d)
+                    ==> (
+                        bare<K>(d)
+                            || (
+                                (
+                                    forall |v: View|
+                                        forall |rest: <K as Corp>::Stake|
+                                            K::books(
+                                                v,
+                                                <<K as Corp>::Stake as Charter>::join(d, rest),
+                                            )
+                                                ==> K::owns(rest, l)
+                                )
+                                    && (
+                                        forall |b: Loc|
+                                            forall |u: Word|
+                                                forall |o: <K as Corp>::Stake|
+                                                    K::brings(b, u, o) ==> !K::owns(o, l)
+                                    )
+                            )
+                    )
+}
+
+// What may be left at a place: nothing of value, or something that stays in
+// reach.
+pub logic fn may_lie<K: ?Send + Corp>(d: <K as Corp>::Stake) -> Prop {
+    bare<K>(d) || anchored<K>()
+}
+
+pub logic fn bare_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(bare<K>(d))) -> @(
+    may_lie<K>(d)
+) {
+    let opened: @(unfold!(may_lie<K>(d))) = _;
+    opened
+}
+
+pub logic fn anchored_may<K: ?Send + Corp>(d: <K as Corp>::Stake, h: @(anchored<K>())) -> @(
+    may_lie<K>(d)
+) {
+    let opened: @(unfold!(may_lie<K>(d))) = _;
+    opened
+}
+
+// The step gives `s`, finds `d` and leaves `left` with `w`. It gets `late`,
+// which came from other threads, and `free`, which did not: whatever deposit
+// lay there, the lender of `x` could have had `free`, and some deposit `e`
+// could lie there afterwards, `d` itself where a `store` may be made.
+pub logic fn step<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+) -> Prop {
+    K::brings(a, w, left) && may_lie<K>(left)
+        && exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(free, late),
+                left,
+            ),
+        )
+        && (
+            free === <<K as Corp>::Stake as Charter>::empty()
+                || (
+                    (exists |u: Word| K::brings(a, u, e)) && (K::overwritten(a) ==> e === d)
+                        && exchanges<K>(
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, s),
+                                d,
+                            ),
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, free),
+                                e,
+                            ),
+                        )
+                )
+        )
+}
+
+// The rule for a step that finds a number and leaves `next` of it: it holds
+// for every value and deposit that the books allow there.
+pub logic fn steps<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+) -> Prop {
+    forall |v: Nat|
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, Word::Bits(v), d)
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, s),
+                                    d,
+                                ),
+                                rest,
+                            ),
+                        )
+                            ==> step<K>(
+                                a,
+                                x,
+                                s,
+                                d,
+                                free,
+                                late(v)(d),
+                                left(v)(d),
+                                Word::Bits(next(v)),
+                                e(v)(d),
+                            )
+}
+
+// These rules from what they say, for Corps outside this module.
+pub logic fn bare_of<K: ?Send + Corp>(
+    d: <K as Corp>::Stake,
+    h: @(forall |l: Loc| !K::owns(d, l)),
+) -> @(bare<K>(d)) {
+    h
+}
+
+pub logic fn steps_at_of<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    use_: @(may<K>(x, a, layout_size<T>(), Access::Atomic)),
+    h: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        matches!((v.blocks)(a.addr().blk), Option::Some(_))
+                            && (v.recs)(a) === Option::Some(atomic_rec<T>())
+                    )
+    ),
+) -> @(steps_at<K, T>(x, a)) {
+    let opened: @(unfold!(steps_at<K, T>(x, a))) = _;
+    opened
+}
+
+// A step that gets nothing except what came from other threads.
+pub logic fn step_late<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+    there: @(K::brings(a, w, left)),
+    owns: @(may_lie<K>(left)),
+    all: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(
+                    <<K as Corp>::Stake as Charter>::empty(),
+                    late,
+                ),
+                left,
+            ),
+        )
+    ),
+) -> @(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e)) {
+    let opened: @(
+        unfold!(step<K>(a, x, s, d, <<K as Corp>::Stake as Charter>::empty(), late, left, w, e))
+    ) = _;
+    opened
+}
+
+// A step that also gets `free`, which nobody else had to finish.
+pub logic fn step_free<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    d: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    e: <K as Corp>::Stake,
+    u: Word,
+    there: @(K::brings(a, w, left)),
+    owns: @(may_lie<K>(left)),
+    all: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(s, d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(free, late),
+                left,
+            ),
+        )
+    ),
+    after: @(K::brings(a, u, e)),
+    same: @(K::overwritten(a) ==> e === d),
+    alone: @(
+        exchanges<K>(
+            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, s), d),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(x, free),
+                e,
+            ),
+        )
+    ),
+) -> @(step<K>(a, x, s, d, free, late, left, w, e)) {
+    let some: @(exists |u: Word| K::brings(a, u, e)) = Exists::Witness(u) @ after;
+    let opened: @(unfold!(step<K>(a, x, s, d, free, late, left, w, e))) = _;
+    opened
+}
+
+pub logic fn steps_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+    h: @(
+        forall |v: Nat|
+            forall |d: <K as Corp>::Stake|
+                forall |m: View|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, Word::Bits(v), d)
+                            ==> K::books(
+                                m,
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(
+                                        <<K as Corp>::Stake as Charter>::join(x, s),
+                                        d,
+                                    ),
+                                    rest,
+                                ),
+                            )
+                                ==> step<K>(
+                                    a,
+                                    x,
+                                    s,
+                                    d,
+                                    free,
+                                    late(v)(d),
+                                    left(v)(d),
+                                    Word::Bits(next(v)),
+                                    e(v)(d),
+                                )
+    ),
+) -> @(steps<K>(a, x, s, free, late, left, e, next)) {
+    h
+}
+
+pub logic fn steps_at_value<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Nat -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    next: Nat -> Nat,
+    all: @(steps<K>(a, x, s, free, late, left, e, next)),
+    v: Nat,
+    d: <K as Corp>::Stake,
+    m: View,
+    rest: <K as Corp>::Stake,
+    lies: @(K::brings(a, Word::Bits(v), d)),
+    kept: @(
+        K::books(
+            m,
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(
+                    <<K as Corp>::Stake as Charter>::join(x, s),
+                    d,
+                ),
+                rest,
+            ),
+        )
+    ),
+) -> @(step<K>(a, x, s, d, free, late(v)(d), left(v)(d), Word::Bits(next(v)), e(v)(d))) {
+    let opened: @(unfold!(steps<K>(a, x, s, free, late, left, e, next))) = all;
+    opened(v)(d)(m)(rest)(lies)(kept)
+}
+
+// What a step took from other threads. It can be used once the step's order,
+// or a fence after it, makes sure that what they did is finished.
+#[derive(Phantom, !Discard)]
+pub struct Taken<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O, x: S> {
+    _seal: (),
+}
+
+logic fn apart(n: Nat, v: Nat, h: @(n <= v)) -> @(0 <= v - n) {
+    _
+}
+
+// `v - n` on numbers that wrap at `m`.
+pub logic fn back(v: Nat, n: Nat, m: Nat) -> Nat {
+    if h: decide!(n <= v) {
+        to_nat(v - n) # (apart(n, v, h))
+    } else if h: decide!(n <= v + m) {
+        to_nat(v + m - n) # (apart(n, v + m, h))
+    } else {
+        0
+    }
+}
+
+pub logic fn back_from(v: Nat, n: Nat, m: Nat, h: @(n <= v)) -> @(back(v, n, m) + n === v) {
+    if d: decide!(n <= v) {
+        let e: @(back(v, n, m) === to_nat(v - n) # (apart(n, v, d))) = prove!(_)
+            by |g: Goal| g.simplify(names!(back)).check();
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+pub logic fn back_round(v: Nat, n: Nat, m: Nat, low: @(v < n), h: @(n <= v + m)) -> @(
+    back(v, n, m) + n === v + m
+) {
+    if decide!(n <= v) {
+        unreachable(_)
+    } else if d: decide!(n <= v + m) {
+        let e: @(back(v, n, m) === to_nat(v + m - n) # (apart(n, v + m, d))) = prove!(_)
+            by |g: Goal| g.simplify(names!(back)).check();
+        _
+    } else {
+        unreachable(_)
+    }
+}
+
+// The order of the step itself is enough, or nothing was taken.
+#[attr(Erase)]
+pub trusted "An acquire step sees what was finished before the claim was left"
+fn acquired<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: StepOrder, x: S>(
+    t: Taken<S, K, O, x>,
+) -> Holding<S, K, x>
+    needs(@(O::acquires() === true || x === S::empty()));
+
+// A fence after the step.
+#[attr(Lang { item: "atomic.fence" })]
+pub trusted "A backend makes a fence of it that has this order"
+fn fence_acquiring<
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    F: StepOrder,
+    x: S,
+>(order: F, t: Taken<S, K, O, x>) -> Holding<S, K, x>
+    needs(@(F::acquires() === true));
+
+// The integers that steps compute with, each as the number that its bits
+// spell. Sums and differences wrap at `modulus`, for signed integers too.
+pub trait Counter: Known {
+    logic fn number(v: Snap<Self>) -> Nat;
+
+    logic fn modulus() -> Nat;
+
+    // The place of a number among all of them, from the least on.
+    logic fn rank(n: Nat) -> Nat;
+}
+
+impl Counter for u8 {
+    logic fn number(v: Snap<u8>) -> Nat {
+        u8::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u8>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u16 {
+    logic fn number(v: Snap<u16>) -> Nat {
+        u16::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u16>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u32 {
+    logic fn number(v: Snap<u32>) -> Nat {
+        u32::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u32>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for u64 {
+    logic fn number(v: Snap<u64>) -> Nat {
+        u64::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<u64>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for usize {
+    logic fn number(v: Snap<usize>) -> Nat {
+        usize::model(v)
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<usize>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        n
+    }
+}
+
+impl Counter for i8 {
+    logic fn number(v: Snap<i8>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i8>()), i8::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i8>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i8>() - 1)) % pow(2, 8 * layout_size<i8>())
+    }
+}
+
+impl Counter for i16 {
+    logic fn number(v: Snap<i16>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i16>()), i16::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i16>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i16>() - 1)) % pow(2, 8 * layout_size<i16>())
+    }
+}
+
+impl Counter for i32 {
+    logic fn number(v: Snap<i32>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i32>()), i32::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i32>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i32>() - 1)) % pow(2, 8 * layout_size<i32>())
+    }
+}
+
+impl Counter for i64 {
+    logic fn number(v: Snap<i64>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<i64>()), i64::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<i64>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<i64>() - 1)) % pow(2, 8 * layout_size<i64>())
+    }
+}
+
+impl Counter for isize {
+    logic fn number(v: Snap<isize>) -> Nat {
+        integer_bits(pow(2, 8 * layout_size<isize>()), isize::model(v))
+    }
+
+    logic fn modulus() -> Nat {
+        pow(2, 8 * layout_size<isize>())
+    }
+
+    logic fn rank(n: Nat) -> Nat {
+        (n + pow(2, 8 * layout_size<isize>() - 1)) % pow(2, 8 * layout_size<isize>())
+    }
+}
+
+#[attr(Lang { item: "atomic.fetch_add" })]
+pub trusted "A backend makes one instruction of it, which adds `n` and has this order"
+fn fetch_add<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
+                |v: Nat| (v + T::number(snap!(n))) % T::modulus(),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_sub" })]
+pub trusted "A backend makes one instruction of it, which subtracts `n` and has this order"
+fn fetch_sub<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
+                |v: Nat| back(v, T::number(snap!(n)), T::modulus()),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+pub logic fn lesser<T: Counter>(v: Nat, n: Nat) -> Nat {
+    if decide!(T::rank(v) <= T::rank(n)) {
+        v
+    } else {
+        n
+    }
+}
+
+pub logic fn greater<T: Counter>(v: Nat, n: Nat) -> Nat {
+    if decide!(T::rank(v) <= T::rank(n)) {
+        n
+    } else {
+        v
+    }
+}
+
+#[attr(Lang { item: "atomic.fetch_and" })]
+pub trusted "A backend makes one instruction of it, which keeps the bits that `n` has too and has this order"
+fn fetch_and<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_and(v, T::number(snap!(n))))
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_or" })]
+pub trusted "A backend makes one instruction of it, which sets the bits of `n` and has this order"
+fn fetch_or<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_or(v, T::number(snap!(n))))
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_xor" })]
+pub trusted "A backend makes one instruction of it, which flips the bits of `n` and has this order"
+fn fetch_xor<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| bit_xor(v, T::number(snap!(n))))
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_min" })]
+pub trusted "A backend makes one instruction of it, which leaves the smaller of the two and has this order"
+fn fetch_min<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(p.loc(), x, s, free, late, left, e, |v: Nat| lesser<T>(v, T::number(snap!(n))))
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+#[attr(Lang { item: "atomic.fetch_max" })]
+pub trusted "A backend makes one instruction of it, which leaves the larger of the two and has this order"
+fn fetch_max<
+    T: Counter + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    n: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Nat -> S -> S,
+    left: Nat -> S -> S,
+    e: Nat -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            steps<K>(
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
+                |v: Nat| greater<T>(v, T::number(snap!(n))),
+            )
+        ),
+    )
+    gives(
+        came: @(l === late(T::number(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), Word::Bits(T::number(snap!(old))), d)),
+    );
+
+// ---------------------------------------------------------------------
+// Orders of a load and of a store
+// ---------------------------------------------------------------------
+
+pub trait LoadOrder: StepOrder {}
+
+impl LoadOrder for Relaxed {}
+
+impl LoadOrder for Acquire {}
+
+impl LoadOrder for SeqCst {}
+
+pub trait StoreOrder: StepOrder {}
+
+impl StoreOrder for Relaxed {}
+
+impl StoreOrder for Release {}
+
+impl StoreOrder for SeqCst {}
+
+// ---------------------------------------------------------------------
+// What lies at a place for atomic steps
+// ---------------------------------------------------------------------
+
+// The types that atomic steps read and write. No pointers yet: a
+// `compare_exchange` compares addresses, and a pointer to a block that is gone
+// may have the address of one to a new block, so for them equal words would
+// say too much.
+pub trait Atom: Known {
+    logic fn word(v: Snap<Self>) -> Word;
+}
+
+impl Atom for u8 {
+    logic fn word(v: Snap<u8>) -> Word {
+        Word::Bits(u8::number(v))
+    }
+}
+
+impl Atom for u16 {
+    logic fn word(v: Snap<u16>) -> Word {
+        Word::Bits(u16::number(v))
+    }
+}
+
+impl Atom for u32 {
+    logic fn word(v: Snap<u32>) -> Word {
+        Word::Bits(u32::number(v))
+    }
+}
+
+impl Atom for u64 {
+    logic fn word(v: Snap<u64>) -> Word {
+        Word::Bits(u64::number(v))
+    }
+}
+
+impl Atom for usize {
+    logic fn word(v: Snap<usize>) -> Word {
+        Word::Bits(usize::number(v))
+    }
+}
+
+impl Atom for i8 {
+    logic fn word(v: Snap<i8>) -> Word {
+        Word::Bits(i8::number(v))
+    }
+}
+
+impl Atom for i16 {
+    logic fn word(v: Snap<i16>) -> Word {
+        Word::Bits(i16::number(v))
+    }
+}
+
+impl Atom for i32 {
+    logic fn word(v: Snap<i32>) -> Word {
+        Word::Bits(i32::number(v))
+    }
+}
+
+impl Atom for i64 {
+    logic fn word(v: Snap<i64>) -> Word {
+        Word::Bits(i64::number(v))
+    }
+}
+
+impl Atom for isize {
+    logic fn word(v: Snap<isize>) -> Word {
+        Word::Bits(isize::number(v))
+    }
+}
+
+impl Atom for bool {
+    logic fn word(v: Snap<bool>) -> Word {
+        if v {
+            Word::Bits(1)
+        } else {
+            Word::Bits(0)
+        }
+    }
+}
+
+// Writing `w` plainly through `x` makes the place one for atomic steps: the
+// deposit `d` lies there, and `y` is left.
+pub logic fn begins<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+) -> Prop {
+    may<K>(x, a, layout_size<T>(), Access::Write) && K::brings(a, w, d) && may_lie<K>(d)
+        && (
+            forall |m: Mem|
+                forall |rest: <K as Corp>::Stake|
+                    K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                        ==> (
+                            (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                && clearable(m, a, layout_size<T>())
+                                && K::books(
+                                    view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(
+                                        <<K as Corp>::Stake as Charter>::join(y, d),
+                                        rest,
+                                    ),
+                                )
+                        )
+        )
+}
+
+pub logic fn begins_of<K: ?Send + Corp, T: Typed>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    w: Word,
+    d: <K as Corp>::Stake,
+    y: <K as Corp>::Stake,
+    use_: @(may<K>(x, a, layout_size<T>(), Access::Write)),
+    lies: @(K::brings(a, w, d)),
+    owns: @(may_lie<K>(d)),
+    h: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                            && clearable(m, a, layout_size<T>())
+                            && K::books(
+                                view(after_store(m, a, atomic_rec<T>()), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(y, d),
+                                    rest,
+                                ),
+                            )
+                    )
+    ),
+) -> @(begins<K, T>(x, a, w, d, y)) {
+    let opened: @(unfold!(begins<K, T>(x, a, w, d, y))) = _;
+    opened
+}
+
+// Reading the place plainly through `x`, as nobody else can use it any more,
+// ends that. The deposit comes back, and the place is empty.
+pub logic fn ends<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+) -> Prop {
+    may<K>(x, a, layout_size<T>(), Access::Write)
+        && (
+            forall |v: Snap<T>|
+                forall |d: <K as Corp>::Stake|
+                    forall |m: Mem|
+                        forall |rest: <K as Corp>::Stake|
+                            K::brings(a, T::word(v), d)
+                                ==> K::books(
+                                    view(m, typeid<K>()),
+                                    <<K as Corp>::Stake as Charter>::join(
+                                        <<K as Corp>::Stake as Charter>::join(x, d),
+                                        rest,
+                                    ),
+                                )
+                                    ==> (
+                                        (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                            && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                            && K::books(
+                                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                                <<K as Corp>::Stake as Charter>::join(
+                                                    y(T::word(v))(d),
+                                                    rest,
+                                                ),
+                                            )
+                                    )
+        )
+}
+
+pub logic fn ends_of<K: ?Send + Corp, T: Typed + Atom>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    use_: @(may<K>(x, a, layout_size<T>(), Access::Write)),
+    h: @(
+        forall |v: Snap<T>|
+            forall |d: <K as Corp>::Stake|
+                forall |m: Mem|
+                    forall |rest: <K as Corp>::Stake|
+                        K::brings(a, T::word(v), d)
+                            ==> K::books(
+                                view(m, typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, d),
+                                    rest,
+                                ),
+                            )
+                                ==> (
+                                    (m.tags)(a.addr().blk) === typeid<K>() && fits<T>(m, a)
+                                        && (m.recs)(a) === Option::Some(atomic_rec<T>())
+                                        && K::books(
+                                            view(with_rec(m, a, Option::None), typeid<K>()),
+                                            <<K as Corp>::Stake as Charter>::join(
+                                                y(T::word(v))(d),
+                                                rest,
+                                            ),
+                                        )
+                                )
+    ),
+) -> @(ends<K, T>(x, a, y)) {
+    let opened: @(unfold!(ends<K, T>(x, a, y))) = _;
+    opened
+}
+
+#[attr(Lang { item: "mem.begin" })]
+pub trusted "The plain write of a place that no other thread can use yet"
+fn begin<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S, y: S>(
+    p: Ptr<T>,
+    v: T,
+    d: S,
+    h: Holding<S, K, x>,
+) -> Holding<S, K, y>
+    needs(@(begins<K, T>(x, p.loc(), T::word(snap!(v)), d, y)));
+
+#[attr(Lang { item: "mem.finish" })]
+pub trusted "The plain read of a place that no other thread can use any more"
+fn finish<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
+    p: Ptr<T>,
+    h: Holding<S, K, x>,
+    left: Word -> S -> S,
+) -> (d: S, y: S, v: T, got: Holding<S, K, y>)
+    needs(@(ends<K, T>(x, p.loc(), left)))
+    gives(
+        came: @(y === left(T::word(snap!(v)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(v)), d)),
+    );
+
+// ---------------------------------------------------------------------
+// The other steps
+// ---------------------------------------------------------------------
+
+// The rule for a step that finds `u` and leaves `w`.
+pub logic fn step_from<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+    w: Word,
+) -> Prop {
+    forall |d: <K as Corp>::Stake|
+        forall |m: View|
+            forall |rest: <K as Corp>::Stake|
+                K::brings(a, u, d)
+                    ==> K::books(
+                        m,
+                        <<K as Corp>::Stake as Charter>::join(
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, s),
+                                d,
+                            ),
+                            rest,
+                        ),
+                    )
+                        ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
+}
+
+pub logic fn step_from_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+    w: Word,
+    h: @(
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, u, d)
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(
+                                    <<K as Corp>::Stake as Charter>::join(x, s),
+                                    d,
+                                ),
+                                rest,
+                            ),
+                        )
+                            ==> step<K>(a, x, s, d, free, late(u)(d), left(u)(d), w, e(u)(d))
+    ),
+) -> @(step_from<K>(a, x, s, free, late, left, e, u, w)) {
+    h
+}
+
+// The rule for a step that only loads: `copied` is a part of the deposit
+// that can be had twice, so a copy of it can be taken. The step may see an
+// older write, so nothing else of the deposit is known to fit `x`.
+pub logic fn loads<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+) -> Prop {
+    forall |d: <K as Corp>::Stake|
+        forall |m: View|
+            forall |rest: <K as Corp>::Stake|
+                K::brings(a, u, d)
+                    ==> K::books(
+                        m,
+                        <<K as Corp>::Stake as Charter>::join(
+                            <<K as Corp>::Stake as Charter>::join(x, copied(u)(d)),
+                            rest,
+                        ),
+                    )
+                        ==> (
+                            <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
+                                && <<K as Corp>::Stake as Charter>::join(copied(u)(d), copied(u)(d))
+                                    === copied(u)(d)
+                        )
+}
+
+pub logic fn loads_of<K: ?Send + Corp>(
+    a: Loc,
+    x: <K as Corp>::Stake,
+    copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    u: Word,
+    h: @(
+        forall |d: <K as Corp>::Stake|
+            forall |m: View|
+                forall |rest: <K as Corp>::Stake|
+                    K::brings(a, u, d)
+                        ==> K::books(
+                            m,
+                            <<K as Corp>::Stake as Charter>::join(
+                                <<K as Corp>::Stake as Charter>::join(x, copied(u)(d)),
+                                rest,
+                            ),
+                        )
+                            ==> (
+                                <<K as Corp>::Stake as Charter>::join(d, copied(u)(d)) === d
+                                    && <<K as Corp>::Stake as Charter>::join(
+                                        copied(u)(d),
+                                        copied(u)(d),
+                                    )
+                                        === copied(u)(d)
+                            )
+    ),
+) -> @(loads<K>(a, x, copied, u)) {
+    h
+}
+
+// The rule for a `store` of `w`, which learns nothing of what lay there. What
+// it leaves is made of what the step gives alone.
+pub logic fn overwrites<K: ?Send + Corp>(
+    a: Loc,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+) -> Prop {
+    K::overwritten(a) && K::brings(a, w, left) && may_lie<K>(left)
+        && exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))
+}
+
+pub logic fn overwrites_of<K: ?Send + Corp>(
+    a: Loc,
+    s: <K as Corp>::Stake,
+    free: <K as Corp>::Stake,
+    left: <K as Corp>::Stake,
+    w: Word,
+    may: @(K::overwritten(a)),
+    there: @(K::brings(a, w, left)),
+    owns: @(may_lie<K>(left)),
+    all: @(exchanges<K>(s, <<K as Corp>::Stake as Charter>::join(free, left))),
+) -> @(overwrites<K>(a, s, free, left, w)) {
+    let opened: @(unfold!(overwrites<K>(a, s, free, left, w))) = _;
+    opened
+}
+
+#[attr(Lang { item: "atomic.load" })]
+pub trusted "A backend makes one instruction of it that has this order"
+fn load<T: Atom + Copy + Typed, S: ?Send + Charter, K: ?Send + Corp<Stake = S>, O: LoadOrder, x: S>(
+    p: Ptr<T>,
+    order: O,
+    by: &Holding<S, K, x>,
+    copied: Word -> S -> S,
+) -> (c: S, d: S, v: T, more: Taken<S, K, O, c>)
+    needs(
+        here: @(steps_at<K, T>(x, p.loc())),
+        ok: @(forall |v: Snap<T>| loads<K>(p.loc(), x, copied, T::word(v))),
+    )
+    gives(
+        came: @(c === copied(T::word(snap!(v)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(v)), d)),
+    );
+
+#[attr(Lang { item: "atomic.store" })]
+pub trusted "A backend makes one instruction of it that has this order"
+fn store<
+    T: Atom + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StoreOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    v: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    left: S,
+) -> Holding<S, K, free>
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(overwrites<K>(p.loc(), s, free, left, T::word(snap!(v)))),
+    );
+
+#[attr(Lang { item: "atomic.swap" })]
+pub trusted "A backend makes one instruction of it that has this order"
+fn swap<
+    T: Atom + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    v: T,
+    order: O,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Word -> S -> S,
+    left: Word -> S -> S,
+    e: Word -> S -> S,
+) -> (l: S, d: S, old: T, got: Holding<S, K, free>, more: Taken<S, K, O, l>)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            forall |u: Snap<T>|
+                step_from<K>(p.loc(), x, s, free, late, left, e, T::word(u), T::word(snap!(v)))
+        ),
+    )
+    gives(
+        came: @(l === late(T::word(snap!(old)))(d)),
+        seen: @(K::brings(p.loc(), T::word(snap!(old)), d)),
+    );
+
+// Writes `v` if the place holds `expected`, and only loads if it doesn't.
+// Then `give` comes back, and what is taken has the order `F`.
+#[attr(Lang { item: "atomic.compare_exchange" })]
+pub trusted "A backend makes one step of it that has these orders"
+fn compare_exchange<
+    T: Atom + Copy + Typed,
+    S: ?Send + Charter,
+    K: ?Send + Corp<Stake = S>,
+    O: StepOrder,
+    F: LoadOrder,
+    x: S,
+    s: S,
+>(
+    p: Ptr<T>,
+    expected: T,
+    v: T,
+    order: O,
+    failed: F,
+    by: &Holding<S, K, x>,
+    give: Holding<S, K, s>,
+    free: S,
+    late: Word -> S -> S,
+    left: Word -> S -> S,
+    e: Word -> S -> S,
+    copied: Word -> S -> S,
+) -> (
+    g: S,
+    l: S,
+    c: S,
+    d: S,
+    done: bool,
+    old: T,
+    got: Holding<S, K, g>,
+    more: Taken<S, K, O, l>,
+    copy: Taken<S, K, F, c>,
+)
+    needs(
+        here: @(steps_at<K, T>(S::join(x, s), p.loc())),
+        sends: @(s === S::empty() || O::releases() === true),
+        ok: @(
+            step_from<K>(
+                p.loc(),
+                x,
+                s,
+                free,
+                late,
+                left,
+                e,
+                T::word(snap!(expected)),
+                T::word(snap!(v)),
+            )
+        ),
+        not: @(forall |u: Snap<T>| loads<K>(p.loc(), S::join(x, s), copied, T::word(u))),
+    )
+    gives(
+        seen: @(K::brings(p.loc(), T::word(snap!(old)), d)),
+        same: @(
+            done
+                ==> (
+                    T::word(snap!(old)) === T::word(snap!(expected)) && g === free
+                        && l === late(T::word(snap!(old)))(d)
+                        && c === S::empty()
+                )
+        ),
+        other: @(
+            !done
+                ==> (
+                    T::word(snap!(old)) !== T::word(snap!(expected)) && g === s && l === S::empty()
+                        && c === copied(T::word(snap!(old)))(d)
+                )
+        ),
+    );

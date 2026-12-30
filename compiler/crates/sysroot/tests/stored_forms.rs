@@ -42,9 +42,12 @@ fn bounds_read_back_with_any_fields_present() {
             st,
             &c::Bound {
                 r#trait: "T".into(),
-                args,
-                indices,
-                bindings,
+                args: args.into(),
+                indices: indices.into(),
+                bindings: bindings
+                    .iter()
+                    .map(|(n, t)| (n.into(), t.clone()))
+                    .collect(),
             },
         );
     }
@@ -85,7 +88,9 @@ fn fields_left_out_of_json_read_back() {
         round_trip(
             st,
             &c::StructDecl {
+                foreign: false,
                 c_abi,
+                merged: false,
                 name: "Wire".into(),
                 type_params: vec![],
                 indices: vec![],
@@ -96,11 +101,13 @@ fn fields_left_out_of_json_read_back() {
                 linear: false,
                 copy: true,
                 drop: None,
+                derived_drop: false,
                 model: None,
                 own: None,
                 phantom: false,
                 sealed: None,
                 align: None,
+                order: None,
             },
         );
     }

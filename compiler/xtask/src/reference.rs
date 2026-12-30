@@ -259,7 +259,8 @@ fn package_json(
                 }
                 _ => None,
             };
-            json!({ "path": path, "text": text, "elems": elems, "block": block })
+            json!({ "path": path, "text": text, "elems": elems, "block": block,
+                    "syntaxErrors": parsed.diags.len() })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -822,9 +823,144 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
     out
 }
 
+/// Export only the compiler trees. The shared rule model derives its
+/// own binding IDs and types, and runs independently of compiler answers.
+pub fn shared_input(
+    root: &Path,
+    out: &Path,
+    filter: Option<&str>,
+    fixtures: bool,
+    generated: Option<&Path>,
+) -> bool {
+    let mut kinds = Vec::new();
+    let mut cases = Vec::new();
+    let directory = if fixtures {
+        "lean/Reference/finish"
+    } else {
+        "litmus"
+    };
+    let directory = generated
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join(directory));
+    for path in repo::files(&directory, "prvb") {
+        let name = repo::rel(generated.unwrap_or(root), &path);
+        if filter.is_some_and(|needle| !name.contains(needle)) {
+            continue;
+        }
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(e) => {
+                eprintln!("cannot read {name}: {e}");
+                return false;
+            }
+        };
+        let packages = PackageSource::from_example(&source);
+        let packages: Vec<_> = packages
+            .iter()
+            .map(|package| package_json(package, &mut kinds, None))
+            .collect();
+        cases.push(json!({ "name": name, "packages": packages }));
+    }
+    let value = json!({
+        "kinds": kinds.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "tokens": kinds.iter().map(|(_, token)| token).collect::<Vec<_>>(),
+        "cases": cases,
+    });
+    if let Err(e) = fs::write(out, value.to_string()) {
+        eprintln!("cannot write {}: {e}", out.display());
+        return false;
+    }
+    true
+}
+
+/// Export the structural prefix and its separately checked proof declarations.
+pub fn shared_library(out: &Path) -> bool {
+    let export = || -> Result<(), Box<dyn std::error::Error>> {
+        crate::proof_library::export_declarations(out)?;
+        let library = proverb_sysroot::ensure(proverb_target::Target::LITTLE_64, &mut |warning| {
+            eprintln!("{warning}");
+        })?;
+        let mut store = library.new_store();
+        let json = proverb_core::chapter13::terms::with_store(&mut store, || {
+            serde_json::to_vec(&library.program)
+        })?;
+        fs::write(out, json)?;
+        Ok(())
+    };
+    if let Err(error) = export() {
+        eprintln!("shared-library: {error}");
+        return false;
+    }
+    true
+}
+
+/// Check generated single-file programs through the compiler's Core checker.
+pub fn shared_check(list: &Path, out: &Path, jobs: usize) -> bool {
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let paths: Vec<String> = serde_json::from_slice(&fs::read(list)?)?;
+        let target = proverb_target::Target::LITTLE_64;
+        let library = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}"))?;
+        let rows = proverb_resolve::in_parallel(paths.len(), jobs, |i| {
+            let (verdict, detail) = match fs::read_to_string(&paths[i]) {
+                Err(error) => ("unavailable", vec![error.to_string()]),
+                Ok(source) => match proverb_testkit::checked::finished(&source, target, &library) {
+                    Ok(_) => ("accept", vec![]),
+                    Err(error) => ("reject", vec![error]),
+                },
+            };
+            serde_json::json!({ "verdict": verdict, "detail": detail })
+        });
+        fs::write(out, serde_json::to_vec(&rows)?)?;
+        Ok(())
+    };
+    if let Err(error) = run() {
+        eprintln!("shared-check: {error}");
+        return false;
+    }
+    true
+}
+
+/// Run the compiler through source elaboration, stopping before Core
+/// checking or hole filling. The input lists the cases the model read.
+pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
+    fn answers(root: &Path, list: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+        let names: Vec<String> = serde_json::from_str(&fs::read_to_string(list)?)?;
+        let mut replies = BTreeMap::new();
+        for name in names {
+            let source = fs::read_to_string(root.join(&name))?;
+            let result = match proverb_testkit::checked::elaborated(
+                &source,
+                proverb_target::Target::LITTLE_64,
+            ) {
+                Ok(_) => json!({ "verdict": "accept", "detail": [] }),
+                Err(why) => json!({ "verdict": "reject", "detail": [why.trim_end()] }),
+            };
+            replies.insert(name, result);
+        }
+        Ok(json!(replies))
+    }
+    match answers(root, list).and_then(|value| {
+        fs::write(out, value.to_string())?;
+        Ok(())
+    }) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("shared-lower: {e}");
+            false
+        }
+    }
+}
+
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it.
-pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
+/// whose name contains it, and `pointer_bits` one of the two widths that
+/// type checking is compared for.
+pub fn compare(
+    root: &Path,
+    stage: &str,
+    filter: Option<&str>,
+    verbose: bool,
+    pointer_bits: Option<u32>,
+) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
     }
@@ -834,9 +970,13 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This
         // keeps independent-width coverage without doubling peak memory.
-        let a = compare_target(root, stage, filter, verbose, 32);
-        let b = compare_target(root, stage, filter, verbose, 64);
-        a && b
+        let mut agree = true;
+        for bits in [32, 64] {
+            if pointer_bits.is_none_or(|only| only == bits) {
+                agree &= compare_target(root, stage, filter, verbose, bits);
+            }
+        }
+        agree
     } else {
         compare_target(root, stage, filter, verbose, 64)
     }

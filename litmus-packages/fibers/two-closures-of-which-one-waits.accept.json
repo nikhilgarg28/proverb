@@ -1,0 +1,13 @@
+{
+  "question": "May a function that takes two closures be used where only the first waits, and where only the second does?",
+  "spec": [
+    "fiber.cut.which"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::task;\n\nfn both<F: FnMut(), G: FnMut()>(f: &mut F, g: &mut G) {\n    f();\n    g();\n}\n\nfn first(n: &mut u32) needs(&mut Suspend) {\n    both(&mut [&mut Suspend] || task::yield_now(), &mut [&mut n] || { n = n.wrapping_add(1); });\n}\n\nfn second(n: &mut u32) needs(&mut Suspend) {\n    both(&mut [&mut n] || { n = n.wrapping_add(1); }, &mut [&mut Suspend] || task::yield_now());\n}\n"
+  }
+}

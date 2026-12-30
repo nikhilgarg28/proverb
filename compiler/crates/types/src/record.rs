@@ -66,9 +66,17 @@ impl Dep {
     }
 }
 
+impl Dep {
+    /// [`Dep::order`] as one number.
+    fn rank(self) -> u128 {
+        let (kind, a, b) = self.order();
+        u128::from(kind) << 64 | u128::from(a) << 32 | u128::from(b)
+    }
+}
+
 impl Ord for Dep {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.order().cmp(&other.order())
+        self.rank().cmp(&other.rank())
     }
 }
 
@@ -185,7 +193,7 @@ pub fn scoped<R>(f: impl FnOnce() -> R) -> (R, Vec<Dep>) {
         .with(|scope| std::mem::replace(&mut *scope.borrow_mut(), outer))
         .map(|scope| scope.deps)
         .unwrap_or_default();
-    deps.sort_unstable();
+    deps.sort_unstable_by_key(|dep| dep.rank());
     deps.dedup();
     for &dep in &deps {
         record(dep);

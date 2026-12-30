@@ -1,0 +1,12 @@
+{
+  "question": "May the hidden type mention the function's type parameters?",
+  "spec": [
+    "gen.some.result",
+    "gen.some.compile"
+  ],
+  "rfc": "0066",
+  "entry": "app",
+  "files": {
+    "app/main.prvb": "trait Show { fn show(&self) -> u32; }\nstruct Num { n: u32 }\nimpl Show for Num { fn show(&self) -> u32 { self.n } }\nstruct Wrap<T> { inner: T }\nimpl<T: Show> Show for Wrap<T> { fn show(&self) -> u32 { self.inner.show() } }\n\nfn wrap<T: Show>(x: T) -> Some<|S: Show| -> S> {\n    Wrap { inner: x }\n}\n\nfn main() -> u32 {\n    wrap(Num { n: 5 }).show()\n}\n"
+  }
+}

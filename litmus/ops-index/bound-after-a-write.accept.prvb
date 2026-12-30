@@ -1,0 +1,14 @@
+//~ question: Does another index stay valid after a write through v[i]?
+//~ spec: ops.index.bound
+//~ rfc: 0063
+
+use std::alloc::Allocator;
+use std::logical::length;
+use std::perm::Heap;
+use std::vec::Vec;
+fn write<A: ?Discard + Allocator>(v: &mut Vec<u32, A>, i: usize, j: usize)
+    needs(&Heap, @(i < length(model!(v))), @(j < length(model!(v))))
+{
+    v[i] = 1;
+    v[j] = 2;
+}

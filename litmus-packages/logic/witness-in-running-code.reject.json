@@ -1,0 +1,17 @@
+{
+  "question": "May code that runs use such a value?",
+  "spec": [
+    "logic.choice"
+  ],
+  "rfc": "0205",
+  "issue": "issues/name-what-exists.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::{Snap, witness};\n\n// A program that runs can't use the value itself.\nfn pick(h: @(exists |k: Snap<u32>| k > 7)) -> u32 {\n    let (k, _is) = witness(|k: Snap<u32>| k > 7, h);\n    k\n}\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Snap<u32>"
+  }
+}

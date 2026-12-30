@@ -1,11 +1,11 @@
 //~ question: Is dropping a box where its allocator is not in scope rejected?
-//~ spec: mem.containers
-//~ rfc: 0090
+//~ spec: mem.containers.drop, values.drop.call
+//~ rfc: 0049
 
 use std::alloc::Allocator;
 use std::boxed::Box;
 
-fn lose<A: Allocator>(b: Box<u32, A>) { //~ error[P0311]: linear value
+fn lose<A: Allocator>(b: Box<u32, A>) { //~ error[P0224]: its `drop` needs `&A::Needs`
 }
 
 fn main() -> u32 { 0 }
