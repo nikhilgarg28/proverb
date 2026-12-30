@@ -30,3 +30,9 @@ mod counting;
 
 // and what they share.
 mod blocks;
+
+// what each claim owns,
+mod owned;
+
+// Which records may be seen from every thread.
+mod sending;

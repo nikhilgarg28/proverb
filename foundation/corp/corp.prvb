@@ -33,6 +33,13 @@ use foundation::typed::{
 #[path = "atomic.prvb"]
 pub mod atomic;
 
+mod owned;
+
+mod send;
+
+pub use foundation::corp::owned::{Over, Sole, Still, Types, is_a, is_of, is_record};
+pub use foundation::corp::send::{Exact, SendOnly, sends, sends_of, sends_place};
+
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
 #[derive(Logical, Copy)]
