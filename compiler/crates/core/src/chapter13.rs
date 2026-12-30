@@ -54,11 +54,11 @@ pub enum TmTree {
         i: u32,
     },
     Sort {
-        u: u32,
+        u: crate::proof_kernel::Level,
     },
     Const {
         name: String,
-        levels: Vec<u32>,
+        levels: Vec<crate::proof_kernel::Level>,
     },
     App {
         f: Arc<TmTree>,
@@ -1604,6 +1604,8 @@ impl<'de> Deserialize<'de> for Bound {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TyParam {
+    #[serde(default, skip_serializing_if = "terms::omit_false")]
+    pub any_level: bool,
     pub name: Name,
     /// `const name: usize`, whose argument is a number (`core.syntax.const`).
     /// It has no bounds and none of the marks below.
@@ -2255,6 +2257,14 @@ pub struct OwnModel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraitDecl {
+    /// Flags and bounds of the parameters after Self. Older inputs with
+    /// names only describe ordinary, discardable, unbounded parameters.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub param_decls: Vec<TyParam>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_params: Vec<Name>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub marked_assocs: Vec<Name>,
     pub name: String,
     pub interface: Tm,
     /// The trait's type parameters after the receiver.
@@ -2328,6 +2338,9 @@ pub struct TraitDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Impl {
+    /// Evidence of the bounds of the trait's arguments, in parameter order.
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub argument_evidence: Vec<Ev>,
     /// Its name, by which evidence names it (`core.check.evidence`):
     /// unique in the program.
     #[serde(default)]
@@ -2562,7 +2575,7 @@ impl Program {
             let mut defs = std::mem::take(&mut out.definitions).into_vec();
             for d in &mut defs {
                 if env.is_proof(d)? {
-                    d.value = crate::proof_kernel::Term::Sort { level: 0 }.into();
+                    d.value = crate::proof_kernel::Term::Sort { level: 0.into() }.into();
                     d.opaque_body = true;
                 }
             }
@@ -2962,6 +2975,8 @@ pub use functions::Functions;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
+mod levels;
+pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;

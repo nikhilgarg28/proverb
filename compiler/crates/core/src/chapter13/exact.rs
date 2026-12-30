@@ -18,6 +18,8 @@ use proverb_store::terms::Store;
 
 /// What computing an exact type reads.
 pub trait Declarations {
+    /// A closed inductive whose carrier cannot be given to ExactType.Value.
+    fn large_inductive(&self, name: &str) -> bool;
     /// `t` with its associated types resolved where they are known.
     fn normal(&self, st: &mut Store, t: &Ty) -> Ty;
     /// The form `f` with what `Snap` and `ModelOf` do at known types done
@@ -262,9 +264,26 @@ impl<D: Declarations> Walk<'_, D> {
             // kernel, and by its form where that is not all
             Ty::Logical { ty, form } => match as_term(self.st, ty) {
                 Some(a) if !t.any_name(self.st, &is_part) => {
-                    let of = Around::of(a);
-                    let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
-                    let is = [self.value(&of, unit, star), self.form(around, form)];
+                    // A logical type is not a value argument. In the
+                    // eligibility check only, it can stand for a type at
+                    // any level. Never substitute this sentinel in a record.
+                    if let Some(unnamed) = self.unnamed {
+                        return unnamed;
+                    }
+                    // A phantom type argument names this inductive without
+                    // storing a value of it. Keep the logical head and form
+                    // so a type name cannot alias an ordinary data type.
+                    let identity = if let View::Const { name, levels } = self.st.tm_view(a)
+                        && self.st.items(levels).is_empty()
+                        && self.d.large_inductive(self.st.name(name))
+                    {
+                        self.name(name_number(self.st.name(name)))
+                    } else {
+                        let of = Around::of(a);
+                        let (unit, star) = (unit_ty(self.st), c(self.st, "PUnit.unit", &[1]));
+                        self.value(&of, unit, star)
+                    };
+                    let is = [identity, self.form(around, form)];
                     self.head(Head::Logical, is)
                 }
                 _ => self.unknown(t),

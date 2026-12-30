@@ -83,11 +83,11 @@ waiting fiber then holds only that, and `std::fiber` can exist on every target. 
 - A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
   can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
 
-### Generic code works at `Heap` (RFC 0159, accepted, not built)
+### Generic code works at `Heap` (RFC 0159, accepted)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
-- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 5](spec/05-logic.md) and [chapter 13](spec/13-core.md)).
 
 ### Forms of operands in asm code (RFC 0169, accepted, not built)
 

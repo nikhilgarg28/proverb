@@ -492,6 +492,10 @@ pub logic fn keeps_of<K: ?Send + Corp>(
     h
 }
 
+logic fn neither_right(p: Prop, q: Prop, r: Prop, no: @(!p), parts: @(p <==> (q || r))) -> @(!r) {
+    _
+}
+
 // A claim that is alone stays so with more beside it.
 pub logic fn keeps_frame<K: ?Send + Corp>(
     y: <K as Corp>::Stake,
@@ -551,7 +555,13 @@ pub logic fn keeps_frame<K: ?Send + Corp>(
                                 all,
                             ),
                         );
-                    _
+                    neither_right(
+                        K::owns(<<K as Corp>::Stake as Charter>::join(frame, rest), l),
+                        K::owns(frame, l),
+                        K::owns(rest, l),
+                        both,
+                        parts,
+                    )
                 };
             beside
         };

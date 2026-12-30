@@ -758,7 +758,7 @@ fn nested_conditionals_drop_each_value_once_on_every_path() {
     let workspace = Workspace::new();
     workspace.write(
         "main.prvb",
-        r#"use "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
 
 struct R { tag: i32 }
 impl Drop for R {

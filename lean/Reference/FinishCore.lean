@@ -162,7 +162,7 @@ macro "callProof" : tactic => `(tactic| (
   apply freshCall
   · apply Passes.intro
     · rfl
-    · exact monomorphicCall _ trivial
+    · exact monomorphicCall _ trivial trivial
     · exact ⟨by emptyMem, by emptyMem⟩
     · emptyMem
     · intro h; cases h
