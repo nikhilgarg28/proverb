@@ -93,6 +93,43 @@ inductive Evidence where
   | implementation (selection : Selection)
   deriving Inhabited
 
+/-- What a claim to memory says of itself. -/
+structure Claimed where
+  /-- the types that its state names, or `none` where it doesn't say -/
+  names : Option Ty := none
+  shared : Bool := true
+  opened : Bool := true
+  /-- its Corp vouches for it (`corp.send`) -/
+  vouched : Bool := false
+  deriving Inhabited
+
+private partial def isOpen : Ty → Bool
+  | .param _ => true
+  | .assoc _ r ts _ _ _ => isOpen r || ts.any isOpen
+  | .apply _ ts _ => ts.any isOpen
+  | .ptr t | .array t _ | .slice t => isOpen t
+  | .fnPtr ps r => isOpen r || ps.any (isOpen ·.2)
+  | .externFn ps r => isOpen r || ps.any isOpen
+  | _ => false
+
+def _root_.Proverb.GenericStructDecl.isClaim (d : GenericStructDecl) : Bool :=
+  d.right == .state || d.right == .stake
+
+abbrev ReachTable := List (String × Reached)
+
+/-- How many nodes an associated type in the table may have, and how many of
+them a declaration may reach. A declaration that goes past this, because it
+names itself with arguments that grow, counts as one that reaches `OneThread`. -/
+def reachLimit : Nat := 64
+
+partial def nodes : Ty → Nat
+  | .assoc _ r ts _ _ _ => 1 + nodes r + (ts.map nodes).sum
+  | .apply _ ts _ => 1 + (ts.map nodes).sum
+  | .ptr t | .array t _ | .slice t => 1 + nodes t
+  | .fnPtr ps r => 1 + nodes r + (ps.map (nodes ·.2)).sum
+  | .externFn ps r => 1 + nodes r + (ps.map nodes).sum
+  | _ => 1
+
 mutual
 /-- Normalization does not infer an implementation from an associated result.
 The complete graph is checked for size-change termination before this runs. -/
@@ -159,6 +196,8 @@ partial def evidence (p : Program) (s : Scope) (a : TraitApplication) : Except S
       let c ← classes p s [] ty
       if parameter.copy && !c.copy then throw s!"{parameter.name}: Copy is required"
       if parameter.discard && !c.discard then throw s!"{parameter.name}: Discard is required"
+    if let some table := p.reached then
+      if parameter.send && !(← hasSend p table s ty) then throw s!"{parameter.name}: Send is required"
   for bound in selected.implementation.bounds do
     discard <| evidence p s (substApplication m.types m.indices bound)
   for (x,y) in selected.implementation.equalities do
@@ -236,38 +275,10 @@ partial def classes (p : Program) (s : Scope) (seen : List Ty) (t : Ty) : Except
         discard := !d.linear && fields.all (·.discard)
         plain := d.definition.plain && !d.linear && fields.all (·.plain)}
     throw s!"unknown generic type {n}"
-end
-
-/-! ## `Send` (`types.class.send`)
-
-A type lacks `Send` where it reaches `OneThread`. A pointer reaches its target,
-so a type may reach itself, and with other arguments each time. So what a
-declaration reaches is worked out once for all its instances, over the
-declarations, and an instance puts its arguments in. -/
-
-/-- What a claim to memory says of itself. -/
-structure Claimed where
-  /-- the types that its state names, or `none` where it doesn't say -/
-  names : Option Ty := none
-  shared : Bool := true
-  opened : Bool := true
-  /-- its Corp vouches for it (`corp.send`) -/
-  vouched : Bool := false
-  deriving Inhabited
-
-private partial def isOpen : Ty → Bool
-  | .param _ => true
-  | .assoc _ r ts _ _ _ => isOpen r || ts.any isOpen
-  | .apply _ ts _ => ts.any isOpen
-  | .ptr t | .array t _ | .slice t => isOpen t
-  | .fnPtr ps r => isOpen r || ps.any (isOpen ·.2)
-  | .externFn ps r => isOpen r || ps.any isOpen
-  | _ => false
-
 /-- Whether `a` holds. `none` where that is up to what a parameter of the
 declaration stands for: one of the types is a parameter itself, or there is an
 implementation for this type constructor. -/
-private def decided (p : Program) (s : Scope) (a : TraitApplication) : Option Bool :=
+private partial def decided (p : Program) (s : Scope) (a : TraitApplication) : Option Bool :=
   let free : Ty → Bool | .param _ | .assoc .. => true | _ => false
   let sameHead : Ty → Ty → Bool
     | .param _,_ => true
@@ -281,7 +292,7 @@ private def decided (p : Program) (s : Scope) (a : TraitApplication) : Option Bo
 
 /-- What the claim `right` with these type arguments says, or `none` where the
 declaration that holds it does not settle it. -/
-def claimed (p : Program) (s : Scope) (right : Right) (args : List Ty) : Option Claimed := do
+partial def claimed (p : Program) (s : Scope) (right : Right) (args : List Ty) : Option Claimed := do
   let names := p.ownerTraits
   let corp (k : Ty) (trait : String) := decided p s {name := trait,receiver := k}
   match right,args with
@@ -298,80 +309,6 @@ def claimed (p : Program) (s : Scope) (right : Right) (args : List Ty) : Option 
   | .stake,_ :: k :: _ =>
     return {opened := !(← corp k names.exact),vouched := ← corp k names.sendOnly}
   | _,_ => return {}
-
-def _root_.Proverb.GenericStructDecl.isClaim (d : GenericStructDecl) : Bool :=
-  d.right == .state || d.right == .stake
-
-abbrev ReachTable := List (String × Reached)
-
-/-- How many nodes an associated type in the table may have, and how many of
-them a declaration may reach. A declaration that goes past this, because it
-names itself with arguments that grow, counts as one that reaches `OneThread`. -/
-def reachLimit : Nat := 64
-
-partial def nodes : Ty → Nat
-  | .assoc _ r ts _ _ _ => 1 + nodes r + (ts.map nodes).sum
-  | .apply _ ts _ => 1 + (ts.map nodes).sum
-  | .ptr t | .array t _ | .slice t => 1 + nodes t
-  | .fnPtr ps r => 1 + nodes r + (ps.map (nodes ·.2)).sum
-  | .externFn ps r => 1 + nodes r + (ps.map nodes).sum
-  | _ => 1
-
-/-- What a type written in a declaration reaches, by what `table` says of the
-others. The declaration's own parameters are `names`. -/
-private partial def reach (p : Program) (table : ReachTable) (s : Scope) (names : List String) : Ty → Reached
-  | .param n => match names.findIdx? (· == n) with
-    | some i => {parameters := [i]}
-    | none => {}
-  | t@(.assoc ..) => if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
-  | .ptr t | .array t _ | .slice t => reach p table s names t
-  | t@(.apply n args is) => Id.run do
-    let some own := table.lookup n | return {}
-    let some d := p.genericStructs.find? (·.definition.name == n) | return {}
-    if d.isClaim then
-      let some c := claimed p s d.right args |
-        return if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
-      if !c.vouched then return {oneThread := true}
-      let some t := c.names | return {}
-      -- the names are looked up here, so that an instance need not
-      return reach p table s names ((normalize p s t).toOption.getD t)
-    let ts := (d.parameters.map (·.name)).zip args
-    let inside := own.parameters.filterMap (args[·]?) ++
-      own.projections.map (subst ts (d.indices.zip is))
-    inside.foldl (init := {oneThread := own.oneThread}) fun all t =>
-      let r := reach p table s names t
-      {oneThread := all.oneThread || r.oneThread
-       parameters := (all.parameters ++ r.parameters).eraseDups
-       projections := (all.projections ++ r.projections).eraseDups}
-  -- a function owns nothing, and the other types have no parts
-  | _ => {}
-
-/-- One round: what each declaration reaches by what is known of the others. -/
-private def reachRound (p : Program) (table : ReachTable) : ReachTable :=
-  p.genericStructs.map fun d =>
-    let names := d.parameters.map (·.name)
-    let s : Scope := {parameters := d.parameters,bounds := d.bounds}
-    let old := (table.lookup d.definition.name).getD {}
-    -- a claim is worked out where it is written
-    if d.isClaim then (d.definition.name,{}) else
-    let parts := d.definition.fields.map (·.2) ++
-      (if d.right == .arguments then names.map Ty.param else [])
-    let found := parts.foldl (init := old) fun all t =>
-      let r := reach p table s names t
-      {oneThread := all.oneThread || r.oneThread
-       parameters := (all.parameters ++ r.parameters.filter (!all.parameters.contains ·)).eraseDups
-       projections := (all.projections ++ r.projections.filter (!all.projections.contains ·)).eraseDups}
-    let found := {found with
-      oneThread := found.oneThread || d.oneThread ||
-        found.projections.length > reachLimit}
-    -- nothing more is asked of one that reaches `OneThread` in every instance
-    (d.definition.name, if found.oneThread then {oneThread := true} else found)
-
-/-- What each declaration reaches: the least answer. Each round but the last
-adds something, and each declaration has finitely much to add. -/
-partial def reachTable (p : Program) (table : ReachTable := []) : ReachTable :=
-  let next := reachRound p table
-  if next == table then table else reachTable p next
 
 /-- Whether a type has `Send`. A parameter and an associated type that nothing
 fixes have it unless they are marked. `seen` has the associated types that are
@@ -407,6 +344,74 @@ partial def hasSend (p : Program) (table : ReachTable) (s : Scope) (t : Ty)
       if !(← hasSend p table s t (t :: seen)) then return false
     return true
   | _ => return true
+
+end
+
+/-! ## `Send` (`types.class.send`)
+
+A type lacks `Send` where it reaches `OneThread`. A pointer reaches its target,
+so a type may reach itself, and with other arguments each time. So what a
+declaration reaches is worked out once for all its instances, over the
+declarations, and an instance puts its arguments in. -/
+
+/-- What a type written in a declaration reaches, by what `table` says of the
+others. The declaration's own parameters are `names`. -/
+private partial def reach (p : Program) (table : ReachTable) (s : Scope) (names : List String) : Ty → Reached
+  | .param n => match names.findIdx? (· == n) with
+    | some i => {parameters := [i]}
+    | none => {}
+  | t@(.assoc ..) => if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
+  | .ptr t | .array t _ | .slice t => reach p table s names t
+  | t@(.apply n args is) => Id.run do
+    let some own := table.lookup n | return {}
+    let some d := p.genericStructs.find? (·.definition.name == n) | return {}
+    if d.isClaim then
+      let some c := claimed p s d.right args |
+        return if nodes t > reachLimit then {oneThread := true} else {projections := [t]}
+      if !c.vouched then return {oneThread := true}
+      let some t := c.names | return {}
+      -- the names are looked up here, so that an instance need not
+      return reach p table s names ((normalize p s t).toOption.getD t)
+    let ts := (d.parameters.map (·.name)).zip args
+    let inside := own.parameters.filterMap (args[·]?) ++
+      own.projections.map (subst ts (d.indices.zip is))
+    inside.foldl (init := {oneThread := own.oneThread}) fun all t =>
+      let r := reach p table s names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters).eraseDups
+       projections := (all.projections ++ r.projections).eraseDups}
+  -- a function owns nothing, and the other types have no parts
+  | _ => {}
+
+/-- One round: what each declaration reaches by what is known of the others. -/
+private def reachRound (p : Program) (table : ReachTable) : ReachTable :=
+  -- what a claim says may itself ask for `Send`
+  let p := {p with reached := some table}
+  p.genericStructs.map fun d =>
+    let names := d.parameters.map (·.name)
+    let s : Scope := {parameters := d.parameters,bounds := d.bounds}
+    let old := (table.lookup d.definition.name).getD {}
+    -- a claim is worked out where it is written
+    if d.isClaim then (d.definition.name,{}) else
+    let parts := d.definition.fields.map (·.2) ++
+      (if d.right == .arguments then names.map Ty.param else [])
+    let found := parts.foldl (init := old) fun all t =>
+      let r := reach p table s names t
+      {oneThread := all.oneThread || r.oneThread
+       parameters := (all.parameters ++ r.parameters.filter (!all.parameters.contains ·)).eraseDups
+       projections := (all.projections ++ r.projections.filter (!all.projections.contains ·)).eraseDups}
+    let found := {found with
+      oneThread := found.oneThread || d.oneThread ||
+        found.projections.length > reachLimit}
+    -- nothing more is asked of one that reaches `OneThread` in every instance
+    (d.definition.name, if found.oneThread then {oneThread := true} else found)
+
+/-- What each declaration reaches: the least answer. Each round but the last
+adds something, and each declaration has finitely much to add. -/
+partial def reachTable (p : Program)
+    (table : ReachTable := p.genericStructs.map (·.definition.name,{})) : ReachTable :=
+  let next := reachRound p table
+  if next == table then table else reachTable p next
 
 def withReached (p : Program) : Program := {p with reached := some (reachTable p)}
 

@@ -3,7 +3,7 @@
 //! declaration passes. Keep those outputs together with its signatures.
 use super::{
     DeclStart, Diagnostic, FastMap, FileId, GenericKind, ItemId, Sigs, Ty, TypesPrefix, associated,
-    finite, identity, items, record, replay, send, ty,
+    finite, identity, items, owners, record, replay, send, ty,
 };
 use proverb_resolve::StdPrefix;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use std::sync::Arc;
 struct Rest {
     held_inline: finite::HeldInline,
     reached: send::Table,
+    ways: owners::WayTable,
     #[serde(serialize_with = "record::sorted_set")]
     invalid_associated_traits: std::collections::HashSet<ItemId>,
     short_heads: associated::HeadIndex,
@@ -36,6 +37,7 @@ impl Rest {
         let Sigs {
             held_inline,
             reached,
+            ways,
             invalid_associated_traits,
             short_heads,
             identities,
@@ -54,6 +56,7 @@ impl Rest {
             target: _,
             typed_trait: _,
             one_thread: _,
+            claims: _,
             adts: _,
             fns: _,
             traits: _,
@@ -70,6 +73,7 @@ impl Rest {
             // of a session's program, never of a library
             pending: _,
             report_reads: _,
+            owner_reads: _,
             // made by `items::index_impls`
             impls_of: _,
             adt_methods: _,
@@ -80,6 +84,7 @@ impl Rest {
         Rest {
             held_inline: held_inline.clone(),
             reached: reached.clone(),
+            ways: ways.clone(),
             invalid_associated_traits: invalid_associated_traits.clone(),
             short_heads: (**short_heads).clone(),
             identities: identities.library().clone(),
@@ -133,6 +138,7 @@ impl LibrarySignatures {
         sigs.interner.resume(t.arena)?;
         sigs.held_inline = t.held_inline;
         sigs.reached = t.reached;
+        sigs.ways = t.ways;
         sigs.invalid_associated_traits = t.invalid_associated_traits;
         sigs.short_heads = Arc::new(t.short_heads);
         sigs.identities = Arc::new(identity::Identities::from_library(t.identities));
