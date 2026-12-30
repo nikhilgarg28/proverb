@@ -16444,7 +16444,7 @@ fn foreign_boundary_packages_reach_their_verdicts() {
     let pending = [&results[..], &threads, &library, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        113
+        118
     );
 }
 
