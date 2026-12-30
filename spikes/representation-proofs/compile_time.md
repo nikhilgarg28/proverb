@@ -402,3 +402,62 @@ The single-worker instruction counts are closer. On varied lengths
 the control used 1,772,649,958 and this release 1,813,981,515
 (+2.33%). These are counts on the same generated input, separate
 from the repository's instruction check against the merge base.
+
+## Validating stored terms once, 2026-12-30
+
+At `cce03e3c` the kernel still validates the function and every argument
+of an incoming application, including variables, reservations and
+noncanonical numerals. It reuses the application when the components
+are unchanged. A rewritten component still forces reconstruction.
+At `7c9ad17f` the search defers a scan for a missing snapshot until
+a goal fails, when a candidate is found in the original scope. The
+checker still checks that candidate in the kernel. A filtered scope
+or a result projection can change the context, so those retain the
+separate check.
+
+Both runs compare the release at `7c9ad17f` with the same #914 release
+and use the commands and units in the preceding section. The five warm
+inputs exported identical Core programs and proof terms to `114a8acb`
+after removing the library identity. The paired samples are in
+[the same file](compile_time_samples.jsonl), with `pilot` denoting #994.
+
+| Run | Case | Pairs | #914 CPU | #994 CPU | CPU change | Core change |
+|---|---|---:|---:|---:|---:|---:|
+| `defer-1` | varied | 31 | 589.63 | 596.26 | +1.12% | +7.58% |
+| `defer-1` | fixed | 31 | 450.23 | 397.30 | -11.76% | -27.49% |
+| `defer-1` | coerce | 31 | 393.12 | 387.71 | -1.38% | -10.28% |
+| `defer-1` | ordinary | 31 | 332.80 | 328.84 | -1.19% | -1.55% |
+| `defer-1` | reader | 31 | 534.15 | 563.41 | +5.48% | -18.19% |
+| `defer-1` | std | 7 | 22,185.24 | 21,969.93 | -0.97% | – |
+| `defer-2` | varied | 31 | 1,762.80 | 1,831.01 | +3.87% | +12.61% |
+| `defer-2` | fixed | 31 | 1,269.45 | 762.49 | -39.94% | -71.79% |
+| `defer-2` | coerce | 31 | 946.50 | 1,022.36 | +8.01% | -12.36% |
+| `defer-2` | ordinary | 31 | 871.36 | 839.02 | -3.71% | -20.76% |
+| `defer-2` | reader | 31 | 819.93 | 775.21 | -5.45% | +3.34% |
+| `repeat-defer-1` | varied | 101 | 548.93 | 559.15 | +1.86% | +2.78% |
+| `repeat-defer-1` | fixed | 101 | 386.54 | 377.83 | -2.25% | -24.31% |
+| `repeat-defer-1` | coerce | 101 | 378.32 | 369.60 | -2.31% | -9.30% |
+| `repeat-defer-1` | ordinary | 101 | 300.19 | 301.40 | +0.40% | -1.96% |
+| `repeat-defer-1` | reader | 101 | 502.13 | 504.66 | +0.50% | -20.36% |
+| `repeat-defer-2` | varied | 101 | 482.69 | 506.50 | +4.93% | +14.91% |
+| `repeat-defer-2` | fixed | 101 | 531.75 | 413.99 | -22.15% | -57.88% |
+| `repeat-defer-2` | coerce | 101 | 446.43 | 405.00 | -9.28% | -30.34% |
+| `repeat-defer-2` | ordinary | 101 | 316.21 | 307.65 | -2.71% | +22.95% |
+| `repeat-defer-2` | reader | 101 | 418.01 | 429.88 | +2.84% | -21.08% |
+| `repeat-defer-1` | std | 11 | 20,000.21 | 19,863.76 | -0.68% | – |
+
+The first run was noisy. The reader with one worker and the scalar
+conversion with two exceeded 5% process CPU. In the larger repeat,
+all ratios of median process CPU times came within 5%. The closest
+was varied lengths with two workers, 482.69 to 506.50 ms (+4.93%).
+The median of its individual pair ratios was +5.97%, and 58 of 101
+pairs exceeded 5%. Treat it as marginal. The single-worker instruction
+count on this workload fell to 1,764,249,894 (−0.47% against #914).
+
+The Core wall timer for varied lengths with two workers rose 12.61%
+in the first run and 14.91% in the repeat. This stage remains slower.
+The two-worker ordinary case moved from −20.76% to +22.95% on this
+timer. Its median paired change on the repeat was −0.18%. The CPU
+budget uses the entire process, and the repository separately checks
+per-stage instructions against the merge base. Neither establishes
+an elapsed-time bound for a particular stage.

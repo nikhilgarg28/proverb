@@ -638,3 +638,29 @@ include the first 31 pairs and the repeat of 101 pairs. For varied
 lengths, process CPU rose 6.83% with one worker and 11.00% with two
 in the repeat. The other four warm cases and the 11-pair cold library
 comparison stayed within 5% for process CPU. The bound still applies.
+
+### 2026-12-30, checking applications and measuring the repeat
+
+All 69 live build and cache tests and the 35 incremental scenarios
+passed on the bounded-store build. The corrected recorder brought the
+library back to 12,573 judgments. Lean accepted them, including
+`foundation::mem::run_advance`, and rejected both deliberate errors.
+The 13 known arithmetic declarations remain unfinished.
+
+At `7c9ad17f` the kernel reuses an unchanged stored call after checking
+each part and computing its scope requirements. A regression checks
+loose binders in either argument across repeated reads. A successful
+search in the original context defers the scan for missing snapshots
+until the kernel rejects the candidate. The proof still has to check.
+The [release comparison](../spikes/representation-proofs/compile_time.md#validating-stored-terms-once-2026-12-30)
+includes both sets of measurements. The largest increase in median
+process CPU in the repeat was 4.93%. The elapsed Core timer for varied
+lengths with two workers was 14.91% higher than #914.
+
+All 169 Core and 232 elaboration tests passed, as did workspace Clippy,
+the 141 byte, memory, conversion and policy tests and the 22 proof
+clients. Lean again accepted the 12,573 library judgments with the same
+13 unfinished declarations and the 18,381 judgments from 1,019 source
+programs. Instance selection agreed on 894 Core and 260 source programs.
+Erasure agreed on 854 programs including specialization, shared bodies
+and the size threshold.
