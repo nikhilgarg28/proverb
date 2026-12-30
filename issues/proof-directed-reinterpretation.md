@@ -900,3 +900,28 @@ checking programs. The program comparison leaves out 1,788 inputs
 that did not check. Lean ran on `81871a7a`. Regenerating the inputs
 on `a3e1adb6` produced identical declarations and term stores for both
 the standard library and program comparison.
+
+### 2026-12-30, whole-image assumptions and linear fields
+
+The elaborator now checks for a convertible proof in the caller's scope
+before pursuing a proposed image introduction. The array, same-type
+array and slice examples from review pass exported Core replay. A fact
+about a different target snapshot still fails with P0312. This change
+added no Core rule.
+
+[The owner test](../compiler/crates/driver/tests/coerce/move-owner.prvb)
+uses ordinary destructuring followed by construction. This consumes the
+source record's nominal obligation, moves a generic field once and
+establishes the destination's obligation. It proves equality of the
+owner snapshots and of the numeric fields. The erased history is lost
+only in this direction. Instantiating the field with a heap box gave
+42 on C, Cranelift and LLVM in both profiles. Exported Core checked.
+Moving the generic field again fails with P0310.
+
+In Lean, `rebuild_fields` accounts for the interval between these two
+operations. For a common ordered selection and the same typed source
+values it preserves both the total stake and the sequence of marks.
+It says nothing about authority to destruct or construct, layout or
+the contents of copyable fields. The example still spells out the
+move. Opening every linear record for an arbitrary image proof would
+bypass the enclosing obligation, including for an empty record.

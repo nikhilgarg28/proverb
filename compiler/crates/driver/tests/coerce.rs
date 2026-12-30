@@ -1901,3 +1901,11 @@ fn main() {}
         "cannot prove the target image",
     );
 }
+
+#[test]
+fn rebuilding_a_linear_record_moves_its_owner_exactly_once() {
+    let program = include_str!("coerce/move-owner.prvb");
+    runs::runs(program);
+    let moved = program.replace("Wire { p, n }", "let _other = p; Wire { p, n }");
+    runs::refused(&moved, "P0310", "no longer available");
+}

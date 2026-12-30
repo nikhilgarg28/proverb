@@ -219,4 +219,24 @@ theorem certified_fields (C : Books S) {ty : Ty} {m : Option String} {plan : Lis
   obtain ⟨_,_,_,_,_,_,_,fs,h,_⟩ := record_complete (fun _ _ => ([] : List Mark)) P m ty plan ok
   exact ⟨fs,h, fun src raw neutral => emitted_complete C src h raw neutral ok⟩
 
+/-- After an ordinary destruct and before a fresh constructor, compare
+the fields without the enclosing nominal obligations. The two lists can
+differ in names and erased data, but must select exactly the same ordered
+positions and types. A change in an opaque payload cannot be hidden by
+stake equality. This lemma gives no permission to destruct a record. -/
+theorem rebuild_fields (C : Books S) (src : SourceFields P S)
+    {xs ys : List Field} {plan : List (Nat × Ty)}
+    (xok : select 0 xs = some plan) (yok : select 0 ys = some plan)
+    (xwf : ∀ f ∈ xs, checkedLeaf P f.2 = true)
+    (ywf : ∀ f ∈ ys, checkedLeaf P f.2 = true) :
+    big (assemble src 0 xs) ComponentGhost.stake =
+      big (assemble src 0 ys) ComponentGhost.stake ∧
+    (assemble src 0 xs).flatMap ComponentGhost.marks =
+      (assemble src 0 ys).flatMap ComponentGhost.marks := by
+  rw [(assemble_fields C src 0 xs).1, (assemble_fields C src 0 ys).1,
+      (assemble_fields C src 0 xs).2, (assemble_fields C src 0 ys).2]
+  obtain ⟨a,b⟩ := accounted (fieldAt C src) 0 xs (fieldAt_wf C src 0 xs xwf) plan xok
+  obtain ⟨c,d⟩ := accounted (fieldAt C src) 0 ys (fieldAt_wf C src 0 ys ywf) plan yok
+  exact ⟨a.trans c.symm, b.trans d.symm⟩
+
 end Proverb.CoreSpec.Kernel.Protection
