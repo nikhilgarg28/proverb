@@ -407,8 +407,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
-    // Functions' bodies name statics, and a member table the tables it leads
-    // to, only in this file: what none of them names is left out.
+    // Functions' bodies name statics, and the data of a static those whose
+    // addresses it holds, only in this file: what none of them names is left
+    // out.
     let mut named = vec![false; p.statics.len()];
     let mut met = vec![];
     for (id, f) in p.functions.iter().enumerate() {
@@ -433,8 +434,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_threads() {
         thread_entries(p, &mut out);
     }
-    // After the prototypes: a member table holds function addresses. It can
-    // also hold those of tables that follow it.
+    // After the prototypes: a member table holds function addresses. A static
+    // can also hold those of statics that follow it.
     for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
         writeln!(out, "static {}{} pv_static{i};", fixed(s), c_type(s.ty)).unwrap();
     }
@@ -452,7 +453,11 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
-                Operand::Address(id) => format!("(({})&pv_static{id})", c_type(ty)),
+                Operand::Address(i) if p.zero_sized(p.statics[i].ty) => "PV_NO_BYTES".into(),
+                Operand::Address(i) => match p.types[ty.0] {
+                    Type::Slice(t) => format!("(({} *)pv_static{i}.data)", c_type(t)),
+                    _ => format!("(({})&pv_static{i})", c_type(ty)),
+                },
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
@@ -552,6 +557,12 @@ fn initializer(
                 }
             }
             parts
+        }
+        Type::Slice(_) => {
+            let mut word = || scalars.next().expect("a verified static initializer");
+            let data = constant(word(), t)?;
+            let len = constant(word(), t)?;
+            vec![format!(".data = {data}, .len = {len}")]
         }
         _ => {
             let scalar = scalars.next().expect("a verified static initializer");

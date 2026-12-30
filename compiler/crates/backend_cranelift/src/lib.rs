@@ -560,28 +560,32 @@ fn write_static<'a>(
     let layout = layout_of(s.ty)?;
     layout::static_parts(p, s, &lookup, |offset, part| {
         let at = offset as usize;
-        let (ty, value) = match part {
+        let (size, value) = match part {
             layout::StaticPart::Tag(v) => {
                 write(at, &v.to_le_bytes());
                 return Ok(());
             }
-            layout::StaticPart::Scalar(ty, value) => (ty, value),
+            layout::StaticPart::Address(id) => {
+                if layout_of(p.statics[id].ty)?.size == 0 {
+                    write(
+                        at,
+                        &proverb_codegen::native_layout::no_bytes_address(p).to_le_bytes(),
+                    );
+                    return Ok(());
+                }
+                return relocate(offset, Reference::Static(id));
+            }
+            layout::StaticPart::Length(value) => (8, value),
+            layout::StaticPart::Scalar(ty, value) => (layout_of(ty)?.size as usize, value),
         };
-        let size = layout_of(ty)?.size as usize;
         if at
             .checked_add(size)
             .is_none_or(|end| end > layout.size as usize)
         {
             return Err("native static word exceeds its layout".into());
         }
-        match value {
-            proverb_erase::Operand::Function(id) => {
-                return relocate(offset, Reference::Function(*id));
-            }
-            proverb_erase::Operand::Address(id) => {
-                return relocate(offset, Reference::Static(*id));
-            }
-            _ => {}
+        if let proverb_erase::Operand::Function(callee) = value {
+            return relocate(offset, Reference::Function(*callee));
         }
         let bits = match value {
             proverb_erase::Operand::U32(n) => u128::from(*n),

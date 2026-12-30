@@ -85,6 +85,7 @@ fn grammar_examples_cover_clean_syntax() {
             Eof,
             Export,
             OldInterface,
+            OldRewrite,
             Error,
             // made by configuration, never by the parser
             LeftOut,

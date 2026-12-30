@@ -636,6 +636,18 @@ impl<'p> Fx<'_, 'p> {
                     None => Operand::Function(self.callee(g, types, evidence)?),
                 })
             }
+            c::Operand::StaticAddr { p } => {
+                let PlaceL::Whole(path, t) = self.place(p)? else {
+                    return Err(unsupported("the address of a place that is not whole"));
+                };
+                // the place of a slice or text is its address and length
+                if self.cx.descriptor(&t)? {
+                    return Ok(Some(Operand::Read(path)));
+                }
+                let tmp = self.temp(RTy::r#static(self.rty(&t)?));
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Address(path)));
+                Some(Operand::Read(Place::local(tmp)))
+            }
         })
     }
 
@@ -2578,10 +2590,12 @@ impl<'p> Fx<'_, 'p> {
         let rt = result_rty(self.cx, &sig.ret)?;
         let tmp = self.temp(rt);
         // `via`, `via_mut` (RFC 0107 `ptr.borrow`): the place is at the pointer.
+        // `static_get`: it is at the address, or the address and length of a
+        // slice.
         let v = if matches!(
             sig.intrinsic,
             Some(c::Intrinsic::Mem {
-                op: c::MemOp::Via | c::MemOp::ViaMut
+                op: c::MemOp::Via | c::MemOp::ViaMut | c::MemOp::StaticGet
             })
         ) {
             match args.first() {

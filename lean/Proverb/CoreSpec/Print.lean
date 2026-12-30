@@ -139,6 +139,7 @@ partial def ty : CTy KTm KTy → String
   | .char => "char"
   | .float w => "f" ++ toString w
   | .ptr t => "Ptr<" ++ ty t ++ ">"
+  | .static t => "static " ++ ty t
   | .array t n => "[" ++ ty t ++ "; " ++ len n ++ "]"
   | .slice t => "[" ++ ty t ++ "]"
   | .str => "str"
@@ -179,6 +180,7 @@ partial def datum : Datum → String
   | .variant v xs => v ++ "(" ++ commas (xs.map datum) ++ ")"
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
+  | .address x => "&static " ++ x
   | .within m x => m ++ "{" ++ datum x ++ "}"
 
 mutual
@@ -196,6 +198,7 @@ partial def operand : Operand KTm KTy → String
   | .const c => const c
   | .param n => n
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
+  | .staticAddr p => "&static " ++ place p
 end
 
 def places (ps : List (Place KTm KTy)) : String := "(" ++ commas (ps.map place) ++ ")"
@@ -371,7 +374,7 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast"
+      | .ptrCast => "ptr_cast" | .staticGet => "static_get"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
       | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"

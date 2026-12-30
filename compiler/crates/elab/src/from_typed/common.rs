@@ -34,7 +34,7 @@ use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-const PLACEHOLDER: &str = "$common";
+pub(super) const PLACEHOLDER: &str = "$common";
 
 /// What the names begin with that a join gives to the value of the form it
 /// ends, where a `let` names proofs about it.
