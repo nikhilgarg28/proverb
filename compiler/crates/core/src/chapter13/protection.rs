@@ -4,6 +4,8 @@
 //! The value at each position must be carried intact with all its
 //! obligations. Even an empty plan says nothing about Copy or whether
 //! the bytes are initialized. Never infer these facts from layout.
+pub(super) mod contract;
+
 use super::{
     LogicalTy, StructDecl, Tm, Ty,
     context::RProj,
@@ -287,7 +289,7 @@ fn canonical_pair<'a>(
     Some((a, b))
 }
 
-/// Keep the declared proposition of a validity or restoration argument.
+/// Keep the declared compatibility, validity or restoration proposition.
 /// The caller can either prove it directly or apply a scoped implication
 /// to the side conditions produced by replay. Check the entire telescope
 /// before offering such an implication, including under a binder.
@@ -298,7 +300,7 @@ pub(super) fn parts_need(
     goal: LogicalTy,
     condition: LogicalTy,
 ) -> (LogicalTy, Option<LogicalTy>) {
-    use super::coerce::rules::{RETURNS, TAKES};
+    use super::coerce::rules::{COERCES, RETURNS, TAKES};
     use super::terms::{Terms, View};
     if goal == condition {
         return (goal, None);
@@ -312,15 +314,22 @@ pub(super) fn parts_need(
     }
     let (f, args) = mk::spine(st, tail);
     let (name, arity) = match mk::as_const(st, f) {
+        Some(COERCES) => (COERCES, 16),
         Some(TAKES) => (TAKES, 17),
         Some(RETURNS) => (RETURNS, 16),
         _ => return (condition, None),
     };
     if args.len() != arity
-        || !sealed(k, name, arity)
         || f != mk::c(st, name, &[])
         || canonical_pair(k, st, inst, &args).is_none()
     {
+        return (goal, None);
+    }
+    let installed = match name {
+        COERCES => k.has_parts_contract(),
+        _ => sealed(k, name, arity),
+    };
+    if !installed {
         return (goal, None);
     }
     let LogicalTy::Ty { r#type: q } = condition else {

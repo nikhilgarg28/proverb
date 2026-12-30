@@ -131,6 +131,7 @@ if __name__ == "__main__":
                     "Proverb.CoreSpec.RecordTranslation", "Proverb.CoreSpec.Consuming",
                     "Proverb.CoreSpec.MoveForwarder", "Proverb.CoreSpec.FieldLens",
                     "Proverb.CoreSpec.OwnerPartition", "Proverb.CoreSpec.ByteCertificate"], cwd=LEAN, check=True)
+    subprocess.run(["lake", "env", "lean", "--run", "PartsContractMain.lean"], cwd=LEAN, check=True)
     subprocess.run(["lake", "env", "lean", "--run", "RepresentationTests.lean"], cwd=LEAN, check=True)
     with tempfile.TemporaryDirectory(prefix="production-repr-") as work:
         audit(Path(work))

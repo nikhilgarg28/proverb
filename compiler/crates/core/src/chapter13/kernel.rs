@@ -2469,6 +2469,8 @@ struct Known {
     /// A parallel worker discards its local term store after each body.
     /// Only keys containing neither parameters nor store IDs may survive.
     worker_routes: Rc<RefCell<Routes>>,
+    /// Checked against this exact program, shared only by its scopes.
+    parts_contract: Rc<std::cell::OnceCell<bool>>,
     /// Those that mention no type parameter. The program alone says what
     /// they are, so all scopes share them.
     closed: Rc<RefCell<KnownTypes>>,
@@ -2484,6 +2486,7 @@ impl Known {
         Self {
             places: Rc::clone(&self.places),
             worker_routes: Rc::clone(&self.worker_routes),
+            parts_contract: Rc::clone(&self.parts_contract),
             closed: Rc::clone(&self.closed),
             scoped: RefCell::default(),
         }
@@ -5052,6 +5055,28 @@ impl<'p> Kernel<'p> {
                 env.as_ref().expect("admission checked before dispatch")
             }),
         }
+    }
+
+    /// The formula of the structural certificate, independent of the
+    /// route, caller and type arguments. Record the transparent bodies
+    /// even on a hit, since a worker reports dependencies per item.
+    pub(super) fn has_parts_contract(&self) -> bool {
+        let Some(contract) = super::protection::contract::at(self.usize()) else {
+            return false;
+        };
+        let valid = *self
+            .types
+            .parts_contract
+            .get_or_init(|| contract.installed(self.program));
+        if valid && let Some(reads) = &self.reads {
+            let mut bodies = reads.bodies.borrow_mut();
+            for name in contract.bodies() {
+                if !bodies.contains(name) {
+                    bodies.insert(name.to_owned());
+                }
+            }
+        }
+        valid
     }
 
     /// Keep proposals within a worker and its immutable program. Use

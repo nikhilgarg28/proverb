@@ -244,10 +244,42 @@ private def samples : Bool := Id.run do
     if (select 0 (fields.take cut ++ [bad] ++ fields.drop cut)).isSome then return false
   return true
 
+-- Exercise the interface matcher with syntax trees. These programs
+-- are not admitted as libraries. The real library checks its proofs.
+private def structuralInterface (base : Program) : Bool := Id.run do
+  let witness : Proverb.ProofKernel.Ctor :=
+    {name := "foundation::logical::Exists.Witness", type := PartsContract.witnessType}
+  let ex : Proverb.ProofKernel.Inductive :=
+    {name := "foundation::logical::Exists", params := 2, type := PartsContract.existsType,
+     ctors := [witness]}
+  for w in [32,64] do
+    let ds : List Proverb.ProofKernel.Definition := (PartsContract.signature w).map fun (name,t,v) =>
+      {name, type := t, value := v.getD (.sort 0), opaqueBody := v.isNone}
+    let P := {base with pointerWidth? := some w, definitions := ds, inductives := [ex]}
+    let σ : Inst KTm KTy := {types := [("A",word),("B",word)]}
+    let goal := KTy.ty (MatchParts.relation P MatchParts.coerces word word [])
+    let truth := KTy.ty (c "True")
+    unless (logic P).partsNeed σ goal truth == (goal, some goal) do return false
+    unless (logic P).partsNeed σ goal goal == (goal,none) do return false
+    let counterfeit := fun (Q : Program) => (logic Q).partsNeed σ goal truth != (goal,none)
+    if counterfeit {P with inductives := []} then return false
+    if counterfeit {P with pointerWidth? := some (96 - w)} then return false
+    for (d,i) in ds.zipIdx do
+      if counterfeit {P with definitions := ds.set i {d with type := .sort 3}} then return false
+      if !d.opaqueBody then
+        if counterfeit {P with definitions := ds.set i {d with value := .sort 0}} then return false
+    let .ty tail := goal | return false
+    let some (_,xs) := MatchParts.call tail [] | return false
+    for i in [:16] do
+      let forged := KTy.ty (apps (c MatchParts.coerces) (xs.set i (c "wrong")))
+      unless (logic P).partsNeed σ forged truth == (forged,none) do return false
+  return true
+
 def main : IO UInt32 := do
   let env ← Proverb.ProofKernel.initial
   let P : Program := {env}
   unless barriers P do IO.println "FAIL nominal barriers"; return 1
+  unless structuralInterface P do IO.println "FAIL structural contract"; return 1
   unless introductions P do IO.println "FAIL scoped image theorem"; return 1
   unless loanBound P do IO.println "FAIL loan origin"; return 1
   unless directional P do IO.println "FAIL directional padding"; return 1

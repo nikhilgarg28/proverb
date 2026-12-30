@@ -1,4 +1,5 @@
 import Proverb.CoreSpec.Exec
+import Proverb.CoreSpec.PartsContract
 import Proverb.CoreSpec.TypeKey
 import Proverb.RuntimeModel
 import Proverb.EnumModel
@@ -5689,9 +5690,13 @@ def partsNeed (P : Program) (σ : Inst KTm KTy) (goal condition : KTy) :
   let .ty p := goal | return (condition, none)
   let tail := consequent p
   let some (name,args) := MatchParts.call tail [] | return (condition, none)
-  unless name == MatchParts.takes || name == MatchParts.returns do return (condition, none)
+  unless [MatchParts.coerces, MatchParts.takes, MatchParts.returns].contains name do
+    return (condition, none)
   let arity := if name == MatchParts.takes then 17 else 16
-  unless args.length == arity && installed P name arity do return (goal, none)
+  unless args.length == arity do return (goal, none)
+  if name == MatchParts.coerces then
+    unless PartsContract.installed P.usize P.definitions P.inductives do return (goal, none)
+  else unless installed P name arity do return (goal, none)
   let find (t : KTm) := σ.types.find? fun (_, T) => exactTerm P T == t
   let some (_, A) := args[4]?.bind find | return (goal, none)
   let some (_, B) := args[12]?.bind find | return (goal, none)

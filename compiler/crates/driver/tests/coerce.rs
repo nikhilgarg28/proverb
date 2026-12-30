@@ -1393,3 +1393,52 @@ fn main() {}
         "do not match",
     );
 }
+
+#[test]
+fn a_structural_argument_replays_at_the_declared_proposition() {
+    use serde_json::{Value, json};
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+use foundation::mem::coerces;
+#[repr(transparent)] struct Id { value: u32 }
+fn layout<A, B>() needs(@(coerces<A, B>())) {}
+fn use_rule() { layout<u32, Id>() }
+fn main() {}
+"#,
+    );
+    let out = w.run(&["elab", "--core", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    w.write("accepted.json", &out.stdout);
+    let checked = w.run(&["check", "--core", "accepted.json"]);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+
+    // Earlier the checker accepted True.intro as the entire argument.
+    // It proves the empty list of obligations, not the declared law.
+    let mut p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bodies = p["program"]["bodies"].as_array_mut().unwrap();
+    let caller = bodies
+        .iter_mut()
+        .find(|f| {
+            f[0].as_str()
+                .is_some_and(|name| name.ends_with("::use_rule"))
+        })
+        .unwrap();
+    let t = &mut caller[1]["var"]["rest"]["assign"]["r"]["call"]["largs"][0]["term"]["t"];
+    assert_eq!(*t, json!({"var":{"x":"#image.intro"}}));
+    *t = json!({"const":{"name":"True.intro","levels":[]}});
+    w.write("wrong.json", serde_json::to_vec(&p).unwrap());
+    let bad = w.run(&["check", "--core", "wrong.json"]);
+    let message = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(bad.status.code(), Some(1), "{message}");
+    assert!(message.contains("core.check.call"), "{message}");
+}
