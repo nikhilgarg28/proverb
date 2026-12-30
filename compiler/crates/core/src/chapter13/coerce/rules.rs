@@ -66,7 +66,10 @@ struct Pairs {
 fn pairs(ctx: &mut At<'_, '_>, scope: &Scope, a: &Ty, b: &Ty) -> Pairs {
     let facts: Vec<_> = scope
         .iter()
-        .filter_map(|(_, t)| fact_keys(ctx.store, scope, prop(t)?))
+        .filter_map(|(_, t)| {
+            let p = prop(t)?;
+            Some((p, fact_keys(ctx.store, scope, p)?))
+        })
         .collect();
     if facts.is_empty() {
         return Default::default();
@@ -91,9 +94,24 @@ fn pairs(ctx: &mut At<'_, '_>, scope: &Scope, a: &Ty, b: &Ty) -> Pairs {
     }
     let find = |t| keys.iter().find(|(k, _)| *k == t).map(|(_, u)| u.clone());
     let (mut equal, mut known) = (vec![], vec![]);
-    for (same, left, right) in facts {
-        if let (Some(x), Some(y)) = (find(left), find(right)) {
-            (if same { &mut equal } else { &mut known }).push((x, y));
+    for (p, (same, left, right)) in facts {
+        let (Some(x), Some(y)) = (find(left), find(right)) else {
+            continue;
+        };
+        if same {
+            equal.push((x, y));
+        } else {
+            // The keys locate the candidate types. They do not justify
+            // substituting a different snapshot, model or layout.
+            let expected = Rules {
+                k: ctx.kernel,
+                st: ctx.store,
+                loan: false,
+            }
+            .relation(COERCES, &x, &y, &[]);
+            if p == expected || ctx.kernel.same(ctx.store, scope, &p, &expected) {
+                known.push((x, y));
+            }
         }
     }
     Pairs { equal, known }
@@ -584,9 +602,8 @@ pub(in crate::chapter13) fn entry(
         LogicalTy::Ty { r#type: ty }
     };
     // A direct slice type and a substitution into a generic signature
-    // can have different dictionary terms. The arguments of these
-    // relations are the two exact types and, for takes, the snapshot.
-    // Reuse the fact itself, with no unfolding of the four relations.
+    // can have different dictionary terms. Reuse the exact fact first,
+    // otherwise ask the kernel to compare the entire application.
     if kind != SAME {
         for (_, ty) in scope {
             let Some(fact) = prop(ty) else { continue };
@@ -600,8 +617,7 @@ pub(in crate::chapter13) fn entry(
             if given.len() == args.len()
                 && args[4] == given[4]
                 && args[12] == given[12]
-                && (!matches!(kind, TAKES | super::super::common::AT)
-                    || k.same(st, scope, args.get(16)?, given.get(16)?))
+                && (term == fact || k.same(st, scope, &term, &fact))
             {
                 return Some(close(st, fact));
             }
@@ -668,4 +684,48 @@ pub(in crate::chapter13) fn entry(
     }
     let ty = all(st, goals);
     Some(close(st, ty))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chapter13::Program;
+
+    #[test]
+    fn the_exact_keys_alone_do_not_establish_the_other_fourteen_arguments() {
+        let p = Program::default();
+        let mut st = Store::new();
+        let k = Kernel::new(&mut st, &p);
+        let mut ctx = At {
+            kernel: &k,
+            store: &mut st,
+            module: None,
+            equal: &[],
+            known: &[],
+        };
+        let original = Rules {
+            k: &k,
+            st: ctx.store,
+            loan: false,
+        }
+        .relation(COERCES, &Ty::Bool, &Ty::Char, &[]);
+        let (head, args) = mk::spine(ctx.store, original);
+        let mut given = |value| {
+            let scope = [("candidate".into(), LogicalTy::Ty { r#type: value })];
+            pairs(&mut ctx, &scope, &Ty::Bool, &Ty::Char).known
+        };
+        assert_eq!(given(original), [(Ty::Bool, Ty::Char)]);
+        for i in 0..16 {
+            let mut wrong = args.clone();
+            wrong[i] = mk::var(ctx.store, "wrong");
+            let fake = mk::apps(ctx.store, head, wrong);
+            let scope = [("candidate".into(), LogicalTy::Ty { r#type: fake })];
+            assert!(
+                pairs(&mut ctx, &scope, &Ty::Bool, &Ty::Char)
+                    .known
+                    .is_empty(),
+                "argument {i}"
+            );
+        }
+    }
 }

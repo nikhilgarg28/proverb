@@ -270,9 +270,11 @@ private def structuralInterface (base : Program) : Bool := Id.run do
         if counterfeit {P with definitions := ds.set i {d with value := .sort 0}} then return false
     let .ty tail := goal | return false
     let some (_,xs) := MatchParts.call tail [] | return false
+    unless MatchParts.known P [("h",goal)] false word word do return false
     for i in [:16] do
       let forged := KTy.ty (apps (c MatchParts.coerces) (xs.set i (c "wrong")))
       unless (logic P).partsNeed σ forged truth == (forged,none) do return false
+      if MatchParts.known P [("h",forged)] false word word then return false
   return true
 
 def main : IO UInt32 := do

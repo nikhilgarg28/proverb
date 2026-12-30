@@ -5341,12 +5341,24 @@ def fact (L : Facts) (e : KTm) : Option (Bool × KTm × KTm) := do
     let some ("Eq", [.const "TypeId" _, a, b]) := call p [] | none
     return (true, ← key a, ← key b)
 
+/-- The expression of a relation at smaller types, with the same
+implicit arguments the elaborator supplies. -/
+def relation (P : Program) (name : String) (A B : Ty) (values : List KTm) : KTm :=
+  -- These declarations bind the ordinary type variables. Substitution
+  -- also supplies observations for unions, which are not arguments here.
+  let vars := typeVarTerms P (image P)
+  let args := vars "A" A ++ vars "B" B
+  apps (c name) (args.map Prod.snd ++ values)
+
 def known (P : Program) (L : Facts) (byId : Bool) (A B : Ty) : Bool :=
   L.any fun
   | (_, .ty e) =>
     (fact L e).any fun (id, a, b) =>
-      id == byId && ((a == exactTerm P A && b == exactTerm P B) ||
-                     (b == exactTerm P A && a == exactTerm P B))
+      let matchesPair := fun x y =>
+        a == exactTerm P x && b == exactTerm P y &&
+          (id || (let wanted := relation P "foundation::mem::coerces" x y []
+                  e == wanted || accepted (sameIn P L e wanted)))
+      id == byId && (matchesPair A B || matchesPair B A)
   | _ => false
 
 def field (P : Program) (m : Option String) (T : Ty) :
@@ -5442,15 +5454,6 @@ def construct (K : Logic KTm KTy) (P : Program) (T : Ty) (d : StructDecl)
     else
       values := values ++ [(f, K.tuple t [])]
   return (⟨K.struct T values, binders⟩, goals)
-
-/-- The expression of a relation at smaller types, with the same
-implicit arguments the elaborator supplies. -/
-def relation (P : Program) (name : String) (A B : Ty) (values : List KTm) : KTm :=
-  -- These declarations bind the ordinary type variables. Substitution
-  -- also supplies observations for unions, which are not arguments here.
-  let vars := typeVarTerms P (image P)
-  let args := vars "A" A ++ vars "B" B
-  apps (c name) (args.map Prod.snd ++ values)
 
 def all : List KTm → KTm
   | [] => c "True"
@@ -5603,8 +5606,7 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
       if let .ty e := ty then
         if let some (name, xs) := call e [] then
           if name == kind && xs.length == args.length && args[4]? == xs[4]? && args[12]? == xs[12]? then
-            if kind != takes && kind != "foundation::mem::common_at" then return ty
-            if accepted (sameIn P L (← args[16]?) (← xs[16]?)) then return ty
+            if p == e || accepted (sameIn P L p e) then return ty
   if kind == "foundation::mem::common_at" then
     return .ty (← Common.atRange P m A B (← args[16]?))
   let step ← compare P m L A B
