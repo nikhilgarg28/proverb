@@ -1154,6 +1154,7 @@ mod tests {
             rest: Box::new(Stmt::RetPlaces {
                 ps: vec![],
                 gives: vec![],
+                value: None,
             }),
         };
         let any = |name: &str| {
