@@ -586,6 +586,11 @@ fn chapter13_report(
         Some(proverb_elab::entry::HOST_ENTRY) => source.granted.as_deref(),
         e => e,
     };
+    let compared: std::collections::HashSet<_> = loaded
+        .imports
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
     let mut assumptions = Vec::new();
     let mut grants = Vec::new();
     for (name, sig) in &program.fns {
@@ -600,9 +605,75 @@ fn chapter13_report(
             } else {
                 "bodyless"
             };
-            assumptions.push(json!({"name": name, "kind": kind, "signature_json": signature(sig), "source": declared_at(name)}));
+            let mut entry = json!({"name": name, "kind": kind, "evidence": "assumed", "signature_json": signature(sig), "source": declared_at(name)});
+            // this build compared the prototype with the C header
+            // (`trust.import.check`); what else it says is assumed
+            if compared.contains(name.as_str()) {
+                entry["prototype_evidence"] = json!("compiler");
+            }
+            assumptions.push(entry);
         }
     }
+    // `trusted` before a struct of an import, the claim that any thread may
+    // use its objects (`foreign.report`)
+    let claims: Vec<_> = loaded
+        .files
+        .iter()
+        .enumerate()
+        .flat_map(|(input, file)| {
+            let (tree, text) = file.source();
+            tree.all()
+                .filter(|n| n.kind() == proverb_syntax::Kind::StructItem)
+                .filter_map(move |n| {
+                    let reason = file.trust_reason(n.index())?;
+                    let name = n.child(proverb_syntax::Kind::Ident)?.text(text);
+                    let span = n.span();
+                    Some(json!({
+                        "name": name,
+                        "kind": "any-thread",
+                        "evidence": "assumed",
+                        "source": {
+                            "input": input,
+                            "start": span.start,
+                            "end": span.end,
+                            "reason": reason,
+                        },
+                    }))
+                })
+        })
+        .collect();
+    // C may call an exported function, and one whose address the program takes
+    let mut taken = std::collections::HashSet::new();
+    if source.entries.iter().any(|entry| entry.symbol.is_none()) {
+        use proverb_core::generics::instances::{InstanceUse, instance_uses};
+        for body in program.bodies.iter() {
+            instance_uses(&body.read(), |used, _| {
+                if let InstanceUse::Address(name, _) = used {
+                    taken.insert(name.to_string());
+                }
+            });
+        }
+    }
+    let foreign_callers: Vec<_> = source
+        .entries
+        .iter()
+        .filter(|entry| entry.symbol.is_some() || taken.contains(entry.path.as_str()))
+        .map(|entry| {
+            let promises: Vec<_> = entry
+                .promises
+                .iter()
+                .map(|p| json!({"parameter": p.of.map(|at| &entry.params[at]), "says": p.says}))
+                .collect();
+            let span = loaded.files[entry.file as usize].span_of(entry.node);
+            json!({
+                "name": entry.path,
+                "symbol": entry.symbol,
+                "promises": promises,
+                "evidence": "assumed",
+                "source": {"input": entry.file, "start": span.start, "end": span.end},
+            })
+        })
+        .collect();
     json!({
         "version": 1,
         "pipeline": "chapter13",
@@ -612,13 +683,19 @@ fn chapter13_report(
         "entry": entry,
         "grants": grants,
         "assumptions": assumptions,
+        "claims": claims,
+        "foreign_callers": foreign_callers,
     })
 }
 
 /// The bindings of a build or a test build. An imported function is the
 /// C function its header declares, found when linking (`trust.import`).
-pub fn bindings(loaded: &Metadata, options: &Options) -> proverb_codegen::Options {
-    let mut bindings = proverb_codegen::Options::model_memory().with_imports(&loaded.imports);
+pub fn bindings(
+    ir: &proverb_erase::Program,
+    loaded: &Metadata,
+    options: &Options,
+) -> proverb_codegen::Options {
+    let mut bindings = proverb_codegen::Options::model_memory().with_imports(ir, &loaded.imports);
     bindings.threads = options.threads;
     bindings
 }
@@ -648,7 +725,7 @@ fn emit(
                 .map_err(backend_error)?;
             timings.measure("write-artifact", || scratch.write("program.h", header))?
         } else {
-            let bindings = bindings(loaded, options);
+            let bindings = bindings(verified.interface().program(), loaded, options);
             // An executable has what `main` reaches, and what C can call.
             let roots = entry.map(|entry| {
                 let exported = verified.exported_slots().iter().copied();

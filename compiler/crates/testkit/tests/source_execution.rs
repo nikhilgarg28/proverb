@@ -54,6 +54,11 @@ fn a_value_is_dropped_early() {
 }
 
 #[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
 fn derived_drops_borrow_what_their_parts_need() {
     assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
 }
@@ -1104,16 +1109,30 @@ fn erased_member_calls_select_the_override_or_default() {
             )
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
-        let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-            "certify<bool, Piece, key, e>(&share)",
-        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
-        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
-        for call in [program, &generic, &relay] {
+        // Method parameters have ordinary level. Exercise both bodies at
+        // Piece, and test the level-polymorphic relay separately below.
+        for call in [program, &generic] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
             });
         }
+    }
+}
+
+#[test]
+fn erased_member_calls_relay_a_generic_charter() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let relay = source.replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    assert!(relay.contains("certify<Piece, By<Piece>, key, e>(&share)"));
+    for call in [&source, &relay] {
+        source::compare_with(call, "returns 42", false, |ir| {
+            assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+        });
     }
 }
 

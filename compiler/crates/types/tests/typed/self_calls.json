@@ -139,6 +139,7 @@
   "terms": [],
   "kind": {
     "trait": {
+      "logical": true,
       "type_params": [],
       "supertraits": [],
       "assocs": [],

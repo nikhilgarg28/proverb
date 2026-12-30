@@ -8,7 +8,7 @@ use std::ffi::c_void;
 
 const POOL: AllocId = AllocId::of<u32>();
 
-use "pool.h" {
+import c "pool.h" {
     trusted "takes back a block"
     fn pool_put<a: Loc>(p: Ptr<c_void>, f: Fresh<a, 64, 16, POOL>); //~ error[P0290]: names a type that no crate owns
 }

@@ -15,8 +15,7 @@ impl<'a> Emit<'a> {
     pub(super) fn pointer_ty(
         &mut self,
         at: Node<'_>,
-        list: crate::ty::List,
-        ret: Ty,
+        (list, ret, ext): (crate::ty::List, Ty, bool),
         args: Option<&[t::TyId]>,
     ) -> R<t::Ty> {
         let (mut modes, mut params) = (vec![], vec![]);
@@ -39,24 +38,30 @@ impl<'a> Emit<'a> {
                 (false, _) => needs.push((mode(m), ty)),
             }
         }
+        let ret = self.ty_in(at, ret, args)?;
+        if ext {
+            if !needs.is_empty() || !gives.is_empty() {
+                return unsupported(at, "a contract of an `extern fn` pointer type");
+            }
+            return Ok(t::Ty::ExternFn { modes, params, ret });
+        }
         Ok(t::Ty::FnPtr {
             modes,
             params,
-            ret: self.ty_in(at, ret, args)?,
+            ret,
             needs,
             gives,
         })
     }
 
-    /// The pointer that the call `n` goes through, its type's list, and
-    /// whether that is an `extern fn` type.
-    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List, bool)> {
+    /// The pointer that the call `n` goes through, and its type's list.
+    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List)> {
         if n.kind() != K::CallExpr {
             return None;
         }
         let f = n.children().find(|c| !c.is_token())?;
         match self.view.kind(*self.body.exprs.get(&f.index())?) {
-            Kind::FnPtr(list, _, ext) => Some((f, list, ext)),
+            Kind::FnPtr(list, ..) => Some((f, list)),
             _ => None,
         }
     }

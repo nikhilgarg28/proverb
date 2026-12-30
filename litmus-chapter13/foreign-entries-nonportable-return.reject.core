@@ -9,9 +9,6 @@ struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
 
 #[plain]
-struct Abort { _seal: () }
-
-#[plain]
 struct Tok { _seal: () }
 
 #[linear]
@@ -21,6 +18,22 @@ struct LinTok { _seal: () }
 #[copy]
 #[c_abi]
 struct Wire { left: bool, right: bool }
+
+#[plain]
+struct Abort { _seal: () }
+
+#[plain]
+struct Heap { _seal: () }
+
+#[plain]
+struct Open { _open: () }
+
+#[plain]
+struct Claim { claim: False }
+
+struct Table { first: bool, other: bool, group: (bool,) }
+
+struct Generic<T> { value: T }
 
 enum Opt { None, Some(bool) }
 

@@ -3,7 +3,7 @@
 //~ rfc: 0079
 
 use std::ffi::c_longlong;
-use "stdlib.h" {
+import c "stdlib.h" {
     trusted "C standard: llabs" fn llabs(n: c_longlong) -> c_longlong;
 }
 

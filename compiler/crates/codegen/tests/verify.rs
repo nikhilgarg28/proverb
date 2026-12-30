@@ -18,6 +18,7 @@ fn program() -> Program {
             copy: true,
             discard: true,
             has_erased_fields: false,
+            foreign: false,
             align: None,
             shared_writes: false,
             fields: vec![Field {
@@ -33,6 +34,7 @@ fn program() -> Program {
                 fields: vec![TypeId(0)],
             }],
             untagged: false,
+            tag: None,
         }],
         functions: vec![Function {
             name: "main".into(),

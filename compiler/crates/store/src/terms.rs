@@ -30,6 +30,7 @@ use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+pub mod levels;
 mod node;
 mod stored;
 #[cfg(test)]
@@ -83,12 +84,23 @@ impl Id {
         (self.kind() == tag::BOUND).then(|| self.payload())
     }
 
+    /// Whether this is a leaf without levels, or with none but a number.
+    #[inline]
+    pub fn no_levels(self) -> bool {
+        match self.kind() {
+            tag::CONSTANT => false,
+            tag::SORT => self.payload() < levels::OPEN,
+            _ => true,
+        }
+    }
+
     /// How much of a store the id speaks of: it is the same term in every
     /// store that shares that much.
     #[inline]
     pub fn reach(self) -> Counts {
         let (mut reach, rest) = (Counts::default(), self.payload());
         match self.kind() {
+            tag::SORT if rest >= levels::OPEN => reach.lists = rest - levels::OPEN + 1,
             tag::NODES.. => reach.places = rest + 1,
             tag::CONSTANT => {
                 reach.names = rest / node::NEAR_LISTS + 1;
@@ -497,6 +509,8 @@ pub struct Store {
     /// The empty list, the one most often asked for, where the store or one
     /// under it has it.
     empty: Option<List>,
+    /// The single ordinary universe argument, used by equality and lists.
+    ordinary: Option<List>,
 }
 
 impl Default for Store {
@@ -509,6 +523,7 @@ impl Default for Store {
             names: Interned::default(),
             lists: Interned::default(),
             empty: None,
+            ordinary: None,
         }
     }
 }
@@ -529,6 +544,7 @@ impl Store {
     pub fn lineage(&self) -> Vec<Layer> {
         self.layers().collect()
     }
+
     /// [`Self::lineage`], read one by one.
     pub fn layers(&self) -> impl Iterator<Item = Layer> + '_ {
         let sealed = self.below.sealed.iter().map(|s| &**s);
@@ -559,10 +575,12 @@ impl Store {
         let mut below = base.below.clone();
         below.counts = base.counts();
         let empty = base.empty;
+        let ordinary = base.ordinary;
         below.sealed.push(base);
         Store {
             below,
             empty,
+            ordinary,
             ..Store::default()
         }
     }
@@ -605,6 +623,7 @@ impl Store {
             names: self.names.clone(),
             lists: self.lists.clone(),
             empty: self.empty,
+            ordinary: self.ordinary,
         }
     }
 
@@ -646,6 +665,7 @@ impl Store {
             self.lists.add(base.lists, hash, list);
         }
         self.empty = self.empty.or(over.empty);
+        self.ordinary = self.ordinary.or(over.ordinary);
     }
 
     /// How much it holds, with what is below it.
@@ -700,11 +720,14 @@ impl Store {
     }
 
     /// The interned list `items`.
+    #[inline]
     pub fn list(&mut self, items: &[u32]) -> List {
-        match self.empty {
-            Some(empty) if items.is_empty() => empty,
-            _ => self.any_list(items),
+        match items {
+            [] => self.empty,
+            [1] => self.ordinary,
+            _ => None,
         }
+        .unwrap_or_else(|| self.any_list(items))
     }
     fn any_list(&mut self, items: &[u32]) -> List {
         let hash = Interned::hash(items);
@@ -718,8 +741,10 @@ impl Store {
             }
         }
         let list = List(self.lists.add(base, hash, items.into()));
-        if items.is_empty() {
-            self.empty = Some(list);
+        match items {
+            [] => self.empty = Some(list),
+            [1] => self.ordinary = Some(list),
+            _ => {}
         }
         list
     }
@@ -964,6 +989,7 @@ impl Store {
     ///
     /// # Panics
     /// When `id` is a Core node: the kernel is only given its own terms.
+    #[inline]
     pub fn view(&self, id: Id) -> View {
         self.kernel_view(id).expect("a kernel term")
     }
@@ -1072,6 +1098,13 @@ impl Store {
     fn has_leaf(&self, id: Id) -> bool {
         id.kind() <= tag::HOLE
             && id.reach().within(self.counts())
+            && match self.kernel_view(id) {
+                Some(View::Sort { level }) if level >= levels::OPEN => {
+                    self.level_parts(level).is_some()
+                }
+                Some(View::Constant { levels, .. }) => self.valid_levels(levels),
+                _ => true,
+            }
             && match Numeral(id.payload()).digits() {
                 Digits::Sym(s) if id.kind() == tag::NAT => {
                     let digits = self.name(s);
@@ -1223,6 +1256,10 @@ impl Store {
         }
         if id.is_leaf() {
             return match (from.kernel_view(id), id.var()) {
+                (Some(View::Sort { level }), _) => {
+                    let u = self.copy_level(from, level);
+                    self.sort(u)
+                }
                 (Some(View::Constant { name, levels }), _) => {
                     let name = self.copy_sym(from, name, copy);
                     let levels = self.copy_list(from, levels, copy);
@@ -1291,6 +1328,15 @@ impl Store {
     }
 
     /// The list of numbers `l` of `from`, as [`Store::copy`] gives it.
+    fn copy_level(&mut self, from: &Store, u: u32) -> u32 {
+        if u < levels::OPEN {
+            return u;
+        }
+        let l = self.list(from.level_parts(u).expect("a symbolic level"));
+        assert!(l.0 < levels::OPEN);
+        levels::OPEN + l.0
+    }
+
     fn copy_list(&mut self, from: &Store, l: List, copy: &mut Copying) -> List {
         if l.0 < copy.shared.lists {
             return l;
@@ -1298,7 +1344,12 @@ impl Store {
         if let Some(&r) = copy.lists.get(&l) {
             return r;
         }
-        let r = self.list(from.items(l));
+        let words: Few<u32> = from
+            .items(l)
+            .iter()
+            .map(|&u| self.copy_level(from, u))
+            .collect();
+        let r = self.list(&words);
         copy.lists.insert(l, r);
         r
     }
