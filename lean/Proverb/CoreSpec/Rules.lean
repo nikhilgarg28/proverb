@@ -1311,13 +1311,20 @@ def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
   D.complete T ∨ D.object T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨
     (exclusive = false ∧ T = .str)
 
+/-- A right that names something, as a thread's `Current` does, is only lent with
+`&`: by value or with `&mut` foreign code could keep it past the call. -/
+def ForeignRightOk (mode : Mode) (T : CTy Tm LT) : Prop :=
+  D.lendable T ∧ match T with
+    | .named _ _ (_ :: _) _ => mode = .shr
+    | _ => True
+
 /-- What foreign code may pass for one parameter: a plain value, the right to
 one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
 signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
 def ForeignParamOk : Mode → CTy Tm LT → Prop
-  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
-  | .mut, T => ForeignLoanOk D true T
-  | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
+  | .val, T => D.complete T ∨ D.owner T ∨ ForeignRightOk D .val T
+  | .mut, T => ForeignLoanOk D true T ∨ ForeignRightOk D .mut T
+  | .shr, T => ForeignLoanOk D false T ∨ ForeignRightOk D .shr T
 
 /-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
 no logical or const parameters and no `needs`: foreign code proves nothing. It

@@ -9237,6 +9237,14 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
                 Rule::CheckForeign,
                 "an extern function lists a right twice"
             );
+            // a right that names something, as a thread's `Current` does,
+            // could be kept past the call unless it is lent with `&`
+            need!(
+                matches!(m, Mode::Shr)
+                    || !matches!(t, Ty::Named { indices, .. } if !indices.is_empty()),
+                Rule::CheckForeign,
+                "an extern parameter has no form that crosses to C"
+            );
             rights.push(t);
             continue;
         }

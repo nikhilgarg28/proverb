@@ -6964,10 +6964,14 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
     | .slice e => ok e
     | .str => !exclusive
     | t => ok t || (oracle P).object t
+  -- a right that names something is only lent with `&`
+  let right (m : Mode) (t : Ty) : Bool := lent t && match t with
+    | .named _ _ (_ :: _) _ => m == .shr
+    | _ => true
   let param : Mode × Ty → Bool
-    | (.val, t) => ok t || (oracle P).owner t || lent t
-    | (.mut, t) => loan true t || lent t
-    | (.shr, t) => loan false t || lent t
+    | (.val, t) => ok t || (oracle P).owner t || right .val t
+    | (.mut, t) => loan true t || right .mut t
+    | (.shr, t) => loan false t || right .shr t
   unless sig.params.all (fun (_, q) => param q) do
     failAt "an extern parameter has no form that crosses to C"
   let rights := sig.params.filterMap fun (_, _, t) => if lent t then some t else none
