@@ -844,8 +844,15 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
 }
 
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it.
-pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
+/// whose name contains it, and `pointer_bits` one of the two widths that
+/// type checking is compared for.
+pub fn compare(
+    root: &Path,
+    stage: &str,
+    filter: Option<&str>,
+    verbose: bool,
+    pointer_bits: Option<u32>,
+) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
     }
@@ -855,9 +862,13 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This
         // keeps independent-width coverage without doubling peak memory.
-        let a = compare_target(root, stage, filter, verbose, 32);
-        let b = compare_target(root, stage, filter, verbose, 64);
-        a && b
+        let mut agree = true;
+        for bits in [32, 64] {
+            if pointer_bits.is_none_or(|only| only == bits) {
+                agree &= compare_target(root, stage, filter, verbose, bits);
+            }
+        }
+        agree
     } else {
         compare_target(root, stage, filter, verbose, 64)
     }
