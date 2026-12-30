@@ -8,6 +8,23 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn standard_clone_for_a_primitive_is_in_the_prelude() {
+    source::compare(
+        "fn main() -> u32 {
+    let x: u32 = 5;
+    x.clone()
+}",
+        "returns 5",
+        false,
+    );
+}
+
+#[test]
+fn standard_clone_preserves_variants_and_clones_their_payloads() {
+    assert_source_returns_42(include_str!("source-runs/std-clone.prvb"));
+}
+
+#[test]
 fn a_type_with_no_runtime_value_chooses_an_implementation() {
     assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
 }

@@ -1,0 +1,28 @@
+struct Entry {
+    value: u32,
+}
+
+impl Clone for Entry {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        Entry { value: self.value }
+    }
+}
+
+fn duplicate<T: Clone>(x: &T) -> (r: T) gives(@(r === x)) {
+    x.clone()
+}
+
+fn main() -> u32 {
+    let option: Option<u32> = Some(42);
+    let copied = option.clone();
+    prove!(copied === option);
+
+    let absent: Option<Entry> = None;
+    let result: Result<Option<Entry>, Entry> = Ok(Some(Entry { value: 42 }));
+    let error: Result<Option<Entry>, Entry> = Err(Entry { value: 42 });
+
+    match (copied, absent.clone(), duplicate(&result), duplicate(&error)) {
+        (Some(n), None, Ok(Some(entry)), Err(err)) if n == entry.value && n == err.value => n,
+        _ => 0,
+    }
+}
