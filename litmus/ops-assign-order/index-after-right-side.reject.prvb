@@ -1,0 +1,9 @@
+//~ question: Is an index checked against the value it has before the right side runs?
+//~ spec: ops.assign.order, elab.element
+//~ rfc: 0161
+
+fn f() {
+    let mut i = 0usize;
+    let mut a = [1u32, 2];
+    a[i] = { i = 2; 9 }; //~ error[P0312]: i is 2
+}

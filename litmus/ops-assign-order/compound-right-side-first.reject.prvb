@@ -1,0 +1,10 @@
+//~ question: Does `x += e` add to the value that `x` had before `e`?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+fn f() -> u32 {
+    let mut x = 40u32;
+    x += { x = 100; 2 };
+    prove!(x === 42); //~ error[P0312]: x is 102
+    x
+}
