@@ -51,7 +51,9 @@ impl Place {
 impl Operand {
     fn mentions(&self, p: Is<'_>) -> bool {
         match self {
-            Operand::Copy { p: q } | Operand::Move { p: q } => q.mentions(p),
+            Operand::Copy { p: q } | Operand::Move { p: q } | Operand::StaticAddr { p: q } => {
+                q.mentions(p)
+            }
             Operand::Const { .. } | Operand::Param { .. } => false,
             Operand::FnAddr { indices, .. } => terms(indices, p),
         }

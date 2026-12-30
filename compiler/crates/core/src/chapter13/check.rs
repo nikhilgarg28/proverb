@@ -1991,6 +1991,27 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 Ok((t, k.fn_addr(self.st, g), s))
             }
+            Operand::StaticAddr { p } => {
+                let (rp, t, c) = self.place(&s, p)?;
+                let Root::Stat(x) = &rp.root else {
+                    fail!(Rule::CheckStaticAddr, "the place is not in a static")
+                };
+                need!(
+                    !k.is_static_mut(x),
+                    Rule::CheckStaticAddr,
+                    "the place is in a `static mut`"
+                );
+                let Content::Whole(v) = c else {
+                    fail!(Rule::CheckStaticAddr, "the place is not whole")
+                };
+                need!(
+                    !t.is_logical(),
+                    Rule::CheckStaticAddr,
+                    "the place has no address"
+                );
+                let target = Box::new(t);
+                Ok((Ty::Static { target }, v, s))
+            }
         }
     }
 
@@ -6641,6 +6662,9 @@ fn mem_op_ok(
         (M::ViaMut, [t, ..], [(Mode::Val, q), (Mode::Mut, claim)]) => {
             ptr(q, t) && phantom(claim) && place(true, t)
         }
+        (M::StaticGet, [t], [(Mode::Val, Ty::Static { target })]) => {
+            is_param(target, t) && place(false, t)
+        }
         (M::SizeOf | M::AlignOf, [_], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if usize(ty))
         }
@@ -8683,7 +8707,45 @@ impl RowChanges {
         let named = (positions.iter())
             .filter_map(|&i| Some((i, &new.get(i)?.name)))
             .any(|(i, name)| named(new, i, name) && !named(old, i, name));
-        Self { positions, named }
+        let mut changes = Self { positions, named };
+        changes.add_holders(old, new);
+        changes
+    }
+
+    /// Count a static that holds the address of a changed one as changed, its
+    /// value being that of the other one, and so on through further statics.
+    fn add_holders<'a>(
+        &mut self,
+        old: &'a super::LayeredVec<super::StaticDecl>,
+        new: &'a super::LayeredVec<super::StaticDecl>,
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        let rows = |i: &usize| [old.get(*i), new.get(*i)].into_iter().flatten();
+        let mut changed: std::collections::HashSet<&str> = self
+            .positions
+            .iter()
+            .flat_map(rows)
+            .map(|d| &*d.name)
+            .collect();
+        let mut holders: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+        for (i, d) in new.iter().enumerate() {
+            for x in d.init.addresses() {
+                holders.entry(x).or_default().push(i);
+            }
+        }
+        let mut todo: Vec<&str> = changed.iter().copied().collect();
+        while let Some(x) = todo.pop() {
+            for i in holders.remove(x).unwrap_or_default() {
+                self.positions.push(i);
+                if changed.insert(&new[i].name) {
+                    todo.push(&new[i].name);
+                }
+            }
+        }
+        self.positions.sort_unstable();
+        self.positions.dedup();
     }
 
     /// One that moved counts as changed at both places, so the caller keeps
@@ -9466,9 +9528,8 @@ fn declaration_checks(
     for (_, row) in k.functions().admission() {
         results_ok(k, st, row)?;
     }
-    for d in &p.statics {
-        static_ok(k, st, d)?;
-    }
+    addresses_end(p, 0..p.statics.len())?;
+    p.statics.iter().try_for_each(|d| static_ok(k, st, d))?;
     Ok(proved)
 }
 
@@ -9600,6 +9661,50 @@ fn results_ok(k: &Kernel<'_>, st: &mut Store, (name, sig, defined): Declared<'_>
     Ok(())
 }
 
+/// `core.check.static`: the addresses that these statics hold lead to
+/// statics, and none leads back to one on the way. The error names the first
+/// static of `from` that this does not hold for.
+fn addresses_end(p: &Program, from: impl IntoIterator<Item = usize>) -> Chk<()> {
+    enum Visit {
+        Enter(usize),
+        Leave(usize),
+    }
+    // whether all that a static leads to has been followed
+    let mut followed = std::collections::HashMap::new();
+    for first in from {
+        let Some(d) = p.statics.get(first) else {
+            continue;
+        };
+        let refuse = || {
+            let why = "an address in it leads to no static, or back to one on the way";
+            Err(CoreError::new(Rule::CheckStatic, why).in_decl(&d.name))
+        };
+        let mut todo = vec![Visit::Enter(first)];
+        while let Some(visit) = todo.pop() {
+            let i = match visit {
+                Visit::Enter(i) => i,
+                Visit::Leave(i) => {
+                    followed.insert(i, true);
+                    continue;
+                }
+            };
+            match followed.get(&i) {
+                Some(true) => continue,
+                Some(false) => return refuse(),
+                None => followed.insert(i, false),
+            };
+            todo.push(Visit::Leave(i));
+            for x in p.statics[i].init.addresses() {
+                match p.static_position(x) {
+                    Some(j) => todo.push(Visit::Enter(j)),
+                    None => return refuse(),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     need!(
         k.type_level_ok(st, &[], &d.ty, false),
@@ -9623,7 +9728,7 @@ fn static_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StaticDecl) -> Chk<()> {
     if !k.discard(st, 64, &ty) {
         return Err(refuse("its value would never be consumed"));
     }
-    k.datum(st, &ty, &d.init, None).map_err(refuse)?;
+    k.datum(st, &ty, &d.init).map_err(refuse)?;
     if !k.static_aligned(st, &place) {
         let most = proverb_target::STATIC_ALIGN;
         let detail = format!("its type is aligned to more than {most}");
@@ -10145,6 +10250,8 @@ impl Session {
             super::founded::check_impls(st, fresh.map(|&(_, i)| &p.impls[i])).ok()?;
             super::founded::finite_from(p, rows.iter().copied()).ok()?;
         }
+        // a circle leads through a changed static
+        addresses_end(p, statics.positions.iter().copied()).ok()?;
         let mut impls = vec![];
         for &(table, i) in &rows {
             consts.row(st, table, i).ok()?;
@@ -10827,9 +10934,10 @@ fn indices_of(t: &Ty) -> Vec<Tm> {
 
 fn collect_indices(t: &Ty, out: &mut Vec<Tm>) {
     match t {
-        Ty::Ptr { target: e } | Ty::Array { elem: e, .. } | Ty::Slice { elem: e } => {
-            collect_indices(e, out)
-        }
+        Ty::Ptr { target: e }
+        | Ty::Static { target: e }
+        | Ty::Array { elem: e, .. }
+        | Ty::Slice { elem: e } => collect_indices(e, out),
         Ty::Tuple { elems, .. } => elems.iter().for_each(|e| collect_indices(e, out)),
         Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
             args.iter().for_each(|e| collect_indices(e, out));
@@ -10856,6 +10964,9 @@ fn put_indices(t: &Ty, vs: &mut dyn Iterator<Item = Tm>) -> Ty {
     };
     match t {
         Ty::Ptr { target } => Ty::Ptr {
+            target: Box::new(put_indices(target, vs)),
+        },
+        Ty::Static { target } => Ty::Static {
             target: Box::new(put_indices(target, vs)),
         },
         Ty::Array { elem, len } => Ty::Array {

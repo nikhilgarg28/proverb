@@ -71,6 +71,20 @@ impl W<u32> { const K: u32 = 1; }
 impl W<u64> { const K: u32 = 2; }                     // reject: const.impl (`W` already has a constant `K`)
 ```
 
+r[const.impl.projected]
+In the initializer of a constant of an implementation, or of a trait's default, no constant is
+named by a path with an associated type of a type parameter in it or, in a default, of
+`Self`. It counts anywhere in the path: `C::Unsigned::BITS`, `Pad<C::Unsigned>::SIZE` and
+`<Pt as Helper<C::Unsigned>>::H` all have one. A type parameter that a bound sets equal to an
+associated type counts as one. The same holds for the constants of known implementations that the
+initializer names, with the arguments put in. Function bodies, contracts and
+types may name such constants, and so may an initializer where the implementation is known.
+
+```
+impl<C: Int> Int for Wide<C> { const BITS: u32 = C::BITS; .. }                 // accept
+impl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS; .. }       // reject: const.impl.projected
+```
+
 r[const.trait]
 A trait may declare a constant, `const NAME: T;`, or one with a default,
 `const NAME: T = e;`. (`gen.trait` gains constants among a trait's
@@ -244,7 +258,7 @@ parameters (`const.impl`, `const.trait`), taken together: what names the
 constant at arguments that name a parameter depends on them. An implementation is
 built from them, and then a requirement by a supertrait or a `where` clause counts
 whatever its trait is. Any other run-time constant is its value in a proof, and
-naming it depends on nothing.
+naming it depends on nothing, since its model names no implementation apart from the proofs in it (`core.check.const.item`).
 
 ```
 const A: usize = B + 1;
@@ -604,27 +618,72 @@ fn one(t: &Tag<1>) {}                                 // accept: a function may 
 ## The core
 
 r[core.syntax.const.item]
-A constant is a declaration of the core, with its parameters, its type and
-its value. The value is a constant term: a scalar, a text, a tuple, an
-array, a repeated value, a struct, an enum or union variant, a handle to
-static data, or a proof. In a constant with parameters it is any term over
-them. A trait has the constants among its members, and an implementation
-gives a constant for each.
+A constant is not a declaration of its own in the core
+([RFC 0210](../design/rfcs/0210-constants-in-the-core.md)). One without
+parameters is a function without parameters that gives its value, and a use is
+that value: a scalar, a text, a tuple, an array, a repeated value, a struct, an
+enum or union variant, or a handle to static data. One with parameters is an open logic
+fn that is its value, its *model*, and a function that gives a value with that
+snapshot. A logical constant, or one that is a proof, is only a logic fn.
+A run-time constant whose value holds a proof has the function, and a use calls it in logical code too. A constant of
+a trait is such a pair of members, and an implementation gives both. Where it takes a default,
+its function calls the default's.
 
 ```
-const c<a..; n: T..>: T = t                   a constant declaration
-o ::= ..
-    | c<T..; k..>                             the value of a constant at given arguments
+open logic fn c.model<a..>() -> Snap<T> { t }
+fn c<a..>() -> (r: T) gives(@(snap!(r) === c.model<a..>())) { t }
 ```
 
 r[core.check.const.item]
-A constant declaration is well formed when `t` has type `T`, and `T` is
-`Literal`, in the context of the parameters. The operand `c<..>`
-has type `T` and content `t` with the arguments in the parameters' place.
-The logic sees through it like a definition and need not unfold it. A
-constant of an abstract implementation is an opaque term of type `Snap T`.
-Constants are admitted in one order with the logic functions, and `t` and `T`
-name only definitions admitted before. For a run-time constant without
-parameters and without a proof, `t` is the value that the compiler computed, a
-literal that names no definition. So such a constant can always be admitted
-first.
+The core checks these as it checks any logic fn, function and implementation,
+where the constant is declared. It takes nothing from the compiler's
+arithmetic: a value that stands at a use is checked there, as a literal is. Where
+an initializer names a constant of a known implementation, the model has the body
+of that constant's model in its place, with the arguments put in
+(`const.eval.order` makes this end). A constant of an abstract implementation is an opaque term of
+type `Snap<T>`. Models are admitted in one order with the logic fns.
+
+`core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)), revised in one point: The model of
+a run-time constant counts as a logical member of its trait where that trait is required as a supertrait or
+in a `where` clause, and not where it is the bound of an associated type. So no implementation is built from itself through a
+supertrait with constants. The proofs in a model count everywhere. For `core.check.impl.founded.limit` a model
+is not a logical member. The core refuses a model whose path to a constant has an associated type in it,
+as `const.impl.projected` says.
+
+r[core.syntax.const.arg]
+A const parameter in the core has a type `T`. `T` has a fixed size, names no generic parameter, is plain
+([core.ctx.drop](13-core.md)), and contains no proof, logical field, `Ptr` or function pointer. What a handle in `T` leads to
+meets the same conditions, except that it may be a text or a slice. `T` doesn't lead to the declaration that has the parameter, in any number of steps. A type leads to
+the declarations that it names, and a declaration leads to those that its fields, also behind handles, its
+const parameters' types, its bounds and its associated types name. The argument is one of:
+
+- a closed value of type `T`: a scalar, a text, a handle to static data, or a tuple, array, repeated value, struct,
+  or enum or union variant of such values;
+- a const parameter in scope of type `T`.
+
+A handle in a value holds its content and names no static. That a value was built where the private fields of its structs may be
+set is checked by the type checker, not by the core.
+
+In [core.syntax.types](13-core.md), `n` in `[T; n]` is a const argument of type `usize`, and a struct, enum or union
+takes const arguments beside its types and logical indices. In [core.syntax.places](13-core.md), a const parameter is an operand,
+as a constant is. The term of a value is its snapshot, and the term of a parameter is a variable of type `Snap<T>`.
+
+r[core.check.const.arg]
+Two const arguments are the same when they are equal as values: an integer, `bool` or `char` by value, a float by its
+bits, a text by its bytes, a handle by its content, any other value part by part, and a parameter only as itself.
+An array or slice whose elements are all the same is the same as the repeated value with the same element and the same count, and two of no
+elements are the same. Comparing them never writes a repeated value out. No proof makes two arguments the same.
+
+`core.check.static-addr`, revised in one point: a const parameter or a const argument of type `static T`, or a part of one, is also
+an operand of that type. Its address is that of a static with this content, and which one is not specified.
+
+`core.dyn.static`, revised in one point: at the start of a run the heap also holds a block for the content of each handle in a const
+argument that the program uses. Handles with the same content may share one.
+
+`types.param.const`, revised in one more point: the type of a const parameter doesn't lead to the declaration
+that has the parameter, directly or through other declarations (`core.syntax.const.arg`).
+
+```
+enum Kind { Leaf, Node(Static<Tag<{ Kind::Leaf }>>) }
+struct Tag<const K: Kind> {}                          // reject: `Kind` needs `Tag`
+```

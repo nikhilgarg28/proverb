@@ -243,7 +243,9 @@ impl<'p> Consts<'p> {
                 self.arg(scope, len)?;
                 self.ty(scope, elem)?;
             }
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t)?,
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.ty(scope, t)?;
+            }
             Ty::Named { name, args, .. } => match self.declared(name) {
                 Some(params) => {
                     if !kinds_match(params, args) {

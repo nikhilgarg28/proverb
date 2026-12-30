@@ -74,10 +74,6 @@ pub(super) trait Visit<'a> {
                     els.iter().for_each(|b| self.block(b));
                 }
                 t::Stmt::Expr(e) => self.expr(e),
-                t::Stmt::Rewrite { from, to, proof } => {
-                    self.exprs([&**from, &**to]);
-                    self.exprs(proof.as_deref());
-                }
             }
         }
     }
@@ -184,6 +180,10 @@ pub(super) trait Visit<'a> {
                 self.proof(proof);
             }
             K::LogicOp { args, .. } | K::Builtin { args, .. } => self.exprs(args),
+            K::Size { of, args, .. } => {
+                self.ty(*of);
+                self.exprs(args.iter().flatten());
+            }
             K::Cast { value, proof } => {
                 self.expr(value);
                 self.proof(proof);

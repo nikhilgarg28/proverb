@@ -220,9 +220,10 @@ pub(super) fn found_by<'p>(
                 out.push(name);
                 args.iter().for_each(|t| named(t, out));
             }
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                named(t, out)
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Array { elem: t, .. }
+            | Ty::Slice { elem: t } => named(t, out),
             Ty::Tuple { elems, .. } => elems.iter().for_each(|t| named(t, out)),
             // What stands in another type can be equal to more than itself.
             _ => {}

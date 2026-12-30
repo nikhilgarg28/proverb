@@ -8,8 +8,10 @@
 // The arena's model is a map from live keys to values, so a caller can
 // prove what `get` and `remove` return from the signatures alone.
 //
-// Proofs here use lemmas about Set, Map, Seq and Option from the standard
-// library. Equalities are applied with `rewrite` (logic.rewrite).
+// A study in an earlier spelling, which today's compiler does not read. It
+// uses lemmas about Set, Map, Seq and Option that std does not have yet, and
+// applies equalities with `rewrite`, a statement that proof strategies have
+// replaced (RFC 0120).
 
 #[derive(Logical)]
 enum AuthSet {

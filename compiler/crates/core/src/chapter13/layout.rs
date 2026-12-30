@@ -392,6 +392,13 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Float { width } => rule.scalar(width, align.float(width)),
         Ty::Bool => rule.scalar(8, 1),
         Ty::Char => rule.scalar(32, 4),
+        // the address of a slice or text comes with its length, so nothing is
+        // known of an address at a type parameter, which may stand for one
+        Ty::Static { target } => match *target {
+            Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+            Ty::Param { .. } | Ty::Assoc { .. } => return None,
+            _ => rule.word().marked(true),
+        },
         // `fn.pointer.extern`: an `Option` of either is a nullable pointer
         Ty::Ptr { .. } | Ty::ExternFn { .. } => rule.word().marked(true),
         Ty::FnPtr { .. } => rule.word(),

@@ -5392,6 +5392,7 @@ def exactCases (P : Program) : List TraitCase :=
   let numbers : KTm := apps (c "PSigma" [1, 1]) [unitTy, .lam unitTy nat]
   let second : KTm := .lam numbers (apps (c "PSigma.snd" [1, 1]) [unitTy, .lam unitTy nat, .bound 0])
   [ is "a pointer's exact type, written out" (.ptr .bool) (apply (name 8) (name 3)),
+    is "a handle's exact type, written out" (.static .bool) (apply (name 17) (name 3)),
     is "an integer type's, its width, sign and whether it is a size" (.int 64 false true)
       (apply (apply (apply (name 2) (name 64)) (name 0)) (name 1)),
     is "an array type's, its length a value" (.array .bool (.lit 3))
@@ -5410,6 +5411,8 @@ def exactCases (P : Program) : List TraitCase :=
     same "one type twice" (.ptr u8) (.ptr u8) "ok",
     -- all these pairs have one snapshot type
     same "pointers to two types" (.ptr u8) (.ptr .bool) other,
+    same "a handle and the value it leads to" (.static u8) u8 other,
+    same "a handle and a pointer" (.static u8) (.ptr u8) other,
     same "`usize` and `u64`" (.int 64 false true) (.int 64 false false) other,
     same "two declarations with the same fields" (tagOf (.nat 0)) (.named "Other" [] [.nat 0] []) other,
     same "a claim about five and one about seven" (tagOf (.nat 5)) (tagOf (.nat 7)) other,
@@ -5529,6 +5532,11 @@ def logicFormCases (P : Program) : List TraitCase :=
     same "the snapshot type of a tuple is not the tuple of them" (as unitTy (.snap (.tuple [logicalNat, logicalNat])))
       (as unitTy (.self (.tuple [logicalNat, logicalNat]))) other,
     same "the model of a pointer is the pointer" (as nat (.model (.ptr u8))) (as nat (.self (.ptr u8))),
+    -- a handle is the value it leads to (`types.static`)
+    same "the snapshot type of a handle is the value's" (as nat8 (.snap (.static u8))) (as nat8 (.snap u8)),
+    same "the model of a handle is the value's" (as nat (.model (.static (wrapOf u8)))) (as nat (.model (wrapOf u8))),
+    same "lists of handles and of values" (list nat8 (.self (.static u8))) (list nat8 (.self u8)) other,
+    at_ "a parameter's snapshot type at a handle" (.ptr snapT) (.static u8) (.ptr (as nat8 (.snap u8))),
     same "lists of models of two types" (list nat (.model (wrapOf usize))) (list nat (.model (wrapOf u64))) other,
     same "lists of a type and of its snapshots" (list nat8 (.self u8)) (list nat8 (.snap u8)) other,
     same "the model that a type declares" (as (listTy nat) (.model (shownOf u8))) (list nat .plain),
@@ -6113,6 +6121,11 @@ def sizeCases : List TraitCase :=
    sizeCase "four bytes have the size of one integer" (bytes 4) u32 "ok",
    sizeCase "three bytes have not the size of one integer" (bytes 3) u32 rejected,
    sizeCase "a pointer has the size of usize" (.ptr T) (int 64 false true) "ok" params,
+   sizeCase "a handle has the size of usize" (.static u32) (int 64 false true) "ok",
+   sizeCase "a handle to text has its length too" (.static .str) (bytes 16) "ok",
+   sizeCase "a handle to a slice has its length too" (.static (.slice T)) (bytes 16) "ok" params,
+   -- `T` may be text or a slice, whose handle has a length
+   sizeCase "a handle to a type parameter has no known size" (.static T) (int 64 false true) rejected params,
    sizeCase "a struct is laid out with padding" padded (bytes 12) "ok",
    sizeCase "a struct is not the sum of its fields" padded (bytes 6) rejected,
    sizeCase "a struct holding itself through a pointer has a size" (.named "Link" [] [] []) (bytes 16) "ok",

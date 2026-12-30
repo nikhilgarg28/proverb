@@ -1,0 +1,16 @@
+{
+  "question": "May a default name a constant of an associated type of `Self`?",
+  "spec": [
+    "const.impl.projected"
+  ],
+  "rfc": "0210",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "associated type"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Int { type Unsigned: Int; const FLAG: bool = !<Self::Unsigned as Int>::FLAG; }\nfn main() {}\n"
+  }
+}
