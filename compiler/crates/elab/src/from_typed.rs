@@ -77,6 +77,7 @@ mod no_snapshot;
 mod open_bodies;
 mod opening;
 mod order;
+mod pointers;
 mod powers;
 mod projection;
 mod props;
@@ -3223,6 +3224,9 @@ pub struct ElabFn {
     /// The primitive operations the body calls, by name, with their
     /// signatures (`core.check.prim`).
     pub prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// The functions the body takes the address of at a pointer type with
+    /// proofs, each called through a function made for it.
+    pointers: BTreeMap<String, pointers::Wanted>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
@@ -3395,11 +3399,13 @@ fn elaborate_with_reads(
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let mut strings = BTreeMap::new();
+            let mut pointers = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
                     strings = body.strings;
+                    pointers = body.pointers;
                     let prims = body.prims;
                     (
                         Some(s),
@@ -3443,6 +3449,7 @@ fn elaborate_with_reads(
                 name,
                 origins: Arc::new(origins),
                 prims,
+                pointers,
                 strings,
                 sig_holes,
                 unwritten,
@@ -5312,6 +5319,8 @@ struct Parts<'d> {
     /// with the place of the declaration that each comes from
     origins: Vec<(usize, FnOrigins)>,
     prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// the functions whose address is taken at a pointer type with proofs
+    pointers: BTreeMap<String, pointers::Wanted>,
     pending: Vec<Pending>,
     deciders: Vec<PendingDecider>,
     propositions: Vec<props::PendingProp>,
@@ -5355,6 +5364,7 @@ impl<'d> Parts<'d> {
         self.origins
             .extend(rows.origins.into_iter().map(|o| (i, o)));
         self.prims.extend(rows.prims);
+        self.pointers.extend(rows.pointers);
         self.pending.extend(rows.unfilled.definitions);
         self.deciders.extend(rows.unfilled.decider);
         self.propositions.extend(rows.unfilled.proposition);
@@ -5413,6 +5423,7 @@ fn assemble<'d>(
         bound,
         mut origins,
         mut prims,
+        pointers: mut wanted,
         pending,
         deciders,
         propositions,
@@ -5521,6 +5532,8 @@ fn assemble<'d>(
     for (row, d) in p.traits.iter_mut().zip(trait_sources) {
         rows::join(row, d, |path| members.remove(path));
     }
+    wanted.extend(late.pointers);
+    pointers::declare(st, env, base, &mut p, wanted)?;
     // The primitives first, by name, so the program does not depend on
     // which declaration asked for one first.
     let mut fns = vec![(DROP.to_string(), drop_sig())];
@@ -7441,6 +7454,10 @@ fn result_has_proof(d: &t::TypedDecl, ty: t::TyId) -> bool {
             !t::is_evidence(&d.tys, ty) && parts.iter().any(|&p| result_has_proof(d, p))
         }
         t::Ty::Adt { args, .. } => args.iter().any(|&a| result_has_proof(d, a)),
+        t::Ty::FnPtr { needs, gives, .. } => {
+            let mut entries = needs.iter().map(|(_, ty)| ty).chain(gives);
+            entries.any(|&ty| matches!(d.ty(ty), t::Ty::Proof(_)))
+        }
         _ => false,
     }
 }
@@ -7987,6 +8004,9 @@ impl Types<'_> {
             t::Ty::Proof(_) => true,
             t::Ty::Tuple(parts) => parts.iter().any(|&p| self.has_proof(p)),
             t::Ty::Adt { args, .. } => args.iter().any(|&a| self.has_proof(a)),
+            t::Ty::FnPtr { needs, gives, .. } => {
+                (needs.iter().map(|(_, ty)| ty).chain(gives)).any(|&ty| self.has_proof(ty))
+            }
             _ => false,
         }
     }
@@ -8228,18 +8248,48 @@ impl Types<'_> {
                 ret,
                 needs,
                 gives,
+                result,
             } => {
+                // proofs come after permissions, which are ordinary
+                // parameters and parts of the function's own result
+                let proof = |ty: t::TyId| matches!(self.d.ty(ty), t::Ty::Proof(_));
+                let (proofs, needs): (Vec<_>, Vec<_>) = needs.iter().partition(|q| proof(q.1));
+                let (given, gives): (Vec<t::TyId>, Vec<_>) =
+                    gives.iter().partition(|&&ty| proof(ty));
                 let mut params = self.tys(st, node, params)?;
-                for (_, ty) in needs {
+                for (_, ty) in &needs {
                     params.push(self.ty(st, node, *ty)?);
                 }
-                let mut ret = self.ty(st, node, *ret)?;
-                if !gives.is_empty() {
-                    let mut parts = vec![ret];
-                    parts.extend(self.tys(st, node, gives)?);
-                    ret = c::Ty::tuple(parts);
-                }
-                let modes = modes.iter().chain(needs.iter().map(|(m, _)| m));
+                let mut parts = vec![*ret];
+                parts.extend(gives);
+                let ret = if proofs.is_empty() && given.is_empty() {
+                    match parts[..] {
+                        [ret] => self.ty(st, node, ret)?,
+                        _ => c::Ty::tuple(self.tys(st, node, &parts)?),
+                    }
+                } else {
+                    let Some(s) = s else {
+                        return unsupported(node, "a function pointer type with a proof here");
+                    };
+                    for (_, ty) in &proofs {
+                        let prop = self.entry_type(node, *ty, s)?;
+                        params.push(c::Ty::Logical {
+                            ty: logic::entry_core(st, &prop),
+                            form: c::Form::Plain,
+                        });
+                    }
+                    let mut names = vec![*result];
+                    names.resize(parts.len() + given.len(), None);
+                    parts.extend(&given);
+                    match parts[..] {
+                        [ret] => self.ty_in(st, node, ret, Some(s))?,
+                        _ if given.is_empty() => c::Ty::tuple(self.tys(st, node, &parts)?),
+                        _ => self.dependent(st, node, &parts, &names, s)?,
+                    }
+                };
+                let modes = (modes.iter())
+                    .chain(needs.iter().map(|(m, _)| m))
+                    .chain(proofs.iter().map(|(m, _)| m));
                 c::Ty::FnPtr {
                     modes: modes.map(|m| mode(*m)).collect(),
                     params: params.into(),
@@ -10569,6 +10619,8 @@ struct Body<'a> {
     match_depths: Vec<usize>,
     /// The primitive operations called, by name.
     prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// The functions whose address is taken at a pointer type with proofs.
+    pointers: BTreeMap<String, pointers::Wanted>,
     strings: BTreeMap<String, String>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
@@ -11598,6 +11650,7 @@ impl<'a> Body<'a> {
             binder_tys: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
+            pointers: BTreeMap::new(),
             strings: BTreeMap::new(),
             contract,
             stated: vec![],
@@ -12345,6 +12398,13 @@ impl<'a> Body<'a> {
                 return Ok(ty);
             }
         }
+        // so is a pointer whose type has proofs, which only a written type
+        // states
+        if self.proof_pointer(e.ty)
+            && let Some(ty) = self.declared_ty(e)
+        {
+            return Ok(ty);
+        }
         self.body_ty(e.node, e.ty)
     }
 
@@ -12590,7 +12650,7 @@ impl<'a> Body<'a> {
         e: &t::Expr,
         at: t::NodeId,
     ) -> R<()> {
-        let open = self.tys.has_open_index(ty);
+        let open = self.tys.has_open_index(ty) || self.unwritten_pointer(ty);
         if !open && self.names_unset(node, ty)? {
             match &e.kind {
                 t::ExprKind::Block(b) if b.tail.is_some() => {
@@ -17139,7 +17199,10 @@ impl<'a> Body<'a> {
                 let f = self.target(e.node, callee)?;
                 match f.callee {
                     c::Callee::Fn { g } => Ok(c::Operand::FnAddr {
-                        g: g.to_string(),
+                        g: match self.proof_pointer(e.ty) {
+                            true => self.behind_pointer(e, g.to_string()),
+                            false => g.to_string(),
+                        },
                         types: f.types,
                         indices: f.indices,
                         evidence: f.evidence,
@@ -19107,10 +19170,42 @@ impl<'a> Body<'a> {
             self.given_with_results
                 .extend(values.iter().map(|g| g.local));
         }
-        let tys = elems.clone();
-        let whole = self.temp(c::Ty::tuple(elems));
-        let at = c::Place::Loc { x: whole.clone() };
+        self.split_gives(e, call, c::Ty::tuple(elems), values, &[])
+    }
+
+    /// [`Self::split_value_gives`] of a call whose whole result has the type
+    /// `whole`: after its `values`, that has the `proofs` the call gives.
+    fn split_gives(
+        &mut self,
+        e: &t::Expr,
+        call: c::RVal,
+        whole: c::Ty,
+        values: &[&t::Give],
+        proofs: &[&t::Give],
+    ) -> R<c::RVal> {
+        let c::Ty::Tuple { elems: tys, .. } = &whole else {
+            return bug(e.node, "a call that gives nothing");
+        };
+        let tys = tys.clone();
+        let at = c::Place::Loc {
+            x: self.temp(whole),
+        };
         self.write(at.clone(), call);
+        // a proof is named where it is, while the result is whole
+        for (i, g) in proofs.iter().enumerate() {
+            let x = self.local(g.local);
+            self.push(Frame::Bind {
+                x: x.clone(),
+                p: c::Place::Field {
+                    p: Box::new(at.clone()),
+                    f: (1 + values.len() + i).to_string(),
+                },
+            });
+            if self.level > 0 {
+                self.scoped_facts.push((x, self.level));
+            }
+            self.contract.push(g.local);
+        }
         for (i, g) in values.iter().enumerate() {
             let part = c::Place::Field {
                 p: Box::new(at.clone()),
@@ -20163,6 +20258,7 @@ impl<'a> Body<'a> {
                 let mut args = self.args(&args)?;
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
+                args.extend(self.pointer_proofs(f, needs)?);
                 let call = c::RVal::CallPtr { o, args };
                 if outputs.is_empty() {
                     call
@@ -20170,7 +20266,7 @@ impl<'a> Body<'a> {
                     // this call has no logical results
                     self.fresh_results = vec![];
                     let values: Vec<_> = outputs.iter().map(|(_, g)| g).collect();
-                    self.split_value_gives(e, call, &values)?
+                    self.pointer_outputs(e, f, call, &values)?
                 }
             }
             K::Local(_) | K::Field { .. } | K::Static(_) => {
