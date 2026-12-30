@@ -383,7 +383,7 @@ fn checked_main(
         )
     })?;
     proverb_codegen::CheckedMain::new(checked, main).map_err(|e| {
-        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. In needs, list only Abort, Heap, Globals or Spawn, by value, and `&mut Suspend`, each once.");
+        let failure = Failure::new(902, e, "Use an ordinary main returning unit or u32. In needs, list only Abort, Heap, Globals, Spawn or Deadlock, by value, and `&mut Suspend`, each once.");
         loaded.report_chapter13(source, Some(main), None, failure, options.json)
     })
 }

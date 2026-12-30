@@ -488,6 +488,7 @@ mod tests {
                     r#type: term(uses).into(),
                     ctors: vec![],
                     after: None,
+                    group: vec![],
                 }),
                 false => logic.definitions.push(Definition {
                     level_params: 0,

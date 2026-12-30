@@ -38,6 +38,7 @@ structure Inductive where
   type : Id
   ctors : List Ctor
   after : Option String
+  group : List String
   deriving FromJson
 
 /-- What the compiler's kernel accepted while it checked `at`: a closed term
@@ -226,12 +227,15 @@ def judge (s : Store) (A : Admitted) (js : Array Judgement) : Translate (List St
         unless slow.contains at_ do slow := slow ++ [at_]
   return slow
 
-def induct (s : Store) (reserved : List String) (A : Admitted) (i : Inductive) :
+def induct (s : Store) (reserved : List String) (A : Admitted) (types : List Inductive) :
     Translate Admitted := do
-  let arity := i.levelParams?.getD 0
-  let type ← expression s { A.names with scope := arity } i.type
-  let ctors ← i.ctors.mapM fun c => return (c.name, ← expression s (A.inside i.name arity) c.type)
-  A.induct reserved i.name i.params type ctors arity
+  let some first := types.head? | return A
+  let arity := first.levelParams?.getD 0
+  let inside := A.inside (types.map (·.name)) arity
+  let declared ← types.mapM fun i => return {
+    name := i.name, type := ← expression s { A.names with scope := arity } i.type
+    ctors := ← i.ctors.mapM fun c => return (c.name, ← expression s inside c.type) : Declared }
+  A.induct reserved first.params declared arity
 
 /-- Every declaration in order, as `ProofKernel.admitted` orders them: an
 inductive declaration comes after the definition it names, or before all of
@@ -251,8 +255,11 @@ def admit (s : Store) (before : Admitted) (l : Declarations) : Translate Admitte
   for d in none :: l.definitions.map some do
     if let some d := d then
       A ← tryCatch (define s A d) (throw <| named d.name ·)
-    for i in after.getD ((d.map (·.name)).getD "") #[] do
-      A ← tryCatch (induct s l.reserved A i) (throw <| named i.name ·)
+    let here := after.getD ((d.map (·.name)).getD "") #[]
+    for types in ← groups (·.name) (·.group)
+        (fun a b => a.levelParams? == b.levelParams? && a.params == b.params) here.toList do
+      let first := (types.head?.map (·.name)).getD ""
+      A ← tryCatch (induct s l.reserved A types) (throw <| named first ·)
   return A
 
 /-- The library's declarations, then its judgements, then that each wrong

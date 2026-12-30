@@ -16,7 +16,7 @@ fn premise(a: &Point, b: &Point, n: u32)
 fn contradiction(a: &Point, b: &Point)
     needs(@(snap!(a) === snap!(b)), @(!(a === b)))
 {
-    prove!(1 === 2);
+    prove!(1 === 2) by unreachable(_);
 }
 
 fn constructor<T>(a: &Option<T>, b: &Option<T>)

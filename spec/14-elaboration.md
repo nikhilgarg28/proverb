@@ -112,6 +112,8 @@ r[elab.hole]
 A hole is resolved where it stands by the three steps of
 [logic.hole](05-logic.md). The term found is written into the core program.
 If no step succeeds, elaboration fails with the goal and the known facts.
+A hole introduced by elaboration uses the same rules for inconsistent
+facts as a written hole ([logic.hole.fact](05-logic.md)). [RFC 0202](../design/rfcs/0202-inconsistent-facts-prove-false.md)
 
 r[elab.perm-search]
 A permission entry not given explicitly is resolved by comparing its
