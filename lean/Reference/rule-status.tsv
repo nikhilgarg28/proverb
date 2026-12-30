@@ -790,6 +790,7 @@ ops.no-test	outside the fragment
 ops.pat.bind	outside the fragment
 ops.pat.const	outside the fragment
 ops.pat.forms	outside the fragment
+ops.pat.let-place	partly	Reference.Shared.opsPatLetPlace	Owned, one-level record and tuple patterns and whole wildcards. Temporary initializers and linear fields are gaps.
 ops.pat.linear	outside the fragment
 ops.pat.modes	outside the fragment
 ops.pat.or	outside the fragment

@@ -16,6 +16,34 @@ inductive Problem where
 
 abbrev Names := List (String × Ty)
 
+def Ty.fieldTypes (w : World) : Ty → Option (List (String × Ty))
+  | .record t => (w.records.lookup t).map Record.fields
+  | .tuple ts => some (ts.zipIdx.map fun (t,n) => (toString n,t))
+  | _ => none
+
+def LetPlacePattern.written : LetPlacePattern → List (String × Option String)
+  | .wildcard => []
+  | .record _ fields _ => fields
+  | .tuple positions => positions.zipIdx.map fun (b,n) => (toString n,b)
+
+def LetPlacePattern.bindings (pat : LetPlacePattern) : List (String × String) :=
+  pat.written.filterMap fun (field,b) => b.map (fun name => (field,name))
+
+def LetPlacePattern.matches (w : World) (pat : LetPlacePattern) (ty : Ty) : Bool :=
+  match pat,ty with
+  | .wildcard,_ => true
+  | .record name written rest,.record t =>
+    name == t && (w.records.lookup t).any (fun decl =>
+      let fields := written.map Prod.fst
+      decide fields.Nodup && fields.all (fun f => (decl.fields.lookup f).isSome) &&
+        (rest || fields.length == decl.fields.length))
+  | .tuple positions,.tuple ts => positions.length == ts.length
+  | _,_ => false
+
+def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : Names :=
+  let fields := (ty.fieldTypes w).getD []
+  pat.bindings.filterMap fun (field,name) => (fields.lookup field).map (fun t => (name,t))
+
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .integer .. | .annotated .. => none
   | .unit => some .unit
@@ -25,8 +53,8 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
   | .bool _ => some .bool
   | .localVar x => env.lookup x
   | .field x f => do
-    let .record t ← env.lookup x | none
-    (← w.records.lookup t).fields.lookup f
+    let fields ← (← env.lookup x).fieldTypes w
+    fields.lookup f
   | .construct t _ => some (.record t)
   | .element x _ => do
     let .array t _ ← env.lookup x | none
@@ -58,6 +86,7 @@ inductive Layer (α : Type u) where
   | afterTerminal (terminal following : α)
   | ret (a : Atom)
   | bind (x : String) (a : Atom) (k : α) (mutable : Bool := false)
+  | letPlace (pat : LetPlacePattern) (root : String) (k : α)
   | call (f x : String) (k : α)
   | elements (f x i j : String) (k : α)
   | branch (c : String) (l r k : α)
@@ -75,7 +104,7 @@ def Tree.written : Tree → List String
   | .branch _ a b k => a.written ++ b.written ++ k.written
   | .loop a b | .tailIf _ a b => a.written ++ b.written
   | .assign x _ k _ => x :: k.written
-  | .bind _ _ k _ | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
+  | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
 def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
@@ -86,6 +115,7 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .afterTerminal t k => alg p (.afterTerminal (t.fold alg (p ++ ".end")) (k.fold alg (p ++ ".next")))
   | .ret a => alg p (.ret a)
   | .bind x a k m => alg p (.bind x a (k.fold alg (p ++ ".next")) m)
+  | .letPlace pat root k => alg p (.letPlace pat root (k.fold alg (p ++ ".next")))
   | .call f x k => alg p (.call f x (k.fold alg (p ++ ".next")))
   | .elements f x i j k => alg p (.elements f x i j (k.fold alg (p ++ ".next")))
   | .branch c l r k => alg p (.branch c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no"))
@@ -120,6 +150,10 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .afterTerminal t k => .afterTerminal (t env) (k env)
   | .ret a => .ret (use a)
   | .bind x a k m => .bind (fresh x) (use a) (k ((x,fresh x)::env)) m
+  | .letPlace pat root k =>
+    let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
+    let names := pat.bindings.map fun (_,x) => (x,binder x)
+    .letPlace (pat.rename binder) (name root) (k (names ++ env))
   | .pending x t m k => .pending (fresh x) t m (k ((x,fresh x)::env))
   | .assign x a k fields => .assign (name x) (use a) (k env) fields
   | .statement a k => .statement (use a) (k env)
@@ -402,6 +436,11 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .afterTerminal t k => t env; k env
   | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
   | .bind x a k _ => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
+  | .letPlace pat root k =>
+    let ty ← typeAtom w env p (.localVar root)
+    unless pat.matches w ty do
+      return ← .blocked (atType p "ops.pat.let-place") "pattern shape outside owned-place fragment"
+    k (pat.boundTypes w ty ++ env)
   | .call f x k =>
     Build.stage (typeValueCall w p f (env.lookup x)) fun t =>
     Build.stage (ignored t false) fun () =>
@@ -450,6 +489,7 @@ def Layer.syntax : Layer α → Layer Unit
   | .afterTerminal .. => .afterTerminal () ()
   | .ret a => .ret a
   | .bind x a _ m => .bind x a () m
+  | .letPlace pat root _ => .letPlace pat root ()
   | .call f x _ => .call f x ()
   | .elements f x i j _ => .elements f x i j ()
   | .branch c .. => .branch c () () ()
@@ -492,7 +532,7 @@ def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
       fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩ : Reach).thenBlock next
   | .tailIf _ yes no =>
     ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩
-  | .bind _ _ k _ | .call _ _ k | .elements _ _ _ _ k | .statement _ k
+  | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .elements _ _ _ _ k | .statement _ k
   | .pending _ _ _ k | .assign _ _ k _ | .valueIf _ _ _ _ k => statement.thenBlock k
 
 
@@ -543,6 +583,11 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
   | .bind x (.annotated a t) k _ =>
     ⟨op a,.known t,true⟩ :: arg a ++ k ((x,op a)::env)
   | .bind x a k _ => arg a ++ k ((x,op a)::env)
+  | .letPlace pat root k =>
+    let bound := match lookup root with
+      | .known ty => (pat.boundTypes w ty).map fun (x,t) => (x,Slot.known t)
+      | _ => []
+    k (bound ++ env)
   | .call f x k => passed f x ++ k env
   | .elements _ _ i j k => need i Ty.word :: need j Ty.word :: k env
   | .branch c a b k => need c .bool :: a env ++ b env ++ k env
@@ -636,6 +681,7 @@ def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : St
   | .transfer d => pure (.transfer d)
   | .ret a => .ret <$> resolveAtom choose edges p a
   | .bind x a k m => return .bind x (← resolveAtom choose edges p a) (← k) m
+  | .letPlace pat root k => .letPlace pat root <$> k
   | .statement a k => return .statement (← resolveAtom choose edges p a) (← k)
   | .assign x a k fs => return .assign x (← resolveAtom choose edges p a) (← k) fs
   | .pending x t m k => .pending x (t <|> deferredType edges p) m <$> k
@@ -756,6 +802,14 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     atom w edges env bindings p b a
     let t ← typeAtom w env p b
     shape w edges ((y,t)::env) ((x,y)::bindings) (p ++ ".next") k rest
+  | .letPlace a x k,.letPlace b y rest => do
+    let names := (a.bindings.map Prod.snd).zip (b.bindings.map Prod.snd)
+    let binders := names.map Prod.snd
+    let renameBinder := fun z => (names.lookup z).getD z
+    requireShape p (name bindings x == y && a.rename renameBinder == b &&
+      decide binders.Nodup && binders.all (fun z => !(env.any (·.1 == z))))
+    let ty ← typeAtom w env p (.localVar y)
+    shape w edges (b.boundTypes w ty ++ env) (names ++ bindings) (p ++ ".next") k rest
   | .call f x k,.call g y rest => do
     requireShape p (f == g && name bindings x == y)
     shape w edges env bindings (p ++ ".next") k rest

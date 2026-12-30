@@ -43,7 +43,7 @@ def ids (cases : List Case) := (traces cases).flatten.eraseDups
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 177
+#guard corpus.length == 183
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -94,6 +94,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "types.array" => part == "array element type"
         | "ops.statement.value" | "ops.statement.result" => part == "statement result"
         | "types.class.copy" => part == "Copy declaration"
+        | "ops.pat.let-place" => part == "ignored parts"
         | "values.open.owned" => part == "owned field access"
         | "types.struct" | "values.open.move" => part == "field mode"
         | "values.local" => ["initialized local","assignment permitted","place availability"].contains part

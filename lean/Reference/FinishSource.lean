@@ -153,6 +153,7 @@ def joinedBindings (base : Context T L) (incoming : List (List (String × Bindin
 inductive SourceSite (T L : Type) where
   | place (name : String) (bare : Bool)
   | field (name field : String)
+  | letPlace (root : String) (pat : LetPlacePattern)
   | arm (cond tag site : String)
   | indexedCall (callee base left right site : String)
   | scopeExit (retained : Nat)
@@ -278,6 +279,14 @@ def valuesMoved : Rule (SourceInput T L) (SourceAnswer T L) where
   says _ := {checks := [("place availability",false)]}
 
 abbrev SourceRules (T L : Type) := List (Rule (SourceInput T L) (SourceAnswer T L))
+
+-- spec: ops.pat.let-place
+def opsPatLetPlace : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "ops.pat.let-place"
+  applies input := match input.node with
+    | .letPlace root _ => (input.old.flow.lookup root).any (fun l => l.access == .owned)
+    | _ => false
+  says _ := {answers := [("ignored parts",.preserve)]}
 
 -- spec: values.open.owned
 def valuesOpenOwned : Rule (SourceInput T L) (SourceAnswer T L) where
@@ -506,7 +515,7 @@ def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
     | _ => {}
 
 def sourceRules (K : Logic T L) : SourceRules T L :=
-  [valuesOpenJoin,valuesModesBare,valuesMoved,valuesOpenOwned,valuesOpenMove,valuesOpenUse,valuesOpenClose,
+  [valuesOpenJoin,valuesModesBare,valuesMoved,opsPatLetPlace,valuesOpenOwned,valuesOpenMove,valuesOpenUse,valuesOpenClose,
    typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
    logicVersion K,fnContractFinal K]
 
@@ -783,6 +792,18 @@ def indexedCall (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Conte
   let names := (facts.drop 2).map Prod.fst
   return ({target := f,posts := names,before := s.flow,after := post},n)
 
+private def bindLetFields (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (root p : String) (k : Source T L) (s : Context T L) :
+    List (String × String) → Build (Plan T L × Context T L)
+  | [] => k s
+  | (field,x)::rest => do
+    let useSite := p ++ "." ++ field
+    let value ← select K rules w s useSite (.field root field)
+    bindName rules w {s with flow := value.after} useSite x
+    let flow := value.after.addLocal x {ty := value.ty,content := .whole value.value}
+    let (tail,after) ← bindLetFields K rules w root p k {s with flow} rest
+    return (value.wrap (.bind x value.ty value.op tail),after)
+
 def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
     (node : Layer (Source T L)) : Source T L := fun s => do
   let step := src p "elab.decides"
@@ -838,6 +859,12 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (exits rules w p v.after) fun cs =>
     pure (v.wrap (.ret v.op cs),{s with flow := v.after, live := false})
+  | .letPlace pat root k => do
+    unless (s.flow.lookup root).any (fun l => l.access == .owned) do
+      return ← .blocked (src p "ops.pat.let-place") "let pattern on borrowed place"
+    let .preserve ← RuleSite.one .source p "ignored parts" ⟨.letPlace root pat,w,s⟩ rules
+      | return ← RuleSite.modelError .source p "ignored parts"
+    bindLetFields K rules w root p k s pat.bindings
   | .bind x (.applied f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p (.localVar arg)) fun v =>

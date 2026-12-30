@@ -24,6 +24,9 @@ def node (f : File) (n ix : Nat) : Except String Nat :=
 def ident (f : File) (n : Nat) : Except String String :=
   (fun i => f.text i) <$> child f n "Ident"
 
+def fieldName (f : File) (n : Nat) : Except String String :=
+  if let some token := f.child n "Int" then pure (f.text token) else ident f n
+
 def simplePath (f : File) (n : Nat) : Except String String := do
   let #[seg] := f.nodes n | throw s!"qualified or generic {f.kind n}"
   unless f.kind seg == "PathSeg" && (f.nodes seg).isEmpty do throw "unsupported path segment"
@@ -109,7 +112,7 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
     unless f.has n "Minus" do throw "unsupported prefix expression"
     let e ← node f n 0
     integer (f.text (← child f e "Int")) true
-  | "FieldExpr" => return .field (← simplePath f (← node f n 0)) (← ident f n)
+  | "FieldExpr" => return .field (← simplePath f (← node f n 0)) (← fieldName f n)
   | "CallExpr" =>
     let (name,args) ← callParts f n
     let #[arg] := args | throw "call arity outside fragment"
@@ -159,8 +162,34 @@ private partial def assignmentPlace (f : File) (n : Nat) :
     Except String (String × List String) := do
   if f.kind n == "FieldExpr" then
     let (root, path) ← assignmentPlace f (← node f n 0)
-    return (root, path ++ [← ident f n])
+    return (root, path ++ [← fieldName f n])
   return (← simplePath f n, [])
+
+private def simpleBinder (f : File) (n : Nat) : Except String (Option String) := do
+  match f.kind n with
+  | "WildPat" => pure none
+  | "IdentPat" =>
+    if f.has n "Mut" then throw "mutable pattern binding outside fragment"
+    some <$> ident f n
+  | _ => throw "nested pattern outside fragment"
+
+private def letPlacePattern (f : File) (n : Nat) : Except String LetPlacePattern := do
+  match f.kind n with
+  | "WildPat" => pure .wildcard
+  | "TuplePat" => return .tuple (← (f.nodes n).toList.mapM (simpleBinder f))
+  | "StructPat" =>
+    let mut fields := []
+    let mut rest := false
+    for part in f.nodes n do
+      match f.kind part with
+      | "FieldPat" =>
+        let field ← ident f part
+        let b ← if f.has part "Colon" then node f part 0 >>= simpleBinder f else pure (some field)
+        fields := (field,b)::fields
+      | "RestPat" => rest := true
+      | _ => throw "qualified record pattern outside fragment"
+    return .record (← ident f n) fields.reverse rest
+  | _ => throw "pattern outside owned-place fragment"
 
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
@@ -179,6 +208,12 @@ where
               let (some a,some b) := (tailAtom f l,tailAtom f r')
                 | throw "discarded conditional arms outside fragment"
               return .valueIf c a b true (← next ())
+        let pattern ← node f st 0
+        if ["WildPat","TuplePat","StructPat"].contains (f.kind pattern) then
+          unless !f.has st "Colon" && f.has st "Eq" do throw "annotated or deferred pattern"
+          let value ← ns.back?.require "missing pattern initializer"
+          unless f.kind value == "PathExpr" do throw "pattern on temporary initializer"
+          return .letPlace (← letPlacePattern f pattern) (← simplePath f value) (← next ())
         let pat ← child f st "IdentPat"
         let x ← ident f pat
         let annotated := f.has st "Colon"

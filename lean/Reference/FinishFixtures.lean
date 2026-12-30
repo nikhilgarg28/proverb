@@ -11,6 +11,7 @@ deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
+deriving instance Lean.ToExpr for LetPlacePattern
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
 deriving instance Lean.ToExpr for EnumDecl
@@ -54,7 +55,10 @@ def simpleTy (s : String) : Parser Ty := do
     return .int (← nat (s.drop 1).toString) (s.startsWith "i")
   return .record s
 
-def ty (cs : List (String × Nat)) : Parser Ty := do
+partial def ty (cs : List (String × Nat)) : Parser Ty := do
+  if ← eat "(" then
+    let ts ← commaList ")" (ty cs)
+    return if ts.isEmpty then .unit else .tuple ts
   if ← eat "[" then
     let t ← simpleTy (← pop)
     want ";"
@@ -106,6 +110,23 @@ def mutArg : Parser (String × String) := do
   want "]"
   return (x,i)
 
+def localPattern (first : String) : Parser (Option LetPlacePattern) := do
+  if first == "_" then return some .wildcard
+  if first == "(" then
+    return some (.tuple (← commaList ")" do
+      let x ← pop
+      pure (if x == "_" then none else some x)))
+  if ← eat "{" then
+    let fields ← commaList "}" do
+      let field ← pop
+      if field == "." then
+        want "."
+        return none
+      let x ← if ← eat ":" then pop else pure field
+      return some (field, if x == "_" then none else some x)
+    return some (.record first (fields.filterMap id) (fields.any Option.isNone))
+  return none
+
 -- Only a function block has an implicit unit return. A branch falls through.
 partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if ← eat "}" then return if outer then .implicitReturn else .done
@@ -141,6 +162,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if ← eat "let" then
     let mutable ← eat "mut"
     let x ← pop
+    let pat ← localPattern x
     let annotation ← if ← eat ":" then some <$> simpleTy (← pop) else pure none
     if ← eat ";" then return .pending x annotation mutable (← block result outer)
     let t := annotation.getD result
@@ -153,6 +175,10 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       let b ← atom t
       want "}"; want ";"
       return .valueIf c a b true (← block result outer)
+    if let some pat := pat then
+      let root ← pop
+      unless ← eat ";" do throw "pattern on temporary initializer"
+      return .letPlace pat root (← block result outer)
     let a ← atom t
     want ";"
     return .bind x a (← block result outer) mutable
@@ -201,7 +227,9 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
   let mut fs : List (String × Header × Tree) := []
   while !(← get).isEmpty do
     let deriveCopy ← if ← eat "#" then do
-      for t in ["[","derive","(","Copy",")","]"] do want t
+      for t in ["[","derive","("] do want t
+      if ← eat "!Discard" then throw "linear pattern classes outside fragment"
+      for t in ["Copy",")","]"] do want t
       unless (← peek) == "struct" do throw "Copy attribute outside a record"
       pure true
     else pure false

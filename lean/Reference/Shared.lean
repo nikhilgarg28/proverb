@@ -74,12 +74,24 @@ inductive Direction where
   | again | leave
   deriving DecidableEq, Repr
 
+inductive LetPlacePattern where
+  | wildcard
+  | record (name : String) (fields : List (String × Option String)) (rest : Bool)
+  | tuple (positions : List (Option String))
+  deriving DecidableEq, Repr
+
+def LetPlacePattern.rename (f : String → String) : LetPlacePattern → LetPlacePattern
+  | .wildcard => .wildcard
+  | .record name fields rest => .record name (fields.map fun (key,b) => (key,b.map f)) rest
+  | .tuple positions => .tuple (positions.map (Option.map f))
+
 inductive Tree where
   | done
   | implicitReturn
   | afterTerminal (terminal following : Tree)
   | ret (a : Atom)
   | bind (x : String) (value : Atom) (next : Tree) (mutable : Bool := false)
+  | letPlace (pat : LetPlacePattern) (root : String) (next : Tree)
   | call (fn arg : String) (next : Tree)
   | elements (fn base i j : String) (next : Tree)
   | branch (cond : String) (yes no next : Tree)

@@ -1709,7 +1709,7 @@ theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : Jo
       [("values.open.join", valuesOpenJoin.says ⟨.join site edges,w,s⟩)] := by
   have id : (valuesOpenJoin (T:=T) (L:=L)).id = "values.open.join" := rfl
   simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
-    valuesModesBare, valuesMoved, valuesOpenOwned, valuesOpenMove, valuesOpenUse, valuesOpenClose,
+    valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove, valuesOpenUse, valuesOpenClose,
     typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
     valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal]
 -- For every supported input, the join site's complete set of claims either
@@ -1740,5 +1740,41 @@ theorem ownedJoinKnockout [DecidableEq L] (K : Logic T L) (s : Context T L)
       .error (.gap (.silent "join agreement")) := rfl
 
 end OwnedJoins
+
+section OwnedLetPatterns
+
+variable {T L : Type} [DecidableEq T] [DecidableEq L]
+
+theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String) :
+    let input : SourceInput T L := ⟨.letPlace root pat,w,s⟩
+    RuleSite.claims allRules input (sourceRules K) =
+      if (s.flow.lookup root).any (fun l => l.access == .owned) then
+        [("ops.pat.let-place",opsPatLetPlace.says input)]
+      else [] := by
+  cases owns : (s.flow.lookup root).any (fun l => l.access == .owned) <;>
+    simp [sourceRules, RuleSite.claims, allRules, opsPatLetPlace, owns,
+      valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesOpenMove, valuesOpenUse,
+      valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin, elabDecides,
+      logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal]
+
+theorem ownedLetPreservesIgnored (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String)
+    (owned : (s.flow.lookup root).any (fun l => l.access == .owned) = true) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims allRules (⟨.letPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .ok [("ignored parts",SourceAnswer.preserve)] := by
+  rw [ownedLetClaims]
+  simp only [owned, ite_true]
+  rfl
+
+theorem ownedLetKnockout (K : Logic T L) (s : Context T L) (w : World)
+    (pat : LetPlacePattern) (root : String) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims (withoutRule "ops.pat.let-place")
+        (⟨.letPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .error (.gap (.silent "ignored parts")) := rfl
+
+end OwnedLetPatterns
 
 end Reference.Shared
