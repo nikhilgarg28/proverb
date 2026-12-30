@@ -10,17 +10,15 @@ use foundation::corp::{
     nothing_recs,
 };
 use foundation::corp::atomic::seen::{removed, removed_at, written, written_at};
-use foundation::logical::{Nat, Snap, congr, subst, sym, trans};
+use foundation::logical::{Nat, congr, subst, sym, trans};
 use foundation::option::Option;
 use foundation::typed::{
     Loc,
     Rec,
-    atomic_rec,
     keep_record,
     keep_record_hit,
     keep_record_missed,
     keep_record_none,
-    rec_of,
     same,
     store_hits,
 };
