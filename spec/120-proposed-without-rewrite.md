@@ -2,9 +2,10 @@
 
 **Every rule in this chapter is from
 [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which the owner accepted on
-2026-12-24. None is implemented yet.** When they are, these rules join chapters 5
-and 30, and the amendments at the end are made. The choices behind them are on
-[retire-rewrite](../issues/retire-rewrite.md).
+2026-12-24. All of it is implemented.** The rules `logic.rewrite`, `logic.rewrite.by`,
+`logic.rewrite.compare` and `logic.rewrite.limits` of chapter 5 no longer apply, and
+the amendments at the end hold where an older chapter says otherwise. The choices
+behind them are on [retire-rewrite](../issues/retire-rewrite.md).
 
 r[logic.eq.replace]
 Where `a === b` is known, `b` is put for `a` by asking for it, at the proof or the

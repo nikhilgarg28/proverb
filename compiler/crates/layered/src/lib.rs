@@ -41,6 +41,11 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
         self.base = Arc::new(self.take());
     }
 
+    /// The entries added over the frozen base.
+    pub fn own(&self) -> &BTreeMap<K, V> {
+        &self.own
+    }
+
     /// Every entry, leaving the map empty. Only a base that something else
     /// shares is copied.
     fn take(&mut self) -> BTreeMap<K, V> {
