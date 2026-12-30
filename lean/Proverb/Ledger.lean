@@ -7,7 +7,7 @@ preserves the invariant `perm.invariant`. Proved here for every charter.
 namespace Proverb
 
 /-- perm.charter -/
-class Charter (R : Type) where
+class Charter (R : Type u) where
   join : R → R → R
   valid : R → Prop
   empty : R
@@ -18,7 +18,7 @@ class Charter (R : Type) where
   valid_empty : valid empty
 
 namespace Charter
-variable {R : Type} [Charter R]
+variable {R : Type u} [Charter R]
 
 /-- The join of all the deed values that exist for one asset. -/
 def sum : List R → R
@@ -37,7 +37,7 @@ theorem sum_perm {l₁ l₂ : List R} (h : l₁.Perm l₂) : sum l₁ = sum l₂
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-- The deeds that exist, by asset. -/
-abbrev Ledger (R : Type) := Nat → List R
+abbrev Ledger (R : Type u) := Nat → List R
 
 def Ledger.set (led : Ledger R) (l : Nat) (ts : List R) : Ledger R :=
   fun l' => if l' = l then ts else led l'
@@ -145,7 +145,7 @@ theorem one_or_two {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
 /-- A wrapper proves agreement when equal stakes imply equal
 snapshots and a valid join of the two stakes also implies agreement.
 Only unequal stakes require evidence of two separate deeds. -/
-theorem borrowed_snapshot_agreement {S : Type} {x y : S}
+theorem borrowed_snapshot_agreement {S : Type v} {x y : S}
     {led : Ledger R} (h : Inv led) {l : Nat} {a b : R}
     (same_piece : a = b → x = y)
     (compatible : valid (join a b) → x = y)

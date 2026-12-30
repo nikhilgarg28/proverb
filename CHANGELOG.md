@@ -5,6 +5,16 @@ only the current rules; the history lives here.
 
 ## 2026-12-30
 
+### Drop outer locals on try exits (RFC 0206, accepted)
+
+- A reaching `try` exit drops a retained outer local when another exit
+  consumed it and the ordinary join permits the drop (`ops.try.join`).
+
+### Ignored fields in by-value let stay in the place (RFC 0207, accepted)
+
+- In a by-value `let` from an owned place, `_` and `..` leave the covered
+  fields in that place (`ops.pat.let-place`).
+
 ### Equal terms are the same to a hole (RFC 0201, accepted)
 
 - Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`
@@ -73,11 +83,11 @@ waiting fiber then holds only that, and `std::fiber` can exist on every target. 
 - A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
   can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
 
-### Generic code works at `Heap` (RFC 0159, accepted, not built)
+### Generic code works at `Heap` (RFC 0159, accepted)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
-- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 5](spec/05-logic.md) and [chapter 13](spec/13-core.md)).
 
 ### Forms of operands in asm code (RFC 0169, accepted, not built)
 

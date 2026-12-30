@@ -72,6 +72,7 @@ said! {
         supers_met: Vec<String>,
         impl_indices: Vec<ImplIndex>,
         runtime_params: Vec<String>,
+        type_levels: type_levels::Signature,
         used_params: used_params::UsedParams,
         exact_params: used_params::ExactParams,
         param_indices: Vec<Option<ParamIndices>>,
@@ -111,9 +112,6 @@ said! {
         own_model_fns,
         own_holders,
         large_types,
-        semantic_access,
-        semantic_traits,
-        carrier_records,
         decidable,
         unnamed,
     }
@@ -124,9 +122,7 @@ said! {
         scalar_align,
         field_witnesses,
         awaited,
-        lifted_models,
         funext_fn,
-        memory_bound,
         adts,
         snaps,
         model_inductives,
@@ -139,7 +135,6 @@ said! {
         one_thread,
         bound,
         exists,
-        opened,
     }
 }
 
@@ -184,10 +179,6 @@ impl Env {
                 rows.swap_remove(at);
             }
             out
-        }
-        // Any of them may be a helper that was opened, or be named in one.
-        if !names.is_empty() {
-            self.opened = OpenedHelpers::default();
         }
         let mut structs = HashSet::new();
         let mut enums = HashSet::new();
