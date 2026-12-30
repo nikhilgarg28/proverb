@@ -9459,7 +9459,11 @@ impl Types<'_> {
         };
         // a permission stands beside the whole result
         let beside = !self.value_gives(f).is_empty();
-        let result = &if beside { field(result, 0) } else { result.clone() };
+        let result = &if beside {
+            field(result, 0)
+        } else {
+            result.clone()
+        };
         let parts = f.result_parts.iter().enumerate().filter_map(|(i, p)| {
             let term = match split {
                 None => field(result, i),
@@ -16531,7 +16535,10 @@ impl<'a> Body<'a> {
         if exit.during {
             args.extend(self.lend_at_exit(&exit)?);
             let mut largs = vec![];
-            for x in over.iter().chain(exit.kept.iter().filter_map(|kept| kept.says.as_ref())) {
+            for x in over
+                .iter()
+                .chain(exit.kept.iter().filter_map(|kept| kept.says.as_ref()))
+            {
                 let t = self.id(&c::TmTree::Var { x: x.clone() });
                 largs.push(c::LArg::Term { t });
             }
