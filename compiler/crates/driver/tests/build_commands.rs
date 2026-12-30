@@ -16409,41 +16409,29 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "enum-with-tag.accept.json",
         "plain-values.accept.json",
     ];
-    // permissions in the types of callbacks
-    let callbacks = ["callback-needs-more.reject.json"];
-    // `Current`, `Send` and `Suspend`
+    // an object whose type names its thread, as `window<t>` does
     let threads = [
         "callback-on-a-pool.reject.json",
-        "closure-with-a-current.accept.json",
-        "current-as-a-context.reject.json",
-        "current-behind-a-ref.reject.json",
-        "current-behind-an-associated-type.reject.json",
-        "current-given-back.reject.json",
-        "current-lent-to-be-changed.reject.json",
-        "current-taken.reject.json",
-        "current-to-generic-code.reject.json",
-        "current-to-marked-code.accept.json",
-        "exported-index.reject.json",
-        "exported-thread-that-nothing-names.reject.json",
+        "callback-runs-its-loop.reject.json",
+        "callback-with-a-permission.accept.json",
+        "callbacks-in-a-struct.accept.json",
         "function-with-its-own-rules.accept.json",
         "kept-context.accept.json",
-        "mark-beside-an-unmarked-trait.reject.json",
-        "context-on-other-threads.accept.json",
-        "loan-used-by-workers.accept.json",
-        "object-for-any-thread.accept.json",
-        "one-thread-object-anywhere.reject.json",
-        "one-thread-object-on-its-thread.accept.json",
-        "marked-parameter-to-a-pool.reject.json",
-        "permission-of-a-job.accept.json",
+        "posted-to-its-thread.accept.json",
         "state-as-an-object.accept.json",
         "struct-that-names-a-tied-object.accept.json",
         "tied-object-without-its-thread.reject.json",
-        "two-threads-at-once.reject.json",
         "window-carried-by-workers.accept.json",
         "window-on-another-thread.reject.json",
         "window-on-its-thread.accept.json",
         "window-used-by-workers.reject.json",
         "window-without-its-thread.reject.json",
+    ];
+    // a lifetime in the address of a function, and `std::rc`
+    let library = [
+        "loan-used-by-workers.accept.json",
+        "one-thread-object-anywhere.reject.json",
+        "one-thread-object-on-its-thread.accept.json",
     ];
     // `kind`, `search` and two providers in `[native.<name>]`
     let declarations = [
@@ -16453,10 +16441,10 @@ fn foreign_boundary_packages_reach_their_verdicts() {
         "native-two-providers.reject.json",
         "native-without-link.reject.json",
     ];
-    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
+    let pending = [&results[..], &threads, &library, &declarations].concat();
     assert_eq!(
         packages_reach_their_verdicts("foreign-boundary", &pending),
-        96
+        113
     );
 }
 
