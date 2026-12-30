@@ -1374,6 +1374,9 @@ pub struct ScopePerms {
     /// what `enter` gives the body beside the period's permission, of a
     /// scope entered during a `Period`
     pub body: Option<Ty>,
+    /// what `enter` hands on to `exit`, of a scope entered during a `Period`
+    /// (`ops.using.kept`)
+    pub kept: Option<Ty>,
 }
 
 impl ScopePerms {
@@ -1384,6 +1387,10 @@ impl ScopePerms {
             holds: f(self.holds)?,
             body: match self.body {
                 Some(body) => Some(f(body)?),
+                None => None,
+            },
+            kept: match self.kept {
+                Some(kept) => Some(f(kept)?),
                 None => None,
             },
         })
@@ -1527,16 +1534,16 @@ pub(crate) fn scope_entry(
     let Some([needs, needs_mut, holds]) = listed else {
         return Ok(None);
     };
-    let body = if kind.during {
-        let body = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
-            Ok([project("Body", vec![])?])
+    let (body, kept) = if kind.during {
+        let own = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+            Ok([project("Body", vec![])?, project("Kept", vec![])?])
         })?;
-        let Some([body]) = body else {
+        let Some([body, kept]) = own else {
             return Ok(None);
         };
-        Some(body)
+        (Some(body), Some(kept))
     } else {
-        None
+        (None, None)
     };
     Ok(Some(ScopeEntry {
         key,
@@ -1552,6 +1559,7 @@ pub(crate) fn scope_entry(
             needs_mut,
             holds,
             body,
+            kept,
         },
     }))
 }

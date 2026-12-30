@@ -5839,6 +5839,7 @@ impl<'a> Emit<'a> {
                     needs_mut,
                     holds,
                     body: perms.body.and_then(|body| component(body, i)),
+                    kept: perms.kept.and_then(|kept| component(kept, i)),
                 };
                 each.push((receiver, (key, inside, held, perms), found));
             }
@@ -5871,7 +5872,12 @@ impl<'a> Emit<'a> {
             }
             _ => None,
         };
+        let kept = match perms.kept {
+            Some(kept) if parts.is_empty() => Some(self.ty(at, kept)?),
+            _ => None,
+        };
         Ok(t::UsingHead {
+            kept,
             needs: self.ty(at, perms.needs)?,
             needs_mut: self.ty(at, perms.needs_mut)?,
             holds: self.ty(at, perms.holds)?,
