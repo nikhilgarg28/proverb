@@ -1781,4 +1781,3 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
-}
