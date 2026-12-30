@@ -1,6 +1,6 @@
 # RFC 0202: Inconsistent facts prove False
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/inconsistent-facts-at-a-hole.md
 - **Supersedes:** none
 
@@ -9,8 +9,8 @@
 A proof hole in a scope with inconsistent facts may prove `False` from
 that inconsistency. A programmer who wants to use the inconsistency to
 finish an unrelated goal writes `unreachable(_)`. The rule applies to
-implicit obligations such as overflow and separation checks. Accepting
-this RFC authorizes the rule and its implementation in proof search.
+implicit obligations such as overflow and separation checks.
+[Nikhil accepted this rule on 30 December](https://github.com/nikhilgarg28/proverb/pull/1039#issuecomment-8214453715).
 [Nikhil’s direction](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210366259)
 
 ## Motivation
@@ -216,8 +216,7 @@ the other forms of inconsistency. [December 26 decision](../decisions/write-unre
 
 ## Unresolved questions
 
-Nikhil reviews this text before implementation. The compiler change
-builds on the reduction of old search steps in #1036. The implementation
+The compiler change builds on the reduction of old search steps in #1036. The implementation
 must verify the migration against decided examples and std, including
 `lex_total`, and report how many source sites were actually changed.
 [Implementation order](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8211220047)
