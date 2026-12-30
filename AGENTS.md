@@ -264,6 +264,7 @@ BLESS=1 cargo test -p proverb-testkit --test litmus_marks  # re-record what happ
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
+cargo xtask tuned-build           # a release `proverb` that compiles faster, built in two passes (needs `rustup component add llvm-tools`)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 
