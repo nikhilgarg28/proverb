@@ -1473,7 +1473,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             self.k.levels_ok(self.st, l, type_params, &f.types)
                 && f.evidence
                     .iter()
-                    .all(|e| self.k.evidence_levels_ok(self.st, e)),
+                    .all(|e| self.k.evidence_levels_ok(self.st, l, e)),
             Rule::LevelCheck,
             "a type argument has the wrong level"
         );
@@ -5748,7 +5748,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             t.name
         );
         let lead = super::kernel::lead(st, t);
-        k.declaration_levels(st, &t.name, &lead, [])?;
+        k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
         for (m, sig) in &t.members {
             need!(
                 !sig.type_params.iter().any(|p| p.any_level),
@@ -5760,6 +5760,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 st,
                 m,
                 &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                &t.indices,
                 sig,
             )?;
         }
@@ -5931,7 +5932,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         };
         {
             let under=k.scoped(i.type_params.clone());
-            k.declaration_levels(st,&i.name,&i.type_params,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
+            k.declaration_levels(st,&i.name,&i.type_params,&i.indices,std::iter::once(&i.ty).chain(&i.args).chain(i.assoc_tys.iter().map(|(_,t)|t)))?;
             let lead=super::kernel::lead(st,t);
             let head:Vec<_>=std::iter::once(i.ty.clone()).chain(i.args.iter().cloned()).collect();
             need!(under.levels_ok(st,&i.indices,&lead,&head), Rule::LevelCheck,"the implementation has an argument of the wrong level");
@@ -9312,16 +9313,18 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
 
 /// A dependent type argument in a signature can refer to the preceding
 /// parameters. In particular its proof fields are checked in that scope.
+/// `indices` are the logical parameters of the trait that a member is in.
 fn signature_levels(
     k: &Kernel<'_>,
     st: &mut Store,
     name: &str,
     params: &[TyParam],
+    indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
-    k.declaration_levels(st, name, params, [])?;
+    let mut l = [indices, &sig.generic].concat();
+    k.declaration_levels(st, name, params, &l, [])?;
     let under = k.scoped(params.to_vec());
-    let mut l = sig.generic.clone();
     for (i, t) in sig.signature_types().enumerate() {
         if i == sig.params.len() {
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
@@ -9398,7 +9401,7 @@ fn declaration_checks(
     super::founded::finite_ok(p)?;
     {
         for d in &p.structs {
-            k.declaration_levels(st, &d.name, &d.type_params, [])?;
+            k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
             for (x, t) in &d.fields {
@@ -9417,14 +9420,15 @@ fn declaration_checks(
                 st,
                 &d.name,
                 &d.type_params,
+                &[],
                 d.variants.iter().flat_map(|v| &v.1),
             )?;
         }
         for d in &p.statics {
-            k.declaration_levels(st, &d.name, &[], [&d.ty])?;
+            k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
         }
         for (name, sig) in k.functions().admission_signatures() {
-            signature_levels(k, st, name, &sig.type_params, sig)?;
+            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }
     bound_ok(p)?;
@@ -10108,7 +10112,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
-            signature_levels(&k, st, name, &sig.type_params, sig).ok()?;
+            signature_levels(&k, st, name, &sig.type_params, &[], sig).ok()?;
             foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
