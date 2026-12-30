@@ -374,7 +374,7 @@ pub(super) fn check(
     // A goal that a fact states, and a closed one that computes, need no more
     // of the scope, which all that follows reads in full.
     if let Some(goal) = prop_of(a)
-        && let Some(p) = by_a_fact(st, l, goal)
+        && let Some(p) = by_a_fact(k, st, l, goal)
             .or_else(|| by_computation(k, st, l, goal))
             .or_else(|| by_the_case(k, st, l, goal))
     {
@@ -460,7 +460,7 @@ fn joined_comparisons(
         return None;
     }
     let part = |st: &mut Store, l: &[(String, c::LogicalTy)], goal| {
-        by_a_fact(st, l, goal)
+        by_a_fact(k, st, l, goal)
             .or_else(|| comparison(k, st, l, goal, &mut None))
             .or_else(|| joined_comparisons(k, st, l, goal))
     };
@@ -1959,7 +1959,7 @@ fn solve_reporting(
     // A join often asks for precisely the guarantee just established
     // by its predecessor. Compare the interned propositions before
     // unfolding models.
-    if let Some(p) = by_a_fact(st, l, stated) {
+    if let Some(p) = by_a_fact(k, st, l, stated) {
         return Some(p);
     }
     if !k.may_ask() {
@@ -2069,7 +2069,7 @@ fn by_parts(
     if let Some([p, q]) = args_of(st, goal, "And") {
         let known = facts(k, st, l);
         // a fact may conclude both at once
-        let whole = by_a_fact(st, l, goal)
+        let whole = by_a_fact(k, st, l, goal)
             .or_else(|| fact_from(k, st, l, goal, &known))
             .or_else(|| modus_ponens(k, st, l, goal, &known));
         if whole.is_some() {
@@ -2141,7 +2141,7 @@ fn stated(
             .or_else(|| modus_ponens(k, st, l, goal, known))
             .or_else(|| refine(k, st, l, goal))
     };
-    if let Some(p) = by_a_fact(st, l, goal) {
+    if let Some(p) = by_a_fact(k, st, l, goal) {
         return Some(p);
     }
     let known = facts(k, st, l);
@@ -3031,7 +3031,9 @@ pub(super) fn derive(
         return None;
     }
     let found = goal
-        .and_then(|goal| by_a_fact(st, l, goal).or_else(|| comparison(k, st, l, goal, &mut None)))
+        .and_then(|goal| {
+            by_a_fact(k, st, l, goal).or_else(|| comparison(k, st, l, goal, &mut None))
+        })
         .or_else(|| derive_reporting(k, st, l, a, &mut None));
     if let Some(goal) = goal {
         k.keep_found(l, goal, found);
@@ -3088,7 +3090,7 @@ fn derive_reporting(
     }
     // Kernel::first_same prefers identical IDs over conversion, with
     // original premises preceding projections and reflected facts.
-    if let Some(p) = by_a_fact(st, l, goal) {
+    if let Some(p) = by_a_fact(k, st, l, goal) {
         return Some(p);
     }
     let known = &facts(k, st, l);
@@ -4081,9 +4083,15 @@ pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
 }
 
 /// The last fact of the scope that states `goal`, word for word.
-fn by_a_fact(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Option<Tm> {
-    let (x, _) = l.iter().rev().find(|(_, a)| prop_of(a) == Some(goal))?;
-    Some(mk::var(st, x))
+fn by_a_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    super::readings::reading(k, st, l, |read, st| {
+        read.stating(goal).map(|x| mk::var(st, x))
+    })
 }
 
 /// The proof of a closed goal that its deciders compute.
