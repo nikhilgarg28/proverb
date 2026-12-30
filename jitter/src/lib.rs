@@ -1,7 +1,12 @@
 //! Jitter runs functions of a program as they are compiled, each run in a
 //! process of its own.
-#[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
-compile_error!("Jitter targets x86-64 Linux.");
+#[cfg(not(target_os = "linux"))]
+compile_error!("Jitter targets Linux.");
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("Jitter targets x86-64 and 64-bit ARM.");
+#[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
+#[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
+mod arch;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 mod engine;
@@ -17,9 +22,9 @@ pub use engine::{Client, Stats};
 use std::{any::Any, collections::BTreeMap, sync::Arc};
 pub use timing::{Origin, Source, Stages, Timing, Timings};
 
+pub use arch::ABI;
 use jitter_store::hash;
 pub use jitter_store::{Bytes, Key};
-pub const ABI: &str = "x86_64-unknown-linux-gnu/sysv/u64-u64/v1";
 
 #[derive(Debug, Clone)]
 pub struct Function {

@@ -12,7 +12,7 @@
 //! Code calls a function through its gate, so a body stands while the ones
 //! that it calls change, and the next image can use it as it is.
 use crate::link::{Import, Object, RUNTIME};
-use crate::{Initializer, Key, valid_name};
+use crate::{Initializer, Key, arch, valid_name};
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fs::{MemfdFlags, ftruncate, memfd_create},
@@ -20,10 +20,12 @@ use rustix::{
 };
 use std::{
     collections::{BTreeSet, HashMap},
+    ffi::c_void,
     fs::File,
     io::Write,
     os::fd::{AsFd, OwnedFd},
     ptr::{NonNull, null_mut},
+    slice,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
@@ -31,14 +33,13 @@ use std::{
 };
 
 /// How many functions one space numbers.
-const FUNCTIONS: u64 = 1 << 21;
+pub(crate) const FUNCTIONS: u64 = 1 << 21;
 const GATE: u64 = 16;
 
-// Everything is less than 2 GiB from everything else, as calls and
-// references to constants are 32 bits wide. Linux gives out no address near
-// this one unless asked to.
-const SLOTS: u64 = 0x1000_0000_0000;
-const SLOTS_SIZE: u64 = FUNCTIONS * 8;
+// Everything is less than 2 GiB from everything else, which is as far as
+// code can refer to anything.
+pub(crate) const SLOTS: u64 = arch::BASE;
+pub(crate) const SLOTS_SIZE: u64 = FUNCTIONS * 8;
 const TEXT: u64 = SLOTS + SLOTS_SIZE;
 const TEXT_SIZE: u64 = 1 << 30;
 const ZEROED: u64 = TEXT + TEXT_SIZE;
@@ -47,11 +48,14 @@ const ZEROED_SIZE: u64 = 1 << 29;
 const RUNTIME_GATES: u64 = FUNCTIONS * GATE;
 /// The gates of the runtime and, after them, to functions of the C library
 /// have pages to themselves, so that a process can have its own.
-const PAGE: u64 = 4096;
-const FIRST_BODY: u64 = RUNTIME_GATES + 16 * PAGE;
+const FIRST_BODY: u64 = RUNTIME_GATES + (64 << 10);
 /// How many functions of the C library one space numbers.
 const OUTSIDE: usize = ((FIRST_BODY - RUNTIME_GATES) / GATE) as usize - RUNTIME.len();
-const _: () = assert!(RUNTIME_GATES.is_multiple_of(PAGE));
+const _: () = assert!(RUNTIME_GATES.is_multiple_of(arch::PAGE));
+const _: () = assert!(FIRST_BODY.is_multiple_of(arch::PAGE));
+const _: () = assert!(TEXT.is_multiple_of(arch::ALIAS as u64));
+
+pub(crate) const IMAGE_SLOTS_SIZE: usize = SLOTS_SIZE as usize + 8;
 
 fn runtime_gate(position: usize) -> u64 {
     TEXT + RUNTIME_GATES + position as u64 * GATE
@@ -60,7 +64,7 @@ fn runtime_gate(position: usize) -> u64 {
 /// for another image.
 const WORN: u64 = TEXT_SIZE / 4 * 3;
 
-fn slot(function: u32) -> u64 {
+pub(crate) fn slot(function: u32) -> u64 {
     SLOTS + u64::from(function) * 8
 }
 
@@ -68,24 +72,37 @@ pub(crate) fn gate(function: u32) -> u64 {
     TEXT + u64::from(function) * GATE
 }
 
-/// `mov r11d, function; jmp [slot]`. The entry for a function that is not
-/// there yet finds in r11 which one it is.
-fn gate_code(function: u32) -> [u8; GATE as usize] {
-    let mut code = [0xcc; GATE as usize];
-    code[..2].copy_from_slice(&[0x41, 0xbb]);
-    code[2..6].copy_from_slice(&function.to_le_bytes());
-    code[6..8].copy_from_slice(&[0xff, 0x25]);
-    let distance = slot(function).wrapping_sub(gate(function) + 12) as i32;
-    code[8..12].copy_from_slice(&distance.to_le_bytes());
-    code
-}
-
-/// `jmp [rip]`, before the address.
-fn runtime_code(address: u64) -> [u8; GATE as usize] {
-    let mut code = [0; GATE as usize];
-    code[..2].copy_from_slice(&[0xff, 0x25]);
-    code[6..14].copy_from_slice(&address.to_le_bytes());
-    code
+/// Map memory at some address that is a multiple of [`arch::ALIAS`], as that of
+/// `TEXT` is.
+unsafe fn map_shared(fd: &OwnedFd, size: usize) -> Result<*mut c_void> {
+    let access = ProtFlags::READ | ProtFlags::WRITE;
+    if arch::ALIAS as u64 <= arch::PAGE {
+        // SAFETY: Overlaps nothing.
+        return Ok(unsafe { mmap(null_mut(), size, access, MapFlags::SHARED, fd, 0)? });
+    }
+    let whole = size.next_multiple_of(arch::PAGE as usize) + arch::ALIAS;
+    let free = MapFlags::PRIVATE | MapFlags::NORESERVE;
+    // SAFETY: Replaces a part of a new mapping, and gives up what is before and
+    // after that.
+    unsafe {
+        let room = mmap_anonymous(null_mut(), whole, ProtFlags::empty(), free)?;
+        let before = room.addr().next_multiple_of(arch::ALIAS) - room.addr();
+        let start = room.byte_add(before);
+        mmap(
+            start,
+            size,
+            access,
+            MapFlags::SHARED | MapFlags::FIXED,
+            fd,
+            0,
+        )?;
+        if before > 0 {
+            munmap(room, before)?;
+        }
+        let after = arch::ALIAS - before;
+        munmap(room.byte_add(whole - after), after)?;
+        Ok(start)
+    }
 }
 
 /// Memory of the compiler that other processes can map too.
@@ -107,10 +124,7 @@ impl Shared {
         ftruncate(&fd, size)?;
         let size = usize::try_from(size)?;
         // SAFETY: A new mapping at an address of the kernel's choice.
-        let start = unsafe {
-            let access = ProtFlags::READ | ProtFlags::WRITE;
-            mmap(null_mut(), size, access, MapFlags::SHARED, &fd, 0)?
-        };
+        let start = unsafe { map_shared(&fd, size)? };
         Ok(Self {
             fd,
             start: NonNull::new(start.cast()).context("a mapping at null")?,
@@ -127,6 +141,18 @@ impl Shared {
         unsafe {
             let to = self.start.add(at).as_ptr();
             to.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        }
+    }
+
+    /// The same for code, which can run as soon as something has its address.
+    ///
+    /// # Safety
+    /// As for `write`.
+    unsafe fn write_code(&self, at: u64, bytes: &[u8]) {
+        // SAFETY: As the caller says, and `write` checks that it is inside.
+        unsafe {
+            self.write(at, bytes);
+            arch::written(self.start.add(at as usize).as_ptr(), bytes.len());
         }
     }
 }
@@ -146,12 +172,13 @@ pub(crate) fn write_slots(slots: &[[u8; 8]]) -> Result<OwnedFd> {
     Ok(file.into())
 }
 
-/// Where the functions of one image are.
+/// Where the functions of one image are. After the slots comes how many of
+/// them can be in use, for runs that have slots of their own.
 pub(crate) struct Slots(Shared);
 
 impl Slots {
     pub fn new() -> Result<Self> {
-        Shared::new("jitter-slots", SLOTS_SIZE).map(Self)
+        Shared::new("jitter-slots", IMAGE_SLOTS_SIZE as u64).map(Self)
     }
 
     pub fn fd(&self) -> &OwnedFd {
@@ -160,27 +187,33 @@ impl Slots {
 
     fn slot(&self, function: u32) -> &AtomicU64 {
         assert!(u64::from(function) < FUNCTIONS);
-        // SAFETY: An aligned word of the mapping, which is only ever used
-        // as an atomic here and read by the processes that run the code.
-        unsafe {
-            self.0
-                .start
-                .cast::<AtomicU64>()
-                .add(function as usize)
-                .as_ref()
+        &self.words()[function as usize]
+    }
+
+    fn words(&self) -> &[AtomicU64] {
+        // SAFETY: Aligned words of the mapping, which are only ever used as
+        // atomics here and read by the processes that run the code.
+        unsafe { slice::from_raw_parts(self.0.start.cast().as_ptr(), IMAGE_SLOTS_SIZE / 8) }
+    }
+
+    fn used(&self, function: u32) {
+        if arch::OWN_SLOTS {
+            self.words()[FUNCTIONS as usize].fetch_max(u64::from(function) + 1, Ordering::Release);
         }
     }
 
     /// Calls of the function lead here until it has an address.
     pub fn expect(&self, function: u32, entry: u64) {
+        self.used(function);
         let _ =
             (self.slot(function)).compare_exchange(0, entry, Ordering::Release, Ordering::Relaxed);
     }
 
     /// From now on every process calls this body, also one that runs
-    /// already. All of the body has to be written. Returns the slot's value
-    /// until now.
+    /// already, unless it has slots of its own. All of the body has to be
+    /// written. Returns the slot's value until now.
     pub fn publish(&self, function: u32, body: u64) -> u64 {
+        self.used(function);
         self.slot(function).swap(body, Ordering::AcqRel)
     }
 
@@ -296,9 +329,9 @@ impl Space {
 
     /// The worker that maps this space has started.
     pub fn started(&self, addresses: Addresses) -> Result<()> {
-        let gates = addresses.runtime.map(runtime_code);
+        let gates = addresses.runtime.map(arch::far_gate);
         // SAFETY: Reserved for this, and no body is linked before.
-        unsafe { self.text.write(RUNTIME_GATES, gates.as_flattened()) };
+        unsafe { self.text.write_code(RUNTIME_GATES, gates.as_flattened()) };
         ensure!(
             self.addresses.set(addresses).is_ok(),
             "a worker started twice"
@@ -331,7 +364,7 @@ impl Space {
         let number = state.names.len() as u32;
         ensure!(u64::from(number) < FUNCTIONS, "too many functions");
         // SAFETY: This function's gate, which nothing knows of yet.
-        unsafe { (self.text).write(gate(number) - TEXT, &gate_code(number)) };
+        unsafe { (self.text).write_code(gate(number) - TEXT, &arch::gate(gate(number), number)) };
         let name: Arc<str> = name.into();
         state.names.push(name.clone());
         state.numbers.insert(name, number);
@@ -437,7 +470,7 @@ impl Space {
             "more bytes than announced"
         );
         // SAFETY: This part was reserved for this call alone.
-        unsafe { self.text.write(start - TEXT, &bytes) };
+        unsafe { self.text.write_code(start - TEXT, &bytes) };
         let body = Arc::new(Body {
             address: start + object.body,
             calls: calls.into(),
@@ -662,13 +695,13 @@ pub(crate) unsafe fn map_runtime(
     outsiders: &[Arc<str>],
 ) -> Result<()> {
     ensure!(outsiders.len() <= OUTSIDE, "too many C functions");
-    let mut gates = runtime.map(runtime_code).to_vec();
+    let mut gates = runtime.map(arch::far_gate).to_vec();
     for name in outsiders {
         let address = outside(name).with_context(|| format!("the C library has no {name}"))?;
-        gates.push(runtime_code(address));
+        gates.push(arch::far_gate(address));
     }
     let gates = gates.as_flattened();
-    let size = gates.len().next_multiple_of(PAGE as usize);
+    let size = gates.len().next_multiple_of(arch::PAGE as usize);
     let at = (TEXT + RUNTIME_GATES) as *mut u8;
     // SAFETY: The pages hold only the gates, and nothing uses them yet.
     unsafe {
@@ -676,6 +709,7 @@ pub(crate) unsafe fn map_runtime(
         let flags = MapFlags::PRIVATE | MapFlags::FIXED;
         mmap_anonymous(at.cast(), size, access, flags)?;
         at.copy_from_nonoverlapping(gates.as_ptr(), gates.len());
+        arch::written(at, gates.len());
         let run = MprotectFlags::READ | MprotectFlags::EXEC;
         mprotect(at.cast(), size, run)?;
     }

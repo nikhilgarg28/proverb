@@ -2,7 +2,7 @@
 //! without the compiler.
 use super::{ImageFactory, Links, Worker, linker::Linker, worker};
 use crate::space::{map_runtime, map_slots, map_space, write_slots};
-use crate::{Client, Origin, Snapshot, Timings};
+use crate::{Client, Origin, Snapshot, Timings, arch};
 use anyhow::{Context, Result};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -36,6 +36,7 @@ impl Whole {
             map_runtime(worker::runtime(abort), &self.outside)?;
             map_slots(&self.slots)?;
         }
+        arch::synchronize();
         Ok(self.entry as *const ())
     }
 }

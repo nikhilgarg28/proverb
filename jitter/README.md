@@ -3,7 +3,8 @@
 Jitter runs functions of a program while they are being compiled. Each run
 has a process of its own, which confines crashes and state. A function is
 compiled when a run first calls it. It is linked once, into memory that all
-runs share. Jitter needs Linux on x86-64. It is a Rust workspace of its own,
+runs share. Jitter needs Linux on x86-64 or 64-bit ARM, and `src/arch` has
+what differs between these. It is a Rust workspace of its own,
 and neither it nor its [store](store/README.md) depends on the Proverb
 compiler.
 
@@ -47,6 +48,13 @@ The thread that called [`Image::run`](src/isolate/mod.rs) gets that request,
 [finds or compiles](src/engine.rs) the object, [links](src/link.rs) it,
 writes its address to the slot and answers. The call then goes on. Other
 runs call the function directly from then on.
+
+On ARM they do not. A core there can still have old bytes for the memory of new
+code, until its thread synchronizes. A run that was answered did so, but others
+did not. So each run has [slots of its own](src/isolate/own.rs) there. It copies
+those of the image when it starts, and what is new in them with each answer.
+Once a run has started a thread, new slots lead through an instruction that
+synchronizes at each call.
 
 An [`ImageFactory`](src/isolate/factory.rs) keeps its worker for the next
 image. A function whose input did not change, and whose storage is where it
