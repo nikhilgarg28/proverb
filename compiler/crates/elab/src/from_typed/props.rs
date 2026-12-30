@@ -24,7 +24,7 @@
 use super::holes::{instantiate, map_free, shift};
 use super::logic::Scope;
 use super::trees::{abstract_var, beta_head};
-use super::{R, Types, unsupported};
+use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::lower::TypeDecls;
 use proverb_core::chapter13::tree as t_;
@@ -1598,26 +1598,40 @@ fn vars(t: &Tele) -> impl Iterator<Item = c::TmTree> + '_ {
 /// The first `n` binders of the Pi type `t`, named `prefix0`, .., and what
 /// is under them.
 fn open(t: &c::TmTree, n: usize, prefix: &str) -> (Tele, c::TmTree) {
-    let mut out = vec![];
-    let mut t = t.clone();
+    let mut out: Tele = vec![];
+    let mut names = vec![];
+    let named = |t: &c::TmTree, names: &[c::TmTree]| match names {
+        [] => t.clone(),
+        _ => at(t, names, 0),
+    };
+    let mut t = t;
     while out.len() < n
         && let c::TmTree::Pi { domain, body } = t
     {
         let x = format!("${prefix}{}", out.len());
-        t = instantiate(&body, &var(&x));
-        out.push((x, Arc::unwrap_or_clone(domain)));
+        let domain = named(domain, &names);
+        names.push(var(&x));
+        out.push((x, domain));
+        t = body;
     }
-    (out, t)
+    (out, named(t, &names))
 }
 
+/// `body` under the binders of `t`, each made by `f`. Every component is
+/// walked once, however many binders there are.
 fn close(
     t: &Tele,
     body: c::TmTree,
     f: impl Fn(c::TmTree, c::TmTree) -> c::TmTree,
 ) -> Option<c::TmTree> {
-    t.iter().rev().try_fold(body, |b, (x, ty)| {
-        Some(f(ty.clone(), abstract_var(&b, x, 0)?))
-    })
+    let names: Vec<String> = t.iter().map(|(x, _)| x.clone()).collect();
+    let body = binding::under(body, &names)?;
+    t.iter()
+        .enumerate()
+        .rev()
+        .try_fold(body, |b, (i, (_, ty))| {
+            Some(f(binding::under(ty.clone(), &names[..i])?, b))
+        })
 }
 
 fn all(t: &Tele, body: c::TmTree) -> Option<c::TmTree> {
@@ -1735,10 +1749,12 @@ fn cases(r: &Family) -> Option<Definition> {
                 })
                 .collect::<Option<_>>()?;
             let body = t_::apps(var(&format!("$a{k}")), vars(&f.fields));
-            fun(
-                &r.indices,
-                fun(&f.fields, fun(&results, fun(&arms, body)?)?)?,
-            )
+            let all_of: Tele = [&r.indices, &f.fields, &results, &arms]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
+            fun(&all_of, body)
         })
         .collect::<Option<Vec<_>>>()?;
     let value = t_::apps(

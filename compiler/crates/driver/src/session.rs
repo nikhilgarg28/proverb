@@ -207,10 +207,10 @@ impl Session {
             Some(at) => self.targets.remove(at).1,
             None => self.fresh(key, self.candidates(key)),
         };
-        // Worker forks seal a store layer. Bound lookup depth and avoid
-        // retaining obsolete terms indefinitely in a long-running process.
-        let terms = state.frontend.terms.as_ref();
-        if terms.is_some_and(|s| s.lineage().len() >= 64) {
+        // A store only grows, so start afresh when most of it is of earlier
+        // revisions. A command that has begun with a target goes on with it.
+        let terms = state.frontend.terms.as_ref().filter(|_| !state.used);
+        if terms.is_some_and(|st| outgrown(st, &mut state.settled)) {
             // Only the source cache is independent of the Core store.
             // Admission, elaboration and publication all restart together.
             state = self.fresh(key, state.frontend.bodies);
@@ -226,6 +226,7 @@ impl Session {
             frontend: FrontendSession::new(self.modules.clone(), bodies),
             library: self.library(key.target),
             instances: self.instances(key),
+            settled: None,
             live: None,
             bridges: None,
             published: Published::default(),
@@ -234,6 +235,16 @@ impl Session {
             jitter: self.jitter.clone(),
         }
     }
+}
+
+/// Whether a store holds much more than it did after the first command that
+/// used it, or has little room left.
+fn outgrown(st: &proverb_store::terms::Store, settled: &mut Option<u32>) -> bool {
+    const SLACK: u32 = 1 << 22;
+    let places = st.counts().places;
+    let settled = *settled.get_or_insert(places);
+    let most = settled.saturating_mul(3).saturating_add(SLACK);
+    places > most.min(u32::MAX / 4 * 3)
 }
 
 /// Whether what a command left is suspect: a comparison failed.
@@ -248,6 +259,8 @@ pub(crate) struct Target {
     pub(crate) frontend: pipeline::FrontendSession,
     library: &'static Library,
     instances: Option<Arc<LibraryInstances>>,
+    /// How much the store of its terms held after the first command.
+    settled: Option<u32>,
     live: Option<Admission>,
     bridges: Option<Bridges>,
     published: Published,

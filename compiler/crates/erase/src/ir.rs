@@ -74,8 +74,7 @@ impl Linkage {
 pub struct TypeId(pub usize);
 
 /// The bytes of the slot stack (W5 of issues/witness-table-dictionaries.md).
-/// There is one per program until the language has threads; with threads
-/// and fibers it is one per thread or fiber.
+/// Each thread has its own.
 pub const SLOT_STACK_BYTES: u64 = 8 << 20;
 
 /// The alignment of the slot stack's base. A slot aligned to more is placed
@@ -192,6 +191,20 @@ pub struct Function {
     pub statements: Vec<Stmt>,
 }
 impl Function {
+    /// Whether it makes or frees slots of the slot stack.
+    pub fn uses_slot_stack(&self) -> bool {
+        (self.statements.iter()).any(|s| {
+            matches!(
+                s,
+                Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
+            )
+        })
+    }
+    /// Whether it starts threads or waits for them.
+    pub fn uses_threads(&self) -> bool {
+        let threads = |v: &Value| matches!(v, Value::StartThread(..) | Value::JoinThread(_));
+        (self.statements.iter()).any(|s| matches!(s, Stmt::Assign(_, v) if threads(v)))
+    }
     /// The type of a function address in this program's type table.
     /// Parameter slots need not be consecutive or start at zero.
     pub fn pointer_type(&self) -> Type {
@@ -606,6 +619,13 @@ pub enum Value {
     /// System allocation of a positive byte count at power-of-two alignment
     /// (both usize). Rounding overflow and allocation failure return null.
     TryAlloc(Operand, Operand),
+    /// Start a system thread that calls the function, a `fn(P) -> R`, once
+    /// with the pointer. `P` and `R` are structs that hold one pointer and
+    /// nothing else ([`Program::holds_one_pointer`]). Gives a pointer that
+    /// stands for the thread, or null if the system started none.
+    StartThread(Operand, Operand),
+    /// Wait until this thread has ended. Gives the pointer in its `R`.
+    JoinThread(Operand),
     /// Test the raw result before constructing the success variant.
     IsNull(Operand),
     /// The null pointer, which no source `Ptr` is (`types.ptr`): a variant
@@ -749,12 +769,13 @@ macro_rules! globals {
                     match v {
                         Value::Use(o) | Value::CharConversion(o) | Value::FloatBitConversion(o)
                         | Value::Not(o) | Value::Count(_, o) | Value::Neg(_, o)
-                        | Value::IsNull(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
+                        | Value::IsNull(o) | Value::JoinThread(o) | Value::ArrayRepeat(o) => operand(o, &mut visit)?,
                         Value::Convert(_, o, t) | Value::PointerCast(o, t) => {
                             operand(o, &mut visit)?;
                             visit(GlobalRef::Type(t))?;
                         }
-                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b) => {
+                        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b) | Value::TryAlloc(a, b)
+                        | Value::StartThread(a, b) => {
                             operand(a, &mut visit)?;
                             operand(b, &mut visit)?;
                         }
@@ -836,11 +857,13 @@ impl Stmt {
                 | Value::FloatBitConversion(o)
                 | Value::PointerCast(o, _)
                 | Value::IsNull(o)
+                | Value::JoinThread(o)
                 | Value::ArrayRepeat(o) => visit(o),
                 Value::Prim(_, _, a, b)
                 | Value::Offset(a, b)
                 | Value::Slot(a, b)
-                | Value::TryAlloc(a, b) => {
+                | Value::TryAlloc(a, b)
+                | Value::StartThread(a, b) => {
                     visit(a);
                     visit(b);
                 }
@@ -910,16 +933,14 @@ impl Program {
         })
     }
 
+    /// Whether a function starts threads or waits for them.
+    pub fn uses_threads(&self) -> bool {
+        self.functions.iter().any(Function::uses_threads)
+    }
+
     /// Whether a function makes or frees slots of the slot stack.
     pub fn uses_slot_stack(&self) -> bool {
-        self.functions.iter().any(|f| {
-            f.statements.iter().any(|s| {
-                matches!(
-                    s,
-                    Stmt::Assign(_, Value::Slot(..) | Value::SlotMark) | Stmt::SlotRelease(_)
-                )
-            })
-        })
+        self.functions.iter().any(Function::uses_slot_stack)
     }
 }
 
@@ -952,6 +973,19 @@ impl Program {
         p.path.iter().fold(self.root_ty(f, p.root), |t, &proj| {
             self.project(t, proj).expect("verified place")
         })
+    }
+    /// Whether a value of this type is a struct that holds one pointer and
+    /// nothing else, in structs of its own or not.
+    pub fn holds_one_pointer(&self, ty: TypeId) -> bool {
+        let Type::Struct(s) = self.types[ty.0] else {
+            return false;
+        };
+        let mut held = (self.structs[s].fields.iter()).filter(|f| !self.zero_sized(f.ty));
+        // A struct can't hold itself without a pointer in between.
+        let (Some(only), None) = (held.next(), held.next()) else {
+            return false;
+        };
+        matches!(self.types[only.ty.0], Type::Pointer(_)) || self.holds_one_pointer(only.ty)
     }
     /// Payload size is zero recursively; ownership and effects remain in core.
     pub fn zero_sized(&self, ty: TypeId) -> bool {

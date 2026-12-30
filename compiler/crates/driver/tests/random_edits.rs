@@ -119,6 +119,8 @@ struct Package {
     /// Whether its tests run. Then no function may call itself, by any
     /// route, and sums wrap.
     runs: bool,
+    /// Whether its modules hold a specification with its implementation.
+    stated: bool,
 }
 
 impl Package {
@@ -127,6 +129,7 @@ impl Package {
             modules: vec![Module::default(); 3],
             fresh: 0,
             runs,
+            stated: false,
         };
         for m in 0..package.modules.len() {
             let name = package.name("T");
@@ -443,6 +446,23 @@ impl Package {
             .map_or(0, |s| s.fields)
     }
 
+    /// A specification and its implementation, which has a closure and
+    /// functions of its own.
+    fn stated(&self, m: usize) -> String {
+        let Module { limit, note, .. } = self.modules[m];
+        let (more, call) = match note % 2 {
+            0 => (String::new(), "x"),
+            _ => ("fn more(x: u32) -> u32 { x }\n".into(), "more(x)"),
+        };
+        format!(
+            "spec mod s{m} {{ pub fn stated(x: u32) -> u32; }}\n\
+             impl mod s{m} {{\n\
+             fn stated(x: u32) -> u32 {{\n\
+             super::apply{m}([x] |y| y.wrapping_add(x).wrapping_add({limit}u32), held({call})) }}\n\
+             fn held(x: u32) -> u32 {{ x.wrapping_add({note}u32) }}\n{more}}}\n"
+        )
+    }
+
     fn render(&self, m: usize) -> String {
         let module = &self.modules[m];
         let add = |sum: String, term: &str| {
@@ -462,6 +482,15 @@ impl Package {
             }
         };
         let mut body = "// one more line\n".repeat(module.comments);
+        // Before the declarations of one module, and after those of others.
+        let stated = if self.stated {
+            self.stated(m)
+        } else {
+            String::new()
+        };
+        if m == 0 {
+            body += &stated;
+        }
         if self.runs {
             body += &format!(
                 "static LIMIT{m}: u32 = {};\n\
@@ -550,7 +579,11 @@ impl Package {
             );
         }
         if self.runs {
-            let sum = module.functions.iter().fold("1u32".into(), |sum, f| {
+            let start = match self.stated {
+                true => format!("s{m}::stated(1u32)"),
+                false => "1u32".into(),
+            };
+            let sum = module.functions.iter().fold(start, |sum, f| {
                 let args = vec!["1u32"; f.params.len()].join(", ");
                 add(sum, &format!("{}({args})", f.name))
             });
@@ -558,6 +591,9 @@ impl Package {
                 "pub fn total{m}() -> u32 {{ {sum} }}\n\
                  #[test] fn report{m}() -> Result<(), u32> {{ Err(total{m}()) }}\n"
             );
+        }
+        if m > 0 {
+            body += &stated;
         }
         imports.sort();
         let mut text = String::new();
@@ -807,6 +843,7 @@ fn random_edits_run_the_same_in_a_live_session() {
         let cold = directory(&format!("{seed}-alone"));
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
         let mut package = Package::new(&mut random, true);
+        package.stated = seed % 2 == 0;
         let mut edits = Vec::new();
         package.write(&warm);
         let mut live = Live::start(&warm);
@@ -906,6 +943,7 @@ fn random_edits_give_the_same_through_one_daemon() {
     for seed in first..first + seeds {
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
         let mut package = Package::new(&mut random, true);
+        package.stated = seed % 2 == 0;
         let mut log = Vec::new();
         // Both directories have the same name, as an executable does too.
         let warm = Served(directory(&format!("{seed}-served")).join("p"));

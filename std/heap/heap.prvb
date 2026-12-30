@@ -891,6 +891,12 @@ pub fn range<T: ?Discard + ?Send, a: Loc, f: Frac>(c: Grant<T, a, f>) -> (g: Gra
 // ---------------------------------------------------------------------
 
 impl Heap {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Heap`: the claims to its memory are values of their own"
+    fn duplicate(&mut self) -> Self;
+
     // Takes in a fresh block from the allocator `from`: its bytes, and the
     // right to give the block back.
     pub fn adopt<a: Loc, n: Nat, al: Nat, from: AllocId>(p: Ptr<u8>, f: Fresh<a, n, al, from>) -> (

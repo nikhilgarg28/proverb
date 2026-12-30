@@ -1,15 +1,16 @@
 //! The process that every test is forked from. It has the space's memory
 //! mapped, runs on one thread and never calls compiled code itself, so each
 //! test starts from the same state.
+use super::threads;
 use super::wire::{Event, Socket};
 use crate::link::RUNTIME;
 use crate::space::{map_slots, map_space};
 use anyhow::{Context, Result, ensure};
 use rustix::process::{self, Resource, Rlimit, Signal};
 use std::{
-    cell::OnceCell,
     io,
     os::fd::{AsFd, OwnedFd},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 // The Linux x86-64 compiler runtime supplies the same 128-bit division
@@ -26,6 +27,9 @@ unsafe extern "C" {
 pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
     RUNTIME.map(|name| match name {
         "jitter_abort" => abort as *const () as u64,
+        "jitter_scratch" => threads::scratch as *const () as u64,
+        "jitter_thread_start" => threads::start as *const () as u64,
+        "jitter_thread_join" => threads::join as *const () as u64,
         "memcpy" => libc::memcpy as *const () as u64,
         "memmove" => libc::memmove as *const () as u64,
         "memset" => libc::memset as *const () as u64,
@@ -40,19 +44,17 @@ pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
     })
 }
 
-thread_local! {
-    /// The connection of this run.
-    static HOST: OnceCell<Socket> = const { OnceCell::new() };
-}
+/// The connection of this run. A thread keeps it for as long as it waits for
+/// an answer, so that no other thread takes that one.
+static HOST: OnceLock<Mutex<Socket>> = OnceLock::new();
 
 /// Tell the compiler something. A run without a compiler has nothing left to
 /// do.
 fn with_host<T>(tell: impl FnOnce(&Socket) -> io::Result<T>) -> T {
-    HOST.with(|host| {
-        let host = host.get().expect("the connection of a run");
-        // SAFETY: Ends this process at once.
-        tell(host).unwrap_or_else(|_| unsafe { libc::_exit(1) })
-    })
+    let host = HOST.get().expect("the connection of a run").lock();
+    let host = host.unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: Ends this process at once.
+    tell(&host).unwrap_or_else(|_| unsafe { libc::_exit(1) })
 }
 
 /// Where a function is that had no address when it was called. The compiler
@@ -137,7 +139,7 @@ fn guest(
     rustix::stdio::dup2_stderr(errors)?;
     // SAFETY: The worker leaves these addresses free.
     unsafe { map_slots(slots)? };
-    HOST.with(|cell| cell.set(host).is_ok());
+    ensure!(HOST.set(Mutex::new(host)).is_ok(), "one run in a process");
     let [entry, argument] = call;
     // SAFETY: The compiler linked a function of this type at that address.
     let entry = unsafe { std::mem::transmute::<u64, extern "C" fn(u64) -> u64>(entry) };

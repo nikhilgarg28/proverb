@@ -1,7 +1,13 @@
-// Threads (chapter 134 of the specification).
+// Threads (chapter 134 of the specification): the spec. The bodies are in
+// thread_impl.prvb.
+//
+// `spawn` starts a thread of the system that runs a `Job`. Whoever starts it
+// gets a `Thread<R>`, and has to `join` it, which waits and gives the job's
+// result.
 
-use std::marker::{Copy, Logical, OneThread, Phantom};
-use std::perm::Fungible;
+use foundation::marker::OneThread;
+use std::marker::{Copy, Logical, Phantom};
+use std::perm::{Fungible, Heap};
 
 // Names a thread in types (`thread.current`). Its field is private: of two
 // of them nothing is known, not even whether they are equal.
@@ -20,7 +26,89 @@ pub struct Current<t: ThreadId> {
 }
 
 impl<t: ThreadId> Fungible for Current<t> {
-    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
-        _
-    }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
 }
+
+// The right to wait. Each thread has one, which is only ever lent with
+// `&mut`, so a function that isn't lent it never waits.
+#[attr(Lang { item: "suspend" })]
+#[derive(Phantom, !Discard)]
+pub struct Suspend {
+    _stays: OneThread,
+}
+
+impl Fungible for Suspend {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+// The right to start threads (`perm.root.spawn`). A thread keeps its job and
+// its result in the system's memory.
+#[attr(Lang { item: "root.spawn" })]
+#[derive(Phantom)]
+pub struct Spawn {
+    heap: Heap,
+}
+
+impl Fungible for Spawn {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl Spawn {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    pub fn duplicate(&mut self) -> Self;
+}
+
+// What a thread runs, once. It is given the thread's own `Current` and its
+// right to wait.
+pub trait Job {
+    type Output: ?Discard;
+
+    fn run<t: ThreadId>(self) -> Self::Output needs(&Current<t>, &mut Suspend);
+}
+
+// A thread that was started. Its result is there for whoever joins it.
+#[derive(!Discard)]
+pub struct Thread<R: ?Discard> {
+    ..,
+}
+
+// Starts a thread that runs `job`, or gives `job` back if the system has no
+// thread or no memory for it.
+pub fn spawn<J: ?Discard + Closed + Job>(job: J) -> (r: Result<Thread<<J as Job>::Output>, J>)
+    needs(spawn: &Spawn)
+    gives(
+        @(
+            match snap!(r) {
+                Result::Ok(_) => true,
+                Result::Err(j) => j === snap!(job),
+            }
+        ),
+    );
+
+impl<R: ?Discard> Thread<R> {
+    // Waits until the thread has ended, and gives its job's result.
+    pub fn join(self) -> R needs(&mut Suspend);
+}
+
+// A thread that runs, as the system sees it: at run time, its handle.
+#[derive(!Discard)]
+struct Running<R: ?Discard> {
+    ..,
+}
+
+// At run time, `A` and `R` are one pointer each.
+trusted "The system starts a thread that runs `run` once, with `a`"
+fn start<A: ?Discard, R: ?Discard>(run: fn(A) -> R, a: A) -> (r: Result<Running<R>, A>)
+    needs(&Spawn)
+    gives(
+        @(
+            match snap!(r) {
+                Result::Ok(_) => true,
+                Result::Err(b) => b === snap!(a),
+            }
+        ),
+    );
+
+trusted "Returns after the thread has ended, with what its `run` gave"
+fn wait<R: ?Discard>(thread: Running<R>) -> R needs(&mut Suspend);

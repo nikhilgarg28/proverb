@@ -18,7 +18,8 @@ use crate::ty::FastMap;
 use crate::typed_out::{Header, Unsupported};
 use crate::{FnId, Job, Snapshot, TypesPrefix};
 use proverb_layered::Pages;
-use proverb_resolve::{Declarations as Edit, Displacement, FileId, ItemId, Resolved};
+use proverb_resolve::organization::BlockKind;
+use proverb_resolve::{Declarations as Edit, Displacement, FileId, ItemId, Resolved, World};
 use proverb_syntax::{Kind, hash::FastSet};
 use std::sync::Arc;
 
@@ -364,8 +365,7 @@ impl ResidentBodies {
             .collect();
         files.sort_unstable_by_key(|file| file.0);
         files.dedup();
-        let fixed = |file: &FileId| revisions.is_std(*file) || world.spec_blocks.contains_key(file);
-        if files.iter().any(fixed) {
+        if files.iter().any(|file| revisions.is_std(*file)) {
             return None;
         }
         // A function that another one stands in is left to a whole check.
@@ -426,6 +426,12 @@ impl ResidentBodies {
         if !gone.iter().all(|d| followed(d.kind)) || gone.iter().any(foreign) {
             return None;
         }
+        // One of a specification is another where its copy is, and is left
+        // to a whole check.
+        let in_spec = |(file, _): &(FileId, u32)| world.is_spec_block(*file);
+        if gone.iter().any(|d| in_spec(&(d.file, d.node))) || written.iter().any(in_spec) {
+            return None;
+        }
 
         let mut identities = std::mem::take(&mut revisions.identities);
         let ids = Arc::make_mut(&mut identities);
@@ -469,7 +475,10 @@ impl ResidentBodies {
                 continue;
             }
             let decl = node(root);
-            if !followed(kind) || kind != Kind::FnItem && decl.child(Kind::Extern).is_some() {
+            if !followed(kind)
+                || kind != Kind::FnItem && decl.child(Kind::Extern).is_some()
+                || !stands_apart(world, root, is_generated)
+            {
                 return None;
             }
             let declared = Declared::new(root, kind, identities.item_at(root.0, root.1));
@@ -691,6 +700,29 @@ fn followed(kind: Kind) -> bool {
             | Kind::PropItem
             | Kind::PermItem
     )
+}
+
+/// Whether a declaration at the root of a file has no part in what a
+/// module's specification and its implementation say of each other
+/// (`mod.spec`). A generated one never has.
+fn stands_apart(world: &World, (file, at): (FileId, u32), is_generated: IsGenerated) -> bool {
+    let Some(block) = world.spec_blocks.get(&file) else {
+        return true;
+    };
+    if block.kind == BlockKind::Spec || world.completions.contains_key(&(file, at)) {
+        return false;
+    }
+    let source = world.file(file);
+    let decl = source.parsed.tree.node(at);
+    match decl.kind() {
+        Kind::FnItem | Kind::StructItem | Kind::EnumItem => true,
+        Kind::TraitItem | Kind::ImplItem => {
+            let end = decl.child(Kind::ItemList).map_or(u32::MAX, |n| n.index());
+            let mut head = decl.subtree().take_while(|n| n.index() < end);
+            head.any(|n| n.kind() == Kind::Ident && is_generated(n.text(&source.text)))
+        }
+        _ => false,
+    }
 }
 
 impl Declared {
