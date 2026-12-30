@@ -455,3 +455,37 @@ existence method moved the position of validity in a reader dictionary.
 `7c63eb71` updates the lookup. A dynamically sized field and a repeated
 generic field also exposed separate proof generation issues. The live
 and scheduling tests passed (69 of 69) on the earlier build.
+
+### 2026-12-30, projection from structural results
+
+The focused programs for `43830235` check and replay through Core.
+They cover slice and string tails, records of repeated generic fields,
+numeric tags, zero-sized payloads, extraction of a field from bytes and
+the spare-byte vector recast. The tail proof carries the actual element
+type through elimination of an existential. The repeated-field proof
+uses equality of the field offset and the element stride times its index.
+
+At `aefb8895` the additional fact for a structural result is only an
+implication. Its premise is the opaque forward relation, under the
+original binders and instantiated at both exact types. To use it,
+the elaborator applies the Foundation lemma `parts_related` to the
+named result. The kernel checks the application on replay. In a
+source-to-Core experiment this worked for a named proof and for a
+borrowed slice with length and indexed equality guarantees. Substituting
+a lemma returning the original conjunction for the projection failed
+with `proof argument proves another proposition`. A separate goal
+about a single literal array index failed on both the earlier release
+and the experiment.
+
+At `c192bdd7` a pointer field can travel intact. Its type includes
+the pointee, its value includes the whole location and its protected
+position cannot disappear into a hole. The six Rust protection tests
+and the Lean representation tests passed. The latter include false
+arguments at each position of the instantiated relation, missing and
+transparent definitions, a quantified result and refusal to replace
+a pointer by an integer or a different pointer type.
+
+The four signed decoding programs increased the exported corpus from
+1,506 to 1,510. The earlier Rust tests still expected 1,506. Comparing
+the filenames against the control showed all four additions and no
+removals. The independent count was updated at `6be542ea`.
