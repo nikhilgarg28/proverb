@@ -387,6 +387,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     let body ← lowerWith K s h edge (p ++ ".next") k live next
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
+termination_by structural plan => plan
 
 def lowerMatchArms (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
@@ -404,6 +405,7 @@ def lowerMatchArms (K : Logic T L) (s : Search T L) (h : Header)
       | none => pure k
     let body ← lowerWith K s h edge arm ending names body
     return (variant,binds,body)::(← lowerMatchArms K s h edge p k live summary rest)
+termination_by structural arms => arms
 end
 
 def lower (K : Logic T L) (s : Search T L) (h : Header)

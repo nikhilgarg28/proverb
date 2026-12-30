@@ -885,6 +885,7 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     atom w edges env bindings (site ++ ".argument") b a
   | a => requireShape site (a.rename (name bindings) == candidate)
 
+mutual
 def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :
     Tree → Tree → Build Unit
   | .done,.done | .implicitReturn,.implicitReturn => pure ()
@@ -932,16 +933,7 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     shape w edges env bindings (p ++ ".next") k rest
   | .matchEnum x a k,.matchEnum y b rest => do
     requireShape p (name bindings x == y && a.length == b.length)
-    for (⟨(pat,body),member⟩,(cand,checked)) in a.attach.zip b do
-      let renamed := pat.names.zip cand.names
-      requireShape p (pat.renamed (fun z => (renamed.lookup z).getD z) == cand &&
-        decide cand.names.Nodup && cand.names.all (fun z => !(env.any (·.1 == z))))
-      have smaller := List.sizeOf_lt_of_mem member
-      have : sizeOf body < sizeOf (Tree.matchEnum x a k) := by
-        simp at smaller ⊢
-        omega
-      shape w edges (cand.boundTypes w ++ env) (renamed ++ bindings)
-        (p ++ "." ++ pat.variant) body checked
+    shapeArms w edges env bindings p a b
     shape w edges env bindings (p ++ ".next") k rest
   | .branch c a b k,.branch d x y rest => do
     requireShape p (name bindings c == d)
@@ -962,8 +954,20 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     atom w edges env bindings p b a
     shape w edges env bindings (p ++ ".next") k rest
   | _,_ => requireShape p false
-termination_by tree _ => sizeOf tree
-decreasing_by all_goals first | decreasing_tactic | (simp at *; omega)
+termination_by structural tree _ => tree
+
+def shapeArms (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :
+    List (EnumPattern × Tree) → List (EnumPattern × Tree) → Build Unit
+  | (pat,body)::a,(cand,checked)::b => do
+    let renamed := pat.names.zip cand.names
+    requireShape p (pat.renamed (fun z => (renamed.lookup z).getD z) == cand &&
+      decide cand.names.Nodup && cand.names.all (fun z => !(env.any (·.1 == z))))
+    shape w edges (cand.boundTypes w ++ env) (renamed ++ bindings)
+      (p ++ "." ++ pat.variant) body checked
+    shapeArms w edges env bindings p a b
+  | _,_ => pure ()
+termination_by structural arms _ => arms
+end
 
 def checkBody (p : Input) (candidate : Tree) : Build Unit :=
   let env := p.header.params.map fun (x,_,t) => (x,t)
