@@ -69,6 +69,8 @@ def mutants(tmp):
         print(f"Rejected mutation in projectFields replacing {old} with {new}", flush=True)
 
     cases = [
+        ("OwnerPartition", "ih (bs.drop stride) (fun i => ys i.succ)",
+         "ih (bs.drop stride) (fun i => ys i.castSucc)", "Type mismatch"),
         ("OwnerPartition", "k * s = j * d ∧ n * s = m * d", "k * s = j * d ∧ True",
          "Invalid rewrite argument"),
         ("FieldLens", "⟨y, restores_iff.mp restore y⟩", "_x", "rfl"),

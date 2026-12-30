@@ -26,6 +26,32 @@ theorem zero_stride_ambiguous :
     ∃ j m u v, PartitionFits 0 0 2 3 j m ∧ PartitionFits 0 0 2 3 u v ∧ j ≠ u ∧ m ≠ v :=
   ⟨2,3,1,2,by unfold PartitionFits; decide,by unfold PartitionFits; decide,by decide,by decide⟩
 
+/-- A reading of every selected field in a run suffices to pass the
+recursive byte validator. Length is essential even for the empty run.
+The induction decreases the count, so it also covers zero stride. -/
+theorem valid_of_cells {B : Type} (read : List AByte → Option B)
+    (stride j : Nat) (bs : List AByte) (ys : Fin j → B)
+    (extent : bs.length = j * stride)
+    (each : ∀ i : Fin j, read (ByteSequences.part bs (i.val * stride) stride) = some (ys i)) :
+    ByteSequences.valid read stride j bs := by
+  induction j generalizing bs with
+  | zero =>
+    rw [ByteSequences.valid]
+    exact List.eq_nil_of_length_eq_zero (by simpa using extent)
+  | succ j ih =>
+    rw [Nat.succ_mul] at extent
+    rw [ByteSequences.valid]
+    refine ⟨by omega,?_,ih (bs.drop stride) (fun i => ys i.succ) ?_ ?_⟩
+    · have first := each ⟨0,Nat.zero_lt_succ _⟩
+      simp only [ByteSequences.part,Nat.zero_mul,List.drop_zero] at first
+      rw [first]; rfl
+    · rw [List.length_drop]; omega
+    · intro i
+      have next := each i.succ
+      simp only [ByteSequences.part,Fin.val_succ,Nat.succ_mul,List.drop_drop] at next ⊢
+      rw [Nat.add_comm stride]
+      exact next
+
 /-- Bundle the actual machine transition with the count proof. The carve
 premise concerns *both* grids. In particular the plain source alone does
 not authorize deleting an unrelated record at a new cell boundary. -/
@@ -36,22 +62,29 @@ theorem partition_transition {S : Setting} {s d : S.Vs.Ty} {A B : Type}
     (source : ValueRun src.toReader b a k xs)
     (positive : 0 < S.Vs.size d)
     (space : a.addr.off + n * S.Vs.size s ≤ b.size) (aligned : b.aligned d a)
-    (valid : ByteSequences.valid dst.read (S.Vs.size d) j (runBytes src.toReader k xs))
+    (ys : Fin j → B)
+    (each : ∀ i : Fin j, dst.read (ByteSequences.part (runBytes src.toReader k xs)
+      (i.val * S.Vs.size d) (S.Vs.size d)) = some (ys i))
     (carve : ∀ r ∈ b.recs, affected a s d n m r = true → r.ty = s ∧ r.g = src.g) :
     let after := recast b a s d dst.g n m j
     after.toBlock = b.toBlock ∧ after.tag = b.tag ∧
     (∀ c, blockRec S after c = blockRec S b c) ∧
-    (∀ i < j, ∃ y,
-      dst.read (ByteSequences.part (runBytes src.toReader k xs) (i * S.Vs.size d) (S.Vs.size d)) = some y ∧
-      after.observe d (a.elem (S.Vs.size d) i) = some (dst.repr y)) ∧
+    (∀ i : Fin j, after.observe d (a.elem (S.Vs.size d) i.val) = some (dst.repr (ys i))) ∧
     (∀ i, j ≤ i → i < m → let l := a.elem (S.Vs.size d) i
       after.find l.addr.off l.cell = none) ∧
     (∀ l : Loc, member a (S.Vs.size s) n l.addr.off l.cell = false →
       member a (S.Vs.size d) m l.addr.off l.cell = false →
       after.find l.addr.off l.cell = b.find l.addr.off l.cell) := by
+  have extent : (runBytes src.toReader k xs).length = j * S.Vs.size d := by
+    rw [← run_read src source, b.read_length, p.2.2.1]
+  have valid := valid_of_cells dst.read _ _ _ ys extent each
   obtain ⟨_,live,spare⟩ := recast_run src dst source p.1 positive p.2.2.2 p.2.2.1 space aligned valid
-  exact ⟨rfl,rfl,recast_holdings S b s d src.g dst.g src.fixed dst.fixed carve,
-    live,spare,fun l => recast_frame l p.2.1⟩
+  refine ⟨rfl,rfl,recast_holdings S b s d src.g dst.g src.fixed dst.fixed carve,
+    ?_,spare,fun l => recast_frame l p.2.1⟩
+  intro i
+  obtain ⟨y,h,obs⟩ := live i.val i.isLt
+  rw [Option.some.inj (h.symm.trans (each i))] at obs
+  exact obs
 
 /-- A structural owner keeps its cell count, even at zero stride.
 Read each live cell from its *actual* bytes. They need not agree with
