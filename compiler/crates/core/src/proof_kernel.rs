@@ -13,6 +13,7 @@ mod linear;
 mod memo;
 mod prelude;
 mod record;
+mod writes;
 pub use record::{Judgement, Judgements};
 pub mod seal;
 pub mod stored;
@@ -462,6 +463,8 @@ struct Kernel {
     /// How many elements [`Kernel::length_up_to`] found a list to have, and
     /// whether looking further finds no more.
     lengths: Memo<Id, (Id, bool)>,
+    /// The writes that made each list that [`Kernel::writes`] was asked about.
+    writes: Memo<Id, writes::Writes>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
@@ -553,6 +556,7 @@ impl Kernel {
         self.known_types.mark();
         self.normalized.mark();
         self.lengths.mark();
+        self.writes.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
         self.closed_over.mark();
@@ -583,6 +587,7 @@ impl Kernel {
         self.known_types.back();
         self.normalized.back();
         self.lengths.back();
+        self.writes.back();
         self.comparison_normalized.back();
         self.compared.back();
         self.closed_over.back();
@@ -632,6 +637,7 @@ impl Kernel {
         self.known_types.forget_past(kept);
         self.normalized.forget_past(kept);
         self.lengths.forget_past(kept);
+        self.writes.forget_past(kept);
         self.comparison_normalized.forget_past(kept);
         self.compared.forget_past(kept);
         self.closed_over.forget_past(kept);
@@ -1737,20 +1743,24 @@ impl Kernel {
                     list = parts[2];
                 }
                 "List.modify" => {
-                    let Some(i) = self.known_number(parts[2])? else {
+                    let Some(writes) = self.writes(list)? else {
                         return Ok(None);
                     };
-                    if i == at {
-                        let f = self.whnf(parts[3])?;
-                        // A value written past the end is not in the list.
-                        if let Node::Lam(_, body) = self.node(f)
-                            && self.binders(body) == 0
-                            && self.is_longer(parts[1], &at)?
-                        {
-                            break body;
-                        }
-                        over.push(f);
+                    let write = at.to_u64().and_then(|at| writes.at(at));
+                    let Some(write) = write else {
+                        list = writes.base;
+                        continue;
+                    };
+                    let (_, parts) = self.spine(write);
+                    let f = self.whnf(parts[3])?;
+                    // A value written past the end is not in the list.
+                    if let Node::Lam(_, body) = self.node(f)
+                        && self.binders(body) == 0
+                        && self.is_longer(parts[1], &at)?
+                    {
+                        break body;
                     }
+                    over.push(f);
                     list = parts[1];
                 }
                 "List.replicate" => {
@@ -1779,6 +1789,35 @@ impl Kernel {
             element = self.apps(f, &[element]);
         }
         Ok(Some(self.apps(element, &args[4..])))
+    }
+    /// The writes that made `list`, a call of `List.modify`, down to the first
+    /// list that is no write at a known index; `None` where that is `list`.
+    fn writes(&mut self, mut list: Id) -> Result<Option<writes::Writes>> {
+        let mut over = vec![];
+        let mut writes = loop {
+            if let Some(known) = self.writes.get(&list) {
+                break known.clone();
+            }
+            let (head, parts) = self.spine(list);
+            let written = matches!(self.node(head), Node::Constant(n, _) if n == "List.modify");
+            let index = match written && self.is_list_form(list) {
+                true => self.known_number(parts[2])?.and_then(|i| i.to_u64()),
+                false => None,
+            };
+            let Some(index) = index else {
+                break writes::Writes::none(list);
+            };
+            over.push((list, index));
+            list = self.whnf_until(parts[1], Self::is_list_form)?;
+        };
+        if over.is_empty() && writes.base == list {
+            return Ok(None);
+        }
+        while let Some((list, index)) = over.pop() {
+            writes = writes.then(index, list);
+            self.writes.insert(list, writes.clone());
+        }
+        Ok(Some(writes))
     }
     /// The value of `e`, where it is a numeral.
     fn known_number(&mut self, e: Id) -> Result<Option<BigUint>> {
