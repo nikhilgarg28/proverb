@@ -8,7 +8,7 @@ use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::{Corp, Over, Sole, State, Types, View};
 use foundation::logical;
-use foundation::logical::{every_is, len_cons, len_nil, len_take, length, project_length, read_at, skip};
+use foundation::logical::{every_is, len_cons, len_nil, len_take, project_length, read_at, skip};
 use foundation::perm::Charter;
 use foundation::typed::{Rec, copyable};
 use std::owning::away;
