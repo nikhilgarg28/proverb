@@ -1,0 +1,13 @@
+{
+  "question": "May several variants hold data when one of them has the spare values?",
+  "spec": [
+    "layout.enum.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Event { Key(char, u32), Click(u32), Quit }\n\nlogic fn event() -> @(layout_size<Event>() === 8) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

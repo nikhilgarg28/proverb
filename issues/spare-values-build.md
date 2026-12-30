@@ -1,0 +1,133 @@
+# Build spare values, small tags and the order of fields
+
+- **Kind:** task
+- **Status:** open
+- **Rules:** `layout.spare`, `layout.spare.declare`, `layout.spare.param`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`
+
+## Goal
+
+[RFC 0212](../design/rfcs/0212-spare-values.md), once the owner accepts it. Read
+[chapter 212](../spec/212-proposed-spare-values.md) first: it has the exact rule.
+[The spike](../spikes/spare-values/README.md) has it in 230 lines of Python, compared with rustc.
+
+## When to start
+
+After PR 994 (`repr`, `transmute` and `coerce`) is on main. It contains PR 914, which is not to be merged by itself. It
+rewrites the files that this work changes: about 290 added lines in the kernel's `chapter13/layout.rs`, 700 in the shared
+generic code (`body/shared.rs`), 330 in the Lean `Integers.lean`, and the tags in `native_layout.rs` and all three backends.
+It also brings what this work needs: types with a fixed layout, tags of any width, and a test that compares random
+layouts between Lean, the kernel, the backends and a C compiler.
+
+Only milestone 0 can go earlier. If PR 994 takes much longer, stack on its branch and not on PR 914's.
+
+## Milestones
+
+Each is a pull request of its own, green on every suite. In each, the Lean model comes first, then the kernel, then the
+backends.
+
+| Milestone | What users get | Needs |
+|---|---|---|
+| 0. Measure and prepare | nothing | |
+| 1. One layout rule for enums | small tags, `Option<bool>`, `Option<char>`, `Option<Static<[T]>>`, several variants with data | 0, PR 994 |
+| 2. Shared generic code | faster development builds | 1 |
+| 3. `#[spare]` and `NonZero` | `Option<NonZero<u32>>` in 4 bytes, and own types | 1 |
+| 4. The order of fields | smaller structs and tuples | 1 |
+
+Milestones 2, 3 and 4 don't depend on each other.
+
+### 0. Measure and prepare
+
+- Record sizes, code size, compile time and run time on main: `bench-gate`, and a new benchmark that matches on
+  `Option<T>` in shared code, with a pointer, a `u32` and a `bool` for `T`.
+- List every proof in `std`, `foundation`, `litmus` and the examples that names a size, and every trusted body that
+  assumes an offset or a tag.
+
+**Done when** the numbers and the two lists are in the log of this issue.
+
+### 1. One layout rule for enums
+
+- **Lean.** `Layout.lean` and `Integers.lean`: a layout carries its spare values (offset, width, count) in the place of the
+  flag for a pointer. `nullVariant` goes away. Prove that the variant read back is the variant written, for a tag and
+  for spare values, and that writing one variant doesn't need bytes outside the enum.
+- **Kernel.** `core/src/chapter13/layout.rs`: `Layout::Known` gets the spare values, and `either` and `tagged` become the rule of
+  `layout.enum`. `layout_size<Option<T>>()` stays stuck for a parameter `T`.
+- **Backends.** `codegen/src/native_layout.rs` computes the layout once, for all three. `null` in the layout becomes
+  "tag at an offset, or spare values at an offset". `erase/src/ir.rs` (`nullable`, `sole_pointer`, `IsPointer`) follows.
+  C needs explicit padding in its unions, since a variant can now lie after the number. Constants in static memory
+  (`static_parts`) write the spare value.
+- **Shared code** computes the new layout on each call, which is correct and enough for this milestone. The
+  type's record gets offset, width, first value and count in the place of the flag.
+- Two examples change through the model and the text of RFC 0111: `align-inside-option` and the generated
+  `declared-alignment-the-size-of-an-enum-with-a-pointer-aligned-to-64`, both from 128 to 64.
+- Development and release builds must agree, since a value can pass between shared and specialized code.
+- Nothing tells LLVM that a field is always in its range (`!range`, `nonnull` on loads from a struct with a proof field).
+
+**Done when**
+
+- [ ] The examples of `layout.spare`, `layout.enum`, `.spare` and `.absent` pass on C, Cranelift, LLVM and the Lean interpreter.
+  Those that also need an order of fields wait for milestone 4: `size-computed`, `spare-value-near-an-edge`.
+- [ ] The random layouts of PR 994's test, extended with enums without a `repr`, agree between Lean, the kernel and the
+  backends, on 64-bit and 32-bit targets. At least 10,000 of them agree in size with rustc.
+- [ ] A test writes each variant of random enums, reads it back, changes a payload through `&mut` and reads it again.
+- [ ] `diff-run --fuzz` finds no difference between backends.
+
+### 2. Shared generic code
+
+- The caller passes a ready layout for each enum type that a shared function derives from its parameters, beside the
+  records of the parameters. Nested types such as `Option<Option<T>>` get their own.
+- For types from a trait value the layout is computed on the spot, as in milestone 1.
+
+**Done when** `is_some` in shared code is at least as fast as in milestone 0, code size in development builds has grown by
+less than 2 percent, and the incremental suite shows that a change to a type rebuilds the layouts derived from it.
+
+### 3. `#[spare]` and `NonZero`
+
+- The parser and `GRAMMAR` take `#[spare(field = value or range)]`. A new diagnostic covers a wrong field, type or range. Codes P0297 to P0299,
+  P0337 and P0338 are in use on other branches.
+- The proof goal is made where the struct is declared, once per integer type for a field whose type is a parameter.
+  The struct's interface lists the integer types that were checked, and the layout asks that list and not the bounds.
+- The range goes into the struct's interface before erasure removes the proof fields, and into the Lean model's
+  declarations. The kernel checks the proof: a range without one would make reading a variant wrong.
+- The layout of an `Option<NonZero<T>>` in shared code needs to know which integer type `T` is, if any. A record of a type says so.
+- `std::num::NonZero` gets `#[spare(value = 0)]`. `zero_value` has to be an open logic function for the integer types.
+  `std/num/README.md` says "No niche layout is assumed", which goes.
+
+**Done when** the examples of `layout.spare.declare` and `layout.spare.param` pass, and `Option<NonZero<T>>` has the size of
+`T` for all twelve integer types in development and release builds.
+
+### 4. The order of fields
+
+- `layout.order` in Lean, in the kernel and in `native_layout.rs`, for every type without a fixed layout.
+- The generated example `size-a-struct-is-laid-out-with-padding` and `layout-sizes.prvb` get their new sizes.
+- Go through the list of trusted bodies from milestone 0. One that assumes the declared order gets `repr(C)`.
+- Debug information and error messages keep the declared order.
+
+**Done when** the examples of `layout.order` pass, the random layouts agree with rustc except for tuples, and the benchmarks are
+no slower than before.
+
+## What is easy to get wrong
+
+- **The order of the tie rules.** A simpler order of fields differed from rustc for 23 of 3,200 types.
+- **Drop and moves.** Moving out of a payload leaves its bytes, so drop flags must not be derived from them.
+- **A payload with no bytes.** Its variant still needs a spare value or a tag.
+- **Writing order.** The number can lie inside the payload. The payload is written first and never overwrites the
+  number of another variant.
+- **Sizes over the target's `isize`.** Both layouts are computed without the limit, one is chosen, and only then the limit
+  applies to the enum. Otherwise the kernel and a backend can choose different ones.
+- **Wide tags.** A tag grows to 2, 4, 8 or 16 bytes and never to a raised alignment such as 64.
+
+## Out of scope
+
+Spare values in padding, spare values of floats, more than one number per type, and ranges told to LLVM.
+
+## How it is verified
+
+Besides the points above, for each milestone: `cargo xtask check`, the full test suite, `lean-compare`, `diff-run --fuzz` and
+`bench-gate`. The two decided examples whose sizes change come with the RFC, and the lists of recorded results follow as
+each example starts to pass.
+
+## Log
+
+### 2026-12-30, project thread
+
+Written with the RFC, at the owner's request. Nothing is built.

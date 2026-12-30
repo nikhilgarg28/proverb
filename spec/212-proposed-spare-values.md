@@ -1,0 +1,160 @@
+# 212. Proposed: spare values, small tags and the order of fields (RFC 0212)
+
+**Every rule in this chapter is proposed by
+[RFC 0212](../design/rfcs/0212-spare-values.md) and none is built.** It
+builds on `mach.value.size` in [chapter 82](82-proposed-machine-model.md),
+which it revises. The question for the owner is on
+[spare-values](../issues/spare-values.md).
+
+The chapter says how large a type without a `repr` is. A program and its
+proofs see sizes and alignments (`mach.value.size`). They see no offset, no
+tag and no spare value, which are here only because the sizes follow from
+them. A type whose layout is fixed (`layout.repr`, an `extern struct`) keeps
+that layout, and an enum with a `repr` or an `extern enum` stores the tag
+that it names.
+
+*The bytes a field takes* are none for a field without a run-time form,
+which counts below as a field of size 0 and alignment 1.
+
+## Spare values
+
+r[layout.spare]
+A type may have *spare values*: patterns of the bytes of one number in it
+that no value of the type has there. Each type has at most one such number,
+at one offset, with a count of spare values:
+
+| Type | Number | Spare values |
+|---|---|---|
+| `bool` | itself | 254 |
+| `char` | itself | the 2^32 - 0x110000 above the last character. The surrogates do not count |
+| `Ptr<T>`, a function pointer, `Static<T>` | the address | 1, null |
+| `Static<[T]>`, `Static<str>`, a reference to a slice or a text | the address in it | 1, null |
+| an integer, a float | | none |
+| an array with elements | that of element 0 | those of the element type |
+| a struct, a tuple | that of one field, by `layout.order` | those of the field, or those declared (`layout.spare.declare`) |
+| an enum | `layout.enum`, `layout.enum.spare` | what the enum leaves |
+| a union, a trait value, a `StaticMut<T>`, a type without bytes | | none |
+
+r[layout.spare.declare]
+`#[spare(f = r)]` before a struct, at most once, declares values of its field
+`f` that no value of the struct has. `f` has an integer type, and `r` is one
+constant of that type or a range of them, `a..=b`, `a..b`, `a..` or `..=b`.
+It holds at least one value and not every value of the type. The struct is
+accepted only if it is proved, for every value `s` of the struct, that `s.f`
+is not in `r`. The proof is found as for a hole `_`, with the struct's proof
+fields as facts. The field `f` then has as many spare values as `r` has
+values. The declaration never changes the size of the struct itself, only perhaps
+the order of its fields, and it may stand beside a `repr`. In a `spec mod` it
+is on the spec's struct if that lists `f`, and otherwise on the
+implementation's. Without it a proof field gives no spare values.
+
+```
+#[spare(nanos = 1_000_000_000..)]
+struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }   // Option<Nanos> has 4 bytes
+
+#[spare(n = 2)]
+struct Even { n: u32, h: @(n % 2 === 0) }                   // reject: 2 is even
+```
+
+r[layout.spare.param]
+The field `f` of `layout.spare.declare` may have a type parameter `T` as its
+type, and `r` is then a literal or a range of literals. The declaration
+is checked once, where the struct is declared, for each integer type that is
+known there to meet `T`'s bounds for every choice of the struct's other
+parameters: `r` must be in the type, and the proof is found with that type
+for `T` and the other parameters unknown. The declaration counts where the
+argument for `T` is one of the types that were checked, and says nothing at
+any other argument, such as an integer type that meets the bounds only by an
+`impl` for one choice of another parameter. In generic code, whether it
+counts is not known.
+
+```
+#[spare(value = 0)]
+pub struct NonZero<T: Copy + Zeroable> { value: T, nonzero: @(!(value === T::zero_value())) }
+```
+
+## The order of fields
+
+r[layout.order]
+The fields of a struct or a tuple without a fixed layout, and those of a
+variant of such an enum or union, stand in an order that their types decide,
+each at the next multiple of its alignment. The *grain* of a field is the
+largest power of two that divides its size, or its alignment if it has no
+bytes. `A` is the largest alignment of the fields and `S` the largest count
+of spare values. Two orders are tried, each a sort in which fields that
+compare equal stay in the order of their declaration.
+
+1. **First.** By decreasing grain, where a grain over `A` counts as `A` if
+   `S` is not 0. Then by decreasing count. Then by increasing offset of the
+   field's number in the field.
+2. **Last.** By decreasing grain, where a field with `S` spare values counts
+   with its alignment if `S` is not 0. Then by increasing count. Then by
+   decreasing number of bytes in the field after its number.
+
+After a stored tag the order is by increasing grain and then by increasing
+count, with the same two grains.
+
+The spare values are those of the field with the largest count. Of several
+such fields it is the first in memory in order 1, and the last in memory in
+order 2. Order 1 is used, unless there are at least two fields and order 1
+leaves bytes both before and after the number, and order 2 leaves more bytes
+before it than order 1 leaves on either side.
+
+```
+struct Padded { a: u8, b: u32, c: u8 }      // b, a, c: 8 bytes
+```
+
+The size is the end of the last field, rounded up to the alignment of the
+whole: `A`, or that of `#[repr(align(N))]` if that is larger. `N` plays no
+other part in the order, but the bytes that it adds at the end count as bytes
+after the number. The size is the same in both orders and never more than in
+the order of declaration.
+
+## Enums
+
+r[layout.enum.absent]
+Some types have no values: `!`, an enum all of whose variants hold a value
+of such a type, which includes an enum without variants, and a struct, a
+tuple and an array with elements that hold one. A variant is *absent* if it
+holds a value of such a type and its fields have size 0 and alignment 1. An
+absent variant takes no part in the layout. An enum with no other variant has
+size 0 and alignment 1, and one with a single other variant is laid out as a
+struct of its fields. Only fields with a run-time form count here: a variant
+with a proof field that is false, or with a `Snap<!>`, is present.
+
+r[layout.enum]
+Any other enum is laid out in the smaller of two ways, `layout.enum.spare`
+where that is possible and with a tag. If both have one size, it is the way
+that leaves more spare values, and with equally many the tag. The limit of
+`mach.value.size` applies to a variant as a struct of its own, and to the enum
+after this choice. The sizes compared are those without the limit, so an
+enum that fits in one of the two ways is laid out in that way.
+
+With a tag, the tag is a number of 1 byte at offset 0, or of 2 bytes if a
+variant that can have values comes after the first 256. Each variant is
+placed as a struct of the tag and then its fields (`layout.order`). The enum
+is aligned to the largest alignment and its size is rounded up to it. The
+tag then grows to the smallest alignment that the first field in memory has
+in any variant, where that is 2, 4, 8 or 16 and larger than the tag. The
+first field is the first that has bytes or an alignment over 1. The enum has
+the spare values of its tag: all but those from the first variant that can
+have values to the last, and all but one if no variant can.
+
+r[layout.enum.spare]
+Without a tag, every variant is first placed as a struct of its own. The
+largest keeps its place, the last of them if there are several. Its spare
+values stand for the other variants: from the first other variant that is
+present to the last, one for each variant declared in that range. It must
+have that many. The enum's alignment is the largest of all variants, and its
+size is that of the largest variant, rounded up to it. Each other variant
+must fit beside the number: it ends at or before the number, or it is moved
+as a whole to the first multiple of its alignment after the number and ends
+within the enum. The enum has the spare values that are left.
+
+```
+enum Event { Key(char, u32), Click(u32), Quit }   // 8 bytes: Click lies after the `char`
+enum Far { A(bool, u8), B(u8, u8) }               // 3 bytes: B would lie over the `bool`
+```
+
+`None` of an `Option<Ptr<T>>` is null (`trust.layout`). Which spare value
+stands for which variant is otherwise not specified.

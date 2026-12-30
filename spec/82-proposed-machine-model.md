@@ -9,7 +9,8 @@ and adds `mach.value.size`, and
 [RFC 0118](../design/rfcs/0118-a-corp-says-who-owns-each-value.md) adds
 `corp.owns`, and
 [RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (accepted, not built) has
-`mach.model` name the exact type.** Until they are
+`mach.model` name the exact type, and
+[RFC 0212](../design/rfcs/0212-spare-values.md) (proposed) changes `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
@@ -89,21 +90,18 @@ its size: its size on most targets, but 4 for a `u64` on i686 and 8 for a
 `Static<T>` of a sized `T`. A reference to a
 slice or to a `str` is a pointer and a `usize`, and so are `Static<[T]>` and `Static<str>`. An array of `n` elements
 takes `n` times the element's size and has its alignment, or 1 where the
-size is 0. A struct and a tuple place their run-time fields in turn, each
-at the next multiple of its alignment. A union places its variants, each
-as a struct of its fields, in the same bytes. An enum is a `u32` tag, then
-its variants placed as a union's at the next multiple of their alignment;
-where no variant has bytes it is the tag alone. A struct, tuple, union or
+size is 0. A struct with a fixed layout places its run-time fields in the
+order of their declaration, and any other struct and a tuple in the order of
+`layout.order`, each at the next multiple of its alignment. A union places
+its variants, each as a struct of its fields, in the same bytes. An enum
+without a `repr` has the size and alignment of `layout.enum`: it stores a tag,
+or uses values that its largest variant can never have. Its variants that no
+value can have take no bytes (`layout.enum.absent`). A struct, tuple, union or
 enum is aligned to the largest alignment in it, and its size is rounded up
-to a multiple of that. One kind of enum has no tag: one without a `repr`
-and of exactly two variants, where one has no bytes and the other holds one `Ptr<T>` and
-nothing else with bytes, has the size and alignment of that pointer, and
-null stands for the variant without bytes. `Option<Ptr<T>>` is one. A `Static<T>` of a
-sized `T` counts as a `Ptr<T>` here, and one of a slice or a text does not. The
-pointer may be inside structs and tuples whose other fields have no bytes.
-A function pointer does not count, nor does an enum that is stored this way
-itself, so `Option<Option<Ptr<T>>>` has a tag. Whether an enum such as
-`Option<T>` has a tag depends on the type parameter, so its size is not
+to a multiple of that. `Option<Ptr<T>>` has the size and alignment of a
+pointer, and `Option<Option<Ptr<T>>>` has a tag, since a pointer has one spare
+value. Whether an enum such as `Option<T>` has a tag depends on the type
+parameter, so its size is not
 known. Where a size computed this way is over the target's
 largest `isize`, the layout is instead that of a type without bytes. This
 holds for each struct, tuple, array and union, and for each variant of an

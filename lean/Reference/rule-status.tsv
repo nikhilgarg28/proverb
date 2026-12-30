@@ -456,6 +456,13 @@ gen.trait.super	outside the fragment
 heap.bytes	outside the fragment
 heap.grant	outside the fragment
 heap.grants	outside the fragment
+layout.enum	outside the fragment
+layout.enum.absent	outside the fragment
+layout.enum.spare	outside the fragment
+layout.order	outside the fragment
+layout.spare	outside the fragment
+layout.spare.declare	outside the fragment
+layout.spare.param	outside the fragment
 life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
