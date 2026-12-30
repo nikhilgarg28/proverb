@@ -64,6 +64,11 @@ fn derived_drops_borrow_what_their_parts_need() {
 }
 
 #[test]
+fn each_part_of_a_tuple_is_dropped_once() {
+    assert_source_returns_42(include_str!("source-runs/tuple-parts-dropped-once.prvb"));
+}
+
+#[test]
 fn word_codecs_keep_nan_payloads_and_negative_zero() {
     assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
 }
@@ -916,6 +921,25 @@ fn a_measured_logic_fn_opens_at_run_time_values() {
 #[test]
 fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
+}
+
+/// Runtime types that contain each other have facts, and logic fns that call
+/// each other describe them (`types.group`, `logic.fn.total.group`).
+#[test]
+fn types_that_contain_each_other_have_facts() {
+    assert_source_returns_42(include_str!(
+        "source-runs/types-that-contain-each-other.prvb"
+    ));
+}
+
+#[test]
+fn logic_fns_in_a_cycle_end_by_their_measures() {
+    assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
+}
+
+#[test]
+fn proof_fields_quantify() {
+    assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
 }
 
 #[test]
