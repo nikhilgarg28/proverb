@@ -2431,11 +2431,22 @@ struct KnownTypes {
     norms: Answers<Ty, Ty>,
     /// The terms of the logical variables of type parameters at types
     /// ([`Kernel::type_terms`]).
-    args: Answers<TypeArgs, Rc<Vec<(String, Tm)>>>,
+    args: Answers<TypeArgs, Rc<TypeTerms>>,
+    /// Common domain and body of the default storage observation.
+    opaque_storage: Option<(Tm, Tm)>,
 }
 /// What type parameters stand for, the parameters, and the evidence for
 /// their bounds.
 type TypeArgs = (Vec<(String, Ty)>, Vec<TyParam>, Vec<(String, Vec<Ev>)>);
+
+/// Type arguments recur in several conditions of a single call. Keep
+/// their names for substitution into types and their interned symbols
+/// for terms. The cache lives in the same store as both sets of IDs.
+#[derive(Default)]
+struct TypeTerms {
+    names: Rc<Vec<(String, Tm)>>,
+    symbols: Vec<(Sym, Tm)>,
+}
 
 impl KnownTypes {
     /// The table for the store `st`, empty if it was for another one.
@@ -5969,10 +5980,18 @@ impl<'p> Kernel<'p> {
             return body.subst(st, &vars);
         }
         // Keep the opaque bytes of a type with no equation.
-        use super::tree as tr;
-        let nat = tr::c("Nat", &[]);
-        let bytes = tr::id(st, &tr::list_ty(tr::int_ty(8, false)));
-        let tail = tr::id(st, &tr::lam(nat.clone(), tr::lam(nat, tr::bound(3))));
+        let (bytes, tail) = {
+            let mut cache = self.types.closed.borrow_mut();
+            let common = &mut cache.within(st).opaque_storage;
+            *common.get_or_insert_with(|| {
+                let byte = int_ty(st, 8, false);
+                let bytes = list_ty(st, byte);
+                let nat = mk::c(st, "Nat", &[]);
+                let data = mk::bound(st, 3);
+                let inner = mk::lam(st, nat, data);
+                (bytes, mk::lam(st, nat, inner))
+            })
+        };
         let snap = self.image(st, t);
         let rest = mk::lam(st, snap, tail);
         mk::lam(st, bytes, rest)
@@ -7878,12 +7897,12 @@ impl<'p> Kernel<'p> {
     fn terms_of(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
         let types = self.terms_of_types(st, s);
         if s.terms.is_empty() {
-            return types;
+            return Rc::clone(&types.names);
         }
-        Rc::new(types.iter().chain(&s.terms).cloned().collect())
+        Rc::new(types.names.iter().chain(&s.terms).cloned().collect())
     }
 
-    fn terms_of_types(&self, st: &mut Store, s: &Inst) -> Rc<Vec<(String, Tm)>> {
+    fn terms_of_types(&self, st: &mut Store, s: &Inst) -> Rc<TypeTerms> {
         if s.types.is_empty() {
             return Rc::default();
         }
@@ -7898,7 +7917,10 @@ impl<'p> Kernel<'p> {
             return terms.clone();
         }
         let terms = self.type_terms(st, Walk::TOP, &s.types, &s.params, Wanted::All, &s.evidence);
-        let terms = Rc::new(terms);
+        let terms = Rc::new(TypeTerms {
+            symbols: terms.iter().map(|(x, t)| (st.sym(x), *t)).collect(),
+            names: Rc::new(terms),
+        });
         let question = (s.types.clone(), s.params.clone(), s.evidence.clone());
         let mut known = known.borrow_mut();
         (known.within(st).args).put(hash, question, terms.clone());
@@ -7930,12 +7952,7 @@ impl<'p> Kernel<'p> {
             return *t;
         }
         let types = self.terms_of_types(st, s);
-        let symbols: Vec<_> = types
-            .iter()
-            .chain(&s.terms)
-            .map(|(x, t)| (st.sym(x), *t))
-            .collect();
-        super::terms::subst(st, *t, &symbols)
+        super::terms::subst_with_values(st, *t, &types.symbols, &s.terms)
     }
 
     /// A bound under an instantiation: its arguments and its logical
@@ -9546,6 +9563,34 @@ mod image_tests {
             r#type: mk::pi(st, x, body),
         };
         assert_eq!(k.subst(st, &inst, &ty), ty.subst(st, &entries));
+    }
+
+    #[test]
+    fn interned_bindings_preserve_type_priority_and_storage_across_stores() {
+        use super::super::tree as tr;
+        let p = Program::default();
+        let mut initial = Store::new();
+        let k = Kernel::new(&mut initial, &p);
+        for count in [0, 7, 1] {
+            let mut st = Store::new();
+            for i in 0..count {
+                mk::var(&mut st, &format!("fresh{i}"));
+            }
+            let key = mk::var(&mut st, "T");
+            let inst = Inst {
+                types: vec![("T".into(), Ty::Bool)],
+                ..Default::default()
+            }
+            .bind("T", mk::var(&mut st, "shadow"));
+            let expected = k.image(&mut st, &Ty::Bool);
+            assert_eq!(k.subst_tm(&mut st, &inst, &key), expected);
+            let nat = tr::c("Nat", &[]);
+            let bytes = tr::id(&mut st, &tr::list_ty(tr::int_ty(8, false)));
+            let tail = tr::id(&mut st, &tr::lam(nat.clone(), tr::lam(nat, tr::bound(3))));
+            let rest = mk::lam(&mut st, expected, tail);
+            let old = mk::lam(&mut st, bytes, rest);
+            assert_eq!(k.storage_term(&mut st, &Ty::Bool), old);
+        }
     }
 
     #[test]

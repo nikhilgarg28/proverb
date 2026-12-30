@@ -819,16 +819,34 @@ pub fn unfold_shape(s: &Store, sh: ShapeId) -> Shape {
 /// (`Tm::subst`). Binders are indices, so nothing is captured. A subterm
 /// with no variable is kept as it is.
 pub fn subst(st: &mut Store, t: TmId, s: &[(Sym, TmId)]) -> TmId {
-    if s.is_empty() {
+    subst_with_values(st, t, s, &[])
+}
+
+/// The first set of bindings is shared by all terms in a signature.
+/// The remaining values change as the call consumes its arguments.
+/// Match them only for variables not supplied by the type arguments.
+pub(super) fn subst_with_values(
+    st: &mut Store,
+    t: TmId,
+    s: &[(Sym, TmId)],
+    values: &[(String, TmId)],
+) -> TmId {
+    if s.is_empty() && values.is_empty() {
         return t;
     }
     let mut memo = Default::default();
     TmId(st.rewrite(
         t.0,
         &|i| !i.has_var(),
-        &mut |_, id| {
+        &mut |st, id| {
             let x = id.var()?;
-            s.iter().find(|(y, _)| *y == x).map(|(_, v)| v.0)
+            s.iter()
+                .find(|(y, _)| *y == x)
+                .map(|(_, v)| v.0)
+                .or_else(|| {
+                    let name = st.name(x);
+                    values.iter().find(|(y, _)| y == name).map(|(_, v)| v.0)
+                })
         },
         &mut memo,
     ))
