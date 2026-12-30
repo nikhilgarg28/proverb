@@ -22311,8 +22311,9 @@ impl<'a> Body<'a> {
         self.normalize(out)
     }
 
-    /// A borrow binds the element place itself. Only a by-value
-    /// column needs a temporary copy. Core checks each constant index
+    /// Keep a non-Copy element in place while testing or decomposing
+    /// it. Only the fields actually read need to be Copy. A by-value
+    /// Copy element can use a temporary. Core checks each constant index
     /// against the array bound (`core.check.element`).
     fn place_elems<'e>(&mut self, rows: Vec<Row<'e>>, col: &Col<'e>, n: u64) -> R<Vec<Row<'e>>> {
         let mut named = BTreeSet::new();
@@ -22325,6 +22326,10 @@ impl<'a> Body<'a> {
             return unsupported(col.pat.node, "a slice pattern on a slice");
         };
         let elem = self.body_ty(col.pat.node, *elem)?;
+        let col = &Col {
+            by_value: col.by_value && self.copy(&elem),
+            ..col.clone()
+        };
         let width = self.tys.env.pointer_width;
         let at = mem::replace(&mut self.at, col.pat.node);
         let mut temps = BTreeMap::new();

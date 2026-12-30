@@ -45,6 +45,10 @@ fn element_loans_work_in_patterns_and_proofs() {
         "let mut b = [a, items()]; let [[x, _], [_, y]] = &mut b; x.n = 41; y.n = 1;",
         "let mut b = [Some(Item { n: 1 }), Some(Item { n: 2 })]; if let [Some(x), Some(y)] = &mut b { x.n = 41; y.n = 1; }",
         "let [_, _] = a;",
+        "let [Item { n: x }, _] = a; let _sum = x.wrapping_add(a[0].n);",
+        "let [Item { n: _ }, _] = a;",
+        "let [Item { n: x }, _] = items(); let _n = x;",
+        "match a { [Item { n: x }, _] => { let _n = x; } }",
         "let mut b = [1u32, 2u32]; { let [x, y] = &mut b; x = 42; prove!(x === 42u32); y = 1; } prove!(b[0] === 42u32);",
     ] {
         w.write(
