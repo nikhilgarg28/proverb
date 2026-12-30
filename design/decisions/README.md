@@ -475,6 +475,7 @@ when it is out of date.
 | [Type records (Swift-style) for drop glue](type-records-for-drop-glue.md) | 2026-12-09 | erase | D17 |
 | [Proofs know the size and alignment of every type without type parameters, computed from its fields; field order and offsets stay unknown without a `repr` (reverses [D150](default-layout-opaque.md) for size and alignment)](type-sizes-are-computed-in-proofs.md) | 2026-12-23 09:30Z | `mach.value`, `mach.value.size` | — |
 | [The typed-memory layer of the machine model is written as definitions in Proverb logic inside `foundation`, and its laws are proved there; no memory lemma is trusted](typed-memory-in-proverb-logic.md) | 2026-12-19 01:00Z | `mach.model`, `corp.trait`, `place.trait` | — |
+| [A type that proofs can't describe may implement a trait: its interface takes a stand-in, and no proposition speaks about a value of it](types-without-a-value-in-proofs-implement-traits.md) | 2026-12-29 16:14Z | `core.check.trait` | — |
 | [`unfold!` = generated `f.open`; fn pointers at generics specialise in dev (RFC 0062)](unfold-generated-open-fn-pointers-specialise.md) | 2026-12-11 16:38Z | ch22, dyn | D56 |
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
 | [`unfold!` stays usable wherever a term is, in proofs and in signatures, also once strategies can open definitions](unfold-is-usable-anywhere.md) | 2026-12-23 09:02Z | `logic.unfold.application`, `logic.unfold.open`, `logic.unfold.signature` | — |
