@@ -15707,7 +15707,7 @@ logic fn whole_may(a: Loc, sz: Nat, al: Nat, r: Option<Rec>) -> @(
         a,
         sz,
         Access::Write,
-        |_v: View| |rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
+        |_v: View| |_rest: HeapStake| |b: Addr| |_h| |some: @(sz !== 0)| |
             in_: @(typed::covers(a.addr(), sz, b) === true),
         | {
             let here = one_cell_at(a, CellSides::whole(sz, al, r));

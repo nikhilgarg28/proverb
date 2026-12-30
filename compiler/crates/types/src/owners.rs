@@ -11,7 +11,7 @@ use crate::revise::Row;
 use crate::send::{LIMIT, hides, size};
 use crate::ty::{FastMap, Interner, Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId, Resolved};
-use proverb_syntax::{Diagnostic, Kind as K};
+use proverb_syntax::{Diagnostic, Kind as K, Span};
 use std::collections::HashMap;
 use std::collections::VecDeque;
 
@@ -366,7 +366,7 @@ impl Walk<'_> {
                     Some(Settled::Named(Named::Defined(imp, member, value))) => {
                         (imp, member, value)
                     }
-                    // what the solver cannot answer is an error elsewhere
+                    Some(Settled::Unknown) => return self.end(End::Unknown, by),
                     _ => return self.end(End::Open(t), by),
                 };
                 self.end(End::Node(Node::Defined(imp, member)), by);
@@ -487,9 +487,8 @@ impl Graph {
     }
 }
 
-/// The errors of `types.owner.circle` that a declaration still to go through
-/// has a part in. What each leads to is known ([`lead_all`]).
-pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+/// The declarations still to go through that lead somewhere.
+fn pending(sigs: &Sigs) -> Vec<Node> {
     let mut own: Vec<Node> = sigs.owner_adts().into_iter().map(Node::Data).collect();
     for i in sigs.owner_impls() {
         if let Some((Def::Item(id), _)) = &sigs.impls.unrecorded()[i].interface {
@@ -498,68 +497,100 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
     }
     own.retain(|n| sigs.ways.contains_key(n));
-    let graph = Graph::new(&sigs.ways, &own);
-    let circles = graph.circles();
+    own
+}
+
+/// What a message calls `node`.
+fn name(reader: &Reader<'_>, sigs: &Sigs, node: Node) -> String {
     let world = &reader.unrecorded().world;
-    let name = |n: usize| match graph.nodes[n] {
-        Some(Node::Data(id)) => format!("`{}`", world.item(id).name),
-        Some(Node::Defined(i, member)) => {
+    match node {
+        Node::Data(id) => format!("`{}`", world.item(id).name),
+        Node::Defined(i, member) => {
             let imp = &sigs.impls.unrecorded()[i.0 as usize];
             let shown = crate::show(reader, sigs, &imp.generics, imp.self_ty);
             let (tr, m) = member_of(sigs, imp.interface.as_ref(), member);
             let tr = tr.map_or("_", |id| world.item(id).name.as_str());
             format!("`<{shown} as {tr}>::{m}`")
         }
-        None => "every type, since a claim to memory doesn't say what it owns".to_string(),
+    }
+}
+
+/// Where a message about `node` points.
+fn place(reader: &Reader<'_>, sigs: &Sigs, node: Node) -> (FileId, Span) {
+    let world = &reader.unrecorded().world;
+    match node {
+        Node::Data(id) => {
+            let item = world.item(id);
+            let decl = reader.node(item.file, item.node);
+            (
+                item.file,
+                decl.child(K::Ident).map_or(decl.span(), |n| n.span()),
+            )
+        }
+        Node::Defined(i, member) => {
+            let imp = &sigs.impls.unrecorded()[i.0 as usize];
+            let (_, m) = member_of(sigs, imp.interface.as_ref(), member);
+            let written = imp.associated.iter().find(|a| a.name == m);
+            let at = written.map(|a| reader.node(imp.file, a.node));
+            let at = at.and_then(|d| d.child(K::Ident));
+            let header = || crate::founded::header(reader, imp.file, imp.node);
+            (imp.file, at.map_or_else(header, |n| n.span()))
+        }
+    }
+}
+
+/// The errors for declarations whose ways the solver could not work out. It
+/// also gives no answer where something else is wrong, so these are reported
+/// only when nothing else is.
+pub(crate) fn unanswered(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let unknown = |n: &Node| sigs.ways[n].iter().any(|(end, _)| *end == End::Unknown);
+    let report = |n: Node| {
+        let (file, at) = place(reader, sigs, n);
+        let diagnostic = Diagnostic::new(
+            codes::OWNER_CIRCLE,
+            format!(
+                "what a value of {} owns cannot be worked out",
+                name(reader, sigs, n)
+            ),
+            at,
+            "it has a claim to memory whose state or Corp uses what is not supported here yet",
+        )
+        .help("give the state and the Corp implementations without `Logical` or `Closed` bounds");
+        (file, diagnostic)
+    };
+    pending(sigs)
+        .into_iter()
+        .filter(unknown)
+        .map(report)
+        .collect()
+}
+
+/// The errors of `types.owner.circle` that a declaration still to go through
+/// has a part in. What each leads to is known ([`lead_all`]).
+pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let own = pending(sigs);
+    let graph = Graph::new(&sigs.ways, &own);
+    let circles = graph.circles();
+    let name = |n: usize| match graph.nodes[n] {
+        Some(node) => name(reader, sigs, node),
+        None => "a value of any type, as far as its claim to memory says".to_string(),
     };
     let mut out = Vec::new();
-    // one that the solver cannot answer for is in error elsewhere, or uses
-    // what the solver does not support
-    let rejected = sigs.diags.iter().any(|(_, d)| !d.is_warning());
-    let unknown = |n: &Node| {
-        let ways = sigs.ways.get(n).into_iter().flatten();
-        !rejected && ways.into_iter().any(|(end, _)| *end == End::Unknown)
-    };
     for (n, node) in own.iter().enumerate() {
-        if !circles[n] && !unknown(node) {
-            continue;
-        }
-        let (file, at) = match *node {
-            Node::Data(id) => {
-                let item = world.item(id);
-                let decl = reader.node(item.file, item.node);
-                (
-                    item.file,
-                    decl.child(K::Ident).map_or(decl.span(), |n| n.span()),
-                )
-            }
-            Node::Defined(i, member) => {
-                let imp = &sigs.impls.unrecorded()[i.0 as usize];
-                let (_, m) = member_of(sigs, imp.interface.as_ref(), member);
-                let written = imp.associated.iter().find(|a| a.name == m);
-                let at = written.map(|a| reader.node(imp.file, a.node));
-                let at = at.and_then(|d| d.child(K::Ident));
-                let header = || crate::founded::header(reader, imp.file, imp.node);
-                (imp.file, at.map_or_else(header, |n| n.span()))
-            }
-        };
         if !circles[n] {
-            out.push((
-                file,
-                Diagnostic::new(
-                    codes::OWNER_CIRCLE,
-                    format!("what a value of {} owns cannot be worked out", name(n)),
-                    at,
-                    "it has a claim to memory whose state or Corp uses what is not supported here yet",
-                )
-                .help("give the state and the Corp implementations without `Logical` or `Closed` bounds"),
-            ));
             continue;
         }
+        let (file, at) = place(reader, sigs, *node);
+        let way = graph.way_back(n);
         let mut note = name(n);
-        for (i, (to, by)) in graph.way_back(n).into_iter().enumerate() {
+        // a claim that says nothing leads back at once
+        let untold = way.iter().any(|(to, _)| graph.nodes[*to].is_none());
+        for (i, (to, by)) in way.into_iter().enumerate() {
             note += if i == 0 { " owns " } else { ", which owns " };
             note += &name(to);
+            if graph.nodes[to].is_none() {
+                break;
+            }
             note += match (by.shared, by.opened) {
                 (true, true) => " together with others and where it can change",
                 (true, false) => " together with others",
@@ -567,6 +598,11 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 (false, false) => "",
             };
         }
+        let help = if untold {
+            "hold a `Claim` whose state implements `Over`, which says the types that it owns"
+        } else {
+            "hold one of them by a `Weak`, which owns nothing, or give it one owner"
+        };
         out.push((
             file,
             Diagnostic::new(
@@ -576,7 +612,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
                 "values tied into a circle would never be cleaned up",
             )
             .note(note)
-            .help("hold one of them by a `Weak`, which owns nothing, or give it one owner"),
+            .help(help),
         ));
     }
     out
@@ -590,9 +626,7 @@ fn member_of<'s>(
     let Some((Def::Item(id), _)) = interface else {
         return (None, "_");
     };
-    let members = sigs.traits.get(id).into_iter().flat_map(|t| &t.associated);
-    let name = members
-        .filter(|a| a.token == token)
-        .map(|a| a.name.as_str());
-    (Some(*id), name.last().unwrap_or("_"))
+    let mut members = sigs.traits.get(id).into_iter().flat_map(|t| &t.associated);
+    let member = members.find(|a| a.token == token);
+    (Some(*id), member.map_or("_", |a| a.name.as_str()))
 }

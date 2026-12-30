@@ -186,7 +186,7 @@ use std::sync::counted::{
 };
 use std::proof::Goal;
 use foundation::corp::{sends_of, sends_place};
-use std::sync::sending::{all_send, removed_send, written_send};
+use std::sync::sending::{removed_send, written_send};
 
 // ---- Claims on one block among all of them. ----
 

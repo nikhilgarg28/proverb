@@ -4,7 +4,6 @@ use foundation::bytes::Block;
 use foundation::corp::{Corp, View};
 use foundation::logical::{Nat, congr, subst, sym, trans};
 use foundation::option::Option;
-use foundation::perm::Charter;
 use foundation::typed::{Loc, Rec, Word, atomic_rec, same};
 use std::owning::{away, away_of};
 use std::sync::blocks::{inside, inside_in, no_recs, no_recs_at};
