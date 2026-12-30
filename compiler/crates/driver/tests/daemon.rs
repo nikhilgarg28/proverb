@@ -209,7 +209,12 @@ fn a_command_ends_its_streams_and_leaves_its_test_worker() {
         success(&w.run(&["test", "--jit"]));
         assert!(start.elapsed() < Duration::from_secs(60), "it never ends");
         let id = w.daemon().unwrap().as_raw_pid();
-        fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap()
+        if cfg!(target_os = "linux") {
+            return fs::read_to_string(format!("/proc/{id}/task/{id}/children")).unwrap();
+        }
+        let id = id.to_string();
+        let found = Command::new("pgrep").args(["-P", &id]).output().unwrap();
+        String::from_utf8(found.stdout).unwrap()
     };
     let workers = test();
     assert_eq!(workers.split_whitespace().count(), 1, "{workers}");
@@ -225,19 +230,27 @@ fn a_program_runs_as_the_command_and_not_in_the_daemon() {
         ("--jit", "/memfd:jitter-"),
         ("--aot", executable.to_str().unwrap()),
     ] {
-        let mut command = w.start(&["run", code]);
-        if cfg!(target_os = "linux") {
-            let maps = format!("/proc/{}/maps", command.id());
-            eventually(|| {
-                fs::read_to_string(&maps)
-                    .ok()?
-                    .contains(mapped)
-                    .then_some(())
-            });
-            // The daemon is free meanwhile.
-            success(&w.run(&["check"]));
-            assert!(!w.status().contains("busy"), "{}", w.status());
+        // Only there does a program run from memory.
+        if code == "--jit" && !cfg!(jit) {
+            continue;
         }
+        let mut command = w.start(&["run", code]);
+        let id = command.id().to_string();
+        eventually(|| {
+            let runs = if cfg!(target_os = "linux") {
+                let maps = fs::read_to_string(format!("/proc/{id}/maps")).ok()?;
+                maps.contains(mapped)
+            } else {
+                // Waiting for the daemon takes less than a tenth of a second.
+                let used = Command::new("ps").args(["-o", "time=", "-p", &id]).output();
+                let used = used.unwrap().stdout;
+                !used.trim_ascii().starts_with(b"0:00.0")
+            };
+            runs.then_some(())
+        });
+        // The daemon is free meanwhile.
+        success(&w.run(&["check"]));
+        assert!(!w.status().contains("busy"), "{}", w.status());
         command.kill().unwrap();
         command.wait().unwrap();
     }
@@ -390,7 +403,7 @@ fn a_command_goes_on_from_what_the_others_did() {
 
 /// A command finds everything done that a save made necessary, and nobody saw
 /// any of it before.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_saved_source_is_checked_before_the_next_command() {
     let program = |one: &str| {
@@ -467,7 +480,7 @@ fn a_saved_source_is_checked_before_the_next_command() {
 
 /// A run after an edit links what changed again, and what an earlier program
 /// had is still there.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(jit)]
 #[test]
 fn a_program_in_memory_goes_on_from_the_last_one() {
     const FIRST: [&str; 5] = ["2u32", "30u32", "5u32", "7u32", "(x: u32)"];

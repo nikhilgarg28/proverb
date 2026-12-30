@@ -3,7 +3,7 @@
 use super::workspace::Workspace;
 
 fn backends() -> Vec<&'static str> {
-    if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+    if proverb_codegen::c_call::Convention::host().is_some() {
         vec!["c", "cranelift", "llvm"]
     } else {
         vec!["c"]

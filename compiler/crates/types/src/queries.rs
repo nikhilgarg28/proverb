@@ -1227,37 +1227,73 @@ pub(crate) fn iteration_item(
 pub struct ScopeEntry {
     /// the key's type, `<S as Scope>::Key`
     pub key: Ty,
+    /// the node the key is named by: the scope's own, or, of scopes of one
+    /// head that share a `Period`, the first one's (`ops.using.period.one`)
+    pub at: u32,
     /// what the pattern is bound to, `<S as Scope>::Inside<k>`
     pub inside: Ty,
-    /// what is held while inside, `<S as Scope>::Held<k>`
+    /// what is held while inside, `<S as Scope>::Held<k>`, or the
+    /// `Held<k>` of the key's `Period`
     pub held: Ty,
     /// entered by `&mut`: the scope trait is `ScopeMut`, not `Scope`
     /// (`ops.using.exclusive`)
     pub exclusive: bool,
+    /// entered for a key that exists already: the scope trait is `During`
+    /// or `DuringMut` (`ops.using.period`)
+    pub during: bool,
     /// what makes the receiver a scope; `None` when its arguments were not
     /// found by matching
     pub evidence: Option<crate::check::CallImpl>,
+    /// what makes the key's type a `Period`, of a scope entered during one
+    pub period: Option<crate::check::CallImpl>,
+}
+
+/// Which of std's four scope traits a place is entered by.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopeKind {
+    /// Entered during a `Period`, for a key that already exists.
+    pub during: bool,
+    /// Entered by `&mut`.
+    pub exclusive: bool,
+}
+
+impl ScopeKind {
+    /// The language item of the trait.
+    pub(crate) fn item(self) -> &'static str {
+        match (self.during, self.exclusive) {
+            (false, false) => "scope",
+            (false, true) => "scope_mut",
+            (true, false) => "during",
+            (true, true) => "during_mut",
+        }
+    }
 }
 
 impl ScopeEntry {
     /// The same entry, `f` applied to its types; `None` if one does not
     /// map.
     pub(crate) fn map_types(&self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        let mut found = |e: &Option<crate::check::CallImpl>| match e {
+            Some(e) => e.map_types(f).map(Some),
+            None => Some(None),
+        };
+        let (evidence, period) = (found(&self.evidence)?, found(&self.period)?);
         Some(Self {
             key: f(self.key)?,
+            at: self.at,
             inside: f(self.inside)?,
             held: f(self.held)?,
             exclusive: self.exclusive,
-            evidence: match &self.evidence {
-                Some(e) => Some(e.map_types(f)?),
-                None => None,
-            },
+            during: self.during,
+            evidence,
+            period,
         })
     }
 }
 
 /// The entry of `receiver` as a scope (`ops.using`, `gen.scope.tuple`),
-/// or `None` when it is not one. The key of the block `using` is an opaque
+/// or `None` when it is not one. `named` says which node names a key of
+/// the type it is given. The key of the block `using` is an opaque
 /// logical index, the block's own, when the key's type is an opaque logical
 /// type; otherwise the projection's index terms, which are outside its
 /// identity, stay open.
@@ -1267,32 +1303,57 @@ pub(crate) fn scope_entry(
     store: &mut impl Store,
     scope: &FnSig,
     receiver: Ty,
-    using: u32,
-    exclusive: bool,
+    kind: ScopeKind,
+    named: impl FnOnce(Ty) -> u32,
 ) -> Result<Option<ScopeEntry>> {
-    let lang = if exclusive { "scope_mut" } else { "scope" };
-    let entry = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+    let lang = kind.item();
+    // Whether the key's type is an opaque logical one.
+    let mut opaque = None;
+    let key = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
         let key = project("Key", vec![])?;
-        let term = match &key {
-            model::Ty::Apply(model::Data::Item(id), types, indices)
-                if types.is_empty()
-                    && indices.is_empty()
-                    && crate::items::opaque_type(reader, *id) =>
-            {
-                model::Term::Scope(using, *id)
-            }
-            _ => model::Term::Var(model::Param::Key(using)),
-        };
-        let inside = project("Inside", vec![term.clone()])?;
-        let held = project("Held", vec![term])?;
-        Ok([key, inside, held])
+        if let model::Ty::Apply(model::Data::Item(id), types, indices) = &key
+            && types.is_empty()
+            && indices.is_empty()
+            && crate::items::opaque_type(reader, *id)
+        {
+            opaque = Some(*id);
+        }
+        Ok([key])
     })?;
-    Ok(entry.map(|[key, inside, held]| ScopeEntry {
+    let Some([key]) = key else {
+        return Ok(None);
+    };
+    let at = named(key);
+    let term = match opaque {
+        Some(id) => model::Term::Scope(at, id),
+        None => model::Term::Var(model::Param::Key(at)),
+    };
+    let mut of = |receiver, lang, member: &str| {
+        standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+            Ok([project(member, vec![term.clone()])?])
+        })
+    };
+    // During a `Period` it is the period's part that is held.
+    let holder = if kind.during {
+        (key, "period")
+    } else {
+        (receiver, lang)
+    };
+    let (Some([inside]), Some([held])) = (
+        of(receiver, lang, "Inside")?,
+        of(holder.0, holder.1, "Held")?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(ScopeEntry {
         key,
+        at,
         inside,
         held,
-        exclusive,
+        exclusive: kind.exclusive,
+        during: kind.during,
         evidence: None,
+        period: None,
     }))
 }
 
