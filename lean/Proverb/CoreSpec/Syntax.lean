@@ -643,6 +643,9 @@ inductive MemOp where
   it free again. A static's value does not say what its storage holds, so a
   write to it through its address contradicts no borrow. -/
   | staticMark | staticStorage | staticUnmark
+  /-- Takes a value and does nothing with it, so that nobody has to end it
+  (`static.shared`): the handle that a use of a shared static made. -/
+  | forget
   /-- `size_of<T>()` and `align_of<T>()` (RFC 0082 `mach.value`): constants
   of the target, opaque to proofs (D167). -/
   | sizeOf | alignOf

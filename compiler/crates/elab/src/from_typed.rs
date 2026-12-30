@@ -2620,6 +2620,7 @@ fn text_place(name: &str, value: &str) -> c::StaticDecl {
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
+        held: false,
         init: c::Datum::str(value),
     }
 }
@@ -3545,6 +3546,7 @@ fn elaborate_with_reads(
             name,
             ty: tys.ty(st, d.node, *ty)?,
             mutable: *mutable,
+            held: false,
             init: tys.datum(st, init)?,
         })),
         // a logical type bound to a prelude inductive by language item
@@ -9400,6 +9402,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.static_mark" => c::MemOp::StaticMark,
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,
+        "mem.forget" => c::MemOp::Forget,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,

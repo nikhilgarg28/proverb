@@ -965,6 +965,9 @@ impl Fx<'_, '_> {
         dest: Option<Operand>,
     ) -> Result<Value> {
         use c::MemOp::{StaticMark, StaticStorage, StaticUnmark};
+        if op == c::MemOp::Forget {
+            return Ok(Value::Use(Operand::Unit));
+        }
         if matches!(op, StaticMark | StaticStorage | StaticUnmark) {
             let Some(CArg::Shr { p }) = args.first() else {
                 return Err(unsupported("a step on a static mut without its place"));

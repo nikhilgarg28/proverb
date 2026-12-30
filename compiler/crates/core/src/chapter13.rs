@@ -1829,6 +1829,9 @@ pub enum MemOp {
     StaticMark,
     StaticStorage,
     StaticUnmark,
+    /// Takes a value and does nothing with it, so that nobody has to end it
+    /// (`static.shared`): the handle that a use of a shared static made.
+    Forget,
 }
 
 impl MemOp {
@@ -2522,6 +2525,10 @@ pub struct StaticDecl {
     pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
+    /// The storage is held from the start and never given out by its mark:
+    /// that of a shared static (`static.shared`), which its handles share.
+    #[serde(default)]
+    pub held: bool,
 }
 
 impl Program {

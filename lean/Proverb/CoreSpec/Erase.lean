@@ -2928,7 +2928,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     emit .abort
     return .use .unit
   if let .atomic op := i then return ← atomicStep P op ins ret as
-  if i matches .mem .leaveInline then return .use .unit
+  if i matches .mem .leaveInline | .mem .forget then return .use .unit
   if i matches .mem .staticMark | .mem .staticStorage | .mem .staticUnmark then
     let (some S, [.shared place]) := (ins.head?, as)
       | throwE (unsupported "a step on a static mut without its place")
@@ -3095,6 +3095,7 @@ shared body: byte copies of `T`'s size from its record. A loaded value goes
 to the dynamic place `dest`; a stored one comes from its dynamic place. -/
 def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : List (Arg KTm KTy))
     (dest : Option IOperand) : LM IValue := do
+  if op == .forget then return .use .unit
   if op matches .staticMark | .staticStorage | .staticUnmark then
     let .shr p :: _ := as | throwE (unsupported "a step on a static mut without its place")
     let .dyn l S ← place P p | throwE (unsupported "a step on a static mut of a known type")
@@ -5130,10 +5131,10 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     reg := r
     let stored ← staticStored P d
     let runtime := (← rty P stored).isRuntime || d.init matches .const (.str _)
-    -- a `static mut` starts out free
+    -- a `static mut` starts out free, and a shared static is held for good
     let init ← if d.mutable then do
         let full (x : IInit) : IInit := .variant 1 [x]
-        let free := full (.value (.bool false))
+        let free := full (.value (.bool d.held))
         if runtime then pure (.parts [full (← datumInit P stored d.init), free]) else pure (.parts [free])
       else datumInit P stored d.init
     statics := statics ++ [(d.name, ty, init)]

@@ -783,6 +783,7 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     if op == .staticStorage then return .ret [.ptr b 0]
     mark false
     return .ret []
+  if op == .forget then return .ret []
   if op == .returnSystem then
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
@@ -1145,7 +1146,7 @@ def allocStatics (P : Kernel.Program) : M Unit :=
       let l ← alloc (List.replicate (← sizeM P d.ty) .empty)
       let b := (← alloc (cs ++ List.replicate (size - cs.length) .empty)).block
       modify fun h => { h with machine := (b, align) :: h.machine
-                               mutStatics := (l, b, false) :: h.mutStatics
+                               mutStatics := (l, b, d.held) :: h.mutStatics
                                statics := h.statics ++ [(d.name, .at l d.ty none)] }
       return
     let cs ← datumCells P (Kernel.normTy P d.ty) d.init

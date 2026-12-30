@@ -1711,7 +1711,7 @@ impl<'p> Fx<'_, 'p> {
             return self.atomic_step(op, ins, ret, args);
         }
         if let c::Intrinsic::Mem {
-            op: c::MemOp::LeaveInline,
+            op: c::MemOp::LeaveInline | c::MemOp::Forget,
         } = i
         {
             return Ok(Value::Use(Operand::Unit));
