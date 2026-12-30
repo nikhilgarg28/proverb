@@ -10801,11 +10801,8 @@ std/option.prvb:
 std/perm.prvb:
   31:13 a: Abort, held by `&`
   31:23 b: Abort, held by `&`
-  37:13 a: Globals, held by `&`
-  37:23 b: Globals, held by `&`
-std/thread.prvb:
-  23:13 a: Current<t>, held by `&`
-  23:23 b: Current<t>, held by `&`
+  45:13 a: Globals, held by `&`
+  45:23 b: Globals, held by `&`
 std/result.prvb:
   15:19 self: Result<T, E>, held by `&`
   15:29 r: bool
@@ -31462,6 +31459,79 @@ std/num/body.prvb:
   1075:16 value: T
   1076:22 n: NonZero<T>
   1079:17 e: IntErrorKind
+std/thread_impl.prvb:
+  9:13 a: Current<t>, held by `&`
+  9:23 b: Current<t>, held by `&`
+  15:13 a: Suspend, held by `&`
+  15:23 b: Suspend, held by `&`
+  21:13 a: Spawn, held by `&`
+  21:23 b: Spawn, held by `&`
+  22:13 one: @(..)
+  28:23 self: Spawn, held by `&mut`
+  60:29 packet: Box<Packet<J, <J as Job>::Output>, Malloc>
+  63:18 job: J
+  63:23 room: Box<Option<<J as Job>::Output>, Malloc>
+  63:29 empty: @(..)
+  64:9 t: ThreadId
+  65:9 current: Current<t>
+  66:13 suspend: Suspend
+  67:9 out: <J as Job>::Output
+  74:5 empty: Box<Option<R>, Malloc>
+  75:5 result: R
+  76:5 vacant: @(..)
+  78:10 old: Option<R>
+  78:15 storage: VacantBox<Option<R>, Malloc>
+  80:9 out: Snap<R>
+  85:26 nothing: Option<R>
+  85:46 is: @(..)
+  88:14 _x: R
+  92:38 job: J
+  92:50 r: Result<Thread<<J as Job>::Output>, J>
+  93:11 spawn: Spawn, held by `&`
+  98:29 j: Snap<J>
+  103:9 _heap: Heap, held by `&`
+  105:13 none: Option<<J as Job>::Output>
+  109:12 room: Box<Option<<J as Job>::Output>, Malloc>
+  110:16 thread: Running<Finished<<J as Job>::Output>>
+  111:17 kept: J
+  119:5 enter: fn(Box<Packet<J, R>, Malloc>) -> Finished<R>
+  120:5 job: J
+  121:5 room: Box<Option<R>, Malloc>
+  122:5 vacant: @(..)
+  123:7 r: Result<Running<Finished<R>>, J>
+  124:11 spawn: Spawn, held by `&`
+  129:29 j: Snap<J>
+  134:9 _heap: Heap, held by `&`
+  135:9 given: Snap<J>
+  136:9 packet: Packet<J, R>
+  137:9 whole: Snap<Packet<J, R>>
+  138:9 holds: @(..)
+  140:13 unboxed: Packet<J, R>
+  141:17 same: @(..)
+  144:12 full: Box<Packet<J, R>, Malloc>
+  145:17 boxed: Snap<Box<Packet<J, R>, Malloc>>
+  146:17 inside: @(..)
+  148:20 thread: Running<Finished<R>>
+  149:21 refused: Box<Packet<J, R>, Malloc>
+  150:25 returned: @(..)
+  151:25 holds: @(..)
+  152:42 b: Snap<Box<Packet<J, R>, Malloc>>
+  153:25 unboxed: Packet<J, R>
+  154:25 same: @(..)
+  163:37 packet: Packet<J, R>
+  163:63 job: J
+  166:18 job: J
+  166:23 room: Box<Option<R>, Malloc>
+  166:29 empty: @(..)
+  167:9 none: Option<R>
+  168:9 is: @(..)
+  174:13 self: Thread<R>
+  175:22 thread: Running<Finished<R>>
+  176:24 out: Snap<R>
+  176:29 room: Box<Option<R>, Malloc>
+  176:35 full: @(..)
+  177:13 result: Option<R>
+  178:13 is: @(..)
 std/array/body.prvb:
   24:18 self: [T; N], held by `&`
   24:28 s: [T]

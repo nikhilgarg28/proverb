@@ -9,8 +9,9 @@
 //!
 //! `main` may also have a logical parameter `t: ThreadId` and the entry
 //! `&Current<t>`, for the thread that the host calls it on
-//! (`thread.current`). `$entry` makes that `Current`, which only std's own
-//! module can, lends it to `main`, and ends it when `main` has returned.
+//! (`thread.current`), and the entry `&mut Suspend`. `$entry` makes these
+//! two, which only std's own module can, lends them to `main`, and ends them
+//! when `main` has returned.
 
 use proverb_core::chapter13::{self as c, List, terms::mk};
 use proverb_core::intern::FxMap;
@@ -111,8 +112,8 @@ impl<'a> Functions<'a> {
 pub struct Start {
     /// The trusted function that grants the roots.
     grant: String,
-    /// `ThreadId`, `Current` and the module that seals it.
-    thread: Option<[String; 3]>,
+    /// `ThreadId`, `Current`, `Suspend` and the module that seals these two.
+    thread: Option<[String; 4]>,
 }
 
 impl Start {
@@ -121,10 +122,12 @@ impl Start {
         let world = &resolved.world;
         let grant = sigs.fn_of_item.get(&world.lang_item("start")?)?;
         let thread = || {
-            let (id, current) = (world.lang_item("thread_id")?, world.lang_item("current")?);
+            let [id, current, suspend] =
+                ["thread_id", "current", "suspend"].map(|name| world.lang_item(name));
+            let (id, current, suspend) = (id?, current?, suspend?);
             let module = world.module(world.item(current).module).path.join("::");
             let path = |item| item_path(resolved, sigs, item);
-            Some([path(id), path(current), module])
+            Some([path(id), path(current), path(suspend), module])
         };
         Some(Self {
             grant: fn_path(resolved, sigs, *grant),
@@ -134,13 +137,14 @@ impl Start {
 
     /// What an entry can hand out, with its terms in the program's store.
     pub fn grants(&self, st: &mut Store) -> Grants<'_> {
-        let thread = self.thread.as_ref().map(|[id, current, module]| {
+        let thread = self.thread.as_ref().map(|[id, current, suspend, module]| {
             // Code can't tell one `ThreadId` from another, so any will do.
             let (make, number) = (mk::c(st, &format!("{id}.mk"), &[]), mk::nat(st, 0));
             Thread {
                 id: mk::c(st, id, &[]),
                 value: mk::app(st, make, number),
                 current,
+                suspend,
                 module,
             }
         });
@@ -163,17 +167,20 @@ struct Thread<'a> {
     id: c::Tm,
     value: c::Tm,
     current: &'a str,
+    suspend: &'a str,
     module: &'a str,
 }
 
 /// How an entry's `needs` breaks `fn.entry.roots`: it may hold roots, by
-/// value, each at most once.
+/// value, each at most once, and what its thread lends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roots {
     /// A root is borrowed.
     ByValue,
     /// A root is listed twice.
     Once,
+    /// `Suspend` is not borrowed with `&mut`.
+    Suspend,
 }
 
 impl Roots {
@@ -182,14 +189,16 @@ impl Roots {
         match self {
             Roots::ByValue => format!("{entry} takes its roots by value"),
             Roots::Once => format!("{entry} may list each root once"),
+            Roots::Suspend => format!("{entry} takes `Suspend` with `&mut`"),
         }
     }
 }
 
-/// The local of `$entry` that holds the roots, the thread's `Current`, and
-/// what `main` returns.
+/// The locals of `$entry` that hold the roots, the thread's `Current` and
+/// `Suspend`, and what `main` returns.
 const ROOTS: &str = "roots";
 const CURRENT: &str = "current";
+const SUSPEND: &str = "suspend";
 const OUT: &str = "out";
 
 fn local(x: &str) -> c::Place {
@@ -222,15 +231,33 @@ pub fn host_entry(
     };
     let mut taken = vec![false; roots.len()];
     let mut thread = None;
+    let mut lent = vec![];
     let mut args = Vec::with_capacity(main_sig.params.len());
     for (_, (mode, ty)) in &main_sig.params {
         if let c::Ty::Named { name, .. } = ty
-            && let Some(own) = grants.thread.as_ref().filter(|own| own.current == name)
+            && let Some(own) = &grants.thread
+            && let Some(kept) = own.kept(name)
         {
-            if *mode != c::Mode::Shr || thread.replace(own).is_some() {
+            let p = local(kept.local);
+            args.push(match (kept.local, mode) {
+                (CURRENT, c::Mode::Shr) => c::Arg::Shr { p },
+                (SUSPEND, c::Mode::Mut) => c::Arg::Mut { p },
+                (SUSPEND, _) => return Err(Roots::Suspend),
+                _ => return Ok(None),
+            });
+            if lent
+                .iter()
+                .any(|(_, other): &(_, Kept)| other.local == kept.local)
+            {
                 return Ok(None);
             }
-            args.push(c::Arg::Shr { p: local(CURRENT) });
+            if kept.local == CURRENT {
+                thread = Some(own);
+            }
+            let Some(fields) = own.make(functions.program, &kept) else {
+                return Ok(None);
+            };
+            lent.push((fields, kept));
             continue;
         }
         let Some(i) = roots.iter().position(|root| root == ty) else {
@@ -257,25 +284,44 @@ pub fn host_entry(
         ([(_, c::LogicalTy::Ty { r#type })], Some(own)) if *r#type == own.id => vec![own.value],
         _ => return Ok(None),
     };
-    let current = match thread {
-        Some(own) => match own.current(functions.program) {
-            Some(current) => Some((own, current)),
-            None => return Ok(None),
-        },
-        None => None,
-    };
+    let module = grants.thread.as_ref().map(|own| own.module);
+    let module = module.filter(|_| !lent.is_empty());
     let roots = taken.contains(&true).then_some((grants.start, &roots[..]));
     Ok(granting(
-        main_sig, main, args, indices, roots, current, any_result,
+        main_sig, main, args, indices, roots, module, lent, any_result,
     ))
 }
 
+/// A permission that a thread keeps while it runs, and lends to `main`.
+struct Kept<'a> {
+    /// The local of `$entry` that holds it.
+    local: &'static str,
+    name: &'a str,
+    indices: Vec<c::Tm>,
+}
+
 impl Thread<'_> {
-    /// The type of this thread's `Current`, and the types of its fields,
-    /// which hold nothing and are Copy.
-    fn current(&self, program: &c::Program) -> Option<Fields> {
+    /// The permission whose type has this name.
+    fn kept(&self, name: &str) -> Option<Kept<'_>> {
+        let (local, name, indices) = if name == self.current {
+            (CURRENT, self.current, vec![self.value])
+        } else if name == self.suspend {
+            (SUSPEND, self.suspend, vec![])
+        } else {
+            return None;
+        };
+        Some(Kept {
+            local,
+            name,
+            indices,
+        })
+    }
+
+    /// Its type, and the types of its fields, which hold nothing and are
+    /// Copy.
+    fn make(&self, program: &c::Program, kept: &Kept<'_>) -> Option<Fields> {
         let declared = |name: &str| program.structs.iter().find(|s| s.name == name);
-        let fields = &declared(self.current)?.fields;
+        let fields = &declared(kept.name)?.fields;
         let empty = |ty: &c::Ty| match ty {
             c::Ty::Named { name, .. } => {
                 declared(name).is_some_and(|s| s.copy && s.fields.is_empty())
@@ -283,9 +329,9 @@ impl Thread<'_> {
             _ => false,
         };
         let ty = c::Ty::Named {
-            name: self.current.into(),
+            name: kept.name.into(),
             args: List::new(),
-            indices: vec![self.value].into(),
+            indices: kept.indices.clone().into(),
             evidence: Default::default(),
         };
         (fields.iter().all(|(_, ty)| empty(ty))).then(|| (ty, fields.clone()))
@@ -324,14 +370,16 @@ fn bind(x: &str, ty: c::Ty, r: c::RVal, rest: c::Stmt) -> c::Stmt {
 type Fields = (c::Ty, Vec<(String, c::Ty)>);
 
 /// The host entry that gives `main` these arguments: the `roots` that this
-/// function grants, and the `current` of the thread that it runs on.
+/// function grants, and what the thread that it runs on lends.
+#[allow(clippy::too_many_arguments)]
 fn granting(
     main_sig: &c::FnSig,
     main: &str,
     args: Vec<c::Arg>,
     indices: Vec<c::Tm>,
     roots: Option<(&str, &[c::Ty])>,
-    current: Option<(&Thread<'_>, Fields)>,
+    module: Option<&str>,
+    lent: Vec<(Fields, Kept<'_>)>,
     any_result: bool,
 ) -> Option<(c::FnSig, c::Stmt)> {
     // an executable's `main` returns the unit or a `u32`, both Copy;
@@ -351,27 +399,26 @@ fn granting(
         o: c::Operand::Copy { p: local(OUT) },
         gives: vec![],
     };
-    if current.is_some() {
+    for (_, kept) in &lent {
         body = c::Stmt::Destruct {
-            p: local(CURRENT),
+            p: local(kept.local),
             rest: Box::new(body),
         };
     }
     body = bind(OUT, out.clone(), call(main, indices, args), body);
-    let module = current.as_ref().map(|(own, _)| own.module.to_owned());
-    if let Some((_, (ty, fields))) = current {
+    for ((ty, fields), kept) in lent {
         let made = |ty: &c::Ty, fields| c::RVal::Struct {
             ty: ty.clone(),
             fields,
             logical: vec![],
         };
         // No source name has a `$`.
-        let part = |name: &str| format!("${name}");
+        let part = |name: &str| format!("${}{name}", kept.local);
         let parts = fields.iter().map(|(name, _)| {
             let p = local(&part(name));
             (name.clone(), c::Operand::Copy { p })
         });
-        body = bind(CURRENT, ty.clone(), made(&ty, parts.collect()), body);
+        body = bind(kept.local, ty.clone(), made(&ty, parts.collect()), body);
         for (name, ty) in fields.iter().rev() {
             body = bind(&part(name), ty.clone(), made(ty, vec![]), body);
         }
@@ -400,7 +447,7 @@ fn granting(
         erased: false,
         intrinsic: None,
         closed: vec![],
-        module,
+        module: module.map(str::to_owned),
     };
     Some((entry, body))
 }

@@ -98,7 +98,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
         self.function_where_bounds(scope)?;
-        self.generic_bounds(scope.file, &scope.generics)?;
+        self.given_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
             bounds: Vec::new(),
@@ -420,6 +420,29 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
         self.generic_bounds_at(file, ps, |_| false)
+    }
+    /// The same for parameters in scope, whose bounds are given. `Closed`
+    /// meets no other requirement, so it may be left out here.
+    fn given_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
+        for p in ps.iter().filter(|p| p.kind != GenericKind::Logical) {
+            for &n in &p.bound_nodes {
+                if !(p.closed && self.is_closed(file, n)) {
+                    self.written_bound_at(file, n, || false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Whether this bound is `Closed`, plainly written.
+    fn is_closed(&self, file: FileId, node: u32) -> bool {
+        let bound = self.reader.node(file, node);
+        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
+            matches!(
+                std_name(self.reader.def(file, n.index())),
+                Some(("Closed", _, _))
+            )
+        });
+        class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
     }
 
     /// The written bounds of `ps`, where `logical` says that the parameter
