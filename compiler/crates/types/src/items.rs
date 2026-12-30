@@ -892,14 +892,17 @@ pub(crate) struct SharedStatic {
     /// The type of its place: that of its storage, or for a struct, a tuple
     /// or an array the tuple or the array of the places of its parts.
     pub place: Ty,
+    /// The type of its handle: the type that the static, or this part of
+    /// it, is declared with.
+    pub handle: Ty,
     pub of: SharedParts,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SharedParts {
-    /// The type `handle` implements `Global`.
+    /// The type of the handle implements `Global`, as `met` says.
     One {
-        handle: Ty,
+        met: crate::check::CallImpl,
         /// `Global::Start`, the type of what is written after `=`
         start: Ty,
         /// `Global::Storage`
@@ -915,13 +918,23 @@ impl SharedStatic {
     /// The types of its handles, each with the type of its start.
     pub fn starts(&self, out: &mut Vec<(Ty, Ty)>) {
         match &self.of {
-            SharedParts::One { handle, start, .. } => {
-                if !out.contains(&(*handle, *start)) {
-                    out.push((*handle, *start));
+            SharedParts::One { start, .. } => {
+                if !out.contains(&(self.handle, *start)) {
+                    out.push((self.handle, *start));
                 }
             }
             SharedParts::Fields(_, parts) => parts.iter().for_each(|(_, p)| p.starts(out)),
             SharedParts::Elements(part) => part.starts(out),
+        }
+    }
+
+    /// Whether one function makes the handle of all of it. An array would
+    /// need a handle for each element at every use.
+    pub fn whole(&self) -> bool {
+        match &self.of {
+            SharedParts::One { .. } => true,
+            SharedParts::Fields(_, parts) => parts.iter().all(|(_, p)| p.whole()),
+            SharedParts::Elements(_) => false,
         }
     }
 

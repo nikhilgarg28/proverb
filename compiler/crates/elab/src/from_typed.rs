@@ -1584,8 +1584,7 @@ impl Env {
         let mut contracts = Vec::new();
         let mut statics = Vec::new();
         let mut propositions = Vec::new();
-        for d in decls {
-            let d = d.borrow();
+        for d in decls.iter().flat_map(|d| d.borrow().with_handles()) {
             let path = d.path_of(d.path);
             if let Some(core) = d.lang.as_deref().and_then(bound_name) {
                 env.bound.insert(path.to_string(), core);
@@ -3044,7 +3043,8 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Elaborated {
     Fn(Box<ElabFn>),
-    Static(c::StaticDecl),
+    /// A static, and the functions that make the handles of a shared one.
+    Static(c::StaticDecl, Vec<ElabFn>),
     Struct(c::StructDecl),
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
@@ -3081,18 +3081,13 @@ impl Elaborated {
     /// definitions, inductives and pending definitions are trees.
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         match self {
-            Elaborated::Fn(f) => {
-                f.sig.ids(m);
-                if let Some(pair) = &mut f.adapter {
-                    pair.sig.ids(m);
-                    pair.body.ids(m);
+            Elaborated::Fn(f) => f.ids(m),
+            Elaborated::Static(s, handles) => {
+                s.ids(m);
+                for f in handles {
+                    f.ids(m);
                 }
-                if let Some(b) = &mut f.body {
-                    b.ids(m);
-                }
-                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
             }
-            Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
@@ -3253,6 +3248,20 @@ pub struct ElabFn {
     pub sig_holes: Vec<holes::Hole>,
     /// The `needs` entries and named proofs no source names (RFC 0050 U2).
     pub unwritten: Vec<Unwritten>,
+}
+
+impl ElabFn {
+    fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.sig.ids(m);
+        if let Some(pair) = &mut self.adapter {
+            pair.sig.ids(m);
+            pair.body.ids(m);
+        }
+        if let Some(b) = &mut self.body {
+            b.ids(m);
+        }
+        (self.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
+    }
 }
 
 /// A `needs` entry or a named proof that no source names: its name in the
@@ -3541,12 +3550,27 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
-            name,
-            ty: tys.ty(st, d.node, *ty)?,
-            mutable: *mutable,
-            init: tys.datum(st, init)?,
-        })),
+        t::DeclKind::Static {
+            ty,
+            mutable,
+            init,
+            handles,
+        } => {
+            let decl = c::StaticDecl {
+                name,
+                ty: tys.ty(st, d.node, *ty)?,
+                mutable: *mutable,
+                init: tys.datum(st, init)?,
+            };
+            let mut fns = Vec::with_capacity(handles.len());
+            for d in handles {
+                match elaborate_with_reads(st, env, d, reads, None)? {
+                    Elaborated::Fn(f) => fns.push(*f),
+                    _ => return unsupported(d.node, "a handle made by no function"),
+                }
+            }
+            Ok(Elaborated::Static(decl, fns))
+        }
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check

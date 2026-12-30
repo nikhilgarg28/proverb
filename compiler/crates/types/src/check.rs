@@ -26,8 +26,8 @@ mod unused;
 pub(crate) mod usefulness;
 use crate::items::{
     AdtKind, AdtSig, Filled, FnId, FnSig, Generic, GenericKind, ImplId, Lower, Mode, Reader,
-    SharedParts, Sigs, TraitApplication, index_binding, is_type_node, last_args, last_segment,
-    segments, std_name,
+    SharedParts, SharedStatic, Sigs, TraitApplication, index_binding, is_type_node, last_args,
+    last_segment, segments, std_name,
 };
 use crate::ty::{
     FastMap, HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Interner, Kind, List,
@@ -7486,11 +7486,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The name `n` of a shared static, used for a handle of type `ty`
-    /// (`static.shared`): the call that makes the handle, at `n`, and the one
-    /// that ends it, at the last word `end` of the name.
-    fn shared_static(&mut self, n: Node<'r>, end: Node<'r>, ty: Ty) {
-        for (at, name) in [(n, STATIC_HANDLE), (end, STATIC_END)] {
+    /// The name `n` of a shared static, used for `part` of it
+    /// (`static.shared`): the call that makes its handle, at `n`, and the one
+    /// that ends it, at the last word of the name. A struct's handle is made
+    /// by a function of the static.
+    fn shared_static(&mut self, n: Node<'r>, part: &SharedStatic) {
+        let end = segments(n).last().copied().unwrap_or(n);
+        let one = matches!(part.of, SharedParts::One { .. });
+        let made = one.then_some((n, STATIC_HANDLE));
+        let ty = part.handle;
+        for (at, name) in made.into_iter().chain([(end, STATIC_END)]) {
             if let Some(id) = self.cx.reader.std().lang_item(name)
                 && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
             {
@@ -9320,11 +9325,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         if item.kind == ItemKind::Static
                             && let Some(shared) = self.cx.sigs.shared(&self.cx.reader, id)
                         {
-                            // a use of the whole of several is reported later
-                            if let SharedParts::One { handle, .. } = shared.named(n, self.text).1.of
-                            {
-                                let end = segments(n).last().copied().unwrap_or(n);
-                                self.shared_static(n, end, handle);
+                            // a use of a whole array is reported later
+                            let part = shared.named(n, self.text).1;
+                            if part.whole() {
+                                self.shared_static(n, part);
                             }
                         }
                         ty.unwrap_or_else(|| self.unknown())

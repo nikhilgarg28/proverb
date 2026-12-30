@@ -4979,7 +4979,7 @@ impl<'a> Emit<'a> {
                             None => {
                                 return unsupported(
                                     n,
-                                    "using all parts of a shared static at once",
+                                    "using all elements of a shared static at once",
                                 );
                             }
                         }
@@ -7564,14 +7564,21 @@ impl<'a> Emit<'a> {
         let sigs = self.sigs;
         let shared = &sigs.shared[&id];
         let (at, part) = shared.named(path, self.text);
-        if at.index() != n.index() || !matches!(part.of, SharedParts::One { .. }) {
+        if at.index() != n.index() || !part.whole() {
             return Ok(None);
         }
         let name = self.path(item_path(self.resolved, sigs, id));
         let ty = self.ty(path, shared.place)?;
         let whole = self.node_expr(path, ty, t::ExprKind::Static(name));
-        let place = self.place_in(n, path, shared, whole)?.0;
-        let (sig, callee) = self.callee(path)?;
+        let mut of = item_path(self.resolved, sigs, id);
+        let place = self.place_in(n, path, shared, whole, &mut of)?.0;
+        let (sig, callee) = match part.of {
+            SharedParts::One { .. } => self.callee(path)?,
+            _ => (
+                self.static_handle(path)?,
+                self.plain_callee(handle_name(&of)),
+            ),
+        };
         let needs = self.call_needs(path, sig, &callee.types)?;
         let ty = place.ty;
         let lent = t::ExprKind::Borrow {
@@ -7593,14 +7600,84 @@ impl<'a> Emit<'a> {
         }))
     }
 
+    /// The function that makes a handle from one place (`static.shared`).
+    fn static_handle(&self, at: Node<'_>) -> R<&'a FnSig> {
+        let item = self.resolved.world.lang_item(crate::check::STATIC_HANDLE);
+        match item.and_then(|id| self.sigs.fn_of_item.get(&id)) {
+            Some(f) => Ok(&self.sigs.fns[f.0 as usize]),
+            None => unsupported(at, "a shared static without std"),
+        }
+    }
+
+    /// A call of the function `name`, which has no generic parameters.
+    fn plain_callee(&mut self, name: String) -> t::Callee {
+        t::Callee {
+            item: self.path(name),
+            outputs: vec![],
+            types: vec![],
+            logical: vec![],
+            impls: vec![],
+            agree: vec![],
+        }
+    }
+
+    /// The handle of `part`, made from the places `place` of the part `of`
+    /// (`static.shared`).
+    fn handle_from(&mut self, at: Node<'a>, part: &SharedStatic, place: t::Expr) -> R<t::Expr> {
+        let ty = self.ty(at, part.handle)?;
+        let kind = match &part.of {
+            SharedParts::One { met, .. } => {
+                let sig = self.static_handle(at)?;
+                let made = crate::check::STATIC_HANDLE;
+                let item = self.resolved.world.lang_item(made);
+                let f = self.sigs.fn_of_item[&item.expect("it was found")];
+                let mut callee = self.plain_callee(fn_path(self.resolved, self.sigs, f));
+                callee.types.push(ty);
+                callee.impls.push(self.impl_ref(at, met)?);
+                let needs = self.call_needs(at, sig, &callee.types)?;
+                let place_ty = place.ty;
+                let lent = t::ExprKind::Borrow {
+                    mode: t::Mode::Shr,
+                    place: Box::new(place),
+                };
+                t::ExprKind::Call {
+                    callee,
+                    args: vec![self.node_expr(at, place_ty, lent)],
+                    needs,
+                }
+            }
+            SharedParts::Fields(item, parts) => {
+                let mut fields = Vec::with_capacity(parts.len());
+                for (i, (name, part)) in parts.iter().enumerate() {
+                    let field = t::ExprKind::Field {
+                        base: Box::new(place.clone()),
+                        field: i.to_string(),
+                    };
+                    let field_ty = self.ty(at, part.place)?;
+                    let field = self.node_expr(at, field_ty, field);
+                    fields.push((name.clone(), self.handle_from(at, part, field)?));
+                }
+                match item {
+                    Some(_) => t::ExprKind::Struct { fields, base: None },
+                    None => t::ExprKind::Tuple(fields.into_iter().map(|(_, f)| f).collect()),
+                }
+            }
+            SharedParts::Elements(_) => {
+                return unsupported(at, "all elements of a shared static at once");
+            }
+        };
+        Ok(self.node_expr(at, ty, kind))
+    }
+
     /// The place of what `n` names in the shared static of the name `path`,
-    /// whose place is `whole`.
+    /// whose place is `whole`, and its name after that of the static, `of`.
     fn place_in<'s>(
         &mut self,
         n: Node<'a>,
         path: Node<'a>,
         shared: &'s SharedStatic,
         whole: t::Expr,
+        of_name: &mut String,
     ) -> R<(t::Expr, &'s SharedStatic)> {
         if n.index() == path.index() {
             return Ok((whole, shared));
@@ -7609,7 +7686,7 @@ impl<'a> Emit<'a> {
         let Some(base) = parts.next() else {
             return unsupported(n, "a part of nothing");
         };
-        let (base, of) = self.place_in(base, path, shared, whole)?;
+        let (base, of) = self.place_in(base, path, shared, whole, of_name)?;
         let (kind, part) = match &of.of {
             _ if n.kind() == K::ParenExpr => return Ok((base, of)),
             SharedParts::Fields(_, fields)
@@ -7620,9 +7697,12 @@ impl<'a> Emit<'a> {
                     base: Box::new(base),
                     field: i.to_string(),
                 };
+                of_name.push('.');
+                of_name.push_str(name);
                 (kind, &fields[i].1)
             }
             SharedParts::Elements(part) if let Some(index) = parts.next() => {
+                of_name.push_str("[]");
                 let kind = t::ExprKind::Index {
                     base: Box::new(base),
                     index: Box::new(self.value(index)?),
@@ -8704,7 +8784,19 @@ fn emit_static(
     if let Some(shared) = sigs.shared.get(&id) {
         let ty = e.ty(decl, shared.place)?;
         let init = e.shared_value(at, shared, &value)?;
-        let kind = t::DeclKind::Static { ty, mutable, init };
+        let mut handles = Vec::new();
+        let of = item_path(resolved, sigs, id);
+        emit_handles(resolved, sigs, id, shared, of, &mut handles)?;
+        // what they name is named by the static, of which they are a part
+        for name in handles.iter().flat_map(|d| &d.paths) {
+            e.path(name.as_str());
+        }
+        let kind = t::DeclKind::Static {
+            ty,
+            mutable,
+            init,
+            handles,
+        };
         return Ok(e.finish(path, item.file, item.node, kind));
     }
     let value_ty = match decl
@@ -8735,8 +8827,118 @@ fn emit_static(
         path,
         item.file,
         item.node,
-        t::DeclKind::Static { ty, mutable, init },
+        t::DeclKind::Static {
+            ty,
+            mutable,
+            init,
+            handles: vec![],
+        },
     ))
+}
+
+/// The function that makes the handle of the struct or tuple named `of`,
+/// which is a shared static or a part of one. No name that a program can
+/// write is like it.
+fn handle_name(of: &str) -> String {
+    format!("{of}$handle")
+}
+
+/// The functions that make the handles of `part` of the shared static `id`
+/// and of its parts, where those are structs or tuples (`static.shared`). They
+/// belong to the module of the static, whose value names every field, so a use
+/// elsewhere builds nothing with private fields.
+fn emit_handles(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    id: ItemId,
+    part: &SharedStatic,
+    of: String,
+    out: &mut Vec<t::TypedDecl>,
+) -> R<()> {
+    match &part.of {
+        SharedParts::One { .. } => return Ok(()),
+        SharedParts::Elements(part) => {
+            return emit_handles(resolved, sigs, id, part, of + "[]", out);
+        }
+        SharedParts::Fields(_, parts) => {
+            for (name, part) in parts {
+                emit_handles(resolved, sigs, id, part, format!("{of}.{name}"), out)?;
+            }
+        }
+    }
+    if !part.whole() {
+        return Ok(());
+    }
+    let item = resolved.world.item(id);
+    let decl = resolved.world.file(item.file).parsed.tree.node(item.node);
+    let empty = Body::default();
+    let extra = Extra::default();
+    let mut e = Emit::new(resolved, sigs, &empty, &[], item.file);
+    e.extra = Some(&extra);
+    let path = e.path(handle_name(&of));
+    let sig = e.static_handle(decl)?;
+    let node = t::NodeId(item.node);
+    let mut locals = Vec::new();
+    let mut local = |name: &str, ty| {
+        locals.push(t::LocalDecl {
+            name: name.to_string(),
+            ty,
+            mutable: false,
+            node,
+        });
+        t::LocalId(locals.len() as u32 - 1)
+    };
+    let place = e.ty(decl, part.place)?;
+    let params = vec![t::Param {
+        local: local("place", place),
+        mode: t::Mode::Shr,
+        ty: place,
+    }];
+    let mut needs = Vec::new();
+    for need in e.call_needs(decl, sig, &[])? {
+        let t::Entry::Perm { ty, mode, .. } = need else {
+            return unsupported(decl, "a shared static whose handle takes a proof");
+        };
+        needs.push(t::Need {
+            local: local(&format!("need{}", needs.len()), ty),
+            mode,
+            ty,
+            after: None,
+        });
+    }
+    let from = e.node_expr(decl, place, t::ExprKind::Local(params[0].local));
+    let made = e.handle_from(decl, part, from)?;
+    let ret = made.ty;
+    e.drops(decl, sig)?;
+    e.type_impls(decl)?;
+    let kind = t::DeclKind::Fn(t::FnDecl {
+        type_params: vec![],
+        wheres: vec![],
+        generic: vec![],
+        params,
+        needs,
+        ret,
+        ret_mode: t::Mode::Val,
+        ret_places: vec![],
+        result: None,
+        result_parts: vec![],
+        logical_results: vec![],
+        gives: vec![],
+        passed_on: vec![],
+        decreases: None,
+        decidable: None,
+        attrs: t::FnAttrs::default(),
+        locals,
+        unwritten: vec![],
+        body: Some(t::Block {
+            node,
+            ty: ret,
+            stmts: vec![],
+            tail: Some(Box::new(made)),
+        }),
+    });
+    out.push(e.finish(path, item.file, item.node, kind));
+    Ok(())
 }
 
 /// A declaration whose tree can be completed without any function

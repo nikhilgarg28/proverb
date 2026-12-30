@@ -1,0 +1,14 @@
+//~ question: May code move a whole struct out of a shared static?
+//~ spec: static.shared
+
+use std::perm::Globals;
+use std::sync::Atomic;
+
+#[derive(!Discard)]
+struct Stats { hits: Atomic<u64> }
+
+static STATS: Stats = Stats { hits: 0 };
+
+fn take() -> Stats needs(&Globals) {
+    STATS //~ error[P0308]: a static is only lent
+}
