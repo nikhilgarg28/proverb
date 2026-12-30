@@ -80,9 +80,9 @@ help: use disjoint ordinary receiver or trait type arguments, or remove the dupl
 error[P0235]: overlapping implementations of `Tag`
  --> app/structural.prvb:5:1
   |
-4 | impl Tag for [u32;2] {}
+4 | impl<const N: usize> Tag for [u32;N] {}
   | ---- the earlier implementation
-5 | impl Tag for [u32;2] {}
+5 | impl<const M: usize> Tag for [u32;M] {}
   | ^^^^ this head has an instance in common with an earlier implementation
   |
   = bounds, associated outputs and logical indices do not distinguish implementation heads
