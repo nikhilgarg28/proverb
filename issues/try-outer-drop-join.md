@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** [RFC 0206](../design/rfcs/0206-drop-outer-locals-on-try-exits.md)
 - **Blocks:** reconciling the decided `outer-state-mismatch` package with `ops.try.join`
 - **Rules:** `ops.try.join`, `values.open.join`
 
