@@ -5773,6 +5773,20 @@ def projectFields {α : Type} (ty : α → Ty) (dims : Ty → Option (Nat × Nat
     guard (treatment (ty f) == .data)
     projectFields ty dims fs gs (p+n) j
 
+/-- The erased shared loan scales its count by the ratio of array
+factors under transparent wrappers. A pointwise view retains that
+count. Check the factors even for zero-sized elements. -/
+def countFactors (P : Program) : Nat → Ty → Option (List Nat)
+  | 0, _ => none
+  | _+1, .array _ (.lit 0) => some []
+  | n+1, .array t (.lit k) => do return k :: (← countFactors P n t)
+  | _, .array .. | _, .param .. | _, .assoc .. => none
+  | n+1, t@(.named name ..) => do
+    let some i := (P.structs.find? (·.name == name)).bind (·.coerceField) | return []
+    let (_,u) ← (← fieldsOf P t)[i]?
+    countFactors P n u
+  | _, _ => some []
+
 /-- Rebuild all enclosing quantifiers and implications around the
 field obligations. The body uses the same bound variables throughout.
 A fact outside this telescope cannot stand for its bound witnesses. -/
@@ -5792,8 +5806,16 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   -- Identity is uniform in the layout, even at a private type.
   if A == B && (x == y || !(A matches .named ..) || (exposed K P m A x).isNone) then
     return eq (image P A) x y
-  if let (.array t n, .array u k) := (A,B) then
-    guard (n == k && fitsAt P 64 A && fitsAt P 64 B && (Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+  if let some (t,u) := (match A,B with
+      | .array t _, .array u _ | .slice t, .slice u => some (t,u)
+      | _, _ => none) then
+    guard (fitsAt P 64 t && fitsAt P 64 u &&
+      (Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+    if let (.array _ n, .array _ k) := (A,B) then
+      guard (n == k && fitsAt P 64 A && fitsAt P 64 B)
+    else
+      let fs ← countFactors P 64 t
+      guard (countFactors P 64 u == some fs)
     let (_, count) ← K.elems A x
     let (_, limit) ← K.elems B y
     let v := (MatchParts.element K A x).lift 1 0

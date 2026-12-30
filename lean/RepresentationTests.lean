@@ -34,6 +34,12 @@ private def introductions (base : Program) : Bool := Id.run do
      value := .constant "True" [], opaqueBody := true}
   let related := {relation with name := "foundation::mem::related"}
   let P := {base with structs := [sealedRecord], definitions := [relation,related]}
+  let wrapper := { header with fields := [("payload",.array word (.lit 3))], coerceField := some 0 }
+  let W := {base with structs := [wrapper]}
+  unless countFactors W 64 (named "Header") == some [3] do return false
+  unless countFactors W 64 (.array word (.lit 0)) == some [] do return false
+  unless countFactors W 64 (.array (.tuple [] []) (.lit 3)) == some [3] do return false
+  unless countFactors W 64 (.array word (.lit 1)) != countFactors W 64 (named "Header") do return false
   let K := logic P
   let dst := named "Header"
   let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}

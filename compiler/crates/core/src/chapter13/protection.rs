@@ -161,6 +161,39 @@ fn exposed(
 
 const MISSING_FIELD: &str = "a target field has no matching initialized source field at its offset";
 
+/// Erasure scales a slice count by the array factors in each payload.
+/// A pointwise proof preserves the original count, including at stride
+/// zero. It must never authorize the separate regrouping operation.
+fn count_factors(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<Vec<u64>> {
+    let mut ty = t.clone();
+    let mut result = vec![];
+    for _ in 0..64 {
+        match ty {
+            Ty::Array {
+                len: super::Len::Lit { n: 0 },
+                ..
+            } => return Some(result),
+            Ty::Array {
+                elem,
+                len: super::Len::Lit { n },
+            } => {
+                result.push(n);
+                ty = *elem;
+            }
+            Ty::Param { .. } | Ty::Assoc { .. } | Ty::Array { .. } => return None,
+            Ty::Named { ref name, .. } => {
+                let Some(i) = declared(&k.program.structs, name).and_then(|d| d.coerce_field)
+                else {
+                    return Some(result);
+                };
+                ty = k.fields_of_named(st, &ty)?.get(i)?.1.clone();
+            }
+            _ => return Some(result),
+        }
+    }
+    None
+}
+
 fn leaves(
     k: &Kernel<'_>,
     st: &mut Store,
@@ -175,6 +208,15 @@ fn leaves(
     {
         let image = k.image(st, a);
         return Ok(kernel::eq(st, image, x, y));
+    }
+    if let (Ty::Slice { elem: t }, Ty::Slice { elem: u }) = (a, b) {
+        let left = layout::dimensions(&mut k.layout_declarations(st), t).ok_or(unknown)?;
+        let right = layout::dimensions(&mut k.layout_declarations(st), u).ok_or(unknown)?;
+        let factors = count_factors(k, st, t).ok_or(unknown)?;
+        if left != right || count_factors(k, st, u).as_ref() != Some(&factors) {
+            return Err("a pointwise view must preserve the element layout and slice count");
+        }
+        return super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown);
     }
     let (size, other) = {
         let mut decls = k.layout_declarations(st);
