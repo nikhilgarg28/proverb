@@ -28,8 +28,9 @@ Any change to the pass pipeline, and a new command line option.
 
 ## How it is verified
 
-- The objects of every program in `testkit/tests/source-runs`, built for
-  release before and after the change, are identical byte for byte.
+- The code of every program in `testkit/tests/source-runs`, built as an
+  executable for release before and after the change, is the same. `--emit obj`
+  is no use here: it drops what no export reaches.
 - `llvm_rejects_malformed_ir_without_aborting_the_compiler` passes in a debug
   and in a release build of the compiler.
 - `llvm-optimize` and `total` from `--timings` are reported before and after,
