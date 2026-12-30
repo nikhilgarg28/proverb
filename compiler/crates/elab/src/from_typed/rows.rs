@@ -162,7 +162,7 @@ impl Rows {
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
                 rows.r#trait = Some(t);
-                rows.inductives.extend(interface);
+                rows.inductives.extend(interface.map(|i| *i));
                 rows.definitions.extend(deciders);
             }
             Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
