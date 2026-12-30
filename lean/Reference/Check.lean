@@ -6047,6 +6047,16 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
         unknownArgs n
         return .error
       return ← concreteCall n recv rt (candidates[0]!, none) exp
+    -- no function of its own: the traits that it implements
+    let candidates ← concreteMembers (← zonk rt) name #[] #[]
+    if let some i := oneTraitMember w candidates then
+      return ← concreteCall n recv rt (i, none) exp
+    if candidates.size > 1 then
+      report "P0219" ((f.child n "Ident").getD n)
+      unknownArgs n
+      return .error
+    if let #[choice] := candidates then
+      return ← concreteCall n recv rt choice exp
   let primitive := match ← shallow rt with
     | .int _ | .bool | .char | .float _ | .tuple _ | .ptr _ | .static _ => true
     | _ => false

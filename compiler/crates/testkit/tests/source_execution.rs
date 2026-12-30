@@ -1672,6 +1672,13 @@ fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
 }
 
+/// `types.arg.const.infer` and `gen.impl.const`.
+#[test]
+fn const_arguments_come_from_results_and_arrays_have_trait_methods() {
+    assert_source_returns_42(include_str!("source-runs/const-argument-from-result.prvb"));
+    assert_source_returns_42(include_str!("source-runs/array-trait-method.prvb"));
+}
+
 /// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
 #[test]
 fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {

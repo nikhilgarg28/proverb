@@ -2,7 +2,6 @@ aligned-borrow.reject.json
 argument-same.accept.json
 argument-type.reject.json
 box.reject.json
-compile-written.reject.json
 contract-fails.reject.json
 cycle-far-away.reject.json
 cycle-through-associated-type.reject.json
@@ -41,16 +40,12 @@ hidden-type-length.reject.json
 hidden-type-table.accept.json
 hidden-type-value.accept.json
 hidden-type-wrapped.reject.json
-impl-every-value.accept.json
-infer-from-result.accept.json
-infer-nothing.reject.json
 law-in-initializer.accept.json
 logic-grows-without-constants.accept.json
 numbers-by-trait-argument.reject.json
 numbers-that-end.accept.json
 numbers-without-end.reject.json
 own-wrapper.accept.json
-parameter-assigned.reject.json
 parameter-float.reject.json
 parameter-places.accept.json
 parameter-types.accept.json

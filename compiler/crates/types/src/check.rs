@@ -9918,8 +9918,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `fn.contract.determined.gives`: check this before unifying
             // the result with its context. An explicit list of the wrong
-            // length already has a diagnostic from generic_arguments.
+            // length already has a diagnostic from generic_arguments. The
+            // expected type may give a const argument
+            // (`types.arg.const.infer`).
             if p.in_contract
+                && !p.counts
                 && p.default.is_none()
                 && written.is_none()
                 && Self::fixes(&self.tys, f.ret, i as u32)
@@ -12774,7 +12777,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Array(..) | Kind::Slice(_) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;
@@ -14599,11 +14602,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
+    /// Whether `l` is a constant, a const parameter or a part of one. Its
+    /// value has no place to write (`types.param.const.value`,
+    /// `const.compile`).
+    fn assigned_constant(&self, l: Node<'r>) -> bool {
+        let base = self.place_base(l);
+        if base.kind() != K::PathExpr {
+            return false;
+        }
+        match last_segment(base).and_then(|name| self.cx.reader.def(self.file, name.index())) {
+            Some(Def::Item(id)) => self.cx.reader.item(id).kind == ItemKind::Const,
+            Some(Def::Local(l)) => {
+                (self.f.generics.iter()).any(|g| g.decl == l.decl && g.kind == GenericKind::Const)
+            }
+            _ => false,
+        }
+    }
+
     /// `l = r` where `l` is not a place (`values.place`).
     fn not_assigned(&mut self, l: Node<'r>, r: Node<'r>) -> Ty {
+        let constant = self.assigned_constant(l);
+        let name = self.place_base(l).text(self.text);
         let mut d = Diagnostic::new(
             codes::NOT_A_PLACE,
-            "only a place can be assigned",
+            if constant {
+                format!("`{name}` is not a place, so it cannot be assigned")
+            } else {
+                "only a place can be assigned".to_string()
+            },
             l.span(),
             "not a place",
         );
@@ -14616,6 +14642,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let at = f.ret_span.unwrap_or(f.name_span);
                 self.point(d, f.file, at, "returned by value".to_string())
             }
+            None if constant => d
+                .note(format!("`{name}` stands for one value, which never changes"))
+                .help("copy it to a `let mut` variable, and assign that"),
             None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
         };
         self.report(d);
@@ -14632,7 +14661,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (op, span) = self.operator(n);
         // what a method call on the left selects is known only then
         let lt = self.check_place(l, None, true);
-        if !self.is_place(l) {
+        if !self.is_place(l) || self.assigned_constant(l) {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
