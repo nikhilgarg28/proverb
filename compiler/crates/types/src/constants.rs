@@ -352,6 +352,34 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     Err(NoValue::Stops(file, Box::new(d)))
 }
 
+/// The value of the constant that a pattern names (`ops.pat.const`), or None
+/// if it names none. A constant that names a generic parameter has no value.
+pub(crate) fn pattern_value(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    pattern: Node<'_>,
+) -> Option<R<ConstValue>> {
+    let name = match pattern.kind() {
+        K::IdentPat => pattern.child(K::Ident),
+        _ => last_segment(pattern),
+    };
+    let cx = ConstCx::of_body(reader, sigs);
+    match reader.def(file, name?.index())? {
+        Def::Item(id) if reader.item(id).kind == ItemKind::Const => {
+            Some(const_value(reader, sigs, id))
+        }
+        Def::Member => Some(match cx.known(None, file, pattern) {
+            Ok(Some(c)) if c.interface.is_some() || c.of_plain_type(file, pattern) => {
+                associated_value(cx, &c)
+            }
+            Ok(_) => Err(NoValue::Unsupported),
+            Err(e) => Err(e),
+        }),
+        _ => None,
+    }
+}
+
 /// Whether the initializer of `decl` is a constant expression, also where
 /// its value depends on parameters or is another constant's of a trait
 /// (`const.expr`). Then the constant's function works it out.

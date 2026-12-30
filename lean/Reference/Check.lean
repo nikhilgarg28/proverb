@@ -1157,6 +1157,14 @@ def constValue (key : String) : B (Option ConstValue) := do
   if (← read).w.kinds[key]? != some "ConstItem" then return none
   return ((← constCx).item key).toOption
 
+/-- The value of the constant that the path pattern `p` names. -/
+def pathConstant (p : Nat) : B (Option ConstValue) := do
+  let some tok := (segments (← file) p).1.back? | return none
+  match ← nameOf tok with
+  | .item key => constValue key
+  | .member => return ((← constCx).nameValue p).toOption
+  | _ => return none
+
 /-- A single value of type `t` as a constructor. -/
 def valueCtor (t : Ty) (v : ConstValue) : B (Option Usefulness.Ctor) := do
   match ← shallow t, v with
@@ -1177,11 +1185,12 @@ def literalValue (p : Nat) : B (Option ConstValue) := do
 def endValue (f : SFile) (e : Nat) : B (Option ConstValue) := do
   match f.kind e with
   | "LitPat" => literalValue e
-  | "IdentPat" | "PathPat" =>
-    let some tok := ((f.children e).filter (fun c => f.kind c == "Ident")).back? | return none
+  | "IdentPat" =>
+    let some tok := f.child e "Ident" | return none
     match ← nameOf tok with
     | .item key => constValue key
     | _ => return none
+  | "PathPat" => pathConstant e
   | _ => return none
 
 /-- A type as patterns see it: a runtime struct's or enum's structural
@@ -1304,6 +1313,13 @@ partial def lowerPat (p : Nat) (t : Ty) : StateT Bool B Usefulness.Pat := do
     return .ctor .single (← positional subs parts)
   | "PathPat" | "TupleStructPat" =>
     if (← variantOf f p).isSome then lowerVariant p t subs
+    else if f.kind p == "PathPat" then
+      let c ← match ← pathConstant p with
+        | some v => valueCtor t v
+        | none => pure none
+      match c with
+      | some c => return .ctor c []
+      | none => reported
     else
       match ← shapeOf t with
       | .single parts => return .ctor .single (← positional subs parts)
@@ -6582,6 +6598,18 @@ partial def anyPattern (p : Nat) (t : Ty) (mode : Mode) (alias : Option String) 
     report "P0201" p
     for s in subs do pattern s .unknown mode
 
+/-- `Type::NAME`, a constant of a type or a trait (`ops.pat.const`). One that
+names a type parameter has no value here. -/
+partial def constantPattern (n : Nat) (t : Ty) : B Unit := do
+  let before := (← get).errors.size
+  expect n (← pathValue n) (some t)
+  let some qualifier := (segments (← file) n).1.pop.back? | return
+  let depends ← match ← nameOf qualifier with
+    | .loc .. => pure true
+    | .selfType => pure ((← scope).selfTy.all (!paramsIn {} ·))
+    | _ => pure false
+  if depends && (← get).errors.size == before then report "P0209" n
+
 partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
   let f ← file
   let w := (← read).w
@@ -6642,6 +6670,9 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
         -- value, already reported; its parts bind nothing
         | none =>
           if let some ct := w.values[key]? then expect n ct (some t)
+      | .member =>
+        if f.kind n == "PathPat" then constantPattern n t
+        else for p in subs do pattern p .unknown mode
       | _ => for p in subs do pattern p .unknown mode
     | none => for p in subs do pattern p .unknown mode
   | "StructPat" =>

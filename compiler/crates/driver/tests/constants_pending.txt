@@ -49,7 +49,6 @@ own-wrapper.accept.json
 parameter-float.reject.json
 parameter-places.accept.json
 parameter-types.accept.json
-pattern-of-parameter.reject.json
 private-fields-whole.accept.json
 proof-as-parameter.reject.json
 proof-false.reject.json

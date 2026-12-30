@@ -4060,7 +4060,7 @@ impl<'a> Emit<'a> {
                         variant: self.variant_of(p, ty)?.0,
                         fields: Vec::new(),
                     },
-                    Some(Def::Item(id)) => t::PatKind::Lit(self.constant(p, id)?),
+                    Some(Def::Item(_)) => t::PatKind::Lit(self.constant(p)?),
                     _ => self.binding(name, pat_ty)?,
                 }
             }
@@ -4141,6 +4141,9 @@ impl<'a> Emit<'a> {
                         .collect(),
                     rest: false,
                 }
+            }
+            K::PathPat if !matches!(self.variant_def(p), Some(Def::Variant(..))) => {
+                t::PatKind::Lit(self.constant(p)?)
             }
             K::TupleStructPat | K::PathPat => {
                 let (name, arity) = self.variant_of(p, ty)?;
@@ -4279,10 +4282,10 @@ impl<'a> Emit<'a> {
     }
 
     /// The value of a constant a pattern names (`ops.pat.const`).
-    fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
+    fn constant(&mut self, at: Node<'a>) -> R<t::Lit> {
         let reader = crate::items::Reader::new(self.resolved);
-        crate::constants::const_value(&reader, self.sigs, id)
-            .ok()
+        crate::constants::pattern_value(&reader, self.sigs, self.file, at)
+            .and_then(Result::ok)
             .and_then(|value| literal(&value))
             .ok_or_else(|| Unsupported::new(at.index(), "a constant whose value is not a literal"))
     }
@@ -4540,22 +4543,7 @@ impl<'a> Emit<'a> {
                 };
                 self.lit_token(e, tok, negated)
             }
-            K::IdentPat | K::PathPat => {
-                let name = e
-                    .children()
-                    .filter(|c| matches!(c.kind(), K::Ident | K::PathSeg))
-                    .last();
-                let tok = match name {
-                    Some(n) if n.kind() == K::PathSeg => {
-                        n.children().filter(|c| c.kind() == K::Ident).last()
-                    }
-                    other => other,
-                };
-                match tok.and_then(|t| self.def_at(t)) {
-                    Some(Def::Item(id)) => self.constant(e, id),
-                    _ => unsupported(e, "a range end that is not a constant"),
-                }
-            }
+            K::IdentPat | K::PathPat => self.constant(e),
             _ => unsupported(e, "a range end that is not a literal or a constant"),
         }
     }

@@ -1679,6 +1679,12 @@ fn const_arguments_come_from_results_and_arrays_have_trait_methods() {
     assert_source_returns_42(include_str!("source-runs/array-trait-method.prvb"));
 }
 
+/// `ops.pat.const`: constants of modules, types and traits.
+#[test]
+fn a_pattern_names_a_constant_by_its_path() {
+    assert_source_returns_42(include_str!("source-runs/constant-patterns.prvb"));
+}
+
 /// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
 #[test]
 fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {

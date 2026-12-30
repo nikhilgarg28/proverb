@@ -1476,6 +1476,10 @@ pub(crate) fn pointer_width_path<'a>(
 
 /// The name token of each segment of a path.
 pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
+    if path.kind() == K::PathPat {
+        // its names are written without arguments, and lie in it directly
+        return path.children().filter(|c| is_segment(*c)).collect();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .filter_map(|seg| {
@@ -1485,9 +1489,16 @@ pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+fn is_segment(n: Node<'_>) -> bool {
+    matches!(n.kind(), K::Ident | K::SelfLower | K::SelfUpper)
+}
+
 /// The name of the last segment of a path, found without collecting the
 /// others.
 pub(crate) fn last_segment(path: Node<'_>) -> Option<Node<'_>> {
+    if path.kind() == K::PathPat {
+        return path.children().filter(|c| is_segment(*c)).last();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .last()?

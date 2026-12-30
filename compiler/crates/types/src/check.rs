@@ -3112,7 +3112,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .note(format!("`{got}` describes a proof and is none"))
                 .help("only `prove!(..) by` makes a proof of what a strategy finds");
         }
-        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
+        // a pattern has no conversion
+        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg)
+            && !is_pattern(n.kind())
+        {
             d = self.int_help(d, n, from, to);
         }
         // `types.static.form`
@@ -15979,7 +15982,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(Def::Item(id)) => {
                         if let Some(&t) = self.cx.sigs.values.get(&id) {
                             let exp = Exp { ty, why: None };
-                            self.expect(name, t, Some(&exp));
+                            self.expect(p, t, Some(&exp));
                         }
                     }
                     // a variant with no payload, named alone: `None`
@@ -16828,6 +16831,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `Type::NAME`, a constant of a type or a trait (`ops.pat.const`).
+    fn member_constant_pattern(&mut self, p: Node<'r>, last: Node<'r>, ty: Ty) {
+        let before = self.diags.len();
+        let found = self.associated_constant(p, last);
+        let exp = Exp { ty, why: None };
+        self.expect(p, found, Some(&exp));
+        let names = segments(p);
+        let of = names.iter().rev().nth(1);
+        let depends = match of.and_then(|of| self.cx.reader.def(self.file, of.index())) {
+            Some(Def::Local(_)) => true,
+            Some(Def::SelfType) => (self.f.self_ty).is_none_or(|own| {
+                (0..self.f.generics.len() as u32)
+                    .any(|i| crate::defaults::mentions(&self.tys, own, i))
+            }),
+            _ => false,
+        };
+        if self.diags.len() > before || !depends {
+            return;
+        }
+        let shown = p.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{shown}` cannot be a pattern: its value is not known"),
+                p.span(),
+                "it depends on a generic parameter",
+            )
+            .help("compare the value with `==` instead, in an `if`"),
+        );
+    }
+
     fn variant_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let names: Vec<Node<'r>> = p
             .children()
@@ -16960,6 +16994,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, t, Some(&exp));
                 }
                 return;
+            }
+            Some(Def::Member) if p.kind() == K::PathPat => {
+                return self.member_constant_pattern(p, last, ty);
             }
             _ => {
                 for s in subs {
