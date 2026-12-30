@@ -8267,6 +8267,45 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
 }
 
 #[test]
+fn chapter13_live_some_recovers_after_cycle() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for body in ["h4()", "5u32", "6u32"] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Show {{ fn show(&self) -> u32; }}
+             impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
+             fn h0() -> Some<|S: Show| -> S> {{ let x: Some<|S: Show| -> S> = h1(); x }}
+             fn h1() -> Some<|S: Show| -> S> {{ 1u32 }}
+             fn h4() -> Some<|S: Show| -> S> {{ {body} }}
+             #[test] fn report() -> Result<(),u32> {{ Err(h0().show()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if body == "h4()" {
+            assert!(
+                format!("{events:?}{done:?}").contains("P0298"),
+                "{events:?} {done:?}"
+            );
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 1),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn chapter13_live_some_result_changes_the_callers_dispatch() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -9751,7 +9790,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     let args = ["test", "--session", "--timings"];
     let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
+    let (kept, own) = ((1, 0), (1, 1));
     let same = "n.wrapping_add(6u32)";
     w.write("src/lib.prvb", file("mod inner;", same));
     w.write("src/inner.prvb", file("", same));
@@ -9784,9 +9823,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             (
                 "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
                 true,
-                new,
+                own,
             ),
-            ("n.wrapping_add(6u32)", true, new),
+            ("n.wrapping_add(6u32)", true, kept),
             ("n.wrapping_add(5u32)", false, kept),
             ("n.wrapping_add(6u32)", true, kept),
         ] {
@@ -9968,28 +10007,41 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             kept,
         ),
         (&[], base, kept),
-        // another name of the function that callers are expanded with
-        (&[("tail", "use self::apply as given;")], base, new),
-        (&[], base, new),
+        // another name of the function that takes a callback
+        (&[("tail", "use self::apply as given;")], base, kept),
+        (&[], base, kept),
         // another test, in front of the one that writes a callback
         (&[("head", "#[test] fn totally() {}")], base, kept),
         (&[], base, kept),
         // Functions change places. The one that is in front now is as if
-        // written anew: `user`, which is expanded together with another
-        // function, then `plain`, which the test calls.
+        // written anew: `user`, which writes a callback, then `plain`, which
+        // the test calls.
         (
             &[
                 ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
                 ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
             ],
             base,
-            new,
+            own,
         ),
         (&[], base, [(1, 1), (1, 0)]),
-        // what every caller is expanded with, and a type
+        // the body of what takes a callback, then its signature with the
+        // caller, and a type
         (
             &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
             base + 5,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[
+                ("apply", "fn apply(f: |u32, u32| -> u32) -> u32 { f(2u32, 1u32) }"),
+                (
+                    "user",
+                    "fn user(n: u32) -> u32 { apply([n] |x, y| x.wrapping_mul(n).wrapping_add(y)) }",
+                ),
+            ],
+            base + 1,
             new,
         ),
         (&[], base, new),
@@ -10029,16 +10081,16 @@ fn chapter13_live_callbacks_report_the_places_of_the_edited_file() {
     };
     let args = ["test", "--session", "--timings"];
     let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
-    let (kept, new) = ((1, 0), (0, 1));
+    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let closure = "apply([n, f] |x| { let _x = x; f(n) == 2u32 })";
     let spaced = "apply([n, f] |x| {\n\n let _x = x;   f(n) == 2u32 })";
     for (edited, closure, expansions) in [
         ("n", closure, new),
         ("n.wrapping_add(1u32)", closure, kept),
         ("let m = n;\n\n m", closure, kept),
-        ("let m = n;\n\n m", spaced, new),
+        ("let m = n;\n\n m", spaced, own),
         ("n", spaced, kept),
-        ("n", closure, new),
+        ("n", closure, own),
     ] {
         let text = file(edited, closure);
         w.write("src/lib.prvb", &text);
@@ -15468,41 +15520,99 @@ fn main() {}
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }
 
+/// The body of a function that takes a closure is followed as well where
+/// a trait or a specification states its signature again, and what is
+/// wrong with the closure there is reported as in a fresh build.
 #[test]
-fn chapter13_live_some_recovers_after_cycle() {
+fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
-    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
-    let mut command = w.command(&["test", "--session", "--timings", "report"]);
-    command.env("PROVERB_KV_DIR", w.0.join("db"));
-    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    for body in ["h4()", "5u32", "6u32"] {
-        w.write(
-            "src/lib.prvb",
-            format!(
-                "trait Show {{ fn show(&self) -> u32; }}
-             impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
-             fn h0() -> Some<|S: Show| -> S> {{ let x: Some<|S: Show| -> S> = h1(); x }}
-             fn h1() -> Some<|S: Show| -> S> {{ 1u32 }}
-             fn h4() -> Some<|S: Show| -> S> {{ {body} }}
-             #[test] fn report() -> Result<(),u32> {{ Err(h0().show()) }}"
-            ),
-        );
+    w.write("Proverb.toml", "[package]\nname = \"stated\"\n");
+    let file = |method: &str, function: &str, inner: &str| {
+        format!(
+            "mod inner;
+             spec mod api {{ pub fn given(x: u32, f: |u32| -> u32) -> u32; }}
+             impl mod api {{ fn given(x: u32, f: |u32| -> u32) -> u32 {{ {inner} }} }}
+             trait Fed {{ fn fed(&self, f: |u32| -> u32) -> u32; }}
+             struct Held {{ n: u32 }}
+             impl Fed for Held {{ fn fed(&self, f: |u32| -> u32) -> u32 {{ {method} }} }}
+             fn apply(f: |u32| -> u32) -> u32 {{ {function} }}
+             #[test] fn total() -> Result<(), u32> {{
+                 let held = Held {{ n: 3u32 }};
+                 let k = 1u32;
+                 let a = held.fed([k] |x| x.wrapping_add(k));
+                 let b = apply([k] |x| x.wrapping_mul(k)).wrapping_add(inner::twice(5u32));
+                 Err(a.wrapping_add(b).wrapping_add(api::given(7u32, [k] |x| x.wrapping_add(k))))
+             }}"
+        )
+    };
+    let twice = |by: u32| {
+        format!("pub fn twice(n: u32) -> u32 {{ crate::apply([n] |x| x.wrapping_add({by}u32)) }}")
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let base = ["f(self.n)", "f(2u32)", "f(x)"];
+    let stored = "let kept = (f, 1u32); 1u32";
+    for (i, ([method, function, inner], by)) in [
+        (base, 0),
+        ([base[0], "f(3u32)", base[2]], 0),
+        ([base[0], "f(3u32)", base[2]], 7),
+        (["f(4u32)", base[1], base[2]], 0),
+        ([base[0], "f(5u32)", base[2]], 0),
+        ([base[0], base[1], "f(x).wrapping_add(1u32)"], 0),
+        (base, 9),
+        ([stored, base[1], base[2]], 9),
+        (base, 9),
+        ([base[0], stored, base[2]], 9),
+        (base, 9),
+        ([base[0], base[1], stored], 9),
+        ([base[0], base[1], "f(x, x)"], 9),
+        (base, 9),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/lib.prvb", file(method, function, inner));
+        w.write("src/inner.prvb", twice(by));
         let (events, done) = request();
-        if body == "h4()" {
-            assert!(
-                format!("{events:?}{done:?}").contains("P0298"),
-                "{events:?} {done:?}"
-            );
-        } else {
-            assert!(
-                events
-                    .iter()
-                    .any(|e| e["event"] == "finished" && e["code"] == 1),
-                "{events:?}"
-            );
+        let alone = Workspace::new();
+        fs::create_dir(alone.0.join("src")).unwrap();
+        for name in ["Proverb.toml", "src/lib.prvb", "src/inner.prvb"] {
+            fs::copy(w.0.join(name), alone.0.join(name)).unwrap();
         }
+        let command = alone.command(&args);
+        let (mut other, mut fresh) = live_session(command, alone.0.join("stderr"));
+        let (expected, _) = fresh();
+        drop(fresh);
+        other.wait().unwrap();
+        let said = |events: &[Value]| {
+            let told = events
+                .iter()
+                .filter(|e| e["event"] == "finished" || e["code"].is_string());
+            let told = told.map(|e| {
+                let at = &e["primary"];
+                (
+                    e["code"].clone(),
+                    e["message"].clone(),
+                    at["start"].clone(),
+                    at["end"].clone(),
+                )
+            });
+            told.collect::<Vec<_>>()
+        };
+        let counts = revision_counts(done["stages"].as_array().unwrap(), "callback-expansion");
+        // No other function is expanded again. The one that a trait or a
+        // specification states still takes the whole package.
+        if matches!(i, 1 | 2) {
+            assert_eq!(counts, [(1, 1)], "{i}");
+        }
+        assert_eq!(
+            said(&events),
+            said(&expected),
+            "{i}: {method}; {function}; {inner}; {by}"
+        );
+        assert!(!said(&events).is_empty(), "{events:?}");
     }
     drop(request);
-    assert_eq!(child.wait().unwrap().code(), Some(1));
+    child.wait().unwrap();
 }
