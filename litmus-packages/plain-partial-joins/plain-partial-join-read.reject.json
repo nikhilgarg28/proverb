@@ -1,0 +1,17 @@
+{
+  "question": "Can a field be used after differently moved plain shapes meet?",
+  "spec": [
+    "values.open.join",
+    "core.check.join"
+  ],
+  "rfc": "0203",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nstruct Pair {\n    a: Guard,\n    b: Guard,\n}\n\nfn consume(_g: Guard) {}\n\nfn read_after_join(c: bool, p: Pair) {\n    if c {\n        consume(p.a);\n    } else {\n        consume(p.b);\n    }\n    consume(p.a);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "this value is no longer available on every path"
+  }
+}
