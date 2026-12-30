@@ -13288,6 +13288,39 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => {}
             }
         }
+        // `snap!(x).m()` on a type parameter finds the method of a bound
+        // that takes a snapshot (`logic.method.lookup`)
+        if self.logic
+            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
+            && let target = self.tys.at(args_of_snap, 0)
+            && matches!(self.kind(target), Kind::Param(_) | Kind::Associated(..))
+        {
+            let candidates = self.bound_methods(target, &name);
+            if let [(fid, bound)] = candidates.as_slice() {
+                let f = &self.cx.sigs.fns[fid.0 as usize];
+                let takes_snapshot = f.logic
+                    && f.receiver.is_some()
+                    && f.written_receiver.is_some_and(|t| {
+                        matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
+                    });
+                if takes_snapshot && self.visible(f.vis, f.visibility_file) {
+                    let application = std::iter::once(bound.receiver)
+                        .chain(bound.arguments.iter().copied())
+                        .collect::<Vec<_>>();
+                    return self.call_signature(
+                        n,
+                        *fid,
+                        name_tok,
+                        &args,
+                        Some((rty, recv)),
+                        Some(&application),
+                    );
+                }
+            }
+        }
+        // the model's method, where the value's type has no logic method
+        // that takes what is written (`logic.method.lookup`)
+        let rty = self.model_with_method(rty, &name).unwrap_or(rty);
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -13817,6 +13850,57 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .primitive_methods
                 .get(&k)
                 .is_some_and(|m| m.contains_key(name)),
+        }
+    }
+
+    /// The model of `ty` where a call in logical code finds `name` there
+    /// and not on `ty` itself (`logic.method.lookup`): a logic method that
+    /// takes a plain name. A run-time method is no candidate.
+    fn model_with_method(&mut self, ty: Ty, name: &str) -> Option<Ty> {
+        // what the compiler gives a sequence or a float stays theirs
+        let builtin = match self.kind(ty) {
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str => {
+                matches!(name, "len" | "update" | "splice")
+            }
+            Kind::Float(_) => name == "to_bits",
+            _ => false,
+        };
+        if !self.logic || builtin || self.has_plain_logic_method(ty, name) {
+            return None;
+        }
+        let model = self
+            .model_projection(ty)
+            .or_else(|| self.scalar_model(ty, false))?;
+        (model != ty && self.has_plain_logic_method(model, name)).then_some(model)
+    }
+
+    /// Whether `ty` declares a logic method `name` whose receiver takes a
+    /// plain name: `self` or `self: ModelOf<Self>`.
+    fn has_plain_logic_method(&mut self, ty: Ty, name: &str) -> bool {
+        let sigs = self.cx.sigs;
+        let plain = |f: &FnId| {
+            let f = &sigs.fns[f.0 as usize];
+            f.name == name
+                && f.logic
+                && f.receiver.is_some()
+                && !f.written_receiver.is_some_and(|t| {
+                    matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
+                })
+        };
+        match self.kind(ty) {
+            Kind::Adt(id, _) => sigs
+                .impls_of
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .any(|i| sigs.impls[i.0 as usize].methods.iter().any(plain)),
+            k => sigs
+                .primitive_methods
+                .get(&k)
+                .and_then(|m| m.get(name))
+                .into_iter()
+                .flatten()
+                .any(|(f, _)| plain(f)),
         }
     }
 
