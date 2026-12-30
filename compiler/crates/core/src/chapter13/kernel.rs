@@ -6965,11 +6965,8 @@ impl<'p> Kernel<'p> {
                 let ty = declared(&self.program.inductives, name)
                     .map(|i| &i.r#type)
                     .or_else(|| {
-                        self.program
-                            .definitions
-                            .iter()
-                            .find(|d| d.name == name)
-                            .map(|d| &d.r#type)
+                        let defs = &self.program.definitions;
+                        Some(&defs.get(defs.position(name)?)?.r#type)
                     });
                 let Some(ty) = ty else { return Some(1) };
                 let mut ty = &**ty;
