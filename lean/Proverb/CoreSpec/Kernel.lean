@@ -242,6 +242,32 @@ def Fields.anyVar (p : String → Bool) : Fields → Bool
 end
 
 mutual
+/-- Part of the term stands for something that has no term. -/
+def KTm.anyUnrepresented : KTm → Bool
+  | .unrepresented _ => true
+  | .app f a => f.anyUnrepresented || a.anyUnrepresented
+  | .lam d b | .pi d b => d.anyUnrepresented || b.anyUnrepresented
+  | .letE A v b => A.anyUnrepresented || v.anyUnrepresented || b.anyUnrepresented
+  | .field t _ | .isBool t _ => t.anyUnrepresented
+  | .setField t _ v => t.anyUnrepresented || v.anyUnrepresented
+  | .record s vs | .variant s _ vs => s.anyUnrepresented || vs.anyUnrepresented
+  | .shapeTy s => s.anyUnrepresented
+  | .cases s t R _ arms => s.anyUnrepresented || t.anyUnrepresented || R.anyUnrepresented || arms.anyUnrepresented
+  | .model t R => t.anyUnrepresented || R.anyUnrepresented
+  | _ => false
+def KTms.anyUnrepresented : KTms → Bool
+  | .nil => false
+  | .cons t rest => t.anyUnrepresented || rest.anyUnrepresented
+def Shape.anyUnrepresented : Shape → Bool
+  | .scalar A | .proof A => A.anyUnrepresented
+  | .record _ fs => fs.anyUnrepresented
+  | .named _ as => as.anyUnrepresented
+def Fields.anyUnrepresented : Fields → Bool
+  | .nil => false
+  | .cons _ s rest => s.anyUnrepresented || rest.anyUnrepresented
+end
+
+mutual
 /-- The constants the term writes, each occurrence counted. -/
 def KTm.constCount : KTm → Nat
   | .const .. => 1
@@ -4629,8 +4655,9 @@ def inferUnder (P : Program) (types : List Entry) (t : KTerm) : Except String KT
 
 /-- Check both images even for unused arguments. A proof type (Sort 0)
 counts as ordinary. Lowering and inference must succeed at either mark. -/
-def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
+partial def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : List Ty) : Bool :=
   Id.run do
+    let written := L
     let L := scopeContext P ++ L
     let (names, types) := telescope P.types L
     for (q, T) in ps.zip ts do
@@ -4645,15 +4672,23 @@ def levelsOk (P : Program) (L : List (String × KTy)) (ps : List TyParam) (ts : 
         if let some tr := P.traits.find? (·.name == n) then
           if tr.assocs.contains a && !tr.markedAssocs.contains a &&
               implementsTy P receiver n args then continue
-      -- A runtime type with no snapshot or model has no logical
-      -- argument. Any image supplied must still lower and type-check.
-      if (shapeOfTy P fuel T).isNone && (modelOfTy P fuel T).isNone then
-        match T with
-        | .fnPtr .. | .externFn .. => continue
-        | .named n .. =>
-          if P.structs.any (·.name == n) || P.enums.any (·.name == n) then continue
-        | _ => return false
-      for A in [image P T, modelImage P T] do
+      -- A function pointer, and what holds one, has no snapshot type, so no
+      -- term is given for it. The same goes for a model that would name one.
+      -- A tuple, an array and a slice then answer for their parts. The
+      -- arguments of a declared type are checked where it is written.
+      -- Any image supplied must still lower and type-check.
+      let snap := (shapeOfTy P fuel T).map Shape.asType
+      let model := (modelOfTy P fuel T).filter fun M => snap.isSome || !M.anyUnrepresented
+      if snap.isNone then
+        let parts := fun (Ts : List Ty) => levelsOk P written (Ts.map fun _ => q) Ts
+        let fits := match T with
+          | .fnPtr .. | .externFn .. => true
+          | .named n .. => P.structs.any (·.name == n) || P.enums.any (·.name == n)
+          | .tuple Ts .. => parts Ts
+          | .array U _ | .slice U => parts [U]
+          | _ => false
+        unless fits do return false
+      for A in snap.toList ++ model.toList do
         let .ok a := lower P.types L names [] A | return false
         let .ok (.sort u) := inferUnder P types a | return false
         unless q.anyLevel do
