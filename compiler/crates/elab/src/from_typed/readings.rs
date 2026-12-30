@@ -13,7 +13,7 @@ use super::term::Tm;
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::Relations;
 use proverb_store::fx::FxMap;
-use proverb_store::terms::{Layer, Store, keeps_all};
+use proverb_store::terms::{Id, Layer, Store, keeps_all};
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -27,6 +27,16 @@ struct Memory {
     readings: Readings,
     walked: Walked,
     table: Table,
+    has: Parts,
+}
+
+/// Of the terms asked about, whether something is in them.
+#[derive(Default)]
+pub(super) struct Parts {
+    /// A call of an `open` fn.
+    pub open: FxMap<Id, bool>,
+    /// A value of a type without a snapshot type.
+    pub unrepresented: FxMap<Id, bool>,
 }
 
 /// `f` with what the search keeps.
@@ -73,6 +83,17 @@ pub(super) fn tabled<R>(
     let out = f(st, &mut table);
     keeping(k, st, |kept, _| kept.table = table);
     out
+}
+
+/// `f` with what is known of the parts of terms. It is the same for all goals
+/// of a program, so each term is read once, not once for each goal that has it
+/// in scope.
+pub(super) fn parts<R>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    f: impl FnOnce(&Store, &mut Parts) -> R,
+) -> R {
+    keeping(k, st, |kept, st| f(st, &mut kept.has))
 }
 
 /// What was read in the last scope asked for.

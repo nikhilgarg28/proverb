@@ -42,3 +42,10 @@ An array with its elements written out, `[1, 2, ..]`.
 
 Found while fixing a stack overflow on slices of arrays with 10,000
 elements.
+
+### 2026-12-30, the build of RFC 0214
+
+The kernel reads the element directly, so the program above checks in 0.06 s
+with 100 and with 1,000,000 elements. `prove!(r === 41)` is refused in 0.05 s at
+100. At 1,000,000 it took 6.6 s in the one run made, which also started the
+compiler's daemon. That run has to be repeated before this closes.

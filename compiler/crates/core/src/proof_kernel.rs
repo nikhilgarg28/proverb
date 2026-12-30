@@ -306,6 +306,9 @@ struct Admitted {
     /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
     /// the kernel computes natively on two numerals.
     native: bool,
+    /// Exactly the prelude's definition of one of
+    /// [`prelude::LIST_OPERATIONS`], which [`Kernel::native_element`] reads.
+    list_operation: bool,
 }
 
 impl Reach for Admitted {
@@ -456,6 +459,8 @@ struct Kernel {
     /// term here was not checked, so `infer` never takes its answer here.
     known_types: Memo<(Id, bool), Id>,
     normalized: Memo<Id, Id>,
+    /// The length of each list that [`Kernel::known_length`] found one of.
+    lengths: Memo<Id, Id>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
@@ -467,9 +472,9 @@ struct Kernel {
     // entries from ordinary kernel checking (or populate that cache).
     comparison_normalized: Memo<Id, Id>,
     preserve_definitions: bool,
-    /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
-    /// computed natively: only in tests that compare the two.
-    unfold_quotients: bool,
+    /// `Nat.div` and `Nat.mod` of numerals, and `List.get` at one, are
+    /// unfolded rather than computed natively: only in tests that compare the two.
+    unfold_native: bool,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
@@ -546,6 +551,7 @@ impl Kernel {
         self.inferred.mark();
         self.known_types.mark();
         self.normalized.mark();
+        self.lengths.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
         self.closed_over.mark();
@@ -575,6 +581,7 @@ impl Kernel {
         self.inferred.back();
         self.known_types.back();
         self.normalized.back();
+        self.lengths.back();
         self.comparison_normalized.back();
         self.compared.back();
         self.closed_over.back();
@@ -623,6 +630,7 @@ impl Kernel {
         self.inferred.forget_past(kept);
         self.known_types.forget_past(kept);
         self.normalized.forget_past(kept);
+        self.lengths.forget_past(kept);
         self.comparison_normalized.forget_past(kept);
         self.compared.forget_past(kept);
         self.closed_over.forget_past(kept);
@@ -1647,15 +1655,191 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
+    /// Whether `e` applies a constructor of `List` or a list operation that
+    /// [`Self::native_element`] looks through.
+    fn is_list_form(&self, e: Id) -> bool {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, _) = self.node(head) else {
+            return false;
+        };
+        match name.as_str() {
+            "List.Cons" => args.len() == 3,
+            "List.modify" => args.len() == 4 && self.is_native_list(&name),
+            "List.replicate" | "List.take" | "List.drop" => {
+                args.len() == 3 && self.is_native_list(&name)
+            }
+            _ => false,
+        }
+    }
+    fn is_native_list(&self, name: &str) -> bool {
+        self.definitions.get(name).is_some_and(|d| d.list_operation)
+    }
+    /// `List.get T l i h` for a numeral `i`, where `l` is written out down to
+    /// the element, when the admitted definitions are the prelude's: the same
+    /// value its unfolding reaches, without a term for each cell on the way.
+    ///
+    /// It goes from the last operation on the list to the first, and follows
+    /// where the element at `i` comes from:
+    ///
+    /// | List | Its element at `i` |
+    /// |---|---|
+    /// | `Cons x r` | `x` at `0`, else that of `r` at `i - 1` |
+    /// | `modify l j f` | `f` of that of `l` at `i` if `j = i`, else that of `l` at `i` |
+    /// | `replicate n v` | `v` if `i < n` |
+    /// | `take n l` | that of `l` at `i` if `i < n` |
+    /// | `drop n l` | that of `l` at `n + i` |
+    ///
+    /// Anything else, such as a list variable or an index that is no numeral,
+    /// is left to the unfolding.
+    fn native_element(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
+        let Node::Constant(name, _) = self.node(head) else {
+            return Ok(None);
+        };
+        if name.as_str() != "List.get" || args.len() < 4 {
+            return Ok(None);
+        }
+        for operation in prelude::LIST_OPERATIONS {
+            self.read_in(operation)?;
+        }
+        if !self.is_native_list(&name) {
+            return Ok(None);
+        }
+        let Some(mut at) = self.known_number(args[2])? else {
+            return Ok(None);
+        };
+        let mut list = args[1];
+        // the functions written over the element, the last one first
+        let mut over = vec![];
+        let element = loop {
+            list = self.whnf_until(list, Self::is_list_form)?;
+            if !self.is_list_form(list) {
+                return Ok(None);
+            }
+            let (head, parts) = self.spine(list);
+            let Node::Constant(name, _) = self.node(head) else {
+                return Ok(None);
+            };
+            match name.as_str() {
+                "List.Cons" => {
+                    if at.is_zero() {
+                        break parts[1];
+                    }
+                    at -= 1u32;
+                    list = parts[2];
+                }
+                "List.modify" => {
+                    let Some(i) = self.known_number(parts[2])? else {
+                        return Ok(None);
+                    };
+                    if i == at {
+                        let f = self.whnf(parts[3])?;
+                        // A value written past the end is not in the list.
+                        if let Node::Lam(_, body) = self.node(f)
+                            && self.binders(body) == 0
+                            && self.known_length(parts[1])?.is_some_and(|n| at < n)
+                        {
+                            break body;
+                        }
+                        over.push(f);
+                    }
+                    list = parts[1];
+                }
+                "List.replicate" => {
+                    if self.known_number(parts[1])?.is_none_or(|n| n <= at) {
+                        return Ok(None);
+                    }
+                    break parts[2];
+                }
+                "List.take" => {
+                    if self.known_number(parts[1])?.is_none_or(|n| n <= at) {
+                        return Ok(None);
+                    }
+                    list = parts[2];
+                }
+                _ => {
+                    let Some(n) = self.known_number(parts[1])? else {
+                        return Ok(None);
+                    };
+                    at += n;
+                    list = parts[2];
+                }
+            }
+        };
+        let mut element = element;
+        while let Some(f) = over.pop() {
+            element = self.apps(f, &[element]);
+        }
+        Ok(Some(self.apps(element, &args[4..])))
+    }
+    /// The value of `e`, where it is a numeral.
+    fn known_number(&mut self, e: Id) -> Result<Option<BigUint>> {
+        let e = self.whnf(e)?;
+        Ok(match self.node(e) {
+            Node::Nat(n) => Some(self.number(n).into_owned()),
+            _ => None,
+        })
+    }
+    /// The length of `list`, where it is written out down to a list of
+    /// copies or to its end. What is found for the lists on the way is kept,
+    /// so that reads after each of many writes don't go over all of them.
+    fn known_length(&mut self, mut list: Id) -> Result<Option<BigUint>> {
+        let mut over = vec![];
+        let mut length = loop {
+            if let Some(&n) = self.lengths.get(&list) {
+                break self.known_number(n)?;
+            }
+            let form = self.whnf_until(list, Self::is_list_form)?;
+            let (head, parts) = self.spine(form);
+            let Node::Constant(name, _) = self.node(head) else {
+                break None;
+            };
+            match name.as_str() {
+                "List.Nil" => break Some(BigUint::zero()),
+                _ if !self.is_list_form(form) => break None,
+                "List.replicate" => break self.known_number(parts[1])?,
+                _ => {}
+            }
+            over.push((list, name, parts));
+            list = match over.last() {
+                Some((_, name, parts)) if *name == "List.modify" => parts[1],
+                Some((_, _, parts)) => parts[2],
+                None => break None,
+            };
+        };
+        while let Some((list, name, parts)) = over.pop() {
+            let Some(n) = length else { break };
+            let n = match name.as_str() {
+                "List.Cons" => n + 1u32,
+                "List.modify" => n,
+                cut => {
+                    let Some(at) = self.known_number(parts[1])? else {
+                        return Ok(None);
+                    };
+                    let first = at.min(n.clone());
+                    if cut == "List.take" { first } else { n - first }
+                }
+            };
+            let kept = self.mk_nat(n.clone());
+            self.lengths.insert(list, kept);
+            length = Some(n);
+        }
+        Ok(length)
+    }
     /// One step of a call: its function, where that reduces to nested ones,
     /// with as many arguments put into the body as it takes, in one pass; or
     /// a primitive's reduction.
     fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        if !self.unfold_quotients
+        if !self.unfold_native
             && let Some(quotient) = self.native_quotient(head, &args)?
         {
             return Ok(Some(quotient));
+        }
+        if !self.unfold_native
+            && !self.preserve_definitions
+            && let Some(element) = self.native_element(head, &args)?
+        {
+            return Ok(Some(element));
         }
         let function = self.whnf(head)?;
         let (mut body, mut taken) = (function, 0);
@@ -2731,6 +2915,7 @@ impl Kernel {
         };
         let ty = self.input_shared(&d.r#type, d.level_params)?;
         let value = self.input_shared(&d.value, d.level_params)?;
+        let list_operation = !d.opaque_body && prelude::defines_list_operation(&d);
         self.definitions.insert(
             d.name.clone(),
             Admitted {
@@ -2740,6 +2925,7 @@ impl Kernel {
                 opaque: d.opaque_body,
                 params: d.level_params,
                 native: false,
+                list_operation,
             },
         );
         Ok(())
@@ -2809,6 +2995,7 @@ impl Kernel {
                 opaque: d.opaque_body,
                 params: d.level_params,
                 native,
+                list_operation: !d.opaque_body && prelude::defines_list_operation(d),
             },
         );
     }
@@ -3609,7 +3796,7 @@ impl CheckedLogicEnv {
             inductive_types: k.inductive_types.clone(),
             ctor_of: k.ctor_of.clone(),
             preserve_definitions: k.preserve_definitions,
-            unfold_quotients: k.unfold_quotients,
+            unfold_native: k.unfold_native,
             lineage: k.lineage.clone(),
             ..Kernel::default()
         }
@@ -4472,7 +4659,7 @@ mod quotient_tests {
     fn agree() {
         let mut native = Kernel::default();
         let mut unfolded = Kernel {
-            unfold_quotients: true,
+            unfold_native: true,
             ..Kernel::default()
         };
         for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
@@ -4513,6 +4700,122 @@ mod quotient_tests {
                 let slow = quotient(&mut unfolded, name, a, b);
                 assert_eq!(fast, slow, "{name} {a} {b}");
             }
+        }
+    }
+
+    /// Reading an element natively gives what unfolding the prelude's
+    /// definitions does, for every list of up to three operations, and is
+    /// left to the unfolding where the element is not there.
+    #[test]
+    fn native_elements_agree_with_the_definitions() {
+        let admitted = |unfold_native| {
+            let mut k = Kernel {
+                unfold_native,
+                ..Kernel::default()
+            };
+            let prelude = crate::chapter13::prelude();
+            for i in prelude.inductives.iter().filter(|i| i.name == "List") {
+                k.admit_inductive(i).unwrap();
+            }
+            for d in prelude.definitions.iter() {
+                let admitted = k.admit(&Arc::new(d.clone()));
+                // the others may need more of the prelude than is here
+                assert!(
+                    admitted.is_ok() || !d.name.starts_with("List."),
+                    "{}",
+                    d.name
+                );
+                if d.name == "List.replicate" {
+                    break;
+                }
+            }
+            k
+        };
+        let (mut native, mut unfolded) = (admitted(false), admitted(true));
+        for name in prelude::LIST_OPERATIONS {
+            assert!(native.is_native_list(name), "{name}");
+        }
+        let c = |name: &str, levels: Vec<u32>| Term::Constant {
+            name: name.into(),
+            levels: levels.into_iter().map(Level::Num).collect(),
+        };
+        let call = |f: Term, args: Vec<Term>| {
+            args.into_iter().fold(f, |f, a| Term::App {
+                r#fn: Box::new(f),
+                arg: Box::new(a),
+            })
+        };
+        let nat = || c("Nat", vec![]);
+        let n = |n: u32| Term::Nat {
+            value: n.to_string(),
+        };
+        let op = |name: &str, args: Vec<Term>| {
+            let args = [nat()].into_iter().chain(args).collect();
+            call(c(name, vec![1]), args)
+        };
+        let succ = || c("Nat.succ", vec![]);
+        let nine = || Term::Lam {
+            domain: Box::new(nat()),
+            body: Box::new(n(9)),
+        };
+        let written = (0..4).rev().fold(op("List.Nil", vec![]), |l, x| {
+            op("List.Cons", vec![n(10 * x), l])
+        });
+        let mut lists = vec![written, op("List.replicate", vec![n(4), n(7)])];
+        let mut last = lists.clone();
+        for _ in 0..3 {
+            let mut next = vec![];
+            for l in &last {
+                for i in [0, 1, 3, 5] {
+                    next.push(op("List.modify", vec![l.clone(), n(i), succ()]));
+                    next.push(op("List.modify", vec![l.clone(), n(i), nine()]));
+                }
+                for i in [1, 3] {
+                    next.push(op("List.take", vec![n(i), l.clone()]));
+                    next.push(op("List.drop", vec![n(i), l.clone()]));
+                }
+            }
+            lists.extend(next.iter().cloned());
+            last = next;
+        }
+        // a value written past the end, which a proof of `False` could read
+        for l in [
+            op("List.Nil", vec![]),
+            op("List.replicate", vec![n(3), n(7)]),
+        ] {
+            lists.push(op("List.modify", vec![l, n(3), nine()]));
+        }
+        let mut read = 0;
+        for l in &lists {
+            for i in 0..5 {
+                // the bound is not looked at by either
+                let get = op("List.get", vec![l.clone(), n(i), n(0)]);
+                let value = |k: &mut Kernel| {
+                    let e = k.input(&get).unwrap();
+                    let v = k.whnf(e).unwrap();
+                    match k.node(v) {
+                        Node::Nat(n) => Some(k.number(n).into_owned()),
+                        _ => None,
+                    }
+                };
+                let fast = value(&mut native);
+                assert_eq!(fast, value(&mut unfolded), "{l:?} at {i}");
+                read += u32::from(fast.is_some());
+            }
+        }
+        assert!(read > 1000, "{read}");
+    }
+
+    /// An operation of the same name with another body is unfolded.
+    #[test]
+    fn a_different_list_operation_is_not_native() {
+        let prelude = crate::chapter13::prelude();
+        for name in prelude::LIST_OPERATIONS {
+            let d = prelude.definitions.iter().find(|d| d.name == name).unwrap();
+            assert!(prelude::defines_list_operation(d));
+            let mut other = d.clone();
+            other.value = d.r#type.clone();
+            assert!(!prelude::defines_list_operation(&other), "{name}");
         }
     }
 
