@@ -1590,6 +1590,11 @@ pub struct UsingHead {
     /// borrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<(TyId, LocalId)>,
+    /// The type of what entering hands on to leaving, of a scope entered
+    /// during a period (`ops.using.kept`). No name in the source stands for
+    /// the value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<TyId>,
     /// A tuple of scopes is entered as its components, left to right
     /// (`gen.scope.tuple`): each one's head, with its own key and held
     /// value, `key` being the tuple of their keys. Empty for any other
