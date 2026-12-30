@@ -1,6 +1,6 @@
 # RFC 0213: a constant of a type parameter as a length
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -46,7 +46,7 @@ enum ConstArg {
 `types.arg.const.same` asks. In a proof the constant is its logic fn of [RFC 0210](0210-constants-in-the-core.md), so `b.len() === C::BLOCK` holds for a `b: [u8; C::BLOCK]`.
 
 **When it becomes a value.** As soon as its arguments are known. The compiler hands the core a table of values, and the kernel checks each against the constant's
-definition by computation, after the check for circles. So `pad<Aes>(b)` takes a `[u8; 16]`, and the compiler's arithmetic is not trusted.
+definition by computation, after the check for circles. Sizes in it are worked out by the kernel, not taken from the compiler. So `pad<Aes>(b)` takes a `[u8; 16]`, and the compiler's arithmetic is not trusted.
 
 **No circles.** Nikhil chose on 2026-12-30 that the core follows these itself. It starts from every declaration with its parameters unknown, goes to everything it names at the arguments given there, and
 refuses the program if a constant, a static or a type *needs* itself at the same arguments. A pointer to a type names it but doesn't need it, so lists and trees stay fine. All of this is as `const.eval.order`
@@ -57,7 +57,7 @@ constants, sizes, lengths and logical code, but only if the program or one of it
 type parameter, and RFC 0210's rules are enough.
 
 **One more circle.** Making a trait value hides a type, and code that opens it can ask for the size of a type that the hidden one leads to, such as `size_of<<C::Un as Tr2>::Z>()`.
-RFC 0138 follows only the constants of such a type. If the circle lies in an associated type, the program would be accepted with a size that doesn't exist. So the associated types are followed too, in
+RFC 0138 follows only the constants of such a type. If the circle lies in an associated type, the program would be accepted with a size that doesn't exist. The same goes for a type given to a generic method of a trait value. So the associated types are followed too, in
 the type checker as well.
 
 **Why this should be enough.** `needed_have_values` in the [Lean model](../../spikes/constant-values/README.md) proves the main step: if everything that a program names can be worked out, there are
@@ -78,7 +78,7 @@ The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
 | `core.check.const.arg` | `litmus-packages/constants/trait-constant-argument.accept.json`, `litmus-packages/constants/trait-constant-argument-fixed.reject.json` |
 | `core.check.const.value` | `litmus-packages/constants/trait-constant-argument.accept.json`, `litmus-packages/constants/trait-constant-argument-wrong.reject.json` |
 | `core.check.const.order` | `litmus-packages/constants/size-chain.accept.json`, `litmus-packages/constants/size-behind-pointer-of-parameter.accept.json`, `litmus-packages/constants/size-circle-unused.accept.json`, `litmus-packages/constants/size-circle.reject.json`, `litmus-packages/constants/size-circle-in-proof.reject.json` |
-| `const.eval.order` | `litmus-packages/constants/state-of-itself.accept.json`, `litmus-packages/constants/size-circle-hidden.reject.json` |
+| `const.eval.order` | `litmus-packages/constants/state-of-itself.accept.json`, `litmus-packages/constants/size-circle-hidden.reject.json`, `litmus-packages/constants/size-circle-hidden-call.reject.json` |
 
 The build adds programs in `litmus-chapter13/` for each rule, since the type checker refuses most wrong programs before the core sees them.
 

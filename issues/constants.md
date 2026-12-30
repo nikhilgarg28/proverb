@@ -177,5 +177,6 @@ A Lean model of it showed one more circle, through a supertrait. Nikhil agreed t
 [decision](../design/decisions/rfc-0211-accepted.md)).
 
 `[u8; C::BLOCK]` was in its first draft. A size may need a constant that needs that size, and two reviews broke every
-rule that judges one declaration at a time. It gets RFC 0213. Nikhil chose that the core follows the arguments of a whole program
-itself, as `const.eval.order` does (17:51 UTC).
+rule that judges one declaration at a time. It gets [RFC 0213](../design/rfcs/0213-lengths-from-constants.md). Nikhil chose that the core follows the arguments of a whole program
+itself, as `const.eval.order` does (17:51 UTC). Open for
+Nikhil: whether to accept RFC 0213.

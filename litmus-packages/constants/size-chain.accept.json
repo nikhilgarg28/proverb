@@ -11,6 +11,6 @@
   },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "trait Int { const LEN: usize; type Unsigned: Int; }\nstruct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }\nstruct Pad<C> { c: C }\nstruct K {}\nimpl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }\nimpl Int for K { const LEN: usize = 1; type Unsigned = Pad<u32>; }\nfn main() -> usize { size_of<Buf<K>>() }\n"
+    "app/src/main.prvb": "trait Int { const LEN: usize; type Unsigned: Int; }\nstruct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }\nstruct Pad<C> { c: C }\nstruct K {}\nimpl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }\nimpl Int for K { const LEN: usize = 1; type Unsigned = Pad<u32>; }\nfn size() -> usize { size_of<Buf<K>>() }\nfn main() -> u32 { 0 }\n"
   }
 }

@@ -694,9 +694,10 @@ struct Tag<const K: Kind> {}                          // reject: `Kind` needs `T
 r[core.check.const.value]
 A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
 core gets the values in a table, from a constant and its arguments to the value. For each entry the
-kernel checks by computation that the constant's model at these arguments is the value, where a constant and a size that this
-needs are read from the table too. So the arithmetic that found the value is not trusted. This happens after `core.check.const.order` has accepted the program, so it
-ends. A constant that is not in the table is the same only as itself, and an instance that needs its value is refused, as for a hidden
+kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
+needs is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. This happens after
+`core.check.const.order` has accepted the program, so it
+ends. Nothing that a program proves counts until its walk and every entry have passed. A constant that is not in the table is the same only as itself, and an instance that needs its value is refused, as for a hidden
 type (`types.arg.const.hidden`).
 
 r[core.check.const.order]
@@ -705,10 +706,11 @@ What a declaration names, what it needs, where the walk starts, which arguments 
 what stands behind a pointer, but a pointer needs nothing. These points are added:
 
 - The proofs in a declaration are those that the core checks, so a proof that a search has found is among them.
-- A constant as a const argument is followed as that constant at its arguments, also where its value is known.
+- A constant as a const argument is named and needed, also where its value is known. Instances are told apart by its value in the table, as
+  [gen.recursion](17-generic-declarations.md) says.
 - An unknown type is known by every equality that the core's comparison of types uses there.
-- Where a trait value is made, the associated types that its member tables and type records lead to are named as well,
-  and `const.eval.order` is revised in this point.
+- `const.eval.order` is revised in one point: where a trait value is made, the associated types that its member tables and type records lead to are
+  named as well. So are those of the types given to a method's own type parameters where it is called through a trait value.
 
 ```
 trait Int { const LEN: usize; type Unsigned: Int; }
