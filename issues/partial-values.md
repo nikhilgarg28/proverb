@@ -185,10 +185,9 @@ Waits for: PR 994, and the accepted RFC.
 The one step that adds something trusted: the erased function
 `slot_image` in `std::partial`, as `partial.slot.convert` of RFC 0216 writes it. The
 core gets no conversion rule. `never_wraps` in
-`std/sync/counting.prvb` is the model for such a function. PR 994 needs two changes for
-it: its relation has to allow a `T` that is not `Send`, and its form for exclusive
-loans a reading that is only defined where the partial value is full. Its check of
-arrays has to take a proof that two element types have equal size and alignment. If PR 994 turns out not to take proofs from such a
+`std/sync/counting.prvb` is the model for such a function. PR 994 has a
+[list of what this needs](https://github.com/nikhilgarg28/proverb/pull/994#pullrequestreview-6567403609)
+(its items 4 to 8, and finding 2). By value, this step needs items 4, 6 and 8 and finding 2. If PR 994 turns out not to take proofs from such a
 function, stop and say so. First the statement
 and its proof in Lean, then the function. A `Slot<T>` known to be `Init(x)` converts to `x`; `x` always
 converts to `Init(x)`. The compiler must also know that `Slot<T>` and `T` have the
@@ -205,7 +204,11 @@ adversarial review by an agent that did not write it, before it is ready.
 Waits for: Steps 4, 5 and 6.
 
 `finish` for `[Slot<T>; N]`, for `&` and `&mut` of a full partial value, and for
-`Box<Partial<T>>` in the same allocation. Change the struct `finish` of Step 5 to
+`Box<Partial<T>>` in the same allocation. The `&mut` form waits for item 5 of the list
+in Step 6. The forms for slices, `&[Slot<T>]` and `&mut [Slot<T>]`, wait for item 7: a
+view of a slice that keeps its count. Without it `finish_mut` would divide the length
+of a `[Slot<[u8; 3]>]` by 3. Leave them out until then, and don't relax the check that
+refuses them. With them come run-time tests at `[u8; 3]` and `[(); 3]`. Change the struct `finish` of Step 5 to
 the conversion. Then `Filling<T, N>`, with `push` and `finish`.
 
 Checked by: the generated code of each `finish` is empty, or a plain return; a
