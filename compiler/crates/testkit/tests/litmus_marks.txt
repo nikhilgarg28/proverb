@@ -57,6 +57,10 @@ core-semantics/linear-double-move.reject.prvb:8 P0310: reported
 core-semantics/linear-field-write-discard.reject.prvb:8 P0311: wrong: reported on line 5
 core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a permission field without checked indices
 core-semantics/plain-join-read.reject.prvb:7 P0310: reported
+core-static/handle-to-a-static-mut.reject.prvb:6 P0200: wrong: reports P0100
+core-static/number-read-as-a-handle.reject.prvb:12 P0312: stopped: P0100 on line 9
+core-static/size-of-a-handle-to-a-parameter.reject.prvb:8 P0312: stopped: P0100 on line 7
+core-static/tree-through-a-slice.reject.prvb:8 P0291: stopped: P0100 on line 6
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: wrong: reports P0203
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
@@ -801,6 +805,9 @@ name-binding/static-pattern.reject.prvb:5 P0108: reported
 name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
 name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
+ops-assign-order/compound-right-side-first.reject.prvb:8 P0312: reported
+ops-assign-order/index-after-right-side.reject.prvb:8 P0312: reported
+ops-assign-order/left-side-moved.reject.prvb:11 P0310: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported

@@ -3,6 +3,11 @@ allocator/origin-alias-of-named.accept.prvb P0908
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300
+core-static/handle-in-a-static.accept.prvb P0100
+core-static/handle-in-memory.accept.prvb P0100
+core-static/list-of-handles.accept.prvb P0100
+core-static/place-of-a-handle.accept.prvb P0100
+core-static/size-of-a-handle.accept.prvb P0100
 fn-accessor/accessor-write-updates-model.accept.prvb P0230
 fn-closure/closure-consumes-once.accept.prvb P0300
 fn-closure/for-filter-captures-ref.accept.prvb P0203
@@ -171,6 +176,7 @@ types-static/read-through-dot.accept.prvb P0100
 types-static/static-equal-by-contents.accept.prvb P0100
 types-static/static-field.accept.prvb P0100
 types-static/text-address-for-c.accept.prvb P0100
+types-static/value-in-logic.accept.prvb P0100
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0230
