@@ -1,5 +1,4 @@
-allocator/box-new-in.accept.prvb P0311
-allocator/global-is-ambient.accept.prvb P0311
+allocator/global-is-ambient.accept.prvb P0312
 allocator/origin-alias-of-named.accept.prvb P0908
 const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
@@ -179,6 +178,6 @@ values-alias/alias-returned-final.accept.prvb P0230
 values-alias/alias-slice.accept.prvb P0230
 values-exclusive/access-ends-with-expression.accept.prvb P0224
 values-match/match-moves-per-arm.accept.prvb P0100
-values-modes/modes-at-call-site.accept.prvb P0300
+values-modes/modes-at-call-site.accept.prvb P0224
 values-open/dependent-fields-reassigned.accept.prvb P0300
 values-open/open-and-restore.accept.prvb P0100
