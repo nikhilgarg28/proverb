@@ -1386,6 +1386,10 @@ fn main() -> u32 { wide() }",
     let out = check(arm, "x86-64-v3");
     let message = "`x86-64-v3` is a processor for x86_64, not for `aarch64-unknown-linux-gnu`";
     assert!(text(&out).contains(message), "{}", text(&out));
+    for (cpu, accepted) in [("generic", true), ("apple-m1", true), ("x86-64", false)] {
+        let out = check(arm, cpu);
+        assert_eq!(out.status.success(), accepted, "{cpu}: {}", text(&out));
+    }
     if cfg!(all(target_arch = "x86_64", target_os = "linux")) {
         let build = ["build", "main.prvb", "--profile=release"];
         success(w.run(&build));
@@ -1410,8 +1414,7 @@ fn target_cpu_is_refused_where_llvm_generates_no_code() {
     }
     let out = w.run(&["build", "main.prvb", "--backend=llvm", "--target-cpu=bogus"]);
     assert!(!out.status.success());
-    let message =
-        "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, native";
+    let message = "unknown target CPU \"bogus\"; use one of x86-64, x86-64-v2, x86-64-v3, x86-64-v4, generic, apple-m1, native";
     assert!(text(&out).contains(message), "{}", text(&out));
 }
 

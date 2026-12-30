@@ -25,6 +25,8 @@ pub fn compile(triple: &str, flags: &[&str], c: &str) -> Result<String, String> 
     }
     let mut child = std::process::Command::new("clang")
         .args(["-std=c11", "-ffreestanding", "-nostdlibinc"])
+        // Apple's clang lays out some types for other systems as clang 7 did.
+        .arg("-fclang-abi-compat=latest")
         .args(flags)
         .arg(format!("--target={triple}"))
         .arg("-I")
