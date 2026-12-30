@@ -1388,10 +1388,7 @@ pub(crate) fn scope_entry(
     };
     let (body, kept) = if kind.during {
         let own = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
-            Ok([
-                project("Body", vec![])?,
-                project("Kept", vec![term.clone()])?,
-            ])
+            Ok([project("Body", vec![])?, project("Kept", vec![])?])
         })?;
         let Some([body, kept]) = own else {
             return Ok(None);

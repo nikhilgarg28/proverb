@@ -373,9 +373,10 @@ where
     // cannot use it.
     type Holds: ?Discard + ?Send + Fungible;
 
-    // What entering hands on to leaving. The block's body never sees it
+    // What entering hands on to leaving. The block's body never sees it, and
+    // its type cannot name the key, whose time is over by then
     // (`ops.using.kept`).
-    type Kept<k: Self::Key>: ?Discard + ?Send;
+    type Kept: ?Discard + ?Send;
 
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
@@ -390,11 +391,11 @@ where
     ) -> Prop;
 
     // What entering the scope `s` says of what it hands on, `v`.
-    logic fn kept<k: Self::Key>(s: ModelOf<Self>, v: ModelOf<Self::Kept<{ k }>>) -> Prop;
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Self::Kept>) -> Prop;
 
     fn enter<k: Self::Key>(&self) -> (
         x: Self::Inside<{ k }>,
-        kept: Self::Kept<{ k }>,
+        kept: Self::Kept,
     )
         needs(
             &<
@@ -417,14 +418,14 @@ where
                     },
                 >(self, x)
             ),
-            @(Self::kept<{ k }>(self, kept)),
+            @(Self::kept(self, kept)),
         );
 
-    fn exit<k: Self::Key>(&self, kept: Self::Kept<{ k }>)
+    fn exit<k: Self::Key>(&self, kept: Self::Kept)
         needs(
             Self::Body,
             @(<Self::Key as Period>::over(k)),
-            @(Self::kept<{ k }>(self, kept)),
+            @(Self::kept(self, kept)),
             &Self::Needs,
             &mut Self::NeedsMut,
             &mut Self::Holds,
@@ -461,9 +462,10 @@ where
     // cannot use it.
     type Holds: ?Discard + ?Send + Fungible;
 
-    // What entering hands on to leaving. The block's body never sees it
+    // What entering hands on to leaving. The block's body never sees it, and
+    // its type cannot name the key, whose time is over by then
     // (`ops.using.kept`).
-    type Kept<k: Self::Key>: ?Discard + ?Send;
+    type Kept: ?Discard + ?Send;
 
     // What entering the scope `s` says of what is inside, `x`.
     logic fn entered<k: Self::Key>(
@@ -479,7 +481,7 @@ where
 
     fn enter<k: Self::Key>(&mut self) -> (
         x: Self::Inside<{ k }>,
-        kept: Self::Kept<{ k }>,
+        kept: Self::Kept,
     )
         needs(
             &<
@@ -504,7 +506,7 @@ where
             ),
         );
 
-    fn exit<k: Self::Key>(&mut self, kept: Self::Kept<{ k }>)
+    fn exit<k: Self::Key>(&mut self, kept: Self::Kept)
         needs(
             Self::Body,
             @(<Self::Key as Period>::over(k)),
@@ -552,14 +554,14 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
 
     type Holds = ();
 
-    type Kept<k: Lifetime> = ();
+    type Kept = ();
 
     // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<Ref<k, T>>) -> Prop {
         x === s.value
     }
 
-    logic fn kept<k: Lifetime>(_s: ModelOf<Self>, _v: ModelOf<()>) -> Prop {
+    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<()>) -> Prop {
         true
     }
 
@@ -567,9 +569,9 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
     // this type sees
     fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>, kept: ())
         needs(&Alive<k>, &(), &mut (), &mut ())
-        gives((), @(x === self.value), @(Self::kept<{ k }>(self, kept)));
+        gives((), @(x === self.value), @(Self::kept(self, kept)));
 
-    fn exit<k: Lifetime>(&self, kept: ()) needs((), @Dead(k), @(Self::kept<{ k }>(self, kept)), &(), &mut (), &mut ());
+    fn exit<k: Lifetime>(&self, kept: ()) needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
 }
 
 // The same of a place held exclusively.
@@ -586,7 +588,7 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
 
     type Holds = ();
 
-    type Kept<k: Lifetime> = ();
+    type Kept = ();
 
     // the reference has the lent place's model
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<RefMut<k, T>>) -> Prop {
