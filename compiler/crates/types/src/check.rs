@@ -14610,8 +14610,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// Whether `l` is a constant, a const parameter or a part of one. Its
     /// value has no place to write (`types.param.const.value`,
-    /// `const.compile`).
+    /// `const.compile`). What it leads to is a place, behind a copy of it
+    /// (`ops.deref`).
     fn assigned_constant(&self, l: Node<'r>) -> bool {
+        if !self.steps_to(l).is_empty() {
+            return false;
+        }
         let base = self.place_base(l);
         if base.kind() != K::PathExpr {
             return false;
