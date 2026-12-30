@@ -892,8 +892,8 @@ pub(crate) fn trusted_roots(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Di
 /// its signature must lend something with `&mut` (`foreign.borrow.result`).
 pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for (_, f) in sigs.fns.beside_image() {
-        if sigs.done(f.file) || f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
+    for f in sigs.pending_functions() {
+        if f.ret_mode != Mode::Mut && !f.ret_places.contains(&Mode::Mut) {
             continue;
         }
         let decl = reader.node(f.file, f.node);
@@ -930,9 +930,9 @@ pub(crate) fn exclusive_results(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId
 /// permissions and logical types name has nothing in C.
 pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut errors = vec![];
-    for (_, f) in sigs.fns.beside_image() {
+    for f in sigs.pending_functions() {
         let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
-        if f.logic || sigs.done(f.file) || !f.generics.iter().any(|g| of_types(&g)) {
+        if f.logic || !f.generics.iter().any(|g| of_types(&g)) {
             continue;
         }
         if !crate::objects::imported(reader.node(f.file, f.node)) {
