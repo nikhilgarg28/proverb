@@ -2235,8 +2235,10 @@ partial def openParts : Ty → List Nat
 
 /-- What `x.*` is for an `x` of some type (`ops.deref`). -/
 inductive Lead where
-  /-- the place that this member of `Deref` yields, the trait at these types -/
-  | to (member : Nat) (application : Array Ty)
+  /-- the place that this member of `Deref` yields, the trait at these types,
+  and the type of the value there, as the implementation states it: it is
+  found by the head of the type alone, before its arguments are known -/
+  | to (member : Nat) (application : Array Ty) (target : Option Ty)
   /-- the type does not implement `Deref` -/
   | none
   /-- which `Deref` it implements depends on a type that is not known yet -/
@@ -2649,8 +2651,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       report "P0230" n
       return .error
     match ← leadOf from_ with
-    | .to member application =>
-      let t ← stepTo n from_ member application
+    | .to member application target =>
+      let t ← stepTo n from_ member application target
       expect n t exp
       return t
     | .none =>
@@ -2664,7 +2666,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
   | "IndexExpr" =>
     let base ← expr parts[0]! none
     let i := parts[1]!
-    let base ← indexedType n base (f.kind i == "RangeExpr")
+    let some base ← indexedType n base (f.kind i == "RangeExpr") | return .error
     -- in logical code an array, a slice or std's `List` is indexed by a
     -- `Nat`, as `List`'s `get` (`logic.index`)
     let w := (← read).w
@@ -4473,30 +4475,34 @@ partial def leadOf (t : Ty) (iface : String := "Deref") (name : String := "deref
   | .param _ | .assoc .. =>
     let bound := (← boundMembers t name).find? fun (_, b) => isOpsTrait w b.key iface
     match bound with
-    | some (m, b) => return .to m (#[b.receiver] ++ b.arguments)
+    | some (m, b) => return .to m (#[b.receiver] ++ b.arguments) none
     | none => return .none
   | _ =>
-    let mut found := false
+    let mut found := none
     for inst in w.instances do
       match headAt inst.application.receiver t with
       | none => continue
-      | some (_, settled) =>
+      | some (at_, settled) =>
         if !isOpsTrait w inst.application.key iface then continue
         if !settled then return .undetermined
-        found := true
+        found := some (inst, at_)
+    let some (inst, at_) := found | return .none
     let some (_, members) := w.traitMembers.toList.find? (isOpsTrait w ·.1 iface) | return .none
     let some m := members.find? (w.fns[·]!.name == name) | return .none
-    return (if found then .to m #[t] else .none)
+    let target := (implAssociatedValue w inst "Target").bind fun value => do
+      guard (paramsIn at_ value)
+      return value.subst ((Array.range inst.generics.size).map fun i => at_[i]?.getD .unknown)
+    return .to m #[t] target
 
 /-- The step from a value of the type `from_`, which `n` writes or leaves
 out, by the member of `Deref` that `leadOf` found: the type of the place
 that it yields. -/
-partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty) : B Ty := do
+partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty) (target : Option Ty) : B Ty := do
   let sig := (← read).w.fns[member]!
   let vs ← genericArguments n sig none
   for (v, t) in vs.toList.zip application.toList do
     let _ ← unify v t
-  let t ← resolvedType (sig.ret.subst vs)
+  let t ← resolvedType (target.getD (sig.ret.subst vs))
   modify fun st => { st with
     requirements := st.requirements.push (n, sig, vs)
     steps := st.steps.insert n (from_, t)
@@ -4510,7 +4516,7 @@ partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty
 partial def stepChanges (n : Nat) : B Bool := do
   let some (from_, _) := (← get).steps[n]? | return true
   match ← leadOf from_ "DerefMut" "deref_mut" with
-  | .to member application =>
+  | .to member application _ =>
     let sig := (← read).w.fns[member]!
     let vs ← genericArguments n sig none
     for (v, t) in vs.toList.zip application.toList do
@@ -4524,25 +4530,38 @@ partial def stepChanges (n : Nat) : B Bool := do
     return false
   | _ => return true
 
-/-- What `x[i]` indexes (`ops.deref.index`): `x` of the type `base` if that
-is an array or a slice, or has an `Index`; else what it leads to. A range is
-a part of an array or a slice only. -/
-partial def indexedType (n : Nat) (base : Ty) (range : Bool) : B Ty := do
-  if (← get).logic then return base
+/-- Whether brackets index a type itself, by some type of index. -/
+partial def isIndexed (t : Ty) (range : Bool) : B Bool := do
   let w := (← read).w
+  match t with
+  | .adt .. => return !range && w.instances.any fun inst =>
+      isOpsTrait w inst.application.key "Index" && (headAt inst.application.receiver t).isSome
+  | .param _ | .assoc .. =>
+    return !range && (← boundMembers t "index").any fun (_, b) => isOpsTrait w b.key "Index"
+  | _ => return true
+
+/-- What `x[i]` indexes (`ops.deref.index`): `x` of the type `base` if that
+is an array or a slice, or has an `Index`; else what it leads to, one step
+and no more. A range is a part of an array or a slice only. None if an error
+is reported. -/
+partial def indexedType (n : Nat) (base : Ty) (range : Bool) : B (Option Ty) := do
+  if (← get).logic then return some base
   let base ← zonk (← resolvedType base)
-  let own ← match base with
-    | .adt .. => pure (w.instances.any fun inst =>
-        isOpsTrait w inst.application.key "Index" && (headAt inst.application.receiver base).isSome)
-    | .param _ | .assoc .. => pure ((← boundMembers base "index").any fun (_, b) => isOpsTrait w b.key "Index")
-    | _ => return base
-  if own && !range then return base
+  if ← isIndexed base range then return some base
   match ← leadOf base with
-  | .to member application => stepTo n base member application
+  | .to member application target =>
+    let to ← zonk (← stepTo n base member application target)
+    if !(← isIndexed to range) then
+      if let some next ← leadsTo to then
+        if ← isIndexed next range then
+          report "P0225" n
+          let _ ← expr ((← file).nodes n)[1]! none
+          return none
+    return some to
   | .undetermined =>
     report "P0334" ((← file).nodes n)[0]!
-    return .error
-  | _ => return base
+    return none
+  | _ => return some base
 
 /-- Whether a type has a field of this name, visible here or not. A type
 that is not known yet may have one. -/
@@ -4616,9 +4635,9 @@ partial def hasMethod (t : Ty) (name : String) (holds := true) : B Bool := do
 
 /-- The type that `t` leads to, without the step (`ops.deref`). -/
 partial def leadsTo (t : Ty) : B (Option Ty) := do
-  let .to member application ← leadOf t | return none
+  let .to member application target ← leadOf t | return none
   let sig := (← read).w.fns[member]!
-  return some (← zonk (← resolvedType (sig.ret.subst application)))
+  return some (← zonk (← resolvedType (target.getD (sig.ret.subst application))))
 
 /-- The method `name` of `target` that a receiver written
 `self: Ref<k, Self>` makes a method of `Ref` (`ops.deref.dot`), for a
@@ -5900,16 +5919,16 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   if (← get).logic || (← hasMethod rt name) then return ← methodOn n recv rt name exp
   match ← leadOf rt with
-  | .to member application =>
-    if let some target := ← leadsTo rt then
-      if let some choice := ← writtenMethod rt target name then
-        return ← selectedCall n recv rt target choice exp
+  | .to member application target =>
+    if let some led := ← leadsTo rt then
+      if let some choice := ← writtenMethod rt led name then
+        return ← selectedCall n recv rt led choice exp
       -- else a method of the type of `x` whose bounds do not hold is the one
       -- meant, and its call says so
-      if target matches .adt .. | .param _ | .assoc .. then
-        if !(← hasMethod target name) && (← hasMethod rt name (holds := false)) then
+      if led matches .adt .. | .param _ | .assoc .. then
+        if !(← hasMethod led name) && (← hasMethod rt name (holds := false)) then
           return ← methodOn n recv rt name exp
-    let t ← stepTo n rt member application
+    let t ← stepTo n rt member application target
     methodOn n recv t name exp
   | .undetermined =>
     report "P0334" recv
@@ -6086,12 +6105,12 @@ partial def fieldOf (n : Nat) : B Ty := do
   -- the type's own field, else that of what it leads to (`ops.deref.dot`)
   if !(← get).logic && !(← hasField rt name) then
     match ← leadOf rt with
-    | .to member application =>
+    | .to member application target =>
       -- one that is not visible here is the one meant, where the target has none
       let w := (← read).w
-      let target := (← leadsTo rt).getD .error
-      if !(namesField w rt name && !namesField w target name) then
-        return ← fieldAt (← stepTo n rt member application) name tok
+      let led := (← leadsTo rt).getD .error
+      if !(namesField w rt name && !namesField w led name) then
+        return ← fieldAt (← stepTo n rt member application target) name tok
     | .undetermined =>
       report "P0334" recv
       return .error
