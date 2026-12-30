@@ -151,8 +151,8 @@ fn required(
 /// in the body is found when the body is checked.
 pub(crate) fn open_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for f in sigs.fns.iter() {
-        if !f.open || sigs.done(f.file) {
+    for f in sigs.pending_functions() {
+        if !f.open {
             continue;
         }
         let decl = reader.node(f.file, f.node);
