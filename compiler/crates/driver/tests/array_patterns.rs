@@ -7,6 +7,8 @@ use workspace::Workspace;
 fn borrow_non_copy_elements_and_reject_moves() {
     let w = Workspace::new();
     for (body, ok) in [
+        ("let [x,y] = [1,2]; 42u32", true),
+        ("let [x,y] = [1,2]; x", true),
         ("let [x,y] = &a; if x.n == 1 { y.n } else { 0u32 }", true),
         ("let [_,y] = &mut a; y.n = 42; y.n", true),
         (

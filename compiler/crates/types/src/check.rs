@@ -789,6 +789,8 @@ struct Fcx<'c, 'r> {
     /// the explicit parameters of calls that take their defaults if the
     /// body's inference leaves them unfixed (`gen.param.default.call`)
     call_defaults: Vec<CallDefault>,
+    /// By-value array patterns awaiting a final Copy check.
+    array_patterns: Vec<Node<'r>>,
     /// the places that closures borrow, for which a call could not tell the
     /// type yet: the argument, its type and what the closure's interface
     /// says it is
@@ -1306,6 +1308,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             normalizations: FastMap::default(),
             filled: f.filled.clone(),
             call_defaults: Vec::new(),
+            array_patterns: Vec::new(),
             closure_places: Vec::new(),
             default_notes: FastMap::default(),
             logic: false,
@@ -4384,6 +4387,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 why: None,
             };
             self.expect(argument, ty, Some(&expected));
+        }
+        // Later uses and numeric defaults can still determine whether a
+        // binding copies its element. Check only after inference settles.
+        for p in std::mem::take(&mut self.array_patterns) {
+            if !self.binds_owned(p) {
+                continue;
+            }
+            self.report(
+                Diagnostic::new(
+                    codes::MOVE_ELEMENT,
+                    "a pattern cannot move out of an array element",
+                    p.span(),
+                    "the element is not Copy",
+                )
+                .help("match the array by reference to borrow its elements"),
+            );
         }
         // `_` stands for a proof, or for the proposition expected, as in
         // `assume!(_)` (`logic.hole`); where nothing says that a proof is
@@ -15488,16 +15507,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for s in subs.iter().filter(|s| !is_rest(s)) {
             self.pattern(*s, elem, mode);
         }
-        if !self.logic && mode == Mode::Val && len.is_some() && self.binds_owned(p) {
-            self.report(
-                Diagnostic::new(
-                    codes::MOVE_ELEMENT,
-                    "a pattern cannot move out of an array element",
-                    p.span(),
-                    "the element is not Copy",
-                )
-                .help("match the array by reference to borrow its elements"),
-            );
+        if !self.logic && mode == Mode::Val && len.is_some() {
+            self.array_patterns.push(p);
         }
         // `rest @ ..`: an array of what is left when an array is matched
         // by value, else a slice
