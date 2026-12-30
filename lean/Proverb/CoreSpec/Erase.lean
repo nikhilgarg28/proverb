@@ -1455,7 +1455,11 @@ partial def forcedSpecialize : List String :=
     else match P.bodies.lookup n with
       | none => some n
       | some b =>
-        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        -- A shared body has no layout for an array with dynamic stride.
+        let needsLayout := fun t => misaligned P t || match t with
+          | .array elem _ => mentionsParam elem
+          | _ => false
+        if (sigTys sig ++ stmtTys b).any needsLayout || callsDynamicPointer sig b then some n
         else none
   go required
 

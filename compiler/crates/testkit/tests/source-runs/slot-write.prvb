@@ -1,0 +1,44 @@
+//~ exit 42
+use std::heap::Slot;
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+#[derive(!Discard)]
+struct Ticket {
+    n: u32,
+}
+
+fn write<T: ?Discard>(s: &mut Slot<T>, x: T)
+    needs(@(s === Slot::Uninit))
+    gives(@(final!(s) === Slot::Init(x)))
+{
+    s = Slot::Init(x);
+}
+
+fn round_trip<T: ?Discard>(x: T) -> T {
+    let mut s: Slot<T> = Slot::Uninit;
+    write(&mut s, x);
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let a = round_trip(10u32);
+    let b = round_trip(Guard { n: 12 });
+    let Ticket { n } = round_trip(Ticket { n: 20 });
+    a.wrapping_add(b.n).wrapping_add(n)
+}

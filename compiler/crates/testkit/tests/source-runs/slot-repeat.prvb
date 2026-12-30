@@ -1,0 +1,19 @@
+//~ exit 42
+use std::heap::Slot;
+
+fn empty<T: ?Discard>() -> [Slot<T>; 100] {
+    [Slot::Uninit; 100]
+}
+
+fn use_one(s: &mut Slot<u32>) -> u32 {
+    s = Slot::Init(42);
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let mut a = empty<u32>();
+    use_one(&mut a[99])
+}

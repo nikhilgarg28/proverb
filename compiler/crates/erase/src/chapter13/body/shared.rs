@@ -3711,7 +3711,10 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
     // A shared body need not lay out what it points to.
     let mut ended = vec![];
     let mut see = |t: &Ty| {
-        concrete |= cx.is_misaligned(t);
+        // A shared body has no array layout with dynamic element stride.
+        // This includes arrays built in locals and returned by value.
+        concrete |=
+            cx.is_misaligned(t) || matches!(t, Ty::Array { elem, .. } if mentions_param(elem));
         drop_targets(cx, t, &mut ended);
     };
     sig.signature_types().for_each(&mut see);

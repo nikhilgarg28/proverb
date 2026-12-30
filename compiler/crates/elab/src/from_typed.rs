@@ -14413,7 +14413,25 @@ impl<'a> Body<'a> {
             c::Place::Loc { x: old.clone() },
             c::RVal::Replace { p, o },
         );
-        self.drop_local(&old)?;
+        // A union has no runtime tag to branch on. Consume the replaced
+        // slot by value, requiring a proof about the OLD snapshot. No
+        // payload binding means no obligation for T, even for T: ?Discard.
+        if let Some(empty) = self.empty_slot_variant(&self.owned[&old]) {
+            self.seg.flow.whole.remove(&old);
+            let proof = self.hole();
+            let h = self.fresh("h");
+            self.push(Frame::SelectVal {
+                o: c::Operand::Move {
+                    p: c::Place::Loc { x: old },
+                },
+                v: empty,
+                proof,
+                h,
+                binds: vec![],
+            });
+        } else {
+            self.drop_local(&old)?;
+        }
         self.unit_into(dest);
         Ok(())
     }
@@ -20744,6 +20762,20 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
+            // Core's [o; n] copies o. A nullary union constructor
+            // captures nothing, so build each element separately instead
+            // of copying a slot that could carry a linear value.
+            K::Repeat {
+                value,
+                len: t::LenKey::Lit(n),
+            } if matches!(&value.kind, K::Variant { fields, .. } if fields.is_empty())
+                && let elem = self.ty(value)?
+                && self.is_union(&elem)
+                && !self.copy(&elem) =>
+            {
+                let elems = (0..*n).map(|_| self.operand(value)).collect::<R<_>>()?;
+                c::RVal::Array { elem, elems }
+            }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
@@ -22637,6 +22669,25 @@ impl<'a> Body<'a> {
             if self.tys.env.unreachable_fns.contains(self.tys.path(callee.item).as_str())
                 && matches!(args.as_slice(), [p] if matches!(p.kind, t::ExprKind::Hole)
                     && self.tys.d.strategy(p.node).is_none()))
+    }
+
+    /// The slot shape of Core's slotOf. An explicitly linear wrapper
+    /// has its own obligation, independent of the payload.
+    fn empty_slot_variant(&self, ty: &c::Ty) -> Option<String> {
+        let c::Ty::Named { name, .. } = ty else {
+            return None;
+        };
+        let d = declared(&self.tys.env.adts.1, name)?;
+        let [(empty, none), (_, full)] = d.variants.as_slice() else {
+            return None;
+        };
+        (d.union
+            && !d.linear
+            && d.drop.is_none()
+            && none.is_empty()
+            && full.len() == 1
+            && !self.plain(ty))
+        .then(|| empty.clone())
     }
 
     /// The test of a union's variant (`ops.union`): a union has no tag to
