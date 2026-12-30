@@ -86,6 +86,7 @@ pub fn run_ir_native(ir: &Program, optimized: bool, llvm: bool) -> Result<String
                 proverb_erase::Mode::Value
             },
             limits: None,
+            apart: true,
         }],
         result: unit,
         locals: vec![Local {

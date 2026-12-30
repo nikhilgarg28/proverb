@@ -1,0 +1,17 @@
+{
+  "question": "Does the named `linear` use an equation inside a call?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.hole.linear"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn f(n: Nat) -> Nat { n + 1 }\n\nlogic fn named(x: Nat, y: Nat, h: @(x === y)) -> @(f(x) <= f(y)) { prove!(_) by linear }\n"
+  },
+  "error": {
+    "path": "app/src/lib.prvb",
+    "contains": "by linear"
+  }
+}

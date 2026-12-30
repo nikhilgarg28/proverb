@@ -1,0 +1,13 @@
+{
+  "question": "Do an argument and a result that don't fit in registers keep their values over a wait?",
+  "spec": [
+    "fiber.frame"
+  ],
+  "rfc": "0175",
+  "issue": "issues/memory-of-a-waiting-fiber.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Receiver, Stop};\n\nstruct Row { cells: [u64; 16] }\n\nfn bump(inbox: &mut Receiver<u64>, row: Row) -> Result<Row, Stop> needs(&mut Suspend) {\n    let n = inbox.recv()?;\n    let mut out = row;\n    out.cells[15] = out.cells[15].wrapping_add(n);\n    Ok(out)\n}\n\nfn twice(inbox: &mut Receiver<u64>, row: Row) -> Result<Row, Stop> needs(&mut Suspend) {\n    let once = bump(&mut inbox, row)?;\n    bump(&mut inbox, once)\n}\n"
+  }
+}

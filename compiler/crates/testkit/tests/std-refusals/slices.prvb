@@ -9,7 +9,7 @@ fn clone_from_a_longer_slice<T: Clone>(s: &mut [T], src: &[T]) needs(@(s.len() <
     s.clone_from_slice(&src); //~ error[P0312]
 }
 
-fn fill_with_changes_nothing<F: Produce<Output = u32>>(s: &mut [u32], f: F)
+fn fill_with_changes_nothing<F: Produce<Output = u32, NeedsMut = ()>>(s: &mut [u32], f: F)
     needs(&F::Needs)
     gives(@(final!(s) === s))
 { //~ error[P0312]

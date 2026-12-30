@@ -1,6 +1,10 @@
 //! One layer of visibility for signature openings (logic.unfold.privacy).
 //! An opening can precede the definition it opens. Workers record only
 //! the edges we need, without keeping the expression types alive.
+//!
+//! The body of an `open logic fn` is part of what its callers rely on, so
+//! it is checked the same way against the fn's own visibility
+//! (logic.fn.open.privacy).
 use crate::items::FnSig;
 use crate::{FileTypes, FnId, Sigs, codes, ty::FastMap};
 use proverb_resolve::{ItemId, Resolved};
@@ -66,7 +70,8 @@ impl Index {
         }
     }
 
-    /// Report each signature that breaks the rule. Returns their functions.
+    /// Report each signature and each `open` body that breaks the rule.
+    /// Returns their functions.
     pub fn check(&self, resolved: &Resolved, sigs: &Sigs, files: &mut [FileTypes]) -> Vec<FnId> {
         let mut exposing = Vec::new();
         for (&caller, uses) in &self.uses {
@@ -86,12 +91,31 @@ impl Index {
                     "state the fact using visible names and open the definition inside the proof",
                 ))
             });
+            let reports: Vec<_> = reports.collect();
             let diags = &mut files[signature.file.0 as usize].diags;
             let before = diags.len();
             diags.extend(reports);
+            diags.extend(self.open_body(resolved, sigs, caller));
             exposing.extend((diags.len() > before).then_some(caller));
         }
         exposing
+    }
+
+    /// The report of an `open` fn whose body names what some of its callers
+    /// cannot.
+    fn open_body(&self, resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Diagnostic> {
+        let f = &sigs.fns[id.0 as usize];
+        let (kind, private) = f.open.then(|| self.exposed(resolved, sigs, id, id))??;
+        let name = &f.name;
+        let message = format!("the open body of `{name}` names the private {kind} `{private}`");
+        let label = format!("some callers of `{name}` cannot name `{private}`");
+        Some(
+            Diagnostic::new(codes::OPEN_NAMES_HIDDEN, message, f.name_span, label)
+                .note("proofs that call an `open` fn rely on its body".to_string())
+                .help(format!(
+                    "make `{private}` as visible as `{name}`, or remove `open`"
+                )),
+        )
     }
 
     /// Whether the rule holds wherever one of these functions has a part,
@@ -102,6 +126,7 @@ impl Index {
             let uses = self.uses.get(&id).map_or(&[][..], |uses| uses);
             let openers = self.openers.get(&id).map_or(&[][..], |openers| openers);
             opened(uses).all(|(_, target)| allowed(id, target))
+                && (!sigs.fns[id.0 as usize].open || allowed(id, id))
                 && openers.iter().all(|&opener| allowed(opener, id))
         })
     }

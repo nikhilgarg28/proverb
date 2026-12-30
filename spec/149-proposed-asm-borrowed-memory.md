@@ -122,7 +122,7 @@ its root may also be a parameter by `&` or `&mut`, or a name that a hold or an a
 index in it is as in `core.place.ptr`. `b` and `i` are registers of the block, each known to be `Set` as
 for a read of it, and stand for their numbers. `c` is a scale that the architecture has: 1, 2, 4 or 8,
 and on aarch64 also 16. `n` is a constant from -2^31 to 2^31 - 1, where a negative `n` counts as `2^64 +
-n`.
+n`. On riscv64 there is no `i * c`, and `n` is from -2048 to 2047.
 
 A pointer `q` is named for the place `p`, and `h : @(t mod 2^64 === q.addr())`. What the call needs of
 `p`, and what it does with it, is as `core.asm.mem` says, and a write needs `p` to be writable: behind a

@@ -24,8 +24,8 @@ fn signature<'a>(p: &'a c::Program, name: &str) -> &'a c::FnSig {
 }
 
 fn drops(p: &c::Program, name: &str) -> usize {
-    let body = &p.bodies.iter().find(|(n, _)| n == name).unwrap().1;
-    serde_json::to_string(body)
+    let body = p.bodies.find(name).unwrap().read();
+    serde_json::to_string(&*body)
         .unwrap()
         .matches(proverb_elab::from_typed::DROP)
         .count()
@@ -375,8 +375,8 @@ fn borrowed_alive_lookup_fixes_the_key_and_prefers_an_unnamed_match() {
             // `needs` entries are ordinary parameters (RFC 0080 D3), so
             // the lookup lends one of them as an ordinary argument.
             let selected = &signature(p, &name).params[index].0;
-            let body = &p.bodies.iter().find(|(n, _)| n == &name).unwrap().1;
-            let mut stmt = body;
+            let body = p.bodies.find(&name).unwrap().read();
+            let mut stmt = &*body;
             while let c::Stmt::Var { rest, .. } | c::Stmt::LetE { rest, .. } = stmt {
                 stmt = rest;
             }
@@ -607,6 +607,94 @@ fn steps_and_runtime_calls_transfer_named_and_unnamed_permissions() {
     assert!(report.all().any(|d| d.code == "P0224"));
 }
 
+/// `types.class.copy.param`: an associated type that a bound fixes has the
+/// class of the type it is fixed to, alone and as an argument.
+#[test]
+fn a_fixed_associated_type_is_copied_as_its_type_is() {
+    let source = r#"
+        trait Source { type Item; fn next(&mut self) -> Option<Self::Item>; }
+        fn alone<S: Source<Item = u32>>(m: S::Item) -> (S::Item, u32) { (m, m) }
+        fn dropped<S: Source<Item = u32>>(m: S::Item) { }
+        fn once<S: Source<Item = u32>>(m: Option<S::Item>) -> Option<S::Item> { m }
+        fn twice<S: Source<Item = u32>>(s: &mut S) -> (Option<u32>, Option<S::Item>) {
+            let m = s.next();
+            (m, m)
+        }
+        fn through<S: Source, T: Source<Item = S::Item>>(m: Option<T::Item>) -> Option<S::Item> { m }
+        fn main() {}
+    "#;
+    accepted(source);
+    let moved = |source: &str| {
+        let report = proverb_testkit::litmus::report(source);
+        assert!(report.all().any(|d| d.code == "P0310"), "{source}");
+    };
+    // the same uses, of a type that is moved
+    moved(
+        r#"
+        struct Big { n: u32 }
+        trait Source { type Item; }
+        fn twice<S: Source<Item = Big>>(m: Option<S::Item>) -> (Option<Big>, Option<Big>) { (m, m) }
+        fn main() {}
+    "#,
+    );
+    // The outer option is moved, though both layers are declared `Copy`.
+    moved(
+        r#"
+        fn twice<T>(m: Option<Option<T>>) -> (Option<Option<T>>, Option<Option<T>>) { (m, m) }
+        fn main() {}
+    "#,
+    );
+}
+
+#[test]
+fn a_generic_type_asks_for_what_its_parts_ask_for() {
+    // through two declarations, and past a part whose class is not known
+    let source = |bound: &str, last: &str| {
+        format!(
+            r#"
+            struct Kept {{ n: u32 }}
+            trait Source {{ type Item; }}
+            #[derive(Copy)] struct Inner<S: Source, T> {{ a: S::Item, b: Option<T> }}
+            #[derive(Copy)] struct Outer<S: Source, T> {{ a: Inner<S, u32>, b: (u32, T) }}
+            fn twice<S: Source{bound}>(m: Outer<S, {last}>) -> (Outer<S, {last}>, Outer<S, {last}>) {{ (m, m) }}
+            fn main() {{}}
+        "#
+        )
+    };
+    accepted(&source("<Item = u32>", "u64"));
+    for (bound, last) in [
+        ("", "u64"),
+        ("<Item = Kept>", "u64"),
+        ("<Item = u32>", "Kept"),
+    ] {
+        let report = proverb_testkit::litmus::report(&source(bound, last));
+        assert!(report.all().any(|d| d.code == "P0310"), "{bound} {last}");
+    }
+}
+
+#[test]
+fn a_copy_type_that_contains_itself_is_reported() {
+    for source in [
+        "#[derive(Copy)] struct A { a: A } fn main() {}",
+        "#[derive(Copy)] struct A<T> { a: Option<A<T>>, b: T } fn main() {}",
+        "#[derive(Copy)] struct A<T> { a: B<T> } #[derive(Copy)] struct B<T> { b: A<T> } fn main() {}",
+    ] {
+        let report = proverb_testkit::litmus::report(source);
+        assert!(report.all().any(|d| d.code == "P0248"), "{source}");
+    }
+}
+
+#[test]
+fn nested_copy_types_are_checked_once_each() {
+    // walked field by field, the last type has 2^40 parts
+    let mut source = "#[derive(Copy)] struct S0<T> { a: T }\n".to_string();
+    for i in 1..=40 {
+        let part = i - 1;
+        source += &format!("#[derive(Copy)] struct S{i}<T> {{ a: S{part}<T>, b: S{part}<T> }}\n");
+    }
+    accepted(&(source + "fn main() {}"));
+}
+
 #[test]
 fn explicit_permissions_are_reserved_before_implicit_lookup() {
     let source = r#"
@@ -660,7 +748,7 @@ fn an_accessor_reserves_its_permission_only_until_release() {
 fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     let source = include_str!("../../elab/tests/charter-laws.prvb").replace(
         "fn main() -> u32 { 42 }",
-        include_str!("../../elab/tests/deed-charter-member.prvb"),
+        include_str!("../../elab/tests/deed-charter-trait.prvb"),
     );
     let two = source.replace(
         "let proof =",
@@ -668,12 +756,7 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
     );
     assert_ne!(two, source);
     for (right, wrong) in [("key", "unrelated"), ("{key}", "{unrelated}")] {
-        let call = |key: &str| {
-            two.replace(
-                "::observe<Piece, key, e>",
-                &format!("::observe<Piece, {key}, e>"),
-            )
-        };
+        let call = |key: &str| two.replace("::observe<key, e>", &format!("::observe<{key}, e>"));
         accepted(&call(right));
         let program = call(wrong);
         let report = proverb_testkit::litmus::report(&program);
@@ -696,20 +779,20 @@ fn an_explicit_asset_cannot_be_inferred_from_a_different_deed() {
 
 #[test]
 fn permission_cycles_through_a_trait_member_report_the_source_helper() {
-    let composed = include_str!("../../elab/tests/deed-charter-member.prvb").replace(
-        "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-        "certify<bool, Piece, key, e>(&share)",
+    let composed = include_str!("../../elab/tests/deed-charter-trait.prvb").replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
     ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
     let source = include_str!("../../elab/tests/charter-laws.prvb")
         .replace("fn main() -> u32 { 42 }", &composed);
     assert_ne!(
         composed,
-        include_str!("../../elab/tests/deed-charter-member.prvb")
+        include_str!("../../elab/tests/deed-charter-trait.prvb")
     );
     accepted(&source);
     let cycle = source.replace(
         "Share::validate(&share)",
-        "certify<bool, R, key, stake>(&share)",
+        "certify<R, By<R>, key, stake>(&share)",
     );
     assert_ne!(cycle, source);
     let report = proverb_testkit::litmus::report(&cycle);

@@ -16,6 +16,9 @@ pub(crate) use model::{Asked, Class};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
+use std::sync::Arc;
+
+use proverb_layered::List;
 
 pub(crate) use catalog::Catalog;
 use catalog::{Candidates, Declaration};
@@ -97,15 +100,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
-        if self
-            .reader
-            .node(scope.file, scope.node)
-            .child(K::WhereClause)
-            .is_some()
-        {
-            return Err("unrepresented function requirements".into());
-        }
-        self.generic_bounds(scope.file, &scope.generics)?;
+        self.function_where_bounds(scope)?;
+        self.given_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
             bounds: Vec::new(),
@@ -140,8 +136,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             out.push(model::TraitApplication {
                 interface: model,
                 receiver: model::Ty::Param(parameter(trait_scope, index as u32)),
-                types: vec![],
-                indices: vec![],
+                types: List::new(),
+                indices: List::new(),
             });
         }
         Ok(out)
@@ -166,11 +162,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .map(|b| model::TraitApplication {
                 receiver: model::Ty::Assoc(
                     model,
-                    Box::new(b.receiver.clone()),
-                    vec![],
-                    vec![],
+                    Arc::new(b.receiver.clone()),
+                    List::new(),
+                    List::new(),
                     member,
-                    vec![],
+                    List::new(),
                 ),
                 ..b.clone()
             })
@@ -192,15 +188,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Numeral(_)) => model::Ty::Atom(kind),
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
-                vec![self.encode(a, trait_scope)?, self.encode(b, trait_scope)?],
-                vec![],
+                [self.encode(a, trait_scope)?, self.encode(b, trait_scope)?].into(),
+                List::new(),
             ),
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
                     .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                     .collect::<Result<_>>()?;
-                model::Ty::Apply(model::Data::Tuple, parts, vec![])
+                model::Ty::Apply(model::Data::Tuple, parts, List::new())
             }
             Kind::Adt(id, l) => {
                 self.needs.push(id);
@@ -226,7 +222,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         types.push(self.encode(argument, trait_scope)?);
                     }
                 }
-                model::Ty::Apply(model::Data::Item(id), types, indices)
+                model::Ty::Apply(model::Data::Item(id), types.into(), indices.into())
             }
             Kind::Associated(id, member, l, own) => {
                 let tr = self
@@ -256,27 +252,27 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     .collect();
                 model::Ty::Assoc(
                     id,
-                    Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
+                    Arc::new(self.encode(self.store.read_at(l, 0), trait_scope)?),
                     (1..self.store.read_len(l))
                         .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
                         .collect::<Result<_>>()?,
-                    vec![],
+                    List::new(),
                     member,
                     indices,
                 )
             }
             Kind::Std(s @ (Std::Ptr | Std::Static), l) if self.store.read_len(l) == 1 => {
-                let target = Box::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
+                let target = Arc::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
                 match s {
                     Std::Static => model::Ty::Static(target),
                     _ => model::Ty::Ptr(target),
                 }
             }
             Kind::Array(t, n) => model::Ty::Array(
-                Box::new(self.encode(t, trait_scope)?),
-                Box::new(self.encode(n, trait_scope)?),
+                Arc::new(self.encode(t, trait_scope)?),
+                Arc::new(self.encode(n, trait_scope)?),
             ),
-            Kind::Slice(t) => model::Ty::Slice(Box::new(self.encode(t, trait_scope)?)),
+            Kind::Slice(t) => model::Ty::Slice(Arc::new(self.encode(t, trait_scope)?)),
             Kind::FnPtr(l, r, ext) => {
                 let n = self.store.read_len(l);
                 let mut params = Vec::with_capacity(n);
@@ -292,9 +288,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         };
                     }
                     let mode = match self.store.read_kind(p) {
-                        Kind::Lent(..) if ext => {
-                            return Err("source query contains a lent extern parameter".into());
-                        }
                         Kind::Lent(lent, mutable) => {
                             p = lent;
                             if mutable {
@@ -307,11 +300,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     };
                     params.push((slot(mode), self.encode(p, trait_scope)?));
                 }
-                let ret = Box::new(self.encode(r, trait_scope)?);
+                let ret = Arc::new(self.encode(r, trait_scope)?);
                 if ext {
-                    model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                    model::Ty::ExternFn(params.into(), ret)
                 } else {
-                    model::Ty::FnPtr(params, ret)
+                    model::Ty::FnPtr(params.into(), ret)
                 }
             }
             _ => return Err("source query contains an unresolved or unrepresented type".into()),
@@ -349,8 +342,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(model::TraitApplication {
             interface: a.interface,
             receiver: self.encode(a.receiver, trait_scope)?,
-            types,
-            indices,
+            types: types.into(),
+            indices: indices.into(),
         })
     }
     /// A logical argument by its name to the solver: a parameter, a scope's
@@ -405,7 +398,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
+        if logical
+            || matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            )
+        {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -432,6 +430,29 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
         self.generic_bounds_at(file, ps, |_| false)
     }
+    /// The same for parameters in scope, whose bounds are given. `Closed`
+    /// meets no other requirement, so it may be left out here.
+    fn given_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
+        for p in ps.iter().filter(|p| p.kind != GenericKind::Logical) {
+            for &n in &p.bound_nodes {
+                if !(p.closed && self.is_closed(file, n)) {
+                    self.written_bound_at(file, n, || false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Whether this bound is `Closed`, plainly written.
+    fn is_closed(&self, file: FileId, node: u32) -> bool {
+        let bound = self.reader.node(file, node);
+        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
+            matches!(
+                std_name(self.reader.def(file, n.index())),
+                Some(("Closed", _, _))
+            )
+        });
+        class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
+    }
 
     /// The written bounds of `ps`, where `logical` says that the parameter
     /// at a position is known to stand for a logical type.
@@ -451,23 +472,38 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(())
     }
-    fn check_where_bounds(&self, file: FileId, node: Node<'_>) -> Result<()> {
+    /// `check_where_bounds` of a function. Its `Self` is a parameter in a
+    /// trait, and elsewhere a type that need not be one.
+    fn function_where_bounds(&self, f: &FnSig) -> Result<()> {
+        let trait_self = f.trait_owner.is_some() && f.owner.is_none();
+        self.check_where_bounds(f.file, self.reader.node(f.file, f.node), trait_self)
+    }
+    fn check_where_bounds(&self, file: FileId, node: Node<'_>, trait_self: bool) -> Result<()> {
         // Signature collection puts ordinary trait predicates from
-        // both spellings in the declaration's bounds. A class in a where
-        // clause has no corresponding TraitApplication, so it must not be
-        // silently dropped from the selection query.
+        // both spellings in the declaration's bounds, and a class of a
+        // parameter with the parameter. A class of any other type has no
+        // place in either, so it must not be silently dropped from the
+        // selection query.
         if let Some(clause) = node.child(K::WhereClause) {
             for pred in clause.children().filter(|p| p.kind() == K::WherePred) {
                 let bounds = pred
                     .child(K::Bounds)
                     .ok_or("unrepresented where predicate")?;
+                let of_parameter = crate::items::where_receiver(self.reader, file, pred)
+                    .is_some_and(|def| match def {
+                        Def::Local(l) => l.kind == proverb_resolve::LocalKind::Generic,
+                        Def::SelfType => trait_self,
+                        _ => false,
+                    });
                 for bound in bounds.children().filter(|b| b.kind() == K::Bound) {
                     self.written_bound(file, bound.index())?;
                     let def = bound
                         .child(K::PathType)
                         .and_then(last_segment)
                         .and_then(|n| self.reader.def(file, n.index()));
-                    if !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
+                    let class = matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _)));
+                    if !(class && of_parameter && bound.child(K::Question).is_none())
+                        && !matches!(def, Some(Def::Item(id)) if self.reader.item(id).kind == ItemKind::Interface)
                     {
                         return Err("unrepresented class requirement in a where clause".into());
                     }
@@ -579,6 +615,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 asked: Asked {
                     copy: a.copy || a.logical,
                     discard: a.discard || a.logical,
+                    send: a.send,
                     literal: false,
                 },
                 bounds,
@@ -586,6 +623,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         let declaration = model::TraitDecl {
             id,
+            send: !t.local,
             fungible: self.reader.unrecorded().world.is_lang(id, "fungible"),
             scope: self.reader.unrecorded().world.is_lang(id, "scope"),
             parameters: ps,
@@ -593,6 +631,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            model: Some(id) == self.sigs.model_trait,
+            drop: Some(id) == self.sigs.drop_trait,
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -609,8 +649,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
+            // one for a type in error, which is reported there, stands for no
+            // type, and the others still hold
+            let mut head =
+                std::iter::once(imp.self_ty).chain(imp.interface_args.iter().flatten().copied());
+            if head.any(|t| in_error(self.store, t)) {
+                continue;
+            }
             let node = self.reader.node(imp.file, imp.node);
-            self.check_where_bounds(imp.file, node)?;
+            self.check_where_bounds(imp.file, node, false)?;
             if node
                 .children()
                 .any(|n| n.kind() == K::PathType && n.child(K::ValueArgs).is_some())
@@ -701,26 +748,37 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(Candidates::new(declaration, implementations))
     }
+    /// The `Drop` of a type, at the type's own parameters: it is written at
+    /// those, in order (`core.check.drop-def`).
+    fn own_drop(&mut self, id: ItemId) -> Result<Option<model::OwnDrop>> {
+        let Some(imp) = self.sigs.drop_impl(id) else {
+            return Ok(None);
+        };
+        let own: Vec<TraitApplication> = (imp.bounds.iter())
+            .filter(|b| Some(b.interface) == self.sigs.drop_trait)
+            .cloned()
+            .collect();
+        let bounds = self.bounds(&own, false)?;
+        let mut contract = vec![];
+        for name in ["Needs", "NeedsMut", "Gives"] {
+            // one that is left out is reported at the implementation
+            if let Some(value) = imp.associated_value(name) {
+                contract.push(self.encode(value, false)?);
+            }
+        }
+        Ok(Some(model::OwnDrop { bounds, contract }))
+    }
     fn data_decl(&mut self, id: ItemId) -> Result<model::DataDecl> {
         let a = self
             .sigs
             .adts
             .get(&id)
             .ok_or("unavailable data declaration")?;
-        // a proof or a logical value field (`captured: ModelOf<T>`) holds
-        // nothing at run time and is copied and dropped freely: it adds no
-        // class requirement; a permission field is not represented
-        let holds_nothing = |f: &crate::items::FieldSig| {
-            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
-        };
-        if a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
-            return Err("unrepresented data class dependencies".into());
-        }
         let node = self.reader.node(a.file, self.reader.item(id).node);
         if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
         }
-        self.check_where_bounds(a.file, node)?;
+        self.check_where_bounds(a.file, node, false)?;
         // an open struct's classes are written in its spec
         let (class_file, class_node) = self.reader.unrecorded().world.attributed(id);
         for b in self
@@ -758,7 +816,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Literal", _, _))) {
+            if !matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            ) {
                 return Err("unrepresented data class requirement".into());
             }
         }
@@ -768,7 +829,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
-        for f in a.fields.iter().filter(|f| !f.logical) {
+        // A proof or a logical value (`captured: ModelOf<T>`) is copied and
+        // dropped freely: it adds no class requirement. Any other logical
+        // field has the classes of its type, as the parameter in
+        // `e: R` with `R: Charter` does.
+        let adds_nothing = |f: &crate::items::FieldSig| {
+            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
+        };
+        for f in a.fields.iter().filter(|f| !adds_nothing(f)) {
             fields.push(self.encode(f.ty, false)?);
         }
         for v in &a.variants {
@@ -776,8 +844,17 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 fields.push(self.encode(*t, false)?);
             }
         }
+        let (mut one_thread, mut reached) = (false, vec![]);
+        if let Some(row) = self.sigs.reached.get(&id) {
+            one_thread = row.one_thread;
+            for &t in &row.parts {
+                reached.push(self.encode(t, false)?);
+            }
+        }
         Ok(model::DataDecl {
             parameters,
+            one_thread,
+            reached,
             indices: a
                 .generics
                 .iter()
@@ -790,9 +867,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             copy: a.copy,
             discard: !a.not_discard,
             literal: a.literal,
-            // Its `Drop` holds at every instance: it is written at the
-            // type's own parameters and bounds.
-            drops: self.sigs.drop_impl(id).is_some(),
+            drops: self.own_drop(id)?,
+            merged: a.merged,
             union: a.kind == AdtKind::Union,
         })
     }
@@ -846,7 +922,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             decode(store, sigs, n, trait_scope)?,
         ),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
-        model::Ty::FnPtr(ps, r) => {
+        model::Ty::FnPtr(ps, r) | model::Ty::ExternFn(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (slot, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
@@ -866,15 +942,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 });
             }
             let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
-        }
-        model::Ty::ExternFn(ps, r) => {
-            let params = ps
-                .iter()
-                .map(|p| decode(store, sigs, p, trait_scope))
-                .collect::<Result<Vec<_>>>()?;
-            let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+            let ext = matches!(t, model::Ty::ExternFn(..));
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, ext)
         }
         model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
@@ -939,6 +1008,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         _ => return Err("unrepresented query result".into()),
     };
     Ok(store.mk(kind))
+}
+
+/// Whether a type or one it is made of is one that was reported as an error.
+fn in_error(store: &impl ReadTypes, t: Ty) -> bool {
+    match store.read_kind(t) {
+        Kind::Error => true,
+        Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            (0..store.read_len(l)).any(|i| in_error(store, store.read_at(l, i)))
+        }
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+            in_error(store, t)
+        }
+        _ => false,
+    }
 }
 
 /// Query only after metadata and coherence checks. `Unknown` and
@@ -1087,8 +1170,8 @@ fn standard_projections<const N: usize>(
     let goal = model::TraitApplication {
         interface: id,
         receiver: encoded,
-        types: vec![],
-        indices: vec![],
+        types: List::new(),
+        indices: List::new(),
     };
     if env.evidence(&goal).is_err() {
         return Ok(None);
@@ -1101,11 +1184,11 @@ fn standard_projections<const N: usize>(
             .ok_or("unknown associated type")?;
         env.normalize(&model::Ty::Assoc(
             id,
-            Box::new(goal.receiver.clone()),
-            vec![],
-            vec![],
+            Arc::new(goal.receiver.clone()),
+            List::new(),
+            List::new(),
             member.token,
-            own,
+            own.into(),
         ))
     })?;
     let mut projected = [receiver; N];
@@ -1245,13 +1328,14 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
             crate::record::record(crate::record::Dep::Item(id));
             sigs.adts.get(&id).is_some_and(|a| a.logical)
         }
+        Kind::Associated(tr, ..) => Some(tr) == sigs.model_trait,
         kind => kind.logical(),
     }
 }
 
 /// Whether trait `id` requires `wanted` of its receiver, itself or
 /// through its supertraits (`Corp: Typed`).
-fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
+pub(crate) fn requires_trait(sigs: &Sigs, id: ItemId, wanted: ItemId, depth: usize) -> bool {
     id == wanted
         || depth < 32
             && sigs.traits.get(&id).is_some_and(|t| {
@@ -1276,7 +1360,10 @@ pub fn unsupported_supertrait(
         let supported = matches!(target, Some(Def::Item(id)) if resolved.world.item(id).kind == ItemKind::Interface)
             || (logical_interface
                 && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Logical"));
-        let represented = supported
+        // the mark is kept with the trait
+        let marks = bound.child(K::Question).is_some()
+            && matches!(target, Some(Def::Builtin(i)) if proverb_resolve::names::BUILTIN[i as usize].0 == "Send");
+        let represented = marks || supported
             && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
             && path.is_some_and(|path| path.child(K::ValueArgs).is_none());
         (!represented).then(|| bound.span())
@@ -1347,7 +1434,7 @@ pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
-fn close_bounds(
+pub(crate) fn close_bounds(
     sigs: &Sigs,
     store: &mut impl Store,
     available: &mut Vec<TraitApplication>,
@@ -1440,15 +1527,30 @@ pub(crate) enum CallEvidence {
 }
 
 /// What meets one requirement of a call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Picked {
     /// a bound of the caller, or one it implies
     Bound,
-    /// this implementation, at arguments the caller finds by matching
-    Impl(ImplId),
+    /// this implementation, at arguments the caller finds by matching, and
+    /// what meets each of its own requirements, if that is known
+    Impl(ImplId, Option<Vec<Picked>>),
     /// one the compiler provides (`gen.scope.tuple`,
-    /// `perm.fungible.builtin`)
-    Builtin,
+    /// `perm.fungible.builtin`), and what meets it for each component
+    Builtin(Vec<Picked>),
+}
+
+impl Picked {
+    fn of(evidence: &Evidence<'_>) -> Self {
+        let all = |found: &[Evidence<'_>]| found.iter().map(Self::of).collect();
+        match evidence {
+            Evidence::Bound => Self::Bound,
+            Evidence::Components(parts) => Self::Builtin(all(parts)),
+            Evidence::Supplied => Self::Builtin(vec![]),
+            Evidence::Implementation(selected) => {
+                Self::Impl(selected.declaration.source, Some(all(&selected.nested)))
+            }
+        }
+    }
 }
 
 /// Check class requirements throughout the selected evidence. Matching
@@ -1474,7 +1576,7 @@ pub(crate) fn contract_classes(
         let imp = &sigs.impls[id.0 as usize];
         if !imp.equalities.is_empty()
             || Builder::new(reader, sigs, store)
-                .check_where_bounds(imp.file, reader.node(imp.file, imp.node))
+                .check_where_bounds(imp.file, reader.node(imp.file, imp.node), false)
                 .is_err()
             || !matches!(
                 parameter_requirements(
@@ -1510,13 +1612,7 @@ pub(crate) fn call_requirements(
     if actual.len() != callee.generics.len() {
         return Err("unresolved generic argument count".into());
     }
-    if reader
-        .node(callee.file, callee.node)
-        .child(K::WhereClause)
-        .is_some()
-    {
-        return Err("unrepresented function prerequisites".into());
-    }
+    Builder::new(reader, sigs, store).function_where_bounds(callee)?;
     parameter_requirements(
         reader,
         sigs,
@@ -1653,11 +1749,7 @@ pub(crate) fn parameter_requirements(
                     return Ok(CallEvidence::Missing(RequirementFailure::Endless(i)));
                 }
                 Err(_) => return Ok(CallEvidence::Missing(RequirementFailure::Bound(i))),
-                Ok(Evidence::Bound) => picked.push(Picked::Bound),
-                Ok(Evidence::Components) => picked.push(Picked::Builtin),
-                Ok(Evidence::Implementation(selected, _)) => {
-                    picked.push(Picked::Impl(selected.source));
-                }
+                Ok(evidence) => picked.push(Picked::of(&evidence)),
             }
         }
         Ok(CallEvidence::Satisfied(
@@ -1702,6 +1794,7 @@ fn asked(p: &Generic) -> Asked {
     Asked {
         copy: p.copy,
         discard: !p.maybe_linear,
+        send: !p.maybe_local,
         literal: p.literal,
     }
 }
@@ -1989,7 +2082,7 @@ mod tests {
     #[test]
     fn a_type_that_implements_drop_is_discard_whatever_its_fields_are() {
         // `type Out` asks for `Discard`, so `Out = Auto` is one more use
-        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { fn drop(&mut self) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
+        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
         assert_eq!(
             query(&format!(
                 "{source} fn query() -> <<bool as Family>::Out as Family>::Out;"

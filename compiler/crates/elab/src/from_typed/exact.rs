@@ -1,6 +1,6 @@
 //! The exact types of the type arguments that logic passes along
 //! (`core.type.exact`), by the kernel's own function
-//! ([`c::exact::exact_as`]). What it reads of a program comes from the
+//! ([`c::exact::exact_terms`]). What it reads of a program comes from the
 //! environment here. What is not known gives a term of an unknown value,
 //! which is refused where it is used ([`known`]).
 
@@ -8,6 +8,7 @@ use super::logic::{shape_type, type_vars};
 use super::{BTreeSet, R, Types, map_ty_terms, t, unsupported};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::kernel::{self as k, ExactAs};
+use proverb_core::chapter13::lookup::declared;
 use proverb_core::chapter13::tree;
 use proverb_store::terms::Store;
 
@@ -47,45 +48,45 @@ fn unknown(t: &c::TmTree) -> bool {
 }
 
 impl Types<'_> {
-    /// The exact type that `x` says, at the run-time type `a`. It has unknown
-    /// parts where it is not known ([`known`]).
-    pub(super) fn exact_type(&self, node: t::NodeId, a: t::TyId, x: ExactAs) -> c::TmTree {
+    /// The exact types that [`ExactAs::ALL`] lists, at the run-time type `a`.
+    /// Each has unknown parts where it is not known ([`known`]).
+    pub(super) fn exact_types(&self, node: t::NodeId, a: t::TyId) -> [c::TmTree; 4] {
         if let t::Ty::Param(name) = self.d.ty(a)
             && !self.logic_generic(name)
         {
-            return tree::var(&x.name(name));
+            return ExactAs::ALL.map(|x| tree::var(&x.name(name)));
         }
         let mut st = Store::default();
         let mut assocs = vec![];
         let found = (self.assocs_in(&mut st, node, a, &mut assocs))
             .and_then(|()| self.ty(&mut st, node, a));
         match found {
-            Ok(ty) => self.exact(&mut st, node, assocs, &ty, x),
-            Err(_) => c::TmTree::Unrepresented {
+            Ok(ty) => self.exact(&mut st, node, assocs, &ty),
+            Err(_) => ExactAs::ALL.map(|_| c::TmTree::Unrepresented {
                 what: "the exact type of this type".into(),
-            },
+            }),
         }
     }
 
-    /// The exact type that `x` says, at the type `a` of the logic.
-    pub(super) fn exact_of_logic(&self, node: t::NodeId, a: &c::TmTree, x: ExactAs) -> c::TmTree {
+    /// Those at the type `a` of the logic.
+    pub(super) fn exact_of_logic(&self, node: t::NodeId, a: &c::TmTree) -> [c::TmTree; 4] {
         let mut st = Store::default();
         let ty = c::Ty::logical(c::LogicalTy::Ty {
             r#type: tree::id(&mut st, a),
         });
-        self.exact(&mut st, node, vec![], &ty, x)
+        self.exact(&mut st, node, vec![], &ty)
     }
 
-    /// That of a field's Core type `u`, as the declaration of `owner` writes
-    /// it, with `terms` for the variables of its type parameters.
+    /// Those of a field's Core type `u`, as the declaration of `owner` writes
+    /// it, with `terms` for the variables of its type parameters; none for one
+    /// that is not known.
     pub(super) fn exact_field(
         &self,
         node: t::NodeId,
         owner: &str,
         u: &c::Ty,
         terms: &[(String, c::TmTree)],
-        x: ExactAs,
-    ) -> Option<c::TmTree> {
+    ) -> [Option<c::TmTree>; 4] {
         let mut st = Store::default();
         let mut whole = true;
         let u = map_ty_terms(
@@ -100,8 +101,11 @@ impl Types<'_> {
                 }
             },
         );
-        let exact = whole.then(|| self.exact(&mut st, node, vec![], &u, x))?;
-        Some(exact.subst(terms)).filter(|t| !unknown(t))
+        if !whole {
+            return [const { None }; 4];
+        }
+        let exact = self.exact(&mut st, node, vec![], &u);
+        exact.map(|t| Some(t.subst(terms)).filter(|t| !unknown(t)))
     }
 
     fn exact(
@@ -110,15 +114,13 @@ impl Types<'_> {
         node: t::NodeId,
         assocs: Vec<(c::Ty, Assoc)>,
         ty: &c::Ty,
-        x: ExactAs,
-    ) -> c::TmTree {
+    ) -> [c::TmTree; 4] {
         let declared = Declared {
             tys: self,
             node,
             assocs,
         };
-        let exact = c::exact::exact_as(&declared, st, x, ty);
-        tree::tree(st, exact)
+        c::exact::exact_terms(&declared, st, ty).map(|t| tree::tree(st, t))
     }
 
     /// Adds the associated types of type parameters in `a`, each with what it
@@ -252,7 +254,7 @@ impl c::form::Types for Declared<'_, '_> {
         let c::Ty::Named { name, args, .. } = t else {
             return None;
         };
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == *name)?;
+        let d = declared(&self.tys.env.adts.0, name)?;
         let own = &d.own.as_ref()?.form;
         let mut wanted = BTreeSet::new();
         let written = own.map(&mut |u| {
@@ -265,7 +267,7 @@ impl c::form::Types for Declared<'_, '_> {
                 t
             })
         });
-        let types: Vec<(String, c::Ty)> = (d.type_params.iter().map(|q| q.name.clone()))
+        let types: Vec<(c::Name, c::Ty)> = (d.type_params.iter().map(|q| q.name))
             .zip(args.iter().cloned())
             .collect();
         let at = self.types_at(st, &d.type_params, args, &wanted)?;
@@ -274,6 +276,10 @@ impl c::form::Types for Declared<'_, '_> {
 }
 
 impl c::exact::Declarations for Declared<'_, '_> {
+    fn large_inductive(&self, name: &str) -> bool {
+        self.tys.env.large_types.contains(name)
+    }
+
     fn normal(&self, st: &mut Store, t: &c::Ty) -> c::Ty {
         match (t, self.assoc(t)) {
             (_, Some(Assoc::Is(u))) => self.normal(st, u),
@@ -302,7 +308,7 @@ impl c::exact::Declarations for Declared<'_, '_> {
     }
 
     fn values(&self, name: &str) -> Vec<usize> {
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == name);
+        let d = declared(&self.tys.env.adts.0, name);
         d.map_or_else(Vec::new, c::StructDecl::values)
     }
 
@@ -316,7 +322,7 @@ impl c::exact::Declarations for Declared<'_, '_> {
         else {
             return None;
         };
-        let d = self.tys.env.adts.0.iter().find(|d| d.name == *name)?;
+        let d = declared(&self.tys.env.adts.0, name)?;
         let types = (d.values().into_iter())
             .map(|i| {
                 let c::LogicalTy::Ty { r#type } = &d.indices[i].1 else {

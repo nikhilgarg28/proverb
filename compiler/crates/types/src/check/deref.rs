@@ -499,8 +499,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn method_holds(&mut self, ty: Ty, (fid, owner): (FnId, Option<ImplId>)) -> bool {
         let sigs = self.cx.sigs;
         let f = &sigs.fns[fid.0 as usize];
-        let free =
-            |g: &Generic| g.kind != GenericKind::Type || (g.maybe_linear && !g.copy && !g.logical);
+        let free = |g: &Generic| {
+            g.kind != GenericKind::Type
+                || (g.maybe_linear && g.maybe_local && !g.copy && !g.logical)
+        };
         if let Some(owner) = owner {
             let imp = &sigs.impls[owner.0 as usize];
             let Some((Def::Item(interface), _)) = imp.interface else {

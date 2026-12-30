@@ -7,7 +7,7 @@ use std::ops::abort;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
-fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut n: u32 = 0;
     while n < count {

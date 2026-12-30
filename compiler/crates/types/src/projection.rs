@@ -53,8 +53,8 @@ fn exact<'a>(
                 && imp.equalities.is_empty()
                 && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
                     matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
-                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
-                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                        && p.maybe_linear == q.maybe_linear && p.maybe_local == q.maybe_local && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && p.bound_nodes.len() == usize::from(p.maybe_linear) + usize::from(p.maybe_local)
                 })
                 && owner.application().and_then(|a| sigs.traits.get(&a.interface))
                     .is_some_and(|tr| tr.bounds.iter().any(|b| {
@@ -341,7 +341,6 @@ fn declared_model(
         .filter(|imp| matches!(store.kind(imp.self_ty), Kind::Adt(head, _) if head == id));
     let imp = candidates.next()?;
     if candidates.next().is_some()
-        || !imp.bounds.is_empty()
         || !imp.equalities.is_empty()
         || imp.interface_args.as_deref() != Some(&[])
         || !imp.interface_indices.is_empty()
@@ -349,6 +348,16 @@ fn declared_model(
         || imp.generics.len() != store.len(args)
     {
         return None;
+    }
+    // The type's own bounds, and what they require, hold of every type that
+    // is written.
+    if !imp.bounds.is_empty() {
+        let mut known = adt.bounds.clone();
+        crate::queries::close_bounds(sigs, store, &mut known, crate::queries::CLOSURE_LIMIT)
+            .ok()?;
+        if imp.bounds.iter().any(|b| !known.contains(b)) {
+            return None;
+        }
     }
     let Kind::Adt(_, head) = store.kind(imp.self_ty) else {
         return None;
@@ -364,6 +373,7 @@ fn declared_model(
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
+            || (!formal.maybe_local && actual.maybe_local)
         {
             return None;
         }

@@ -67,7 +67,7 @@ fn args(args: &[Arg], p: Is<'_>) -> bool {
         Arg::Group { ps, proofs, .. } => {
             ps.iter().any(|q| q.mentions(p)) || proofs.iter().any(|ts| terms(ts, p))
         }
-        Arg::Shrs { ps } | Arg::Muts { ps } => ps.iter().any(|q| q.mentions(p)),
+        Arg::Shrs { ps } | Arg::Muts { ps, .. } => ps.iter().any(|q| q.mentions(p)),
     })
 }
 

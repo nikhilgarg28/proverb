@@ -372,6 +372,10 @@ pub(crate) fn operation(target: Node<'_>) -> bool {
 /// some target: `usize` and `isize` are 32 or 64 bits wide.
 fn narrows(from: crate::ty::IntTy, to: crate::ty::IntTy) -> bool {
     use crate::ty::IntTy as I;
+    // The two occurrences of a word type always share a target width.
+    if from == to {
+        return false;
+    }
     let widths = |t: I| match t {
         I::I8 | I::U8 => (8, 8),
         I::I16 | I::U16 => (16, 16),

@@ -1,0 +1,10 @@
+//~ question: Is v[i] an error where nothing says that i is in bounds?
+//~ spec: ops.index.bound
+//~ rfc: 0063
+
+use std::alloc::Allocator;
+use std::perm::Heap;
+use std::vec::Vec;
+fn read<A: ?Discard + Allocator>(v: &Vec<u32, A>, i: usize) -> u32 needs(&Heap) {
+    v[i] //~ error[P0312]: cannot prove that `v[i]` is in bounds
+}
