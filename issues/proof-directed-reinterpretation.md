@@ -571,3 +571,44 @@ to all eleven memory definitions. Thirteen focused Core tests passed.
 At `d8785f10` matching a supplied fact compares the complete application.
 Nine focused tests passed, including one that changes each hidden
 argument in turn. The integrated release checks remain outstanding.
+
+### 2026-12-30, integrated proof replay
+
+The release at `998082e8` passed all 51 conversion, 69 byte-class,
+15 trusted-memory and six policy tests. The 22 proof clients also
+gave their expected verdicts. These include exporting a structural
+argument at the declared proposition, refusing the earlier proof on
+replay and deriving a reader for negative signed-word tags. The 166
+Core tests with debug assertions include the 1,510-program reference
+set in both serial and parallel. The production Lean audit checked
+the axioms of 85 theorems and refused all 23 changes to their premises
+and conclusions. The standard-library comparison recorded 12,573
+judgments with only the [13 known unfinished arithmetic
+declarations](lean-unfinished-judgements.md).
+
+At `169ce57b` each worker may reuse its term store across up to 64
+jobs. It resets the scope for each job and moves only the terms of
+the solutions to the parent store. Dependency recording retains
+separate stores. A regression compares the exported proof terms with
+one and two workers, then appends a caller missing its required fact.
+At `998082e8` repeated requests for an array's shape and model share
+the answer for that exact type in the same scope. The kernel drops
+an argument prefix when the remaining telescope is closed. Subsequent
+binders can still refer to each other.
+
+At `43aa345f` the search for a missing snapshot type skips kernel
+subtrees that cannot contain one. Local annotations are still inspected.
+All 231 elaborator tests passed. At `13361c48` the walk over holes in
+a proof remembers the relation applications in the context they share.
+It forgets those of a binder as soon as the walk leaves its body. Each
+goal gets its own scan and its own evidence lookup. The regression
+changes the application in a sibling scope and checks the order when
+a goal and a hypothesis use the same relation.
+
+The expanded implementation still needs a fresh performance verdict.
+On 1,000 different array lengths the single-worker instruction count
+fell from 1,960,441,748 at `75619bef` to 1,878,161,177 at `998082e8`
+and 1,807,367,126 at `43aa345f`. The #914 control used 1,772,649,958.
+The last run was within 2% by instructions, but its median process CPU
+was 444.77 ms against 386.99 ms in 31 alternating pairs. The original
+5% budget applies.
