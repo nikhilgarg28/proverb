@@ -57,7 +57,11 @@ def check():
     missing |= PENDING - table.keys()
     obsolete = table.keys() - spec.keys() - PENDING
     if missing or obsolete:
-        raise ValueError(f"rule inventory mismatch, missing {sorted(missing)}, obsolete {sorted(obsolete)}")
+        raise ValueError(
+            f"rule inventory mismatch, missing {sorted(missing)}, obsolete {sorted(obsolete)}. "
+            "Add a row to lean/Reference/rule-status.tsv for each new rule with its coverage "
+            "status. For a modelled rule, record the Lean definition and use --refresh RULE."
+        )
     check_revisions(spec, table)
     return len(table)
 

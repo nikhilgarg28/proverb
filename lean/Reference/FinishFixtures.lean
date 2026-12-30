@@ -12,6 +12,7 @@ deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
+deriving instance Lean.ToExpr for EnumPattern
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Record
 deriving instance Lean.ToExpr for EnumDecl
@@ -55,9 +56,9 @@ def simpleTy (s : String) : Parser Ty := do
     return .int (← nat (s.drop 1).toString) (s.startsWith "i")
   return .record s
 
-partial def ty (cs : List (String × Nat)) : Parser Ty := do
+partial def ty (cs : List (String × Nat)) (enums : List String := []) : Parser Ty := do
   if ← eat "(" then
-    let ts ← commaList ")" (ty cs)
+    let ts ← commaList ")" (ty cs enums)
     return if ts.isEmpty then .unit else .tuple ts
   if ← eat "[" then
     let t ← simpleTy (← pop)
@@ -66,7 +67,8 @@ partial def ty (cs : List (String × Nat)) : Parser Ty := do
     let n ← match cs.lookup s with | some n => pure n | none => nat s
     want "]"
     return .array t n
-  simpleTy (← pop)
+  let name ← pop
+  if enums.contains name then pure (.enumType name) else simpleTy name
 
 def number (s : String) (neg : Bool) (hint : Ty) : Parser Atom := do
   let digits := s.takeWhile fun c => c.isDigit || c == '_'
@@ -159,6 +161,29 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let yes ← block result false
     let no ← if ← eat "else" then do want "{"; block result false else pure Tree.done
     return .branch x yes no (← block result outer)
+  if ← eat "match" then
+    let root ← pop
+    want "{"
+    let first ← pop
+    if (← peek) != ":" then
+      let some pat ← localPattern first | throw "unknown place match pattern"
+      want "="; want ">"; want "{"
+      let arm ← block result false
+      want "}"
+      discard (eat ";")
+      return .matchPlace pat root arm (← block result outer)
+    set (first :: (← get))
+    let arms ← commaList "}" do
+      let ty ← pop
+      want ":"; want ":"
+      let variant ← pop
+      let positions ← if ← eat "(" then
+        commaList ")" (do let b ← pop; pure (if b == "_" then none else some b))
+      else pure []
+      want "="; want ">"; want "{"
+      return (⟨ty,variant,positions⟩,← block result false)
+    discard (eat ";")
+    return .matchEnum root arms (← block result outer)
   if ← eat "let" then
     let mutable ← eat "mut"
     let x ← pop
@@ -230,7 +255,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
       for t in ["[","derive","("] do want t
       if ← eat "!Discard" then throw "linear pattern classes outside fragment"
       for t in ["Copy",")","]"] do want t
-      unless (← peek) == "struct" do throw "Copy attribute outside a record"
+      unless ["struct","enum"].contains (← peek) do throw "Copy attribute outside an aggregate"
       pure true
     else pure false
     match ← pop with
@@ -250,6 +275,14 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
         want ":"
         return (x, ← ty cs)
       w := {w with records := (name,{fields,copy := deriveCopy}) :: w.records}
+    | "enum" =>
+      let name ← pop
+      want "{"
+      let variants ← commaList "}" do
+        let variant ← pop
+        let fields ← if ← eat "(" then commaList ")" (ty cs (w.enums.map Prod.fst)) else pure []
+        return (variant,fields)
+      w := {w with enums := (name,{variants,copy := deriveCopy}) :: w.enums}
     | "impl" =>
       want "Drop"; want "for"
       let name ← pop
@@ -272,13 +305,13 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
         let x ← pop
         want ":"
         let m ← if ← eat "&" then do want "mut"; pure Mode.mut else pure Mode.val
-        return (x,m, ← ty cs)
+        return (x,m, ← ty cs (w.enums.map Prod.fst))
       let mut result := Ty.unit
       if ← eat "-" then
         want ">"
         let named ← eat "("
         if named then discard pop; want ":"
-        result ← ty cs
+        result ← ty cs (w.enums.map Prod.fst)
         if named then want ")"
       let needs ← if ← eat "needs" then do want "("; commaList ")" (need cs) else pure []
       want "{"

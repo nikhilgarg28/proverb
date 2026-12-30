@@ -191,6 +191,12 @@ private def letPlacePattern (f : File) (n : Nat) : Except String LetPlacePattern
     return .record (← ident f n) fields.reverse rest
   | _ => throw "pattern outside owned-place fragment"
 
+private def enumPattern (f : File) (n : Nat) : Except String EnumPattern := do
+  unless ["TupleStructPat","PathPat"].contains (f.kind n) do throw "match pattern outside enum fragment"
+  let #[typeName,variant] := (f.children n).filter (fun m => f.kind m == "Ident")
+    | throw "qualified enum variant outside fragment"
+  return ⟨f.text typeName,f.text variant,← (f.nodes n).toList.mapM (simpleBinder f)⟩
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -228,6 +234,24 @@ where
         | "LoopExpr" =>
           let b ← block f cs r false (← child f e "Block")
           return .loop b (← next ())
+        | "MatchExpr" =>
+          let root ← simplePath f (← node f e 0)
+          let arms := (f.nodes e).drop 1
+          if let #[arm] := arms then
+            let pat ← node f arm 0
+            if ["StructPat","TuplePat","WildPat"].contains (f.kind pat) then
+              unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded place match"
+              let b ← node f arm 1
+              let body ← if f.kind b == "Block" then block f cs r false b
+                else pure (.statement (← atom f b) .done)
+              return .matchPlace (← letPlacePattern f pat) root body (← next ())
+          let arms ← arms.toList.mapM fun arm => do
+            unless f.kind arm == "MatchArm" && !f.has arm "If" do throw "guarded or unknown match arm"
+            let pattern ← enumPattern f (← node f arm 0)
+            let b ← node f arm 1
+            unless f.kind b == "Block" do throw "non-block match arm"
+            return (pattern,← block f cs r false b)
+          return .matchEnum root arms (← next ())
         | "IfExpr" =>
           let (c,l,rhs) ← armParts f e
           -- A final unit statement retains its source join before the

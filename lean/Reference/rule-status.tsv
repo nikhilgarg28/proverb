@@ -513,7 +513,7 @@ logic.fn.total.nested	outside the fragment
 logic.fn.total.prop	outside the fragment
 logic.forms	outside the fragment
 logic.hole	partly	Reference.Shared.logicHole	Kernel checking of supplied terms. The sample linear solver is absent.
-logic.hole.equal	applies, not modelled		General equality saturation from RFC 0201 is outside the sample proof-hole rules.
+logic.hole.equal	applies, not modelled		Known equalities between terms can occur in scope. The sample search compares terms as they are written.
 logic.hole.fact	partly	Reference.Shared.logicHoleFact	Known index facts and symmetry supplied by the sample search. General fact inference is deferred.
 logic.hole.goal	outside the fragment
 logic.hole.laws	outside the fragment
@@ -775,14 +775,14 @@ ops.loop.label.continue	outside the fragment
 ops.loop.label.distinct	outside the fragment
 ops.loop.label.unused	outside the fragment
 ops.loop.named	outside the fragment
-ops.match.exhaustive	outside the fragment
+ops.match.exhaustive	partly	Reference.Shared.opsMatchExhaustive	Coverage of all variants in an unguarded match.
 ops.match.facts	outside the fragment
 ops.match.if-let	outside the fragment
 ops.match.let-else	outside the fragment
 ops.match.named	outside the fragment
 ops.match.named.let	outside the fragment
 ops.match.order	outside the fragment
-ops.match.unreachable	outside the fragment
+ops.match.unreachable	partly	Reference.Shared.opsMatchUnreachable	Repeated variant arms of an unguarded match.
 ops.match.while-let	outside the fragment
 ops.matches	outside the fragment
 ops.no-reinterpret	outside the fragment
@@ -1193,7 +1193,7 @@ values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initi
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	outside the fragment
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Nested patterns, guards and temporaries are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.

@@ -201,6 +201,7 @@ foreign object, so programs that use none of these keep their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
+      let kvs := if q.anyLevel then kvs else kvs.erase "anyLevel"
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
       let kvs := if q.const then kvs else kvs.erase "const"
@@ -209,7 +210,7 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyPar
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["phantom", "const", "maybeForeign", "maybeLocal"].foldl (init := kvs)
+    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["anyLevel", "phantom", "const", "maybeForeign", "maybeLocal"].foldl (init := kvs)
         fun kvs f => if kvs.contains f then kvs else kvs.insert f (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
 
@@ -250,7 +251,7 @@ mutual
 partial def KTm.toJson : KTm → Json
   | .var x => tagged "var" [("x", x)]
   | .bound i => tagged "bound" [("i", i)]
-  | .sort u => tagged "sort" [("u", u)]
+  | .sort u => tagged "sort" [("u", Lean.toJson u)]
   | .const name levels => tagged "const" [("name", name), ("levels", Lean.toJson levels)]
   | .app f a => tagged "app" [("f", f.toJson), ("a", a.toJson)]
   | .lam d b => tagged "lam" [("domain", d.toJson), ("body", b.toJson)]
@@ -291,8 +292,8 @@ partial def KTm.fromJson (j : Json) : Except String KTm := do
   match ctor with
   | "var" => return .var (← v.getObjValAs? String "x")
   | "bound" => return .bound (← v.getObjValAs? Nat "i")
-  | "sort" => return .sort (← v.getObjValAs? Nat "u")
-  | "const" => return .const (← v.getObjValAs? String "name") (← v.getObjValAs? (List Nat) "levels")
+  | "sort" => return .sort (← v.getObjValAs? ProofKernel.Univ "u")
+  | "const" => return .const (← v.getObjValAs? String "name") (← v.getObjValAs? (List ProofKernel.Univ) "levels")
   | "app" => return .app (← tm "f") (← tm "a")
   | "lam" => return .lam (← tm "domain") (← tm "body")
   | "pi" => return .pi (← tm "domain") (← tm "body")
@@ -357,10 +358,25 @@ instance (priority := high) : FromJson OwnModel where
 
 deriving instance ToJson, FromJson for StructDecl, TraitDecl, Impl, StaticDecl
 
+instance (priority := high) : ToJson Impl where
+  toJson i := match instToJsonImpl.toJson i with
+    | .obj kvs => .obj (if i.argumentEvidence.isEmpty then kvs.erase "argumentEvidence" else kvs)
+    | j => j
+
+instance (priority := high) : FromJson Impl where
+  fromJson? j := match j with
+    | .obj kvs =>
+      instFromJsonImpl.fromJson? (.obj (if kvs.contains "argumentEvidence" then kvs else
+        kvs.insert "argumentEvidence" (.arr #[])))
+    | _ => instFromJsonImpl.fromJson? j
+
 instance (priority := high) : ToJson TraitDecl where
   toJson t := match instToJsonTraitDecl.toJson t with
     | .obj kvs =>
       let kvs := if t.maybeLinearAssocs.isEmpty then kvs.erase "maybeLinearAssocs" else kvs
+      let kvs := if t.paramDecls.isEmpty then kvs.erase "paramDecls" else kvs
+      let kvs := if t.markedParams.isEmpty then kvs.erase "markedParams" else kvs
+      let kvs := if t.markedAssocs.isEmpty then kvs.erase "markedAssocs" else kvs
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
       let kvs := if t.lentAssocs.isEmpty then kvs.erase "lentAssocs" else kvs
@@ -375,6 +391,9 @@ instance (priority := high) : FromJson TraitDecl where
   fromJson? j := match j with
     | .obj kvs =>
       let kvs := if kvs.contains "assocBounds" then kvs else kvs.insert "assocBounds" (.arr #[])
+      let kvs := if kvs.contains "paramDecls" then kvs else kvs.insert "paramDecls" (.arr #[])
+      let kvs := if kvs.contains "markedParams" then kvs else kvs.insert "markedParams" (.arr #[])
+      let kvs := if kvs.contains "markedAssocs" then kvs else kvs.insert "markedAssocs" (.arr #[])
       let kvs := if kvs.contains "copyAssocs" then kvs else kvs.insert "copyAssocs" (.arr #[])
       let kvs := if kvs.contains "lentAssocs" then kvs else kvs.insert "lentAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])

@@ -117,15 +117,29 @@ private def memberList : TacticM Bool := withMainContext do
   throwError "the membership premise did not reduce to a list"
 
 open Lean Elab Tactic in
-private partial def proveMembers (tactic : TSyntax ``Lean.Parser.Tactic.tacticSeq) : TacticM Unit := do
+private partial def proveMembers (tactic : TSyntax ``Lean.Parser.Tactic.tacticSeq)
+    (defer : Bool := false) : TacticM Unit := do
   if ← memberList then
-    evalTactic (← `(tactic| (apply everyCons; · $tactic)))
-    proveMembers tactic
+    if defer then
+      evalTactic (← `(tactic| apply everyCons))
+      let head :: tail :: rest ← getGoals | throwError "expected list head and tail obligations"
+      setGoals [head]
+      evalTactic tactic
+      let heads ← getGoals
+      setGoals (tail :: rest)
+      proveMembers tactic defer
+      setGoals (heads ++ (← getGoals))
+    else
+      evalTactic (← `(tactic| (apply everyCons; · $tactic)))
+      proveMembers tactic defer
   else
     evalTactic (← `(tactic| emptyMem))
 
 open Lean Elab Tactic in
 elab "eachMember" tactic:tacticSeq : tactic => withoutRecover (proveMembers tactic)
+
+open Lean Elab Tactic in
+elab "eachMemberGoal" tactic:tacticSeq : tactic => withoutRecover (proveMembers tactic true)
 
 macro "plainWrite" : tactic => `(tactic| (
   apply unmergedWrite
@@ -218,7 +232,7 @@ macro "callProof" : tactic => `(tactic| (
   apply freshCall
   · apply Passes.intro
     · rfl
-    · exact monomorphicCall _ trivial
+    · exact monomorphicCall _ trivial trivial
     · exact ⟨by emptyMem, by emptyMem⟩
     · emptyMem
     · intro h; cases h
@@ -551,11 +565,28 @@ elab "coreBodyProof" : tactic => withMainContext do
       else if shaped.isAppOf ``List.cons then
         `(tactic| (apply checkSplitShaped; · enterOwnedProof))
       else throwError "the join shape did not reduce to a list"
-    | some ``Stmt.case => `(tactic| (
-        apply boolArms
-        · opProof
-        · rfl
-        · freshId))
+    | some ``Stmt.case => `(tactic| (first
+        | (apply boolArms
+           · opProof
+           · rfl
+           · freshId)
+        | (apply Checks.case
+           · opProof
+           · rfl
+           · rfl
+           · freshId
+           · eachMember (intro used; first | exact Or.inl rfl | simp at used)
+           · eachMember (intro tys same names bound
+                         simp [List.lookup] at same
+                         subst tys
+                         simp at bound <;> (subst names; unfold State.fresh; decideCore))
+           · eachMember (intro tys same
+                         simp [List.lookup] at same
+                         subst tys
+                         eachMember (unfold State.fresh; decideCore))
+           eachMemberGoal (intro tys same
+                           simp [List.lookup] at same
+                           subst tys))))
     | some ``Stmt.jump => `(tactic| (apply Checks.jump rfl; arriveProof))
     | some ``Stmt.unpack => `(tactic| (
         apply Checks.unpack

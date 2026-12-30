@@ -87,26 +87,36 @@ inductive Layer (α : Type u) where
   | ret (a : Atom)
   | bind (x : String) (a : Atom) (k : α) (mutable : Bool := false)
   | letPlace (pat : LetPlacePattern) (root : String) (k : α)
+  | matchPlace (pat : LetPlacePattern) (root : String) (arm next : α)
   | call (f x : String) (k : α)
   | elements (f x i j : String) (k : α)
   | branch (c : String) (l r k : α)
   | loop (written : List String) (body next : α)
   | transfer (way : Direction)
   | tailIf (c : String) (l r : α)
+  | matchEnum (root : String) (arms : List (EnumPattern × α)) (next : α)
   | statement (a : Atom) (k : α)
   | pending (x : String) (ty : Option Ty) (mutable : Bool) (k : α)
   | assign (x : String) (a : Atom) (k : α) (fields : List String := [])
   | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
 
 -- Only element calls mutate existing bindings in the fragment.
+mutual
 def Tree.written : Tree → List String
   | .elements _ x _ _ k => x :: k.written
   | .branch _ a b k => a.written ++ b.written ++ k.written
-  | .loop a b | .tailIf _ a b => a.written ++ b.written
+  | .loop a b | .tailIf _ a b | .matchPlace _ _ a b => a.written ++ b.written
+  | .matchEnum _ arms k => Tree.writtenArms arms ++ k.written
   | .assign x _ k _ => x :: k.written
   | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
+def Tree.writtenArms : List (EnumPattern × Tree) → List String
+  | [] => []
+  | (_,body)::rest => body.written ++ Tree.writtenArms rest
+end
+
+mutual
 def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .transfer d => alg p (.transfer d)
   | .loop body k => alg p (.loop body.written (body.fold alg (p ++ ".body")) (k.fold alg (p ++ ".next")))
@@ -116,15 +126,26 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .ret a => alg p (.ret a)
   | .bind x a k m => alg p (.bind x a (k.fold alg (p ++ ".next")) m)
   | .letPlace pat root k => alg p (.letPlace pat root (k.fold alg (p ++ ".next")))
+  | .matchPlace pat root arm k =>
+    alg p (.matchPlace pat root (arm.fold alg (p ++ ".arm")) (k.fold alg (p ++ ".next")))
   | .call f x k => alg p (.call f x (k.fold alg (p ++ ".next")))
   | .elements f x i j k => alg p (.elements f x i j (k.fold alg (p ++ ".next")))
   | .branch c l r k => alg p (.branch c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no"))
       (k.fold alg (p ++ ".next")))
   | .tailIf c l r => alg p (.tailIf c (l.fold alg (p ++ ".yes")) (r.fold alg (p ++ ".no")))
+  | .matchEnum root arms k =>
+    alg p (.matchEnum root (Tree.foldArms alg p arms) (k.fold alg (p ++ ".next")))
   | .statement a k => alg p (.statement a (k.fold alg (p ++ ".next")))
   | .pending x t m k => alg p (.pending x t m (k.fold alg (p ++ ".next")))
   | .assign x a k fields => alg p (.assign x a (k.fold alg (p ++ ".next")) fields)
   | .valueIf c a b d k => alg p (.valueIf c a b d (k.fold alg (p ++ ".next")))
+
+def Tree.foldArms (alg : String → Layer α → α) (p : String) :
+    List (EnumPattern × Tree) → List (EnumPattern × α)
+  | [] => []
+  | (pat,body)::rest =>
+    (pat,body.fold alg (p ++ "." ++ pat.variant)) :: Tree.foldArms alg p rest
+end
 
 abbrev Bindings := List (String × String)
 
@@ -154,6 +175,10 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
     let names := pat.bindings.map fun (_,x) => (x,binder x)
     .letPlace (pat.rename binder) (name root) (k (names ++ env))
+  | .matchPlace pat root arm k =>
+    let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
+    let names := pat.bindings.map fun (_,x) => (x,binder x)
+    .matchPlace (pat.rename binder) (name root) (arm (names ++ env)) (k env)
   | .pending x t m k => .pending (fresh x) t m (k ((x,fresh x)::env))
   | .assign x a k fields => .assign (name x) (use a) (k env) fields
   | .statement a k => .statement (use a) (k env)
@@ -161,6 +186,11 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
   | .branch c a b k => .branch (name c) (a env) (b env) (k env)
   | .tailIf c a b => .tailIf (name c) (a env) (b env)
+  | .matchEnum root arms k =>
+    let cases := arms.map fun (pat,body) =>
+      let renamed := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ pat.variant ++ "." ++ x else x
+      ((pat.renamed renamed),body (pat.names.map (fun x => (x,renamed x)) ++ env))
+    .matchEnum (name root) cases (k env)
   | .valueIf c a b d k => .valueIf (name c) (use a) (use b) d (k env)
 
 def atType (p rule : String) := Node.at .typing p rule
@@ -189,6 +219,7 @@ inductive TypeSite where
   | array (base : String)
   | record (name : String)
   | enumDecl (name : String)
+  | enumMatch (typeName : String) (pats : List EnumPattern)
   | declarations
   | need (q : Need)
 
@@ -369,10 +400,37 @@ def knownDeclarations (w : World) : Bool :=
   w.enums.all (fun (_,d) => d.variants.all (fun (_,ts) => ts.all (knownType w))) &&
   w.functions.all (fun (_,h) => knownType w h.result && h.params.all fun (_,_,t) => knownType w t)
 
+def EnumPattern.payload (w : World) (p : EnumPattern) : Option (List Ty) := do
+  (← w.enums.lookup p.typeName).variants.lookup p.variant
+
+def EnumPattern.boundTypes (w : World) (p : EnumPattern) : Names :=
+  (p.positions.zip ((p.payload w).getD [])).filterMap (fun (n,t) => n.map (·,t))
+
+-- spec: ops.match.unreachable
+def opsMatchUnreachable : Rule TypeInput Ty where
+  id := "ops.match.unreachable"
+  checkParts := ["distinct variant arms"]
+  applies i := match i.node with | .enumMatch .. => true | _ => false
+  says i := match i.node with
+    | .enumMatch _ ps => {checks := [("distinct variant arms", decide (ps.map EnumPattern.variant).Nodup)]}
+    | _ => {}
+
+-- spec: ops.match.exhaustive
+def opsMatchExhaustive : Rule TypeInput Ty where
+  id := "ops.match.exhaustive"
+  checkParts := ["all variants covered"]
+  applies i := match i.node with | .enumMatch .. => true | _ => false
+  says i := match i.node with
+    | .enumMatch ty ps =>
+      let variants := (i.world.enums.lookup ty).map (·.variants.map Prod.fst)
+      {checks := [("all variants covered",variants.any fun vs =>
+        vs.all (fun v => ps.any (·.variant == v)))]}
+    | _ => {}
+
 def typingRules : List (Rule TypeInput Ty) :=
   [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
    typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy,
-   modNamesCollision, typesDeclFinite]
+   modNamesCollision, typesDeclFinite, opsMatchUnreachable, opsMatchExhaustive]
 
 def typeCheck (p : String) (input : TypeInput) (parts : List String)
     (rules := typingRules) : Build Unit :=
@@ -441,6 +499,12 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
     unless pat.matches w ty do
       return ← .blocked (atType p "ops.pat.let-place") "pattern shape outside owned-place fragment"
     k (pat.boundTypes w ty ++ env)
+  | .matchPlace pat root arm k =>
+    let ty ← typeAtom w env p (.localVar root)
+    unless pat.matches w ty do
+      return ← .blocked (atType p "ops.pat.forms") "irrefutable match pattern outside fragment"
+    arm (pat.boundTypes w ty ++ env)
+    k env
   | .call f x k =>
     Build.stage (typeValueCall w p f (env.lookup x)) fun t =>
     Build.stage (ignored t false) fun () =>
@@ -461,6 +525,16 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .tailIf c l b =>
     check (env.lookup c) (some .bool)
     l env; b env
+  | .matchEnum root arms k =>
+    let .enumType name ← typeAtom w env p (.localVar root)
+      | return ← .blocked (atType p "ops.pat.forms") "match on non-enum place"
+    let pats := arms.map Prod.fst
+    for pat in pats do
+      unless pat.typeName == name && (pat.payload w).any (fun ts => ts.length == pat.positions.length) do
+        return ← .blocked (atType p "ops.pat.forms") "variant or payload pattern outside fragment"
+    typeCheck p (site (.enumMatch name pats)) ["distinct variant arms","all variants covered"]
+    for (pat,arm) in arms do arm (pat.boundTypes w ++ env)
+    k env
   | .statement a k =>
     ignored (← typeAtom w env p a) false
     k env
@@ -490,12 +564,14 @@ def Layer.syntax : Layer α → Layer Unit
   | .ret a => .ret a
   | .bind x a _ m => .bind x a () m
   | .letPlace pat root _ => .letPlace pat root ()
+  | .matchPlace pat root _ _ => .matchPlace pat root () ()
   | .call f x _ => .call f x ()
   | .elements f x i j _ => .elements f x i j ()
   | .branch c .. => .branch c () () ()
   | .loop w .. => .loop w () ()
   | .transfer d => .transfer d
   | .tailIf c .. => .tailIf c () ()
+  | .matchEnum root arms _ => .matchEnum root (arms.map fun (p,_) => (p,())) ()
   | .statement a _ => .statement a ()
   | .pending x t m _ => .pending x t m ()
   | .assign x a _ fields => .assign x a () fields
@@ -530,6 +606,11 @@ def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
   | .branch _ yes no next =>
     (⟨yes.finishes || no.finishes, yes.breaksHere || no.breaksHere,
       fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩ : Reach).thenBlock next
+  | .matchPlace _ _ arm k => (statement.thenBlock arm).thenBlock k
+  | .matchEnum _ arms k =>
+    let cases := arms.map Prod.snd
+    (⟨cases.any Reach.finishes,cases.any Reach.breaksHere,
+      fun r => check r *> cases.forM (fun arm => arm.check r),cases.flatMap Reach.implicit⟩ : Reach).thenBlock k
   | .tailIf _ yes no =>
     ⟨false, yes.breaksHere || no.breaksHere,fun r => check r *> yes.check r *> no.check r,yes.implicit ++ no.implicit⟩
   | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .elements _ _ _ _ k | .statement _ k
@@ -583,11 +664,19 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
   | .bind x (.annotated a t) k _ =>
     ⟨op a,.known t,true⟩ :: arg a ++ k ((x,op a)::env)
   | .bind x a k _ => arg a ++ k ((x,op a)::env)
+  | .matchEnum _ arms k =>
+    (arms.flatMap fun (pat,arm) =>
+      arm ((pat.boundTypes w).map (fun (x,t) => (x,Slot.known t)) ++ env)) ++ k env
   | .letPlace pat root k =>
     let bound := match lookup root with
       | .known ty => (pat.boundTypes w ty).map fun (x,t) => (x,Slot.known t)
       | _ => []
     k (bound ++ env)
+  | .matchPlace pat root arm k =>
+    let bound := match lookup root with
+      | .known ty => (pat.boundTypes w ty).map fun (x,t) => (x,Slot.known t)
+      | _ => []
+    arm (bound ++ env) ++ k env
   | .call f x k => passed f x ++ k env
   | .elements _ _ i j k => need i Ty.word :: need j Ty.word :: k env
   | .branch c a b k => need c .bool :: a env ++ b env ++ k env
@@ -682,6 +771,7 @@ def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : St
   | .ret a => .ret <$> resolveAtom choose edges p a
   | .bind x a k m => return .bind x (← resolveAtom choose edges p a) (← k) m
   | .letPlace pat root k => .letPlace pat root <$> k
+  | .matchPlace pat root arm k => return .matchPlace pat root (← arm) (← k)
   | .statement a k => return .statement (← resolveAtom choose edges p a) (← k)
   | .assign x a k fs => return .assign x (← resolveAtom choose edges p a) (← k) fs
   | .pending x t m k => .pending x (t <|> deferredType edges p) m <$> k
@@ -690,6 +780,9 @@ def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : St
   | .loop _ b k => return .loop (← b) (← k)
   | .branch c a b k => return .branch c (← a) (← b) (← k)
   | .tailIf c a b => return .tailIf c (← a) (← b)
+  | .matchEnum root arms k => do
+    let cases ← arms.mapM fun (pat,arm) => return (pat,← arm)
+    return .matchEnum root cases (← k)
   | .afterTerminal a b => return .afterTerminal (← a) (← b)
   | .valueIf c a b d k =>
     return .valueIf c (← resolveAtom choose edges (p ++ ".yes") a) (← resolveAtom choose edges (p ++ ".no") b) d (← k)
@@ -829,6 +922,27 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     requireShape p (name bindings c == d)
     shape w edges env bindings (p ++ ".yes") a x
     shape w edges env bindings (p ++ ".no") b y
+  | .matchPlace a x body k,.matchPlace b y checked rest => do
+    let names := (a.bindings.map Prod.snd).zip (b.bindings.map Prod.snd)
+    let binders := names.map Prod.snd
+    requireShape p (name bindings x == y && a.rename (fun z => (names.lookup z).getD z) == b &&
+      decide binders.Nodup && binders.all (fun z => !(env.any (·.1 == z))))
+    let ty ← typeAtom w env p (.localVar y)
+    shape w edges (b.boundTypes w ty ++ env) (names ++ bindings) (p ++ ".arm") body checked
+    shape w edges env bindings (p ++ ".next") k rest
+  | .matchEnum x a k,.matchEnum y b rest => do
+    requireShape p (name bindings x == y && a.length == b.length)
+    for (⟨(pat,body),member⟩,(cand,checked)) in a.attach.zip b do
+      let renamed := pat.names.zip cand.names
+      requireShape p (pat.renamed (fun z => (renamed.lookup z).getD z) == cand &&
+        decide cand.names.Nodup && cand.names.all (fun z => !(env.any (·.1 == z))))
+      have smaller := List.sizeOf_lt_of_mem member
+      have : sizeOf body < sizeOf (Tree.matchEnum x a k) := by
+        simp at smaller ⊢
+        omega
+      shape w edges (cand.boundTypes w ++ env) (renamed ++ bindings)
+        (p ++ "." ++ pat.variant) body checked
+    shape w edges env bindings (p ++ ".next") k rest
   | .branch c a b k,.branch d x y rest => do
     requireShape p (name bindings c == d)
     shape w edges env bindings (p ++ ".yes") a x
@@ -848,6 +962,8 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     atom w edges env bindings p b a
     shape w edges env bindings (p ++ ".next") k rest
   | _,_ => requireShape p false
+termination_by tree _ => sizeOf tree
+decreasing_by all_goals first | decreasing_tactic | (simp at *; omega)
 
 def checkBody (p : Input) (candidate : Tree) : Build Unit :=
   let env := p.header.params.map fun (x,_,t) => (x,t)

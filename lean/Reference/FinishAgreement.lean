@@ -245,7 +245,7 @@ theorem byValueCall [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : Wo
       (header.sig K) σ after [] [] := by
     apply Passes.intro
     · exact declared
-    · exact monomorphicCall _ trivial
+    · exact monomorphicCall _ trivial trivial
     · exact ⟨by simp,by simp⟩
     · intro _ member; cases member
     · intro h; cases h
@@ -1302,7 +1302,7 @@ theorem indexedPasses [DecidableEq T] (K : Logic T L) (w : World)
     Passes K (declarations K w) s {callee := .fn f} args [] [proof] (h.sig K) σ after ws held := by
   apply Passes.intro
   · exact declared
-  · exact monomorphicCall _ trivial
+  · exact monomorphicCall _ trivial trivial
   · exact ⟨by simp,by simp⟩
   · intro _ mem; simp [Header.sig,noNeeds] at mem
   · intro impossible; cases impossible
@@ -1709,7 +1709,7 @@ theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : Jo
       [("values.open.join", valuesOpenJoin.says ⟨.join site edges,w,s⟩)] := by
   have id : (valuesOpenJoin (T:=T) (L:=L)).id = "values.open.join" := rfl
   simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
-    valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove, valuesOpenUse, valuesOpenClose,
+    valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse, valuesOpenClose,
     typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
     valuesDropSource, valuesOpenAssign, logicVersion, fnContractFinal]
 -- For every supported input, the join site's complete set of claims either
@@ -1745,6 +1745,7 @@ section OwnedLetPatterns
 
 variable {T L : Type} [DecidableEq T] [DecidableEq L]
 
+omit [DecidableEq T] [DecidableEq L] in
 theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
     (pat : LetPlacePattern) (root : String) :
     let input : SourceInput T L := ⟨.letPlace root pat,w,s⟩
@@ -1754,7 +1755,7 @@ theorem ownedLetClaims (K : Logic T L) (s : Context T L) (w : World)
       else [] := by
   cases owns : (s.flow.lookup root).any (fun l => l.access == .owned) <;>
     simp [sourceRules, RuleSite.claims, allRules, opsPatLetPlace, owns,
-      valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesOpenMove, valuesOpenUse,
+      valuesOpenJoin, valuesModesBare, valuesMoved, valuesOpenOwned, valuesMatchMove, valuesOpenMove, valuesOpenUse,
       valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin, elabDecides,
       logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal]
 
@@ -1776,5 +1777,42 @@ theorem ownedLetKnockout (K : Logic T L) (s : Context T L) (w : World)
       .error (.gap (.silent "ignored parts")) := rfl
 
 end OwnedLetPatterns
+
+/-- The enum arm's complete source answer separates whether the arm takes
+payload apart from whether it may do so. Both use only its type and
+written binding shape. -/
+theorem enumArmOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (w : World) (s : Context T L) (ty : CTy T L) (binds moves : Bool) :
+    let takes := binds || (moves && w.cleanup ty)
+    let answer := RuleSite.resolve ["arm payload","owned payload access"]
+      (RuleSite.claims allRules (⟨.enumArm ty binds moves,w,s⟩ : SourceInput T L) (sourceRules K))
+    answer = if takes && w.hasDrop ty then .error (.reject ["values.open.owned"])
+      else .ok [("arm payload",if takes then SourceAnswer.move else SourceAnswer.preserve)] := by
+  let i : SourceInput T L := ⟨.enumArm ty binds moves,w,s⟩
+  have claims : RuleSite.claims allRules i (sourceRules K) =
+      [("values.open.owned",valuesOpenOwned.says i),
+       ("values.match.move",valuesMatchMove.says i)] := rfl
+  dsimp only
+  rw [show (⟨.enumArm ty binds moves,w,s⟩ : SourceInput T L) = i from rfl, claims]
+  cases cleanup : w.cleanup ty <;> cases ownDrop : w.hasDrop ty <;>
+    cases binds <;> cases moves <;>
+    simp [i, valuesOpenOwned, valuesMatchMove, cleanup, ownDrop] <;> rfl
+
+/-- A supported owned-place match leaves every ignored part alone, through
+the same explicit rule site used for enum arm payload selection. -/
+theorem ownedPlaceMatchOutcome {T L : Type} [DecidableEq T] [DecidableEq L]
+    (K : Logic T L) (w : World) (s : Context T L) (pat : LetPlacePattern) (root : String)
+    (owned : (s.flow.lookup root).any (fun l => l.access == .owned) = true) :
+    RuleSite.resolve ["ignored parts"]
+      (RuleSite.claims allRules (⟨.matchPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .ok [("ignored parts",SourceAnswer.preserve)] := by
+  have claims : RuleSite.claims allRules (⟨.matchPlace root pat,w,s⟩ : SourceInput T L) (sourceRules K) =
+      [("values.match.move",{answers := [("ignored parts",SourceAnswer.preserve)]})] := by
+    simp [RuleSite.claims, sourceRules, allRules, valuesMatchMove, owned,
+      valuesOpenJoin, valuesModesBare, valuesMoved, opsPatLetPlace, valuesOpenOwned, valuesOpenMove,
+      valuesOpenUse, valuesOpenClose, typesStruct, valuesLocal, valuesOpenAssign, opsLoop, elabJoin,
+      elabDecides, logicFactsFlow, elabDropOrder, valuesDropSource, logicVersion, fnContractFinal]
+  rw [claims]
+  rfl
 
 end Reference.Shared

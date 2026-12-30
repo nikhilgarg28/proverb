@@ -46,11 +46,35 @@ witness letRootHasDrop from fixture% "finish/owned/let_root_has_drop.prvb"
   | .error e => e == "linear pattern classes outside fragment"
   | .ok _ => false
 
+witness enumCopy from fixture% "finish/owned/enum_copy.prvb"
+    expect none
+witness enumDrop from fixture% "finish/owned/enum_drop.prvb"
+    expect none
+witness enumTagOnly from fixture% "finish/owned/enum_no_binds.prvb"
+    expect none
+witness enumPlain from fixture% "finish/owned/enum_plain.prvb"
+    expect none
+witness enumPlainReuse from fixture% "finish/owned/enum_plain_reuse.prvb"
+    expect (some (.reject "values.open.join"))
+witness enumUnreachable from fixture% "finish/owned/enum_duplicate.prvb"
+    expect (some (.reject "ops.match.unreachable"))
+witness enumIncomplete from fixture% "finish/owned/enum_missing.prvb"
+    expect (some (.reject "ops.match.exhaustive"))
+
+witness matchRecordRest from fixture% "finish/owned/match_record_rest.prvb"
+    expect none
+witness matchTupleWildcard from fixture% "finish/owned/match_tuple_wildcard.prvb"
+    expect none
+witness matchWholeAfterField from fixture% "finish/owned/match_whole_after_field.prvb"
+    expect (some (.reject "values.open.close"))
+
 def ownedCases : List Case :=
   [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
-   letWholeAfterField,letRootHasDrop]
+   letWholeAfterField,letRootHasDrop,
+   enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumIncomplete,
+   matchRecordRest,matchTupleWildcard,matchWholeAfterField]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status
 

@@ -1,0 +1,21 @@
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+enum E { Data(Guard, Guard), Empty }
+fn consume(_g: Guard) {}
+fn consume_enum(_e: E) {}
+
+fn control(e: E) {
+    match e { E::Data(a, _) => { consume(a); }, E::Empty => {} }
+}

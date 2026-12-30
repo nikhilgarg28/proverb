@@ -269,6 +269,7 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
   let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
   closeAt K q (← Build.act n out) edge.before.names edge.cleanup
 
+mutual
 def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
     (live : List String) : Plan T L → Build (Body T L)
@@ -361,6 +362,19 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.stage (lowerWith K s h edge (p ++ ".next") k after next) fun rest =>
     Build.stage (call p c.target args c.posts apart rest (freshSlot (after ++ c.before.names) "$tmp"))
       (Build.act (coreAt p "core.check.call.part"))
+  | .matchPlace arm cleanup next => do
+    let rest ← lowerWith K s h edge (p ++ ".next") k live next
+    let ending ← closeAt K (p ++ ".arm") rest live cleanup
+    lowerWith K s h edge (p ++ ".arm") ending live arm
+  | .matchEnum value tag arms summary next => do
+    let op ← operand p value
+    let bodies ← lowerMatchArms K s h edge p k live summary arms
+    let arms ← Build.act (coreAt p "core.check.case") (.case op tag bodies)
+    match summary with
+    | none => pure arms
+    | some j =>
+      let rest ← lowerWith K s h edge (p ++ ".next") k live next
+      Build.act (coreAt p "core.check.join") (split p j arms rest)
   | .tail c a b => do
     let l ← lowerWith K s h edge (p ++ ".yes") k live a
     let r ← lowerWith K s h edge (p ++ ".no") k live b
@@ -373,6 +387,24 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     let body ← lowerWith K s h edge (p ++ ".next") k live next
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
+
+def lowerMatchArms (K : Logic T L) (s : Search T L) (h : Header)
+    (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
+    (live : List String) (summary : Option (JoinSummary T L)) :
+    List (String × Option (List String) × Plan T L) →
+      Build (List (String × Option (List String) × Body T L))
+  | [] => pure []
+  | (variant,binds,body)::rest => do
+    let names := binds.getD [] ++ live
+    let arm := p ++ "." ++ variant
+    let jump := Stmt.jump ("$join" ++ p) []
+    let cleanup := (summary.bind (fun j => j.incoming.lookup variant)).map Arrival.cleanup
+    let ending ← match cleanup with
+      | some cs => closeAt K arm jump names cs
+      | none => pure k
+    let body ← lowerWith K s h edge arm ending names body
+    return (variant,binds,body)::(← lowerMatchArms K s h edge p k live summary rest)
+end
 
 def lower (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L) :

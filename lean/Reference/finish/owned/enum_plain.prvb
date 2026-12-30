@@ -1,0 +1,8 @@
+struct G { n: u32 }
+enum E { A(G), B }
+fn consume(_g: G) {}
+fn consume_enum(_e: E) {}
+
+fn control(e: E) {
+    match e { E::A(g) => { consume(g); }, E::B => {} }
+}

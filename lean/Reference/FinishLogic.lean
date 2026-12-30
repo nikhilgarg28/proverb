@@ -153,6 +153,8 @@ theorem fragmentLogicLaws : LogicLaws logic := by
 -- This check is separate from the kernel-checked corpus certificates.
 def oracle (w : World) : Oracle Term SortOf where
   memberBounds _ := true
+  writtenLevelsOk _ _ := true
+  levelsOk _ _ _ := true
   proofType _ := fun | .snap => false | _ => true
   hasType ctx t A := decide (infer ctx t = some A)
   conv _ _ a b := decide (a = b)

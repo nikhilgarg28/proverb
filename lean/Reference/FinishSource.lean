@@ -154,6 +154,8 @@ inductive SourceSite (T L : Type) where
   | place (name : String) (bare : Bool)
   | field (name field : String)
   | letPlace (root : String) (pat : LetPlacePattern)
+  | matchPlace (root : String) (pat : LetPlacePattern)
+  | enumArm (ty : CTy T L) (binds movesInMatch : Bool)
   | arm (cond tag site : String)
   | indexedCall (callee base left right site : String)
   | scopeExit (retained : Nat)
@@ -292,8 +294,10 @@ def opsPatLetPlace : Rule (SourceInput T L) (SourceAnswer T L) where
 def valuesOpenOwned : Rule (SourceInput T L) (SourceAnswer T L) where
   id := "values.open.owned"
   checkParts := ["owned field access"]
-  applies i := match i.node with | .field .. => true | _ => false
+  applies i := match i.node with | .field .. | .enumArm .. => true | _ => false
   says i := match i.node with
+    | .enumArm ty binds moves =>
+      {checks := [("owned payload access", !(binds || (moves && i.world.cleanup ty)) || !i.world.hasDrop ty)]}
     | .field x f =>
       let field := do
         let owner ← i.old.flow.lookup x
@@ -301,6 +305,19 @@ def valuesOpenOwned : Rule (SourceInput T L) (SourceAnswer T L) where
         let ty ← fields.lookup f
         return (owner.ty,ty)
       {checks := [("owned field access",field.any fun (owner,ty) => i.world.copies ty || !i.world.hasDrop owner)]}
+    | _ => {}
+
+-- spec: values.match.move
+def valuesMatchMove : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "values.match.move"
+  applies i := match i.node with
+    | .enumArm .. => true
+    | .matchPlace root _ => (i.old.flow.lookup root).any (fun l => l.access == .owned)
+    | _ => false
+  says i := match i.node with
+    | .matchPlace .. => {answers := [("ignored parts",.preserve)]}
+    | .enumArm ty binds moves =>
+      {answers := [("arm payload",if binds || (moves && i.world.cleanup ty) then .move else .preserve)]}
     | _ => {}
 
 -- spec: values.open.move
@@ -515,7 +532,7 @@ def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
     | _ => {}
 
 def sourceRules (K : Logic T L) : SourceRules T L :=
-  [valuesOpenJoin,valuesModesBare,valuesMoved,opsPatLetPlace,valuesOpenOwned,valuesOpenMove,valuesOpenUse,valuesOpenClose,
+  [valuesOpenJoin,valuesModesBare,valuesMoved,opsPatLetPlace,valuesOpenOwned,valuesMatchMove,valuesOpenMove,valuesOpenUse,valuesOpenClose,
    typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
    logicVersion K,fnContractFinal K]
 
@@ -650,6 +667,10 @@ inductive Plan (T L : Type) where
   | elements (c : Call T L) (base i j : String) (n : Nat) (next : Plan T L)
   | branch (c : String) (j : JoinSummary T L) (a b next : Plan T L)
   | tail (c : String) (a b : Plan T L)
+  | matchPlace (arm : Plan T L) (cleanup : List (Cleanup T L)) (next : Plan T L)
+  | matchEnum (op : Operand T L) (tag : String)
+      (arms : List (String × Option (List String) × Plan T L)) (join : Option (JoinSummary T L))
+      (next : Plan T L)
   | loop (head exit : JoinSummary T L) (body next : Plan T L)
   | transfer (way : Direction)
   | unpack (x : String) (k : Plan T L)
@@ -804,6 +825,55 @@ private def bindLetFields (K : Logic T L) (rules : SourceRules T L) (w : World)
     let (tail,after) ← bindLetFields K rules w root p k {s with flow} rest
     return (value.wrap (.bind x value.ty value.op tail),after)
 
+private def enumBinders (ruleInput : SourceInput T L) (rules : SourceRules T L)
+    (p : String) (pat : EnumPattern) : Build (Option (List String)) := do
+  let answer ← RuleSite.one .source p "arm payload" ruleInput rules
+  RuleSite.check .source p ["owned payload access"] ruleInput rules
+  match answer with
+  | .preserve => return none
+  | .move =>
+    return some (pat.positions.zipIdx.map fun (name,n) =>
+      name.getD ("$ignored." ++ p ++ "." ++ toString n))
+  | _ => RuleSite.modelError .source p "arm payload"
+
+private def sourceEnum (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (h : Header) (p root : String) (s : Context T L) (arms : List (EnumPattern × Source T L))
+    (next : Source T L) : Build (Plan T L × Context T L) := do
+  let pick ← select K rules w s p (.localVar root)
+  let .named name [] [] [] := pick.ty | return ← .blocked (src p "values.open.enum") "enum root type"
+  let some decl := w.enums.lookup name | return ← .blocked (src p "values.open.enum") "enum declaration"
+  let binds := arms.any (fun (pat,_) => !pat.names.isEmpty)
+  let tag := freshSlot s.flow.names ("$enum." ++ p)
+  let mut plans := []
+  let mut arrivals := []
+  let mut written := []
+  let mut histories := []
+  let mut transfers := s.transfers
+  for (variant,fields) in decl.variants do
+    let some (pat,arm) := arms.find? (fun a => a.1.variant == variant)
+      | return ← RuleSite.modelError .source p "missing typed match arm"
+    let site := p ++ "." ++ variant
+    let binderList ← enumBinders ⟨.enumArm pick.ty (!pat.names.isEmpty) binds,w,s⟩ rules site pat
+    let entry := armState K s.flow pick.after pick.ty pick.value tag variant binderList (Ty.coreFields fields)
+    let (plan,out) ← arm {s with flow := entry, transfers := []}
+    plans := plans ++ [(variant,binderList,plan)]
+    if out.live then
+      arrivals := arrivals ++ [(variant,out.flow)]
+      histories := histories ++ [out.bindings]
+      written := written ++ out.writes.take (out.writes.length - s.writes.length)
+    transfers := transfers ++ out.transfers
+  if arrivals.isEmpty then
+    return (.matchEnum pick.op tag plans none .done,{s with live := false, transfers})
+  let join ← reconcile K rules w h p .ordinary s arrivals written
+  let updated := {s with
+    flow := join.entry
+    transfers := transfers
+    joined := join.unavailable
+    writes := join.listed.map Listed.place ++ s.writes
+    bindings := joinedBindings s histories}
+  let (rest,out) ← next updated
+  return (.matchEnum pick.op tag plans (some join) rest,out)
+
 def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
     (node : Layer (Source T L)) : Source T L := fun s => do
   let step := src p "elab.decides"
@@ -955,6 +1025,19 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let (j,t) ← joinEdges K rules w h p s a b
     let (rest,u) ← k t
     return (.branch c j l r rest,u)
+  | .matchPlace pat root arm k => do
+    unless (s.flow.lookup root).any (fun l => l.access == .owned) do
+      return ← .blocked (src p "values.match.move") "match pattern on borrowed place"
+    let .preserve ← RuleSite.one .source p "ignored parts" ⟨.matchPlace root pat,w,s⟩ rules
+      | return ← RuleSite.modelError .source p "ignored parts"
+    let (plan,out) ← bindLetFields K rules w root (p ++ ".arm") arm s pat.bindings
+    if !out.live then return (plan,out)
+    let ended ← leaveArm rules w (p ++ ".arm") s.flow out.flow
+    let continued := {out with flow := ended.after, bindings := s.bindings.map fun (x,b) =>
+      (x,(out.bindings.lookup x).getD b)}
+    let (next,final) ← k continued
+    return (.matchPlace plan ended.cleanup next,final)
+  | .matchEnum root arms k => sourceEnum K rules w h p root s arms k
   | .tailIf c yes no =>
     discard (whole rules w s p c)
     let (l,_) ← yes {s with flow := ← branchFlow K rules w s p c "true"}

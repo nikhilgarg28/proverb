@@ -85,6 +85,17 @@ def LetPlacePattern.rename (f : String → String) : LetPlacePattern → LetPlac
   | .record name fields rest => .record name (fields.map fun (key,b) => (key,b.map f)) rest
   | .tuple positions => .tuple (positions.map (Option.map f))
 
+structure EnumPattern where
+  typeName : String
+  variant : String
+  positions : List (Option String)
+  deriving DecidableEq, Repr
+
+def EnumPattern.names (p : EnumPattern) : List String := p.positions.filterMap id
+
+def EnumPattern.renamed (p : EnumPattern) (f : String → String) : EnumPattern :=
+  {p with positions := p.positions.map (Option.map f)}
+
 inductive Tree where
   | done
   | implicitReturn
@@ -92,12 +103,14 @@ inductive Tree where
   | ret (a : Atom)
   | bind (x : String) (value : Atom) (next : Tree) (mutable : Bool := false)
   | letPlace (pat : LetPlacePattern) (root : String) (next : Tree)
+  | matchPlace (pat : LetPlacePattern) (root : String) (arm next : Tree)
   | call (fn arg : String) (next : Tree)
   | elements (fn base i j : String) (next : Tree)
   | branch (cond : String) (yes no next : Tree)
   | loop (body next : Tree)
   | transfer (way : Direction)
   | tailIf (cond : String) (yes no : Tree)
+  | matchEnum (root : String) (arms : List (EnumPattern × Tree)) (next : Tree)
   | statement (a : Atom) (next : Tree)
   | pending (x : String) (ty : Option Ty) (mutable : Bool) (next : Tree)
   | assign (x : String) (a : Atom) (next : Tree) (fields : List String := [])
@@ -334,6 +347,7 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
     | .fn x, [] => ((w.functions ++ w.glueSigs).lookup x).map (Header.sig K)
     | _, _ => none
   memberBounds _ := True
+  levelsOk _ _ _ := True
   erasable _ := False
   implements _ _ := False
   proves _ _ _ := False
@@ -371,8 +385,9 @@ theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after :
   exact ⟨after,x,l,[],root,found,plain x l root found,by simpa [noPayload] using here,.nil⟩
 
 theorem monomorphicCall {K : Logic T L} {D : Decls T L} {facts : List (String × L)}
-    (name : String) (member : D.memberBounds {callee := .fn name}) :
+    (name : String) (member : D.memberBounds {callee := .fn name})
+    (levels : D.levelsOk facts [] []) :
     Instantiates K D facts [] [] {callee := .fn name} {} :=
-  ⟨member,rfl,by simp [Callee.args],rfl,rfl,.nil,by simp,by simp,by simp,by simp⟩
+  ⟨member,rfl,by simp [Callee.args],rfl,levels,rfl,.nil,by simp,by simp,by simp,by simp⟩
 
 end Reference.Shared

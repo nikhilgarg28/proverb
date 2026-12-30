@@ -751,6 +751,69 @@ fn generic_assertions_require_an_explicit_abort_grant() {
     }
 }
 
+/// Each call prints a star if it consumes a value, a tag for each drop,
+/// and a dot at the first statement after the outer join.
+#[test]
+fn nested_conditionals_drop_each_value_once_on_every_path() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "main.prvb",
+        r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+struct R { tag: i32 }
+impl Drop for R {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        let _ = putchar(self.tag);
+    }
+}
+fn eat(_r: R) { let _ = putchar(42i32); }
+
+fn choose(i: u32, a: R, b: R, c: R, d: R) {
+    if i == 0 { eat(a); } else {
+        if i == 1 { eat(b); } else {
+            if i == 2 { eat(c); } else {
+                if i == 3 { eat(d); } else {}
+            }
+        }
+    }
+    let _ = putchar(46i32);
+}
+fn main() -> u32 {
+    let mut i = 0u32;
+    while i < 5 {
+        choose(i, R { tag: 65i32 }, R { tag: 66i32 }, R { tag: 67i32 }, R { tag: 68i32 });
+        i += 1;
+    }
+    0
+}
+"#,
+    );
+    for profile in ["dev", "release"] {
+        let out = workspace.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut calls = out.stdout.split(|&byte| byte == b'.');
+        for tag in b"ABCD" {
+            let call = calls.next().unwrap();
+            assert!(call.starts_with(&[b'*', *tag]), "{profile}: {call:?}");
+            let mut drops = call[1..].to_vec();
+            drops.sort_unstable();
+            assert_eq!(drops, b"ABCD", "{profile}");
+        }
+        let mut none_consumed = calls.next().unwrap().to_vec();
+        none_consumed.sort_unstable();
+        assert_eq!(none_consumed, b"ABCD", "{profile}");
+        assert_eq!(calls.next(), Some(&[][..]));
+        assert_eq!(calls.next(), None);
+    }
+}
+
 #[test]
 fn generic_associated_results_use_the_selected_drop() {
     let scratch = &Workspace::new().0;
