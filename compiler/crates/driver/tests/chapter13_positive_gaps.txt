@@ -47,6 +47,8 @@ machine/halves-read.accept.prvb P0100
 machine/heap-cycle.accept.prvb P0100
 machine/nested-grant-halves.accept.prvb P0100
 machine/proof-about-stakes.accept.prvb P0300
+machine/size-computed.accept.prvb P0312
+machine/size-rounded.accept.prvb P0312
 machine/struct-roundtrip.accept.prvb P0100
 mem-cell/nested-ownership.accept.prvb P0100
 name-binding/signature-public-predicate.accept.prvb P0312
