@@ -1,0 +1,14 @@
+//~ question: Can generic code open and finish any `Partible` type?
+//~ spec: partial.trait, partial.trait.std
+//~ rfc: 0216
+
+use std::partial::{Partible, finish, open};
+
+fn through<T: Partible>(v: T) -> T {
+    let p = open(v);
+    finish(p)
+}
+
+fn f() -> (u32, [bool; 4]) {
+    through((7u32, [true; 4]))
+}

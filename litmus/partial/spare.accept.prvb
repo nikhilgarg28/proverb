@@ -1,0 +1,12 @@
+//~ question: Can a vector's unused capacity be filled in place?
+//~ spec: partial.spare
+//~ rfc: 0216
+
+fn two(v: &mut Vec<u8>)
+    gives(@(len(final!(v)) === len(v) + 2))
+{
+    let mut r = v.reserve_spare(2);
+    r.slots()[0].write(1);
+    r.slots()[1].write(2);
+    r.commit(2);
+}

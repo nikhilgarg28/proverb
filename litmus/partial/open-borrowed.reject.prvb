@@ -1,0 +1,9 @@
+//~ question: Can a whole value be lent as slots that the borrower may empty?
+//~ spec: partial.finish.mut
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f(x: &mut u32) {
+    let s: &mut Slot<u32> = x.coerce_mut(); //~ error[P0312]: a `Slot` that is `Uninit` is no `u32`
+}
