@@ -57,10 +57,10 @@ core-semantics/linear-double-move.reject.prvb:8 P0310: reported
 core-semantics/linear-field-write-discard.reject.prvb:8 P0311: wrong: reported on line 5
 core-semantics/permission-struct-reuse.reject.prvb:8 P0310: not yet: a permission field without checked indices
 core-semantics/plain-join-read.reject.prvb:7 P0310: reported
-core-static/handle-to-a-static-mut.reject.prvb:6 P0200: wrong: reports P0100
-core-static/number-read-as-a-handle.reject.prvb:12 P0312: stopped: P0100 on line 9
-core-static/size-of-a-handle-to-a-parameter.reject.prvb:8 P0312: stopped: P0100 on line 7
-core-static/tree-through-a-slice.reject.prvb:8 P0291: stopped: P0100 on line 6
+core-static/handle-to-a-static-mut.reject.prvb:6 P0200: reported
+core-static/number-read-as-a-handle.reject.prvb:12 P0312: reported
+core-static/size-of-a-handle-to-a-parameter.reject.prvb:8 P0312: not yet: the layout of this type
+core-static/tree-through-a-slice.reject.prvb:8 P0291: reported
 fn-accessor/accessor-no-yield-fact.reject.prvb:6 P0312: wrong: reports P0203
 fn-accessor/accessor-owned-input-release-variant-2.reject.prvb:7 P0311: reported
 fn-accessor/accessor-owned-input-release.reject.prvb:7 P0311: reported
@@ -1337,14 +1337,14 @@ types-recursive/proof-about-length.reject.prvb:14 P0291: reported
 types-recursive/recursion-without-measure.reject.prvb:14 P0312: not yet: a recursive call that is not structural
 types-slice/array-loan-width.reject.prvb:8 P0312: stopped: P0100 on line 5
 types-slice/range-length.reject.prvb:8 P0312: reported
-types-static/form-generic-unknown.reject.prvb:10 P0200: wrong: reports P0334
-types-static/form-local-array.reject.prvb:7 P0200: wrong: reports P0100
-types-static/form-runtime-value.reject.prvb:6 P0200: stopped: P0100 on line 5
-types-static/form-static-mut.reject.prvb:8 P0200: wrong: reports P0100
-types-static/read-not-written.reject.prvb:7 P0228: wrong: reports P0210
+types-static/form-generic-unknown.reject.prvb:10 P0200: reported
+types-static/form-local-array.reject.prvb:7 P0200: reported
+types-static/form-runtime-value.reject.prvb:6 P0200: reported
+types-static/form-static-mut.reject.prvb:8 P0200: reported
+types-static/read-not-written.reject.prvb:7 P0228: reported
 types-static/reference-field.reject.prvb:6 P0217: reported
-types-static/static-of-pointer.reject.prvb:6 P0225: wrong: reports P0100
-types-static/unsized-type-argument.reject.prvb:11 P0263: wrong: reports P0334
+types-static/static-of-pointer.reject.prvb:6 P0225: reported
+types-static/unsized-type-argument.reject.prvb:11 P0263: wrong: accepted
 unfold-term/clients-use-laws-without-opening.reject.prvb:45 P0224: reported
 unfold-term/computation-opened-definitions-variant-2.reject.prvb:15 P0312: reported
 unfold-term/computation-opened-definitions-variant-3.reject.prvb:12 P0312: reported

@@ -1,0 +1,70 @@
+//~ exit 42
+// A pattern names a constant of a module, a type or a trait (`ops.pat.const`).
+mod limits {
+    pub const LOW: u32 = 3;
+    pub const HIGH: u32 = 9;
+}
+
+trait Cipher {
+    const BLOCK: usize;
+    const WIDE: usize = 64;
+}
+
+struct Aes {}
+
+struct Des {}
+
+impl Aes {
+    const KEY: usize = 7;
+
+    fn own(n: usize) -> u32 {
+        match n {
+            Self::KEY => 1,
+            Self::BLOCK => 2,
+            _ => 0,
+        }
+    }
+}
+
+impl Cipher for Aes {
+    const BLOCK: usize = 16;
+}
+
+impl Cipher for Des {
+    const BLOCK: usize = 8;
+    const WIDE: usize = 32;
+}
+
+fn of_types(n: usize) -> u32 {
+    match n {
+        Aes::BLOCK => 1,
+        Des::BLOCK => 2,
+        Aes::WIDE | Des::WIDE => 3,
+        Aes::KEY..=9 => 4,
+        _ => 0,
+    }
+}
+
+fn of_modules(n: u32) -> u32 {
+    match n {
+        limits::LOW => 1,
+        4..=limits::HIGH => 2,
+        _ => 3,
+    }
+}
+
+// every value is matched
+fn all(n: u8) -> u32 {
+    match n {
+        0..u8::MAX => 1,
+        u8::MAX => 2,
+    }
+}
+
+fn main() -> u32 {
+    let types = of_types(16) == 1 && of_types(8) == 2 && of_types(64) == 3 && of_types(32) == 3
+        && of_types(9) == 4 && of_types(10) == 0;
+    let own = Aes::own(7) == 1 && Aes::own(16) == 2 && Aes::own(0) == 0;
+    let modules = of_modules(3) == 1 && of_modules(9) == 2 && of_modules(10) == 3;
+    if types && own && modules && all(255) == 2 && all(3) == 1 { 42 } else { 1 }
+}
