@@ -1005,6 +1005,21 @@ fn callback(
     // against the generated contract.
     let (members, taken) = needs::members(&view, bound.interface, method);
     let listed = closure.child(K::Needs).is_some();
+    // A trait with a shared and a `&mut` member splits what is inferred.
+    let both = members.len() == 2 && members[0].mode != members[1].mode;
+    // What the body borrows with `&mut` in one place isn't asked for with
+    // `&` as well, since both borrows would be held at once.
+    let mut exclusive = std::collections::HashSet::new();
+    if both && !listed {
+        for nested in (expr.index()..expr.end_index()).filter_map(|i| enclosing.calls.get(&i)) {
+            let target = signature(sigs, nested.function);
+            for index in target.needs.iter().filter_map(|n| n.permission) {
+                if target.contract_tys.get(index)?.mode == Mode::Mut {
+                    exclusive.insert(*nested.contract.get(index)?);
+                }
+            }
+        }
+    }
     let mut values = Vec::new();
     for member in &members {
         let of_mode = |mode| members.iter().filter(move |m| m.mode == mode).count();
@@ -1028,7 +1043,7 @@ fn callback(
                 _ => eq.value,
             };
             input_type(&view, ty, scope.params, site)?
-        } else if !listed && members.len() == 1 {
+        } else if !listed && (both || members.len() == 1) {
             // Without a list, what the body asks for is inferred.
             let mut inferred = Vec::new();
             let mut seen = std::collections::HashSet::new();
@@ -1062,6 +1077,9 @@ fn callback(
                         if supplied(ty, target.contract_tys[index].mode == Mode::Shr) {
                             continue;
                         }
+                        if both && exclusive.contains(&ty) != (member.mode == Mode::Mut) {
+                            continue;
+                        }
                         match view.kind(ty) {
                             Kind::Tuple(l) if view.list(l).is_empty() => continue,
                             Kind::Adt(id, _) if Some(id) == world.lang_item("root.abort") => {
@@ -1090,7 +1108,7 @@ fn callback(
                 }
                 i += 1;
             }
-            if abort {
+            if abort && !(both && member.mode == Mode::Mut) {
                 inferred.push(path(world.lang_item("root.abort")?)?);
             }
             one_or_tuple(inferred)
