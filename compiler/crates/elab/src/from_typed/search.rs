@@ -1032,7 +1032,7 @@ fn by_laws(
     for (x, a) in l {
         laws.extend(super::laws::entries(k, st, x, a));
     }
-    laws.extend(super::laws::concrete_entries(k, st, l, prop_of(goal)?));
+    laws.extend(super::laws::Applications::default().entries(k, st, l, prop_of(goal)?));
     if laws.is_empty() {
         return None;
     }

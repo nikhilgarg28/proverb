@@ -153,39 +153,72 @@ fn relation_of(st: &Store, program: &c::Program, mut w: Tm, out: &mut Relations)
 /// `Option` takes one step for each.
 const DEPTH: u32 = 16;
 
-/// The law entries of each implementation's relation that `goal` or `l`
-/// applies (`logic.hole.laws`), stated at that relation as written.
-pub(super) fn concrete_entries(
-    k: &c::kernel::Kernel<'_>,
-    st: &mut Store,
-    l: &[(String, c::LogicalTy)],
-    goal: Tm,
-) -> Vec<Entry> {
-    let known = k.relations(|p| relations(st, p, []));
-    if known.is_empty() {
-        return vec![];
+/// Relation applications in the prefix a hole shares with the next
+/// one. Keep the first occurrence, in context order, just as for a
+/// single goal. Evidence and the types of the operands depend on the
+/// entire current context and are looked up anew.
+#[derive(Default)]
+pub(super) struct Applications {
+    atoms: Vec<(Tm, Tm)>,
+    ends: Vec<usize>,
+}
+
+impl Applications {
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.ends.truncate(len);
+        self.atoms.truncate(self.ends.last().copied().unwrap_or(0));
     }
-    let mut atoms: Vec<(Tm, Tm)> = vec![];
-    for p in l.iter().filter_map(|(_, a)| prop_of(a)).chain([goal]) {
-        applied(st, &known, p, &mut atoms);
-    }
-    let known = Known { k, l, all: &known };
-    let mut out = vec![];
-    for (n, (r, a)) in atoms.into_iter().enumerate() {
-        let name = head_const(st, r).expect("the name of a relation");
-        for (member, _) in &known.all[name].laws {
-            let Some((x, proof)) = known.law(st, r, member, DEPTH) else {
-                continue;
-            };
-            // the type of the values as the program declares it
-            let x = declared(st, l, a).unwrap_or(x);
-            let Some(prop) = statement(st, member, x, r) else {
-                continue;
-            };
-            out.push((format!("{LAW}{member}.$c{n}"), prop, proof));
+
+    fn collect(
+        &mut self,
+        st: &mut Store,
+        known: &Relations,
+        l: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Vec<(Tm, Tm)> {
+        for (_, a) in &l[self.ends.len()..] {
+            if let Some(p) = prop_of(a) {
+                applied(st, known, p, &mut self.atoms);
+            }
+            self.ends.push(self.atoms.len());
         }
+        let mut atoms = self.atoms.clone();
+        applied(st, known, goal, &mut atoms);
+        atoms
     }
-    out
+
+    /// The law entries of each implementation's relation that `goal` or `l`
+    /// applies (`logic.hole.laws`), stated at that relation as written.
+    pub(super) fn entries(
+        &mut self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        goal: Tm,
+    ) -> Vec<Entry> {
+        let known = k.relations(|p| relations(st, p, []));
+        if known.is_empty() {
+            return vec![];
+        }
+        let atoms = self.collect(st, &known, l, goal);
+        let known = Known { k, l, all: &known };
+        let mut out = vec![];
+        for (n, (r, a)) in atoms.into_iter().enumerate() {
+            let name = head_const(st, r).expect("the name of a relation");
+            for (member, _) in &known.all[name].laws {
+                let Some((x, proof)) = known.law(st, r, member, DEPTH) else {
+                    continue;
+                };
+                // the type of the values as the program declares it
+                let x = declared(st, l, a).unwrap_or(x);
+                let Some(prop) = statement(st, member, x, r) else {
+                    continue;
+                };
+                out.push((format!("{LAW}{member}.$c{n}"), prop, proof));
+            }
+        }
+        out
+    }
 }
 
 /// The law `member` of the relation `r` on values of the type `x`.
@@ -802,5 +835,36 @@ fn declared(st: &mut Store, l: &[(String, c::LogicalTy)], a: Tm) -> Option<Tm> {
         c::LogicalTy::Ty { r#type } => Some(*r#type),
         c::LogicalTy::Snap { s } => Some(s.as_type(st)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::from_typed::search::prop;
+
+    #[test]
+    fn relation_applications_keep_context_order_and_forget_goals_and_closed_scopes() {
+        let st = &mut c::new_store();
+        let mut known = Relations::default();
+        let [r, s, t] = ["R::equiv", "S::equiv", "T::equiv"].map(|name| {
+            known.entry(name.to_string()).or_default();
+            konst(st, name)
+        });
+        let x = mk::var(st, "x");
+        let y = mk::var(st, "y");
+        let rx = mk::apps(st, r, [x, y]);
+        let ry = mk::apps(st, r, [y, x]);
+        let sy = mk::apps(st, s, [y, x]);
+        let tx = mk::apps(st, t, [x, x]);
+        let mut apps = Applications::default();
+        let mut l = vec![("p".into(), prop(rx)), ("q".into(), prop(sy))];
+        assert_eq!(apps.collect(st, &known, &l, tx), [(r, x), (s, y), (t, x)]);
+        assert_eq!(apps.collect(st, &known, &l, ry), [(r, x), (s, y)]);
+        apps.truncate(1);
+        l[1].1 = prop(tx);
+        assert_eq!(apps.collect(st, &known, &l, ry), [(r, x), (t, x)]);
+        apps.truncate(0);
+        assert_eq!(apps.collect(st, &known, &[], ry), [(r, y)]);
     }
 }

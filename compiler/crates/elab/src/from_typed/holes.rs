@@ -681,6 +681,7 @@ struct Walk<'a, 'p> {
     /// The law entries of the first entries of `l` ([`laws::entries`]),
     /// read when a hole first needs them.
     laws: Vec<Vec<laws::Entry>>,
+    applications: laws::Applications,
     /// The names in `l` of the binders the walk is under, outermost first.
     names: Vec<String>,
     /// Whether the term the walk began at names a `Nat` quotient at all.
@@ -717,6 +718,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             l: l.to_vec(),
             fresh: 0,
             laws: vec![],
+            applications: laws::Applications::default(),
             names: vec![],
             divides: st.info(t.0).has_hole() && quotient::divides(st, t),
             open: vec![],
@@ -875,7 +877,7 @@ impl<'a, 'p> Walk<'a, 'p> {
             self.laws.push(laws::entries(self.k, st, x, a));
         }
         facts.extend(self.laws.iter().flatten().cloned());
-        facts.extend(laws::concrete_entries(self.k, st, &self.l, goal));
+        facts.extend(self.applications.entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
         let target = search::prop(goal);
@@ -933,6 +935,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.names.pop();
         self.l.pop();
         self.laws.truncate(self.l.len());
+        self.applications.truncate(self.l.len());
         filled
     }
 
