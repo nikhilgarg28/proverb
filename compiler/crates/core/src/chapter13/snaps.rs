@@ -13,7 +13,7 @@ use super::terms::{
     mk, shift_at,
 };
 use super::{Definition, LogicalTy, Program};
-use crate::layered::{Keyed, LayeredVec};
+use crate::layered::LayeredVec;
 use crate::proof_kernel::{CheckedLogicEnv, Ctor, Inductive, Term, stored};
 use crate::shared::SharedTerm;
 use proverb_store::terms::{Id, Store, Sym};
@@ -92,11 +92,23 @@ pub fn field_index(snaps: &LayeredVec<SnapDecl>, st: &Store, s: Shape, f: Sym) -
 /// are made of ([`SnapDecl::inductive`]).
 pub struct Declared {
     pub inductive: Inductive,
+    parts: Parts,
+}
+
+/// Domains and fields in the current store, also used to check the
+/// equations of an existing declaration without building a second one.
+struct Parts {
     /// The parameters' types, each under those before it.
     params: Vec<Tm>,
     /// The types of each variant's fields, each under the parameters and the
     /// fields before it, and the universe it is in: 0 for a proof.
     fields: Vec<Vec<(Tm, u32)>>,
+}
+
+struct Lowered {
+    ty: Tm,
+    ctors: Vec<Tm>,
+    parts: Parts,
 }
 
 impl SnapDecl {
@@ -189,6 +201,29 @@ impl SnapDecl {
         types: TypeDecls<'_>,
         after: Option<String>,
     ) -> Result<Declared, String> {
+        let Lowered { ty, ctors, parts } = self.lower(st, types)?;
+        let ctors = self
+            .variants
+            .iter()
+            .zip(ctors)
+            .map(|((v, _), t)| Ctor {
+                name: self.ctor(v),
+                r#type: shared(st, t),
+            })
+            .collect();
+        Ok(Declared {
+            inductive: Inductive {
+                name: self.type_name(),
+                params: parts.params.len() as u32,
+                r#type: shared(st, ty),
+                ctors,
+                after,
+            },
+            parts,
+        })
+    }
+
+    fn lower(&self, st: &mut Store, types: TypeDecls<'_>) -> Result<Lowered, String> {
         let names: Vec<String> = self.params.iter().map(|(x, _)| x.clone()).collect();
         let mut params = Vec::with_capacity(names.len());
         for (i, (x, a)) in self.params.iter().enumerate() {
@@ -214,7 +249,7 @@ impl SnapDecl {
         };
         let memo = &mut Memo::default();
         let (mut fields, mut ctors) = (vec![], vec![]);
-        for (i, (v, _)) in self.variants.iter().enumerate() {
+        for i in 0..self.variants.len() {
             let parts = self.fields(st, i);
             let ts = lower_field_types(st, &scope, memo, &parts)?;
             let mut ty = self.applied(st, ts.len() as u32);
@@ -222,24 +257,15 @@ impl SnapDecl {
                 ty = mk::pi(st, t, ty);
             }
             let r#type = close(st, mk::pi, &params, ty);
-            ctors.push(Ctor {
-                name: self.ctor(v),
-                r#type: shared(st, r#type),
-            });
+            ctors.push(r#type);
             fields.push(ts);
         }
         let sort = mk::sort(st, 1);
         let r#type = close(st, mk::pi, &params, sort);
-        Ok(Declared {
-            inductive: Inductive {
-                name: self.type_name(),
-                params: params.len() as u32,
-                r#type: shared(st, r#type),
-                ctors,
-                after,
-            },
-            params,
-            fields,
+        Ok(Lowered {
+            ty: r#type,
+            ctors,
+            parts: Parts { params, fields },
         })
     }
 
@@ -257,6 +283,32 @@ impl SnapDecl {
         &self,
         st: &mut Store,
         d: &Declared,
+        recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+    ) -> Result<Vec<Definition>, String> {
+        self.cases_for(st, &d.parts, recursor)
+    }
+
+    /// Build the definitions after admission, when the inductive type
+    /// itself is already present. Lower the fields with the current
+    /// recursion information and keep them in this store.
+    pub fn definitions(
+        &self,
+        st: &mut Store,
+        types: TypeDecls<'_>,
+        recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
+    ) -> Result<Vec<Definition>, String> {
+        let parts = self.lower(st, types)?.parts;
+        let mut defs = self.cases_for(st, &parts, recursor)?;
+        self.getters(st, &parts, |st, name, ty, value| {
+            defs.push(definition(st, name, ty, value));
+        });
+        Ok(defs)
+    }
+
+    fn cases_for(
+        &self,
+        st: &mut Store,
+        d: &Parts,
         mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
     ) -> Result<Vec<Definition>, String> {
         if !self.recursive {
@@ -275,13 +327,7 @@ impl SnapDecl {
     /// each type its fields nest it in, then a case for each constructor of
     /// those, which also takes what the motives give for the parts. Here the
     /// other motives are trivial and what is known of a part is not used.
-    fn cases_def(
-        &self,
-        st: &mut Store,
-        d: &Declared,
-        u: u32,
-        rec: Tm,
-    ) -> Result<Definition, String> {
+    fn cases_def(&self, st: &mut Store, d: &Parts, u: u32, rec: Tm) -> Result<Definition, String> {
         let n = d.params.len() as u32;
         let arms = d.fields.len() as u32;
         // the parameters, the motive, the arms, the value
@@ -369,8 +415,16 @@ impl SnapDecl {
     /// union. The type of a field that names those before it is read at
     /// those fields of the value (`SnapDecl.getDefs`).
     pub fn get_defs(&self, st: &mut Store, d: &Declared) -> Vec<Definition> {
+        let mut out = vec![];
+        self.getters(st, &d.parts, |st, name, ty, value| {
+            out.push(definition(st, name, ty, value));
+        });
+        out
+    }
+
+    fn getters(&self, st: &mut Store, d: &Parts, mut emit: impl FnMut(&mut Store, String, Tm, Tm)) {
         let ([ts], true) = (&d.fields[..], self.is_struct) else {
-            return vec![];
+            return;
         };
         let n = d.params.len() as u32;
         let m = ts.len() as u32;
@@ -378,7 +432,6 @@ impl SnapDecl {
             .map(|(f, _)| get_name(&self.name, st.name(*f)))
             .collect();
         let domain = self.applied(st, 0);
-        let mut out = Vec::with_capacity(ts.len());
         for (i, &(t, u)) in ts.iter().enumerate() {
             // the field's type at a value one binder in from the parameters
             let at = map_free(st, t, 0, &mut |st, j, depth| {
@@ -409,9 +462,8 @@ impl SnapDecl {
             let body = mk::apps(st, cases, args);
             let body = mk::lam(st, domain, body);
             let value = close(st, mk::lam, &d.params, body);
-            out.push(definition(st, names[i].clone(), r#type, value));
+            emit(st, names[i].clone(), r#type, value);
         }
-        out
     }
 }
 
@@ -470,32 +522,53 @@ pub(super) fn row_ok(k: &Kernel<'_>, st: &mut Store, p: &Program, i: usize) -> C
     if !same {
         return Err(wrong("is not the one its declaration has"));
     }
-    let made = d.inductive(st, p.types(), None).map_err(|e| wrong(&e))?;
-    let own = p.inductives.with_key(made.inductive.key());
-    let mut own = own.filter(|i| i.name == made.inductive.name);
-    let is = |i: &Inductive| {
-        (i.params, &i.r#type, &i.ctors)
-            == (
-                made.inductive.params,
-                &made.inductive.r#type,
-                &made.inductive.ctors,
-            )
+    let made = d.lower(st, p.types()).map_err(|e| wrong(&e))?;
+    let name = d.type_name();
+    let mut own = p
+        .inductives
+        .with_key(super::lookup::name_key(&name))
+        .filter(|i| i.name == name);
+    let Some(i) = own.next() else {
+        return Err(wrong("has another inductive type"));
     };
-    if !own.next().is_some_and(is) || own.next().is_some() {
+    if own.next().is_some()
+        || i.params != made.parts.params.len() as u32
+        || !same_term(st, &i.r#type, made.ty)
+        || i.ctors.len() != made.ctors.len()
+        || !i
+            .ctors
+            .iter()
+            .zip(&d.variants)
+            .zip(made.ctors)
+            .all(|((c, (v, _)), ty)| c.name == d.ctor(v) && same_term(st, &c.r#type, ty))
+    {
         return Err(wrong("has another inductive type"));
     }
-    if d.recursive != mentions_itself(&made.inductive) {
+    if d.recursive != mentions_itself(i) {
         return Err(wrong("is wrong on whether it mentions itself"));
     }
-    let rec = format!("{}.rec", d.type_name());
-    let cases = d.cases_defs(st, &made, |st, u| k.recursor_type(st, &rec, u));
-    let mut defs = cases.map_err(|e| wrong(&e))?;
-    defs.extend(d.get_defs(st, &made));
-    for own in &defs {
+    let cases = d.cases_for(st, &made.parts, |st, u| {
+        k.recursor_type(st, &format!("{name}.rec"), u)
+    });
+    for own in cases.map_err(|e| wrong(&e))? {
         let at = p.definitions.position(&own.name);
-        if at.map(|at| &p.definitions[at]) != Some(own) {
+        if at.map(|at| &p.definitions[at]) != Some(&own) {
             return Err(wrong("has another definition"));
         }
+    }
+    let mut valid = true;
+    d.getters(st, &made.parts, |st, name, ty, value| {
+        valid = valid
+            && p.definitions.position(&name).is_some_and(|at| {
+                let def = &p.definitions[at];
+                def.name == name
+                    && !def.opaque_body
+                    && same_term(st, &def.r#type, ty)
+                    && same_term(st, &def.value, value)
+            });
+    });
+    if !valid {
+        return Err(wrong("has another definition"));
     }
     Ok(())
 }
@@ -520,6 +593,17 @@ fn domains(st: &Store, mut t: Tm) -> (Vec<Tm>, Tm) {
         t = body;
     }
     (out, t)
+}
+
+/// As in SharedTerm equality, compare stored terms only in a common
+/// store. For a tree, retain structural equality even if interning
+/// could normalize its spelling or reject an invalid numeral.
+fn same_term(st: &mut Store, actual: &SharedTerm, expected: Tm) -> bool {
+    if actual.is_stored() {
+        actual.intern(st) == Ok(expected.0)
+    } else {
+        stored::unfold(st, expected.0).as_ref() == Some(&**actual)
+    }
 }
 
 fn shared(st: &Store, t: Tm) -> SharedTerm {

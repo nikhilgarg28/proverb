@@ -2172,3 +2172,53 @@ fn changing_cell_records_is_erased_and_consumes_only_permissions() {
     };
     assert!(!ok(MemOp::Recast, &sig));
 }
+
+#[test]
+fn snapshot_replay_checks_the_same_equations_for_stored_and_written_terms() {
+    use super::{kernel::Kernel, snaps};
+    let mut st = super::new_store();
+    let mut p = Program::default();
+    let nat = serde_json::json!({"logical": {"ty": {"ty": {"type": nat_json()}}}});
+    p.structs.push(from_json(
+        &mut st,
+        serde_json::json!({"name": "Pair", "typeParams": [], "indices": [], "plain": true,
+            "fields": [["a", nat], ["b", nat]]}),
+    ));
+    let p = snaps::with_snapshots(&mut st, &p, &Program::default());
+    assert_eq!(p.snaps.len(), 1);
+    let a = p
+        .definitions
+        .position(&snaps::get_name("Pair", "a"))
+        .unwrap();
+    let b = p
+        .definitions
+        .position(&snaps::get_name("Pair", "b"))
+        .unwrap();
+    assert!(p.definitions[a].value.is_stored());
+    let mut written = p.clone();
+    written.definitions[a].value = (*p.definitions[a].value).clone().into();
+    written.definitions[b].value = (*p.definitions[b].value).clone().into();
+    written.inductives[0].ctors[0].r#type = (*p.inductives[0].ctors[0].r#type).clone().into();
+    let mut checks = |program: &Program| {
+        let k = Kernel::of_types(program);
+        snaps::checked(&k, &mut st, program, 0).is_ok()
+    };
+    for original in [p, written] {
+        assert!(checks(&original));
+        let mut changed = original.clone();
+        changed.definitions[a].value = original.definitions[b].value.clone();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.definitions[a].opaque_body = true;
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives[0].ctors[0].r#type = original.inductives[0].r#type.clone();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives[0].ctors.clear();
+        assert!(!checks(&changed));
+        let mut changed = original.clone();
+        changed.inductives.push(original.inductives[0].clone());
+        assert!(!checks(&changed));
+    }
+}

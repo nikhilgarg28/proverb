@@ -418,9 +418,7 @@ pub(super) fn definitions(
     d: &SnapDecl,
     types: c::lower::TypeDecls<'_>,
 ) -> Result<Vec<Definition>, String> {
-    let made = d.inductive(st, types, None)?;
-    let rec = format!("{}.rec", d.type_name());
-    let mut out = d.cases_defs(st, &made, |st, u| k.recursor_type(st, &rec, u))?;
-    out.extend(d.get_defs(st, &made));
-    Ok(out)
+    d.definitions(st, types, |st, u| {
+        k.recursor_type(st, &format!("{}.rec", d.type_name()), u)
+    })
 }
