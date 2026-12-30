@@ -341,7 +341,7 @@ fn package_interface(
     options: &Options,
 ) -> Result<PackageInterface> {
     let world = &resolved.world;
-    concerns.update(world, |i, file| {
+    concerns.update(resolved, |i, file| {
         let library = world.beside_std(proverb_resolve::FileId(i as u32));
         Ok::<_, Failure>(match library {
             true => Concern::default(),

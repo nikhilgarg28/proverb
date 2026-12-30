@@ -413,10 +413,12 @@ pub(crate) fn discover(
 ) -> Result<bool> {
     let world = &resolved.world;
     let wrappers = wrappers.by_file(world);
-    let changed = session.files.update(world, |id, file| match wrappers(id) {
-        Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
-        None => Ok(vec![]),
-    })?;
+    let changed = session
+        .files
+        .update(resolved, |id, file| match wrappers(id) {
+            Some(wrappers) => discover_in(resolved, checked, wrappers, id, file),
+            None => Ok(vec![]),
+        })?;
     if changed {
         let mut all: Vec<_> = session.files.values().flatten().cloned().collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
