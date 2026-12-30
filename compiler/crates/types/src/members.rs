@@ -152,10 +152,7 @@ fn required(
 /// in the body is found when the body is checked.
 pub(crate) fn open_marks(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = vec![];
-    for f in sigs.pending_functions() {
-        if !f.open {
-            continue;
-        }
+    for f in sigs.pending_functions().filter(|f| f.open) {
         let decl = reader.node(f.file, f.node);
         let Some(mark) = decl.child(proverb_syntax::Kind::OpenMark) else {
             continue;
