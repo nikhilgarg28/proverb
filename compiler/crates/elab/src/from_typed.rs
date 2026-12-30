@@ -9453,22 +9453,25 @@ impl Types<'_> {
     /// (`fn.contract.entries`).
     fn result_part_terms(&self, f: &t::FnDecl, result: &c::TmTree) -> Vec<(t::LocalId, c::TmTree)> {
         let split = self.split_result(f);
-        let field = |i: usize| c::TmTree::Field {
-            t: Arc::new(result.clone()),
+        let field = |t: &c::TmTree, i: usize| c::TmTree::Field {
+            t: Arc::new(t.clone()),
             f: i.to_string(),
         };
+        // a permission stands beside the whole result
+        let beside = !self.value_gives(f).is_empty();
+        let result = &if beside { field(result, 0) } else { result.clone() };
         let parts = f.result_parts.iter().enumerate().filter_map(|(i, p)| {
             let term = match split {
-                None => field(i),
+                None => field(result, i),
                 Some(layout) => match layout.data_slot(&self.d.tys, i)? {
                     (_, true) => result.clone(),
-                    (j, false) => field(j),
+                    (j, false) => field(result, j),
                 },
             };
             Some((*p, term))
         });
-        let named = f.result.filter(|_| !self.value_gives(f).is_empty());
-        parts.chain(named.map(|l| (l, field(0)))).collect()
+        let named = f.result.filter(|_| beside);
+        parts.chain(named.map(|l| (l, result.clone()))).collect()
     }
 
     fn sig(
@@ -11323,6 +11326,9 @@ struct ScopeExit {
     /// The block's own place for what a scope entered during a period gives
     /// the body, and its type (`ops.using.needs`).
     body: Option<(String, c::Ty)>,
+    /// What entering hands on to leaving, of a scope entered during a period
+    /// (`ops.using.kept`).
+    kept: Option<Kept>,
     /// What the block found for entering and leaving, which leaving is lent
     /// too (`ops.using.needs`).
     lent: Vec<LentPart>,
@@ -11331,8 +11337,21 @@ struct ScopeExit {
 impl ScopeExit {
     /// Whether `x` is the block's own place for a permission.
     fn keeps(&self, x: &str) -> bool {
-        self.place == x || self.body.as_ref().is_some_and(|(y, _)| y == x)
+        self.place == x
+            || self.body.as_ref().is_some_and(|(y, _)| y == x)
+            || self.kept.as_ref().is_some_and(|kept| kept.place == x)
     }
+}
+
+/// The value that entering a scope hands on to leaving it.
+#[derive(Clone)]
+struct Kept {
+    /// The block's own place for it, which has no name in the source.
+    place: String,
+    ty: c::Ty,
+    /// The fact that entering states of it. A scope entered by `&mut`
+    /// states none, since the block may write its place.
+    says: Option<String>,
 }
 
 /// A permission that entering and leaving a scope are lent: its type, how it
@@ -16135,15 +16154,29 @@ impl<'a> Body<'a> {
         // beside what is inside stands the permission of the block
         let (ty, pin) = head.body.unwrap_or((head.held, head.pin));
         let held = self.body_ty(node, ty)?;
+        let kept = head.kept.map(|ty| self.body_ty(node, ty)).transpose()?;
+        let yields = match &kept {
+            Some(kept) => c::Ty::tuple(vec![inside, kept.clone()]),
+            None => inside,
+        };
         self.owned
-            .insert(v.clone(), c::Ty::tuple(vec![inside, held.clone()]));
+            .insert(v.clone(), c::Ty::tuple(vec![yields.clone(), held.clone()]));
         self.tuples.insert(v.clone());
         self.seg.flow.open.insert(v.clone(), Opened::new());
         self.push(Frame::Unpack {
             p: c::Place::Loc { x: v.clone() },
         });
+        let entered = v.clone();
+        let (v, kept) = match kept {
+            Some(ty) => {
+                let (pair, place) = self.set_aside(node, &v, yields, &ty)?;
+                let says = (!head.exclusive).then(|| facts.last().cloned()).flatten();
+                (pair, Some(Kept { place, ty, says }))
+            }
+            None => (v, None),
+        };
         let place = self.local(pin);
-        self.pin(node, &v, place.clone(), &held)?;
+        self.pin(node, &entered, place.clone(), &held)?;
         let (place, held, body) = match period {
             Some(period) => {
                 self.borrow_only.insert(pin);
@@ -16162,11 +16195,43 @@ impl<'a> Body<'a> {
                 during: head.period.is_some(),
                 periods: periods.clone(),
                 body,
+                kept,
                 lent,
             },
         );
         self.at = at;
         Ok(v)
+    }
+
+    /// Take what entering a scope yields, the first part of the local `v`,
+    /// apart: what is inside, and what is handed on to leaving, of type
+    /// `kept`, which goes into a place of the block's own that nothing in
+    /// the source can name (`ops.using.kept`). Returns the local whose first
+    /// part is what is inside, and that place.
+    fn set_aside(
+        &mut self,
+        node: t::NodeId,
+        v: &str,
+        yields: c::Ty,
+        kept: &c::Ty,
+    ) -> R<(String, String)> {
+        let given = c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.to_owned() }),
+            f: "0".into(),
+        };
+        let o = self.take_part(node, given, &yields)?;
+        let pair = self.fresh("entered");
+        self.declare(pair.clone(), yields);
+        self.write(c::Place::Loc { x: pair.clone() }, c::RVal::Use { o });
+        self.tuples.insert(pair.clone());
+        self.seg.flow.whole.remove(&pair);
+        self.seg.flow.open.insert(pair.clone(), Opened::new());
+        self.push(Frame::Unpack {
+            p: c::Place::Loc { x: pair.clone() },
+        });
+        let place = self.fresh("kept");
+        self.pin(node, &pair, place.clone(), kept)?;
+        Ok((pair, place))
     }
 
     /// The model a scope has as it is entered, through the hold `x`. An
@@ -16293,6 +16358,10 @@ impl<'a> Body<'a> {
             else {
                 continue;
             };
+            // `exit` takes the fact of what is kept as it was given
+            if head.kept.is_some() && !head.exclusive && i + 1 == facts.len() {
+                continue;
+            }
             if open & (1 << i) == 0 || inputs.iter().any(|x| matches!(x, Input::Snapshot(_))) {
                 continue;
             }
@@ -16328,10 +16397,14 @@ impl<'a> Body<'a> {
                     Input::Part(0) | Input::Result => {
                         // `v` names what entering yielded, though its
                         // permission is pinned from here on
-                        let at = c::TmTree::Field {
-                            t: Arc::new(c::TmTree::Var { x: v.to_owned() }),
-                            f: "0".into(),
-                        };
+                        let mut at = c::TmTree::Var { x: v.to_owned() };
+                        // beside what entering hands on, where it does
+                        for _ in 0..1 + usize::from(head.kept.is_some()) {
+                            at = c::TmTree::Field {
+                                t: Arc::new(at),
+                                f: "0".into(),
+                            };
+                        }
                         self.tys.model_by_fields(node, head.inside, at)?
                     }
                     _ => return unsupported(node, "what entering this scope states"),
@@ -16442,6 +16515,14 @@ impl<'a> Body<'a> {
             c::Arg::Shr { p: place }
         }];
         let node = self.at;
+        if let Some(kept) = &exit.kept {
+            let place = c::Place::Loc {
+                x: kept.place.clone(),
+            };
+            args.push(c::Arg::Val {
+                o: self.take_part(node, place, &kept.ty)?,
+            });
+        }
         if let Some((body, ty)) = &exit.body {
             args.push(c::Arg::Val {
                 o: self.take_part(node, c::Place::Loc { x: body.clone() }, ty)?,
@@ -16450,7 +16531,7 @@ impl<'a> Body<'a> {
         if exit.during {
             args.extend(self.lend_at_exit(&exit)?);
             let mut largs = vec![];
-            for x in over {
+            for x in over.iter().chain(exit.kept.iter().filter_map(|kept| kept.says.as_ref())) {
                 let t = self.id(&c::TmTree::Var { x: x.clone() });
                 largs.push(c::LArg::Term { t });
             }

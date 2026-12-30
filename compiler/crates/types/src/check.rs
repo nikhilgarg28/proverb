@@ -7266,6 +7266,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             })
         };
         let body = all(|p| p.body);
+        let kept = all(|p| p.kept);
         let (Some(needs), Some(needs_mut), Some(holds)) = (
             all(|p| Some(p.needs)),
             all(|p| Some(p.needs_mut)),
@@ -7292,6 +7293,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 needs_mut,
                 holds,
                 body,
+                kept,
             },
             ..first
         }))
