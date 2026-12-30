@@ -382,6 +382,25 @@ impl<'a> Walk<'a, '_> {
         }
     }
 
+    /// A run-time parameter of a logic function or an implementation
+    /// stands for a type that memory can store, which is ordinary. Only
+    /// a proposition has run-time parameters for other types, so only
+    /// there can such an argument name one.
+    fn stored_arguments(&mut self, path: t::PathId, types: &[t::TyId]) {
+        let path = self.d.path_of(path);
+        if let D::Prop(_) = self.d.kind
+            && let Some(env) = self.env
+            && let Some(runtime) = env.runtime_params.get(path)
+            && let Some(generics) = env.logic_generics.get(path)
+        {
+            for (param, &ty) in generics.iter().zip(types) {
+                if runtime.contains(&param.name) {
+                    self.require_ordinary(ty);
+                }
+            }
+        }
+    }
+
     fn require_ordinary(&mut self, t: t::TyId) {
         if !self.checking {
             parts(self.d, self.table, t, &mut self.ordinary);
@@ -585,6 +604,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
         self.node = node;
     }
     fn implementation(&mut self, path: t::PathId, args: &[t::TyId]) {
+        self.stored_arguments(path, args);
         self.args(path, 0, args);
     }
     fn proposition(&mut self, path: t::PathId, types: &[t::TyId]) {
@@ -744,6 +764,19 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 indices,
                 ..
             } => {
+                // The model of a run-time aggregate can go through a
+                // `match` on its snapshot, whose result is ordinary.
+                // Logic functions have only logical parameters, or those
+                // of an implementation, which are ordinary already.
+                if !self.checking
+                    && let D::Prop(_) = self.d.kind
+                    && let Some(env) = self.env
+                    && env.models.contains_key(self.d.path_of(*path))
+                {
+                    for &arg in args {
+                        self.require_ordinary(arg);
+                    }
+                }
                 self.args(*path, 0, args);
                 self.terms(indices);
             }
@@ -789,6 +822,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 }
             }
         }
+        self.stored_arguments(c.item, &c.types);
         self.args(c.item, 0, &c.types);
         self.exprs(&c.logical);
         self.exprs(c.agree.iter().map(|a| &a.term));
