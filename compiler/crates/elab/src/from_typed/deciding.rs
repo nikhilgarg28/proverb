@@ -24,6 +24,7 @@ use super::term::{
 };
 use super::trees;
 use proverb_core::chapter13::TmTree;
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_core::chapter13::tree::{self, apps, nat};
 use proverb_store::terms::Store;
@@ -131,6 +132,14 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
             value: go(value),
             body: go(body),
         },
+        // the arms of a `matches!` on a snapshot
+        TmTree::Cases { s, t, r, u, arms } => TmTree::Cases {
+            s: s.clone(),
+            t: t.clone(),
+            r: r.clone(),
+            u: *u,
+            arms: arms.iter().map(|arm| without(arm, drop)).collect(),
+        },
         // a mark stands under no other form
         _ => t.clone(),
     }
@@ -212,8 +221,9 @@ type R = Result<Decision, Undecided>;
 
 /// What the declarations tell a reader.
 pub(super) trait Declarations {
-    /// The constructors of the inductive type `name`.
-    fn constructors(&self, name: &str) -> Option<Constructors>;
+    /// The constructors of the inductive type `name`, as case analysis `by`
+    /// this takes them.
+    fn constructors(&self, name: &str, by: Eliminator) -> Option<Constructors>;
     /// Whether `name` is a logic fn whose decider is written from its body.
     fn decidable(&self, name: &str) -> bool;
     /// The proof that states the decider of the logic fn `name`.
@@ -403,7 +413,9 @@ impl Reader<'_, '_> {
             return Ok(self.leaf(by, p));
         }
         let env = self.env;
-        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name| env.constructors(name)) {
+        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name, by| {
+            env.constructors(name, by)
+        }) {
             let decided = rec.decision(self.st, open, |st, open, body| {
                 Reader { env, st }.decide(body, open)
             })?;
@@ -578,6 +590,7 @@ mod tests {
     use super::{Constructors, Declarations, at, decide, named, t};
     use proverb_core::chapter13 as c;
     use proverb_core::chapter13::TmTree as Tm;
+    use proverb_core::chapter13::snaps::Eliminator;
     use proverb_core::chapter13::tree::{
         app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
     };
@@ -587,7 +600,7 @@ mod tests {
     struct Program;
 
     impl Declarations for Program {
-        fn constructors(&self, name: &str) -> Option<Constructors> {
+        fn constructors(&self, name: &str, _: Eliminator) -> Option<Constructors> {
             match name {
                 "Bool" => Some(Constructors::bool()),
                 "test::Tree" => Some(Constructors {
@@ -620,6 +633,7 @@ mod tests {
         program
             .inductives
             .push(proverb_core::proof_kernel::Inductive {
+                group: vec![],
                 level_params: 0,
                 name: "test::Tree".into(),
                 params: 0,

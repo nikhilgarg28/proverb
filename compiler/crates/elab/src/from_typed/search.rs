@@ -47,10 +47,10 @@ use super::linear::Eliminator;
 use super::readings::{Scoped, follows, reading};
 use super::term::{
     Along, At, Sought, Tm, abstract_term, aligned, any, any_part, applied_after, args_of,
-    beta_head, bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at,
-    eq_parts, field, has_loose, head, head_const, holds, is_const, is_nat, konst, lets, negation,
-    occurs, pi, plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used,
-    value_parts, visit,
+    beta_head, bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of,
+    elimination, eliminator, eq_at, eq_parts, field, has_loose, head, head_const, holds, into,
+    is_const, is_elimination, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace,
+    rewrite_term, spine, split_last, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps, open_bodies};
 
@@ -151,11 +151,6 @@ fn known_cases(st: &Store, t: Tm) -> bool {
         if matches!(st.tm_view(t), View::Variant { .. }))
 }
 
-/// Whether `t` is a recursor applied.
-fn is_rec(st: &Store, t: Tm) -> bool {
-    head_const(st, t).is_some_and(|h| h.ends_with(".rec"))
-}
-
 /// `t` with its head reduced under `l`, where it reduces.
 pub(super) fn reduce_head(
     k: &c::kernel::Kernel<'_>,
@@ -236,23 +231,39 @@ impl FactSearch {
         k.asking_at_most(GOALS_FOR_ADVICE, || split_needed(k, st, l, prop_of(a)?))
     }
 
-    /// Whether the facts rule out the place where [`Self::check`] finds no
-    /// proof of `a`: they contradict each other ([`IMPOSSIBLE`]), as the
-    /// `unreachable(_)` that this advises finds it.
+    /// Explain the contradiction using the hypotheses actually referenced
+    /// by the proof of False that `unreachable(_)` would use.
     fn impossible(
         &self,
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
-    ) -> bool {
+        names: &[(String, String)],
+    ) -> Option<Why> {
         if prop_of(a).is_none_or(|a| is_const(st, a, "False")) {
-            return false;
+            return None;
         }
         let falsity = tm!(st, ["False"]);
-        k.asking_at_most(GOALS_FOR_ADVICE, || {
-            self.check(k, st, l, &prop(falsity)).is_some()
-        })
+        let proof = k.asking_at_most(GOALS_FOR_ADVICE, || self.check(k, st, l, &prop(falsity)))?;
+        let mut used = Vec::new();
+        for (name, ty) in l {
+            if proof.any_var(st, &|x| x == name)
+                && prop_of(ty).is_some_and(|t| proof_domain(k, st, l, t))
+                && let Some(fact) = super::strategy::describe_fact(k, st, l, names, name, ty)
+            {
+                used.push(fact);
+            }
+        }
+        let message = if used.is_empty() {
+            IMPOSSIBLE.to_owned()
+        } else {
+            format!(
+                "{IMPOSSIBLE}. The proof of `False` uses {}",
+                used.join(" and ")
+            )
+        };
+        Some(Why::Note(message.into()))
     }
 
     /// Why there is no [`Self::check`], where the program can do something
@@ -267,8 +278,8 @@ impl FactSearch {
         a: &c::LogicalTy,
         names: &[(String, String)],
     ) -> Option<Why> {
-        if self.impossible(k, st, l, a) {
-            return Some(Why::Note(IMPOSSIBLE.into()));
+        if let Some(reason) = self.impossible(k, st, l, a, names) {
+            return Some(reason);
         }
         if let Some(fact) = self.split_needed(k, st, l, a) {
             return Some(Why::Note(split_advice(st, fact, names).into()));
@@ -286,10 +297,12 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        if let View::App { .. } = st.tm_view(hole) {
-            return super::strategy::prove(self, k, st, l, hole, a);
-        }
-        self.check(k, st, l, a).ok_or(None)
+        at_hole(l, || {
+            if let View::App { .. } = st.tm_view(hole) {
+                return super::strategy::prove(self, k, st, l, hole, a);
+            }
+            self.check(k, st, l, a).ok_or(None)
+        })
     }
 
     /// The proof of `a` for a hole with no request, or why there is none.
@@ -333,8 +346,8 @@ impl FactSearch {
         if prop_of(a).is_some_and(|a| kernel.mentions_unrepresented(st, l, a)) {
             return Err(Some(Why::Note(UNREPRESENTED.into())));
         }
-        if self.impossible(kernel, st, l, a) {
-            return Err(Some(Why::Note(IMPOSSIBLE.into())));
+        if let Some(reason) = self.impossible(kernel, st, l, a, &[]) {
+            return Err(Some(reason));
         }
         if let Some(fact) = self.split_needed(kernel, st, l, a) {
             return Err(Some(Why::Note(split_advice(st, fact, &[]).into())));
@@ -379,6 +392,18 @@ pub(super) fn check(
             .or_else(|| by_the_case(k, st, l, goal))
     {
         return Some(p);
+    }
+    // The surface proposition @(false) elaborates to false === true.
+    // Ask the same question as for False and transport its proof to the
+    // Boolean spelling, including contradictions found outside arithmetic.
+    if let Some(goal) = prop_of(a)
+        && let Some((term, true)) = decided(st, goal)
+        && is_const(st, term, "Bool.false")
+    {
+        let falsity = konst(st, "False");
+        if let Some(p) = check(k, st, l, &prop(falsity), failure) {
+            return Some(tm!(st, ["False.elim" @[0] goal p]));
+        }
     }
     if let Some(goal) = prop_of(a)
         && let Some(p) =
@@ -665,10 +690,13 @@ impl c::check::Search for FactSearch {
         }
         let kernel = context.kernel;
         let l = visible(l);
-        if let Some(request) = context.request {
-            return super::strategy::prove(self, kernel, st, &l, request, a);
-        }
-        self.unasked(kernel, st, &l, a)
+        at_hole(&l, || {
+            if let Some(request) = context.request {
+                super::strategy::prove(self, kernel, st, &l, request, a)
+            } else {
+                self.unasked(kernel, st, &l, a)
+            }
+        })
     }
 
     fn complete(
@@ -687,7 +715,9 @@ impl c::check::Search for FactSearch {
             && !has_holes(st, ty)
         {
             let goal = prop(ty);
-            let proof = super::strategy::prove(self, context.kernel, st, &l, hole, &goal)?;
+            let proof = at_hole(&l, || {
+                super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
+            })?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
                 true => Ok(vec![(id, proof)]),
                 false => Err(None),
@@ -2027,7 +2057,11 @@ fn solve_whole(
     a: &c::LogicalTy,
     failure: &mut Option<super::linear::GaveUp>,
 ) -> Option<Tm> {
-    solve_new(k, st, &[], l, a, failure)
+    if HOLE.with_borrow(Option::is_some) {
+        solve_new(k, st, &[], l, a, failure)
+    } else {
+        at_hole(l, || solve_new(k, st, &[], l, a, failure))
+    }
 }
 
 /// The goal `a` in a scope that is new: a hole's, or one that a step made of
@@ -2487,7 +2521,7 @@ fn moved_to_arm(
     if !moved {
         return None;
     }
-    while is_rec(st, t)
+    while is_elimination(st, t)
         && let Some(arm) = arm_at(k, st, l, t)
         && arm != t
     {
@@ -2508,7 +2542,7 @@ fn computed_at_known(
     kept: &mut Moved,
 ) -> Option<Tm> {
     let t = zeta_head(st, t);
-    (moved || is_rec(st, t)).then(|| computed(k, st, l, t, &mut kept.computed))
+    (moved || is_elimination(st, t)).then(|| computed(k, st, l, t, &mut kept.computed))
 }
 
 /// What reading one scope along equations says of terms, for the next scope:
@@ -3081,7 +3115,7 @@ fn derive_reporting(
     // A `match` goal on a known value is its arm: the recursor, or the
     // case analysis of a snapshot, reduces by iota, unfolding no
     // definition.
-    if (is_rec(st, goal) || known_cases(st, goal))
+    if (is_elimination(st, goal) || known_cases(st, goal))
         && let Some(arm) = reduce_head(k, st, l, goal)
     {
         // with the matches and fields of written-out values inside it
@@ -3176,6 +3210,67 @@ fn by_form(
         }
         _ => None,
     }
+}
+
+// A premise or case introduced during search can close that case. It
+// cannot make a contradiction already at the hole prove an unrelated goal.
+// Save the original facts across recursive calls and check them lazily,
+// only when search actually attempts elimination (logic.hole.fact).
+struct HoleScope {
+    facts: Vec<(String, c::LogicalTy)>,
+    inconsistent: Option<bool>,
+}
+
+thread_local! {
+    static HOLE: std::cell::RefCell<Option<HoleScope>> = const { std::cell::RefCell::new(None) };
+}
+
+fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
+    struct Restore(Option<HoleScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HOLE.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(HOLE.replace(Some(HoleScope {
+        facts: l.to_vec(),
+        inconsistent: None,
+    })));
+    run()
+}
+
+pub(super) fn entry_inconsistent(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    fallback: &[(String, c::LogicalTy)],
+) -> bool {
+    HOLE.with(|scope| {
+        if let Some(result) = scope.borrow().as_ref().and_then(|s| s.inconsistent) {
+            return result;
+        }
+        // A probe of False must not recursively probe its own assumptions.
+        let mut root = scope.replace(Some(HoleScope {
+            facts: Vec::new(),
+            inconsistent: Some(false),
+        }));
+        let l = root.as_ref().map_or(fallback, |s| s.facts.as_slice());
+        let result = k.keeping_found(|| {
+            let goal = konst(st, "False");
+            let known = facts(k, st, l);
+            ex_falso(k, st, l, goal, &known).is_some()
+                || decided_both_ways(k, st, l, true, &known).is_some()
+                || absurd(k, st, l, goal, &known).is_some()
+                || contradiction(k, st, l, goal, &known).is_some()
+                || constructors_differ(k, st, l, goal, &known).is_some()
+                || refine(k, st, l, goal).is_some()
+                || super::table::prove(k, st, l, goal).is_some()
+        });
+        if let Some(root) = &mut root {
+            root.inconsistent = Some(result);
+        }
+        scope.replace(root);
+        result
+    })
 }
 
 /// Which facts with two sides [`side_left`] tries. The order changes the work
@@ -3505,6 +3600,12 @@ fn intro(
     let body = instantiate(st, body, var);
     // a new fact, so the forward step is taken again
     let proof = solve_with_new(k, st, l, &inner, body)?;
+    if is_const(st, body, "False")
+        && !proof.any_var(st, &|x| *x == h)
+        && entry_inconsistent(k, st, l)
+    {
+        return None;
+    }
     let proof = bind_var(st, proof, &h)?;
     Some(mk::lam(st, domain, proof))
 }
@@ -3782,6 +3883,9 @@ fn refine(
     }
     let falsity = konst(st, "False");
     let p = proofs[first_same(k, st, l, falsity, &ats)?];
+    if goal != falsity && entry_inconsistent(k, st, l) {
+        return None;
+    }
     Some(tm!(st, ["False.elim" @[0] goal p]))
 }
 
@@ -3846,13 +3950,14 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
         let View::Const { name, levels } = st.tm_view(f) else {
             return false;
         };
-        let (rec, levels) = (st.name(name), st.items(levels));
-        let Some(ind) = rec.strip_suffix(".rec").and_then(|name| k.inductive(name)) else {
+        let Some((name, _)) = eliminator(st.name(name), st.items(levels), 1) else {
+            return false;
+        };
+        let Some(ind) = k.inductive(name) else {
             return false;
         };
         let params = ind.params as usize;
-        if levels.last() != Some(&1)
-            || ind.ctors.len() != 1
+        if ind.ctors.len() != 1
             || args.len() != params + 2
             || args.iter().any(|a| occurs(st, t, *a))
         {
@@ -3964,13 +4069,13 @@ fn opened_matches(
     let eqs = case_values(k, st, l);
     let mut moves = Moves::new(st, None, &eqs, Moved::default());
     for (x, a) in l {
-        let Some(p) = prop_of(a).filter(|p| is_rec(st, *p)) else {
+        let Some(p) = prop_of(a).filter(|p| is_elimination(st, *p)) else {
             continue;
         };
         let x = mk::var(st, x);
         let (p, pf, _) = moves.fact(st, p, x, 0);
         let mut t = p;
-        while is_rec(st, t)
+        while is_elimination(st, t)
             && let Some(r) = reduce_head(k, st, l, t)
         {
             t = r;
@@ -3978,7 +4083,7 @@ fn opened_matches(
         // a snapshot's payload, read off the pair it is written as
         let t = pair_parts(st, t, &mut FxMap::default());
         // a match left stuck on its value does not compute
-        if (t != p || pf != x) && !is_rec(st, t) {
+        if (t != p || pf != x) && !is_elimination(st, t) {
             opened.push((format!("$open.{}", opened.len()), t, pf));
         }
     }
@@ -4210,6 +4315,9 @@ impl Ask {
         }
         let falsity = konst(st, "False");
         let p = solve_with_new(k, st, l, &inner, falsity)?;
+        if goal != falsity && entry_inconsistent(k, st, l) {
+            return None;
+        }
         Some(tm!(st, ["False.elim" @[0] goal p]))
     }
 }
@@ -4697,9 +4805,15 @@ impl<'p> CtorValue<'p> {
     }
 
     /// The constructor `j`'s field types at the parameters, each under the
-    /// fields before it, and how many fields are recursive; `None` for a
-    /// recursive field under arguments.
-    pub(super) fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
+    /// fields before it, and for how many of them its case has an induction
+    /// hypothesis, if it has `hypotheses`; `None` then for a field that has
+    /// the type inside another.
+    pub(super) fn telescope(
+        &self,
+        st: &mut Store,
+        j: usize,
+        hypotheses: bool,
+    ) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
         let t = c::tree::id(st, &declared);
         let mut t = c::instantiate_levels(st, t, &self.levels)?;
@@ -4711,7 +4825,7 @@ impl<'p> CtorValue<'p> {
         }
         let mut recursive = 0;
         let me = mk::c(st, &self.ind.name, &self.levels);
-        while let Some((domain, body)) = pi(st, declared) {
+        while hypotheses && let Some((domain, body)) = pi(st, declared) {
             if head_const(st, domain) == Some(&self.ind.name) {
                 recursive += 1;
             } else if occurs(st, me, domain) {
@@ -4738,14 +4852,16 @@ impl<'p> CtorValue<'p> {
     /// when `only` names one.
     pub(super) fn by_cases(
         &self,
+        k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         at: impl Fn(&mut Store, usize, usize) -> Tm,
         only: Option<usize>,
     ) -> Option<Tm> {
         let sort = mk::sort(st, 0);
+        let by = c::snaps::Eliminator::for_cases(k.types(), self.ind);
         let mut minors = vec![];
         for j in 0..self.ind.ctors.len() {
-            let (mut fields, recursive) = self.telescope(st, j)?;
+            let (mut fields, recursive) = self.telescope(st, j, by.hypotheses())?;
             let body = match only {
                 Some(o) if o != j => konst(st, "True"),
                 _ => {
@@ -4760,11 +4876,9 @@ impl<'p> CtorValue<'p> {
         let name = mk::c(st, &self.ind.name, &self.levels);
         let self_ty = mk::apps(st, name, self.params.iter().copied());
         let motive = mk::lam(st, self_ty, sort);
-        let mut levels = self.levels.clone();
-        levels.push(1);
-        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &levels);
         let value = mk::bound(st, 1);
         let args = self.params.iter().copied().chain([motive]);
+        let rec = by.at(st, &self.ind.name, &self.levels, 1);
         Some(mk::apps(st, rec, args.chain(minors).chain([value])))
     }
 }
@@ -4844,7 +4958,7 @@ pub(super) fn constructors_differ(
         }
         let left = x.ctor;
         let at = |st: &mut Store, j, _| konst(st, if j == left { "True" } else { "False" });
-        let Some(motive) = x.by_cases(st, at, None) else {
+        let Some(motive) = x.by_cases(k, st, at, None) else {
             continue;
         };
         let intro = konst(st, "True.intro");
@@ -4934,7 +5048,7 @@ pub(super) fn injections_of(
         if x.ctor != y.ctor {
             continue;
         }
-        let Some((tys, _)) = x.telescope(st, x.ctor) else {
+        let Some((tys, _)) = x.telescope(st, x.ctor, false) else {
             continue;
         };
         for (i, &fty) in tys.iter().enumerate() {
@@ -4958,7 +5072,7 @@ pub(super) fn injections_of(
                 let field = (k - 1 - i) as u32;
                 tm!(st, ["Eq" @[u] fty xi {field}])
             };
-            let Some(motive) = x.by_cases(st, at, Some(x.ctor)) else {
+            let Some(motive) = x.by_cases(k, st, at, Some(x.ctor)) else {
                 continue;
             };
             let refl = tm!(st, ["Eq.refl" @[u] fty xi]);
@@ -5467,7 +5581,7 @@ fn field_reader(
         fields: vec![],
         written: None,
     };
-    let (fields, _) = value.telescope(st, 0)?;
+    let (fields, _) = value.telescope(st, 0, false)?;
     if fields.len() != n || fields.iter().any(|f| has_loose(st, *f)) {
         return None;
     }
@@ -5476,9 +5590,12 @@ fn field_reader(
     for f in fields.iter().rev() {
         case = mk::lam(st, *f, case);
     }
-    let mut levels = value.levels;
-    levels.push(k.sort_of(st, l, &fields[i])?);
-    let rec = mk::c(st, &format!("{}.rec", ind.name), &levels);
+    let by = c::snaps::Eliminator::for_cases(k.types(), ind);
+    let u = k.sort_of(st, l, &fields[i])?;
+    if !by.goes_into(u) {
+        return None;
+    }
+    let rec = by.at(st, &ind.name, &value.levels, u);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 
@@ -5502,9 +5619,10 @@ fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<
     let [.., motive, case] = *args else {
         return None;
     };
-    // The final recursor level is the sort of the field being read.
-    let level = *levels.last()?;
-    if !name.ends_with(".rec") || level == 0 || args.iter().any(|&a| has_loose(st, a)) {
+    // The sort of the field being read.
+    let (_, by) = c::snaps::Eliminator::read(name)?;
+    let level = into(name, by, levels)?;
+    if level == 0 || args.iter().any(|&a| has_loose(st, a)) {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -5575,6 +5693,9 @@ fn ex_falso(
             .or_else(|| refuted(k, st, l, known))
     };
     let p = follows(k, st, l, |read| &mut read.falsity, any)?;
+    if entry_inconsistent(k, st, l) {
+        return None;
+    }
     Some(tm!(st, ["False.elim" @[0] goal p]))
 }
 
@@ -5603,7 +5724,7 @@ fn reduces_to_false(
     t: Tm,
 ) -> bool {
     let t = zeta_head(st, t);
-    is_rec(st, t) && reduce_head(k, st, l, t).is_some_and(|r| is_const(st, r, "False"))
+    is_elimination(st, t) && reduce_head(k, st, l, t).is_some_and(|r| is_const(st, r, "False"))
 }
 
 /// Any goal from facts `n : P -> False` and `p : P` both in scope (the
@@ -5625,6 +5746,9 @@ fn absurd(
     let falsity = follows(k, st, l, |read| &mut read.absurd, denied)?;
     if is_const(st, goal, "False") {
         return Some(falsity);
+    }
+    if entry_inconsistent(k, st, l) {
+        return None;
     }
     Some(tm!(st, ["False.elim" @[0] goal falsity]))
 }
@@ -5686,12 +5810,9 @@ fn returned_match(
     // a fact in a conjunction, too
     let parts = known.iter().filter(|part| !props.contains(part));
     for &(proof, fact) in props.iter().chain(&tags).chain(parts) {
-        let Some((rec, levels, args)) = spine(st, fact) else {
+        let Some((.., args)) = elimination(st, fact, 1) else {
             continue;
         };
-        if !rec.ends_with(".rec") || levels.last() != Some(&1) {
-            continue;
-        }
         // A generic enum maps its payloads with explicit cases. The
         // resulting certificate is checked against the original goal.
         let Some((model, t)) = args.last().and_then(|m| Some((*m, modeled(st, *m)?))) else {
@@ -5844,7 +5965,7 @@ fn written_tags(
         };
         let ctor = written.ctor;
         let at = |st: &mut Store, j, _| konst(st, if j == ctor { "True" } else { "False" });
-        let Some(motive) = written.by_cases(st, at, None) else {
+        let Some(motive) = written.by_cases(k, st, at, None) else {
             continue;
         };
         let intro = konst(st, "True.intro");
@@ -5896,7 +6017,7 @@ fn computed(
         // a projection or match of what is now a value written out
         // computes too
         let eliminates = spine(st, r).is_some_and(|(h, _, args)| {
-            (h == "PSigma.fst" || h == "PSigma.snd" || h.ends_with(".rec"))
+            (h == "PSigma.fst" || h == "PSigma.snd" || c::snaps::eliminates(h).is_some())
                 && match Eliminator::named(k, st, h) {
                     Some(by) => args.get(by.of()),
                     None => args.last(),
@@ -6140,9 +6261,7 @@ fn read_match(
     known: &Facts,
     (mut g, mut f): (Tm, Tm),
 ) -> Option<(Tm, Tm)> {
-    if !spine(st, f).is_some_and(|(r, lv, _)| r.ends_with(".rec") && lv == [1]) {
-        return None;
-    }
+    elimination(st, f, 1)?;
     let mut moved = false;
     // each round reads one more known value, then computes
     for _ in 0..MATCH_ROUNDS {
@@ -6735,6 +6854,7 @@ mod comparison_tests {
         };
         let mut program = c::prelude().clone();
         program.inductives.push(Inductive {
+            group: vec![],
             level_params: 0,
             name: "test::S".into(),
             params: 0,
@@ -6887,6 +7007,7 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            group: vec![],
             level_params: 0,
             name: name.into(),
             params: 0,
