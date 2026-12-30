@@ -1,0 +1,27 @@
+//~ question: Can a back edge lose a Drop local that the loop head holds?
+//~ spec: core.check.loop
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(_r: Guard) {}
+
+fn repeat(c: bool, r: Guard) {
+    loop { //~ error[P0305]: the back edge must agree with the loop head
+        if c {
+            consume(r);
+            continue;
+        } else {
+            break;
+        }
+    }
+}

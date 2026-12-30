@@ -84,7 +84,7 @@ introduce the premise and discharge that hypothetical case. `linear`
 can still refute a goal's negation using its arithmetic facts. The
 goal-negation rule for `linear` stays as specified.
 
-### Proposed specification text
+### Specification text
 
 Add to `logic.hole.fact`:
 
@@ -158,8 +158,10 @@ TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
 TypeId::App(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
 ```
 
-Two of 2,635 standalone litmus programs and one package change from
-acceptance to P0312. The package audit attempted 2,324 of 2,806
+In the trial, two of 2,635 standalone litmus programs and one package
+changed from acceptance to P0312. The two standalone cases now retain
+their accept verdicts using explicit `unreachable(_)`. The package is a
+reject case for P0312. The package audit attempted 2,324 of 2,806
 entries. Another 482 are pending, paper-only or lack a source entry.
 In both modes, 256 attempted entries stop during package setup.
 
@@ -167,7 +169,7 @@ In both modes, 256 attempted entries stop during package setup.
 |---|---|
 | `litmus/gen-equiv-laws/catch-all-hypothesis.accept.prvb` | 7 |
 | `litmus/logic-hole/equal-snapshots-known.accept.prvb` | 19 |
-| `litmus-packages/proof-holes/facts-that-contradict.accept.json` | 1 |
+| `litmus-packages/proof-holes/facts-that-contradict.reject.json` | 1 |
 
 Both versions of `two-successes` still pass. The three implication and
 disjunction controls accept, and the runtime range-contract control
@@ -180,7 +182,8 @@ workloads were excluded.
 
 | Rule | Examples |
 |---|---|
-| `logic.hole.fact` | `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/denied-premise.accept.json`, `litmus-packages/inconsistent-facts/constructor-premise.accept.json`, `litmus-packages/inconsistent-facts/disjunction-premise.accept.json`, `litmus-packages/inconsistent-facts/bound-hypotheses.accept.json` |
+| `logic.hole.fact` | `litmus-packages/proof-holes/facts-that-contradict.reject.json`, `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/denied-premise.accept.json`, `litmus-packages/inconsistent-facts/constructor-premise.accept.json`, `litmus-packages/inconsistent-facts/disjunction-premise.accept.json`, `litmus-packages/inconsistent-facts/bound-hypotheses.accept.json` |
+| `logic.hole.equal` | `litmus-packages/equal-terms/a-fact-about-an-equal-term.accept.json`, `litmus-packages/equal-terms/unequal-terms.reject.json` |
 | `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/avoided-separation.accept.json` |
 | `logic.hole.ruled-out` | `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/unrelated-disjunction.reject.json` |
 
