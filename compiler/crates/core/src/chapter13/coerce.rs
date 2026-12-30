@@ -69,14 +69,14 @@ impl At<'_, '_> {
             || d.coerce_field.is_some()
             || protection::record(self.kernel, self.store, self.module, ty)?
                 .iter()
-                .any(|(_, t)| !protection::fixed_data(t))
+                .any(|(_, t)| !protection::fixed_leaf(t))
         {
             return None;
         }
         let fields = self.kernel.fields_of_named(self.store, ty)?;
         let mut types = Vec::with_capacity(fields.len());
         for (_, t) in fields {
-            if !protection::fixed_data(&t)
+            if !protection::fixed_leaf(&t)
                 && !matches!(&t, Ty::Tuple {elems, ..} if elems.is_empty())
             {
                 return None;

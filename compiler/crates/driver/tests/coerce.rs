@@ -1309,3 +1309,66 @@ fn main() {}
         "{reason}"
     );
 }
+
+#[test]
+fn a_record_preserves_the_pointer_and_the_owner_keeps_the_grant() {
+    runs::runs(
+        r#"
+use foundation::mem::{Coerce, reinterpret};
+
+#[repr(C)]
+struct Head { p: Ptr<u8>, count: u32 }
+
+#[repr(C)]
+struct Cursor { start: Ptr<u8>, n: u32 }
+
+fn via_fields(h: Head) -> (c: Cursor)
+    gives(@(snap!(c).start === snap!(h).p), @(snap!(c).n === snap!(h).count))
+{
+    h.coerce()
+}
+
+fn explicit(c: Cursor) -> (h: Head)
+    gives(@(snap!(h).p === snap!(c).start))
+{
+    let y: Snap<Head> = Head { p: snap!(c).start, count: snap!(c).n };
+    reinterpret(c, y)
+}
+
+use std::alloc::{Allocator, Malloc, is_pow2};
+use std::perm::Heap;
+use foundation::mem::pow2_is_pow2;
+
+fn main() -> u32 needs(Heap) {
+    let power: @(is_pow2(16)) = pow2_is_pow2(4);
+    let mut malloc = Malloc {};
+    match malloc.alloc(64, 16) {
+        None => 0,
+        Some((a, n, page, _facts)) => {
+            let p = page.ptr;
+            let h = explicit(via_fields(Head { p, count: 42 }));
+            let at: @(h.p.loc() === p.loc()) = _;
+            let count = if h.p.address() == p.address() { h.count } else { 0 };
+            malloc.free(page);
+            count
+        },
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn a_matching_address_does_not_change_a_pointer_field_type() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(C)] struct Bytes { start: Ptr<u8>, n: u32 }
+#[repr(C)] struct Words { start: Ptr<u32>, n: u32 }
+fn wrong(h: Bytes) -> Words { h.coerce() }
+fn main() {}
+"#,
+        "P0312",
+        "do not match",
+    );
+}

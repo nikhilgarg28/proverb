@@ -97,10 +97,11 @@ pub const RESULT: &str = "#parts.result.";
 pub const RELATED: &str = "foundation::mem::related";
 const RELATION: &str = "foundation::mem::reinterprets";
 
-/// Keep the entire typed array, including its length. Even an empty
-/// array occupies a position. No element observation, flattening or
-/// permission follows from this classification.
-pub(super) fn fixed_data(mut ty: &Ty) -> bool {
+/// A pointer or literal array can pass through a record at its
+/// exact type. Keep the location (including origin and logical cell)
+/// or the entire array, including a zero count. Both stay protected
+/// when replay checks which source fields may occupy a target gap.
+pub(super) fn fixed_leaf(mut ty: &Ty) -> bool {
     while let Ty::Array {
         elem,
         len: super::Len::Lit { .. },
@@ -108,7 +109,7 @@ pub(super) fn fixed_data(mut ty: &Ty) -> bool {
     {
         ty = elem;
     }
-    treatment(ty) == Treatment::Data
+    matches!(ty, Ty::Ptr { .. }) || treatment(ty) == Treatment::Data
 }
 
 // The kernel projects a field only from a known record shape. Before
@@ -132,7 +133,7 @@ fn exposed(
     t: &Ty,
     v: Tm,
 ) -> Result<Vec<(Ty, Tm)>, &'static str> {
-    if fixed_data(t) {
+    if fixed_leaf(t) {
         return Ok(vec![(t.clone(), v)]);
     }
     if !k.destructible(t, module) {
@@ -141,14 +142,14 @@ fn exposed(
     let Some(slots) = record(k, st, module, t) else {
         return Err("a protected part or unknown layout must stay intact");
     };
-    if slots.iter().any(|(_, ty)| !fixed_data(ty)) {
+    if slots.iter().any(|(_, ty)| !fixed_leaf(ty)) {
         return Err("this move cannot preserve a protected part");
     }
     let fields = k.fields_of_named(st, t).ok_or("the fields are unknown")?;
     let v = getter_result(st, v);
     let mut out = vec![];
     for (name, ty) in fields {
-        if fixed_data(&ty) {
+        if fixed_leaf(&ty) {
             let value = k.part(st, &v, &RProj::Field(name));
             out.push((ty, value));
         }
@@ -514,6 +515,32 @@ mod tests {
         let expected = mk::lam(&mut st, t, shifted);
         assert_eq!(getter_result(&mut st, applied), expected);
         assert_eq!(getter_result(&mut st, getter), getter);
+    }
+
+    #[test]
+    fn a_pointer_is_a_leaf_but_never_plain_gap_bytes() {
+        let p = Program::default();
+        let mut st = Store::new();
+        let k = Kernel::new(&mut st, &p);
+        let value = mk::var(&mut st, "address");
+        let field = |t| {
+            (
+                Ty::Ptr {
+                    target: Box::new(t),
+                },
+                value,
+                0,
+            )
+        };
+        let first = field(Ty::Bool);
+        let other = field(Ty::Char);
+        assert!(fixed_leaf(&first.0));
+        assert_eq!(treatment(&first.0), Treatment::Intact);
+        let mut replay =
+            |targets, keep| replay_fields(&k, &mut st, vec![first.clone()], targets, vec![keep]);
+        assert!(replay(vec![first.clone()], true).is_ok());
+        assert!(replay(vec![other], true).is_err());
+        assert!(replay(vec![], false).is_err());
     }
 
     #[test]

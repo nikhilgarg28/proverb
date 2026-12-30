@@ -138,6 +138,11 @@ private def directional (base : Program) : Bool := Id.run do
   let half : Ty := .int 16 false false
   let empty : Ty := .array byte (.lit 0)
   let plan := fun a b => projectFields id (fun t => (Storage.bytesOf base t).toOption) a b 0 0
+  let ptr : Ty := .ptr byte
+  unless fixedLeaf ptr && treatment ptr == .intact do return false
+  unless plan [ptr] [ptr] == some [(ptr,ptr)] do return false
+  for target in [[], [.ptr word], [word]] do
+    if (plan [ptr] target).isSome then return false
   let lhs := [byte,byte,half,word]
   let rhs := [byte,word]
   unless plan lhs rhs == some [(byte,byte),(word,word)] do return false
@@ -153,6 +158,8 @@ private def recordsAgree (base : Program) : Bool := Id.run do
   let arrayKey := fun t =>
     let d := {header with fields := [("prefix",t),("payload",word)]}
     recordKey {base with structs := [d]} none (named "Header")
+  unless (arrayKey (.ptr word)).isSome &&
+      arrayKey (.ptr word) != arrayKey (.ptr .bool) do return false
   let zero := arrayKey (.array word (.lit 0))
   unless zero.isSome && zero != arrayKey (.array (.int 8 false false) (.lit 0)) &&
     (arrayKey (.array (named "Unknown") (.lit 0))).isNone &&

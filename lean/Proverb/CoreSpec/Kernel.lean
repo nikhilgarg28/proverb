@@ -5270,11 +5270,13 @@ def fitsAt (P : Program) : Nat → Ty → Bool
     | .ok (n,_), some children => decide (n ≤ P.maxSize) && children.all (fitsAt P fuel)
     | _, _ => false
 
-/-- Match primitive arrays at their exact type. The outer type and
-each literal count participate even at zero length. No array loses
-its position in the protected sequence. -/
-def fixedData : Ty → Bool
-  | .array elem (.lit _) => fixedData elem
+/-- A fixed leaf travels at its exact type. A pointer retains its
+pointee type, full location and protected occurrence. An array keeps
+each literal count and its position even at zero length. Neither is
+eligible to disappear into a gap (`projectFields`). -/
+def fixedLeaf : Ty → Bool
+  | .array elem (.lit _) => fixedLeaf elem
+  | .ptr .. => true
   | t => treatment t == .data
 
 /-- A caller can name a key only for an accessible record with no
@@ -5287,9 +5289,9 @@ def recordKey (P : Program) (m : Option String) (t : Ty) :
   let d ← P.structs.find? (·.name == n)
   guard (d.proofs.isEmpty && d.indices.isEmpty && d.coerceField.isNone)
   let slots ← record P m t
-  guard (slots.all fun s => fixedData s.2)
+  guard (slots.all fun s => fixedLeaf s.2)
   let ts := (← fieldsOf P t).map Prod.snd
-  guard (ts.all fun u => (fixedData u || u == .tuple [] []))
+  guard (ts.all fun u => (fixedLeaf u || u == .tuple [] []))
   guard (fitsAt P 64 t)
   return (← (Storage.bytesOf P t).toOption, ts)
 
@@ -5627,13 +5629,13 @@ leaf. Keep every occurrence selected by the record classifier.
 A unit field has no children. -/
 def exposed (K : Logic KTm KTy) (P : Program) (m : Option String) (T : Ty)
     (v : KTm) : Option (List (Ty × KTm)) := do
-  if fixedData T then return [(T,v)]
+  if fixedLeaf T then return [(T,v)]
   let slots ← record P m T
-  guard (slots.all fun s => fixedData s.2)
+  guard (slots.all fun s => fixedLeaf s.2)
   let fs ← fieldsOf P T
   let v := getterResult v
   return fs.filterMap fun (n,t) =>
-    if fixedData t then some (t,K.part v (.field n)) else none
+    if fixedLeaf t then some (t,K.part v (.field n)) else none
 
 /-- The name in a hand-written Core program could belong to another
 definition. Only a sealed proposition can have an image introduction.
