@@ -356,3 +356,34 @@ The audit at `30209dc9` checked 78 public theorems and rejected 17
 mutations. The 22 representation packages and all 15 trusted-memory
 tests passed on the preceding driver. The structural run passed 41
 of 42 tests. Projecting a record returned by a quantified getter failed.
+
+### 2026-12-30, whole-value setters and primitive readers
+
+The quantified getter now substitutes a literal function's argument
+before projecting a field of the result. The regression checks that
+substitution still respects a binder in the record expression. The
+setter API in `1fe4805e` uses the initial owner to close over erased
+history. Its caller proves both directions of transport and the two
+equations for a whole-value getter and setter. Only a unique witness
+of that contract may be returned. The source example writes 27 then 42
+through the view, proves the epoch is unchanged, and returns 42 on
+C, Cranelift and LLVM in both profiles. A constant setter fails. One
+proof-search limitation remains visible. Stating the whole owner as
+the result of the setter works where inferring three separate field
+equations in the accessor's guarantee failed.
+
+The checked inverse of signed encoding in `5e424137` covers exactly
+the input codes below twice the sign bit. Lean exported one additional
+prelude definition. All 438 existing definitions were identical.
+The new cases at width eight include 127, 128, 255 and the first
+out-of-range code 256. Both pointer-width readers use the target's
+bound. Floating-point readers preserve the bits, including NaN payloads.
+
+The character reader in `34b3f1ae` reverses the check of the three high
+digits. It reconstructs the scalar from all four bytes, rules out
+surrogates and proves the upper bound before forming the snapshot.
+The text reader pairs the original byte list with a length bound and
+the proof of the UTF-8 recurrence. The kernel checks the dependent
+pair in each case. A 64-bit big-endian run of the compiler front end
+and Core checker checked and replayed the integer, float, character and
+text proofs. This run does not exercise a big-endian machine backend.
