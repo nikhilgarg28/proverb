@@ -60,13 +60,8 @@ parameter-type-through-third.reject.json
 parameter-types.accept.json
 parameter-values-differ.reject.json
 parameter-values.accept.json
-projected-constant-default.reject.json
 projected-constant-elsewhere.accept.json
-projected-constant-inlined.reject.json
-projected-constant.reject.json
 proof-as-parameter.reject.json
-proof-false.reject.json
-proof.accept.json
 size-behind-pointer-of-parameter.accept.json
 size-chain.accept.json
 size-circle-hidden-call.reject.json

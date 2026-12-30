@@ -1546,6 +1546,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: None,
     }
 }
@@ -1646,6 +1647,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: None,
     }
 }
@@ -4963,6 +4965,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        self.projected_constants(&calls);
         // a variable's own type says more than a later call that needs it
         self.undetermined_locals();
         self.locals_sized();
@@ -9604,6 +9607,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             self.calls.push((n.index(), fid, Vec::new()));
                         }
+                        self.constant_model(n, self.cx.sigs.fn_of_item.get(&id).copied());
                         let ty = self.cx.sigs.values.get(&id).copied();
                         ty.unwrap_or_else(|| self.unknown())
                     }
@@ -9816,6 +9820,63 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let found = self.bound_methods(receiver, name);
         found.iter().any(|(f, _)| self.is_constant(*f))
+    }
+
+    /// The initializer of an implementation's constant, or of a trait's
+    /// default, names no constant by a path with an associated type of a
+    /// type parameter in it (`const.impl.projected`): an implementation may
+    /// refer to itself through that type.
+    fn projected_constants(&mut self, calls: &[(u32, FnId, Vec<Ty>)]) {
+        let declaration = self.cx.reader.node(self.f.file, self.f.node);
+        if declaration.kind() != K::ConstItem || self.f.generics.is_empty() {
+            return;
+        }
+        for (node, function, arguments) in calls {
+            if !self.is_constant(*function) {
+                continue;
+            }
+            let found = arguments.iter().find_map(|&t| {
+                if crate::founded::names_associated(&self.tys, t) {
+                    return Some((t, None));
+                }
+                // a parameter that a bound sets equal to one counts as one
+                (self.f.equalities.iter())
+                    .find(|e| {
+                        matches!(self.tys.kind(e.value), Kind::Param(_))
+                            && self.contains_ty(t, e.value)
+                    })
+                    .map(|e| (e.projection, Some(e.value)))
+            });
+            let Some((ty, fixed)) = found else {
+                continue;
+            };
+            let constant = self.cx.sigs.fns[function.0 as usize].name.clone();
+            let shown = self.show(ty);
+            let mut d = Diagnostic::new(
+                codes::CONSTANT_CIRCLE,
+                "the value of a constant may not depend on an associated type of a type parameter",
+                self.cx.reader.node(self.file, *node).span(),
+                format!("`{constant}` is named through `{shown}`"),
+            )
+            .note("an implementation may choose itself as that type, and the constant would then be worked out from itself");
+            if let Some(parameter) = fixed {
+                let parameter = self.show(parameter);
+                d = d.note(format!("a bound makes `{parameter}` the type `{shown}`"));
+            }
+            self.report(d.help(
+                "name a constant of the type parameter itself, or work the value out in a function",
+            ));
+        }
+    }
+
+    /// In code that proves, the use at `n` of the constant with the function
+    /// `f` reads its logic function, if it has one (`const.proof`).
+    fn constant_model(&mut self, n: Node<'r>, f: Option<FnId>) {
+        if self.logic
+            && let Some(constant) = f.and_then(|f| self.cx.sigs.constant_of(f))
+        {
+            self.calls.push((n.index(), constant.model, Vec::new()));
+        }
     }
 
     /// Whether a function is what a constant is used as.

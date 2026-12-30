@@ -766,6 +766,8 @@ inductive RequirementFailure where
 scope; `none` where that is not known here. -/
 partial def literalType (w : World) (params : Array Bool) : Ty → Option Bool
   | .int _ | .float _ | .bool | .char | .str | .static _ => some true
+  -- the proof is written in the initializer (`const.proof`)
+  | .proof => some true
   | .tuple parts => all parts
   | .array elem _ | .slice elem => literalType w params elem
   | .adt key args => do

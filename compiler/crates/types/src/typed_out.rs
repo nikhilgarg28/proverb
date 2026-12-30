@@ -172,6 +172,13 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     let f = &sigs.fns[id.0 as usize];
     // Use the revision's node index. Iterating fn_of_item for each
     // function and call also records a dependency on the entire program.
+    // what proofs read of a constant is named after its function
+    if let Some(constant) = f.constant
+        && f.logic
+        && let Some(value) = constant.value
+    {
+        return format!("{}$model", fn_path(resolved, sigs, value));
+    }
     if f.owner.is_none()
         && f.trait_owner.is_none()
         && let Some(item) = sigs.identities.item_at(f.file, f.node)
@@ -806,6 +813,9 @@ struct Emit<'a> {
     return_tails: Vec<u32>,
     /// Each last expression of a branch that returns by itself.
     returns: Vec<u32>,
+    /// Whether this is the value of a constant, whose parts are computed
+    /// where they hold no proof (`computed_part`).
+    computed: bool,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
     /// the declaration's bounds, under which what meets a bounded type
@@ -960,6 +970,7 @@ impl<'a> Emit<'a> {
             returning: None,
             return_tails: Vec::new(),
             returns: Vec::new(),
+            computed: false,
             equalities: &[],
             assumed: &[],
             projected: Vec::new(),
@@ -2133,6 +2144,7 @@ impl<'a> Emit<'a> {
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
             .child(K::Ret)
+            .or(Some(decl).filter(|d| d.kind() == K::ConstItem && f.logic))
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
         // after it (`-> (at: Asset<C>, share: Share<C>(at, s))`)
@@ -2240,7 +2252,12 @@ impl<'a> Emit<'a> {
             let value = init.map(|init| {
                 let value = match self.sealed_value(decl, f) {
                     Some(value) => self.constant_expr(init, &value, f.ret, None),
-                    None => self.value(init),
+                    None => {
+                        self.computed = f.constant.is_some() && !f.logic;
+                        let value = self.value(init);
+                        self.computed = false;
+                        value
+                    }
                 };
                 (init, value)
             });
@@ -2374,7 +2391,11 @@ impl<'a> Emit<'a> {
     /// (`constant_use`). What a proof knows of a handle does not say yet that
     /// it is the one in the constant, so a value with one is left out.
     fn sealed_value(&self, decl: Node<'a>, f: &FnSig) -> Option<ConstValue> {
-        if decl.kind() != K::ConstItem || f.logic || f.trait_owner.is_some() {
+        if decl.kind() != K::ConstItem
+            || f.logic
+            || f.trait_owner.is_some()
+            || f.constant.is_some()
+        {
             return None;
         }
         let item = self.sigs.identities.item_at(f.file, f.node)?;
@@ -4579,6 +4600,16 @@ impl<'a> Emit<'a> {
         Ok(self.node_expr(at, ty, kind))
     }
 
+    /// What evaluates constant expressions of this body.
+    fn within<'e>(&'e self, reader: &'e crate::items::Reader<'a>) -> crate::constants::Within<'e, 'a> {
+        crate::constants::Within {
+            reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        }
+    }
+
     /// The handle that the expression `n` forms (`types.static.form`).
     fn handle(&mut self, n: Node<'a>) -> R<t::Expr> {
         let ty = self.body.exprs.get(&n.index()).copied();
@@ -4588,13 +4619,7 @@ impl<'a> Emit<'a> {
         };
         let target = self.view.list(target)[0];
         let reader = crate::items::Reader::new(self.resolved);
-        let within = crate::constants::Within {
-            reader: &reader,
-            sigs: self.sigs,
-            local: self.view.local,
-            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
-        };
-        match within.handle(self.file, n, target) {
+        match self.within(&reader).handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
             _ => unsupported(n, "a handle to this value"),
         }
@@ -4989,6 +5014,16 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A part of a constant that holds a proof (`const.proof`), as its
+    /// value. None if a proof is in that too: it is written there, or in
+    /// another constant, whose function gives it.
+    fn computed_part(&mut self, n: Node<'a>) -> Option<R<t::Expr>> {
+        let ty = *self.body.exprs.get(&n.index())?;
+        let reader = crate::items::Reader::new(self.resolved);
+        let value = self.within(&reader).value(self.file, n, ty).ok()?;
+        (!value.holds_proof()).then(|| self.constant_expr(n, &value, ty, None))
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -5011,6 +5046,11 @@ impl<'a> Emit<'a> {
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
             return self.value(inner);
+        }
+        if self.computed
+            && let Some(value) = self.computed_part(n)
+        {
+            return value;
         }
         if [&self.body.models, &self.body.to_int]
             .iter()
@@ -9574,10 +9614,14 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
 type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
 
 /// The name of the constant whose value `f`, declared at `decl`, gives, if
-/// it is one of a trait (`const.trait`).
+/// proofs read that from a function of its own (`const.trait`,
+/// `const.proof`).
 fn valued_constant<'a>(f: &FnSig, decl: Node<'a>) -> Option<Node<'a>> {
     decl.child(K::Ident)
-        .filter(|name| name.index() == f.node || is_default(f, decl))
+        .filter(|name| match f.constant {
+            Some(_) => !f.logic,
+            None => name.index() == f.node || is_default(f, decl),
+        })
 }
 
 /// Whether `f` gives the value that a trait has for the constant that

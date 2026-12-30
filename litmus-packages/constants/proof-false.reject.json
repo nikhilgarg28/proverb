@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "cannot prove"
+    "contains": "no fact in scope proves what this needs"
   }
 }

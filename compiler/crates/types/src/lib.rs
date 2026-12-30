@@ -2694,6 +2694,8 @@ pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool
     };
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        // the proof is written in the initializer (`const.proof`)
+        Kind::Proof => Some(true),
         Kind::Std(Std::Static, _) => Some(true),
         Kind::Tuple(l) => {
             let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
@@ -2762,7 +2764,8 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         v.payload.iter().map(part)
     });
     for (what, name, span, ty, logical) in fields.chain(payloads) {
-        if logical || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
+        let proof = sigs.interner.global_kind(ty) == Kind::Proof;
+        if logical && !proof || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
             let shown = show(reader, sigs, &adt.generics, ty);
             refuse(
                 format!(

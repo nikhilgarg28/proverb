@@ -148,3 +148,49 @@ impl<T> Block for Q<T> { const SIZE: u32 = P<T>::SIZE; }
 fn main() {}";
     refused(generic, "P0337", "needs its own value");
 }
+
+/// An implementation may refer to itself through an associated type, so an
+/// initializer in generic code names no constant through one
+/// (`const.impl.projected`).
+#[test]
+fn an_initializer_names_no_constant_through_an_associated_type() {
+    let with = |rest: &str| {
+        format!(
+            "trait Int {{ const BITS: u32; type Unsigned: Int; }}
+struct Pad<C> {{ c: C }}
+struct Wide<C> {{ c: C }}
+impl<C: Int> Pad<C> {{ const SIZE: u32 = C::BITS; }}
+{rest}
+fn main() {{}}"
+        )
+    };
+    let through = "may not depend on an associated type";
+    for initializer in ["<C::Unsigned as Int>::BITS", "Pad<C::Unsigned>::SIZE"] {
+        let program = with(&format!(
+            "impl<C: Int> Int for Wide<C> {{ const BITS: u32 = {initializer}; type Unsigned = C; }}"
+        ));
+        refused(&program, "P0337", through);
+    }
+    // a parameter that a bound sets equal to one
+    let fixed = with(
+        "impl<U: Int, C: Int<Unsigned = U>> Int for Wide<(C, U)> { const BITS: u32 = U::BITS; type Unsigned = U; }",
+    );
+    refused(&fixed, "P0337", through);
+    let default =
+        "trait Int { type Unsigned: Int; const FLAG: bool = !<Self::Unsigned as Int>::FLAG; }
+fn main() {}";
+    refused(default, "P0337", through);
+}
+
+/// Where the implementation is known, such a constant may be named.
+#[test]
+fn a_known_associated_type_has_constants() {
+    accepted(
+        "trait Int { const BITS: u32; type Unsigned: Int; }
+struct A {}
+struct B {}
+impl Int for A { const BITS: u32 = 32; type Unsigned = A; }
+impl Int for B { const BITS: u32 = <Self::Unsigned as Int>::BITS; type Unsigned = A; }
+fn main() -> u32 { if B::BITS == 32 { 0 } else { 1 } }",
+    );
+}

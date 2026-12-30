@@ -53,13 +53,16 @@ pub(crate) enum ConstValue {
     Placed(Box<ConstValue>, Option<u64>),
     /// a handle to a static, with the length of the array likewise
     Static(ItemId, Option<u64>),
+    /// a proof, which the function of the constant's value checks
+    /// (`const.proof`)
+    Proof,
 }
 
 impl ConstValue {
     /// The statics that the value leads to directly.
     pub(crate) fn statics(&self, into: &mut Vec<ItemId>) {
         match self {
-            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => {}
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) | Self::Proof => {}
             Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
                 parts.iter().for_each(|v| v.statics(into));
             }
@@ -69,10 +72,24 @@ impl ConstValue {
         }
     }
 
+    /// Whether a proof is a part of the value.
+    pub(crate) fn holds_proof(&self) -> bool {
+        match self {
+            Self::Proof => true,
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => false,
+            Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
+                parts.iter().any(Self::holds_proof)
+            }
+            Self::Struct(fields) => fields.iter().any(|(_, v)| v.holds_proof()),
+            Self::Repeat(v, _) | Self::Placed(v, _) => v.holds_proof(),
+            Self::Static(..) => false,
+        }
+    }
+
     /// Whether a handle is a part of the value.
     pub(crate) fn holds_handle(&self) -> bool {
         match self {
-            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => false,
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) | Self::Proof => false,
             Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
                 parts.iter().any(Self::holds_handle)
             }
@@ -618,6 +635,11 @@ impl<'e, 'r> Within<'e, 'r> {
     /// `Static<target>` itself, or its branches form the handle.
     pub(crate) fn handle(self, file: FileId, e: Node<'r>, target: Ty) -> R<Option<ConstValue>> {
         self.eval().formed(file, e, &Want::Type(target))
+    }
+
+    /// The value of `e`, of the type `ty`.
+    pub(crate) fn value(self, file: FileId, e: Node<'r>, ty: Ty) -> R<ConstValue> {
+        self.eval().expr(file, e, &Want::Type(ty))
     }
 }
 
@@ -1430,12 +1452,14 @@ impl<'e, 'r> Eval<'e, 'r> {
 
     /// Whether `e`, which is not computed, is a constant expression.
     fn is_constant(&self, file: FileId, e: Node<'r>, want: &Want<'r>) -> R<()> {
-        if let Shape::Static(target) = self.shape(want) {
-            match self.forms(file, e, &target)? {
+        match self.shape(want) {
+            Shape::Static(target) => match self.forms(file, e, &target)? {
                 Formed::Own => {}
                 Formed::Static(_) => return Ok(()),
                 Formed::Value(e) => return self.is_constant(file, e, &target),
-            }
+            },
+            Shape::Empty => return Ok(()),
+            _ => {}
         }
         let parts = self.parts(file, e, want)?;
         (parts.iter()).try_for_each(|(part, want)| self.is_constant(file, *part, want))
@@ -1448,10 +1472,14 @@ impl<'e, 'r> Eval<'e, 'r> {
         if self.parts > PARTS {
             return Err(NoValue::Unsupported);
         }
-        if let Shape::Static(target) = self.shape(want)
-            && let Some(handle) = self.formed(file, e, &target)?
-        {
-            return Ok(handle);
+        match self.shape(want) {
+            Shape::Static(target) => {
+                if let Some(handle) = self.formed(file, e, &target)? {
+                    return Ok(handle);
+                }
+            }
+            Shape::Empty => return Ok(ConstValue::Proof),
+            _ => {}
         }
         let parts = self.parts(file, e, want)?;
         match (e.kind(), parts.as_slice()) {
@@ -1608,6 +1636,7 @@ impl<'e, 'r> Eval<'e, 'r> {
                 Shape::Int(int) => u128::from(int.bits(self.cx.target)) / 8,
                 _ => 0,
             },
+            ConstValue::Proof => 0,
             ConstValue::Bool(_) => 1,
             ConstValue::Char(_) => 4,
             ConstValue::Text(text) => text.len() as u128,
