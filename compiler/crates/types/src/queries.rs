@@ -1214,6 +1214,34 @@ pub(crate) fn iteration_item(
     Ok(item.map(|[item]| item))
 }
 
+/// The permissions that a scope lists (`ops.using.needs`).
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ScopePerms {
+    /// lent to `enter` and `exit` by `&`
+    pub needs: Ty,
+    /// lent to them by `&mut`
+    pub needs_mut: Ty,
+    /// lent to them by `&mut`, and held by the block in between
+    pub holds: Ty,
+    /// what `enter` gives the body beside the period's permission, of a
+    /// scope entered during a `Period`
+    pub body: Option<Ty>,
+}
+
+impl ScopePerms {
+    fn map_types(self, f: &mut impl FnMut(Ty) -> Option<Ty>) -> Option<Self> {
+        Some(Self {
+            needs: f(self.needs)?,
+            needs_mut: f(self.needs_mut)?,
+            holds: f(self.holds)?,
+            body: match self.body {
+                Some(body) => Some(f(body)?),
+                None => None,
+            },
+        })
+    }
+}
+
 /// What a scope enters (`ops.using`): the receiver's `Key` and its
 /// `Inside` at the key of the block `using`, the statement with this node.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1239,6 +1267,8 @@ pub struct ScopeEntry {
     pub evidence: Option<crate::check::CallImpl>,
     /// what makes the key's type a `Period`, of a scope entered during one
     pub period: Option<crate::check::CallImpl>,
+    /// the permissions the block finds as it starts (`ops.using.needs`)
+    pub perms: ScopePerms,
 }
 
 /// Which of std's four scope traits a place is entered by.
@@ -1280,6 +1310,7 @@ impl ScopeEntry {
             during: self.during,
             evidence,
             period,
+            perms: self.perms.map_types(f)?,
         })
     }
 }
@@ -1321,6 +1352,13 @@ pub(crate) fn scope_entry(
         Some(id) => model::Term::Scope(at, id),
         None => model::Term::Var(model::Param::Key(at)),
     };
+    let listed = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+        Ok([
+            project("Needs", vec![])?,
+            project("NeedsMut", vec![])?,
+            project("Holds", vec![])?,
+        ])
+    })?;
     let mut of = |receiver, lang, member: &str| {
         standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
             Ok([project(member, vec![term.clone()])?])
@@ -1338,6 +1376,20 @@ pub(crate) fn scope_entry(
     ) else {
         return Ok(None);
     };
+    let Some([needs, needs_mut, holds]) = listed else {
+        return Ok(None);
+    };
+    let body = if kind.during {
+        let body = standard_projections(reader, sigs, store, scope, receiver, lang, |project| {
+            Ok([project("Body", vec![])?])
+        })?;
+        let Some([body]) = body else {
+            return Ok(None);
+        };
+        Some(body)
+    } else {
+        None
+    };
     Ok(Some(ScopeEntry {
         key,
         at,
@@ -1347,6 +1399,12 @@ pub(crate) fn scope_entry(
         during: kind.during,
         evidence: None,
         period: None,
+        perms: ScopePerms {
+            needs,
+            needs_mut,
+            holds,
+            body,
+        },
     }))
 }
 

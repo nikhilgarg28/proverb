@@ -30,12 +30,16 @@ impl<b: Loc, f: AllocId> ScopeMut for Page<b, f> {
     type Inside<k: Nat> = Ptr<u8>;
 
     type Held<k: Nat> = Fresh<b, 1048576, 4096, f>;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
 
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<Ptr<u8>>) -> Prop {
         x.loc() === b
     }
 
     fn enter(&mut self) -> (k: Nat, x: Ptr<u8>)
+        needs(&Needs, &mut NeedsMut, &mut Holds)
         gives(Fresh<b, 1048576, 4096, f>, @(x.loc() === b))
     {
         let p = self.p;
@@ -48,7 +52,7 @@ impl<b: Loc, f: AllocId> ScopeMut for Page<b, f> {
         (0, p) # (g, at)
     }
 
-    fn exit<k: Nat>(&mut self) needs(g: Fresh<b, 1048576, 4096, f>) {
+    fn exit<k: Nat>(&mut self) needs(g: Fresh<b, 1048576, 4096, f>, &Needs, &mut NeedsMut, &mut Holds) {
         let old = self.block;
         self.block = Some(g);
         match old {

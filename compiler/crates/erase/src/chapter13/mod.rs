@@ -524,6 +524,12 @@ impl Cx<'_> {
             ty: None,
             logical: vec![],
         };
+        // what the member is lent (`ops.using.needs`), after its scope and
+        // what is held: each component gets its own part
+        let own = if m == "enter" { 1 } else { 2 };
+        let lent: Vec<(String, c::Mode)> = (sig.params.iter().skip(own))
+            .map(|(x, (mode, _))| (x.clone(), *mode))
+            .collect();
         // the member of component `j`, on its place
         let call = |j: usize, held: Option<Place>| RVal::Call {
             f: Target {
@@ -542,6 +548,13 @@ impl Cx<'_> {
             })
             .chain(held.map(|p| Arg::Val {
                 o: Operand::Move { p },
+            }))
+            .chain(lent.iter().map(|(x, mode)| {
+                let p = field(loc(x), &j.to_string());
+                match mode {
+                    c::Mode::Mut => Arg::Mut { p },
+                    _ => Arg::Shr { p },
+                }
             }))
             .collect(),
             largs: vec![],
@@ -571,7 +584,7 @@ impl Cx<'_> {
         } else {
             // each component is passed its own part of what is held, the
             // last one first
-            let [_, (held, _)] = sig.params.as_slice() else {
+            let [_, (held, _), ..] = sig.params.as_slice() else {
                 return None;
             };
             let done = Stmt::Ret {
