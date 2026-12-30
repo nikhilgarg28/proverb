@@ -3069,9 +3069,7 @@ impl CheckedLogicEnv {
         env.kernel.lineage = st.lineage();
         env.with_store(st, |env| {
             let first = env.inductives.iter().filter(|i| i.after.is_none());
-            for i in first {
-                env.kernel.admit_inductive(i)?;
-            }
+            env.kernel.admit_inductives(first)?;
             definitions.into_iter().try_for_each(|d| env.admit(d))
         })?;
         Ok(env)
@@ -3327,7 +3325,17 @@ impl CheckedLogicEnv {
             env.own();
             for (place, inductive) in order {
                 match (inductive, place) {
-                    (Some(i), _) => env.kernel.admit_inductive(&inductives[i]).ok()?,
+                    // with the first of a group, all of it
+                    (Some(i), _) => {
+                        let group = &inductives[i].group;
+                        if group
+                            .first()
+                            .is_none_or(|first| *first == inductives[i].name)
+                        {
+                            let types = inductives.iter().skip(i).take(group.len().max(1));
+                            env.kernel.admit_inductives(types).ok()?;
+                        }
+                    }
                     (None, Some(i)) => {
                         env.kernel
                             .admit_located(&definitions.0[i], &mut None)
@@ -3399,23 +3407,31 @@ impl CheckedLogicEnv {
     /// `after` says which admitted definition is the last that it rests on. An
     /// error leaves the environment not to be used again.
     pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+        self.admit_group(vec![inductive])
+    }
+    /// [`Self::admit_inductive`] for types declared together (RFC 0127).
+    pub fn admit_group(&mut self, types: Vec<Inductive>) -> Result<()> {
         self.own();
-        let follows = match &inductive.after {
-            Some(d) => self.kernel.is_definition(d),
-            None => !self.kernel.rests_on_definition(&inductive),
-        };
-        if !follows {
-            return Err(format!(
-                "{} does not say which definition it follows",
-                inductive.name
-            ));
+        for i in &types {
+            let follows = match &i.after {
+                Some(d) => self.kernel.is_definition(d),
+                None => !self.kernel.rests_on_definition(i),
+            };
+            if !follows {
+                return Err(format!(
+                    "{} does not say which definition it follows",
+                    i.name
+                ));
+            }
         }
-        self.kernel.admit_inductive(&inductive)?;
-        if let Some(after) = &inductive.after {
-            let after = Arc::make_mut(&mut self.following).entry(after.clone());
-            after.or_default().push(self.inductives.len());
+        self.kernel.admit_inductives(&types)?;
+        for i in types {
+            if let Some(after) = &i.after {
+                let after = Arc::make_mut(&mut self.following).entry(after.clone());
+                after.or_default().push(self.inductives.len());
+            }
+            Arc::make_mut(&mut self.inductives).push(i);
         }
-        Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
     }
     /// Declare `more` inductive types after those declared, as if all had
@@ -3434,12 +3450,12 @@ impl CheckedLogicEnv {
             .filter_map(|i| Some((places.after(i)?, i)))
             .collect();
         now.sort_by_key(|(place, _)| *place);
-        for (place, i) in now {
+        for &(place, i) in &now {
             if let Some(n) = self.kernel.named_past(&places, place, i) {
                 return Err(format!("{} names {n}, which comes after it", i.name));
             }
-            self.kernel.admit_inductive(i)?;
         }
+        (self.kernel).admit_inductives(now.into_iter().map(|(_, i)| i))?;
         self.following = following(inductives);
         Ok(())
     }
@@ -3450,10 +3466,8 @@ impl CheckedLogicEnv {
         self.own();
         let last = self.definitions.last();
         let after = last.and_then(|d| self.following.get(&d.name));
-        for &i in after.into_iter().flatten() {
-            self.kernel.admit_inductive(&self.inductives[i])?;
-        }
-        Ok(())
+        let types = after.into_iter().flatten();
+        (self.kernel).admit_inductives(types.map(|&i| &self.inductives[i]))
     }
     /// Whether every inductive declaration has been admitted: one that names
     /// a definition no one declares never is.
@@ -4217,6 +4231,15 @@ impl CheckedLogicEnv {
         self.here([term])?;
         self.kernel.infer(term)?;
         self.kernel.whnf(term)
+    }
+
+    /// The constant at the head of a term.
+    pub(crate) fn head_constant(&self, term: Id) -> Option<String> {
+        let (head, _) = self.kernel.spine(term);
+        match self.kernel.node(head) {
+            Node::Constant(name, _) => Some(name.to_string()),
+            _ => None,
+        }
     }
 
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
@@ -5617,6 +5640,7 @@ mod take_tests {
         let name = "Marker".to_string();
         let marker = Inductive {
             level_params: 0,
+            group: vec![],
             name: name.clone(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),
@@ -5665,6 +5689,7 @@ mod take_tests {
         // `prop Shown() { Arm => { claim() } }`
         let shown = Inductive {
             level_params: 0,
+            group: vec![],
             name: "Shown".into(),
             params: 0,
             r#type: Term::Sort { level: 0.into() }.into(),
@@ -5751,6 +5776,7 @@ mod take_tests {
                 .into(),
             }],
             after: Some(after.into()),
+            group: vec![],
         };
         let table = |rows: &[Inductive]| {
             let mut table = LayeredVec::default();
@@ -5888,6 +5914,7 @@ mod store_tests {
                 r#type: c(name).into(),
             }],
             after: None,
+            group: vec![],
         };
         let mut st = Store::new();
         let mut parent =
@@ -5934,6 +5961,7 @@ mod store_tests {
             r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![],
             after: None,
+            group: vec![],
         };
         let name = added.name.clone();
         let mut child = env.fork();
@@ -6121,6 +6149,7 @@ mod store_tests {
         let two = [constant("Nat", &[]), constant("n", &[]), numeral(2)];
         Inductive {
             level_params: 0,
+            group: vec![],
             name: "Boxed".into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),
@@ -6409,6 +6438,7 @@ mod store_tests {
     fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
         let holder = |name: &str, field: Term| Inductive {
             level_params: 0,
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),

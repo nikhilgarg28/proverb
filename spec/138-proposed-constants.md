@@ -659,18 +659,21 @@ const parameters' types, its bounds and its associated types name. The argument 
 
 - a closed value of type `T`: a scalar, a text, a handle to static data, or a tuple, array, repeated value, struct,
   or enum or union variant of such values;
-- a const parameter in scope of type `T`.
+- a const parameter in scope of type `T`;
+- a constant of type `T` that names a generic parameter, at its arguments ([RFC 0213](../design/rfcs/0213-lengths-from-constants.md)).
 
 A handle in a value holds its content and names no static. That a value was built where the private fields of its structs may be
 set is checked by the type checker, not by the core.
 
 In [core.syntax.types](13-core.md), `n` in `[T; n]` is a const argument of type `usize`, and a struct, enum or union
 takes const arguments beside its types and logical indices. In [core.syntax.places](13-core.md), a const parameter is an operand,
-as a constant is. The term of a value is its snapshot, and the term of a parameter is a variable of type `Snap<T>`.
+as a constant is. The term of a value is its snapshot, the term of a parameter is a variable of type `Snap<T>`,
+and the term of a constant is its model at its arguments.
 
 r[core.check.const.arg]
 Two const arguments are the same when they are equal as values: an integer, `bool` or `char` by value, a float by its
-bits, a text by its bytes, a handle by its content, any other value part by part, and a parameter only as itself.
+bits, a text by its bytes, a handle by its content, any other value part by part, a parameter only as itself, and a constant as the same constant at the same arguments, whichever
+bound or implementation gives it.
 An array or slice whose elements are all the same is the same as the repeated value with the same element and the same count, and two of no
 elements are the same. Comparing them never writes a repeated value out. No proof makes two arguments the same.
 
@@ -686,4 +689,39 @@ that has the parameter, directly or through other declarations (`core.syntax.con
 ```
 enum Kind { Leaf, Node(Static<Tag<{ Kind::Leaf }>>) }
 struct Tag<const K: Kind> {}                          // reject: `Kind` needs `Tag`
+```
+
+r[core.check.const.value]
+A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
+core gets the values in a table, from a constant and its arguments to the value. For each entry the
+kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
+needs is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. This happens after
+`core.check.const.order` has accepted the program, so it
+ends. Nothing that a program proves counts until its walk and every entry have passed. A constant that is not in the table is the same only as itself, and an instance that needs its value is refused, as for a hidden
+type (`types.arg.const.hidden`).
+
+r[core.check.const.order]
+The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument.
+What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
+what stands behind a pointer, but a pointer needs nothing. These points are added:
+
+- The proofs in a declaration are those that the core checks, so a proof that a search has found is among them.
+- A constant as a const argument is named and needed, also where its value is known. Instances are told apart by its value in the table, as
+  [gen.recursion](17-generic-declarations.md) says.
+- An unknown type is known by every equality that the core's comparison of types uses there.
+- `const.eval.order` is revised in one point: where a trait value is made, the associated types that its member tables and type records lead to are
+  named as well. So are those of the types given to a method's own type parameters where it is called through a trait value.
+
+```
+trait Int { const LEN: usize; type Unsigned: Int; }
+struct Buf<D: Int> { b: [u8; D::Unsigned::LEN] }
+struct Pad<C> { c: C }
+impl<C> Int for Pad<C> { const LEN: usize = if size_of<C>() == 0 { 1 } else { 0 }; type Unsigned = Pad<C>; }
+struct J {}
+impl Int for J { const LEN: usize = 1; type Unsigned = Pad<u32>; }             // accept: Buf<J> needs Pad<u32>::LEN and the size of u32
+
+struct K {}
+impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }          // reject: Buf<K> needs Pad<Buf<K>>::LEN, which needs the size of Buf<K>
+
+struct Block<C: Int> { next: Ptr<Block<C>>, b: [u8; C::LEN] }                  // accept: behind the pointer it needs nothing
 ```

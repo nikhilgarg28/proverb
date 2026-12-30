@@ -5636,13 +5636,21 @@ pub enum Passes {
 struct Filling<'s> {
     search: &'s dyn Search,
     passes: Passes,
+    written: Option<Written<'s>>,
 }
+
+/// Where the function of a name is written: its file, and its place there.
+/// A session keeps functions in an order of its own, so it says this to have
+/// the error of a failed check be that of the body written first. It is
+/// asked only after a failure.
+pub type Written<'s> = &'s (dyn Fn(&str) -> Option<(u32, u32)> + Sync);
 
 /// Fill with `search`, in two passes.
 fn twice(search: &dyn Search) -> Filling<'_> {
     Filling {
         search,
         passes: Passes::Two,
+        written: None,
     }
 }
 
@@ -5884,6 +5892,31 @@ fn projected_param(
     value
 }
 
+/// Check the graph of names before instantiating any bounds. Even a
+/// depth limit permits exponentially many applications of a cyclic trait.
+fn supertraits_acyclic(p: &Program) -> Chk<()> {
+    // Missing supertraits are diagnosed by trait_bounds_ok.
+    let edges: Vec<Vec<usize>> = p
+        .traits
+        .iter()
+        .map(|t| {
+            t.supers
+                .iter()
+                .filter_map(|s| super::lookup::position(&p.traits, &s.r#trait))
+                .collect()
+        })
+        .collect();
+    if let Some(i) = proverb_work::graph::on_cycle(&edges)
+        .iter()
+        .position(|&cycle| cycle)
+    {
+        let name = &p.traits[i].name;
+        let detail = format!("{name} is its own supertrait");
+        return Err(CoreError::new(Rule::CheckTrait, detail).in_decl(name));
+    }
+    Ok(())
+}
+
 /// The rules for trait declarations and their defaults (`core.check.trait`),
 /// except for the defaults of the checked prefix. [`impl_ok`] has those for
 /// implementations.
@@ -6042,6 +6075,7 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                 t.name
             );
         }
+        let mut closure = Vec::new();
         for s in &t.supers {
             if declared(&p.traits, &s.r#trait).is_none() {
                 fail!(
@@ -6051,20 +6085,15 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                     t.name
                 )
             }
-            if k.bound_closure(st, &s.r#trait).iter().any(|x| *x == t.name) {
+            // Name lookup reaches the first declaration. Keep checking
+            // each row's own bounds even if another row has the same name.
+            let inherited = k.bound_closure(&s.r#trait);
+            if inherited.iter().any(|x| *x == t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
+            closure.extend(inherited);
         }
         // the dictionaries its interface takes are of its supertraits
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        let closure: Vec<Name> = t
-            .supers
-            .iter()
-            .flat_map(|s| k.impls().closure_at(st, &me, s))
-            .map(|b| b.r#trait)
-            .collect();
         for s in &t.super_dicts {
             if !closure.contains(&s.r#trait) {
                 fail!(
@@ -8656,7 +8685,11 @@ pub fn check_and_fill_indexed(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<FunctionPositions> {
-    let filling = Some(Filling { search, passes });
+    let filling = Some(Filling {
+        search,
+        passes,
+        written: None,
+    });
     let (fills, directory) = check_program_bodies(st, p, filling, library, threads, None, None)?;
     apply_fills(st, p, fills, threads);
     Ok(directory)
@@ -9041,10 +9074,23 @@ impl<'lib, S: Search> FillingSession<'lib, S> {
         p: &mut Program,
         threads: usize,
     ) -> Chk<(usize, FunctionPositions)> {
+        self.check_and_fill_written(st, p, threads, None)
+    }
+
+    /// [`Self::check_and_fill_indexed`] of a program whose functions are not
+    /// in the order of their source: `written` gives that order.
+    pub fn check_and_fill_written(
+        &mut self,
+        st: &mut Store,
+        p: &mut Program,
+        threads: usize,
+        written: Option<Written<'_>>,
+    ) -> Chk<(usize, FunctionPositions)> {
         let mut logic = self.elaborated.take();
         let filling = Filling {
             search: &self.search,
             passes: self.passes,
+            written,
         };
         let (fills, directory) = check_program_bodies(
             st,
@@ -10633,6 +10679,17 @@ fn check_program_bodies(
             )
         })?),
     };
+    // Both live replacement and a full check can expand bounds, even
+    // while reporting a snapshot error. Only reuse a successful check
+    // when the shared trait table is unchanged.
+    let same_traits = session
+        .as_deref()
+        .and_then(|live| live.previous.as_ref())
+        .and_then(|old| old.environment.traits.client_changes(&p.traits))
+        .is_some_and(|changes| changes.is_empty());
+    if !same_traits {
+        supertraits_acyclic(p)?;
+    }
     if let Some(live) = session.as_deref_mut()
         && let Some(result) = live.replace_runtime(st, p, filling, library, threads)
     {
@@ -11004,6 +11061,7 @@ fn check_local(
         // Each worker copies the admitted logic once. Its cached
         // judgments and telescope never leave its own term store.
         let logic = k.shared();
+        let mut failed = None;
         let result = proverb_work::ordered_with(
             first + jobs.len(),
             threads,
@@ -11067,11 +11125,22 @@ fn check_local(
                         out.push((job.slot, fills));
                     }
                     Ok((reads, None)) => record(job.name, reads),
-                    Err(e) => return Err(e.in_decl(job.name)),
+                    Err(e) => {
+                        failed = Some(i);
+                        return Err(e.in_decl(job.name));
+                    }
                 }
                 Ok::<_, CoreError>(())
             },
         );
+        let result = result.map_err(|error| match failed {
+            Some(at) => {
+                let worker = logic.worker();
+                let mut local = Store::over_sealed(parent.clone());
+                first_written(&mut worker(), &mut local, jobs, at, filling, error)
+            }
+            None => error,
+        });
         // A failed worker pass must not grow the next revision's lineage either.
         if tracking {
             st.rejoin(parent);
@@ -11087,16 +11156,17 @@ fn check_local(
     if tracking {
         k.record_reads();
     }
-    for Body {
-        signature: _,
-        slot,
-        name,
-        sig,
-        body,
-        checked,
-    } in bodies
-    {
-        if checked {
+    for (at, job) in bodies.iter().enumerate() {
+        let Body {
+            signature: _,
+            slot,
+            name,
+            sig,
+            body,
+            checked,
+        } = job;
+        let (slot, name) = (*slot, *name);
+        if *checked {
             continue;
         }
         let body = body.read();
@@ -11108,10 +11178,46 @@ fn check_local(
                     out.push((slot, fills));
                 }
             }
-            Err(e) => return Err(e.in_decl(name)),
+            Err(e) => {
+                let error = e.in_decl(name);
+                return Err(first_written(&mut k, st, &bodies, at, filling, error));
+            }
         }
     }
     Ok(out)
+}
+
+/// `error` is that of the body at `at`, the first in `bodies` to fail. Where
+/// the caller says where bodies are written, check those after it that are
+/// written before it, and give the first error in the source.
+fn first_written(
+    k: &mut Kernel<'_>,
+    st: &mut Store,
+    bodies: &[Body<'_>],
+    at: usize,
+    filling: Option<Filling<'_>>,
+    error: CoreError,
+) -> CoreError {
+    let Some(written) = filling.and_then(|f| f.written) else {
+        return error;
+    };
+    let Some(failed) = written(bodies[at].name) else {
+        return error;
+    };
+    let mut before: Vec<_> = (bodies[at + 1..].iter())
+        .filter(|job| !job.checked)
+        .filter_map(|job| Some((written(job.name)?, job)))
+        .filter(|&(place, _)| place < failed)
+        .collect();
+    before.sort_unstable_by_key(|&(place, _)| place);
+    for (_, job) in before {
+        let body = job.body.read();
+        k.rescope(super::any::fn_scope(st, job.sig, &body));
+        if let Err(e) = check_job(k, st, job.name, job.sig, &body, filling) {
+            return e.in_decl(job.name);
+        }
+    }
+    error
 }
 
 /// The logical indices of a type, at any depth, in order: those of each

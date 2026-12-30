@@ -4,6 +4,6 @@
 logic fn f(b: Option<Nat>, h: @(matches!(b, Some(_)))) -> @(match b { Some(y) => y === y, _ => false }) {
     match b {
         Some(_y) => _,
-        _ => _,
+        _ => unreachable(_),
     }
 }

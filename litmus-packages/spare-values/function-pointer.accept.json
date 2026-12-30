@@ -1,0 +1,14 @@
+{
+  "question": "Is an `Option` of a function pointer as large as the function pointer?",
+  "spec": [
+    "layout.spare",
+    "layout.enum.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nlogic fn function() -> @(layout_size<Option<fn(u32) -> u32>>() === layout_size<usize>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

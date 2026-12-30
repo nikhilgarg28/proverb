@@ -4682,6 +4682,17 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// Whether `n` is an element of an array or slice that logical code
+    /// names (`logic.index.list`). Run-time code indexes by a call.
+    fn indexed_in_logic(&self, n: Node<'a>) -> bool {
+        n.kind() == K::IndexExpr
+            && !self.body.calls.contains_key(&n.index())
+            && self
+                .base(n)
+                .and_then(|base| self.body.exprs.get(&base.index()))
+                .is_some_and(|&ty| matches!(self.view.kind(ty), Kind::Array(..) | Kind::Slice(_)))
+    }
+
     /// Whether `n` is a call of an accessor (`fn.accessor`).
     fn accessor_call(&self, n: Node<'_>) -> bool {
         // `f(..) # (h)`: the call, given its entries
@@ -5056,6 +5067,18 @@ impl<'a> Emit<'a> {
                 let base = self.led(n, base);
                 if index.kind() == K::RangeExpr {
                     self.index_range(n, base, index)?
+                } else if self.indexed_in_logic(n) {
+                    // the index is a term, not run-time code: checking
+                    // recorded no call of `Index` (`logic.index.list`)
+                    let was = std::mem::replace(&mut self.logic, true);
+                    let index = self.term(index);
+                    self.logic = was;
+                    t::ExprKind::Index {
+                        base: Box::new(self.expr(base)?),
+                        index: Box::new(index?),
+                        via: None,
+                        proof: None,
+                    }
                 } else if self.projects_element(n) {
                     let (_, callee) = self.callee(n)?;
                     self.element_place(n, base, index, Some(callee))?

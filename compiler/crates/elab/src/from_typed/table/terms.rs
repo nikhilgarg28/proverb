@@ -4,6 +4,7 @@ use super::{Cx, Op};
 use crate::from_typed::search::{CtorValue, case_pattern, lams, prop_of, reduce_head, variants};
 use crate::from_typed::term::{Tm, args_of, beta_head, head_const, konst, rewrite_term};
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::snaps::{Eliminator, eliminates};
 use proverb_core::chapter13::terms::{ShapeId, Terms, View, instantiate, is_tm, mk, shift};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
@@ -27,7 +28,7 @@ pub(super) fn decides(head: &str) -> bool {
 
 /// Which argument of a call of the recursor `name` it is by cases on.
 pub(super) fn scrutinee(k: &c::kernel::Kernel<'_>, name: &str) -> Option<usize> {
-    let of = name.strip_suffix(".rec")?;
+    let of = eliminates(name)?;
     if let Some(ind) = k.inductive(of) {
         return Some(ind.params as usize + 1 + ind.ctors.len());
     }
@@ -39,7 +40,7 @@ pub(super) fn arms(k: &c::kernel::Kernel<'_>, name: &str) -> std::ops::Range<usi
     let Some(on) = scrutinee(k, name) else {
         return 0..0;
     };
-    let of = name.strip_suffix(".rec").unwrap_or(name);
+    let of = eliminates(name).unwrap_or(name);
     let params = k.inductive(of).map_or(0, |ind| ind.params as usize);
     params + 1..on + 1
 }
@@ -91,10 +92,12 @@ pub(super) fn case(cx: Cx, st: &mut Store, t: Tm) -> Option<Tm> {
         let values = st.tms_items(values);
         return Some(mk::apps(st, arm, values.into_iter().chain(args)));
     }
-    if let Some(at) = mk::as_const(st, head).and_then(|name| scrutinee(cx.k, name))
+    if let Some(name) = mk::as_const(st, head)
+        && let Some(at) = scrutinee(cx.k, name)
+        && let Some((_, by)) = Eliminator::read(name)
         && let Some(&value) = args.get(at)
         && let Some(value) = CtorValue::written(cx.k, st, value)
-        && value.telescope(st, value.ctor)?.1 == 0
+        && value.telescope(st, value.ctor, by.hypotheses())?.1 == 0
     {
         let arm = args[value.params.len() + 1 + value.ctor];
         let rest = args[at + 1..].iter().copied();
@@ -182,7 +185,7 @@ impl Computes {
         ];
         match head.split_once('.') {
             Some(("Eq", _)) => Computes::No,
-            _ if head.ends_with(".rec") || head == "List.length" => Computes::ByCases,
+            _ if eliminates(head).is_some() || head == "List.length" => Computes::ByCases,
             Some(("PSigma", "fst" | "snd")) | Some(("Bool", "and" | "or" | "not" | "xor")) => {
                 Computes::ByCases
             }
