@@ -555,11 +555,22 @@ const UNREPRESENTED: &str = "the compiler does not support facts about values of
 /// Whether the proposition `a` is about a value of a type that has no
 /// snapshot type yet.
 fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
-    prop_of(a).is_some_and(|goal| {
-        any(st, goal, &mut |t| {
-            matches!(st.tm_view(t), View::Unrepresented { .. })
-        })
-    })
+    fn go(st: &Store, id: Id, seen: &mut FxMap<Id, ()>) -> bool {
+        // An unrepresented node is a Core extension. Pure kernel
+        // subtrees include most of a type's exact keys. Local variables
+        // do not summarize their annotations, so inspect them as well.
+        let info = st.info(id);
+        if (!info.has_other_core() && !info.has_local()) || seen.insert(id, ()).is_some() {
+            return false;
+        }
+        if terms::is_tm(st, id) && matches!(st.tm_view(Tm::from(id)), View::Unrepresented { .. }) {
+            return true;
+        }
+        let mut found = false;
+        st.children(id, &mut |child| found = found || go(st, child, seen));
+        found
+    }
+    prop_of(a).is_some_and(|goal| go(st, goal.0, &mut FxMap::default()))
 }
 
 /// The proof of `a` for the hole `id`, which has no request, or why
@@ -7103,6 +7114,29 @@ mod comparison_tests {
         goal: &c::LogicalTy,
     ) -> Option<Tm> {
         solve_whole(k, st, l, goal, &mut None)
+    }
+
+    #[test]
+    fn an_unrepresented_type_inside_a_shared_shape_is_still_seen() {
+        let st = &mut c::new_store();
+        let f = mk::c(st, "f", &[]);
+        let x = mk::var(st, "x");
+        let ty = mk::unrepresented(st, "recursive field");
+        let arg = mk::app(st, f, x);
+        for (inner, expected) in [(arg, false), (ty, true)] {
+            let scalar = mk::scalar(st, inner);
+            let shape = mk::shape_ty(st, scalar);
+            let body = mk::apps(st, f, [arg, shape, shape]);
+            let t = mk::pi(st, f, body);
+            assert_eq!(unrepresented(st, &super::prop(t)), expected);
+            let local = st.tm(View::Local {
+                level: 0,
+                ty: inner,
+                value: None,
+            });
+            let param = mk::app(st, f, local);
+            assert_eq!(unrepresented(st, &super::prop(param)), expected);
+        }
     }
 
     #[test]
