@@ -2350,7 +2350,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             err
                         }
                     })?;
-                    if !k.has_type(self.st, &scope.logic, &t, &want) {
+                    // A caller may supply the actual declared proposition
+                    // directly, even if a structural route suggested a
+                    // different side condition. Use no generated facts
+                    // when checking this alternative.
+                    let checked = k.has_type(self.st, &scope.logic, &t, &want) || {
+                        let declared = k.subst(self.st, &inst, &q.ty);
+                        declared != want && k.has_type(self.st, &s.logic, &t, &declared)
+                    };
+                    if !checked {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),

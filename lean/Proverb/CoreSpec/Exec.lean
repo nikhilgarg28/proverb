@@ -1016,10 +1016,12 @@ def largs (loan : Option (String × String × String)) (S : State Tm LT) : List 
     let A := K.subst σ q.ty
     let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
     let condition := K.partsEntry false bound S.module S.logic σ A
-    let (A, intro) := K.partsNeed σ A condition
-    let localScope := S.imageScope K σ A intro
-    let t ← termHere K O localScope t A
-    need (O.hasType localScope.logic t A)
+    let (premise, intro) := K.partsNeed σ A condition
+    let localScope := S.imageScope K σ premise intro
+    let t ← termHere K O localScope t premise
+    -- A checked proof at the declared proposition needs no comparison
+    -- evidence. Check it in the caller's original scope.
+    need (O.hasType localScope.logic t premise || O.hasType S.logic t A)
       (err "core.check.call" s!"the term for {q.name} does not check")
     largs loan S as qs (σ.bind q.name t)
   | _, _, _ => throw (err "core.check.call" "the logical arguments do not match the needs block")

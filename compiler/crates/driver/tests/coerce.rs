@@ -1139,3 +1139,30 @@ fn main() {}
         "no matching initialized source field at its offset",
     );
 }
+
+#[test]
+fn an_explicit_structural_lemma_keeps_its_declared_conclusion() {
+    let program = r#"
+use foundation::mem::{coerces, coerces_back};
+
+fn need<A: ?Discard, B: ?Discard>() -> u32
+    needs(@(coerces<A, B>()))
+{
+    42
+}
+
+fn reversed<A: ?Discard, B: ?Discard>() -> u32
+    needs(h: @(coerces<B, A>()))
+{
+    need<A, B>() # (coerces_back<B, A>(h))
+}
+
+fn main() -> u32 { reversed<u32, u32>() }
+"#;
+    runs::runs(program);
+    runs::refused(
+        &program.replace("need<A, B>() #", "need<A, u32>() #"),
+        "P0200",
+        "expected logical type",
+    );
+}

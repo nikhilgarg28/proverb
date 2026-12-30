@@ -214,7 +214,7 @@ inductive LArgsOk (loan : Option (String × String × String)) : State Tm LT →
        let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ goal
        let condition := K.partsEntry false bound S.module S.logic σ goal
        let (A, intro) := K.partsNeed σ goal condition
-       K.hasType (S.imageScope K σ A intro).logic t A) →
+       K.hasType (S.imageScope K σ A intro).logic t A ∨ K.hasType S.logic t goal) →
       LArgsOk loan S (σ.bind q.name t) as qs σ2 →
       LArgsOk loan S σ (.term t :: as) (q :: qs) σ2
 
