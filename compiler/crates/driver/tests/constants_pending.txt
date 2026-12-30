@@ -1,6 +1,4 @@
 aligned-borrow.reject.json
-argument-same.accept.json
-argument-type.reject.json
 box.reject.json
 circle-through-supertrait.reject.json
 contract-fails.reject.json
@@ -49,15 +47,11 @@ numbers-without-end.reject.json
 own-wrapper.accept.json
 parameter-float-nan.accept.json
 parameter-float-zero.reject.json
-parameter-float.reject.json
 parameter-handle-content.reject.json
-parameter-handle-differs.reject.json
 parameter-handle.accept.json
 parameter-places.accept.json
-parameter-type-dependent.reject.json
 parameter-type-of-itself.reject.json
 parameter-type-through-third.reject.json
-parameter-types.accept.json
 parameter-values-differ.reject.json
 parameter-values.accept.json
 projected-constant-elsewhere.accept.json
