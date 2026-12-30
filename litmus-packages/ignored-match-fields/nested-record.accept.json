@@ -1,0 +1,12 @@
+{
+  "question": "Do ignored fields stay in a nested struct and its enclosing tuple?",
+  "spec": [
+    "values.match.move"
+  ],
+  "rfc": "0209",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Guard {\n    n: u32,\n}\n\nimpl Drop for Guard {\n    type Needs = ();\n\n    type NeedsMut = ();\n\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\n\nstruct S {\n    a: Guard,\n    b: Guard,\n}\n\nfn consume(_r: Guard) {}\n\nfn whole(_p: S) {}\n\nfn f(p: (Guard, S)) {\n    match p {\n        (_, S { a, b: _ }) => consume(a),\n    }\n    consume(p.0);\n    consume(p.1.b);\n}\n"
+  }
+}

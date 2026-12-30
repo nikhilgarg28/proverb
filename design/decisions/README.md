@@ -130,6 +130,7 @@ when it is out of date.
 | [**Derives go through macros only**; `derive impl` retired once the macro spike shows per-field proofs check once; RFC 0044 rule 4 then goes](derives-through-macros-only.md) | 2026-12-10 07:44Z | derive | D46 |
 | [A dev build checks each function once, while its proofs are found; a release build and std check it again with all of them written in](dev-builds-check-a-function-once.md) | 2026-12-26 15:31Z | `elab.hole`, `trusted.core-checker`; the profiles of the compiler | — |
 | [Where the branches of an `if` or `match` give different permissions, the permissions stay in their branches and are dropped there; it is not an error](differing-branches-drop-permissions.md) | 2026-12-25 07:46Z | `fn.contract.tail.branches` | — |
+| [Differing shapes of an owned, unborrowed plain local merge as unavailable](differing-plain-shapes-merge-as-unavailable.md) | 2026-12-30 | `values.open.join`, `core.check.join`, `core.check.loop` | — |
 | [Runtime closures list direct captures explicitly, including mutable owned state with `[mut x]`](direct-captures.md) | 2026-12-20 | fn.closure, syntax.expr | — |
 | [A try exit may drop a whole outer local that another exit consumed, if the drop is permitted there](drop-an-outer-local-at-a-try-join.md) | 2026-12-30 | `ops.try.join`, `values.drop.discard`, `values.drop.call` | — |
 | [`Drop` impl bounds equal the type's](drop-impl-bounds-equal-type.md) (superseded by [An implementation of `Drop` may bound a parameter by `Drop`](drop-impls-may-bound-a-parameter-by-drop.md)) | 2026-12-09 | Core | D21 |
@@ -216,9 +217,11 @@ when it is out of date.
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
 | [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
 | [An ignored field in a by-value let stays in its original owned place](ignored-fields-stay-in-let-places.md) | 2026-12-30 | `ops.pat.let-place`, `elab.table` | — |
+| [An ignored field in a by-value match stays in its original owned struct or tuple place](ignored-fields-stay-in-match-places.md) | 2026-12-30 | `values.match.move`, `values.open.join` | — |
 | [Impls on structural models (`ModelOf<Option<T>>`); `Maybe<T>` a separate logical type (RFC 0072)](impls-on-structural-models.md) | 2026-12-13 03:58Z | ch07 | D72 |
 | [Impls may restate contracts with their own logic fns unfolded (same contract); concrete callers see it](impls-restate-contracts-unfolded.md) | 2026-12-09 | ch41 | D33 |
 | [Impls restate full trait signatures, contracts included](impls-restate-full-trait-signatures.md) | 2026-12-09 | ch07 | D22 |
+| [Facts that already contradict each other at a proof hole prove only `False`](inconsistent-facts-prove-only-false.md) | 2026-12-30 | `logic.hole.fact`, `logic.hole.equal`, `logic.hole.ruled-out`, `elab.hole` | — |
 | [IndexMut must prove preservation of every other valid element](index-mut-preserves-elements.md) | 2026-12-21 | ops.index | — |
 | [PROVISIONAL (agent): an indexed associated type of a type parameter (`type Inside<k: Self::Key>`) is a family over its indices' model types, as the trait's interface and a logical result of that type take them; an implementation's witness is checked the same way](indexed-associated-indices-at-models.md) | 2026-12-19 | Core `core.check.trait`, `Kernel.scopeContext`; RFC 0030 `gen.scope.tuple`, `ops.using` | — |
 | [Induction on a proof is recursion on a part that the pattern `Arm @ (h1, .., hn)` names](induction-recurses-on-a-named-part.md) | 2026-12-13 04:22Z | logic.prop.match.parts, logic.fn.total.prop | — |
