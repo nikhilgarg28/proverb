@@ -934,7 +934,6 @@ fn contracts_speak_of_options_of_numbers() {
 fn models_that_keep_snapshots() {
     assert_source_returns_42(include_str!("source-runs/models-that-keep-snapshots.prvb"));
 }
-}
 
 /// A logic fn with a measure may match on the value it measures, and its
 /// equation is proved through the `match` (`logic.fn.total`).
@@ -1781,3 +1780,4 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
