@@ -672,6 +672,8 @@ fn report(output: &Output, root: &Path) -> (bool, String) {
     let report: String = report
         .lines()
         .filter(|line| !line.starts_with("Checked "))
+        // On a busy machine the daemon may still get an edit ready.
+        .filter(|line| !line.starts_with("Waiting for another command"))
         .map(|line| format!("{line}\n"))
         .collect();
     (output.status.success(), report)

@@ -1099,7 +1099,20 @@ impl<S: c::check::Search> LiveSession<c::check::FillingSession<'_, S>> {
         program: &'p mut c::Program,
         threads: usize,
     ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
-        let (retained, functions) = self.checker.check_and_fill_indexed(st, program, threads)?;
+        self.check_and_fill_written(st, program, threads, None)
+    }
+
+    /// [`Self::check_and_fill`] of a program whose functions are not in the
+    /// order of their source: `written` gives that order.
+    pub fn check_and_fill_written<'s, 'p>(
+        &'s mut self,
+        st: &'p mut Store,
+        program: &'p mut c::Program,
+        threads: usize,
+        written: Option<c::check::Written<'_>>,
+    ) -> std::result::Result<PendingRevision<'s, 'p>, c::error::CoreError> {
+        let (retained, functions) =
+            (self.checker).check_and_fill_written(st, program, threads, written)?;
         Ok(self.link.prepare(
             Checked13 {
                 st,
