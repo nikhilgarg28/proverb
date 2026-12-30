@@ -3746,10 +3746,13 @@ impl<'a> Emit<'a> {
         Ok(Some(self.node_expr(n, ty, kind)))
     }
 
-    /// Whether `n` is a constant, or a field of one.
+    /// Whether `n` is a constant or a const parameter, or a field of one.
     fn part_of_constant(&self, n: Node<'_>) -> bool {
         match n.kind() {
-            K::PathExpr => self.names_constant(n),
+            K::PathExpr => {
+                self.names_constant(n)
+                    || matches!(self.def_of_path(n), Some(Def::Local(l)) if self.const_name(l.decl).is_some())
+            }
             K::FieldExpr | K::ParenExpr => {
                 self.base(n).is_some_and(|base| self.part_of_constant(base))
             }

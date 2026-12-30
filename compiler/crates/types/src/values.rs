@@ -265,7 +265,7 @@ pub(crate) fn text(types: View<'_>, parts: List) -> String {
 }
 
 /// The value as the typed tree has it.
-pub(crate) fn data(types: View<'_>, of: Ty, form: Form, parts: List) -> t::Data {
+pub fn data(types: View<'_>, of: Ty, form: Form, parts: List) -> t::Data {
     let part = |i| match types.kind(types.list(parts)[i]) {
         Kind::Value(of, form, parts) => data(types, of, form, parts),
         _ => unreachable!("a part of a value is a value"),
