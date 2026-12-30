@@ -10,7 +10,9 @@ struct Zero {}
 impl Predicate<u32> for Zero {
     type Needs = ();
 
-    fn test(&mut self, x: &u32) -> bool needs(&()) {
+    type NeedsMut = ();
+
+    fn test(&mut self, x: &u32) -> bool needs(&(), &mut ()) {
         x == 0
     }
 }
@@ -105,7 +107,7 @@ fn runs(lo: usize, hi: usize) -> Plan needs(@(lo <= hi), @(hi <= 5)) {
     plan
 }
 
-fn reads<k: Lifetime, F: ?Send + Generate<Output = Ref<k, [u32]>, Needs = Alive<k>>>(
+fn reads<k: Lifetime, F: ?Send + Generate<Output = Ref<k, [u32]>, Needs = Alive<k>, NeedsMut = ()>>(
     groups: Iter<Scoped<k, Ref<k, [u32]>, F>, Ref<k, [u32]>>,
     plan: Plan,
 ) -> bool
@@ -133,9 +135,10 @@ fn reads<k: Lifetime, F: ?Send + Generate<Output = Ref<k, [u32]>, Needs = Alive<
 }
 
 // Adds to each element the number of its group, counted from 1.
-fn marks<k: Lifetime, F: ?Send + Generate<Output = RefMut<k, [u32]>, Needs = Alive<k>>>(
-    groups: Iter<Scoped<k, RefMut<k, [u32]>, F>, RefMut<k, [u32]>>,
-)
+fn marks<
+    k: Lifetime,
+    F: ?Send + Generate<Output = RefMut<k, [u32]>, Needs = Alive<k>, NeedsMut = ()>,
+>(groups: Iter<Scoped<k, RefMut<k, [u32]>, F>, RefMut<k, [u32]>>)
     needs(&Alive<k>)
 {
     let mut mark = 0u32;

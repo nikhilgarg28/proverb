@@ -8,11 +8,11 @@ use super::{FileChange, Source};
 use crate::imports::{ImportNote, OldScope};
 use crate::positions::OldItems;
 use crate::{
-    File, FileId, FileNames, Item, ItemId, ItemKind, ModuleId, Resolved, Vis, World,
+    File, FileId, FileNames, Item, ItemId, ItemKind, ModuleId, Resolved, Vis, World, codes,
     comparison_derives, exposure, imports, resolve,
 };
 use proverb_syntax::hash::{FastHasher, FastMap, FastSet};
-use proverb_syntax::{Change, Kind, Node, SourceText, Tree};
+use proverb_syntax::{Change, Diagnostic, Kind, Node, SourceText, Tree};
 use std::hash::Hasher;
 use std::sync::Arc;
 
@@ -186,7 +186,7 @@ pub(super) struct Edit<'a> {
     old_items: Option<OldItems>,
     old_names: Vec<OldName>,
     old_scopes: Vec<OldScope>,
-    old_leaves: usize,
+    old_imports: (usize, usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -207,9 +207,27 @@ struct Passed {
     derives: bool,
 }
 
+/// What stood in the world before an edit.
+pub(super) struct Undo {
+    written: Vec<(FileId, File)>,
+    items: Option<OldItems>,
+    names: Vec<OldName>,
+    scopes: Vec<OldScope>,
+    imports: (usize, usize),
+}
+
+/// What stood in the names of a program before those of an edit.
+pub(super) struct OldNames {
+    files: Vec<(FileId, FileNames)>,
+    trait_imports: Vec<crate::TraitImport>,
+    watched: Vec<bool>,
+}
+
 /// What an edit made of the files that it reached.
 #[derive(Default)]
 pub(super) struct Found {
+    /// Whether one of the files has an error.
+    pub(super) has_errors: bool,
     pub(super) names: Vec<(FileId, FileNames)>,
     notes: FastMap<usize, Option<ImportNote>>,
     /// How many names use each import now, where that changed.
@@ -226,7 +244,7 @@ impl<'a> Edit<'a> {
     ) -> Self {
         Self {
             first: world.files.len() - given.len(),
-            old_leaves: world.imports.places.len(),
+            old_imports: world.imports.len(),
             world,
             last,
             given,
@@ -248,7 +266,8 @@ impl<'a> Edit<'a> {
         FileId((self.first + i) as u32)
     }
 
-    /// Resolve what the edit reaches. None if something there has an error.
+    /// Resolve what the edit reaches. None if something there has an error
+    /// that is not in the text or the names of one file.
     pub(super) fn run(&mut self, changes: &[Change]) -> Option<Found> {
         let differs = |i: &usize| {
             // A rewritten text can be the same and stand for another source,
@@ -256,22 +275,32 @@ impl<'a> Edit<'a> {
             let (old, new) = (&self.last.sources[*i], &self.given[*i]);
             !changes[*i].is_empty() || new.text.map().is_some() && !new.text.same(&old.text)
         };
-        let edited: Vec<_> = (0..self.given.len()).filter(differs).collect();
+        // A spec that stands in one file with what was edited says the same
+        // as before, in another place.
+        let (moved, edited): (Vec<_>, Vec<_>) =
+            (0..self.given.len()).filter(differs).partition(|&i| {
+                let change = &changes[i];
+                let same = change.keeps_declarations() && change.bodies().is_empty();
+                same && !self.stands_apart(self.id(i))
+            });
         let mut imported = Vec::new();
         for &i in &edited {
             let id = self.id(i);
             let new = &self.given[i];
             // The names that derives bind avoid every name in the text.
-            if !new.parsed.diags.is_empty()
-                || new.text.contains(comparison_derives::PREFIX)
+            if new.text.contains(comparison_derives::PREFIX)
                 || !(self.world.organized_modules).contains_key(&self.world.file(id).module)
+                || !self.stands_apart(id)
             {
                 return None;
             }
             imported.push(imports::imported_names(self.world, id));
             self.write(i);
         }
-        self.declare(&edited, changes)?;
+        for &i in &moved {
+            self.write(i);
+        }
+        self.declare(&edited, &moved, changes)?;
         let mut other_imports = false;
         for (&i, old) in edited.iter().zip(imported) {
             let id = self.id(i);
@@ -289,7 +318,7 @@ impl<'a> Edit<'a> {
                 self.touch((self.world.file(id).module, name.clone()), true);
             }
         }
-        self.spread();
+        self.spread()?;
         let mut found = Found::default();
         let mut names = FastMap::default();
         let reached = (0..self.given.len()).filter(|&i| self.reached[i] > Reached::Nothing);
@@ -299,21 +328,48 @@ impl<'a> Edit<'a> {
         for (id, _) in &self.written {
             comparison_derives::expand_file(self.world, *id);
             let file = self.world.file(*id);
-            if !file.parsed.diags.is_empty() {
+            let given = &self.given[id.0 as usize - self.first].parsed;
+            if file.parsed.diags.len() != given.diags.len() {
                 return None;
             }
+            found.has_errors |= !given.diags.is_empty();
             expanded.extend(file.expansion.is_some().then_some(*id));
         }
         self.import(&expanded, &mut found, &mut names)?;
         while !files.is_empty() {
             self.resolve(&files, &mut found, &mut names)?;
             files = self.used_otherwise(&found);
+            if !files.iter().all(|&id| self.stands_apart(id)) {
+                return None;
+            }
             self.import(&files, &mut found, &mut names)?;
         }
         if other_imports && !resolve::package_cycles(self.world).is_empty() {
             return None;
         }
         self.exposes_nothing(&found).then_some(found)
+    }
+
+    /// Whether a file has no part in a spec. Those rules compare files with
+    /// each other, so an edit that reaches one is not followed. Only a file
+    /// declared under a spec or an implementation, at any depth, can name
+    /// what an implementation declares. If a name in a spec means something
+    /// else, the spec's own file is reached.
+    fn stands_apart(&self, id: FileId) -> bool {
+        let world = &*self.world;
+        if world.spec_blocks.is_empty() {
+            return true;
+        }
+        let blocks = |id: FileId| {
+            let mut files = world.module(world.file(id).module).files.iter();
+            files.any(|file| world.spec_blocks.contains_key(file))
+        };
+        let declares = |id: &FileId| world.declared_in.get(id).map(|&(parent, _)| parent);
+        // Where a module has no implementation, a warning says so in the file
+        // that declares it.
+        let warned = |d: &Diagnostic| d.code == codes::INCOMPLETE_MODULE;
+        !std::iter::successors(Some(id), declares).any(blocks)
+            && !self.last.names[id.0 as usize].diags.iter().any(warned)
     }
 
     /// Put a file as it is written now in its place.
@@ -335,8 +391,9 @@ impl<'a> Edit<'a> {
 
     /// Declare the items of the files with another text. One that is still
     /// there keeps its number, and no other takes the number of one that is
-    /// gone. None if two have one name.
-    fn declare(&mut self, edited: &[usize], changes: &[Change]) -> Option<()> {
+    /// gone. None if two have one name. The items of the `moved` files only
+    /// stand somewhere else.
+    fn declare(&mut self, edited: &[usize], moved: &[usize], changes: &[Change]) -> Option<()> {
         let world = &*self.world;
         let anchors = Arc::make_mut(&mut self.anchors);
         let mut rows: Vec<(ItemId, Option<Item>)> = Vec::new();
@@ -395,6 +452,17 @@ impl<'a> Edit<'a> {
             }
             touched.extend(added);
             self.items.push((i, ids));
+        }
+        for &i in moved {
+            let id = FileId((self.first + i) as u32);
+            let tree = &world.file(id).parsed.tree;
+            // What an implementation writes again has no item of its own.
+            let mut stand = world.declared_items(id).into_iter();
+            for &id in &self.last.items[i] {
+                let item = stand.find(|item| world.item(id).node == item.node)?;
+                anchors[id.0 as usize] = tree.node(item.node).span().start;
+                rows.push((id, Some(item)));
+            }
         }
         let len = world.items.len();
         let is_new = |id: ItemId| id.0 as usize >= len;
@@ -476,8 +544,8 @@ impl<'a> Edit<'a> {
     }
 
     /// Find the files that a name reaches which can mean something else,
-    /// and what else can through them.
-    fn spread(&mut self) {
+    /// and what else can through them. None if one has a part in a spec.
+    fn spread(&mut self) -> Option<()> {
         while !self.pending.is_empty() {
             let names = std::mem::take(&mut self.pending);
             let hashes = names.iter().enumerate();
@@ -491,6 +559,9 @@ impl<'a> Edit<'a> {
             });
             for (i, passed) in passed.into_iter().enumerate() {
                 let Some(passed) = passed else { continue };
+                if !self.stands_apart(self.id(i)) {
+                    return None;
+                }
                 let here = self.world.file(self.id(i)).module;
                 for (name, on) in passed.names {
                     self.touch((here, name), on);
@@ -501,6 +572,7 @@ impl<'a> Edit<'a> {
                 self.reached[i] = self.reached[i].max(Reached::Names);
             }
         }
+        Some(())
     }
 
     /// What those of some names do to a file that it has. `hashes` has the
@@ -582,9 +654,8 @@ impl<'a> Edit<'a> {
             uses.extend(&imports.uses);
             uses.sort_by_key(|use_| use_.at);
             names.used_imports.extend(imports.used_imports);
-            if names.diags.iter().any(|d| !d.is_warning()) {
-                return None;
-            }
+            names.diags.extend(imports.diags);
+            found.has_errors |= names.diags.iter().any(|d| !d.is_warning());
             let old = &self.last.names[id.0 as usize].used_imports;
             let count = |leaf: usize| self.last.import_uses.get(leaf).copied().unwrap_or(0);
             for &(_, leaf) in &names.used_imports {
@@ -654,11 +725,33 @@ impl<'a> Edit<'a> {
         (self.items, self.anchors)
     }
 
+    /// Leave the edit in the world.
+    pub(super) fn keep(self) -> Undo {
+        self.take().1
+    }
+
+    fn take(self) -> (&'a mut World, Undo) {
+        let undo = Undo {
+            written: self.written,
+            items: self.old_items,
+            names: self.old_names,
+            scopes: self.old_scopes,
+            imports: self.old_imports,
+        };
+        (self.world, undo)
+    }
+
     /// Put everything back.
     pub(super) fn undo(self) {
-        let world = self.world;
-        world.imports.restore(self.old_scopes, self.old_leaves);
-        for ((module, name), [own, all]) in self.old_names.into_iter().rev() {
+        let (world, undo) = self.take();
+        undo.restore(world);
+    }
+}
+
+impl Undo {
+    pub(super) fn restore(self, world: &mut World) {
+        world.imports.restore(self.scopes, self.imports);
+        for ((module, name), [own, all]) in self.names.into_iter().rev() {
             let modules = &mut world.modules[module.0 as usize].names;
             for (names, old) in [(modules, own), (&mut world.by_name, all)] {
                 match old {
@@ -667,7 +760,7 @@ impl<'a> Edit<'a> {
                 };
             }
         }
-        if let Some(items) = self.old_items {
+        if let Some(items) = self.items {
             world.items.restore(items);
         }
         for (id, file) in self.written {
@@ -676,7 +769,38 @@ impl<'a> Edit<'a> {
     }
 }
 
+impl OldNames {
+    pub(super) fn restore(self, resolved: &mut Resolved) {
+        for (id, names) in self.files {
+            resolved.files[id.0 as usize] = names;
+        }
+        resolved.trait_imports = self.trait_imports;
+        resolved.world.imports.watched = self.watched;
+    }
+}
+
 impl Found {
+    /// What `record` will change.
+    pub(super) fn stood(&self, resolved: &Resolved) -> OldNames {
+        let old = |id: FileId| (id, resolved.files[id.0 as usize].clone());
+        OldNames {
+            files: self.names.iter().map(|(id, _)| old(*id)).collect(),
+            trait_imports: resolved.trait_imports.clone(),
+            watched: resolved.world.imports.watched.clone(),
+        }
+    }
+
+    /// How many names use each import now, where `before` says it of the
+    /// last revision and there are `imports` of them.
+    pub(super) fn uses(&self, before: &[u32], imports: usize) -> Vec<u32> {
+        let mut all = before.to_vec();
+        all.resize(imports, 0);
+        for (&leaf, &uses) in &self.import_uses {
+            all[leaf] = uses;
+        }
+        all
+    }
+
     /// Write the names of the files that were resolved again, with a warning
     /// for each import that nothing uses.
     pub(super) fn record(self, resolved: &mut Resolved, first: usize, import_uses: &[u32]) {
@@ -702,9 +826,12 @@ impl Found {
             let diags = &mut resolved.files[note.file.0 as usize].diags;
             note.report(&resolved.world, None, diags, &mut traits);
         }
-        for names in (resolved.files[first..].iter_mut().zip(reached)).filter(|(_, r)| *r) {
-            traits.append(&mut names.0.trait_imports);
-            (names.0.diags).sort_by_key(|d| d.primary.span.start);
+        let files = &resolved.world.files[first..];
+        let names = resolved.files[first..].iter_mut().zip(files).zip(reached);
+        for ((names, file), _) in names.filter(|(_, reached)| *reached) {
+            traits.append(&mut names.trait_imports);
+            (names.diags).extend(file.parsed.diags.iter().cloned());
+            (names.diags).sort_by_key(|d| d.primary.span.start);
         }
         // those of the libraries, then of modules, then of blocks
         traits.sort_by_key(|import| match own(import.file) {

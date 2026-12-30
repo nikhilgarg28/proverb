@@ -1,0 +1,23 @@
+struct R {
+    n: u32,
+}
+
+impl Drop for R {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(r: R) {}
+
+fn run(c: bool, r: R) {
+    if c {
+        let q = r;
+    } else {
+        let q = r.n;
+    }
+}

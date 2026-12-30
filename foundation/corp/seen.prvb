@@ -4,9 +4,11 @@
 use foundation::bytes::Block;
 use foundation::corp::atomic::{Atom, begins, begins_of, ends, ends_of, may_lie};
 use foundation::corp::{
+    Access,
     Corp,
     View,
     keeps,
+    may,
     reads,
     reads_of,
     stores,
@@ -326,6 +328,7 @@ pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
     w: Word,
     d: <K as Corp>::Stake,
     y: <K as Corp>::Stake,
+    use_: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     lies: @(K::brings(a, w, d)),
     owns: @(may_lie<K>(d)),
     h: @(
@@ -350,6 +353,7 @@ pub logic fn begins_by<K: ?Send + Corp, T: Typed>(
         w,
         d,
         y,
+        use_,
         lies,
         owns,
         |m: Mem| |rest: <K as Corp>::Stake| |
@@ -480,6 +484,7 @@ pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
     x: <K as Corp>::Stake,
     a: Loc,
     y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake,
+    use_: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     h: @(
         forall |w: Word|
             forall |d: <K as Corp>::Stake|
@@ -507,6 +512,7 @@ pub logic fn ends_by<K: ?Send + Corp, T: Typed + Atom>(
         x,
         a,
         y,
+        use_,
         |v: Snap<T>| |d: <K as Corp>::Stake| |m: Mem| |rest: <K as Corp>::Stake| |
             lies: @(K::brings(a, T::word(v), d)),
         | |
@@ -571,6 +577,7 @@ pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     k: @(keeps<K>(y, a, cp)),
     h: @(
         forall |w: View|
@@ -591,6 +598,7 @@ pub logic fn stores_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         v,
         cp,
         y,
+        w,
         k,
         |m: Mem| |rest: <K as Corp>::Stake| |
             b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
@@ -631,6 +639,7 @@ pub logic fn takes_by<K: ?Send + Corp, T: ?Discard + ?Send>(
     v: Snap<T>,
     cp: bool,
     y: <K as Corp>::Stake,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Write)),
     h: @(
         forall |w: View|
             forall |rest: <K as Corp>::Stake|
@@ -651,6 +660,7 @@ pub logic fn takes_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         v,
         cp,
         y,
+        w,
         |m: Mem| |rest: <K as Corp>::Stake| |
             b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
         | {
@@ -682,6 +692,7 @@ pub logic fn reads_by<K: ?Send + Corp, T: ?Discard + ?Send>(
     a: Loc,
     v: Snap<T>,
     cp: bool,
+    w: @(may<K>(x, a, layout_size<T>(), Access::Read)),
     h: @(
         forall |w: View|
             forall |rest: <K as Corp>::Stake|
@@ -697,6 +708,7 @@ pub logic fn reads_by<K: ?Send + Corp, T: ?Discard + ?Send>(
         a,
         v,
         cp,
+        w,
         |m: Mem| |rest: <K as Corp>::Stake| |
             b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
         | {

@@ -111,6 +111,10 @@ pub enum AdtKind {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AdtSig {
     pub foreign: bool,
+    /// declared in an `import` block with at most logical fields: an object
+    /// that only foreign code makes (`foreign.object.foreign`)
+    #[serde(default)]
+    pub foreign_object: bool,
     pub item: ItemId,
     pub kind: AdtKind,
     /// declared `struct Name(T, ..);`, with fields `0`, `1`, ..
@@ -130,6 +134,9 @@ pub struct AdtSig {
     /// The const argument of `#[repr(align(n))]` (`layout.repr.align`).
     #[serde(default)]
     pub align: Option<Ty>,
+    /// The type of the tag of an `extern enum` (`layout.repr.tag`).
+    #[serde(default)]
+    pub tag: Option<IntTy>,
     /// declared `: Copy`, `: !Discard`, `: Logical`
     pub copy: bool,
     pub not_discard: bool,
@@ -141,6 +148,13 @@ pub struct AdtSig {
     /// May be constructed for an omitted contract entry.
     #[serde(default)]
     pub ambient: bool,
+    /// `#[derive(Drop)]`: its implementation of `Drop` is worked out from its
+    /// fields (`values.drop.derive`)
+    #[serde(default)]
+    pub derives_drop: bool,
+    /// `foundation::perm::Merged` (`perm.merged`).
+    #[serde(default)]
+    pub merged: bool,
     /// declared `#[derive(Literal)]`: a constant may be of it
     /// (`types.class.literal`)
     #[serde(default)]
@@ -362,6 +376,9 @@ pub struct FnSig {
     /// compiled program (`fn.erase`, RFC 0080).
     #[serde(default)]
     pub erase: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default)]
+    pub open: bool,
     pub owner: Option<ImplId>,
     pub self_ty: Option<Ty>,
     pub trait_owner: Option<ItemId>,
@@ -694,6 +711,18 @@ impl TraitImpls {
         };
         own.iter().chain(rest).copied()
     }
+
+    /// Those whose head could match this receiver as it stands
+    /// (`founded::matches`). Only a head for the same struct or enum matches
+    /// one, so for anything else, such as a type parameter of the body at
+    /// hand, no implementation for a struct or enum is among them.
+    pub(crate) fn matching(&self, receiver: Kind) -> impl Iterator<Item = ImplId> + '_ {
+        let own = match receiver {
+            Kind::Adt(data, _) => self.of_data.get(&data),
+            _ => None,
+        };
+        own.into_iter().flatten().chain(&self.others).copied()
+    }
 }
 
 impl std::ops::Deref for TraitImpls {
@@ -769,6 +798,14 @@ pub struct Sigs {
     /// contents
     #[serde(skip)]
     pub list_adt: Option<ItemId>,
+    /// std's `Foreign` (lang item `foreign`): the right to one foreign object
+    /// (`foreign.own`)
+    #[serde(skip)]
+    pub foreign_adt: Option<ItemId>,
+    /// std's `Box` (lang item `box`), which foreign code holds as one pointer
+    /// (`foreign.own.cross`)
+    #[serde(skip)]
+    pub box_adt: Option<ItemId>,
     /// std's `Drop` (lang item `drop`): what runs when a value goes out
     /// of scope (`values.drop`)
     #[serde(skip)]
@@ -831,6 +868,72 @@ pub struct Sigs {
 const STATIC_MUT: &str = "mem.static_mut";
 
 impl Sigs {
+    /// Whether a type of this kind is a `Merged` (`perm.merged`).
+    pub(crate) fn merged(&self, kind: Kind) -> bool {
+        matches!(kind, Kind::Adt(id, _) if self.adts.get(&id).is_some_and(|adt| adt.merged))
+    }
+
+    /// These signatures with their types numbered in the order the
+    /// declarations name them, and what numbers the types of a body, made
+    /// here or in the body's own arena, after those. How types are numbered depends on when each was made,
+    /// which differs between a program collected with the library and one
+    /// collected after it, so tests that compare the two renumber both.
+    #[doc(hidden)]
+    pub fn renumbered(&self) -> (Sigs, impl FnMut(&Interner, &[Ty]) -> Vec<Ty>) {
+        let mut out = self.clone();
+        let from = self.interner.clone();
+        let in_order = |ids: &mut dyn Iterator<Item = &ItemId>| {
+            let mut ids: Vec<ItemId> = ids.copied().collect();
+            ids.sort_by_key(|id| id.0);
+            ids
+        };
+        let mut into = Interner::default();
+        let mut memo = FastMap::default();
+        let mut mv = |t: Ty| into.import(&from, t, &mut memo);
+        for id in in_order(&mut self.adts.keys()) {
+            if let Some(adt) = out.adts.get_mut(&id) {
+                adt.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.fns.len() {
+            if let Some(f) = out.fns.get_mut(i) {
+                f.map_types(&mut mv);
+            }
+        }
+        for i in 0..self.impls.len() {
+            if let Some(imp) = out.impls.get_mut(i) {
+                imp.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.traits.keys()) {
+            if let Some(tr) = out.traits.get_mut(&id) {
+                tr.map_types(&mut mv);
+            }
+        }
+        for id in in_order(&mut self.values.keys()) {
+            if let Some(t) = out.values.get_mut(&id) {
+                *t = mv(*t);
+            }
+        }
+        for id in in_order(&mut self.props.keys()) {
+            if let Some(prop) = out.props.get_mut(&id) {
+                prop.map_types(&mut mv);
+            }
+        }
+        for &(t, file, node) in &from.written {
+            let t = into.import(&from, t, &mut memo);
+            Store::written(&mut into, t, file, node);
+        }
+        out.interner = into.clone();
+        let of_body = move |local: &Interner, types: &[Ty]| {
+            let (global, mut memo) = (&from, FastMap::default());
+            let from = crate::ty::View { global, local };
+            let mut mv = |t: &Ty| crate::ty::import_type(&mut into, from, *t, &mut memo);
+            types.iter().map(&mut mv).collect()
+        };
+        (out, of_body)
+    }
+
     /// The default of a type parameter that a declaration of `file` lists.
     /// Only one that is written is a read of that declaration.
     pub(crate) fn default_of(&self, file: FileId, parameter: &Generic) -> Option<Ty> {
@@ -1563,9 +1666,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 for c in n.children() {
                     match c.kind() {
                         K::Arrow => after_arrow = true,
-                        // a C function takes its parameters by value
-                        // (`trust.abi.definition`)
-                        K::RefType if !after_arrow && !ext => {
+                        K::RefType if !after_arrow => {
                             let mutable = c.child(K::Mut).is_some();
                             let inner = match c.children().find(|x| is_type_node(x.kind())) {
                                 Some(t) => self.ty(t),
@@ -2145,11 +2246,20 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             .is_some()
         {
             self.missing_arguments(id, &parameters, written, given, list);
+            for (argument, parameter) in args.iter_mut().zip(&parameters).skip(given) {
+                if parameter.default.is_none() {
+                    *argument = self.interner.mk(Kind::Error);
+                }
+            }
         }
-        args.resize_with(wanted, || self.interner.mk(Kind::Unknown));
         let l = self.interner.mk_list(&args);
         let full = self.mk(Kind::Adt(id, l));
         self.note_filled(reference, &parameters, &args, given, full);
+        if let Some(d) =
+            crate::objects::foreign_argument(self.reader, self.file, id, self.interner, &args, list)
+        {
+            self.diags.push((self.file, d));
+        }
         full
     }
 
@@ -2319,6 +2429,62 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             );
         }
         align
+    }
+
+    /// The type of the tag of the enum `name` (`layout.repr.tag`). `foreign`
+    /// is an `extern enum`, `variants` their number, and `bytes` says that some
+    /// payload has bytes, as far as its declaration tells.
+    fn declared_tag(
+        &mut self,
+        name: &str,
+        foreign: bool,
+        variants: usize,
+        bytes: bool,
+        tag: proverb_syntax::DeclaredTag<'r>,
+    ) -> Option<IntTy> {
+        let written = tag.ty.text(self.reader.text(self.file));
+        let span = tag.ty.span();
+        let wrong =
+            |message: String, label: &str| Diagnostic::new(codes::REPR, message, span, label);
+        let ty = IntTy::from_name(written)?;
+        let bits = ty.bits(self.target);
+        let most = bits - u32::from(ty.signed());
+        let diag = if !foreign {
+            wrong(
+                format!("`{name}` is not an `extern enum`"),
+                "only an `extern enum` can choose the type of its tag so far",
+            )
+            .help("remove the attribute, or declare the enum with `extern`")
+        } else if bits > 64 {
+            wrong(format!("a tag cannot be a `{written}`"), "over 64 bits")
+        } else if variants == 0 {
+            wrong(
+                format!("`{name}` has no variant"),
+                "there is no value to store a tag of",
+            )
+            .help("remove the attribute")
+        } else if most < usize::BITS && (variants - 1) >> most != 0 {
+            wrong(
+                format!("`{name}` has more variants than `{written}` has tags"),
+                "too small",
+            )
+            .help("name a larger type")
+        } else if bytes && !tag.c {
+            wrong(
+                format!("a variant of `{name}` has a payload"),
+                "says where the tag is, and not where the payloads are",
+            )
+            .fix(
+                "lay the payloads out as C does",
+                Span::new(span.start, span.start),
+                "C, ",
+            )
+        } else {
+            return Some(ty);
+        };
+        self.diags.push((self.file, diag));
+        // the declaration has a tag, so nothing else reports that it has none
+        foreign.then_some(ty)
     }
 
     pub(crate) fn logical_argument(&mut self, arg: Node<'r>) -> Ty {
@@ -3775,6 +3941,8 @@ pub(crate) struct DeclaredClass {
     pub phantom: bool,
     /// May be constructed for an omitted contract entry.
     pub ambient: bool,
+    /// `#[derive(Drop)]` (`values.drop.derive`)
+    pub derives_drop: bool,
     /// `#[derive(Literal)]` (`types.class.literal`)
     pub literal: bool,
     pub span: Option<Span>,
@@ -3803,11 +3971,12 @@ pub(crate) fn declared_class(reader: &Reader<'_>, id: ItemId) -> DeclaredClass {
         let Some(path) = bound.child(K::PathType) else {
             continue;
         };
-        match last_segment(path)
-            .and_then(|n| reader.def(file, n.index()))
-            .and_then(|d| std_name(Some(d)))
-            .map(|(name, _, _)| name)
-        {
+        let def = last_segment(path).and_then(|n| reader.def(file, n.index()));
+        if let Some(Def::Item(id)) = def {
+            class.derives_drop |= !bang && reader.is_lang(id, "drop");
+            continue;
+        }
+        match def.and_then(|d| std_name(Some(d))).map(|(name, _, _)| name) {
             Some("Copy") => class.copy = true,
             Some("Discard") if bang => class.not_discard = true,
             Some("Logical") => class.logical = true,
@@ -4295,13 +4464,16 @@ fn finish(mut sigs: Sigs, resolved: &Resolved) -> Sigs {
         let target = lower.ty(target);
         sigs.foreign_aliases.insert(id, target);
     }
+    sigs.drop_trait = resolved.world.lang_item("drop");
+    crate::dropping::derive(&mut sigs, resolved);
     inherit_bounds(&mut sigs, resolved);
     sigs.model_trait = resolved.world.lang_item("model");
     sigs.typed_trait = resolved.world.lang_item("typed");
     sigs.one_thread = resolved.world.lang_item("one_thread");
     runtime_parameters_in_logic(&mut sigs);
     sigs.list_adt = resolved.world.lang_item("list");
-    sigs.drop_trait = resolved.world.lang_item("drop");
+    sigs.foreign_adt = resolved.world.lang_item("foreign");
+    sigs.box_adt = resolved.world.lang_item("box");
     sigs.unreachable = resolved.world.lang_item("unreachable");
     sigs
 }
@@ -4802,6 +4974,7 @@ fn data(
         logical,
         phantom,
         ambient,
+        derives_drop,
         literal,
         span: class_span,
     } = declared_class(reader, id);
@@ -4809,6 +4982,7 @@ fn data(
     let class_decl = reader.node(class_file, class_node);
     derive_arguments(reader, class_file, class_decl, &mut sigs.diags);
     let align = proverb_syntax::declared_align(class_decl);
+    let tag = proverb_syntax::declared_tag(class_decl, reader.text(class_file));
     let spec_generics = (align.is_some() && class_file != file)
         .then(|| read_generics(reader, class_file, class_decl, &[]));
     let args: Vec<Ty> = (0..generics.len() as u32)
@@ -4844,6 +5018,7 @@ fn data(
     let logical_tys = logical_tys(&mut lower, file, &generics);
     let mut fields = Vec::new();
     let mut variants = Vec::new();
+    let mut payload_bytes = false;
     for c in decl.children() {
         match c.kind() {
             K::FieldList => {
@@ -4908,7 +5083,13 @@ fn data(
                         Some(t) => t
                             .children()
                             .filter(|x| !x.is_token())
-                            .map(|x| lower.ty(x))
+                            .map(|x| {
+                                let ty = lower.ty(x);
+                                let written = x.unparenthesized_type();
+                                payload_bytes |= !(logical_type_node(lower.reader, file, written)
+                                    || logical_param(lower.interner.kind(ty), &generics));
+                                ty
+                            })
                             .collect(),
                         None => Vec::new(),
                     };
@@ -4955,10 +5136,21 @@ fn data(
         let bytes = !logical && !phantom && fields.iter().any(|f| !f.logical);
         lower.declared_align(&item.name, foreign, bytes, n)
     });
+    let tag = tag.and_then(|tag| {
+        let foreign = decl.child(K::Extern).is_some();
+        lower.file = class_file;
+        lower.declared_tag(&item.name, foreign, variants.len(), payload_bytes, tag)
+    });
+    let foreign_object = crate::objects::imported(decl)
+        && (fields.is_empty()
+            || fields
+                .iter()
+                .any(|f| crate::objects::describes(&*lower.interner, f)));
     sigs.adts.insert(
         id,
         AdtSig {
             foreign: decl.child(K::Extern).is_some(),
+            foreign_object,
             item: id,
             kind,
             tuple: decl.child(K::TupleFieldList).is_some(),
@@ -4971,11 +5163,14 @@ fn data(
             fields,
             variants,
             align,
+            tag,
             copy,
             not_discard,
             logical,
             phantom,
             ambient,
+            derives_drop,
+            merged: reader.is_lang(id, "perm.merged"),
             literal,
             class_span: class_span.unwrap_or(item.name_span),
             logical_tys,
@@ -5542,6 +5737,7 @@ impl ImplSig {
         }
         map_bounds(&mut self.bounds, &mut self.equalities, mv);
         self.associated.iter_mut().for_each(|a| a.map_types(mv));
+        self.inherited.iter_mut().for_each(|(_, t)| *t = mv(*t));
     }
 }
 
@@ -6008,6 +6204,7 @@ fn constant_fn(
             .map(|t| t.span()),
         logic,
         erase: false,
+        open: false,
         owner: owner.map(|(id, _)| id),
         self_ty: imp.map(|i| i.self_ty),
         trait_owner: None,
@@ -6449,6 +6646,7 @@ fn function(
         ret_span,
         logic,
         erase: proverb_resolve::erase_attr(n, text),
+        open: n.child(K::OpenMark).is_some(),
         owner,
         self_ty,
         trait_owner: None,

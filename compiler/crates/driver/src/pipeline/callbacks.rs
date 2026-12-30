@@ -943,11 +943,11 @@ fn callback(
         });
         contract.splice(&rewritten);
     }
-    // A single associated permission can be fixed by the accepting
-    // bound, or inferred from the shared requirements of the body.
+    // An associated permission can be fixed by the accepting bound, or
+    // inferred from what the body borrows in the same mode.
     // Never grant a permission here. Ordinary checking must still prove
     // the implementation and every call against the generated contract.
-    let mut requirement = None;
+    let mut requirements: Vec<(u32, Mode)> = Vec::new();
     for slot in &method.needs {
         let Some(entry) = slot.permission.and_then(|i| method.contract_tys.get(i)) else {
             continue;
@@ -960,14 +960,28 @@ fn callback(
         {
             continue;
         }
-        if requirement
-            .replace(member)
-            .is_some_and(|prev| prev != member)
-        {
-            return None;
+        match requirements.iter().find(|(m, _)| *m == member) {
+            Some((_, mode)) if *mode != entry.mode => return None,
+            Some(_) => {}
+            None if requirements.iter().any(|(_, mode)| *mode == entry.mode) => return None,
+            None => requirements.push((member, entry.mode)),
         }
     }
-    if let Some(member) = requirement {
+    let both = requirements.len() > 1;
+    // What the body borrows with `&mut` in one place isn't asked for with
+    // `&` as well, since both borrows would be held at once.
+    let mut exclusive = std::collections::HashSet::new();
+    if both {
+        for nested in (expr.index()..expr.end_index()).filter_map(|i| enclosing.calls.get(&i)) {
+            let target = &sigs.fns[nested.function.0 as usize];
+            for index in target.needs.iter().filter_map(|n| n.permission) {
+                if target.contract_tys.get(index)?.mode == Mode::Mut {
+                    exclusive.insert(*nested.contract.get(index)?);
+                }
+            }
+        }
+    }
+    for &(member, mode) in &requirements {
         let name = Tokens::capture(def.parsed.tree.node(member), def_src);
         let fixed = callee.equalities.iter().find(|eq| {
             let Kind::Associated(owner, m, args, _) = view.kind(eq.projection) else {
@@ -1011,7 +1025,9 @@ fn callback(
                             continue;
                         };
                         let ty = *nested.contract.get(index)?;
-                        if supplied(ty, target.contract_tys[index].mode == Mode::Shr) {
+                        if supplied(ty, target.contract_tys[index].mode == Mode::Shr)
+                            || both && exclusive.contains(&ty) != (mode == Mode::Mut)
+                        {
                             continue;
                         }
                         match view.kind(ty) {
@@ -1042,7 +1058,7 @@ fn callback(
                 }
                 i += 1;
             }
-            if abort {
+            if abort && !(both && mode == Mode::Mut) {
                 needs.push(path(world.lang_item("root.abort")?)?);
             }
             if needs.len() == 1 {
@@ -1550,21 +1566,29 @@ pub(super) fn lower(
         busy.insert(id);
         edits[slot].extend(found);
     }
-    // One without a body, in a trait or a specification, changes as well.
+    // Functions that take a closure and don't have their interface yet. One
+    // without a body, in a trait or a specification, changes as well.
+    let mut pending = HashSet::new();
     for &id in scope.functions {
         let f = signature(&checked.sigs, id);
-        if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
+        if f.logic || f.erase || !parameters::declares(resolved, f) {
+            continue;
+        }
+        if busy.contains(&id) {
+            pending.insert(id);
             continue;
         }
         if let Some(edit) = parameters::lower(round, f) {
             edits[slot(f.file)].push(edit);
+            pending.insert(id);
         }
         busy.insert(id);
-        trace.name(&f.name);
     }
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
-        if busy.contains(&id) {
+        // The closures of a function wait until all that it calls are ready.
+        // Their names then do not depend on what was expanded before.
+        if busy.contains(&id) || body.calls.values().any(|c| pending.contains(&c.function)) {
             return edits;
         }
         let file = resolved.world.file(f.file);

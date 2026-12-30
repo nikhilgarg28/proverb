@@ -49,7 +49,7 @@ fn iterator_starts_done(s: &mut [u32]) {
     }
 }
 
-fn step_changes_nothing<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+fn step_changes_nothing<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>>(
     it: &mut Iter<Scoped<k, A, F>, A>,
 ) -> (x: Option<A>)
     needs(&Alive<k>)
@@ -58,7 +58,7 @@ fn step_changes_nothing<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>
     it.next() //~ error[P0312]
 }
 
-fn iterator_never_ends<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>>>(
+fn iterator_never_ends<k: Lifetime, A, F: Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>>(
     it: &mut Iter<Scoped<k, A, F>, A>,
 ) -> (x: Option<A>)
     needs(&Alive<k>)

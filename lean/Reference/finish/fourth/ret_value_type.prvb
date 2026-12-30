@@ -1,0 +1,6 @@
+fn run(c: bool, a: u32) -> u32 {
+    if c {
+        return c;
+    }
+    a
+}

@@ -4,7 +4,7 @@
 
 use std::alloc::Allocator;
 use std::perm::{Abort, Heap};
-fn fill<A: ?Discard + Allocator>(v: &mut Vec<u32, A>) needs(&Heap, &Abort, &mut A) {
+fn fill<A: ?Discard + Allocator>(v: &mut Vec<u32, A>) needs(&Heap, &Abort, &mut A, &A::Needs, &mut A::NeedsMut) {
     v.push(40).or_abort();
     v.push(2).or_abort();
 }

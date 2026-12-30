@@ -27,8 +27,13 @@
    shared place as an ordinary one.
 5. **Where the target lacks a step.** A 64-bit step on a 32-bit CPU without
    one is refused by the backend, and the error should be at the call.
-6. **`corp.apart`.** A Corp doesn't say yet which places a stake reaches, nor
-   that it stays on one thread (`Reach`). Both must be there before `spawn` is.
+6. **`Corp::Reach`** (`corp.apart`). Each Corp says which accesses a stake
+   allows and proves that two stakes out together never allow two that clash.
+   What is missing is a Corp that proves nothing and whose claims stay on one
+   thread, for `Rc<T>`, `LocalMutex<T>` and `ThreadLocal<T>`. Until then every
+   Corp has to prove it. A claim would hold a `K::Reach`, and the core knows no
+   associated type that takes no bytes: it needs what `gen.assoc.copy` is for
+   `Copy`, for `Phantom`.
 7. **The rule for circles** (`types.owner.circle`) and `Keeps<S>` have a Lean
    model, `lean/Proverb/Owners.lean`, and no Rust.
    A permission's proof of what it is over needs the exact type that a stored

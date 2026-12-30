@@ -17,6 +17,15 @@ pub struct Layout {
 pub fn no_bytes_address(p: &Program) -> u64 {
     1 << (p.pointer_bits() - 1)
 }
+/// The most elements that the memory of one slice can hold: no object has more
+/// than `isize::MAX` bytes. `None` for elements without bytes, whose number
+/// only `usize` limits.
+pub fn most_elements(p: &Program, layouts: &[Layout], slice: TypeId) -> Option<i64> {
+    let Type::Slice(element) = p.types[slice.0] else {
+        unreachable!("the length of a slice")
+    };
+    i64::MAX.checked_div(layouts[element.0].size.into())
+}
 pub fn align(size: u32, alignment: u32) -> Result<u32> {
     size.checked_add(alignment - 1)
         .map(|n| n & !(alignment - 1))
@@ -192,7 +201,7 @@ fn scalars(
         Type::Enum(e) => {
             // An enum stored as a pointer has no tag (`Program::nullable`).
             if !p.enums[e].untagged && null.is_none() {
-                part(at, 4, false);
+                part(at, p.tag_bits(e) / 8, false);
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
                 // LLVM clears the fields together where the tag is set apart.
@@ -220,7 +229,7 @@ fn scalars(
             part(at, fields[1], true);
             part(at + fields[1], size - fields[1], false);
         }
-        Type::Pointer(_) | Type::FnPtr(..) => part(at, *size, true),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => part(at, *size, true),
         _ => part(at, *size, false),
     }
 }
@@ -380,7 +389,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             size: 0,
             ..Layout::scalar(1)
         },
-        Type::Pointer(_) | Type::FnPtr(..) => Layout::scalar(word),
+        Type::Pointer(_) | Type::FnPtr(..) | Type::ForeignFn => Layout::scalar(word),
         Type::Array(t, n) => {
             layout_for(t, p, out)?;
             let element = out.lookup(t).unwrap();
@@ -413,7 +422,9 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
             l
         }
         Type::Enum(e) => {
-            let mut l = Layout::scalar(4);
+            let bits = p.tag_bits(e);
+            let tag = bits / 8;
+            let mut l = Layout::aligned(tag, p.scalar_align().int(bits));
             let mut union_size = 0;
             let mut union_align = 1;
             for v in &p.enums[e].variants {
@@ -433,7 +444,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                 l.align = union_align;
                 l.size = align(union_size, union_align)?;
             } else if union_size != 0 {
-                let payload = align(4, union_align)?;
+                let payload = align(tag, union_align)?;
                 l.align = l.align.max(union_align);
                 l.size = align(
                     payload
@@ -468,6 +479,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields: vec![
@@ -527,6 +539,7 @@ mod tests {
                 copy: true,
                 discard: true,
                 has_erased_fields: false,
+                foreign: false,
                 align: None,
                 shared_writes: false,
                 fields: [0, 2, 1, 3]
@@ -559,6 +572,7 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
             shared_writes: false,
             fields: fields
                 .iter()
@@ -572,6 +586,7 @@ mod tests {
             name: "E".into(),
             linkage: Linkage::Internal,
             untagged,
+            tag: None,
             variants: variants
                 .iter()
                 .map(|fields| proverb_erase::Variant {
@@ -710,6 +725,7 @@ mod tests {
             discard: true,
             has_erased_fields: false,
             align: None,
+            foreign: false,
             shared_writes: false,
             fields: fields
                 .iter()
@@ -741,6 +757,7 @@ mod tests {
                         })
                         .collect(),
                     untagged,
+                    tag: None,
                 }],
                 ..Program::default()
             };

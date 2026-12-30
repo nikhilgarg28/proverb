@@ -1,0 +1,5 @@
+// Source: litmus/logic-facts/helper-identity-statement-proofs.accept.prvb
+//~ question: Do helper identity and parentheses keep statement proofs?
+//~ spec: logic.prove, logic.facts.flow
+
+fn sym(x:u32)->u32 { x } fn f(x:u32)->u32 { sym(x) }
