@@ -108,11 +108,17 @@ pub struct Frac {
     den: Nat,
 }
 
+// Where a pointer leads, for a pointer that logic alone has, such as one that
+// memory holds.
+pub logic fn leads_to<T: ?Discard + ?Send>(p: Snap<Ptr<T>>) -> Loc {
+    ..
+}
+
 // A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
 // `p.loc.addr() === p.addr()`.
 impl<T: ?Discard + ?Send> Ptr<T> {
     pub logic fn loc(self) -> Loc {
-        ..
+        leads_to<T>(snap!(self))
     }
 
     pub logic fn addr(self) -> Addr {

@@ -10,7 +10,7 @@ use foundation::corp::atomic::known::Known;
 use foundation::corp::{Access, Corp, Holding, View, exchanges, may, view};
 use foundation::logical::{Model, Nat, Snap, bit_and, bit_or, bit_xor, integer_bits, pow, to_nat};
 use foundation::marker::{Copy, Phantom, Typed, typeid};
-use foundation::mem::{Ptr, layout_size};
+use foundation::mem::{Ptr, layout_size, leads_to};
 use foundation::option::Option;
 use foundation::perm::Charter;
 use foundation::proof::Goal;
@@ -85,6 +85,8 @@ impl Known for i64 {}
 impl Known for isize {}
 
 impl Known for bool {}
+
+impl<T: ?Discard> Known for Ptr<T> {}
 
 // An order for a step that reads and writes in one.
 pub trait StepOrder: Known {
@@ -1049,13 +1051,37 @@ impl StoreOrder for SeqCst {}
 // What lies at a place for atomic steps
 // ---------------------------------------------------------------------
 
-// The types that atomic steps read and write. No pointers yet: a
-// `compare_exchange` compares addresses, and a pointer to a block that is gone
-// may have the address of one to a new block, so for them equal words would
-// say too much.
+// The types that atomic steps read and write.
 pub trait Atom: Known {
     logic fn word(v: Snap<Self>) -> Word;
 }
+
+// Those with equal words whenever a CPU finds them equal, which is what
+// `compare_exchange` needs. No pointers yet: a CPU compares addresses, and a
+// pointer to a block that is gone may have the address of one to a new block.
+pub trait Compared: Atom {}
+
+impl Compared for u8 {}
+
+impl Compared for u16 {}
+
+impl Compared for u32 {}
+
+impl Compared for u64 {}
+
+impl Compared for usize {}
+
+impl Compared for i8 {}
+
+impl Compared for i16 {}
+
+impl Compared for i32 {}
+
+impl Compared for i64 {}
+
+impl Compared for isize {}
+
+impl Compared for bool {}
 
 impl Atom for u8 {
     logic fn word(v: Snap<u8>) -> Word {
@@ -1124,6 +1150,12 @@ impl Atom for bool {
         } else {
             Word::Bits(0)
         }
+    }
+}
+
+impl<T: ?Discard> Atom for Ptr<T> {
+    logic fn word(v: Snap<Ptr<T>>) -> Word {
+        Word::Place(leads_to<T>(v))
     }
 }
 
@@ -1627,7 +1659,7 @@ fn swap<
 #[attr(Lang { item: "atomic.compare_exchange" })]
 pub trusted "A backend makes one step of it that has these orders"
 fn compare_exchange<
-    T: Atom + Copy + Typed,
+    T: Compared + Copy + Typed,
     S: ?Send + Charter,
     K: ?Send + Corp<Stake = S>,
     O: StepOrder,

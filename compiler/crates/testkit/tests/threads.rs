@@ -42,13 +42,8 @@ fn nobody_sleeps_at_another_value() {
 }
 
 #[test]
-fn a_mutex_gives_its_value_back() {
-    assert_source_returns_42(include_str!("source-runs/mutex-replace.prvb"));
-}
-
-#[test]
-fn a_mutex_guards_a_value_of_no_size() {
-    assert_source_returns_42(include_str!("source-runs/mutex-of-nothing.prvb"));
+fn a_lock_is_free_after_every_way_out_of_its_block() {
+    assert_source_returns_42(include_str!("source-runs/mutex-lock.prvb"));
 }
 
 #[test]

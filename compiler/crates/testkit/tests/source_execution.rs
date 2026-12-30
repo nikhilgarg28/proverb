@@ -116,6 +116,11 @@ fn both_sides_of_a_merged_permission_are_one_arena() {
 }
 
 #[test]
+fn an_atomic_place_holds_a_pointer() {
+    assert_source_returns_42(include_str!("source-runs/atomic-pointers.prvb"));
+}
+
+#[test]
 fn atomic_steps_wrap_around_and_go_by_the_sign() {
     assert_source_returns_42(include_str!("source-runs/atomic-steps.prvb"));
 }

@@ -493,7 +493,9 @@ impl<T: Atom + Copy + Typed> Atomic<T> {
         >(self.ptr, v, order, &self.cell)
             # (self.at)
     }
+}
 
+impl<T: Compared + Copy + Typed> Atomic<T> {
     // Writes `v` if `expected` is there. Otherwise gives what is there.
     fn compare_exchange<O: StepOrder, F: LoadOrder>(
         &self,
@@ -678,7 +680,7 @@ logic fn idle_is(w: Word, d: HeapStake) -> @(idle()(w)(d) === none()) {
     _
 }
 
-fn exchange_at<T: Atom + Copy + Typed, O: StepOrder, F: LoadOrder, a: Loc>(
+fn exchange_at<T: Compared + Copy + Typed, O: StepOrder, F: LoadOrder, a: Loc>(
     p: Ptr<T>,
     expected: T,
     v: T,
