@@ -31,6 +31,7 @@ mod live;
 pub use live::MadeCalls;
 pub mod logical_access;
 mod members;
+mod owners;
 mod projection;
 mod queries;
 pub mod record;
@@ -682,6 +683,7 @@ impl Collected {
         sigs.target = target;
         if live {
             sigs.report_reads = ReportReads::kept();
+            sigs.owner_reads = ReportReads::kept();
         }
         derive(&Reader::new(resolved), &mut sigs);
         Self {
@@ -2079,8 +2081,9 @@ fn derive(reader: &Reader<'_>, sigs: &mut Sigs) {
     // these are part of what every query's declarations are checked for
     sigs.solver = Default::default();
     finite::hold_inline(sigs);
-    send::reach_all(sigs);
+    send::reach_all(reader, sigs);
     let mut finite = finite::check(reader, sigs);
+    finite.extend(owners::check(reader, sigs));
     let written: Vec<_> = sigs
         .interner
         .written
@@ -3526,7 +3529,7 @@ fn associated_classes(
                 format!("`{shown}` {what}"),
             );
             let lacks = matches!(missing, Ok(Some(queries::Class::Send)))
-                .then(|| send::why_declared(reader, sigs, &imp.generics, value))
+                .then(|| send::why_declared(reader, sigs, imp, value))
                 .flatten();
             let d = d.noted(lacks);
             let at = reader.node(tr.file, declared.node).span();

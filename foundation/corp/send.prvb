@@ -32,6 +32,7 @@ pub logic fn sends_place<T: Atom + Typed>() -> @(sends(atomic_rec<T>())) {
 
 // Every value in this kind of memory may be seen from every thread, so every
 // claim to it may go to another thread.
+#[attr(Lang { item: "corp.send_only" })]
 pub trait SendOnly: Corp {
     logic fn crosses(
         v: View,
@@ -46,6 +47,7 @@ pub trait SendOnly: Corp {
 // A claim tells only of what it owns, gains no way to a value by an exchange,
 // and what it owns stays as it is. So what a claim's state says of the types
 // decides whether the claim may go to another thread.
+#[attr(Lang { item: "corp.exact" })]
 pub trait Exact: Corp {
     // A value that `x` doesn't own may be gone while `x` is out.
     logic fn unseen(

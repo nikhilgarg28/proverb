@@ -1,5 +1,6 @@
 import Reference.Types
 import Proverb.GenericDeclarations
+import Proverb.Owners
 
 /-! A private query model for source types. This is not elaboration and never
 produces checked executable core. Primitive source identity is retained even
@@ -36,8 +37,12 @@ structure BuildState where
   logicalAt : String → List Bool := fun _ => []
   deriving Inhabited
 
-private def start (w : World) : BuildState := {logicalAt := fun key =>
-  ((w.adts[key]?).map fun a => a.generics.toList.map (·.kind == .logical)).getD []}
+private def start (w : World) : BuildState :=
+  let owner (item : String) := ((w.lang.get? s!"corp.{item}").map traitName).getD s!"no {item}"
+  {logicalAt := fun key => ((w.adts[key]?).map fun a => a.generics.toList.map (·.kind == .logical)).getD []
+   program := {ownerTraits := {
+    over := owner "over",sole := owner "sole",still := owner "still"
+    exact := owner "exact",sendOnly := owner "send_only"}}}
 
 /-- The classes that a type argument is asked for. -/
 structure Asked where
@@ -328,7 +333,8 @@ private def readTrait (w : World) (key : String) : Build Unit := do
     if readTy w sc r != .param 0 then continue
     let nodes := (((f.child p "Bounds").map f.nodes).getD #[]).filter (f.kind · == "Bound")
     inherited := inherited ++ (← bounds w sc (.param 0) nodes true)
-  let ordinary ← genericBounds w sc true
+  -- `I: Logical` is asked of each argument where the trait is written
+  let ordinary ← genericBounds w sc true (logical := true)
   let mut associated := []
   for a in ((f.child n "ItemList").map f.nodes).getD #[] do
     if f.kind a != "TypeItem" then continue
@@ -460,6 +466,9 @@ private def readData (w : World) (key : String) : Build Unit := do
     if isLang "corp.claim" then .state
     else if isLang "corp.holding" || isLang "atomic.taken" then .stake
     else if hasClass w a.file a.node "Phantom" then .arguments else .nothing
+  if right == .state || right == .stake then
+    for item in ["over","sole","still","exact","send_only"] do
+      if let some key := w.lang.get? s!"corp.{item}" then require (.trait key)
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
     oneThread := w.lang.get? "one_thread" == some key,right,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
@@ -545,6 +554,54 @@ def build (w : World) (types : List Ty) (scope : TyScope) (declared : Array Trai
     throw "an associated type defined against its rule"
   Proverb.Generics.checkDeclarations state.program
   return (state.program,s,args,goals)
+
+/-- Whether a type can lead to a claim to memory, going by names alone: only
+then does `types.owner.circle` ask anything of what holds it. -/
+private partial def mayOwn (w : World) (seen : List String) (t : Ty) : List String × Bool :=
+  let all (seen : List String) (ts : List Ty) := ts.foldl (init := (seen,false)) fun (seen,found) t =>
+    if found then (seen,true) else mayOwn w seen t
+  match t with
+  | .tuple ts => all seen ts
+  | .array a _ | .slice a => mayOwn w seen a
+  | .assoc key .. => (seen,w.lang.get? "model" != some key)
+  | .adt key ts =>
+    if ["corp.claim","corp.holding","atomic.taken"].any (w.lang.get? · == some key) then (seen,true) else
+    let (seen,found) := all seen ts
+    if found || seen.contains key then (seen,found) else
+    match w.adts[key]? with
+    | none => (seen,false)
+    | some a => all (key :: seen) ((a.fields.toList.map (·.ty)) ++ a.variants.toList.flatMap (·.2))
+  | _ => (seen,false)
+
+/-- The declarations at fault by `types.owner.circle`, each with its file and
+the place of its name, and those that this checker cannot represent. -/
+def ownerCircles (w : World) (skipped : Nat → Bool) : Array (Nat × Nat × Option String) := Id.run do
+  let program (first : Dependency) : Except String Proverb.Program := do
+    let ((),state) ← (do require first; finish w : Build Unit).run (start w)
+    return state.program
+  let at_ (file node : Nat) := (w.files[file]!.src.child node "Ident").getD node
+  let mut out := #[]
+  for (key,a) in w.adts.toList do
+    if skipped a.file || !(mayOwn w [] (.adt key (a.generics.toList.map fun _ => .unknown))).2 then continue
+    match program (.data key) with
+    | .error why => out := out.push (a.file,at_ a.file a.node,some why)
+    | .ok p => if (Proverb.Generics.circles p).contains (.type (dataName key)) then
+        out := out.push (a.file,at_ a.file a.node,none)
+  for i in w.instances do
+    if skipped i.file then continue
+    let f := w.files[i.file]!.src
+    for m in ((f.child i.node "ItemList").map f.nodes).getD #[] do
+      if f.kind m != "TypeItem" then continue
+      let some name := (f.child m "Ident").map f.text | continue
+      let some written := (f.nodes m).find? (fun c => isType (f.kind c)) | continue
+      let value := readTy w {file := i.file,generics := i.generics,selfTy := some i.application.receiver} written
+      if !(mayOwn w [] value).2 then continue
+      match program (.trait i.application.key) with
+      | .error why => out := out.push (i.file,at_ i.file m,some why)
+      | .ok p =>
+        if (Proverb.Generics.circles p).contains (.definition s!"source implementation {i.file}:{i.node}" name) then
+          out := out.push (i.file,at_ i.file m,none)
+  return out
 
 partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
   match t with

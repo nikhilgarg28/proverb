@@ -111,6 +111,7 @@ partial def wayTable (p : Program) (table : WayTable := []) : WayTable :=
 /-- The declarations and implementations that lead back to themselves by a
 shared claim and an open one. -/
 def circles (p : Program) : List OwnerNode :=
+  let p := if p.reached.isSome then p else withReached p
   let table := wayTable p
   let edges : List (OwnerNode × Ways) :=
     table.map (fun (n,ws) => (.type n,ws)) ++ p.impls.flatMap fun i => i.associated.map fun a =>

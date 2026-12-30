@@ -5,7 +5,11 @@
 //! itself, and with other arguments each time.
 
 use crate::codes;
-use crate::items::{FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
+use crate::items::{
+    FnSig, Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication, last_segment,
+};
+use crate::owners::{Answers, Claims, Node};
+use crate::queries::{Named, Place, Settled};
 use crate::ty::{FastMap, HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
@@ -38,26 +42,28 @@ pub(crate) type Table = FastMap<ItemId, Reached>;
 
 /// Work out what each declaration still to go through reaches: the least
 /// answer. It names others, whose rows are there or are worked out with it.
-pub(crate) fn reach_all(sigs: &mut Sigs) {
-    let mut table = std::mem::take(&mut sigs.reached);
+/// The declarations that each leads to are worked out from it
+/// (`owners::lead_all`).
+pub(crate) fn reach_all(reader: &Reader<'_>, sigs: &mut Sigs) {
     let mut rows = Vec::new();
-    for id in sigs.pending_adts() {
+    for id in sigs.owner_adts() {
         let a = &sigs.adts[&id];
-        // A logical value is about others, and holds none.
-        if a.logical && !a.phantom {
-            table.remove(&id);
+        // A logical value is about others, and holds none. What a claim to
+        // memory reaches is worked out where it is written.
+        if a.logical && !a.phantom || sigs.claims.right(id).is_some() {
+            sigs.reached.remove(&id);
             continue;
         }
         let mut parts: Vec<Ty> = a.fields.iter().map(|f| f.ty).collect();
         parts.extend(a.variants.iter().flat_map(|v| v.payload.iter().copied()));
-        // a permission is over its type arguments (`types.owner`)
+        // any other permission is over its type arguments (`types.owner`)
         let over: Vec<u32> = (a.generics.iter().zip(0..))
             .filter(|(g, _)| a.phantom && g.kind == GenericKind::Type)
             .map(|(_, i)| i)
             .collect();
         parts.extend(over.into_iter().map(|i| sigs.interner.mk(Kind::Param(i))));
         let one_thread = sigs.one_thread == Some(id);
-        table.insert(
+        sigs.reached.insert(
             id,
             Reached {
                 one_thread,
@@ -69,41 +75,61 @@ pub(crate) fn reach_all(sigs: &mut Sigs) {
         }
     }
     let members = Members::of(sigs);
+    let mut answers = Answers::default();
+    // What a claim says can turn on whether some type has `Send`, so the
+    // answers are asked for again once all rows are there.
     loop {
-        let mut changed = false;
-        for (id, parts) in &rows {
-            let old = &table[id];
-            // nothing more is asked of one that reaches it in every instance
-            if old.one_thread {
-                continue;
-            }
-            let mut found = old.clone();
-            for &t in parts {
-                reach(
-                    &mut sigs.interner,
-                    &table,
-                    &members,
-                    t,
-                    &mut vec![],
-                    &mut found,
-                );
-            }
-            if found.one_thread || found.parts.len() > LIMIT {
-                found = Reached {
-                    one_thread: true,
-                    parts: vec![],
-                };
-            }
-            if found != *old {
-                table.insert(*id, found);
-                changed = true;
-            }
+        let mut table = std::mem::take(&mut sigs.reached);
+        let changed = round(sigs, &mut table, &members, &rows, &mut answers);
+        sigs.reached = table;
+        if answers.ask(reader, sigs) {
+            continue;
         }
-        if !changed {
+        if !changed && !answers.renew(reader, sigs) {
             break;
         }
     }
-    sigs.reached = table;
+    crate::owners::lead_all(reader, sigs, &mut answers);
+}
+
+/// Go over the rows once. Whether one of them has more now.
+fn round(
+    sigs: &mut Sigs,
+    table: &mut Table,
+    members: &Members,
+    rows: &[(ItemId, Vec<Ty>)],
+    answers: &mut Answers,
+) -> bool {
+    let mut changed = false;
+    for (id, parts) in rows {
+        let old = &table[id];
+        // nothing more is asked of one that reaches it in every instance
+        if old.one_thread {
+            continue;
+        }
+        let mut found = old.clone();
+        let mut walk = Walk {
+            table,
+            members,
+            claims: &sigs.claims,
+            answers,
+            of: Node::Data(*id),
+        };
+        for &t in parts {
+            walk.reach(&mut sigs.interner, t, &mut vec![], &mut found);
+        }
+        if found.one_thread || found.parts.len() > LIMIT {
+            found = Reached {
+                one_thread: true,
+                parts: vec![],
+            };
+        }
+        if found != *old {
+            table.insert(*id, found);
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The associated types that are not like the others.
@@ -134,64 +160,88 @@ impl Members {
     }
 }
 
-/// What a type written in a declaration reaches, by what `table` says of the
-/// others. `hidden` has the binders of the trait value types around it, the
-/// outermost first.
-fn reach(
-    store: &mut Interner,
-    table: &Table,
-    members: &Members,
-    t: Ty,
-    hidden: &mut Vec<List>,
-    found: &mut Reached,
-) {
-    if found.one_thread {
-        return;
-    }
-    let mut each = |store: &mut Interner, types: Vec<Ty>, hidden: &mut Vec<List>| {
-        for t in types {
-            reach(store, table, members, t, hidden, found);
+/// Goes through a type written in the declaration `of`, by what `table` says
+/// of the others.
+struct Walk<'a> {
+    table: &'a Table,
+    members: &'a Members,
+    claims: &'a Claims,
+    answers: &'a mut Answers,
+    of: Node,
+}
+
+impl Walk<'_> {
+    /// `hidden` has the binders of the trait value types around `t`, the
+    /// outermost first.
+    fn reach(&mut self, store: &mut Interner, t: Ty, hidden: &mut Vec<List>, found: &mut Reached) {
+        if found.one_thread {
+            return;
         }
-    };
-    match store.global_kind(t) {
-        Kind::Tuple(l) => each(store, store.global_list(l).to_vec(), hidden),
-        Kind::Array(e, _) | Kind::Slice(e) => each(store, vec![e], hidden),
-        Kind::Std(Std::Ptr, l) => each(store, store.global_list(l).to_vec(), hidden),
-        Kind::Adt(id, l) => {
-            let Some(own) = table.get(&id) else { return };
-            if own.one_thread {
-                found.one_thread = true;
-                return;
+        match store.global_kind(t) {
+            Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => {
+                for t in store.global_list(l).to_vec() {
+                    self.reach(store, t, hidden, found);
+                }
             }
-            let args = store.global_list(l).to_vec();
-            let parts = own.parts.iter().map(|&p| store.subst(p, &args)).collect();
-            each(store, parts, hidden);
-        }
-        Kind::Any(binders, body) => {
-            hidden.push(binders);
-            each(store, vec![body], hidden);
-            hidden.pop();
-        }
-        Kind::BoundVar(depth, i) => {
-            let binder = (hidden.len().checked_sub(depth as usize + 1))
-                .and_then(|at| store.global_list(hidden[at]).get(i as usize).copied());
-            if let Some(binder) = binder
-                && let Kind::Hidden(_, flags) = store.global_kind(binder)
-            {
-                found.one_thread = flags & HIDDEN_LOCAL != 0;
+            Kind::Array(e, _) | Kind::Slice(e) => self.reach(store, e, hidden, found),
+            Kind::Adt(id, _) if self.claims.right(id).is_some() => {
+                if size(store, t) > LIMIT || !hidden.is_empty() && hides(store, t) {
+                    found.one_thread = true;
+                    return;
+                }
+                match self.answers.of(self.of, t) {
+                    // asked for the next round
+                    None => {}
+                    Some(Settled::Claim(None)) => found.add(t),
+                    Some(Settled::Claim(Some(c))) if c.vouched => {
+                        if let Some(Named::Projection(t) | Named::Defined(_, _, t)) = c.names {
+                            self.reach(store, t, hidden, found);
+                        }
+                    }
+                    _ => found.one_thread = true,
+                }
             }
-        }
-        Kind::Associated(id, ..) if Some(id) == members.model => {}
-        Kind::Associated(id, member, ..) => match size(store, t) {
-            _ if !hidden.is_empty() && hides(store, t) => {
-                found.one_thread = members.local(id, member)
+            Kind::Adt(id, l) => {
+                let table = self.table;
+                let Some(own) = table.get(&id) else {
+                    return;
+                };
+                if own.one_thread {
+                    found.one_thread = true;
+                    return;
+                }
+                let args = store.global_list(l).to_vec();
+                for &part in &own.parts {
+                    let t = store.subst(part, &args);
+                    self.reach(store, t, hidden, found);
+                }
             }
-            n if n > LIMIT => found.one_thread = true,
-            _ => found.add(t),
-        },
-        Kind::Param(_) => found.add(t),
-        // a function owns nothing, and the other types have no parts
-        _ => {}
+            Kind::Any(binders, body) => {
+                hidden.push(binders);
+                self.reach(store, body, hidden, found);
+                hidden.pop();
+            }
+            Kind::BoundVar(depth, i) => {
+                let binder = (hidden.len().checked_sub(depth as usize + 1))
+                    .and_then(|at| store.global_list(hidden[at]).get(i as usize).copied());
+                if let Some(binder) = binder
+                    && let Kind::Hidden(_, flags) = store.global_kind(binder)
+                {
+                    found.one_thread = flags & HIDDEN_LOCAL != 0;
+                }
+            }
+            Kind::Associated(id, ..) if Some(id) == self.members.model => {}
+            Kind::Associated(id, member, ..) => match size(store, t) {
+                _ if !hidden.is_empty() && hides(store, t) => {
+                    found.one_thread = self.members.local(id, member)
+                }
+                n if n > LIMIT => found.one_thread = true,
+                _ => found.add(t),
+            },
+            Kind::Param(_) => found.add(t),
+            // a function owns nothing, and the other types have no parts
+            _ => {}
+        }
     }
 }
 
@@ -212,7 +262,7 @@ fn children(store: &Interner, t: Ty) -> Vec<Ty> {
 }
 
 /// How many nodes a type has, or some number over the limit.
-fn size(store: &Interner, t: Ty) -> usize {
+pub(crate) fn size(store: &Interner, t: Ty) -> usize {
     let mut n = 0;
     let mut todo = vec![t];
     while let Some(t) = todo.pop() {
@@ -226,7 +276,7 @@ fn size(store: &Interner, t: Ty) -> usize {
 }
 
 /// Whether it names a hidden type. Only asked of one within the limit.
-fn hides(store: &Interner, t: Ty) -> bool {
+pub(crate) fn hides(store: &Interner, t: Ty) -> bool {
     matches!(store.global_kind(t), Kind::BoundVar(..))
         || children(store, t).into_iter().any(|t| hides(store, t))
 }
@@ -351,7 +401,7 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .help(format!(
                 "declare the trait as `trait {name}: ?Send` to allow such types"
             ));
-            let d = d.noted(why_declared(reader, sigs, &imp.generics, imp.self_ty));
+            let d = d.noted(why_declared(reader, sigs, imp, imp.self_ty));
             out.push((imp.file, pointed(reader, imp.file, d, interface, tr.file)));
         }
     }
@@ -420,16 +470,16 @@ fn beside_mark(
     out.push((file, pointed(reader, file, d, b.interface, tr.file)));
 }
 
-/// [`why`] for a type in a declaration.
+/// [`why`] for a type in the head of an implementation.
 pub(crate) fn why_declared(
     reader: &Reader<'_>,
     sigs: &Sigs,
-    generics: &[Generic],
+    imp: &ImplSig,
     t: Ty,
 ) -> Option<String> {
     let mut store = crate::ty::Types::new(&sigs.interner);
-    let show = |s: &_, t| crate::show_in(reader, s, generics, t);
-    why(reader, sigs, &mut store, None, generics, t, show)
+    let show = |s: &_, t| crate::show_in(reader, s, &imp.generics, t);
+    why(reader, sigs, &mut store, None, Place::of_impl(imp), t, show)
 }
 
 /// How many types [`why`] goes through before it gives up.
@@ -444,7 +494,7 @@ pub(crate) fn why<S: Store>(
     sigs: &Sigs,
     store: &mut S,
     scope: Option<&FnSig>,
-    generics: &[Generic],
+    place: Place<'_>,
     t: Ty,
     show: impl Fn(&S, Ty) -> String,
 ) -> Option<String> {
@@ -462,7 +512,7 @@ pub(crate) fn why<S: Store>(
         let mut next = Vec::new();
         match store.kind(here) {
             Kind::Param(i) => {
-                if generics.get(i as usize).is_some_and(|g| g.maybe_local) {
+                if (place.generics.get(i as usize)).is_some_and(|g| g.maybe_local) {
                     break "is marked `?Send`";
                 }
             }
@@ -503,9 +553,25 @@ pub(crate) fn why<S: Store>(
                     break "";
                 }
                 crate::record::record(crate::record::Dep::Item(id));
+                if sigs.claims.right(id).is_some() {
+                    match crate::queries::claim(reader, sigs, store, place, here) {
+                        Some(c) if c.vouched => {
+                            if let Some(Named::Projection(t) | Named::Defined(_, _, t)) = c.names {
+                                next.push((Link::Over, t));
+                            }
+                        }
+                        _ => break "doesn't say what it owns",
+                    }
+                }
                 let args: Vec<Ty> = (0..store.len(l)).map(|i| store.at(l, i)).collect();
                 // a logical value is about others, and holds none
-                if let Some(a) = sigs.adts.get(&id).filter(|a| !a.logical || a.phantom) {
+
+                let own = sigs.claims.right(id).is_none();
+                if let Some(a) = sigs
+                    .adts
+                    .get(&id)
+                    .filter(|a| own && (!a.logical || a.phantom))
+                {
                     for f in &a.fields {
                         let t = store.subst(f.ty, &args);
                         next.push((Link::Field(f.name.clone()), t));
