@@ -8514,6 +8514,7 @@ impl Snapshot {
             statics: p.statics.clone(),
             bound: p.bound.clone(),
             reserved: p.reserved.clone(),
+            open: p.open.clone(),
             scope_trait: p.scope_trait.clone(),
             scope_trait_mut: p.scope_trait_mut.clone(),
             one_thread: p.one_thread.clone(),
@@ -8575,6 +8576,7 @@ impl Snapshot {
                 bound,
                 scope_trait,
                 scope_trait_mut,
+                open,
                 one_thread,
             )
         });
@@ -8771,8 +8773,8 @@ fn declaration_checks(
 }
 
 /// `types.logical.model.replace`: a struct's own model is its definition read
-/// at its type parameters' logical variables and a snapshot, of the model
-/// type, which names no model function.
+/// at its type parameters' logical variables, those of their bounds it names
+/// and a snapshot, of the model type, which names no model function.
 fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let Some(o) = &d.own else { return Ok(()) };
     let fail = |detail: &str| Err(CoreError::new(Rule::CheckTrait, detail).in_decl(&d.name));
@@ -8810,6 +8812,7 @@ fn own_model_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()
         xs.push(mk::var(st, &super::kernel::layout_name(&a.name)));
         xs.extend(super::kernel::ExactAs::ALL.map(|x| mk::var(st, &x.name(&a.name))));
     }
+    xs.extend(o.bounds.iter().map(|x| mk::var(st, x)));
     xs.push(mk::var(st, "s"));
     let f = super::kernel::c(st, &o.r#fn, &[]);
     let read = super::kernel::apps(st, f, xs);

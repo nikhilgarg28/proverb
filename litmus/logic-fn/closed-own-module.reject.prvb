@@ -1,0 +1,6 @@
+//~ question: Does proof search see the body of a logic fn that is not open, in the fn's own module?
+//~ spec: logic.search.bodies
+//~ rfc: 0063
+
+logic fn hidden(n: Nat) -> Nat { n + 1 }
+logic fn next(n: Nat) -> @(hidden(n) === n + 1) { _ } //~ error[P0312]: no fact in scope proves what this needs
