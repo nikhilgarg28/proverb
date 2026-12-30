@@ -13,7 +13,7 @@ time. A partial value is an ordinary value with a `Slot` at each leaf.
 one into the struct without running code.
 
 The owner called this design ready for implementation on 2026-12-30. What is still
-to be accepted is this text. No rule is added to the core. `std` gets one
+to be accepted is this text. The core gets no new rule for conversions. `std` gets one
 trusted fact about `Slot`, for the conversions of RFC 0187, which is a draft of its own
 ([PR 994](https://github.com/nikhilgarg28/proverb/pull/994)) and brings chapter 111
 with it. Nothing here has been
@@ -98,7 +98,11 @@ pair of trusted lemmas in `std`, one for each direction (`partial.slot.convert`)
 
 > A `Slot<T>` that is `Init(x)` has the bytes and the obligations of `x`.
 
-The core needs no new rule for that. `finish` itself is not trusted: it works for
+The core needs no conversion rule for that. The compiler has to learn two things: to
+accept a trusted `logic fn`, whose promise is assumed, and that a `Slot<T>` has the
+size and the alignment of `T` for a `T` that is not known yet
+(`partial.slot.layout`), which arrays of slots need. RFC 0187 has to allow a `T` that
+is not `Send`. `finish` itself is not trusted: it works for
 every `Partible` type, so trusting it would be trusting each implementation.
 
 From this fact and the steps for fields and elements follow the conversions for structs
@@ -180,7 +184,8 @@ The build tests it on the generated code.
 ## Alternatives
 
 - **The fact about `Slot` as a step in the core.** The first text had it so. The
-  same fact is trusted either way, and a lemma in `std` leaves the core as it is.
+  same fact is trusted either way, and a lemma in `std` adds no conversion rule
+  to the core.
 - **`reinterpret` without a proof.** It would read slots that were never filled.
 - **A special `finish` in the core**, as built in
   [PR 233](https://github.com/nikhilgarg28/proverb/pull/233). It is a second

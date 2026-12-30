@@ -13,7 +13,7 @@ Should partial values work as
 ## Options
 
 1. Yes (recommended). `std` gets one trusted fact, that a `Slot<T>` that is
-   `Init(x)` has the bytes of `x`. The core gets no rule.
+   `Init(x)` has the bytes of `x`. The core gets no conversion rule.
 2. Only the slots, without the derive and the conversion. Arrays can then skip
    their initialization, but a full array of slots becomes an ordinary array only
    by a loop that copies it.

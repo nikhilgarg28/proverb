@@ -15,7 +15,7 @@ On acceptance these rules make an exception to rules that stand elsewhere:
 | The array form `[o; n]` of chapter 13 | With `Slot::Uninit` or `T::uninit()` for `o`, the element need not be `Copy`, and `T::uninit()` is called for each (`partial.slot.repeat`) |
 | `ops.union`, `values.drop.union` | A slot that is `Discard` can be let go and assigned over with its variant unknown (`partial.drop`) |
 | `values.drop.discard` | A derived partial struct, or an array of slots or of such structs, is let go as `partial.drop` says. For slots known to be `Uninit` that does what `forget_empty` does (`mem.inline.forget`) |
-| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has two trusted lemmas that give a proof of `reinterprets` (`partial.slot.convert`). `design/TRUST.md` gets a row for them |
+| `mod.std.trusted`, `reprchange.authority` (RFC 0187) | `std::partial` has two trusted lemmas that give a proof of `reinterprets`, and the library strategy for it uses them without being given them (`partial.slot.convert`). `design/TRUST.md` gets a row for them on acceptance |
 | `gen.derive` | `Partible` is derived by the compiler, as `Copy` is, and not from a shape |
 
 r[partial.slot]
@@ -44,20 +44,22 @@ of `std::partial`, all of it is empty slots, and no byte is written. One written
 hand can have a `nothing()` with bytes in it, which its `uninit` then writes.
 
 r[partial.slot.convert]
-`std::partial` has two trusted lemmas (`mod.std.trusted`), which the core has no rule
-for:
+`std::partial` has two trusted lemmas (`mod.std.trusted`), which say what no
+rule of the core does:
 
 ```proverb-loose
 trusted "the payload is at offset 0, and nothing else is stored"
-logic fn from_filled<T: ?Discard + ?Send>(x: Snap<T>)
+pub logic fn from_filled<T: ?Discard + ?Send>(x: Snap<T>)
     -> @(reinterprets<Slot<T>, T>(Slot::Init(x), x));
 
 trusted "the payload is at offset 0, and nothing else is stored"
-logic fn to_filled<T: ?Discard + ?Send>(x: Snap<T>)
+pub logic fn to_filled<T: ?Discard + ?Send>(x: Snap<T>)
     -> @(reinterprets<T, Slot<T>>(x, Slot::Init(x)));
 ```
 
-There is no such lemma for `Slot::Uninit`. The library strategy for `reinterprets`
+They hold for every `T` whose layout fits, so they need no premise. A trusted `logic
+fn` has no body, and what it promises is assumed. There is no such lemma for
+`Slot::Uninit`. The library strategy for `reinterprets`
 uses them for a slot inside a struct or an array. `x`
 crosses it whole, at its own type, so nothing has to be known of what is inside
 it, and its obligations stay as they were. The slot adds none.
