@@ -743,7 +743,7 @@ fn a_constant_of_a_block_names_nothing_of_a_call() {
         (
             "struct S<T> { t: T }
 impl<T> S<T> { fn f() -> usize { const M: usize = std::mem::size_of<T>(); M } }",
-            "a constant in a function cannot use the generic parameter `T` of the block around it",
+            "a constant in a function cannot use the generic parameter `T` of the `impl` around it",
         ),
         (
             "struct S<T> { t: T }

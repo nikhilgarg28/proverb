@@ -1145,7 +1145,7 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
             "values",
             "SIZE: u32 = 40",
             "SIZE: u32 = Page::BOTH.0",
-            false,
+            true,
         ),
         (
             "values",
