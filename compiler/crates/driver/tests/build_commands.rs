@@ -6302,6 +6302,163 @@ uint32_t drive(void) {
     }
 }
 
+/// A bad tag that C hands to an `extern enum` aborts, in development and in
+/// release, on every backend: by value, in a struct, behind `&`, in a
+/// slice, and written through `&mut` during a callback. The match that
+/// reads the tag is checked because C can write it, so the abort is the
+/// tag check, not an undefined behaviour.
+#[test]
+fn a_bad_tag_from_c_aborts() {
+    use std::os::unix::process::ExitStatusExt;
+    // `probe` calls one export with a bad tag. Each case is its own
+    // program, since the abort ends the run. The fourth field is the
+    // extra import and header declaration the callback case needs.
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "by value",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { return show((Kind)7); }",
+        ),
+        (
+            "in a struct",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+#[derive(Copy)]
+pub extern struct Holder { k: Kind }
+pub extern fn show_holder(h: Holder) -> u32 {
+    match h.k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Holder h = { .k = (Kind)7 }; return show_holder(h); }",
+        ),
+        (
+            "behind &",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_ref(k: &Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind k = (Kind)7; return show_ref(&k); }",
+        ),
+        (
+            "in a slice",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_slice(ks: &[Kind]) -> u32 {
+    if ks.len() < 1 { 0 } else { match ks[0] { Kind::Deletion => 0, Kind::Value => 1 } }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind ks[1] = { (Kind)7 }; return show_slice(ks, 1); }",
+        ),
+        (
+            "through &mut during a callback",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_mut(k: &mut Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            r#"    trusted "writes a bad tag through ctx, then calls f with ctx"
+    fn poke<C>(ctx: &mut C, f: extern fn(&mut C) -> u32) -> u32;"#,
+            "uint32_t poke(void *ctx, uint32_t (*f)(void *));",
+            r#"
+uint32_t poke(void *ctx, uint32_t (*f)(void *)) {
+    *(uint8_t *)ctx = 7;
+    return f(ctx);
+}
+uint32_t probe(void) { Kind k = Kind_Deletion; poke(&k, (uint32_t (*)(void *))show_mut); return 42; }
+"#,
+        ),
+    ];
+    for (name, exports, import_extra, extra_header, c_body) in cases {
+        let w = Workspace::new();
+        w.write(
+            "probe.h",
+            format!("#include <stdint.h>\nuint32_t probe(void);\n{extra_header}"),
+        );
+        w.write(
+            "main.prvb",
+            format!(
+                r#"import c "probe.h" {{
+    trusted "calls the exports with a bad tag" fn probe() -> u32;
+{import_extra}}}
+
+{exports}
+fn main() -> u32 {{ probe() }}
+"#
+            ),
+        );
+        success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+        w.write(
+            "c.c",
+            format!("#include \"out.h\"\n#include \"probe.h\"\n{c_body}\n"),
+        );
+        success(
+            Command::new("cc")
+                .args(["-c", "c.c", "-o", "c.o"])
+                .current_dir(&w.0)
+                .output()
+                .unwrap(),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let object = w.0.join("c.o");
+        w.write(
+            "cc",
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+                object.display()
+            ),
+        );
+        fs::set_permissions(w.0.join("cc"), PermissionsExt::from_mode(0o755)).unwrap();
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let run = w
+                    .command(&[
+                        "run",
+                        "main.prvb",
+                        "--backend",
+                        backend,
+                        "--profile",
+                        profile,
+                    ])
+                    .env("CC", w.0.join("cc"))
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    run.status.signal(),
+                    Some(6),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+                assert!(
+                    text(&run).contains("proverb: invalid enum tag"),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+            }
+        }
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
