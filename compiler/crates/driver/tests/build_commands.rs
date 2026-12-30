@@ -257,6 +257,14 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
             "pub extern type Float = f32;",
             "this extern alias names a float",
         ),
+        (
+            "pub extern fn run(f: extern fn(u32, f64)) -> u32 { 1 }",
+            "extern signature",
+        ),
+        (
+            "pub extern fn some() -> Option<f64> { None }",
+            "extern signature",
+        ),
     ] {
         w.write("main.prvb", source);
         let out = w.run(&["check", "main.prvb"]);
@@ -3352,6 +3360,7 @@ pub struct Cursor {}
 impl Iterator for Cursor {
     type Item = u32;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         item === Option::None && a === b
     }
@@ -3360,7 +3369,7 @@ impl Iterator for Cursor {
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, item: ModelOf<Option<u32>>,
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { _ }
-    fn next(&mut self) -> (item: Option<u32>) needs(&())
+    fn next(&mut self) -> (item: Option<u32>) needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self))))) { Option::None }
 }
 impl IntoIterator for Values {
@@ -4693,7 +4702,7 @@ fn dependency_trust_checks_each_edge_before_reusing_a_build() {
     };
     let clean = "pub fn sample() -> u32 { 42u32 }";
     let trusted = r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn sample() -> u32 { 42u32 }
 "#;
     app("");
@@ -4749,7 +4758,7 @@ fn trust_approvals_follow_active_optional_edges_and_cannot_come_from_workspace_d
         r#"
 #[cfg(feature = "foreign")]
 mod runtime {
-    use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+    import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 }
 pub fn run() {}
 "#,
@@ -4798,6 +4807,179 @@ pub fn run() {}
     assert!(!invalid.status.success() && text(&invalid).contains("member's dependency entry"));
 }
 
+/// `foreign.report`: the header says above each function what its caller
+/// promises, and the trust report has the same words for each function that C
+/// may call, by its name or its address.
+#[test]
+fn the_header_and_the_report_say_what_a_caller_promises() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        "struct list; void list_free(struct list *v, void *ctx, \
+         void (*done)(void *, const unsigned char *));",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::ffi::{CStr, Foreign};
+use std::perm::{Abort, Globals, Heap};
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    trusted "ends the list, and calls done once with the same ctx"
+    fn list_free<C>(v: Foreign<list>, ctx: &mut C, done: extern fn(&mut C, &u8));
+}
+
+pub struct Parser { count: u32 }
+#[derive(Copy)]
+pub extern struct Key { letter: char, n: u32 }
+
+pub extern fn mix(x: u32, y: bool) -> u32 { if y { x } else { 0 } }
+pub extern fn fill(_out: &mut [u32], _from: &[u32], _name: &str, _c: &CStr) { }
+pub extern fn first(v: &[u8]) -> &[u8] { &v }
+pub extern fn slot(n: &mut u32, _k: Key) -> &mut u32 { &mut n }
+pub extern fn look(_p: &Parser, _v: &list) needs(&Abort, &Globals) { }
+extern fn seen(_n: &mut u32, _x: &u8) { }
+extern fn never(_n: &mut u32) { }
+pub extern fn finish(v: Foreign<list>, n: &mut u32) needs(Heap) { list_free(v, &mut n, seen) }
+"#,
+    );
+    success(w.run(&[
+        "build",
+        "--emit",
+        "header",
+        "-o",
+        "out.h",
+        "--trust-report",
+        "report.json",
+        "main.prvb",
+    ]));
+    let header = fs::read_to_string(w.0.join("out.h")).unwrap();
+    let (_, functions) = header.split_once("extern \"C\" {\n#endif\n").unwrap();
+    let (functions, _) = functions.split_once("#ifdef").unwrap();
+    // a function that asks for nothing of its own has no comment
+    let expected = r#"uint32_t mix(uint32_t x, bool y);
+/* The caller promises:
+ * - `out` points to as many valid values as its length says; nothing else reads or writes it during the call.
+ * - `from` points to as many valid values as its length says; nothing writes to it during the call.
+ * - `name` points to as many bytes of valid UTF-8 as its length says; nothing writes to it during the call.
+ * - `c` points to a text that ends with a zero byte; nothing writes to it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ */
+void fill(uint32_t *out, size_t out_len, const uint32_t *from, size_t from_len, const char *name, size_t name_len, const char *c);
+/* The caller promises:
+ * - `v` points to as many valid values as its length says; nothing writes to it during the call.
+ * - What is said above of the call holds for as long as the result is used.
+ */
+Slice_u8 first(const uint8_t *v, size_t v_len);
+/* The caller promises:
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - `k` has a valid value in each field.
+ * - What is said above of the call holds for as long as the result is used, which then points to valid values.
+ */
+uint32_t *slot(uint32_t *n, Key k);
+/* The caller promises:
+ * - `p` points to a live object that this library gave out; nothing writes to it during the call.
+ * - `v` points to a live object; nothing but its own library writes to it during the call.
+ * - The program may be ended during the call.
+ * - The library's global variables may be used during the call.
+ */
+void look(const struct Parser *p, const struct list *v);
+/* The caller promises:
+ * - `v` points to a live object that the caller hands over and does not use afterwards.
+ * - `n` points to a valid value; nothing else reads or writes it during the call.
+ * - No argument overlaps one that may be written to or is given away.
+ * - Memory may be allocated and freed during the call and at any time after it.
+ */
+void finish(struct list *v, uint32_t *n);
+"#;
+    assert_eq!(functions, expected);
+
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let callers = report["foreign_callers"].as_array().unwrap();
+    let names: Vec<_> = callers.iter().map(|c| c["symbol"].as_str()).collect();
+    // C has the address of `seen`, and no way to call `never`
+    let exported = ["mix", "fill", "first", "slot", "look", "finish"];
+    assert_eq!(
+        names.iter().flatten().copied().collect::<Vec<_>>(),
+        exported
+    );
+    assert_eq!(names.len(), exported.len() + 1);
+    let seen = callers.iter().find(|c| c["symbol"].is_null()).unwrap();
+    assert_eq!(seen["name"], "main::seen");
+    assert_eq!(seen["evidence"], "assumed");
+    assert_eq!(seen["promises"][0]["parameter"], "_n");
+    for c in callers.iter().filter(|c| c["symbol"].is_string()) {
+        for p in c["promises"].as_array().unwrap() {
+            assert!(functions.contains(p["says"].as_str().unwrap()), "{p}");
+        }
+    }
+    let imported = report["assumptions"].as_array().unwrap();
+    let imported = imported.iter().find(|a| a["name"] == "main::list_free");
+    let imported = imported.unwrap();
+    assert_eq!(imported["prototype_evidence"], "compiler");
+    assert_eq!(imported["evidence"], "assumed");
+}
+
+/// `foreign.report`: `trusted` before a struct of an import is a claim that
+/// nobody checks, so a report lists it and a dependency needs approval for it.
+#[test]
+fn a_claim_about_a_foreign_struct_is_reported_and_needs_approval() {
+    let w = Workspace::new();
+    let import = "import c \"list.h\" {\n\
+         pub trusted \"a list keeps nothing outside itself\" struct list;\n\
+         pub struct other;\n\
+         }\n";
+    w.write("list.h", "struct list; struct other;");
+    w.write("main.prvb", format!("{import}fn main() {{}}"));
+    success(w.run(&["check", "--trust-report", "report.json", "main.prvb"]));
+    let report: Value =
+        serde_json::from_slice(&fs::read(w.0.join("report.json")).unwrap()).unwrap();
+    let claims = report["claims"].as_array().unwrap();
+    // the one that std makes comes first
+    let [of_std, claim] = claims.as_slice() else {
+        panic!("{claims:?}")
+    };
+    assert_eq!(of_std["name"], "CStr");
+    assert_eq!(claim["name"], "list");
+    assert_eq!(claim["kind"], "any-thread");
+    assert_eq!(
+        claim["source"]["reason"],
+        "a list keeps nothing outside itself"
+    );
+    let input = claim["source"]["input"].as_u64().unwrap() as usize;
+    let path = report["inputs"][input]["path"].as_str().unwrap();
+    assert!(path.ends_with("main.prvb"), "{path}");
+
+    fs::create_dir_all(w.0.join("app/src")).unwrap();
+    fs::create_dir_all(w.0.join("hal/src")).unwrap();
+    w.write(
+        "hal/Proverb.toml",
+        "[package]\nname=\"hal\"\nversion=\"1.4.2\"",
+    );
+    w.write("hal/src/list.h", "struct list; struct other;");
+    w.write(
+        "hal/src/lib.prvb",
+        format!("{import}pub fn value() -> u32 {{ 42 }}"),
+    );
+    w.write("app/src/lib.prvb", "pub fn value() -> u32 { hal::value() }");
+    let manifest = |approval: &str| {
+        w.write(
+            "app/Proverb.toml",
+            format!("[package]\nname=\"app\"\n[dependencies]\nhal={{path=\"../hal\"{approval}}}"),
+        );
+    };
+    manifest("");
+    let missing = w.run(&["check", "app"]);
+    assert!(!missing.status.success(), "{}", text(&missing));
+    for part in ["P0905", "(trusted struct `list` in "] {
+        assert!(text(&missing).contains(part), "{}", text(&missing));
+    }
+    manifest(", trusted = \"=1.4.2\"");
+    success(w.run(&["check", "app"]));
+}
+
 #[test]
 fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     let w = Workspace::new();
@@ -4810,7 +4992,7 @@ fn dependency_trust_is_enforced_for_run_and_for_test_only_edges() {
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { 42u32 }
 "#,
     );
@@ -4853,7 +5035,7 @@ pub fn value() -> u32 { 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> i64; }
 pub fn value() -> u32 { let _ticks = clock(); 42u32 }
 "#,
     );
@@ -4863,7 +5045,7 @@ pub fn value() -> u32 { let _ticks = clock(); 42u32 }
     w.write(
         "hal/src/lib.prvb",
         r#"
-use "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
+import c "time.h" { trusted "matches the documented clock interface" fn clock() -> u32; }
 pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
 "#,
     );
@@ -4873,6 +5055,1248 @@ pub fn value() -> u32 { if clock() == 0u32 { 0u32 } else { 42u32 } }
         "{}",
         text(&contradicted),
     );
+}
+
+/// `main.prvb`, linked with `c.c`, returns 42 on every backend and profile.
+fn runs_with_c(w: &Workspace) {
+    use std::os::unix::fs::PermissionsExt;
+    success(
+        Command::new("cc")
+            .args(["-c", "c.c", "-o", "c.o"])
+            .current_dir(&w.0)
+            .output()
+            .unwrap(),
+    );
+    // the C compiler, with the object added where it links
+    let object = w.0.join("c.o");
+    w.write(
+        "cc",
+        format!(
+            "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+            object.display()
+        ),
+    );
+    fs::set_permissions(w.0.join("cc"), fs::Permissions::from_mode(0o755)).unwrap();
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w
+                .command(&[
+                    "run",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ])
+                .env("CC", w.0.join("cc"))
+                .output()
+                .unwrap();
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
+/// A borrow reaches a C function as an address, and a slice as an address and a
+/// length (`foreign.borrow`). C never sees a null for an empty one
+/// (`foreign.borrow.empty`), and a borrowed result is a pointer.
+#[test]
+fn borrows_reach_c_functions() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct pair { int32_t a, b; };
+int32_t first(const struct pair *p);
+int32_t *second(struct pair *p);
+int64_t sum(int32_t *xs, size_t n);
+void fill(void *p, size_t n);
+size_t zeros(const char *p, size_t n);
+size_t text(const char *p, size_t n, size_t *nulls);
+size_t wide(const uint64_t *p, size_t n);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "c.h"
+int32_t first(const struct pair *p) { return p->a; }
+int32_t *second(struct pair *p) { return &p->b; }
+int64_t sum(int32_t *xs, size_t n) { int64_t s = 0; while (n--) s += *xs++; return s; }
+void fill(void *p, size_t n) { for (char *c = p; n--; c++) *c = 7; }
+size_t zeros(const char *p, size_t n) { size_t s = 0; while (n--) s += !*p++; return s; }
+size_t text(const char *p, size_t n, size_t *nulls) { *nulls += !p; return n; }
+size_t wide(const uint64_t *p, size_t n) { return p && (uintptr_t)p % 8 == 0 ? n : 99; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"
+import c "c.h" {
+    #[derive(Copy)]
+    pub struct pair { a: i32, b: i32 }
+    trusted "reads a" fn first(p: &pair) -> i32;
+    trusted "b, a part of p" fn second(p: &mut pair) -> &mut i32;
+    trusted "adds, and writes to none" fn sum(xs: &[i32]) -> i64;
+    trusted "writes sevens" fn fill(xs: &mut [u8]);
+    trusted "counts zeros" fn zeros(xs: &[u8]) -> usize;
+    trusted "the length, and counts null" fn text(s: &str, nulls: &mut usize) -> usize;
+    trusted "the length, or 99 for an address no u64 has" fn wide(xs: &[u64]) -> usize;
+}
+fn main() -> u32 {
+    let mut p = pair { a: 1, b: 2 };
+    second(&mut p) = 40;
+    if first(&p) != 1 || p.b != 40 { return 1; }
+    let xs = [1i32, 2, 3];
+    if sum(&xs[..]) != 6 || sum(&xs[1..]) != 5 { return 2; }
+    let mut bytes = [0u8; 4];
+    fill(&mut bytes[1..3]);
+    if zeros(&bytes[..]) != 2 || bytes[1] != 7 { return 3; }
+    let mut nulls = 0usize;
+    if text(&"abc", &mut nulls) != 3 || text(&"", &mut nulls) != 0 || nulls != 0 { return 4; }
+    let none: [u64; 0] = [];
+    if wide(&none[..]) != 0 { return 5; }
+    42
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// Proverb lends and borrows an object that C makes, and proves with the
+/// logical fields of its declaration (`foreign.object.foreign`,
+/// `foreign.object.fields`).
+#[test]
+fn objects_of_c_are_borrowed() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct list *list_of(uint32_t *key);
+const struct list *list_shared(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+const int32_t *list_at(const struct list *v, size_t i);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static struct list one;
+struct list *list_of(uint32_t *key) { (void)key; return &one; }
+const struct list *list_shared(void) { return &one; }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+const int32_t *list_at(const struct list *v, size_t i) { return &v->x[i]; }
+"#,
+    );
+    let declarations = r#"
+import c "list.h" {
+    pub struct list { pub len: Nat }
+
+    trusted "the one list" fn list_of(key: &mut u32) -> &mut list;
+    trusted "the one list" fn list_shared() -> &list;
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "one item" fn list_at(v: &list, i: usize) -> &i32 needs(@(i < v.len));
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+fn fill(v: &mut list) -> i32 gives(@(final!(v).len === v.len + 2)) {{
+    list_push(&mut v, 40);
+    list_push(&mut v, 2);
+    list_at(&v, 1)
+}}
+fn length(v: &list) -> (n: usize) gives(@(n === v.len)) {{ list_len(&v) }}
+fn main() -> u32 {{
+    let mut key = 0u32;
+    let second = {{ let v = &mut list_of(&mut key); fill(&mut v) }};
+    if second == 2 && length(&list_shared()) == 2 {{ 42 }} else {{ 1 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    // equal fields do not make equal objects: C knows more than they say
+    for (body, proves) in [
+        ("needs(@(v === w)) gives(@(w === v)) {}", true),
+        ("needs(@(v.len === w.len)) gives(@(v === w)) {}", false),
+        ("gives(@(v === w)) {}", false),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}fn f(v: &list, w: &list) {body}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert_eq!(check.status.success(), proves, "{body}\n{}", text(&check));
+        assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
+    }
+}
+
+/// A permission ties a statement to the database that it points to. C sees
+/// neither the permission nor the number they share.
+#[test]
+fn objects_of_c_keep_others() {
+    let w = Workspace::new();
+    w.write(
+        "db.h",
+        r#"
+#include <stdint.h>
+struct db;
+struct stmt;
+struct db *db_open(int32_t rows);
+struct stmt *db_prepare(struct db *d);
+int32_t stmt_step(struct stmt *s);
+void stmt_end(struct stmt *s);
+int32_t db_close(struct db *d);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "db.h"
+struct db { int32_t rows, open; };
+struct stmt { struct db *of; };
+struct db *db_open(int32_t rows) {
+    struct db *d = malloc(sizeof *d);
+    d->rows = rows;
+    d->open = 0;
+    return d;
+}
+struct stmt *db_prepare(struct db *d) {
+    struct stmt *s = malloc(sizeof *s);
+    s->of = d;
+    d->open++;
+    return s;
+}
+int32_t stmt_step(struct stmt *s) { return s->of->rows--; }
+void stmt_end(struct stmt *s) { s->of->open--; free(s); }
+int32_t db_close(struct db *d) { int32_t open = d->open; free(d); return open; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::ffi::Foreign;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+struct Connected<id: Nat> { _seal: () }
+
+impl<id: Nat> Fungible for Connected<id> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+import c "db.h" {
+    trusted "a database keeps nothing outside itself"
+    struct db<id: Nat>;
+    trusted "a statement changes its database, for which each function takes the permission"
+    struct stmt<id: Nat>;
+
+    trusted "opens a database"
+    fn db_open(rows: i32) -> (id: Nat, right: Connected<id>, d: Foreign<db<id>>);
+    trusted "the statement keeps a pointer to the database"
+    fn db_prepare<id: Nat>(d: &mut db<id>) -> Foreign<stmt<id>> needs(&mut Connected<id>);
+    trusted "changes the database that the statement was made for"
+    fn stmt_step<id: Nat>(s: &mut stmt<id>) -> i32 needs(&mut Connected<id>);
+    trusted "ends the statement"
+    fn stmt_end<id: Nat>(s: Foreign<stmt<id>>) needs(&mut Connected<id>);
+    trusted "ends the database"
+    fn db_close<id: Nat>(d: Foreign<db<id>>) -> i32 needs(right: Connected<id>);
+}
+
+fn main() -> u32 {
+    let (id, mut right, mut d) = db_open(7);
+    let mut first = db_prepare(&mut d.get_mut());
+    let mut second = db_prepare(&mut d.get_mut());
+    let a = stmt_step(&mut first.get_mut());
+    let b = stmt_step(&mut second.get_mut());
+    stmt_end(first);
+    stmt_end(second);
+    let open = db_close(d);
+    if a == 7 && b == 6 && open == 0 { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C calls functions of Proverb with a context that it only passes on
+/// (`foreign.callback`, `foreign.callback.generic`): whatever the context is, C
+/// has one address that is not null.
+#[test]
+fn c_calls_back_with_a_context() {
+    let w = Workspace::new();
+    w.write(
+        "sort.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *));
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *));
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *));
+uint32_t c_twice(uint32_t x);
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "sort.h"
+void sort_by(uint32_t *items, size_t n, void *ctx,
+             bool (*less)(void *, const uint32_t *, const uint32_t *)) {
+    for (size_t i = 1; i < n; i++)
+        for (size_t j = i; j > 0 && less(ctx, &items[j], &items[j - 1]); j--) {
+            uint32_t t = items[j];
+            items[j] = items[j - 1];
+            items[j - 1] = t;
+        }
+}
+uint32_t each(const uint32_t *items, size_t n, void *ctx,
+              void (*f)(void *, const uint32_t *), void (*done)(void *)) {
+    if (!ctx) return 1;
+    for (size_t i = 0; i < n; i++) f(ctx, &items[i]);
+    if (done) done(ctx);
+    return 0;
+}
+int compare(uint32_t a, uint32_t b, int (*by)(const uint32_t *, const uint32_t *)) {
+    return by(&a, &b);
+}
+uint32_t c_twice(uint32_t x) { return 2 * x; }
+uint32_t apply(uint32_t (*f)(uint32_t), uint32_t x) { return f(x); }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "sort.h" {
+    trusted "calls less with ctx and two of the items, only during the call"
+    fn sort_by<C>(items: &mut [u32], ctx: &mut C, less: extern fn(&mut C, &u32, &u32) -> bool);
+    trusted "calls f with ctx and each item, and then done"
+    fn each<C>(items: &[u32], ctx: &mut C, f: extern fn(&mut C, &u32),
+               done: Option<extern fn(&mut C)>) -> u32;
+    trusted "calls by once"
+    fn compare(a: u32, b: u32, by: extern fn(&u32, &u32) -> i32) -> i32;
+    trusted "twice x" fn c_twice(x: u32) -> u32;
+    trusted "f of x" fn apply(f: extern fn(u32) -> u32, x: u32) -> u32;
+}
+
+pub trait Visit { fn item(&mut self, x: &u32); }
+extern fn visit<V: Visit>(v: &mut V, x: &u32) { v.item(&x) }
+
+struct Order<T> { calls: T, down: bool }
+extern fn ordered(o: &mut Order<u32>, a: &u32, b: &u32) -> bool {
+    o.calls = o.calls.wrapping_add(1);
+    if o.down { b < a } else { a < b }
+}
+
+struct Last { x: u32, ended: bool }
+impl Visit for Last { fn item(&mut self, x: &u32) { self.x = x; } }
+extern fn ended(l: &mut Last) { l.ended = true; }
+
+struct Nothing { }
+impl Visit for Nothing { fn item(&mut self, x: &u32) { } }
+
+#[derive(Phantom)]
+struct Silent { }
+impl Visit for Silent { fn item(&mut self, x: &u32) { } }
+
+impl Visit for (u32, u64) {
+    fn item(&mut self, x: &u32) {
+        self.0 = self.0.wrapping_add(x);
+        self.1 = self.1.wrapping_add(1);
+    }
+}
+// the two places of `t` need not lie side by side here
+fn total(items: &[u32], t: &mut (u32, u64)) -> u32 { each(&items, &mut t, visit, None) }
+
+extern fn by_value(a: &u32, b: &u32) -> i32 { if a < b { -1 } else if a == b { 0 } else { 1 } }
+extern fn next(x: u32) -> u32 { x.wrapping_add(1) }
+
+fn main() -> u32 {
+    let mut items = [3u32, 1, 2];
+    let mut o = Order { calls: 0u32, down: false };
+    sort_by(&mut items[..], &mut o, ordered);
+    let up = items[0] == 1 && items[1] == 2 && items[2] == 3 && o.calls > 0;
+    o.down = true;
+    sort_by(&mut items[..], &mut o, ordered);
+    let down = items[0] == 3 && items[2] == 1;
+
+    let mut last = Last { x: 0, ended: false };
+    let a = each(&items[..], &mut last, visit, Some(ended));
+    let mut nothing = Nothing { };
+    let b = each(&items[..], &mut nothing, visit, None);
+    let mut silent = Silent { };
+    let c = each(&items[..], &mut silent, visit, None);
+    let mut t = (0u32, 0u64);
+    let d = total(&items[..], &mut t);
+    let visited = a == 0 && b == 0 && c == 0 && d == 0
+        && last.x == 1 && last.ended && t.0 == 6 && t.1 == 3;
+
+    let f: extern fn(u32) -> u32 = c_twice;
+    let named = apply(f, 4) == 8 && apply(next, 4) == 5
+        && compare(1, 2, by_value) == -1 && compare(2, 2, by_value) == 0;
+    if up && down && visited && named { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// C keeps a context in a box and lends it to a callback later, and calls
+/// functions whose types its header writes out (`foreign.callback.type`).
+#[test]
+fn c_keeps_a_context_and_types_its_callbacks() {
+    let w = Workspace::new();
+    w.write(
+        "events.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct job;
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t));
+uint32_t fire(uint32_t n);
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t));
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "events.h"
+static void *kept;
+static uint32_t (*kept_run)(void *, uint32_t);
+void on_event(void *ctx, uint32_t (*run)(void *, uint32_t)) {
+    kept = ctx;
+    kept_run = run;
+}
+uint32_t fire(uint32_t n) { return kept_run(kept, n); }
+uint32_t with_job(struct job *j, uint32_t (*run)(struct job *, const char *, size_t)) {
+    return run(j, "four", 4);
+}
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"use std::alloc::Malloc;
+use std::boxed::Box;
+
+import c "events.h" {
+    trusted "keeps ctx, and lends it to run"
+    fn on_event<C>(ctx: Box<C, Malloc>, run: extern fn(&mut C, u32) -> u32);
+    trusted "calls run" fn fire(n: u32) -> u32;
+    trusted "calls run once" fn with_job(j: &mut job, run: extern fn(&mut job, &str) -> u32) -> u32;
+}
+
+struct job { sum: u32 }
+extern fn add(j: &mut job, n: u32) -> u32 {
+    j.sum = j.sum.wrapping_add(n);
+    j.sum
+}
+extern fn text(j: &mut job, s: &str) -> u32 {
+    j.sum = u32::truncate(s.len());
+    j.sum
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut j = job { sum: 1 };
+    let named = with_job(&mut j, text) == 4 && j.sum == 4;
+    on_event(Box::new(j).or_abort(), add);
+    let ran = fire(10) == 14 && fire(20) == 34;
+    if named && ran { 42 } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// A library gives out a table of functions, as the comparators of a database
+/// are, and Proverb code calls what is in it (`foreign.frame`).
+#[test]
+fn proverb_calls_the_functions_in_a_table_of_c() {
+    let w = Workspace::new();
+    w.write(
+        "order.h",
+        r#"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+struct order {
+    int32_t (*compare)(const uint8_t *, size_t, const uint8_t *, size_t);
+    void (*note)(void *, uint32_t);
+};
+struct order bytewise(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include "order.h"
+#include <string.h>
+static int32_t compare(const uint8_t *a, size_t n, const uint8_t *b, size_t m) {
+    int r = memcmp(a, b, n < m ? n : m);
+    return r ? (r < 0 ? -1 : 1) : (n > m) - (n < m);
+}
+static void note(void *sum, uint32_t by) { *(uint32_t *)sum += by; }
+struct order bytewise(void) { return (struct order){compare, note}; }
+"#,
+    );
+    w.write(
+        "main.prvb",
+        r#"import c "order.h" {
+    #[derive(Copy)]
+    pub struct order {
+        pub compare: extern fn(&[u8], &[u8]) -> i32,
+        pub note: extern fn(&mut u32, u32),
+    }
+    trusted "gives functions that keep to their types" fn bytewise() -> order;
+}
+
+fn compare(by: order, a: &[u8], b: &[u8], count: &mut u32) -> i32 {
+    let note = by.note;
+    note(&mut count, 20);
+    let compare = by.compare;
+    compare(&a, &b)
+}
+
+fn main() -> u32 {
+    let by = bytewise();
+    let mut n = 2u32;
+    let one = [1u8, 2];
+    let two = [1u8, 3];
+    let less = compare(by, &one[..], &two[..], &mut n) == -1;
+    let same = compare(by, &one[..], &one[..], &mut n) == 0;
+    if less && same { n } else { 1 }
+}
+"#,
+    );
+    runs_with_c(&w);
+}
+
+/// The structs that a header declares may hold arrays (`foreign.value.struct`).
+/// They cross as C passes them, in registers or in memory, both ways.
+#[test]
+fn structs_of_c_with_arrays_cross_by_value() {
+    let w = Workspace::new();
+    let header = r#"
+#include <stdint.h>
+struct tiny { uint8_t b[3]; };
+struct key { uint8_t bytes[4]; uint32_t n; };
+struct pair { uint64_t w[2]; };
+struct odd { uint16_t a[3]; uint8_t c; uint32_t d[2]; };
+struct grid { uint16_t cell[2][3]; int64_t at; uint8_t *text[2]; };
+struct large { uint8_t b[17]; struct key keys[2]; };
+struct tiny tiny_next(struct tiny t);
+struct key key_next(struct key k, uint32_t by);
+struct pair pair_swap(uint32_t a, struct pair p);
+struct odd odd_next(struct odd o);
+struct grid grid_next(struct grid g);
+uint8_t *grid_text(void);
+uint8_t grid_read(struct grid g);
+struct large large_next(struct large l, struct key k);
+"#;
+    w.write("arrays.h", header);
+    w.write(
+        "c.c",
+        r#"
+#include "arrays.h"
+struct tiny tiny_next(struct tiny t) { t.b[2] += t.b[0]; return t; }
+struct key key_next(struct key k, uint32_t by) { k.bytes[3] += k.bytes[1]; k.n += by; return k; }
+struct pair pair_swap(uint32_t a, struct pair p) {
+    uint64_t t = p.w[0];
+    p.w[0] = p.w[1] + a;
+    p.w[1] = t;
+    return p;
+}
+struct odd odd_next(struct odd o) { o.a[2] += o.c; o.d[1] += o.a[0]; return o; }
+struct grid grid_next(struct grid g) { g.cell[1][2] += g.cell[0][1]; g.at = -g.at; return g; }
+uint8_t *grid_text(void) { static uint8_t text = 7; return &text; }
+uint8_t grid_read(struct grid g) { return *g.text[0] + *g.text[1]; }
+struct large large_next(struct large l, struct key k) {
+    l.b[16] += 1;
+    l.keys[1] = k;
+    return l;
+}
+"#,
+    );
+    let source = r#"import c "arrays.h" {
+    #[derive(Copy)] pub struct tiny { b: [u8; 3] }
+    #[derive(Copy)] pub struct key { bytes: [u8; 4], n: u32 }
+    #[derive(Copy)] pub struct pair { w: [u64; 2] }
+    #[derive(Copy)] pub struct odd { a: [u16; 3], c: u8, d: [u32; 2] }
+    #[derive(Copy)] pub struct grid { cell: [[u16; 3]; 2], at: i64, text: [Ptr<u8>; 2] }
+    #[derive(Copy)] pub struct large { b: [u8; 17], keys: [key; 2] }
+    trusted "adds b[0] to b[2]" fn tiny_next(t: tiny) -> tiny;
+    trusted "adds bytes[1] to bytes[3], and by to n" fn key_next(k: key, by: u32) -> key;
+    trusted "swaps, and adds a to the first" fn pair_swap(a: u32, p: pair) -> pair;
+    trusted "adds c to a[2], and a[0] to d[1]" fn odd_next(o: odd) -> odd;
+    trusted "adds cell[0][1] to cell[1][2], and negates at" fn grid_next(g: grid) -> grid;
+    trusted "the address of a 7" fn grid_text() -> Ptr<u8>;
+    trusted "adds what text points to" fn grid_read(g: grid) -> u8;
+    trusted "adds 1 to b[16], and puts k in keys[1]" fn large_next(l: large, k: key) -> large;
+}
+
+fn main() -> u32 {
+    let t = tiny_next(tiny { b: [1, 2, 3] });
+    let k = key_next(key { bytes: [1, 2, 3, 4], n: 5 }, 6);
+    let p = pair_swap(1, pair { w: [10, 20] });
+    let o = odd_next(odd { a: [1, 2, 3], c: 4, d: [5, 6] });
+    let at = grid_text();
+    let g = grid_next(grid { cell: [[1, 2, 3], [4, 5, 6]], at: 9, text: [at, at] });
+    let l = large_next(large { b: [3; 17], keys: [k, k] }, key { bytes: [9, 8, 7, 6], n: 5 });
+    let first = t.b[0] == 1 && t.b[1] == 2 && t.b[2] == 4;
+    let second = k.bytes[0] == 1 && k.bytes[3] == 6 && k.n == 11;
+    let third = p.w[0] == 21 && p.w[1] == 10;
+    let fourth = o.a[2] == 7 && o.c == 4 && o.d[0] == 5 && o.d[1] == 7;
+    let fifth = g.cell[0][0] == 1 && g.cell[1][2] == 8 && g.at == -9
+        && grid_read(g) == 14;
+    let sixth = l.b[0] == 3 && l.b[16] == 4 && l.keys[0].n == 11 && l.keys[1].bytes[0] == 9
+        && l.keys[1].n == 5;
+    if first && second && third && fourth && fifth && sixth { 42 } else { 1 }
+}
+"#;
+    w.write("main.prvb", source);
+    runs_with_c(&w);
+    // the header has the last word on the length and the element
+    for (c, field) in [
+        ("uint8_t bytes[5]; uint32_t n;", "bytes"),
+        ("int8_t bytes[4]; uint32_t n;", "bytes"),
+        ("uint32_t bytes; uint32_t n;", "bytes"),
+    ] {
+        w.write(
+            "arrays.h",
+            header.replace("uint8_t bytes[4]; uint32_t n;", c),
+        );
+        let bad = w.run(&["check", "main.prvb"]);
+        let shown = text(&bad);
+        assert!(!bad.status.success(), "{c}: {shown}");
+        assert!(shown.contains("P0909") && shown.contains(field), "{shown}");
+    }
+}
+
+/// An object that C makes for Proverb to end (`foreign.own`,
+/// `foreign.own.cross`): it comes and goes as one pointer, in imports and in
+/// exports, and contracts follow its logical fields.
+#[test]
+fn objects_of_c_are_owned() {
+    let w = Workspace::new();
+    w.write(
+        "list.h",
+        r#"
+#include <stddef.h>
+#include <stdint.h>
+struct list;
+struct key { int32_t bits; };
+struct list *list_new(void);
+void list_push(struct list *v, int32_t x);
+size_t list_len(const struct list *v);
+int32_t list_last(const struct list *v);
+void list_free(void *v);
+void list_end(struct list *v);
+struct key *key_new(void);
+void key_free(struct key *k);
+int32_t left(void);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "list.h"
+struct list { size_t n; int32_t x[8]; };
+static int32_t alive;
+struct list *list_new(void) { alive++; return calloc(1, sizeof(struct list)); }
+void list_push(struct list *v, int32_t x) { v->x[v->n++] = x; }
+size_t list_len(const struct list *v) { return v->n; }
+int32_t list_last(const struct list *v) { return v->x[v->n - 1]; }
+void list_free(void *v) { alive--; free(v); }
+struct key *key_new(void) { struct key *k = malloc(sizeof *k); alive++; k->bits = 5; return k; }
+void key_free(struct key *k) { alive--; free(k); }
+int32_t left(void) { return alive; }
+extern struct list *pushed(struct list *v, int32_t x);
+extern size_t finish(struct list *v);
+int32_t drive(void) {
+    struct list *v = pushed(pushed(list_new(), 1), 2);
+    return finish(v) == 2 && alive == 0 ? 42 : 1;
+}
+"#,
+    );
+    let declarations = r#"
+use std::ffi::Foreign;
+
+import c "list.h" {
+    pub struct list { pub len: Nat }
+    #[derive(Copy)]
+    pub trusted "a key is one block of memory, and the C heap has its own lock"
+    struct key { pub bits: i32 }
+
+    trusted "an empty list" fn list_new() -> (v: Foreign<list>) gives(@(v.value().len === 0));
+    trusted "adds x" fn list_push(v: &mut list, x: i32) gives(@(final!(v).len === v.len + 1));
+    trusted "the count" fn list_len(v: &list) -> (n: usize) gives(@(n === v.len));
+    trusted "the last item" fn list_last(v: &list) -> i32 needs(@(0 < v.len));
+    trusted "ends the list" fn list_free(v: Foreign<list>);
+    trusted "a new key" fn key_new() -> Foreign<key>;
+    trusted "ends the key" fn key_free(k: Foreign<key>);
+    trusted "how many live" fn left() -> i32;
+    trusted "calls the two exports" fn drive() -> i32;
+}
+"#;
+    let exports = r#"
+pub extern fn pushed(v: Foreign<list>, x: i32) -> Foreign<list> {
+    let mut v = v;
+    list_push(&mut v.get_mut(), x);
+    v
+}
+pub extern fn finish(v: Foreign<list>) -> usize {
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}{exports}
+fn push_two(v: &mut Foreign<list>) gives(@(final!(v).value().len === v.value().len + 2)) {{
+    list_push(&mut v.get_mut(), 40);
+    list_push(&mut v.get_mut(), 2);
+}}
+fn counted() -> (n: usize) gives(@(n === 2)) {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let n = list_len(&v.get());
+    list_free(v);
+    n
+}}
+fn last() -> i32 {{
+    let mut v = list_new();
+    push_two(&mut v);
+    let x = list_last(&v.get());
+    list_free(v);
+    x
+}}
+fn bits() -> i32 {{
+    let mut k = key_new();
+    k.get_mut().bits = 9;
+    let b = k.get().bits;
+    key_free(k);
+    b
+}}
+fn main() -> u32 {{
+    if counted() != 2 || last() != 2 || bits() != 9 || left() != 0 {{ return 1; }}
+    if drive() == 42 {{ 42 }} else {{ 2 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "struct list;\n",
+        "struct list *pushed(struct list *v, int32_t x);",
+        "size_t finish(struct list *v);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for (code, expected) in [
+        // the duty to end it
+        (
+            "fn f() { let v = list_new(); }",
+            "P0311]: a linear value would be discarded here",
+        ),
+        (
+            "fn f(v: Foreign<list>) { list_free(v); list_free(v); }",
+            "P0310]: this value is no longer available",
+        ),
+        // only foreign code makes one
+        (
+            "fn f(v: &Foreign<list>) -> Ptr<list> { v.pointer }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
+        ),
+        (
+            "fn f(p: Ptr<list>) -> Foreign<list> { Foreign { pointer: p } }",
+            "P0204]: the field `pointer` of `Foreign` is visible only in its module",
+        ),
+        (
+            "struct mine { x: u32 } fn f(v: Foreign<mine>) -> Foreign<mine> { v }",
+            "P0335]: `Foreign` holds what foreign code made, and `mine` is a Proverb type",
+        ),
+        (
+            "fn f(v: &Foreign<u32>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
+        ),
+        (
+            "fn f<T>(v: &Foreign<T>) {}",
+            "P0335]: `Foreign` takes a type that an `import` declares",
+        ),
+        // C has no name for where a `Foreign` is kept
+        (
+            "pub extern fn f(v: &Foreign<list>) {}",
+            "parameter `v`: `Foreign<list>` has no name in C",
+        ),
+        (
+            "import c \"list.h\" { trusted \"t\" fn list_end(v: Foreign<key>); }",
+            "`Foreign<key>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An object of Proverb that C keeps and gives back (`foreign.own.cross`), and
+/// an owner that may be missing: each is one pointer.
+#[test]
+fn boxes_and_missing_owners_are_pointers_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "keep.h",
+        r#"
+#include <stdbool.h>
+#include <stdint.h>
+struct Parser;
+struct list;
+void keep(struct Parser *p);
+struct Parser *give_back(void);
+void *any(void *p);
+struct list *list_try(bool ok);
+int32_t list_end(struct list *v);
+int32_t *address(int32_t *p);
+void list_close(struct list *v);
+int32_t drive(void);
+"#,
+    );
+    w.write(
+        "c.c",
+        r#"
+#include <stdlib.h>
+#include "keep.h"
+struct list { int32_t x; };
+static struct Parser *kept;
+void keep(struct Parser *p) { kept = p; }
+struct Parser *give_back(void) { struct Parser *p = kept; kept = NULL; return p; }
+void *any(void *p) { return p; }
+struct list *list_try(bool ok) {
+    struct list *v = ok ? malloc(sizeof *v) : NULL;
+    if (v) v->x = 3;
+    return v;
+}
+int32_t list_end(struct list *v) { int32_t x = v ? v->x : 0; free(v); return x; }
+int32_t *address(int32_t *p) { return p; }
+extern struct Parser *parser_new(int32_t depth);
+extern int32_t parser_free(struct Parser *p);
+extern struct list *passed(struct list *v);
+int32_t drive(void) {
+    if (parser_free(NULL) != 0 || parser_free(parser_new(8)) != 8 || passed(NULL)) return 1;
+    return list_end(passed(list_try(true)));
+}
+"#,
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::ffi::Foreign;
+use std::perm::{Abort, Heap};
+
+pub struct Parser { depth: i32 }
+
+import c "keep.h" {
+    pub struct list;
+    trusted "keeps it until it is asked for" fn keep(p: Box<Parser, Malloc>);
+    trusted "gives what it kept, once" fn give_back() -> Option<Box<Parser, Malloc>>;
+    trusted "gives back what it takes" fn any(p: Option<Box<Parser, Malloc>>) -> Option<Box<Parser, Malloc>>;
+    trusted "a new list, or none" fn list_try(ok: bool) -> Option<Foreign<list>>;
+    trusted "ends the list, if there is one" fn list_end(v: Option<Foreign<list>>) -> i32;
+    trusted "gives back what it takes" fn address(p: Option<Ptr<i32>>) -> Option<Ptr<i32>>;
+    trusted "calls the exports" fn drive() -> i32;
+}
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+pub extern fn parser_new(depth: i32) -> Box<Parser, Malloc> needs(&Heap, &Abort) {{
+    Box::new(Parser {{ depth }}).or_abort()
+}}
+pub extern fn parser_free(p: Option<Box<Parser, Malloc>>) -> i32 {{ depth(p) }}
+pub extern fn passed(v: Option<Foreign<list>>) -> Option<Foreign<list>> {{ v }}
+
+fn depth(p: Option<Box<Parser, Malloc>>) -> i32 {{
+    match p {{ Some(b) => {{ b.into_inner().depth }} None => {{ 0 }} }}
+}}
+fn main() -> u32 needs(Heap, Abort) {{
+    if depth(give_back()) != 0 {{ return 1; }}
+    keep(Box::new(Parser {{ depth: 5 }}).or_abort());
+    if depth(any(give_back())) != 5 || depth(any(None)) != 0 {{ return 2; }}
+    if list_end(list_try(true)) != 3 || list_end(list_try(false)) != 0 {{ return 3; }}
+    match address(None) {{ Some(_) => {{ return 4; }} None => {{}} }}
+    if drive() == 3 {{ 42 }} else {{ 5 }}
+}}
+"#
+        ),
+    );
+    runs_with_c(&w);
+    // a box that C gives back is dropped, and freed, like any box
+    w.write(
+        "main.prvb",
+        format!("{declarations}fn f() {{ let p = give_back(); }}\nfn main() -> u32 {{ 42 }}\n"),
+    );
+    let check = w.run(&["check", "main.prvb"]);
+    assert!(check.status.success(), "{}", text(&check));
+    for (code, expected) in [
+        (
+            "fn f(p: Box<Parser, Malloc>) -> i32 { keep(p); p.get().depth }",
+            "P0310]: this value is no longer available",
+        ),
+        // a `Box` comes back alone
+        (
+            "import c \"keep.h\" { trusted \"t\" fn other() -> (p: Box<Parser, Malloc>, n: Nat); }",
+            "P0290]: a trusted declaration outside `std::boxed` cannot give `Box`",
+        ),
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: Option<Option<Ptr<u32>>>) {}",
+            "parameter `p`: `Option<Option<Ptr<u32>>>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: Box<(u32, u32), Malloc>) {}",
+            "parameter `p`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub struct Pair<T> { a: T } pub extern fn f(p: Box<Pair<u32>, Malloc>) {}",
+            "parameter `p`: `Pair<u32>` has no name in C",
+        ),
+        (
+            "import c \"keep.h\" { trusted \"t\" fn list_close(v: Box<Parser, Malloc>); }",
+            "`Box<Parser, Malloc>` does not match `struct list *`",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An exported function returns an `Option` or a `Result` to C as a struct of a
+/// tag and a union, which the generated header declares (`foreign.result`).
+#[test]
+fn options_and_results_are_structs_to_c() {
+    let w = Workspace::new();
+    w.write(
+        "drive.h",
+        "#include <stdint.h>\nuint32_t drive(const uint8_t *p, uint32_t n);\n",
+    );
+    let declarations = r#"
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+
+#[derive(Copy)]
+pub extern struct Point { x: u32, y: u64, z: u64 }
+pub struct Parser { depth: u32 }
+"#;
+    w.write(
+        "main.prvb",
+        format!(
+            r#"{declarations}
+import c "drive.h" {{
+    trusted "calls the exports" fn drive(p: &u8, n: u32) -> u32;
+}}
+
+pub extern fn first(d: &[u8]) -> Option<u8> {{ if d.len() == 0 {{ None }} else {{ Some(d[0]) }} }}
+pub extern fn trailer(d: &[u8]) -> Result<usize, u8> {{
+    if d.len() < 5 {{ Err(7) }} else {{ Ok(d.len() - 5) }}
+}}
+pub extern fn check(ok: bool) -> Result<(), ()> {{ if ok {{ Ok(()) }} else {{ Err(()) }} }}
+pub extern fn point(n: u32) -> Option<Point> {{
+    if n == 0 {{ None }} else {{ Some(Point {{ x: n, y: 9, z: 11 }}) }}
+}}
+pub extern fn nested(n: u32) -> Option<Result<u16, i64>> {{
+    if n == 0 {{ return None; }}
+    if n == 1 {{ Some(Ok(300)) }} else {{ Some(Err(-5)) }}
+}}
+pub extern fn address(p: Option<Ptr<u32>>) -> Result<Option<Ptr<u32>>, u8> {{ Ok(p) }}
+pub extern fn parser_new(depth: u32) -> Result<Box<Parser, Malloc>, u32> needs(&Heap, &Abort) {{
+    if depth == 0 {{ Err(42) }} else {{ Ok(Box::new(Parser {{ depth }}).or_abort()) }}
+}}
+// `Ok` is one pointer and `Err` holds nothing, yet it is no `Option`
+pub extern fn parser_check(p: Box<Parser, Malloc>) -> Result<Box<Parser, Malloc>, ()> {{ Ok(p) }}
+pub extern fn parser_free(p: Box<Parser, Malloc>) -> u32 {{ p.into_inner().depth }}
+
+// Proverb code gets the value itself
+fn inside(d: &[u8; 6]) -> u32 {{
+    match trailer(&d[..]) {{ Ok(n) => {{ if n == 1 {{ 1 }} else {{ 2 }} }} Err(_) => {{ 0 }} }}
+}}
+fn main() -> u32 {{
+    let bytes = [3u8, 1, 4, 1, 5, 9];
+    if inside(&bytes) != 1 {{ return 1; }}
+    drive(&bytes[0], 6)
+}}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef struct Option_u8 { uint8_t tag; union { uint8_t some; }; } Option_u8;",
+        "typedef struct Result_usize_u8 { uint8_t tag; union { size_t ok; uint8_t err; }; } Result_usize_u8;",
+        "typedef struct Result_unit_unit { uint8_t tag; } Result_unit_unit;",
+        "union { Result_u16_i64 some; }; } Option_Result_u16_i64;",
+        "union { struct Parser *ok; uint32_t err; }; } Result_Box_Parser_u32;",
+        "Option_u8 first(const uint8_t *d, size_t d_len);",
+        "#define PROVERB_Option_u8\n",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    for name in ["Option_Point", "Result_Box_Parser_unit"] {
+        assert!(!header.contains(&format!("PROVERB_{name}")), "{header}");
+    }
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(const uint8_t *p, uint32_t n) {
+    Option_u8 a = first(p, n);
+    if (a.tag != 0 || a.some != 3 || first(p, 0).tag != 1) return 2;
+    Result_usize_u8 b = trailer(p, n), c = trailer(p, 2);
+    if (b.tag != 0 || b.ok != 1 || c.tag != 1 || c.err != 7) return 3;
+    if (check(true).tag != 0 || check(false).tag != 1) return 4;
+    Option_Point q = point(8);
+    if (q.tag != 0 || q.some.x != 8 || q.some.y != 9 || q.some.z != 11 || point(0).tag != 1) return 5;
+    Option_Result_u16_i64 x = nested(1), y = nested(2);
+    if (nested(0).tag != 1 || x.tag != 0 || x.some.tag != 0 || x.some.ok != 300) return 6;
+    if (y.tag != 0 || y.some.tag != 1 || y.some.err != -5) return 7;
+    uint32_t word = 0;
+    if (address(&word).ok != &word || address(NULL).tag != 0 || address(NULL).ok) return 8;
+    Result_Box_Parser_u32 none = parser_new(0), some = parser_new(42);
+    if (none.tag != 1 || none.err != 42 || some.tag != 0) return 9;
+    Result_Box_Parser_unit same = parser_check(some.ok);
+    if (same.tag != 0 || same.ok != some.ok) return 10;
+    return parser_free(same.ok);
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        // nothing is said about how one lies in memory
+        (
+            "pub extern fn f(p: Option<u32>) {}",
+            "parameter `p`: `Option<u32>` crosses only as a result",
+        ),
+        (
+            "pub extern fn f(p: &mut Result<u32, ()>) {}",
+            "parameter `p`: `Result<u32, ()>` crosses only as a result",
+        ),
+        (
+            "#[derive(Copy)] pub extern struct S { a: Option<u32> }",
+            "field `a`: `Option` cannot cross to foreign code by value",
+        ),
+        (
+            "pub extern fn f() -> Option<(u32, u32)> { None }",
+            "result: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "pub extern fn f() -> Result<u32, Parser> { Ok(1) }",
+            "result: `Parser` crosses only behind a pointer",
+        ),
+        (
+            "pub extern fn f() -> Option<u8> { None } pub extern struct Option_u8 { a: u32 }",
+            "P0331]: the C header has one name, `Option_u8`, for two things",
+        ),
+    ] {
+        w.write(
+            "main.prvb",
+            format!("{declarations}{code}\nfn main() -> u32 {{ 42 }}\n"),
+        );
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
+}
+
+/// An `extern enum` (`foreign.value.enum`) is its tag to C, or a struct of its
+/// tag and a union, wherever a plain value stands.
+#[test]
+fn extern_enums_are_tags_and_structs_to_c() {
+    let w = Workspace::new();
+    w.write("drive.h", "#include <stdint.h>\nuint32_t drive(void);\n");
+    // `u8` numbers 256 variants
+    let many: Vec<_> = (0..256).map(|i| format!("V{i}")).collect();
+    let many = many.join(", ");
+    w.write(
+        "main.prvb",
+        format!(
+            r#"
+import c "drive.h" {{ trusted "calls the exports" fn drive() -> u32; }}
+
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind {{ Deletion, Value }}
+#[repr(i64)] #[derive(Copy)]
+pub extern enum Wide {{ A, B, C }}
+#[repr(C, u8)] #[derive(Copy)]
+pub extern enum Shape {{ Dot, FarAway(u64), Pair(u16, Kind), Placed(Point) }}
+#[derive(Copy)]
+pub extern struct Point {{ x: u32, kind: Kind, hidden: Hidden }}
+#[repr(u16)] #[derive(Copy)]
+extern enum Hidden {{ No, Yes }}
+#[repr(C, usize)] #[derive(Copy)]
+pub extern enum Large {{ None, Some(u8) }}
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Many {{ {many} }}
+
+pub extern fn other(k: Kind) -> Kind {{
+    match k {{ Kind::Value => Kind::Deletion, Kind::Deletion => Kind::Value }}
+}}
+pub extern fn flip(k: &mut Kind) {{ k = other(k); }}
+pub extern fn wide(w: Wide) -> u32 {{ match w {{ Wide::A => 1, Wide::B => 2, Wide::C => 3 }} }}
+pub extern fn second(ks: &[Kind]) -> Option<Kind> {{
+    if ks.len() < 2 {{ None }} else {{ Some(ks[1]) }}
+}}
+pub extern fn check(n: u32) -> Result<u32, Kind> {{ if n == 0 {{ Err(Kind::Value) }} else {{ Ok(n) }} }}
+pub extern fn shape(n: u32) -> Shape {{
+    if n == 0 {{ return Shape::Dot; }}
+    if n == 1 {{ return Shape::FarAway(1 << 40); }}
+    if n == 2 {{ return Shape::Pair(500, Kind::Value); }}
+    Shape::Placed(Point {{ x: n, kind: Kind::Value, hidden: Hidden::Yes }})
+}}
+pub extern fn sum(s: Shape) -> u64 {{
+    match s {{
+        Shape::Dot => 0,
+        Shape::FarAway(n) => n,
+        Shape::Pair(a, k) => {{ let n = match k {{ Kind::Value => 1, Kind::Deletion => 0 }}; (a as u64).wrapping_add(n) }}
+        Shape::Placed(p) => {{ let n = match p.hidden {{ Hidden::Yes => 1, Hidden::No => 0 }}; (p.x as u64).wrapping_add(n) }}
+    }}
+}}
+pub extern fn large(l: &Large) -> u32 {{ match l {{ Large::None => 0, Large::Some(n) => n as u32 }} }}
+pub extern fn many(m: Many) -> u32 {{ match m {{ Many::V0 => 1, Many::V255 => 2, _ => 3 }} }}
+
+fn main() -> u32 {{ drive() }}
+"#
+        ),
+    );
+    success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+    let header = std::fs::read_to_string(w.0.join("out.h")).unwrap();
+    for line in [
+        "typedef uint8_t Kind;",
+        "enum { Kind_Deletion = 0, Kind_Value = 1 };",
+        "typedef int64_t Wide;",
+        "Kind other(Kind k);",
+        "void flip(Kind *k);",
+        "Option_Kind second(const Kind *ks, size_t ks_len);",
+        "union { Kind some; }; } Option_Kind;",
+        "union { uint32_t ok; Kind err; }; } Result_u32_Kind;",
+        " far_away;\n",
+        " _0; Kind _1; } pair;\n",
+        "uint64_t sum(Shape s);",
+    ] {
+        assert!(header.contains(line), "no `{line}` in\n{header}");
+    }
+    assert!(!header.contains("Hidden"), "{header}");
+    w.write(
+        "c.c",
+        r#"
+#include "out.h"
+#include "drive.h"
+uint32_t drive(void) {
+    Kind k = Kind_Value, ks[2] = {Kind_Deletion, Kind_Value};
+    if (sizeof(Kind) != 1 || sizeof(Wide) != 8 || sizeof(Shape) != 16) return 2;
+    flip(&k);
+    if (k != Kind_Deletion || other(k) != Kind_Value) return 3;
+    if (wide(Wide_A) != 1 || wide(Wide_C) != 3) return 4;
+    if (second(ks, 2).some != Kind_Value || second(ks, 1).tag != 1) return 5;
+    if (check(0).err != Kind_Value || check(9).ok != 9) return 6;
+    Shape dot = shape(0), far = shape(1), pair = shape(2), placed = shape(7);
+    if (dot.tag != Shape_Dot || far.tag != Shape_FarAway || far.far_away != 1ull << 40) return 7;
+    if (pair.pair._0 != 500 || pair.pair._1 != Kind_Value) return 8;
+    if (placed.placed.x != 7 || placed.placed.kind != Kind_Value) return 9;
+    if (sum(dot) != 0 || sum(far) != 1ull << 40 || sum(pair) != 501 || sum(placed) != 8) return 10;
+    Large l = {.tag = Large_Some, .some = 200};
+    if (sizeof l != 16 || large(&l) != 200) return 11;
+    if (many(Many_V0) != 1 || many(Many_V255) != 2 || many(Many_V128) != 3) return 12;
+    return 42;
+}
+"#,
+    );
+    runs_with_c(&w);
+    for (code, expected) in [
+        (
+            "#[derive(Copy)] extern enum E { A, B }",
+            "an `extern enum` names the type of its tag with `repr`",
+        ),
+        (
+            "#[repr(u8)] extern enum E { A, B }",
+            "extern types must be Copy",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
+            "P0296]: a variant of `E` has a payload",
+        ),
+        (
+            "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
+            "P0296]: a tag cannot be a `u128`",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] extern enum E { }",
+            "P0296]: `E` has no variant",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
+            "P0296]: `E` is not an `extern enum`",
+        ),
+        (
+            "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
+            "variant `B`: `(u32, u32)` cannot cross to foreign code",
+        ),
+        (
+            "#[repr(u8)] #[derive(Copy)] pub extern enum E { A } #[derive(Copy)] pub extern struct E_A { x: u32 }",
+            "P0331]: the C header has one name, `E_A`, for two things",
+        ),
+    ] {
+        w.write("main.prvb", format!("{code}\nfn main() -> u32 {{ 42 }}\n"));
+        let check = w.run(&["check", "main.prvb"]);
+        assert!(
+            !check.status.success() && text(&check).contains(expected),
+            "{code}\n{}",
+            text(&check)
+        );
+    }
 }
 
 /// `_` knows that equal structs have equal fields, where a goal or a fact
@@ -4910,6 +6334,197 @@ fn equal_structs_have_equal_fields() {
         assert!(proves || text(&check).contains("P0312"), "{}", text(&check));
     }
 }
+
+/// What a borrow may differ in from its header, and what an error says about
+/// the rest (`foreign.borrow.header`).
+#[test]
+fn a_borrow_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stddef.h>\n#include <stdint.h>\nstruct pair { int32_t a, b; };\n\
+         int32_t one(int32_t *p);\nconst void *any(void *p);\nint32_t *lend(struct pair *p);\n\
+         void bytes(const signed char *p, size_t n, void *q, size_t m);\n\
+         void items(int32_t *p, size_t n);\nvoid ints(const int32_t *p, int n);\n\
+         size_t find(const char *p, size_t n, int (*test)(int, int));\n",
+    );
+    let check = |declarations: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\n#[derive(Copy)] pub struct pair {{ a: i32, b: i32 }}\n{declarations}\n}}\nfn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check(
+        "trusted \"t\" fn one(p: &i32) -> i32;\n\
+         trusted \"t\" fn any(p: &pair) -> &pair;\n\
+         trusted \"t\" fn lend(p: &mut pair) -> &mut i32;\n\
+         trusted \"t\" fn bytes(p: &[u8], q: &mut [u8]);\n\
+         trusted \"t\" fn items(p: &[i32]);",
+    ));
+    for (declaration, expected) in [
+        (
+            "one(p: &u32) -> i32",
+            vec!["`&u32` does not match `int32_t *`"],
+        ),
+        // a parameter that is no borrow has the header's type and no other
+        (
+            "one(p: &i32) -> i64",
+            vec![
+                "`one` does not have this prototype",
+                "`c.h` has `int32_t one(int32_t *)`",
+            ],
+        ),
+        (
+            "lend(p: &mut pair) -> &mut u32",
+            vec!["`&mut u32` does not match `int32_t *`"],
+        ),
+        (
+            "any(p: &mut pair) -> &mut pair",
+            vec!["`&mut pair` does not match `const void *`"],
+        ),
+        (
+            "bytes(p: &mut [u8], q: &[u8])",
+            vec!["`&mut [u8]` does not match `const signed char *`"],
+        ),
+        ("items(p: &str)", vec!["`&str` does not match `int32_t *`"]),
+        (
+            "items(p: &i32)",
+            vec![
+                "`items` does not have this prototype",
+                "`c.h` has `void items(int32_t *, size_t)`",
+            ],
+        ),
+        (
+            "ints(p: &[i32])",
+            vec!["the length of a slice is a `size_t`, and `ints` takes `int`"],
+        ),
+        (
+            "find(p: &str, n: usize) -> usize",
+            vec![
+                "`find` does not have this prototype",
+                "`c.h` has `size_t find(",
+            ],
+        ),
+        (
+            "absent(p: &str) -> usize",
+            vec!["`absent` does not have this prototype"],
+        ),
+        (
+            "lend(p: &mut pair) -> &[i32]",
+            vec!["a C function cannot return a borrowed slice or text"],
+        ),
+    ] {
+        let out = check(&format!("trusted \"t\" fn {declaration};"));
+        assert!(!out.status.success(), "{declaration}");
+        for e in expected {
+            assert!(text(&out).contains(e), "{declaration}\n{}", text(&out));
+        }
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
+/// The type of a callback in a header (`foreign.callback.type`): where it writes
+/// out what a `void *` stands for, only the name of a function has that type.
+#[test]
+fn a_callback_is_checked_against_its_header() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\nstruct state;\n\
+         typedef bool (*test)(void *, const int32_t *);\n\
+         void each(void *ctx, void (*f)(void *, const int32_t *));\n\
+         bool any(void *ctx, test f);\n\
+         void posted(void *ctx, void (*f)(struct state *, int32_t));\n\
+         void number(void *ctx, void (*f)(size_t, int32_t));\n\
+         void fixed(void *ctx, void (*f)(const struct state *, int32_t));\n\
+         void maybe(void (*f)(int32_t));\n\
+         void sort(void *ctx, void (*f)(void *, const void *));\n\
+         void items(void (*f)(const int32_t *, size_t));\n",
+    );
+    let check = |declaration: &str, body: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                "import c \"c.h\" {{\ntrusted \"t\" fn {declaration};\n}}\n\
+                 extern fn seen<T>(_c: &mut T, _x: &i32) {{ }}\n\
+                 extern fn found(_c: &mut u64, _x: &i32) -> bool {{ true }}\n\
+                 extern fn told(_c: &mut u64, _x: i32) {{ }}\n\
+                 extern fn one(_x: i32) {{ }}\n\
+                 extern fn all(_x: &[i32]) {{ }}\n\
+                 fn main() -> u32 {{ let mut n = 0u64; {body} 42 }}\n"
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    let each = "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32))";
+    let posted = "posted<C>(ctx: &mut C, f: extern fn(&mut C, i32))";
+    let maybe = "maybe(f: Option<extern fn(i32)>)";
+    let variable = "let f: extern fn(&mut u64, i32) = told; posted(&mut n, f);";
+    for (declaration, body) in [
+        (each, "each(&mut n, seen);"),
+        // C's type is the one that every such pointer has
+        (
+            "sort<C>(ctx: &mut C, f: extern fn(&mut C, &i32))",
+            "let f: extern fn(&mut u64, &i32) = seen; sort(&mut n, f);",
+        ),
+        (
+            "any<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool) -> bool",
+            "let _ = any(&mut n, found);",
+        ),
+        // what `C` stands for may be behind any pointer
+        (posted, "posted(&mut n, told);"),
+        (maybe, "maybe(Some(one)); maybe(None);"),
+        ("items(f: extern fn(&[i32]))", "items(all);"),
+    ] {
+        success(check(declaration, body));
+    }
+    for (declaration, body, expected) in [
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &u32))",
+            "",
+            "`extern fn(&mut C, &u32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &i32) -> bool)",
+            "",
+            "`extern fn(&mut C, &i32) -> bool` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "each<C>(ctx: &mut C, f: extern fn(&mut C, &mut i32))",
+            "",
+            "`extern fn(&mut C, &mut i32)` does not match `void (*)(void *, const int32_t *)`",
+        ),
+        (
+            "items(f: extern fn(&i32))",
+            "",
+            "`extern fn(&i32)` does not match `void (*)(const int32_t *, size_t)`",
+        ),
+        (
+            "number<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(size_t, int32_t)`",
+        ),
+        (
+            "fixed<C>(ctx: &mut C, f: extern fn(&mut C, i32))",
+            "",
+            "`extern fn(&mut C, i32)` does not match `void (*)(const struct state *, int32_t)`",
+        ),
+        (
+            posted,
+            variable,
+            "this argument does not have the C type that `posted` takes",
+        ),
+    ] {
+        let out = check(declaration, body);
+        assert!(!out.status.success(), "{declaration} {body}");
+        assert!(text(&out).contains(expected), "{}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{}", text(&out));
+    }
+}
+
 /// `const Ptr<T>` in an import block is C's `const T *`, which the header
 /// check compares exactly; the mark adds no type (D126, M1-615).
 #[test]
@@ -4922,8 +6537,8 @@ fn a_const_mark_spells_a_pointer_to_const() {
     let import = |params: &str| {
         format!(
             "use std::ffi::{{c_char, c_int}};\n\
-             use \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
-             use \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
+             import c \"string.h\" {{ trusted \"C standard\" fn strlen(s: {params}) -> usize; }}\n\
+             import c \"unistd.h\" {{ trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: const Ptr<Ptr<c_char>>) -> c_int; }}\n\
              fn main() -> u32 {{ 42u32 }}\n"
         )
     };
@@ -4939,7 +6554,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark on the inner pointer is `const char **`, not `char *const *`
     let inner = check(
         "use std::ffi::{c_char, c_int};\n\
-         use \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
+         import c \"unistd.h\" { trusted \"POSIX\" fn execv(path: const Ptr<c_char>, argv: Ptr<const Ptr<c_char>>) -> c_int; }\n\
          fn main() -> u32 { 42u32 }\n",
     );
     assert!(
@@ -4950,7 +6565,7 @@ fn a_const_mark_spells_a_pointer_to_const() {
     // the mark outside an import block, and on a type that is not `Ptr`
     for source in [
         "use std::ffi::c_char;\nfn length(s: const Ptr<c_char>) -> usize { 0usize }\nfn main() -> u32 { 42u32 }\n",
-        "use std::ffi::c_int;\nuse \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
+        "use std::ffi::c_int;\nimport c \"stdlib.h\" { trusted \"C standard\" fn abs(n: const c_int) -> c_int; }\nfn main() -> u32 { 42u32 }\n",
     ] {
         let misused = check(source);
         assert!(
@@ -5301,6 +6916,30 @@ fn chapter13_root_grants_are_exclusive_to_external_entry() {
 }
 
 #[test]
+fn a_file_that_is_not_a_program_hides_the_errors_that_follow_from_it() {
+    let w = Workspace::new();
+    w.write(
+        "Proverb.toml",
+        "[package]\nname = \"broken\"\nversion = \"0.1.0\"\n",
+    );
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "mod a; mod b;");
+    w.write(
+        "src/b.prvb",
+        "use super::a::inner::f; fn g() -> u32 { f() }",
+    );
+    let inner = "pub mod inner { pub fn f() -> u32 { 1u32 } }";
+    w.write("src/a.prvb", format!("{inner} fn h( -> u32 {{ 1u32 }}"));
+    let out = w.run(&["check", "--lib"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out).contains("P0010"), "{}", text(&out));
+    assert!(!text(&out).contains("P0103"), "{}", text(&out));
+    assert!(!text(&out).contains("src/b.prvb"), "{}", text(&out));
+    w.write("src/a.prvb", format!("{inner} fn h() -> u32 {{ 1u32 }}"));
+    success(w.run(&["check", "--lib"]));
+}
+
+#[test]
 fn chapter13_reports_the_admitted_environment_and_actual_grants() {
     let w = Workspace::new();
     w.write(
@@ -5431,7 +7070,7 @@ fn chapter13_accounts_for_declarations_before_export() {
         ("fn claim() -> u32; fn call() -> u32 { claim() }", "P0115"),
         ("fn later() -> u32 { .. }", "P0111"),
         (
-            r#"use "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
+            r#"import c "cache.h" { fn reset_cache(); } fn f() { reset_cache(); }"#,
             "P0231",
         ),
     ] {
@@ -5448,7 +7087,7 @@ fn chapter13_accounts_for_declarations_before_export() {
     w.write("cache.h", "void unused(void);\n");
     w.write(
         "main.prvb",
-        r#"use "cache.h" { fn unused(); } fn main() {}"#,
+        r#"import c "cache.h" { fn unused(); } fn main() {}"#,
     );
     success(w.run(&args));
 }
@@ -6362,7 +8001,7 @@ fn chapter13_requires_consumption_before_automatic_field_cleanup() {
     let ticket = "#[derive(!Discard)] struct Ticket { id: u32 }";
     for body in [
         "fn lose(t: Ticket) {}",
-        "struct Auto { t: Ticket } impl Drop for Auto { fn drop(&mut self) {} }",
+        "struct Auto { t: Ticket } impl Drop for Auto { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write("main.prvb", format!("{ticket}\n{body}"));
         let out = w.run(&args);
@@ -6734,8 +8373,8 @@ fn a_program_in_memory_calls_the_c_library() {
         w.write(
             "src/main.prvb",
             format!(
-                r#"use "ctype.h" {{ trusted "C standard" fn {change}(c: i32) -> i32; }}
-                use "stdio.h" {{ trusted "C standard" fn putchar(c: i32) -> i32; }}
+                r#"import c "ctype.h" {{ trusted "C standard" fn {change}(c: i32) -> i32; }}
+                import c "stdio.h" {{ trusted "C standard" fn putchar(c: i32) -> i32; }}
                 #[derive(Copy)] struct Pair {{ left: f32, right: f64 }}
                 fn bits(p: &Pair) -> bool {{
                     p.left.to_bits() == 0x7fc12345u32
@@ -7485,6 +9124,8 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
     for signature in [
         "<t: ThreadId>() needs(&Current<t>)",
         "<t: ThreadId>() needs(Heap, &Current<t>, Abort)",
+        "() needs(&mut Suspend, Spawn)",
+        "<t: ThreadId>() needs(&mut Suspend, Heap, &Current<t>)",
     ] {
         edit(signature);
         success(w.run(&["test"]));
@@ -7509,6 +9150,11 @@ fn an_entry_asks_only_for_the_thread_it_runs_on() {
             "<t: ThreadId>() needs(&Current<t>, &Heap)",
             "takes its roots by value",
             "takes its roots by value",
+        ),
+        (
+            "() needs(&Suspend)",
+            "takes `Suspend` with `&mut`",
+            "takes `Suspend` with `&mut`",
         ),
         (
             "<t: ThreadId>() needs(Current<t>)",
@@ -8373,6 +10019,7 @@ struct Countdown { n: usize }
 impl Iterator for Countdown {
     type Item = usize;
     type Needs = ();
+    type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         if decide!(b.n === 0) { item === None && a === b }
         else { item === Some(b.n) && a.n + 1 === b.n }
@@ -8383,7 +10030,7 @@ impl Iterator for Countdown {
         a: ModelOf<Self>, w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, item, a))))
         -> @(unfold!(Self::within(o, a))) { if decide!(b.n === 0) { _ } else { _ } }
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: self.n == 0 { None }
@@ -9671,7 +11318,7 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
     let args = ["test", "--session", "--timings"];
     let command = w.command(&args);
     let (mut child, mut request) = live_session(command, w.0.join("stderr"));
-    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
+    let (kept, own) = ((1, 0), (1, 1));
     let same = "n.wrapping_add(6u32)";
     w.write("src/lib.prvb", file("mod inner;", same));
     w.write("src/inner.prvb", file("", same));
@@ -9704,9 +11351,9 @@ fn chapter13_live_callbacks_follow_edits_in_other_functions() {
             (
                 "apply([n] |x| x.wrapping_add(n)).wrapping_add(4u32)",
                 true,
-                new,
+                own,
             ),
-            ("n.wrapping_add(6u32)", true, new),
+            ("n.wrapping_add(6u32)", true, kept),
             ("n.wrapping_add(5u32)", false, kept),
             ("n.wrapping_add(6u32)", true, kept),
         ] {
@@ -9888,28 +11535,41 @@ fn chapter13_live_callbacks_follow_edits_of_declarations() {
             kept,
         ),
         (&[], base, kept),
-        // another name of the function that callers are expanded with
-        (&[("tail", "use self::apply as given;")], base, new),
-        (&[], base, new),
+        // another name of the function that takes a callback
+        (&[("tail", "use self::apply as given;")], base, kept),
+        (&[], base, kept),
         // another test, in front of the one that writes a callback
         (&[("head", "#[test] fn totally() {}")], base, kept),
         (&[], base, kept),
         // Functions change places. The one that is in front now is as if
-        // written anew: `user`, which is expanded together with another
-        // function, then `plain`, which the test calls.
+        // written anew: `user`, which writes a callback, then `plain`, which
+        // the test calls.
         (
             &[
                 ("plain", "fn user(n: u32) -> u32 { apply([n] |x| x.wrapping_mul(n)) }"),
                 ("user", "fn plain(n: u32) -> u32 { n.wrapping_add(1u32) }"),
             ],
             base,
-            new,
+            own,
         ),
         (&[], base, [(1, 1), (1, 0)]),
-        // what every caller is expanded with, and a type
+        // the body of what takes a callback, then its signature with the
+        // caller, and a type
         (
             &[("apply", "fn apply(f: |u32| -> u32) -> u32 { f(3u32) }")],
             base + 5,
+            own,
+        ),
+        (&[], base, own),
+        (
+            &[
+                ("apply", "fn apply(f: |u32, u32| -> u32) -> u32 { f(2u32, 1u32) }"),
+                (
+                    "user",
+                    "fn user(n: u32) -> u32 { apply([n] |x, y| x.wrapping_mul(n).wrapping_add(y)) }",
+                ),
+            ],
+            base + 1,
             new,
         ),
         (&[], base, new),
@@ -9949,16 +11609,16 @@ fn chapter13_live_callbacks_report_the_places_of_the_edited_file() {
     };
     let args = ["test", "--session", "--timings"];
     let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
-    let (kept, new) = ((1, 0), (0, 1));
+    let (kept, new, own) = ((1, 0), (0, 1), (1, 1));
     let closure = "apply([n, f] |x| { let _x = x; f(n) == 2u32 })";
     let spaced = "apply([n, f] |x| {\n\n let _x = x;   f(n) == 2u32 })";
     for (edited, closure, expansions) in [
         ("n", closure, new),
         ("n.wrapping_add(1u32)", closure, kept),
         ("let m = n;\n\n m", closure, kept),
-        ("let m = n;\n\n m", spaced, new),
+        ("let m = n;\n\n m", spaced, own),
         ("n", spaced, kept),
-        ("n", closure, new),
+        ("n", closure, own),
     ] {
         let text = file(edited, closure);
         w.write("src/lib.prvb", &text);
@@ -12121,6 +13781,17 @@ fn packages_reach_their_verdicts(topic: &str, pending: &[&str]) -> usize {
     results.len()
 }
 
+/// RFC 0159 permits the two cases with a member's own logical
+/// parameter to remain pending while they stop at P0300.
+#[test]
+fn type_level_packages_reach_their_verdicts() {
+    let pending = [
+        "member-parameter.accept.json",
+        "member-parameter-at-record.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("type-levels", &pending), 18);
+}
+
 /// Owner decision 10: the source prelude stays fixed, so the proof-slot
 /// examples import `pow2`, and each names its library root. Every
 /// example the parser reads is checked as a package: an accepted one
@@ -12643,6 +14314,13 @@ logic fn pair_empty(
 #[test]
 fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
+}
+
+/// RFC 0201's examples: terms that the facts make equal are the same to a
+/// hole, and where that stops.
+#[test]
+fn equal_term_packages_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("equal-terms", &[]), 15);
 }
 
 /// RFC 0002's examples. The two over a `using` block wait for scopes of
@@ -13176,7 +14854,7 @@ fn ambient_entries_are_checked_empty_constructors() {
         "#[derive(Ambient)] pub enum Key { K }",
         "fn bad<T: Ambient>(_x: T) {}",
         "#[derive(Ambient, !Discard)] pub struct Key {}",
-        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { fn drop(&mut self) {} }",
+        "#[derive(Ambient)] pub struct Key {} impl Drop for Key { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }",
     ] {
         w.write(
             "main.prvb",
@@ -14470,35 +16148,65 @@ fn main() -> u32 {
 }
 
 #[test]
-fn callback_loans_exclusive_group_requires_a_single_place() {
+fn callback_loans_exclusive_group_in_one_place_or_in_parts() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"exclusive_group\"\n");
     let source = r#"
 fn borrow() needs(_g: &mut ((), ((), ()))) {}
 fn forward() needs(g: &mut ((), ((), ()))) { borrow() # (&mut g); }
+fn separate() needs(a: &mut (), b: &mut ((), ())) { borrow(); }
 fn main() -> u32 {
     let mut group = ((), ((), ()));
     forward() # (&mut group);
+    let mut first = ();
+    let mut rest = ((), ());
+    separate() # (&mut first, &mut rest);
     42u32
 }
 "#;
     w.write("src/main.prvb", source);
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+#[test]
+fn generic_functions_call_pointers_whose_types_name_their_parameters() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"generic_pointers\"\n");
     w.write(
         "src/main.prvb",
-        format!(
-            "{source}
-        fn separate() needs(a: &mut (), b: &mut ((), ())) {{ borrow(); }}"
-        ),
+        r#"
+struct Job<T> { step: fn(&mut T, &u32) -> u32 }
+
+fn through<T>(ctx: &mut T, n: &u32, f: fn(&mut T, &u32) -> u32) -> u32 { f(&mut ctx, &n) }
+fn field<T>(ctx: &mut T, n: &u32, job: &Job<T>) -> u32 { (job.step)(&mut ctx, &n) }
+fn value<T, U>(x: T, f: fn(T) -> U) -> U { f(x) }
+
+fn keep(ctx: &mut u64, n: &u32) -> u32 { ctx = 4u64; n }
+fn both(ctx: &mut (u8, u32), n: &u32) -> u32 { ctx.0 = 1u8; ctx.1.wrapping_add(n) }
+fn half(x: u64) -> u8 { if x == 4u64 { 2u8 } else { 0u8 } }
+
+fn main() -> u32 {
+    let mut x = 3u64;
+    let mut pair = (0u8, 30u32);
+    let n = 5u32;
+    let job = Job { step: both };
+    let a = through(&mut x, &n, keep);
+    let b = field(&mut pair, &n, &job);
+    let c = value(x, half);
+    if pair.0 == 1u8 && c == 2u8 { a.wrapping_add(b).wrapping_add(2u32) } else { 0u32 }
+}
+"#,
     );
-    let out = w.run(&["check"]);
-    assert!(
-        !out.status.success() && text(&out).contains("P0224"),
-        "{}",
-        text(&out)
-    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
 }
 
 #[test]
@@ -14926,6 +16634,67 @@ fn main()->u32 {let mut k=1u32;api::apply(40u32,[&mut k] |x| {k=k.wrapping_add(x
     );
 }
 
+/// RFC 0115 is built in steps. The examples that wait for a later step are
+/// listed with what they need.
+#[test]
+fn foreign_boundary_packages_reach_their_verdicts() {
+    // floats across the boundary, and literals of bytes
+    let results = [
+        "c-string-with-a-zero-inside.reject.json",
+        "enum-with-tag.accept.json",
+        "plain-values.accept.json",
+    ];
+    // permissions in the types of callbacks
+    let callbacks = ["callback-needs-more.reject.json"];
+    // `Current`, `Send` and `Suspend`
+    let threads = [
+        "callback-on-a-pool.reject.json",
+        "closure-with-a-current.accept.json",
+        "current-as-a-context.reject.json",
+        "current-behind-a-ref.reject.json",
+        "current-behind-an-associated-type.reject.json",
+        "current-given-back.reject.json",
+        "current-lent-to-be-changed.reject.json",
+        "current-taken.reject.json",
+        "current-to-generic-code.reject.json",
+        "current-to-marked-code.accept.json",
+        "exported-index.reject.json",
+        "exported-thread-that-nothing-names.reject.json",
+        "function-with-its-own-rules.accept.json",
+        "kept-context.accept.json",
+        "mark-beside-an-unmarked-trait.reject.json",
+        "context-on-other-threads.accept.json",
+        "loan-used-by-workers.accept.json",
+        "object-for-any-thread.accept.json",
+        "one-thread-object-anywhere.reject.json",
+        "one-thread-object-on-its-thread.accept.json",
+        "marked-parameter-to-a-pool.reject.json",
+        "permission-of-a-job.accept.json",
+        "state-as-an-object.accept.json",
+        "struct-that-names-a-tied-object.accept.json",
+        "tied-object-without-its-thread.reject.json",
+        "two-threads-at-once.reject.json",
+        "window-carried-by-workers.accept.json",
+        "window-on-another-thread.reject.json",
+        "window-on-its-thread.accept.json",
+        "window-used-by-workers.reject.json",
+        "window-without-its-thread.reject.json",
+    ];
+    // `kind`, `search` and two providers in `[native.<name>]`
+    let declarations = [
+        "native-absolute-path.reject.json",
+        "native-library.accept.json",
+        "native-outside-the-package.reject.json",
+        "native-two-providers.reject.json",
+        "native-without-link.reject.json",
+    ];
+    let pending = [&results[..], &callbacks, &threads, &declarations].concat();
+    assert_eq!(
+        packages_reach_their_verdicts("foreign-boundary", &pending),
+        96
+    );
+}
+
 /// `test` checks a library without its tests on its own only where the tests
 /// do more than add to it. What is wrong only there is still reported.
 #[test]
@@ -15167,7 +16936,7 @@ fn a_test_calls_the_c_functions_that_a_build_calls() {
     let w = Workspace::new();
     fs::create_dir_all(w.0.join("src")).unwrap();
     w.write("Proverb.toml", "[package]\nname = \"distance\"\n");
-    let source = "use \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
+    let source = "import c \"stdlib.h\" { trusted \"C17 7.22.6.1\" fn abs(x: i32) -> i32; }\n\
                   pub fn distance(x: i32) -> i32 { abs(x) }\n\
                   #[test]\n\
                   fn is_not_negative() needs(Abort) { std::ops::assert(distance(-3) == 3); }\n\
@@ -15240,7 +17009,7 @@ fn native_workspace(app: &str, level: &str) -> Workspace {
     );
     w.write(
         "level/src/lib.prvb",
-        "use \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
+        "import c \"level.h\" { trusted \"returns a number\" fn host_level() -> u32; }\n\
          pub fn get() -> u32 { host_level() }\n\
          #[test]\nfn is_forty_two() needs(Abort) { std::ops::assert(get() == 42); }\n",
     );
@@ -15591,4 +17360,101 @@ fn main() {}
         assert!(shown.contains(unused), "{unused}: {shown}");
     }
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
+}
+
+/// The body of a function that takes a closure is followed as well where
+/// a trait or a specification states its signature again, and what is
+/// wrong with the closure there is reported as in a fresh build.
+#[test]
+fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"stated\"\n");
+    let file = |method: &str, function: &str, inner: &str| {
+        format!(
+            "mod inner;
+             spec mod api {{ pub fn given(x: u32, f: |u32| -> u32) -> u32; }}
+             impl mod api {{ fn given(x: u32, f: |u32| -> u32) -> u32 {{ {inner} }} }}
+             trait Fed {{ fn fed(&self, f: |u32| -> u32) -> u32; }}
+             struct Held {{ n: u32 }}
+             impl Fed for Held {{ fn fed(&self, f: |u32| -> u32) -> u32 {{ {method} }} }}
+             fn apply(f: |u32| -> u32) -> u32 {{ {function} }}
+             #[test] fn total() -> Result<(), u32> {{
+                 let held = Held {{ n: 3u32 }};
+                 let k = 1u32;
+                 let a = held.fed([k] |x| x.wrapping_add(k));
+                 let b = apply([k] |x| x.wrapping_mul(k)).wrapping_add(inner::twice(5u32));
+                 Err(a.wrapping_add(b).wrapping_add(api::given(7u32, [k] |x| x.wrapping_add(k))))
+             }}"
+        )
+    };
+    let twice = |by: u32| {
+        format!("pub fn twice(n: u32) -> u32 {{ crate::apply([n] |x| x.wrapping_add({by}u32)) }}")
+    };
+    let args = ["test", "--session", "--timings"];
+    let (mut child, mut request) = live_session(w.command(&args), w.0.join("stderr"));
+    let base = ["f(self.n)", "f(2u32)", "f(x)"];
+    let stored = "let kept = (f, 1u32); 1u32";
+    for (i, ([method, function, inner], by)) in [
+        (base, 0),
+        ([base[0], "f(3u32)", base[2]], 0),
+        ([base[0], "f(3u32)", base[2]], 7),
+        (["f(4u32)", base[1], base[2]], 0),
+        ([base[0], "f(5u32)", base[2]], 0),
+        ([base[0], base[1], "f(x).wrapping_add(1u32)"], 0),
+        (base, 9),
+        ([stored, base[1], base[2]], 9),
+        (base, 9),
+        ([base[0], stored, base[2]], 9),
+        (base, 9),
+        ([base[0], base[1], stored], 9),
+        ([base[0], base[1], "f(x, x)"], 9),
+        (base, 9),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        w.write("src/lib.prvb", file(method, function, inner));
+        w.write("src/inner.prvb", twice(by));
+        let (events, done) = request();
+        let alone = Workspace::new();
+        fs::create_dir(alone.0.join("src")).unwrap();
+        for name in ["Proverb.toml", "src/lib.prvb", "src/inner.prvb"] {
+            fs::copy(w.0.join(name), alone.0.join(name)).unwrap();
+        }
+        let command = alone.command(&args);
+        let (mut other, mut fresh) = live_session(command, alone.0.join("stderr"));
+        let (expected, _) = fresh();
+        drop(fresh);
+        other.wait().unwrap();
+        let said = |events: &[Value]| {
+            let told = events
+                .iter()
+                .filter(|e| e["event"] == "finished" || e["code"].is_string());
+            let told = told.map(|e| {
+                let at = &e["primary"];
+                (
+                    e["code"].clone(),
+                    e["message"].clone(),
+                    at["start"].clone(),
+                    at["end"].clone(),
+                )
+            });
+            told.collect::<Vec<_>>()
+        };
+        let counts = revision_counts(done["stages"].as_array().unwrap(), "callback-expansion");
+        // No other function is expanded again. The one that a trait or a
+        // specification states still takes the whole package.
+        if matches!(i, 1 | 2) {
+            assert_eq!(counts, [(1, 1)], "{i}");
+        }
+        assert_eq!(
+            said(&events),
+            said(&expected),
+            "{i}: {method}; {function}; {inner}; {by}"
+        );
+        assert!(!said(&events).is_empty(), "{events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
 }

@@ -94,7 +94,8 @@ impl Pairs<'_> {
         clean: &GlobalRef<usize, TypeId>,
     ) -> bool {
         match (live, clean) {
-            (GlobalRef::Function(i), GlobalRef::Function(j)) => {
+            (GlobalRef::Function(i), GlobalRef::Function(j))
+            | (GlobalRef::ForeignFn(i), GlobalRef::ForeignFn(j)) => {
                 let same = self.functions.get(i) == Some(j);
                 *i = *j;
                 same
@@ -126,6 +127,7 @@ impl Pairs<'_> {
             let Ok(()) = t.try_for_each_global(|r| {
                 references.push(match r {
                     GlobalRef::Function(i) => GlobalRef::Function(*i),
+                    GlobalRef::ForeignFn(i) => GlobalRef::ForeignFn(*i),
                     GlobalRef::Static(i) => GlobalRef::Static(*i),
                     GlobalRef::Struct(i) => GlobalRef::Struct(*i),
                     GlobalRef::Enum(i) => GlobalRef::Enum(*i),

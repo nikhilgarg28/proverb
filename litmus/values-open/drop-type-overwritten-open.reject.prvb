@@ -5,7 +5,10 @@ struct Name { len: u32 }
 struct File { name: Name, fd: u32 }
 
 impl Drop for File {
-    fn drop(&mut self) { }
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { }
 }
 
 fn rename(f: File, next: File) -> Name {

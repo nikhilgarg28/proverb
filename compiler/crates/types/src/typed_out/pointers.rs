@@ -15,8 +15,7 @@ impl<'a> Emit<'a> {
     pub(super) fn pointer_ty(
         &mut self,
         at: Node<'_>,
-        list: crate::ty::List,
-        ret: Ty,
+        (list, ret, ext): (crate::ty::List, Ty, bool),
         args: Option<&[t::TyId]>,
     ) -> R<t::Ty> {
         let (mut modes, mut params) = (vec![], vec![]);
@@ -36,32 +35,33 @@ impl<'a> Emit<'a> {
             match (given, m) {
                 (true, Mode::Val) => gives.push(ty),
                 (true, _) => return unsupported(at, "a borrowed entry in `gives`"),
-                (false, Mode::Shr) => {
-                    self.shared_parts(declared, ty, &mut vec![], &mut |part, _| {
-                        needs.push((t::Mode::Shr, part));
-                    });
-                }
                 (false, _) => needs.push((mode(m), ty)),
             }
+        }
+        let ret = self.ty_in(at, ret, args)?;
+        if ext {
+            if !needs.is_empty() || !gives.is_empty() {
+                return unsupported(at, "a contract of an `extern fn` pointer type");
+            }
+            return Ok(t::Ty::ExternFn { modes, params, ret });
         }
         Ok(t::Ty::FnPtr {
             modes,
             params,
-            ret: self.ty_in(at, ret, args)?,
+            ret,
             needs,
             gives,
         })
     }
 
-    /// The pointer that the call `n` goes through, its type's list, and
-    /// whether that is an `extern fn` type.
-    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List, bool)> {
+    /// The pointer that the call `n` goes through, and its type's list.
+    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List)> {
         if n.kind() != K::CallExpr {
             return None;
         }
         let f = n.children().find(|c| !c.is_token())?;
         match self.view.kind(*self.body.exprs.get(&f.index())?) {
-            Kind::FnPtr(list, _, ext) => Some((f, list, ext)),
+            Kind::FnPtr(list, ..) => Some((f, list)),
             _ => None,
         }
     }
@@ -107,24 +107,14 @@ impl<'a> Emit<'a> {
             let written = slots.get(i).copied().flatten();
             let written = written.filter(|a| a.kind() != K::Hole);
             let explicit = written.and_then(|a| self.permission_local(a));
-            if let (Some(arg), None) = (written, explicit) {
-                let parts = (m == Mode::Shr).then_some(declared);
-                self.pass_written(arg, m, ty, parts, &mut needs)?;
-                continue;
-            }
-            let mut emit = |ty, path: &[(t::TyId, u32)]| {
-                needs.push(t::Entry::Perm {
+            needs.push(match (written, explicit) {
+                (Some(arg), None) => t::Entry::Passed(Box::new(self.argument(arg, m)?)),
+                _ => t::Entry::Perm {
                     ty,
                     explicit,
                     mode: mode(m),
-                    projection: (!path.is_empty()).then(|| path.into()),
-                });
-            };
-            if m == Mode::Shr {
-                self.shared_parts(declared, ty, &mut vec![], &mut emit);
-            } else {
-                emit(ty, &[]);
-            }
+                },
+            });
         }
         let names: Vec<Option<Node<'a>>> = match self.pointer_binds.take() {
             Some((at, list)) if at == n.index() => list

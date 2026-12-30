@@ -9,7 +9,7 @@ use super::{
 use crate::{IntegerValue, Operand, Result, Static, TypeId};
 use proverb_core::chapter13::List;
 use proverb_core::chapter13::{self as c, Ty};
-use proverb_core::intern::{FxSet, Name};
+use proverb_core::intern::Name;
 use std::sync::Arc;
 
 /// Whose type arguments an entry of a member table reads through it. Two of
@@ -72,6 +72,13 @@ fn common(cx: &Cx<'_>, r#trait: &str, member: &str, e: &c::Ev) -> Option<Common>
     let sig = cx.signature(g)?;
     let params = &sig.type_params;
     if params.len() != lead.len() + own.len() || !cx.shares_any(g, &sig) {
+        return None;
+    }
+    // One body can't borrow a `Merged` whose parts lie apart.
+    let borrows_merged = |q: &(String, (c::Mode, Ty))| {
+        q.1.0 != c::Mode::Val && cx.may_overlap(&q.1.1, &vec![], &vec![], params)
+    };
+    if sig.params.iter().any(borrows_merged) {
         return None;
     }
     let tables = |p: &c::TyParam| -> Vec<_> {
@@ -208,29 +215,39 @@ impl Members {
 
     /// Whether an entry of the table is likely to need these arguments.
     pub fn expects(&self, cx: &Cx<'_>, given: Given) -> bool {
+        // Its default is called directly otherwise.
+        self.some_entry(cx, given, |member| {
+            cx.overridden().contains(&(self.family, member))
+        })
+    }
+
+    /// Whether an entry of the table can ask if these arguments fit.
+    pub fn asks(&self, cx: &Cx<'_>, given: Given) -> bool {
+        self.some_entry(cx, given, |_| true)
+    }
+
+    /// Whether the implementation has type parameters, or takes one of the
+    /// trait's defaults that `counts`.
+    fn some_entry(&self, cx: &Cx<'_>, given: Given, counts: impl Fn(Name) -> bool) -> bool {
         let i = self.implementation().and_then(|name| cx.impl_named(name));
         i.is_some_and(|i| match given {
             Given::Implementation => !i.type_params.is_empty(),
-            // Its default is called directly otherwise.
             Given::Receiver => trait_decl(cx, &self.family).is_ok_and(|decl| {
-                let mut defaults = decl.defaults.iter().map(|(member, _)| member);
-                defaults.any(|member| {
-                    let own = c::kernel::lookup(&i.members, member).is_some();
-                    !own && cx.overridden().contains(&(self.family, *member))
-                })
+                let mut defaults = decl.defaults.iter().map(|(member, _)| *member);
+                defaults.any(|m| c::kernel::lookup(&i.members, &m).is_none() && counts(m))
             }),
         })
     }
 
-    /// Whether one of these functions implements the member here.
-    pub fn runs(&self, cx: &Cx<'_>, member: &str, functions: &FxSet<Name>) -> bool {
+    /// The function that implements the member here.
+    pub fn runs(&self, cx: &Cx<'_>, member: &str) -> Option<Name> {
         let i = self.implementation().and_then(|name| cx.impl_named(name));
         let own = i.and_then(|i| c::kernel::lookup(&i.members, member).cloned());
         let g = own.or_else(|| {
             let decl = trait_decl(cx, &self.family).ok()?;
             c::kernel::lookup(&decl.defaults, member).cloned()
         });
-        g.is_some_and(|g| functions.contains(&Name::new(&g)))
+        g.map(|g| Name::new(&g))
     }
 
     pub fn receiver(&self) -> &ClosedType {

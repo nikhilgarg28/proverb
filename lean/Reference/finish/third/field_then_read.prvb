@@ -1,0 +1,14 @@
+struct Q {
+    n: u32,
+}
+
+struct W {
+    a: Q,
+}
+
+fn eat(w: W) {}
+
+fn run(w: W) {
+    let x = w.a;
+    eat(w);
+}

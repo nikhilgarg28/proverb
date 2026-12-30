@@ -1,0 +1,7 @@
+//~ question: May the body of a private open logic fn use private helpers?
+//~ spec: logic.fn.open.privacy
+//~ rfc: 0063
+
+logic fn helper(n: Nat) -> Nat { n }
+open logic fn shown(n: Nat) -> Nat { helper(n) }
+logic fn same(n: Nat) -> @(shown(n) === helper(n)) { _ }

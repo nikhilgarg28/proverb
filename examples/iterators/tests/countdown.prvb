@@ -19,6 +19,8 @@ impl Iterator for Countdown {
 
     type Needs = ();
 
+    type NeedsMut = ();
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<u32>>, a: ModelOf<Self>) -> Prop {
         if decide!(0 < b.remaining) {
             item === Some(b.remaining) && a.remaining === b.remaining - 1
@@ -47,7 +49,7 @@ impl Iterator for Countdown {
     }
 
     // The first value is the largest, even for a very long countdown.
-    fn max(self) -> Option<u32> needs(&()) {
+    fn max(self) -> Option<u32> needs(&(), &mut ()) {
         if self.remaining == 0u32 {
             None
         } else {
@@ -56,7 +58,7 @@ impl Iterator for Countdown {
     }
 
     fn next(&mut self) -> (item: Option<u32>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if h: 0 < self.remaining {
@@ -69,7 +71,10 @@ impl Iterator for Countdown {
     }
 }
 
-fn largest<I: Iterator>(it: I) -> Option<I::Item> where I::Item: std::cmp::Ord needs(&I::Needs) {
+fn largest<I: Iterator>(it: I) -> Option<I::Item>
+where I::Item: std::cmp::Ord
+    needs(&I::Needs, &mut I::NeedsMut)
+{
     it.max()
 }
 
@@ -101,7 +106,7 @@ fn custom_source_resumes_and_exhausts() needs(Abort) {
     assert(x.max().is_none());
 }
 
-fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &Abort) {
+fn first_three<I: Iterator<Item = u32>>(it: I) -> u32 needs(&I::Needs, &mut I::NeedsMut, &Abort) {
     it.map(|v| v.wrapping_add(v)).take(3).sum()
 }
 

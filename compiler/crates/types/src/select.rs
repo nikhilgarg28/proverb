@@ -62,9 +62,31 @@ pub fn check_selected(
 
 /// Recover a single body that was not asked for.
 pub fn provisional_body(resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Body> {
-    let foreign = foreign::Values::new(sigs);
+    let foreign = foreign::Values::new(Names::new(resolved), sigs);
     let cx = body_context(Names::new(resolved), sigs, &foreign, true);
     check::check_fn(&cx, id).body
+}
+
+impl Snapshot {
+    /// The functions of some files, in the order of the source. None if this
+    /// has no row for one, which an implementation writes again.
+    fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
+        let world = &resolved.world;
+        let mut functions = Vec::new();
+        for &file in files {
+            let nodes = world.file(file).parsed.tree.all();
+            for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
+                if let Some(&index) = self.positions.get(&(file, node.index())) {
+                    if let Job::Function(i) = self.jobs[index] {
+                        functions.push(FnId(i as u32));
+                    }
+                } else if world.completed_in_spec(file, node.index()) {
+                    return None;
+                }
+            }
+        }
+        Some(functions)
+    }
 }
 
 impl ResidentBodies {
@@ -90,27 +112,17 @@ impl ResidentBodies {
     /// The functions of some files, in the order of the source.
     pub fn functions(&self, resolved: &Resolved, files: &[FileId]) -> Option<Vec<FnId>> {
         let saved = self.declared(resolved)?;
-        let mut functions = Vec::new();
-        let Some((_, base, _)) = self.tables(resolved) else {
-            let wanted: FastSet<_> = files.iter().copied().collect();
-            let all = saved.sigs.fns.locations();
-            let of_these = all.filter(|(_, (file, _))| wanted.contains(file));
-            let mut found: Vec<_> = of_these.map(|(id, (file, at))| (file.0, at, id)).collect();
-            found.sort_unstable_by_key(|&(file, at, _)| (file, at));
-            functions.extend(found.into_iter().map(|(.., id)| id));
+        if let Some((_, base, _)) = self.tables(resolved)
+            && let Some(functions) = base.functions(resolved, files)
+        {
             return Some(functions);
-        };
-        for &file in files {
-            let nodes = resolved.world.file(file).parsed.tree.all();
-            for node in nodes.filter(|n| n.kind() == Kind::FnItem) {
-                if let Some(&index) = base.positions.get(&(file, node.index()))
-                    && let Job::Function(i) = base.jobs[index]
-                {
-                    functions.push(FnId(i as u32));
-                }
-            }
         }
-        Some(functions)
+        let wanted: FastSet<_> = files.iter().copied().collect();
+        let all = saved.sigs.fns.locations();
+        let of_these = all.filter(|(_, (file, _))| wanted.contains(file));
+        let mut found: Vec<_> = of_these.map(|(id, (file, at))| (file.0, at, id)).collect();
+        found.sort_unstable_by_key(|&(file, at, _)| (file, at));
+        Some(found.into_iter().map(|(.., id)| id).collect())
     }
 
     /// The declarations that no check has seen yet as they are, or that read
@@ -119,7 +131,7 @@ impl ResidentBodies {
     pub fn reached(&self, resolved: &Resolved) -> Option<Vec<(FileId, u32)>> {
         let (saved, base, unchecked) = self.tables(resolved)?;
         let sigs = &saved.sigs;
-        let foreign = foreign::Values::new(sigs);
+        let foreign = foreign::Values::new(Names::new(resolved), sigs);
         let identities = &saved.revisions.identities;
         let current = keys::Current::new(
             resolved,
@@ -156,7 +168,7 @@ impl ResidentBodies {
     /// last advanced to. That revision is still to be checked as a whole.
     pub fn select(&self, resolved: &Resolved, threads: usize, wanted: &[FnId]) -> Option<Selected> {
         let saved = self.declared(resolved)?;
-        let foreign = foreign::Values::new(&saved.sigs);
+        let foreign = foreign::Values::new(Names::new(resolved), &saved.sigs);
         let cx = body_context(Names::new(resolved), &saved.sigs, &foreign, true);
         let found = proverb_resolve::in_parallel(wanted.len(), threads, |i| {
             check::check_fn(&cx, wanted[i]).body

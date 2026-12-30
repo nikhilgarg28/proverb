@@ -1,0 +1,3 @@
+fn run(a: u32) {
+    nope(a);
+}

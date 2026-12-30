@@ -40,8 +40,8 @@ error[P0216]: `Both` is declared `!Discard` and also implements `Drop`
 13 | #[derive(!Discard)]
    | ------------------- declared `!Discard` here
 ...
-15 | impl Drop for Both { fn drop(&mut self) { } }
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this `drop` would never run
+15 | impl Drop for Both { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { } }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this `drop` would never run
    |
    = a value declared `!Discard` never goes out of scope implicitly
 help: remove either the `Drop` implementation or the `!Discard` declaration

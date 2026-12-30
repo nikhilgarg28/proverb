@@ -1,5 +1,5 @@
 //! Differential tests through the manifest CLI. The default test run needs
-//! rustc. The model job also runs the ignored tests after building reference.
+//! rustc. The model-types job also runs the ignored tests after building reference.
 
 #[path = "organization_cases/exposure.rs"]
 mod exposure;

@@ -237,12 +237,23 @@ impl Daemon {
         let mut leaves = Instant::now() + self.idle.max(Duration::from_secs(10));
         let mut builds: Option<Request> = None;
         let mut saved = false;
+        // What to get ready next after the last command.
+        let mut unready: Option<usize> = None;
         loop {
             let left = leaves.saturating_duration_since(Instant::now());
-            let job = match queue.recv_timeout(if saved { QUIET } else { left }) {
-                Ok(job) => job,
-                Err(_) if !saved => return Ok(None),
-                Err(_) => {
+            let wait = match unready {
+                Some(1..) if !saved => Duration::ZERO,
+                _ if saved || unready.is_some() => QUIET,
+                _ => left,
+            };
+            let job = match (queue.recv_timeout(wait), unready) {
+                (Ok(job), _) => job,
+                (Err(_), Some(part)) if !saved => {
+                    unready = session.prepare(part).then_some(part + 1);
+                    continue;
+                }
+                (Err(_), None) if !saved => return Ok(None),
+                (Err(_), _) => {
                     saved = false;
                     if let Some(request) = &builds
                         && !self.check_ahead(request, session)?
@@ -289,6 +300,7 @@ impl Daemon {
                                 watch.follow(session.folders());
                                 builds = Some(request);
                             }
+                            unready = Some(0);
                             continue;
                         }
                         // As a process ends that panics. Its message went
