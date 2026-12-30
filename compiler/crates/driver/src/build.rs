@@ -1319,9 +1319,11 @@ fn execute(
         return Ok(ExitCode::SUCCESS.into());
     }
     let (backend, profile) = (options.backend.name(), options.profile());
+    #[cfg(not(jit))]
+    let Artifact::File(artifact) = artifact.expect("every other command builds something");
+    #[cfg(jit)]
     let artifact = match artifact.expect("every other command builds something") {
         Artifact::File(path) => path,
-        #[cfg(jit)]
         Artifact::Memory(program) => {
             let source = options.manifest.as_ref().unwrap_or(&options.paths[0]);
             eprintln!(
