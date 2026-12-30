@@ -605,7 +605,7 @@ parts of a location have no declaration, so asm code cannot use them.
 |---|---|
 | `mach.model` | "Memory is sequential: one thread, no atomics" goes; `mach.thread` and `mach.race` say what holds instead |
 | `corp.trait` | an implementation also proves `corp.apart`, and for the locations that atomic steps use states `brings` and proves what `mach.atomic.step` asks of its books |
-| `corp.owns` | a store into a place that others own is allowed where no way leads from the stored type back to itself (`types.owner.circle`) |
+| `corp.owns` | a store into a place that others own is allowed where the stored type does not lead back (`types.owner.circle`) |
 | `corp.claim` | a Holding and a Claim have the Corp's `Reach` as a part |
 | `perm.root`, `trust.import.roots.give` | the table gains `Spawn` and `Deadlock`; `duplicate` returns a root that it was not given |
 | `static.item` | for a type that implements `Global`, `e` is a constant of the type `Start` |
