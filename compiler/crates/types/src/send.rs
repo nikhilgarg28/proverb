@@ -6,7 +6,7 @@
 
 use crate::codes;
 use crate::items::{FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
-use crate::ty::{FastMap, HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
+use crate::ty::{FastMap, HIDDEN_LOCAL, Kind, List, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 
