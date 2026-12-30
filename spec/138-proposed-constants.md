@@ -652,15 +652,17 @@ as `const.impl.projected` says.
 
 r[core.syntax.const.arg]
 A const parameter in the core has a type `T`. `T` has a fixed size, names no generic parameter, is plain
-([core.ctx.drop](13-core.md)), contains no proof, logical field, `Ptr` or function pointer, and is declared without the
-declaration that has the parameter. The argument is one of:
+([core.ctx.drop](13-core.md)), and contains no proof, logical field, `Ptr` or function pointer. What a handle in `T` leads to
+meets the same conditions, except that it may be a text or a slice. `T` doesn't lead to the declaration that has the parameter, in any number of steps. A type leads to
+the declarations that it names, and a declaration leads to those that its fields, also behind handles, its
+const parameters' types, its bounds and its associated types name. The argument is one of:
 
 - a closed value of type `T`: a scalar, a text, a handle to static data, or a tuple, array, repeated value, struct,
   or enum or union variant of such values;
 - a const parameter in scope of type `T`.
 
-A handle in a value holds its content and names no static. A value that this module can't build, because a struct in it has private
-fields, comes with the constant that gives it, and the core checks that the constant has this value.
+A handle in a value holds its content and names no static. That a value was built where the private fields of its structs may be
+set is checked by the type checker, not by the core.
 
 In [core.syntax.types](13-core.md), `n` in `[T; n]` is a const argument of type `usize`, and a struct, enum or union
 takes const arguments beside its types and logical indices. In [core.syntax.places](13-core.md), a const parameter is an operand,
@@ -669,8 +671,8 @@ as a constant is. The term of a value is its snapshot, and the term of a paramet
 r[core.check.const.arg]
 Two const arguments are the same when they are equal as values: an integer, `bool` or `char` by value, a float by its
 bits, a text by its bytes, a handle by its content, any other value part by part, and a parameter only as itself.
-An array whose elements are all the same is the same as the repeated value, and two arrays of no elements are the same. Comparing them never
-writes a repeated value out. The constant that a value comes with plays no part. No proof makes two arguments the same.
+An array or slice whose elements are all the same is the same as the repeated value with the same element and the same count, and two of no
+elements are the same. Comparing them never writes a repeated value out. No proof makes two arguments the same.
 
 `core.check.static-addr`, revised in one point: a const parameter or a const argument of type `static T`, or a part of one, is also
 an operand of that type. Its address is that of a static with this content, and which one is not specified.
@@ -678,8 +680,8 @@ an operand of that type. Its address is that of a static with this content, and 
 `core.dyn.static`, revised in one point: at the start of a run the heap also holds a block for the content of each handle in a const
 argument that the program uses. Handles with the same content may share one.
 
-`types.param.const`, revised in one more point: the type of a const parameter is declared without the declaration
-that has the parameter.
+`types.param.const`, revised in one more point: the type of a const parameter doesn't lead to the declaration
+that has the parameter, directly or through other declarations (`core.syntax.const.arg`).
 
 ```
 enum Kind { Leaf, Node(Static<Tag<{ Kind::Leaf }>>) }

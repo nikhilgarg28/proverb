@@ -1,6 +1,6 @@
 # RFC 0211: values as const arguments in the core
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -15,7 +15,7 @@ struct Named<const NAME: Static<str>> {}
 struct Length<const U: Unit> { n: u32 }
 ```
 
-It accepts what RFC 0138 accepts, with one exception: a type can't be the type of its own const parameter (see below). Accepting it authorizes the core part of step 4 of RFC 0138, for run-time const parameters.
+It accepts what RFC 0138 accepts, with one exception: two types can't need each other through a const parameter (see below). Accepting it authorizes the core part of step 4 of RFC 0138, for run-time const parameters.
 An argument computed from a generic parameter, such as `[u8; C::BLOCK]`, `Flag<C::WIDE>` or `Ring<Self::HALF>`, stays unsupported until RFC 0213.
 
 ## Motivation
@@ -59,9 +59,9 @@ fn on<const ON: bool, const C: char>(f: &Flag<ON, C>) -> (r: bool) gives(@(r ===
 **Handles.** With `struct Named<const NAME: Static<str>>`, two statics that hold the same text give one type, so `NAME` in a function is a handle to some static with
 that text. Nothing says which one, and no proof can tell. This adds a second way to have a handle to `core.check.static-addr`, which today allows only `&static p`.
 
-**Private fields.** `S<{ keys::MAIN }>` puts the whole value into the type, also where `MAIN` has private fields. The core holds all of it, together with
-`keys::MAIN`, and checks that this constant has the value. So no module gets a value that it couldn't build. A message shows the constant's name, and
-a proof outside the module can't use the private parts (`const.use`).
+**Private fields.** `S<{ keys::MAIN }>` puts the whole value into the type, also where `MAIN` has private fields. The core holds all of it. That
+such a value was built inside its module is checked by the type checker, not again by the core. A message shows the constant's name if the source wrote one, and
+otherwise the type without its private parts. A proof outside the module can't use them (`const.use`).
 
 **In a compiled function** the parameter is its value, and a function is compiled once for each (`gen.compile.const`), as for lengths today.
 
@@ -74,8 +74,8 @@ The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
 | Rule | Examples |
 |---|---|
 | `core.syntax.const.arg` | `litmus-packages/constants/parameter-values.accept.json`, `litmus-packages/constants/parameter-type-dependent.reject.json` |
-| `types.param.const` | `litmus-packages/constants/parameter-values.accept.json`, `litmus-packages/constants/parameter-type-of-itself.reject.json` |
-| `core.check.const.arg` | `litmus-packages/constants/parameter-values.accept.json`, `litmus-packages/constants/parameter-values-differ.reject.json`, `litmus-packages/constants/parameter-handle-differs.reject.json`, `litmus-packages/constants/parameter-float-zero.reject.json` |
+| `types.param.const` | `litmus-packages/constants/parameter-values.accept.json`, `litmus-packages/constants/parameter-type-of-itself.reject.json`, `litmus-packages/constants/parameter-type-through-third.reject.json` |
+| `core.check.const.arg` | `litmus-packages/constants/parameter-values.accept.json`, `litmus-packages/constants/parameter-float-nan.accept.json`, `litmus-packages/constants/parameter-values-differ.reject.json`, `litmus-packages/constants/parameter-handle-differs.reject.json`, `litmus-packages/constants/parameter-float-zero.reject.json` |
 | `core.check.static-addr` | `litmus-packages/constants/parameter-handle.accept.json`, `litmus-packages/constants/parameter-handle-content.reject.json` |
 | `core.dyn.static` | `litmus-packages/constants/parameter-handle.accept.json`; a rejection isn't possible, since it only says what is in memory |
 
@@ -86,14 +86,14 @@ two core rules, among them a linear type, a private field and a value of the wro
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | One restriction, in `types.param.const`: a type can't be the type of its own const parameter. |
+| Types and interfaces | One restriction, in `types.param.const`: the type of a const parameter can't lead back to the declaration with the parameter. |
 | Contracts, logic and proofs | A const parameter of any type can be named in a contract, as one of type `usize` can today. |
 | Ownership and permissions | None. A const argument holds no permission. |
 | Erasure and runtime behavior | None. A compiled function sees only values. |
 | Modules, compilation and caching | An instance is told apart by its values, so cache keys contain them. The key that `typeid` compares does too: two different values never give one key, and equal values always give the same one. |
 | C interoperability | None. |
 | Diagnostics | A type shows its values as the source writes them, and a constant with private fields by its name. |
-| Trust model and Lean model | The core compares more kinds of values when it compares types, and that comparison is trusted (`trusted.kernel` in design/TRUST.md, changed when the build lands). That `1 < 2` became `true` is not checked by the core, as for lengths today: a mistake there gives another type than the one written, but no false proof. The Lean model gets the same change first, with the proof that different types keep different keys. |
+| Trust model and Lean model | The core compares more kinds of values when it compares types, and that comparison is trusted (`trusted.kernel` in design/TRUST.md, changed when the build lands). That `1 < 2` became `true` is not checked by the core, as for lengths today: a mistake there gives another type than the one written, but no false proof. The same goes for a value with private fields that another module wrote into a type: such a value is plain data without a proof or a permission. The Lean model gets the same change first, with the proof that two types have the same key exactly when they are the same. |
 
 ## Alternatives
 
