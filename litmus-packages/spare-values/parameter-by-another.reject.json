@@ -1,0 +1,17 @@
+{
+  "question": "Is a declared value spare for an integer type that meets the bound for one choice of another parameter only?",
+  "spec": [
+    "layout.spare.param"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::logical::{Model, ModelOf};\nuse foundation::mem::layout_size;\n\ntrait Barred<U>: Model {\n    logic fn barred() -> ModelOf<Self>;\n}\n\nstruct Five {}\n\nimpl Barred<Five> for u32 {\n    logic fn barred() -> ModelOf<u32> { 5 }\n}\n\n// nothing is checked here for `u32`, and 0 is possible in a `S<u32, Five>`\n#[spare(value = 0)]\nstruct S<T: Copy + Barred<U>, U> { value: T, h: @(!(value === T::barred())) }\n\nlogic fn maybe() -> @(layout_size<Option<S<u32, Five>>>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

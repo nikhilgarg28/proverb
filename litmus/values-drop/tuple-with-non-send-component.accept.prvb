@@ -1,0 +1,33 @@
+//~ question: Does a tuple with a component that is not `Send` meet `Drop` in generic code?
+//~ spec: values.drop.discard, values.drop.param
+
+use foundation::marker::OneThread;
+use std::marker::Drop;
+use std::mem;
+use std::perm::{Abort, Fungible, Heap};
+
+#[derive(Phantom, Fungible)]
+pub struct Journal {
+    _seal: (),
+}
+
+pub struct Entry {
+    n: u32,
+    local: OneThread,
+}
+
+impl Drop for Entry {
+    type Needs = ();
+    type NeedsMut = Journal;
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn finish<T: ?Discard + ?Send + Drop<Gives = ()>>(_x: T) needs(&T::Needs, &mut T::NeedsMut) {}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut journal = Journal { _seal: () };
+    finish((Entry { n: 1, local: OneThread {} }, 2u32)) # (_, _);
+    mem::drop((Entry { n: 3, local: OneThread {} }, 4u32)) # (_, _);
+    42
+}

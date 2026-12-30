@@ -1,0 +1,14 @@
+{
+  "question": "Do `bool`, `char`, pointers and handles to slices have spare values?",
+  "spec": [
+    "layout.spare",
+    "layout.enum.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nlogic fn flag() -> @(layout_size<Option<bool>>() === 1) { _ }\nlogic fn letter() -> @(layout_size<Option<char>>() === 4) { _ }\nlogic fn pointer() -> @(layout_size<Option<Ptr<u8>>>() === layout_size<usize>()) { _ }\nlogic fn slice() -> @(layout_size<Option<Static<[u8]>>>() === 2 * layout_size<usize>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

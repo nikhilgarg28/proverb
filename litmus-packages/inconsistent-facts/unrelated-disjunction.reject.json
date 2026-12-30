@@ -1,0 +1,17 @@
+{
+  "question": "Can an inconsistent scope rule out one side of an unrelated disjunction?",
+  "spec": [
+    "logic.hole.fact",
+    "logic.hole.ruled-out"
+  ],
+  "rfc": "0202",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "logic fn unrelated(p: Prop, r: Prop, q: Prop, yes: @(p), no: @(!p), either: @(r || q)) -> @(q) {\n    _\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "no fact in scope proves"
+  }
+}

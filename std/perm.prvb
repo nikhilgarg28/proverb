@@ -25,7 +25,7 @@ pub struct Globals {
 #[attr(Lang { item: "start" })]
 #[attr(Erase)]
 trusted "Start grants the roots once, to the entry"
-fn start() -> (Abort, Heap, Globals, Spawn);
+fn start() -> (Abort, Heap, Globals, Spawn, Deadlock);
 
 impl Fungible for Abort {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
