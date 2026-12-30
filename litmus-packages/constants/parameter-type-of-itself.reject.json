@@ -1,0 +1,17 @@
+{
+  "question": "May a type be the type of a const parameter of a struct that it holds?",
+  "spec": [
+    "types.param.const",
+    "core.syntax.const.arg"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "cannot be the type of a const parameter"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use std::logical::{Equiv, PartialEquiv};\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nenum Kind { Leaf, Node(Static<Tag<{ Kind::Leaf }>>) }\n#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nstruct Tag<const K: Kind> {}\nfn main() {}\n"
+  }
+}

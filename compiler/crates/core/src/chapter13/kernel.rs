@@ -7982,6 +7982,14 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// The level parameters of the inductive type `name`.
+    pub fn level_params_of(&self, name: &str) -> u32 {
+        match &*self.env.borrow() {
+            Ok(env) => env.level_params_of(name),
+            Err(_) => 0,
+        }
+    }
+
     /// Whether `t` mentions a variable of `l` whose type the logic does not
     /// represent, such as a value of a type that contains itself. Such a
     /// variable is not bound, and nothing about it can be proved.
