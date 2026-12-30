@@ -104,10 +104,6 @@ pub enum DeclKind {
     Static {
         ty: TyId,
         mutable: bool,
-        /// Its storage is only reached through the handles that its uses
-        /// make, for good (`static.shared`).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        held: bool,
         init: Expr,
     },
     Struct(StructDecl),
@@ -924,6 +920,9 @@ pub enum ExprKind {
         call: Box<Expr>,
         end: Callee,
     },
+    /// The place of a shared static or of a part of one, in the value of the
+    /// static: it holds this at first (`static.shared.globals`).
+    SharedPlace(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..

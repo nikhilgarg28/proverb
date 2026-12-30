@@ -392,7 +392,7 @@ since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
 def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
-    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
+    (staticMut staticPlace : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -466,7 +466,7 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
       | .owned (.tuple ts _) => ((ts.filter fun t => !phantom t) matches [.bool])
       | _ => false)
   | .staticStorage, [T], (.shr, s) :: rest =>
-    (staticMut s).any (isParam T) && rest.all (fun (m, t) => m == .val && phantom t) &&
+    (staticMut s <|> staticPlace s).any (isParam T) && rest.all (fun (m, t) => m == .val && phantom t) &&
       (match sig.ret with
         | .owned data@(.tuple ts _) => block data && ts.any (ptr T)
         | _ => false)
@@ -524,10 +524,10 @@ def atomicOk (op : AtomicOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) 
     | _, _ => false)
 
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
-    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
+    (staticMut staticPlace : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig phantom staticMut else
+  if let .mem op := i then memOpOk op sig phantom staticMut staticPlace else
   if let .atomic op := i then atomicOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=

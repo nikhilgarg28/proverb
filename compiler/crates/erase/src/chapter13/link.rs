@@ -1445,7 +1445,8 @@ impl Linker<'_, '_> {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     let align = self.cx.declared_align(&ty);
-                    let shared_writes = self.cx.static_mut_of(&ty).is_some();
+                    let shared_writes = self.cx.static_mut_of(&ty).is_some()
+                        || self.cx.static_place_of(&ty).is_some();
                     self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.

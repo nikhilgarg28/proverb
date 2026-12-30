@@ -941,9 +941,10 @@ pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
     })
 }
 
-/// The kernel's constant for the key of each `static mut` of `p`.
+/// The kernel's constant for the key of each `static mut` and each shared
+/// static of `p`.
 pub fn static_keys(p: &Program) -> Vec<Definition> {
-    (p.statics.iter().filter(|d| d.mutable).enumerate())
+    (p.statics.iter().filter(|d| d.keyed()).enumerate())
         .map(|(i, d)| super::kernel::static_key_definition(&d.name, i))
         .collect()
 }

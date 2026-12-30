@@ -1552,7 +1552,7 @@ partial def itype : RTy → RM (Option IType)
           return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
-        if (staticMutOf P ty).isSome then
+        if (staticMutOf P ty <|> staticPlaceOf P ty).isSome then
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
         let mut fields := []
@@ -2153,6 +2153,10 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
   | .array xs, .array U _ => .parts <$> each (xs.map fun _ => U) xs
   | .repeated x, .array U (.lit n) => return .parts (List.replicate n (← datumInit U x))
   | .within _ x, _ => datumInit T x
+  | .place x, _ => do
+    -- its storage is a union that holds a value
+    let some U := staticPlaceOf P T | throw (unsupported "a place of a shared static of another type")
+    return .parts [.variant 1 [← datumInit U x]]
   | _, _ => throw (unsupported "an array of a type that is not one")
 
 /-- A pointer `off` bytes past the address in local `l`, of type `*rt`. -/
@@ -2930,10 +2934,13 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
   if let .atomic op := i then return ← atomicStep P op ins ret as
   if i matches .mem .leaveInline | .mem .forget then return .use .unit
   if i matches .mem .staticMark | .mem .staticStorage | .mem .staticUnmark then
-    let (some S, [.shared place]) := (ins.head?, as)
-      | throwE (unsupported "a step on a static mut without its place")
+    let some S := ins.head? | throwE (unsupported "a step on a static mut without its place")
+    -- a place without bytes is not passed
+    if i matches .mem .staticStorage then
+      unless (← liftE (rty P S)).isRuntime do return ← bareBlock P ret .emptyPtr
+    let [.shared place] := as | throwE (unsupported "a step on a static mut without its place")
     -- the key has no run-time part, and a stored type may have none
-    let [_, (_, storage), _] ← liftE (structFields P S) | throwE (unsupported "an invalid static mut")
+    let _ :: (_, storage) :: _ ← liftE (structFields P S) | throwE (unsupported "an invalid static mut")
     let stored := (← liftE (rty P storage)).isRuntime
     let part (i : Nat) : IPlace := { place with path := place.path ++ [.field i, .payload 1 0] }
     if i matches .mem .staticStorage then
@@ -3099,12 +3106,13 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
   if op matches .staticMark | .staticStorage | .staticUnmark then
     let .shr p :: _ := as | throwE (unsupported "a step on a static mut without its place")
     let .dyn l S ← place P p | throwE (unsupported "a step on a static mut of a known type")
-    let [_, (storage, _), (mark, _)] ← liftE (structFields P S) | throwE (unsupported "an invalid static mut")
+    let _ :: (storage, _) :: mark ← liftE (structFields P S) | throwE (unsupported "an invalid static mut")
     if op == .staticStorage then
       let .dyn s slot ← dynField P l S storage | throwE (unsupported "a static mut without its storage")
       let .dyn at_ _ ← dynPayloadField P s slot 1 0 | throwE (unsupported "a static mut without its storage")
       writePointer P dest (.use (.read ⟨at_, []⟩))
       return .use .unit
+    let [(mark, _)] := mark | throwE (unsupported "a static mut without its mark")
     let .whole path _ ← dynField P l S mark | throwE (unsupported "a static mut without its mark")
     return ← markStatic P (.mem op) (path.then (.payload 1 0)).ir ret
   if op == .ptrCast then
@@ -5131,10 +5139,10 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     reg := r
     let stored ← staticStored P d
     let runtime := (← rty P stored).isRuntime || d.init matches .const (.str _)
-    -- a `static mut` starts out free, and a shared static is held for good
+    -- a `static mut` starts out free
     let init ← if d.mutable then do
         let full (x : IInit) : IInit := .variant 1 [x]
-        let free := full (.value (.bool d.held))
+        let free := full (.value (.bool false))
         if runtime then pure (.parts [full (← datumInit P stored d.init), free]) else pure (.parts [free])
       else datumInit P stored d.init
     statics := statics ++ [(d.name, ty, init)]

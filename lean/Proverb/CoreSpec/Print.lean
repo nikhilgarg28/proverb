@@ -180,6 +180,7 @@ partial def datum : Datum → String
   | .array xs => "[" ++ commas (xs.map datum) ++ "]"
   | .repeated x => "[" ++ datum x ++ "; _]"
   | .within m x => m ++ "{" ++ datum x ++ "}"
+  | .place x => "place(" ++ datum x ++ ")"
 
 mutual
 partial def place : Place KTm KTy → String

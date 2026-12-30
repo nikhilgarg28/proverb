@@ -8359,8 +8359,41 @@ impl Types<'_> {
     /// The snapshot of a constant expression, evaluated (`const.expr`): what
     /// logic reads a static as that starts with it, since a static never
     /// changes.
-    pub(super) fn static_value(&self, e: &t::Expr) -> R<c::TmTree> {
-        self.value(e, &mut |part| self.static_value(part))
+    pub(super) fn static_value(&self, x: &str, e: &t::Expr) -> R<c::TmTree> {
+        self.value_in_static(x, e, &mut 0)
+    }
+
+    /// The same for the part `e` of the static `x`, in which `places` places
+    /// of handles come before it: each has a value of its own
+    /// ([`c::kernel::static_place_value`]).
+    fn value_in_static(&self, x: &str, e: &t::Expr, places: &mut u64) -> R<c::TmTree> {
+        use t::ExprKind as K;
+        fn shared(e: &t::Expr) -> bool {
+            match &e.kind {
+                K::SharedPlace(_) => true,
+                K::Tuple(es) | K::Array(es) => es.iter().any(shared),
+                K::Repeat { value, .. } => shared(value),
+                _ => false,
+            }
+        }
+        match &e.kind {
+            K::SharedPlace(_) => {
+                let n = std::mem::replace(places, *places + 1);
+                let Some((s, fields)) = self.place_shape(e.node, e.ty) else {
+                    return unsupported(e.node, "this static in logic");
+                };
+                Ok(c::kernel::static_place_value(s, fields, x, n))
+            }
+            K::Repeat { value, len } if shared(value) => {
+                let &t::LenKey::Lit(n) = len else {
+                    return unsupported(e.node, "a static with a length that is not known");
+                };
+                let elem = self.snapshot_type(e.node, value.ty)?;
+                let values = (0..n).map(|_| self.value_in_static(x, value, places));
+                Ok(t_::array_of(elem, values.collect::<R<_>>()?))
+            }
+            _ => self.value(e, &mut |part| self.value_in_static(x, part, places)),
+        }
     }
 
     /// The snapshot of a value written out: a literal, or a tuple, struct,
@@ -8423,6 +8456,17 @@ impl Types<'_> {
         ty: t::TyId,
         x: &str,
     ) -> Option<c::TmTree> {
+        let (s, fields) = self.place_shape(at, ty)?;
+        Some(c::kernel::static_mut_value(s, fields, x))
+    }
+
+    /// The shape of the type of a static's place and of each of its fields,
+    /// with the first variant of one that is a union.
+    fn place_shape(
+        &self,
+        at: t::NodeId,
+        ty: t::TyId,
+    ) -> Option<(c::ShapeTree, Vec<(c::ShapeTree, Option<String>)>)> {
         let s = self.snapshot_shape(at, ty).ok()?;
         let fields: Vec<_> = (self.env.fields_of(&s)?.into_iter())
             .map(|(_, field)| {
@@ -8431,7 +8475,7 @@ impl Types<'_> {
                 (field, first)
             })
             .collect();
-        Some(c::kernel::static_mut_value(s, fields, x))
+        Some((s, fields))
     }
 
     /// The snapshot of a run-time place a signature names.

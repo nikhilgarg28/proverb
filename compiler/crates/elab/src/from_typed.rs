@@ -2367,7 +2367,7 @@ impl Env {
             let value = if mutable {
                 tys.static_mut_value(d.node, ty, path)
             } else {
-                tys.static_value(init).ok()
+                tys.static_value(path, init).ok()
             };
             if let Ok(ty) = tys.ty(st, d.node, ty) {
                 let indices = match &ty {
@@ -2620,7 +2620,6 @@ fn text_place(name: &str, value: &str) -> c::StaticDecl {
         name: name.to_owned(),
         ty: c::Ty::Str,
         mutable: false,
-        held: false,
         init: c::Datum::str(value),
     }
 }
@@ -3545,13 +3544,11 @@ fn elaborate_with_reads(
         t::DeclKind::Static {
             ty,
             mutable,
-            held,
             init,
         } => Ok(Elaborated::Static(c::StaticDecl {
             name,
             ty: tys.ty(st, d.node, *ty)?,
             mutable: *mutable,
-            held: *held,
             init: tys.datum(st, init)?,
         })),
         // a logical type bound to a prelude inductive by language item
@@ -7427,7 +7424,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false, None).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false, &Default::default()).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -7935,6 +7932,9 @@ impl Types<'_> {
                 xs: all(st, fields)?,
             },
             K::Array(es) => c::Datum::Array { xs: all(st, es)? },
+            K::SharedPlace(value) => c::Datum::Place {
+                x: Box::new(self.datum(st, value)?),
+            },
             K::Repeat { value, .. } => c::Datum::Repeated {
                 x: Box::new(self.datum(st, value)?),
             },

@@ -144,6 +144,7 @@ pub(super) trait Visit<'a> {
             | K::Final(_)
             | K::Abort => {}
             K::FnItem(callee) => self.call(callee),
+            K::SharedPlace(value) => self.expr(value),
             K::Handle { call, end } => {
                 self.expr(call);
                 self.call(end);

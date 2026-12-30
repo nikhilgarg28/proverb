@@ -407,6 +407,14 @@ fn datum(cx: &Cx<'_>, t: &Ty, d: &c::Datum, out: &mut Static) -> Result<()> {
                 .extend(one.iter().cycle().take(one.len() * n).cloned());
             out.variants.extend(tag.iter().cycle().take(tag.len() * n));
         }
+        // its storage is a union that holds a value
+        (c::Datum::Place { x }, _) => {
+            let stored = cx
+                .static_place_of(t)
+                .ok_or_else(|| unsupported("a place of a shared static of another type"))?;
+            out.variants.push(1);
+            datum(cx, &stored, x, out)?;
+        }
         _ => return Err(unsupported("an array of a type that is not one")),
     }
     Ok(())
@@ -432,15 +440,14 @@ pub(super) fn source(cx: &Cx<'_>, s: &RuntimeStatic<'_>) -> Result<Recipe> {
     let stored = cx
         .static_mut_of(&s.decl.ty)
         .ok_or_else(|| unsupported("a static mut whose place is not a `StaticMut`"))?;
-    // A `static mut` starts out free, and the storage of a shared static is
-    // held for good (`static.shared`): its storage and its mark are each a
+    // A `static mut` starts out free: its storage and its mark are each a
     // union that holds a value. A type with no bytes has no storage.
     if cx.rty(&stored)?.is_runtime() {
         out.item.variants.push(1);
         datum(cx, &stored, &s.decl.init, &mut out.item)?;
     }
     out.item.variants.push(1);
-    out.item.init.push(Operand::Bool(s.decl.held));
+    out.item.init.push(Operand::Bool(false));
     Ok(out)
 }
 
