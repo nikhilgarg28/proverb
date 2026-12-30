@@ -176,8 +176,7 @@ impl Image {
                 self.slots.expect(callee, space.missing());
             }
         }
-        let before = self.slots.publish(number, body.address);
-        let first = before == 0 || before == space.missing();
+        let first = (self.slots).publish(number, body.address, space.missing());
         if first || new {
             self.links.add(new);
         }
