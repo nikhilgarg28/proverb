@@ -7,7 +7,11 @@
 
 use std::proof::Goal;
 use std::alloc::Raw;
-use foundation::corp::{self, Claim, State};
+use foundation::corp::{self, Claim, State, View};
+use foundation::perm::Charter;
+use foundation::typed::{Rec, copyable};
+use std::owning::{parted, parted_owns, way_of};
+use foundation::corp::{Over, Sole, Types, is_record};
 use foundation::logical;
 use std::heap::{
     Bytes,
@@ -17,6 +21,7 @@ use std::heap::{
     Slot,
     Spent,
     cell_of,
+    heap_way,
     cell_reads,
     cell_writes,
     filled,
@@ -42,6 +47,133 @@ impl<T: ?Discard + ?Send> State<HeapStake, Loc> for Full<T> {
 
     logic fn stake(self: Snap<Self>, a: Loc) -> HeapStake {
         cell_of<T>(a, filled<T>(self.value))
+    }
+}
+
+impl<T: ?Discard + ?Send> Sole<Heap, Loc> for Full<T> {
+    logic fn sole(
+        self: Snap<Self>,
+        i: Loc,
+        v: corp::View,
+        y: HeapStake,
+        m: HeapStake,
+        l: Loc,
+        both: @(
+            <Heap as corp::Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+    ) -> @(parted<Heap>(Self::stake(self, i), m, l) || parted<Heap>(y, m, l)) {
+        let ok =
+            <Heap as corp::Corp>::books_valid(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+                both,
+            );
+        match std::heap::cell_sole<T>(
+            i,
+            filled<T>(self.value),
+            l,
+            <HeapStake as Charter>::join(y, m),
+            ok,
+        ) {
+            Or::Left @ a => Or::Left @ (std::heap::heap_parted(Self::stake(self, i), m, l, a)),
+            Or::Right @ b => {
+                let no = std::heap::neither(Self::stake(self, i), y, m, l, ok, b);
+                Or::Right @ (std::heap::heap_parted(y, m, l, _))
+            },
+        }
+    }
+
+    logic fn covered(
+        self: Snap<Self>,
+        i: Loc,
+        v: corp::View,
+        y: HeapStake,
+        m: HeapStake,
+        l: Loc,
+        r: Rec,
+        is: @(Self::holds(self, i)),
+        both: @(
+            <Heap as corp::Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(!parted<Heap>(Self::stake(self, i), m, l)),
+    ) -> @(corp::hidden<Heap>(y, l, r)) {
+        let one = Self::sole(self, i, v, y, m, l, both);
+        let theirs: @(parted<Heap>(y, m, l)) = match one {
+            Or::Left @ mine => unreachable(way(mine)),
+            Or::Right @ b => b,
+        };
+        let not = parted_owns<Heap>(y, m, l, theirs);
+        std::heap::heap_hidden(v, Self::stake(self, i), y, m, l, r, both, _)
+    }
+
+    logic fn guarded(
+        self: Snap<Self>,
+        i: Loc,
+        v: corp::View,
+        y: HeapStake,
+        m: HeapStake,
+        b: Loc,
+        u: foundation::typed::Word,
+        d: HeapStake,
+        l: Loc,
+        c: corp::Access,
+        both: @(
+            <Heap as corp::Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        own: @(<Heap as corp::Corp>::owns(Self::stake(self, i), b)),
+        lies: @(<Heap as corp::Corp>::brings(b, u, d)),
+        some: @(<Heap as corp::Corp>::owns(d, l)),
+    ) -> @(!<Heap as corp::Corp>::allows(y, b.addr(), c)) {
+        let none = <Heap as corp::Exact>::alone(b, u, d, l, lies);
+        unreachable(none(some))
+    }
+}
+
+impl<T: ?Discard + ?Send> Over<Heap, Loc> for Full<T> {
+    type Of = (T,);
+
+    logic fn over(
+        self: Snap<Self>,
+        i: Loc,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(
+            <Heap as corp::Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))
+        ),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
+    ) -> @(<(T,) as Types>::have(r)) {
+        let own_way = way_of<Heap>(Self::stake(self, i), rest, l, way);
+        let o: @(<Heap as corp::Corp>::owns(cell_of<T>(i, filled<T>(self.value)), l)) =
+            heap_way(Self::stake(self, i), l, own_way);
+        let a = std::heap::cell_record<T>(i, self.value, v, rest, l, h, o);
+        is_record<T>(r, self.value, copyable<T>(), (v.recs)(l), at, a)
     }
 }
 

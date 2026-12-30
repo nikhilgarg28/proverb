@@ -1,0 +1,1157 @@
+// What a step on the word of a lock does to the books (RFC 0134,
+// `std.lock.block`): it takes the right to the value along, or leaves it.
+
+use foundation::bytes::Block;
+use foundation::corp::atomic::{
+    anchored,
+    anchored_may,
+    anchored_of,
+    bare,
+    bare_may,
+    bare_of,
+    loads,
+    loads_of,
+    step,
+    step_late,
+};
+use foundation::corp::{Corp, View, exchanges_equal};
+use foundation::logical::{Nat, congr, subst, sym, trans};
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Loc, Rec, Word, atomic_rec};
+use std::heap::{HeapStake, shared_cell};
+use std::perm::Heap;
+use std::proof::Goal;
+use std::sync::latched::{
+    beside_word,
+    not_first,
+    Latch,
+    Latched,
+    fine_block,
+    free_word,
+    guards,
+    kept_heap,
+    kept_ties,
+    key,
+    latch,
+    open_word,
+    paired,
+    tied_block,
+};
+use std::sync::tie::{
+    Once,
+    Spot,
+    Tie,
+    both,
+    fine,
+    first,
+    join_ties,
+    meet,
+    no_tie,
+    second,
+    tie_here,
+    tie_of,
+    vacant,
+};
+
+// ---- What a half of a tie says. ----
+
+logic fn got_one(a: Once<Spot>) -> bool {
+    match a {
+        Once::Free => false,
+        Once::One(_x) => true,
+        Once::Two => true,
+    }
+}
+
+logic fn spot_in(a: Once<Spot>, d: Spot) -> Spot {
+    match a {
+        Once::Free => d,
+        Once::One(x) => x,
+        Once::Two => d,
+    }
+}
+
+logic fn is_two(a: Once<Spot>) -> bool {
+    match a {
+        Once::Free => false,
+        Once::One(_x) => false,
+        Once::Two => true,
+    }
+}
+
+logic fn never_none(s: Spot, a: Once<Spot>) -> @(got_one(meet(Once::One(s), a)) === true) {
+    match a {
+        Once::Free => _,
+        Once::One(_x) => _,
+        Once::Two => _,
+    }
+}
+
+logic fn only_one(s: Spot, a: Once<Spot>, n: @(is_two(meet(Once::One(s), a)) === false)) -> @(
+    spot_in(meet(Once::One(s), a), s) === s
+) {
+    match a {
+        Once::Free => _,
+        Once::One(_x) => {
+            let no: @(true === false) = n;
+            unreachable(_)
+        },
+        Once::Two => {
+            let no: @(true === false) = n;
+            unreachable(_)
+        },
+    }
+}
+
+logic fn same_one(
+    s: Spot,
+    a: Once<Spot>,
+    t: Spot,
+    e: @(meet(Once::One(s), a) === Once::One(t)),
+) -> @(t === s) {
+    let f: @(is_two(meet(Once::One(s), a)) === false) = congr(e, |z: Once<Spot>| is_two(z));
+    let g: @(spot_in(meet(Once::One(s), a), s) === t) = congr(e, |z: Once<Spot>| spot_in(z, s));
+    trans(sym(g), only_one(s, a, f))
+}
+
+pub logic fn no_none(s: Spot, a: Once<Spot>, e: @(meet(Once::One(s), a) === Once::Free)) -> @(
+    true === false
+) {
+    let f: @(got_one(meet(Once::One(s), a)) === false) = congr(e, |z: Once<Spot>| got_one(z));
+    trans(sym(never_none(s, a)), f)
+}
+
+// Whoever has the second half knows the whole.
+pub logic fn second_tells(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    t: Tie,
+    s: Spot,
+    a: Once<Spot>,
+    h: @(tied_block(o, r, b, t)),
+    e: @(t.second === meet(Once::One(s), a)),
+) -> @(paired(r, b, t, s)) {
+    let w: @(
+        t === no_tie()
+            || (o !== Option::None && (t === vacant() || (exists |s: Spot| paired(r, b, t, s))))
+    ) = h;
+    match w {
+        Or::Left @ n => {
+            let q: @(t.second === Once::Free) = congr(n, |z: Tie| z.second);
+            let no = no_none(s, a, trans(sym(e), q));
+            unreachable(_)
+        },
+        Or::Right @ m => {
+            let c: @(t === vacant() || (exists |s: Spot| paired(r, b, t, s))) = _;
+            match c {
+                Or::Left @ y => {
+                    let q: @(t.second === Once::Free) = congr(y, |z: Tie| z.second);
+                    let no = no_none(s, a, trans(sym(e), q));
+                    unreachable(_)
+                },
+                Or::Right @ y => match y {
+                    Exists::Witness(u) @ z => {
+                        let zz: @(
+                            t === both(u)
+                                && (
+                                    u.word.addr().blk === b
+                                        && r(u.word) === Option::Some(atomic_rec<u32>())
+                                )
+                        ) = z;
+                        let whole: @(t === both(u)) = _;
+                        let q: @(t.second === Once::One(u)) = congr(whole, |z: Tie| z.second);
+                        let us = same_one(s, a, u, trans(sym(e), q));
+                        subst(us, |x: Spot| paired(r, b, t, x), z)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// So does whoever has the first.
+pub logic fn first_tells(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    t: Tie,
+    s: Spot,
+    a: Once<Spot>,
+    h: @(tied_block(o, r, b, t)),
+    e: @(t.first === meet(Once::One(s), a)),
+) -> @(paired(r, b, t, s)) {
+    let w: @(
+        t === no_tie()
+            || (o !== Option::None && (t === vacant() || (exists |s: Spot| paired(r, b, t, s))))
+    ) = h;
+    match w {
+        Or::Left @ n => {
+            let q: @(t.first === Once::Free) = congr(n, |z: Tie| z.first);
+            let no = no_none(s, a, trans(sym(e), q));
+            unreachable(_)
+        },
+        Or::Right @ m => {
+            let c: @(t === vacant() || (exists |s: Spot| paired(r, b, t, s))) = _;
+            match c {
+                Or::Left @ y => {
+                    let q: @(t.first === Once::Free) = congr(y, |z: Tie| z.first);
+                    let no = no_none(s, a, trans(sym(e), q));
+                    unreachable(_)
+                },
+                Or::Right @ y => match y {
+                    Exists::Witness(u) @ z => {
+                        let zz: @(
+                            t === both(u)
+                                && (
+                                    u.word.addr().blk === b
+                                        && r(u.word) === Option::Some(atomic_rec<u32>())
+                                )
+                        ) = z;
+                        let whole: @(t === both(u)) = _;
+                        let q: @(t.first === Once::One(u)) = congr(whole, |z: Tie| z.first);
+                        let us = same_one(s, a, u, trans(sym(e), q));
+                        subst(us, |x: Spot| paired(r, b, t, x), z)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// The same of a claim with one half, beside any other.
+pub logic fn key_tells(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    t: Tie,
+    s: Spot,
+    u: Tie,
+    h: @(tied_block(o, r, b, t)),
+    e: @(t === join_ties(second(s), u)),
+) -> @(paired(r, b, t, s)) {
+    let f: @(t.second === meet(Once::One(s), u.second)) = congr(e, |z: Tie| z.second);
+    second_tells(o, r, b, t, s, u.second, h, f)
+}
+
+pub logic fn half_tells(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    t: Tie,
+    s: Spot,
+    u: Tie,
+    h: @(tied_block(o, r, b, t)),
+    e: @(t === join_ties(first(s), u)),
+) -> @(paired(r, b, t, s)) {
+    let f: @(t.first === meet(Once::One(s), u.first)) = congr(e, |z: Tie| z.first);
+    first_tells(o, r, b, t, s, u.first, h, f)
+}
+
+// The two halves of one tie agree on where the word is and what it guards.
+pub logic fn halves_agree(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    t: Tie,
+    s: Spot,
+    u: Spot,
+    x: Once<Spot>,
+    y: Once<Spot>,
+    h: @(tied_block(o, r, b, t)),
+    e: @(t.first === meet(Once::One(s), x)),
+    f: @(t.second === meet(Once::One(u), y)),
+) -> @(s === u) {
+    let p = first_tells(o, r, b, t, s, x, h, e);
+    let q = second_tells(o, r, b, t, u, y, h, f);
+    let pp: @(
+        t === both(s) && (s.word.addr().blk === b && r(s.word) === Option::Some(atomic_rec<u32>()))
+    ) = p;
+    let qq: @(
+        t === both(u) && (u.word.addr().blk === b && r(u.word) === Option::Some(atomic_rec<u32>()))
+    ) = q;
+    let one: @(t === both(s)) = _;
+    let two: @(t === both(u)) = _;
+    congr(trans(sym(one), two), |z: Tie| spot_in(z.first, s))
+}
+
+// ---- What lies at a free lock stays in reach. ----
+
+// A place with the word of a lock belongs to somebody else than the key.
+logic fn reached(
+    l: Loc,
+    d: Latch,
+    s: Spot,
+    g: HeapStake,
+    v: View,
+    rest: Latch,
+    h: @(guards(l, d, s, g)),
+    k: @(<Latched as Corp>::books(v, <Latch as Charter>::join(d, rest))),
+    z: @(l.addr().off === 0),
+) -> @(<Latched as Corp>::owns(rest, l)) {
+    let hh: @(
+        (d === key(s, g) && (s.word === l && (s.holds)(g)))
+            && (forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m))
+    ) = h;
+    let dk: @(d === key(s, g)) = _;
+    let at: @(s.word === l) = _;
+    let far: @(forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)) = _;
+    let b = s.word.addr().blk;
+    let k2 =
+        subst(dk, |q: Latch| <Latched as Corp>::books(v, <Latch as Charter>::join(q, rest)), k);
+    let j = <Latch as Charter>::join(key(s, g), rest);
+    let all: @(forall |b: Nat| tied_block((v.blocks)(b), v.recs, b, (j.ties)(b))) =
+        kept_ties(v, j, k2);
+    let e: @((j.ties)(b) === join_ties(second(s), (rest.ties)(b))) =
+        congr(tie_here(b, second(s)), |q: Tie| join_ties(q, (rest.ties)(b)));
+    let p = key_tells((v.blocks)(b), v.recs, b, (j.ties)(b), s, (rest.ties)(b), all(b), e);
+    let pp: @(
+        (j.ties)(b) === both(s)
+            && (s.word.addr().blk === b && (v.recs)(s.word) === Option::Some(atomic_rec<u32>()))
+    ) = p;
+    let there: @((v.recs)(s.word) === Option::Some(atomic_rec<u32>())) = _;
+    let here = subst(at, |q: Loc| (v.recs)(q) === Option::Some(atomic_rec<u32>()), there);
+    let books = kept_heap(v, j, k2);
+    let o = <Heap as Corp>::owns_stored(v, j.heap, l, atomic_rec<u32>(), books, here, _);
+    let split =
+        <Heap as Corp>::owns_join(g, rest.heap, l, <Heap as Corp>::books_valid(v, j.heap, books));
+    let gives: @(
+        <Heap as Corp>::owns(<HeapStake as Charter>::join(g, rest.heap), l)
+            ==> (<Heap as Corp>::owns(g, l) || <Heap as Corp>::owns(rest.heap, l))
+    ) = _;
+    let either: @(<Heap as Corp>::owns(g, l) || <Heap as Corp>::owns(rest.heap, l)) = gives(o);
+    match either {
+        Or::Left @ mine => {
+            let no: @(l.addr().off !== 0) = not_first(s.word, l, far(l)(mine));
+            unreachable(no(z))
+        },
+        Or::Right @ theirs => theirs,
+    }
+}
+
+// Nothing that lies at a word owns the start of a block.
+logic fn starts_apart(
+    b: Loc,
+    u: Word,
+    o: Latch,
+    l: Loc,
+    h: @(<Latched as Corp>::brings(b, u, o)),
+    z: @(l.addr().off === 0),
+) -> @(!<Latched as Corp>::owns(o, l)) {
+    let hh: @(
+        b.addr().off === 0
+            && (
+                (u !== open_word() && o === <Latch as Charter>::empty())
+                    || (u === open_word() && free_word(b, o))
+            )
+    ) = h;
+    let c: @(
+        (u !== open_word() && o === <Latch as Charter>::empty())
+            || (u === open_word() && free_word(b, o))
+    ) = _;
+    match c {
+        Or::Left @ y => {
+            let e: @(o === <Latch as Charter>::empty()) = _;
+            subst(
+                sym(e),
+                |q: Latch| !<Latched as Corp>::owns(q, l),
+                <Latched as Corp>::owns_empty(l),
+            )
+        },
+        Or::Right @ y => {
+            let f: @(exists |s: Spot| exists |g: HeapStake| guards(b, o, s, g)) = _;
+            match f {
+                Exists::Witness(s) @ x => match x {
+                    Exists::Witness(g) @ w => {
+                        let ww: @(
+                            (o === key(s, g) && (s.word === b && (s.holds)(g)))
+                                && (
+                                    forall |m: Loc|
+                                        <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)
+                                )
+                        ) = w;
+                        let e: @(o === key(s, g)) = _;
+                        let far: @(
+                            forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)
+                        ) = _;
+                        let no: @(!<Latched as Corp>::owns(key(s, g), l)) =
+                            |k: @(<Heap as Corp>::owns(g, l))| {
+                                let n: @(l.addr().off !== 0) = not_first(s.word, l, far(l)(k));
+                                n(z)
+                            };
+                        subst(sym(e), |q: Latch| !<Latched as Corp>::owns(q, l), no)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// What a lock keeps may own something, and stays in reach.
+pub logic fn locks_anchored() -> @(anchored<Latched>()) {
+    let all: @(
+        forall |l: Loc|
+            forall |w: Word|
+                forall |d: Latch|
+                    <Latched as Corp>::brings(l, w, d)
+                        ==> (
+                            bare<Latched>(d)
+                                || (
+                                    (
+                                        forall |v: View|
+                                            forall |rest: Latch|
+                                                <Latched as Corp>::books(
+                                                    v,
+                                                    <Latch as Charter>::join(d, rest),
+                                                )
+                                                    ==> <Latched as Corp>::owns(rest, l)
+                                    )
+                                        && (
+                                            forall |b: Loc|
+                                                forall |u: Word|
+                                                    forall |o: Latch|
+                                                        <Latched as Corp>::brings(b, u, o)
+                                                            ==> !<Latched as Corp>::owns(o, l)
+                                        )
+                                )
+                        )
+    ) =
+        |l: Loc| |w: Word| |d: Latch| |h: @(<Latched as Corp>::brings(l, w, d))| lies_right(
+            l,
+            w,
+            d,
+            h,
+        );
+    anchored_of<Latched>(all)
+}
+
+pub logic fn empty_bare() -> @(bare<Latched>(<Latch as Charter>::empty())) {
+    bare_of<Latched>(<Latch as Charter>::empty(), |l: Loc| <Latched as Corp>::owns_empty(l))
+}
+
+logic fn lies_right(l: Loc, w: Word, d: Latch, h: @(<Latched as Corp>::brings(l, w, d))) -> @(
+    bare<Latched>(d)
+        || (
+            (
+                forall |v: View|
+                    forall |rest: Latch|
+                        <Latched as Corp>::books(v, <Latch as Charter>::join(d, rest))
+                            ==> <Latched as Corp>::owns(rest, l)
+            )
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |o: Latch|
+                                <Latched as Corp>::brings(b, u, o)
+                                    ==> !<Latched as Corp>::owns(o, l)
+                )
+        )
+) {
+    let hh: @(
+        l.addr().off === 0
+            && (
+                (w !== open_word() && d === <Latch as Charter>::empty())
+                    || (w === open_word() && free_word(l, d))
+            )
+    ) = h;
+    let z: @(l.addr().off === 0) = _;
+    let c: @(
+        (w !== open_word() && d === <Latch as Charter>::empty())
+            || (w === open_word() && free_word(l, d))
+    ) = _;
+    match c {
+        Or::Left @ y => {
+            let e: @(d === <Latch as Charter>::empty()) = _;
+            Or::Left @ (subst(sym(e), |q: Latch| bare<Latched>(q), empty_bare()))
+        },
+        Or::Right @ y => {
+            let f: @(exists |s: Spot| exists |g: HeapStake| guards(l, d, s, g)) = _;
+            match f {
+                Exists::Witness(s) @ x => match x {
+                    Exists::Witness(g) @ k => {
+                        let one: @(
+                            forall |v: View|
+                                forall |rest: Latch|
+                                    <Latched as Corp>::books(v, <Latch as Charter>::join(d, rest))
+                                        ==> <Latched as Corp>::owns(rest, l)
+                        ) =
+                            |v: View| |rest: Latch| |
+                                b: @(
+                                    <Latched as Corp>::books(v, <Latch as Charter>::join(d, rest))
+                                ),
+                            | reached(l, d, s, g, v, rest, k, b, z);
+                        let two: @(
+                            forall |b: Loc|
+                                forall |u: Word|
+                                    forall |o: Latch|
+                                        <Latched as Corp>::brings(b, u, o)
+                                            ==> !<Latched as Corp>::owns(o, l)
+                        ) =
+                            |b: Loc| |u: Word| |o: Latch| |
+                                r: @(<Latched as Corp>::brings(b, u, o)),
+                            | starts_apart(b, u, o, l, r, z);
+                        Or::Right @ (_)
+                    },
+                },
+            }
+        },
+    }
+}
+
+// ---- Taking the lock. ----
+
+// The mutex's half, with the right to make steps on its word.
+pub logic fn half(s: Spot) -> Latch {
+    latch(shared_cell<u32>(s.word), tie_of(s.word.addr().blk, first(s)))
+}
+
+pub logic fn nothing_kept() -> Latch {
+    <Latch as Charter>::empty()
+}
+
+pub logic fn pick(s: Spot, g0: HeapStake, g: HeapStake) -> HeapStake {
+    if classical!((s.holds)(g)) {
+        g
+    } else {
+        g0
+    }
+}
+
+// What the word brings: the key if the lock was free, else nothing. It says
+// so in terms of the mutex's own half, and `g0` is some stake that would do.
+pub logic fn brought(s: Spot, g0: HeapStake) -> Word -> Latch -> Latch {
+    |w: Word| |d: Latch| if classical!(w === open_word()) {
+        key(s, pick(s, g0, d.heap))
+    } else {
+        nothing_kept()
+    }
+}
+
+pub logic fn picked_holds(s: Spot, g0: HeapStake, g: HeapStake, h: @((s.holds)(g0))) -> @(
+    (s.holds)(pick(s, g0, g))
+) {
+    if c: classical!((s.holds)(g)) {
+        let ok: @((s.holds)(g)) = _;
+        subst(sym(picked_same(s, g0, g, ok)), |q: HeapStake| (s.holds)(q), ok)
+    } else {
+        let is: @(pick(s, g0, g) === g0) = prove!(_) by |g: Goal| g.simplify(names!(pick)).check();
+        subst(sym(is), |q: HeapStake| (s.holds)(q), h)
+    }
+}
+
+logic fn picked_same(s: Spot, g0: HeapStake, g: HeapStake, h: @((s.holds)(g))) -> @(
+    pick(s, g0, g) === g
+) {
+    if c: classical!((s.holds)(g)) {
+        prove!(_) by |g: Goal| g.simplify(names!(pick)).check()
+    } else {
+        unreachable(_)
+    }
+}
+
+pub logic fn brought_key(s: Spot, g0: HeapStake, w: Word, d: Latch, e: @(w === open_word())) -> @(
+    brought(s, g0)(w)(d) === key(s, pick(s, g0, d.heap))
+) {
+    if c: classical!(w === open_word()) {
+        prove!(_) by |g: Goal| g.simplify(names!(brought)).check()
+    } else {
+        unreachable(_)
+    }
+}
+
+pub logic fn brought_none(s: Spot, g0: HeapStake, w: Word, d: Latch, n: @(w !== open_word())) -> @(
+    brought(s, g0)(w)(d) === nothing_kept()
+) {
+    if c: classical!(w === open_word()) {
+        unreachable(_)
+    } else {
+        prove!(_) by |g: Goal| g.simplify(names!(brought)).check()
+    }
+}
+
+// The mutex's half, a key and anything else, in one block.
+logic fn agree_in(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    s: Spot,
+    u: Spot,
+    q: Tie,
+    h: @(tied_block(o, r, b, join_ties(join_ties(join_ties(first(s), no_tie()), second(u)), q))),
+) -> @(s === u) {
+    let t = join_ties(join_ties(join_ties(first(s), no_tie()), second(u)), q);
+    let e: @(t.first === meet(Once::One(s), q.first)) = _;
+    let f: @(t.second === meet(Once::One(u), q.second)) = _;
+    halves_agree(o, r, b, t, s, u, q.first, q.second, h, e, f)
+}
+
+pub logic fn agree_books(
+    l: Loc,
+    s: Spot,
+    u: Spot,
+    g: HeapStake,
+    v: View,
+    rest: Latch,
+    a: @(s.word === l),
+    c: @(u.word.addr().blk === l.addr().blk),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(
+                    <Latch as Charter>::join(half(s), nothing_kept()),
+                    key(u, g),
+                ),
+                rest,
+            ),
+        )
+    ),
+) -> @(s === u) {
+    let j =
+        <Latch as Charter>::join(
+            <Latch as Charter>::join(<Latch as Charter>::join(half(s), nothing_kept()), key(u, g)),
+            rest,
+        );
+    let b = l.addr().blk;
+    let all: @(forall |b: Nat| tied_block((v.blocks)(b), v.recs, b, (j.ties)(b))) =
+        kept_ties(v, j, k);
+    let q = (rest.ties)(b);
+    let e1: @(tie_of(s.word.addr().blk, first(s))(b) === first(s)) =
+        subst(
+            congr(a, |z: Loc| z.addr().blk),
+            |n: Nat| tie_of(s.word.addr().blk, first(s))(n) === first(s),
+            tie_here(s.word.addr().blk, first(s)),
+        );
+    let e2: @(tie_of(u.word.addr().blk, second(u))(b) === second(u)) =
+        subst(
+            c,
+            |n: Nat| tie_of(u.word.addr().blk, second(u))(n) === second(u),
+            tie_here(u.word.addr().blk, second(u)),
+        );
+    let f1: @(
+        (j.ties)(b)
+            === join_ties(
+                join_ties(join_ties(first(s), no_tie()), tie_of(u.word.addr().blk, second(u))(b)),
+                q,
+            )
+    ) =
+        congr(
+            e1,
+            |z: Tie| join_ties(
+                join_ties(join_ties(z, no_tie()), tie_of(u.word.addr().blk, second(u))(b)),
+                q,
+            ),
+        );
+    let f2 =
+        trans(f1, congr(e2, |z: Tie| join_ties(join_ties(join_ties(first(s), no_tie()), z), q)));
+    let h = subst(f2, |z: Tie| tied_block((v.blocks)(b), v.recs, b, z), all(b));
+    agree_in((v.blocks)(b), v.recs, b, s, u, q, h)
+}
+
+// The word brings what lay there.
+logic fn brought_all(
+    l: Loc,
+    s: Spot,
+    g0: HeapStake,
+    w: Word,
+    d: Latch,
+    v: View,
+    rest: Latch,
+    a: @(s.word === l),
+    b: @(<Latched as Corp>::brings(l, w, d)),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(<Latch as Charter>::join(half(s), nothing_kept()), d),
+                rest,
+            ),
+        )
+    ),
+) -> @(brought(s, g0)(w)(d) === d) {
+    let hh: @(
+        l.addr().off === 0
+            && (
+                (w !== open_word() && d === <Latch as Charter>::empty())
+                    || (w === open_word() && free_word(l, d))
+            )
+    ) = b;
+    let c: @(
+        (w !== open_word() && d === <Latch as Charter>::empty())
+            || (w === open_word() && free_word(l, d))
+    ) = _;
+    match c {
+        Or::Left @ y => {
+            let n: @(w !== open_word()) = _;
+            let e: @(d === nothing_kept()) = _;
+            trans(brought_none(s, g0, w, d, n), sym(e))
+        },
+        Or::Right @ y => {
+            let o: @(w === open_word()) = _;
+            let f: @(exists |s: Spot| exists |g: HeapStake| guards(l, d, s, g)) = _;
+            match f {
+                Exists::Witness(u) @ x => match x {
+                    Exists::Witness(g) @ z => {
+                        let zz: @(
+                            (d === key(u, g) && (u.word === l && (u.holds)(g)))
+                                && (
+                                    forall |m: Loc|
+                                        <Heap as Corp>::owns(g, m) ==> beside_word(u.word, m)
+                                )
+                        ) = z;
+                        let is: @(d === key(u, g)) = _;
+                        let there: @(u.word === l) = _;
+                        let good: @((u.holds)(g)) = _;
+                        let k1 =
+                            subst(
+                                is,
+                                |q: Latch| <Latched as Corp>::books(
+                                    v,
+                                    <Latch as Charter>::join(
+                                        <Latch as Charter>::join(
+                                            <Latch as Charter>::join(half(s), nothing_kept()),
+                                            q,
+                                        ),
+                                        rest,
+                                    ),
+                                ),
+                                k,
+                            );
+                        let su =
+                            agree_books(
+                                l,
+                                s,
+                                u,
+                                g,
+                                v,
+                                rest,
+                                a,
+                                congr(there, |z: Loc| z.addr().blk),
+                                k1,
+                            );
+                        let mine: @((s.holds)(g)) = subst(sym(su), |q: Spot| (q.holds)(g), good);
+                        let dg: @(d.heap === g) = congr(is, |q: Latch| q.heap);
+                        let p1: @(pick(s, g0, d.heap) === g) =
+                            trans(
+                                congr(dg, |q: HeapStake| pick(s, g0, q)),
+                                picked_same(s, g0, g, mine),
+                            );
+                        let r1 = brought_key(s, g0, w, d, o);
+                        let r2 = congr(p1, |q: HeapStake| key(s, q));
+                        let r3 = congr(su, |q: Spot| key(q, g));
+                        trans(r1, trans(r2, trans(r3, sym(is))))
+                    },
+                },
+            }
+        },
+    }
+}
+
+logic fn left_none(d: Latch) -> @(<Latch as Charter>::join(nothing_kept(), d) === d) {
+    trans(<Latch as Charter>::comm(nothing_kept(), d), <Latch as Charter>::unit(d))
+}
+
+logic fn locked_word() -> Word {
+    Word::Bits(1)
+}
+
+pub logic fn none_locked(l: Loc, w: Word, z: @(l.addr().off === 0), n: @(w !== open_word())) -> @(
+    <Latched as Corp>::brings(l, w, nothing_kept())
+) {
+    let c: @(
+        (w !== open_word() && nothing_kept() === <Latch as Charter>::empty())
+            || (w === open_word() && free_word(l, nothing_kept()))
+    ) = Or::Left @ (_);
+    let all: @(
+        l.addr().off === 0
+            && (
+                (w !== open_word() && nothing_kept() === <Latch as Charter>::empty())
+                    || (w === open_word() && free_word(l, nothing_kept()))
+            )
+    ) = _;
+    all
+}
+
+// The step that takes the lock: it finds `u`, writes a number that isn't 0,
+// and gets what lay there.
+pub logic fn lock_step(
+    l: Loc,
+    s: Spot,
+    g0: HeapStake,
+    u: Word,
+    w: Word,
+    e: Latch,
+    a: @(s.word === l),
+    z: @(l.addr().off === 0),
+    n: @(w !== open_word()),
+    d: Latch,
+    v: View,
+    rest: Latch,
+    b: @(<Latched as Corp>::brings(l, u, d)),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(<Latch as Charter>::join(half(s), nothing_kept()), d),
+                rest,
+            ),
+        )
+    ),
+) -> @(
+    step<Latched>(
+        l,
+        half(s),
+        nothing_kept(),
+        d,
+        nothing_kept(),
+        brought(s, g0)(u)(d),
+        nothing_kept(),
+        w,
+        e,
+    )
+) {
+    let same = brought_all(l, s, g0, u, d, v, rest, a, b, k);
+    let one = left_none(d);
+    let two: @(
+        <Latch as Charter>::join(
+            <Latch as Charter>::join(nothing_kept(), brought(s, g0)(u)(d)),
+            nothing_kept(),
+        )
+            === d
+    ) =
+        trans(
+            <Latch as Charter>::unit(
+                <Latch as Charter>::join(nothing_kept(), brought(s, g0)(u)(d)),
+            ),
+            trans(left_none(brought(s, g0)(u)(d)), same),
+        );
+    step_late<Latched>(
+        l,
+        half(s),
+        nothing_kept(),
+        d,
+        brought(s, g0)(u)(d),
+        nothing_kept(),
+        w,
+        e,
+        none_locked(l, w, z, n),
+        bare_may<Latched>(nothing_kept(), empty_bare()),
+        exchanges_equal<Latched>(
+            <Latch as Charter>::join(nothing_kept(), d),
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(nothing_kept(), brought(s, g0)(u)(d)),
+                nothing_kept(),
+            ),
+            trans(one, sym(two)),
+        ),
+    )
+}
+
+// ---- Giving the lock back. ----
+
+logic fn never_two(
+    o: Option<Block>,
+    r: Loc -> Option<Rec>,
+    b: Nat,
+    s: Spot,
+    u: Spot,
+    q: Tie,
+    h: @(tied_block(o, r, b, join_ties(join_ties(join_ties(first(s), second(s)), second(u)), q))),
+) -> @(true === false) {
+    let t = join_ties(join_ties(join_ties(first(s), second(s)), second(u)), q);
+    let f = fine_block(o, r, b, t, h);
+    let all: @(fine(t.vacant) && fine(t.first) && fine(t.second)) = f;
+    let two: @(fine(t.second)) = _;
+    let no: @(true === false) = two;
+    no
+}
+
+// No second key can lie at a word whose key is out.
+logic fn no_other_key(
+    l: Loc,
+    s: Spot,
+    h: HeapStake,
+    u: Spot,
+    g: HeapStake,
+    v: View,
+    rest: Latch,
+    a: @(s.word === l),
+    c: @(u.word === l),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(<Latch as Charter>::join(half(s), key(s, h)), key(u, g)),
+                rest,
+            ),
+        )
+    ),
+) -> @(true === false) {
+    let j =
+        <Latch as Charter>::join(
+            <Latch as Charter>::join(<Latch as Charter>::join(half(s), key(s, h)), key(u, g)),
+            rest,
+        );
+    let b = s.word.addr().blk;
+    let all: @(forall |b: Nat| tied_block((v.blocks)(b), v.recs, b, (j.ties)(b))) =
+        kept_ties(v, j, k);
+    let q = (rest.ties)(b);
+    let ub: @(u.word.addr().blk === b) = congr(trans(c, sym(a)), |z: Loc| z.addr().blk);
+    let e2: @(tie_of(u.word.addr().blk, second(u))(b) === second(u)) =
+        subst(
+            ub,
+            |n: Nat| tie_of(u.word.addr().blk, second(u))(n) === second(u),
+            tie_here(u.word.addr().blk, second(u)),
+        );
+    let f1: @(
+        (j.ties)(b)
+            === join_ties(
+                join_ties(
+                    join_ties(first(s), tie_of(b, second(s))(b)),
+                    tie_of(u.word.addr().blk, second(u))(b),
+                ),
+                q,
+            )
+    ) =
+        congr(
+            tie_here(b, first(s)),
+            |z: Tie| join_ties(
+                join_ties(
+                    join_ties(z, tie_of(b, second(s))(b)),
+                    tie_of(u.word.addr().blk, second(u))(b),
+                ),
+                q,
+            ),
+        );
+    let f2 =
+        trans(
+            f1,
+            congr(
+                tie_here(b, second(s)),
+                |z: Tie| join_ties(
+                    join_ties(join_ties(first(s), z), tie_of(u.word.addr().blk, second(u))(b)),
+                    q,
+                ),
+            ),
+        );
+    let f3 =
+        trans(f2, congr(e2, |z: Tie| join_ties(join_ties(join_ties(first(s), second(s)), z), q)));
+    let h = subst(f3, |z: Tie| tied_block((v.blocks)(b), v.recs, b, z), all(b));
+    never_two((v.blocks)(b), v.recs, b, s, u, q, h)
+}
+
+// While the key is out, nothing lies at the word.
+logic fn key_is_out(
+    l: Loc,
+    s: Spot,
+    h: HeapStake,
+    w: Word,
+    d: Latch,
+    v: View,
+    rest: Latch,
+    a: @(s.word === l),
+    b: @(<Latched as Corp>::brings(l, w, d)),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(<Latch as Charter>::join(half(s), key(s, h)), d),
+                rest,
+            ),
+        )
+    ),
+) -> @(d === nothing_kept()) {
+    let hh: @(
+        l.addr().off === 0
+            && (
+                (w !== open_word() && d === <Latch as Charter>::empty())
+                    || (w === open_word() && free_word(l, d))
+            )
+    ) = b;
+    let c: @(
+        (w !== open_word() && d === <Latch as Charter>::empty())
+            || (w === open_word() && free_word(l, d))
+    ) = _;
+    match c {
+        Or::Left @ y => _,
+        Or::Right @ y => {
+            let f: @(exists |s: Spot| exists |g: HeapStake| guards(l, d, s, g)) = _;
+            match f {
+                Exists::Witness(u) @ x => match x {
+                    Exists::Witness(g) @ z => {
+                        let zz: @(
+                            (d === key(u, g) && (u.word === l && (u.holds)(g)))
+                                && (
+                                    forall |m: Loc|
+                                        <Heap as Corp>::owns(g, m) ==> beside_word(u.word, m)
+                                )
+                        ) = z;
+                        let is: @(d === key(u, g)) = _;
+                        let there: @(u.word === l) = _;
+                        let k1 =
+                            subst(
+                                is,
+                                |q: Latch| <Latched as Corp>::books(
+                                    v,
+                                    <Latch as Charter>::join(
+                                        <Latch as Charter>::join(
+                                            <Latch as Charter>::join(half(s), key(s, h)),
+                                            q,
+                                        ),
+                                        rest,
+                                    ),
+                                ),
+                                k,
+                            );
+                        let no = no_other_key(l, s, h, u, g, v, rest, a, there, k1);
+                        unreachable(_)
+                    },
+                },
+            }
+        },
+    }
+}
+
+logic fn key_lies(
+    l: Loc,
+    s: Spot,
+    h: HeapStake,
+    a: @(s.word === l),
+    z: @(l.addr().off === 0),
+    good: @((s.holds)(h)),
+    far: @(forall |m: Loc| <Heap as Corp>::owns(h, m) ==> beside_word(s.word, m)),
+) -> @(<Latched as Corp>::brings(l, open_word(), key(s, h))) {
+    let g: @(
+        (key(s, h) === key(s, h) && (s.word === l && (s.holds)(h)))
+            && (forall |m: Loc| <Heap as Corp>::owns(h, m) ==> beside_word(s.word, m))
+    ) = _;
+    let g1: @(guards(l, key(s, h), s, h)) = g;
+    let e1: @(exists |g: HeapStake| guards(l, key(s, h), s, g)) = Exists::Witness(h) @ g1;
+    let e2: @(exists |u: Spot| exists |g: HeapStake| guards(l, key(s, h), u, g)) = Exists::Witness(
+        s,
+    ) @ e1;
+    let f: @(free_word(l, key(s, h))) = e2;
+    let o: @(open_word() === open_word()) = _;
+    let c: @(
+        (open_word() !== open_word() && key(s, h) === <Latch as Charter>::empty())
+            || (open_word() === open_word() && free_word(l, key(s, h)))
+    ) = Or::Right @ (_);
+    let all: @(
+        l.addr().off === 0
+            && (
+                (open_word() !== open_word() && key(s, h) === <Latch as Charter>::empty())
+                    || (open_word() === open_word() && free_word(l, key(s, h)))
+            )
+    ) = _;
+    all
+}
+
+pub logic fn no_late() -> Word -> Latch -> Latch {
+    |_w: Word| |_d: Latch| nothing_kept()
+}
+
+pub logic fn key_left(s: Spot, h: HeapStake) -> Word -> Latch -> Latch {
+    |_w: Word| |_d: Latch| key(s, h)
+}
+
+// The step that frees the lock: it writes 0 and leaves the key.
+pub logic fn unlock_step(
+    l: Loc,
+    s: Spot,
+    h: HeapStake,
+    u: Word,
+    e: Latch,
+    a: @(s.word === l),
+    z: @(l.addr().off === 0),
+    good: @((s.holds)(h)),
+    far: @(forall |m: Loc| <Heap as Corp>::owns(h, m) ==> beside_word(s.word, m)),
+    d: Latch,
+    v: View,
+    rest: Latch,
+    b: @(<Latched as Corp>::brings(l, u, d)),
+    k: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(<Latch as Charter>::join(half(s), key(s, h)), d),
+                rest,
+            ),
+        )
+    ),
+) -> @(
+    step<Latched>(
+        l,
+        half(s),
+        key(s, h),
+        d,
+        nothing_kept(),
+        nothing_kept(),
+        key(s, h),
+        open_word(),
+        e,
+    )
+) {
+    let none = key_is_out(l, s, h, u, d, v, rest, a, b, k);
+    let one: @(<Latch as Charter>::join(key(s, h), d) === key(s, h)) =
+        trans(
+            congr(none, |q: Latch| <Latch as Charter>::join(key(s, h), q)),
+            <Latch as Charter>::unit(key(s, h)),
+        );
+    let two: @(
+        <Latch as Charter>::join(
+            <Latch as Charter>::join(nothing_kept(), nothing_kept()),
+            key(s, h),
+        )
+            === key(s, h)
+    ) =
+        trans(
+            congr(
+                <Latch as Charter>::unit(nothing_kept()),
+                |q: Latch| <Latch as Charter>::join(q, key(s, h)),
+            ),
+            left_none(key(s, h)),
+        );
+    step_late<Latched>(
+        l,
+        half(s),
+        key(s, h),
+        d,
+        nothing_kept(),
+        key(s, h),
+        open_word(),
+        e,
+        key_lies(l, s, h, a, z, good, far),
+        anchored_may<Latched>(key(s, h), locks_anchored()),
+        exchanges_equal<Latched>(
+            <Latch as Charter>::join(key(s, h), d),
+            <Latch as Charter>::join(
+                <Latch as Charter>::join(nothing_kept(), nothing_kept()),
+                key(s, h),
+            ),
+            trans(one, sym(two)),
+        ),
+    )
+}
+
+// A look at the word gets nothing.
+pub logic fn look(l: Loc, x: Latch, u: Word) -> @(loads<Latched>(l, x, no_late(), u)) {
+    loads_of<Latched>(
+        l,
+        x,
+        no_late(),
+        u,
+        |d: Latch| |m: View| |rest: Latch| |_b: @(<Latched as Corp>::brings(l, u, d))| |
+            _k: @(
+                <Latched as Corp>::books(
+                    m,
+                    <Latch as Charter>::join(<Latch as Charter>::join(x, nothing_kept()), rest),
+                )
+            ),
+        | {
+            let a = <Latch as Charter>::unit(d);
+            let b = <Latch as Charter>::unit(nothing_kept());
+            _
+        },
+    )
+}

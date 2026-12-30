@@ -82,6 +82,8 @@ pub const TRAIT_REQUIRES_ITSELF: Code = Code(247);
 /// (`types.logical.recursive`, RFC 0031)
 pub const RECURSIVE_LOGICAL: Code = Code(239);
 pub const INFINITE_SIZE: Code = Code(248);
+/// `types.owner.circle`: a type whose value could own itself
+pub const OWNER_CIRCLE: Code = Code(338);
 /// `gen.recursion`: a declared type that uses itself at ever larger types;
 /// elaboration reports the calls that do
 pub const GROWING_RECURSION: Code = Code(237);
@@ -227,6 +229,7 @@ pub const ALL: &[Code] = &[
     TRAIT_REQUIRES_ITSELF,
     RECURSIVE_LOGICAL,
     INFINITE_SIZE,
+    OWNER_CIRCLE,
     GROWING_RECURSION,
     UNFOLD_NOT_OPENABLE,
     UNFOLD_ACCESS,

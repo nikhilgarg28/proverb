@@ -7,7 +7,7 @@
 // is a compile error. What a step finds is up to all threads, so the methods
 // say nothing about it.
 
-use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::corp::atomic::{Atom, Compared, Counter, LoadOrder, StepOrder, StoreOrder};
 use foundation::marker::Typed;
 use std::alloc::Malloc;
 use std::perm::Heap;
@@ -31,7 +31,9 @@ impl<T: Atom + Copy + Typed> Atomic<T> {
 
     // Writes `v` and gives the value that was there.
     pub fn swap<O: StepOrder>(&self, v: T, order: O) -> T;
+}
 
+impl<T: Compared + Copy + Typed> Atomic<T> {
     // Writes `v` if `expected` is there, and otherwise gives what is there.
     // The step then is only a load, with the order `failed`.
     pub fn compare_exchange<O: StepOrder, F: LoadOrder>(
@@ -72,4 +74,11 @@ impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
 
     // Leaves the larger of the two and gives the number that was there.
     pub fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T;
+}
+
+// For `std::task`.
+impl Atomic<u32> {
+    pub(crate) fn wait_while(&self, old: u32) needs(&mut Suspend, &Deadlock);
+
+    pub(crate) fn wake(&self, all: bool);
 }

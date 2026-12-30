@@ -1,0 +1,54 @@
+error[P0338]: a value of `Node` could own itself
+   --> app/main.prvb:569:8
+    |
+569 | struct Node {
+    |        ^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Node` owns `Node` together with others and where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `Both` could own itself
+   --> app/main.prvb:575:8
+    |
+575 | struct Both {
+    |        ^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Both` owns `Both` together with others, which owns `Both` where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `There` could own itself
+   --> app/main.prvb:582:8
+    |
+582 | struct There {
+    |        ^^^^^ values tied into a circle would never be cleaned up
+    |
+    = `There` owns `Back` together with others, which owns `There` where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `Back` could own itself
+   --> app/main.prvb:587:6
+    |
+587 | enum Back {
+    |      ^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Back` owns `There` where it can change, which owns `Back` together with others
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `<Red as Key>::Link` could own itself
+   --> app/main.prvb:605:10
+    |
+605 |     type Link = Cell<Joint<Red>, 0>;
+    |          ^^^^ values tied into a circle would never be cleaned up
+    |
+    = `<Red as Key>::Link` owns `<Red as Key>::Link` together with others and where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+
+error[P0338]: a value of `Relay` could own itself
+   --> app/main.prvb:610:8
+    |
+610 | struct Relay {
+    |        ^^^^^ values tied into a circle would never be cleaned up
+    |
+    = `Relay` owns `Relay` together with others and where it can change
+help: hold one of them by a `Weak`, which owns nothing, or give it one owner
+

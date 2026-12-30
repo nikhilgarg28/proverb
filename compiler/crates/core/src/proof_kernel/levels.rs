@@ -3,6 +3,7 @@
 use super::{List, Result, Store};
 use proverb_store::terms::levels::OPEN;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum Level {
@@ -143,22 +144,88 @@ impl std::fmt::Display for Level {
     }
 }
 
+/// A level as the store keeps it: the larger of `least` and each parameter
+/// with its offset.
+#[derive(Default)]
+struct Parts {
+    least: u32,
+    params: BTreeMap<u32, u32>,
+}
+
+impl Parts {
+    /// Takes in `l` with `add` successors around it.
+    fn include(&mut self, l: &Level, add: u32) {
+        match l {
+            Level::Num(n) => self.least = self.least.max(n.saturating_add(add)),
+            Level::Param { index } => {
+                let offset = self.params.entry(*index).or_insert(add);
+                *offset = add.max(*offset);
+            }
+            Level::Succ { u } => self.include(u, add.saturating_add(1)),
+            Level::Max { a, b } => {
+                self.include(a, add);
+                self.include(b, add);
+            }
+        }
+    }
+
+    /// The expression that [`Level::read`] gives for this level.
+    fn level(self) -> Level {
+        // a parameter is positive, so one with an offset has a lower bound
+        let implied = self.params.values().any(|k| k + 1 >= self.least);
+        let least = (!implied || self.params.is_empty()).then_some(Level::Num(self.least));
+        let params = self.params.into_iter().map(|(index, offset)| {
+            (0..offset).fold(Level::param(index), |u, _| Level::Succ { u: Box::new(u) })
+        });
+        let max = |a, b| Level::Max {
+            a: Box::new(a),
+            b: Box::new(b),
+        };
+        least.into_iter().chain(params).reduce(max).unwrap()
+    }
+}
+
 impl Level {
-    /// The store performs full normalization. Keep the portable form
-    /// compact for the common cases while building declarations.
+    /// The larger of the two, in the store's normal form: so declarations
+    /// survive being stored and read back unchanged.
     pub fn join(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Num(a), Self::Num(b)) => Self::Num(a.max(b)),
-            (a, b) if a == b => a,
-            (Self::Num(0), b) | (b, Self::Num(0)) => b,
-            // Parameters are positive. Match the store's normal form so
-            // declarations survive a binary round trip unchanged.
-            (Self::Num(1), p @ Self::Param { .. }) | (p @ Self::Param { .. }, Self::Num(1)) => p,
-            (p @ Self::Param { .. }, n @ Self::Num(_)) => n.join(p),
-            (a, b) => Self::Max {
-                a: Box::new(a),
-                b: Box::new(b),
-            },
+        let mut parts = Parts::default();
+        parts.include(&self, 0);
+        parts.include(&other, 0);
+        parts.level()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Level, Store};
+
+    #[test]
+    fn a_joined_level_is_what_the_store_reads_back() {
+        let up = |u| Level::Succ { u: Box::new(u) };
+        let (p, q) = (|| Level::param(0), || Level::param(1));
+        let some = [
+            Level::Num(0),
+            Level::Num(1),
+            Level::Num(2),
+            Level::Num(3),
+            p(),
+            q(),
+            up(p()),
+            up(up(q())),
+        ];
+        for a in &some {
+            for b in &some {
+                for c in &some {
+                    let joined = a.clone().join(b.clone()).join(c.clone());
+                    let mut st = Store::default();
+                    let id = joined.intern(&mut st).unwrap();
+                    assert_eq!(Level::read(&st, id), joined, "{a}, {b}, {c}");
+                    let apart = [a, b, c].map(|l| l.intern(&mut st).unwrap());
+                    let both = st.level_max(apart[0], apart[1]).unwrap();
+                    assert_eq!(st.level_max(both, apart[2]).unwrap(), id, "{a}, {b}, {c}");
+                }
+            }
         }
     }
 }

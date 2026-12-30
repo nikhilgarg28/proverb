@@ -34,6 +34,11 @@ fn an_enum_s_own_drop_takes_its_payload() {
 }
 
 #[test]
+fn a_union_with_cleanup_passes_through_generic_code() {
+    assert_source_returns_42(include_str!("source-runs/union-with-cleanup.prvb"));
+}
+
+#[test]
 fn what_a_drop_gives_is_found_at_each_way_out() {
     assert_source_returns_42(include_str!("source-runs/drop-gives.prvb"));
 }
@@ -108,6 +113,11 @@ fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
 #[test]
 fn both_sides_of_a_merged_permission_are_one_arena() {
     assert_source_returns_42(include_str!("source-runs/merged-sides.prvb"));
+}
+
+#[test]
+fn an_atomic_place_holds_a_pointer() {
+    assert_source_returns_42(include_str!("source-runs/atomic-pointers.prvb"));
 }
 
 #[test]
@@ -1811,4 +1821,9 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+#[test]
+fn a_trait_uses_the_bound_of_its_own_parameter() {
+    assert_source_returns_42(include_str!("source-runs/trait-parameter-bounds.prvb"));
 }

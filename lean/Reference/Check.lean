@@ -7970,7 +7970,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0338", "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -9036,7 +9036,7 @@ def sendErrors (w : World) : Array (Nat × Nat) := Id.run do
         let some (.item key) := (segments f path).1.back?.bind (tf.names[·]?) | continue
         if w.kinds[key]? == some "TraitItem" && !traitLocal w key then out := out.push (fi, b)
   for i in w.instances do
-    if traitLocal w i.application.key || hasLogicalIndices w i.application.receiver then continue
+    if traitLocal w i.application.key then continue
     let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
     if let .ok (some (.send _)) :=
         Queries.checkRequirements w sc (boundsOf w sc) [(i.application.receiver, {send := true})] #[] then
@@ -9169,6 +9169,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       Recursive.check w (fun fi => !alone && files[fi]!.standard) ++
       Finite.traitValues w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
+  for (fi, pos, why) in Queries.ownerCircles w (fun fi => !alone && files[fi]!.standard) do
+    let f := w.files[fi]!.src
+    out := out.modify fi fun r => match why with
+      | none => { r with errors := r.errors.push ("P0338", f.line pos) }
+      | some why => { r with skipped := r.skipped.push (pos, f.elems[pos]!.next, f.line pos, f.line (f.elems[pos]!.next - 1),
+          s!"ownership of a type this checker does not represent: {why}", true) }
   -- what a function's bounds fix through their traits' bounds, in turn
   w := impliedEqualities w tb
   w := {w with implEqualities := w.instances.any fun j =>

@@ -33,6 +33,25 @@ use foundation::typed::{
 #[path = "atomic.prvb"]
 pub mod atomic;
 
+mod owned;
+
+mod send;
+
+pub use foundation::corp::owned::{
+    Over,
+    Sole,
+    Still,
+    Types,
+    hidden,
+    hidden_shut,
+    hidden_unknown,
+    is_a,
+    is_of,
+    is_record,
+    shuts,
+};
+pub use foundation::corp::send::{Exact, SendOnly, sends, sends_of, sends_place};
+
 // A Corp's view of memory: its own blocks and their records, nothing of
 // any other Corp's, so its books cannot depend on another Corp's blocks.
 #[derive(Logical, Copy)]
@@ -679,6 +698,7 @@ pub struct Born<K: ?Discard + ?Send, a: Loc, n: Nat, al: Nat, from: AllocId> {
 // builds one, so a Corp's stakes change only as its books allow, never by
 // `Share::update`. It holds nothing at run time. It is linear: dropping one
 // would lose whatever the cells it covers hold.
+#[attr(Lang { item: "corp.holding" })]
 #[derive(Phantom, !Discard)]
 pub struct Holding<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S> {
     _seal: (),
@@ -878,6 +898,39 @@ pub logic fn stores_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
 ) -> @(may<K>(x, a, layout_size<T>(), Access::Write)) {
     let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
     _
+}
+
+// Who stores a linear value has the only claim on its place.
+pub logic fn stores_keep<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(stores<K, T>(x, a, v, cp, y)),
+) -> @(keeps<K>(y, a, cp)) {
+    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
+    _
+}
+
+// What `keeps` says of one other claim.
+pub logic fn keeps_at<K: ?Send + Corp>(
+    y: <K as Corp>::Stake,
+    l: Loc,
+    cp: bool,
+    h: @(keeps<K>(y, l, cp)),
+    linear: @(cp === false),
+    rest: <K as Corp>::Stake,
+    ok: @(<<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))),
+) -> @(!K::owns(rest, l)) {
+    let given: @(cp === false ==> alone<K>(y, l)) = h;
+    let only: @(
+        forall |rest: <K as Corp>::Stake|
+            <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
+                ==> !K::owns(rest, l)
+    ) =
+        given(linear);
+    only(rest)(ok)
 }
 
 pub logic fn reads_allow<K: ?Send + Corp, T: ?Discard + ?Send>(
@@ -1383,6 +1436,76 @@ pub logic fn stores_of<K: ?Send + Corp, T: ?Discard + ?Send>(
     opened
 }
 
+// What `stores` says of one memory and one rest.
+pub logic fn stores_at<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(stores<K, T>(x, a, v, cp, y)),
+    m: Mem,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<K>() && store(m, a, v, cp, stored(m, a, v, cp))
+        && K::books(
+            view(stored(m, a, v, cp), typeid<K>()),
+            <<K as Corp>::Stake as Charter>::join(y, rest),
+        )
+) {
+    let all: @(unfold!(stores<K, T>(x, a, v, cp, y))) = h;
+    let each: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>()
+                            && store(m, a, v, cp, stored(m, a, v, cp))
+                            && K::books(
+                                view(stored(m, a, v, cp), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ) = _;
+    each(m)(rest)(b)
+}
+
+// What `takes` says of one memory and one rest.
+pub logic fn takes_at<K: ?Send + Corp, T: ?Discard + ?Send>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    y: <K as Corp>::Stake,
+    h: @(takes<K, T>(x, a, v, cp, y)),
+    m: Mem,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(
+    (m.tags)(a.addr().blk) === typeid<K>() && take(m, a, v, cp, with_rec(m, a, Option::None))
+        && K::books(
+            view(with_rec(m, a, Option::None), typeid<K>()),
+            <<K as Corp>::Stake as Charter>::join(y, rest),
+        )
+) {
+    let all: @(unfold!(takes<K, T>(x, a, v, cp, y))) = h;
+    let each: @(
+        forall |m: Mem|
+            forall |rest: <K as Corp>::Stake|
+                K::books(view(m, typeid<K>()), <<K as Corp>::Stake as Charter>::join(x, rest))
+                    ==> (
+                        (m.tags)(a.addr().blk) === typeid<K>()
+                            && take(m, a, v, cp, with_rec(m, a, Option::None))
+                            && K::books(
+                                view(with_rec(m, a, Option::None), typeid<K>()),
+                                <<K as Corp>::Stake as Charter>::join(y, rest),
+                            )
+                    )
+    ) = _;
+    each(m)(rest)(b)
+}
+
 // `takes` from its statement, for Corps outside this module.
 pub logic fn takes_of<K: ?Send + Corp, T: ?Discard + ?Send>(
     x: <K as Corp>::Stake,
@@ -1488,6 +1611,24 @@ pub logic fn within_of<K: ?Send + Corp>(
     h
 }
 
+// What `within` says of one memory.
+pub logic fn within_at<K: ?Send + Corp>(
+    x: <K as Corp>::Stake,
+    a: Loc,
+    size: Nat,
+    h: @(within<K>(x, a, size)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest))),
+) -> @(contains(v, a, size)) {
+    let all: @(
+        forall |v: View|
+            forall |rest: <K as Corp>::Stake|
+                K::books(v, <<K as Corp>::Stake as Charter>::join(x, rest)) ==> contains(v, a, size)
+    ) = h;
+    all(v)(rest)(b)
+}
+
 pub logic fn within_frame<K: ?Send + Corp>(
     x: <K as Corp>::Stake,
     a: Loc,
@@ -1564,6 +1705,21 @@ pub logic fn clean_on_return_of<K: ?Send + Corp>(
     ),
 ) -> @(clean_on_return<K>(i, x)) {
     h
+}
+
+// What it says of one place.
+pub logic fn clean_at<K: ?Send + Corp>(
+    i: Nat,
+    x: <K as Corp>::Stake,
+    h: @(clean_on_return<K>(i, x)),
+    v: View,
+    rest: <K as Corp>::Stake,
+    b: @(K::books(v, <<K as Corp>::Stake as Charter>::join(rest, x))),
+    l: Loc,
+    at: @(l.addr().blk === i),
+) -> @((v.recs)(l) === Option::None) {
+    let all: @(unfold!(clean_on_return<K>(i, x))) = h;
+    all(v)(rest)(b)(l)(at)
 }
 
 // The right to the live block that starts at `a`, while no Corp keeps it:
@@ -1700,6 +1856,7 @@ struct Seal<G: ?Discard + ?Send, x: Snap<G>> {
 // holds nothing at run time and only this module builds one or changes its
 // state: assigning the state alone would forge a stake, and the seal's type
 // names the state.
+#[attr(Lang { item: "corp.claim" })]
 #[derive(Phantom, !Discard)]
 pub struct Claim<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I> {
     pub state: Snap<G>,

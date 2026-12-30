@@ -2,7 +2,7 @@ use foundation::corp::Holding;
 use std::heap::HeapStake;
 use std::perm::Heap;
 
-fn id<T: ?Discard>(x: T) -> T {
+fn id<T: ?Discard + ?Send>(x: T) -> T {
     x
 }
 

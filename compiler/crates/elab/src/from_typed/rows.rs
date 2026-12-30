@@ -155,7 +155,7 @@ impl Rows {
             }
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
-                rows.r#trait = Some(t);
+                rows.r#trait = Some(*t);
                 rows.inductives.extend(interface);
                 rows.definitions.extend(deciders);
             }

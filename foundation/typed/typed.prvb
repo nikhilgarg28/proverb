@@ -21,6 +21,7 @@ use foundation::logical::{
     pow_zero,
     pred,
     pred_pos,
+    subst,
     succ_mul,
     sym,
     trans,
@@ -937,6 +938,18 @@ pub logic fn fits_of<T: ?Discard + ?Send>(
     h
 }
 
+// And back.
+pub logic fn fits_block<T: ?Discard + ?Send>(m: Mem, a: Loc, h: @(fits<T>(m, a))) -> @(
+    match (m.raw.blocks)(a.addr().blk) {
+        Option::Some(b) => b.live === true && a.addr().off + layout_size<T>() <= b.size
+            && multiple(a.addr().off, layout_align<T>())
+            && block_aligned(b.align, layout_align<T>()),
+        Option::None => true === false,
+    }
+) {
+    h
+}
+
 // In a positive-width write, count a previously stored zero-sized
 // record if its address is inside the byte range.
 pub logic fn span(width: Nat) -> Nat {
@@ -1208,6 +1221,14 @@ pub logic fn after_store_tags(m: Mem, a: Loc, fresh: Rec) -> @(
 }
 
 // A write reaches records of its own block only.
+// A write at a record's own place hits it.
+pub logic fn same_hits(a: Loc, size: Nat, b: Loc, width: Nat, e: @(a === b)) -> @(
+    store_hits(a, size, b, width) === true
+) {
+    let s: @(same(a, b) === true) = subst(e, |l: Loc| same(a, l) === true, same_refl(a));
+    prove!(_) by |g: Goal| g.simplify(names!(store_hits)).check()
+}
+
 pub logic fn hits_inside(
     a: Loc,
     size: Nat,
@@ -1310,6 +1331,16 @@ pub logic fn keep_record_missed(
     r: Rec,
     m: @(store_hits(a, size, b, r.width) === false),
 ) -> @(keep_record(a, size, b, Option::Some(r)) === Option::Some(r)) {
+    prove!(_) by |g: Goal| g.simplify(names!(keep_record)).check()
+}
+
+pub logic fn keep_record_hit(
+    a: Loc,
+    size: Nat,
+    b: Loc,
+    r: Rec,
+    m: @(store_hits(a, size, b, r.width) === true),
+) -> @(keep_record(a, size, b, Option::Some(r)) === Option::None) {
     prove!(_) by |g: Goal| g.simplify(names!(keep_record)).check()
 }
 
@@ -1443,6 +1474,19 @@ pub logic fn take_fits<T: ?Discard + ?Send>(
 ) -> @(fits<T>(m, a)) {
     let ok: @(unfold!(take(m, a, v, cp, after))) = h;
     _
+}
+
+pub logic fn take_record<T: ?Discard + ?Send>(
+    m: Mem,
+    a: Loc,
+    v: Snap<T>,
+    cp: bool,
+    after: Mem,
+    h: @(take(m, a, v, cp, after)),
+) -> @((m.recs)(a) === Option::Some(rec_of(v, cp))) {
+    let ok: @(unfold!(take(m, a, v, cp, after))) = h;
+    let seen: @(unfold!(observe(m, a, v, cp))) = _;
+    seen
 }
 
 pub logic fn load<T: ?Discard + ?Send>(m: Mem, a: Loc, v: Snap<T>) -> Prop {

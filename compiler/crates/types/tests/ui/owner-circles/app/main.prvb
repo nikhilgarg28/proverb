@@ -1,0 +1,622 @@
+use foundation::bytes::Addr;
+use foundation::corp::{
+    Access,
+    Claim,
+    Corp,
+    Over,
+    Sole,
+    State,
+    Still,
+    Types,
+    View,
+    clash,
+    drop_block,
+    nothing,
+    put_fresh,
+};
+use foundation::logical::{Nat, Snap};
+use foundation::marker::Phantom;
+use foundation::mem::Loc;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::typed::{Rec, Word};
+use std::mem::Ptr;
+use std::heap::HeapStake;
+use std::perm::Heap;
+use std::proof::Goal;
+use std::thread::Thread;
+
+// A Corp of its own, with memory of its own. It keeps the same books as the
+// Heap, so the Heap's laws prove its laws.
+pub struct Pool {}
+
+impl Corp for Pool {
+    type Stake = HeapStake;
+
+    logic fn books(v: View, x: HeapStake) -> Prop {
+        <Heap as Corp>::books(v, x)
+    }
+
+    logic fn born(a: Addr, n: Nat, al: Nat) -> HeapStake {
+        <Heap as Corp>::born(a, n, al)
+    }
+
+    logic fn allows(x: HeapStake, b: Addr, a: Access) -> Prop {
+        <Heap as Corp>::allows(x, b, a)
+    }
+
+    logic fn allows_inside(
+        v: View,
+        x: HeapStake,
+        b: Addr,
+        a: Access,
+        h: @(Self::books(v, x)),
+        k: @(Self::allows(x, b, a)),
+    ) -> @(matches!((v.blocks)(b.blk), Option::Some(_))) {
+        let held = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let use_ = prove!(<Heap as Corp>::allows(x, b, a))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        <Heap as Corp>::allows_inside(v, x, b, a, held, use_)
+    }
+
+    logic fn allows_apart(
+        v: View,
+        x: HeapStake,
+        y: HeapStake,
+        b: Addr,
+        a: Access,
+        c: Access,
+        h: @(Self::books(v, <Self::Stake as Charter>::join(x, y))),
+        k: @(Self::allows(x, b, a)),
+        l: @(Self::allows(y, b, c)),
+    ) -> @(clash(a, c) === false) {
+        let held = prove!(<Heap as Corp>::books(v, <HeapStake as Charter>::join(x, y)))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let one = prove!(<Heap as Corp>::allows(x, b, a))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        let two = prove!(<Heap as Corp>::allows(y, b, c))
+            by |g: Goal| g.learn(names!(Self::allows)).check();
+        <Heap as Corp>::allows_apart(v, x, y, b, a, c, held, one, two)
+    }
+
+    logic fn allows_born(i: Nat, n: Nat, al: Nat, off: Nat, h: @(off < n)) -> @(
+        Self::allows(
+            Self::born(Addr { blk: i, off: 0 }, n, al),
+            Addr { blk: i, off: off },
+            Access::Write,
+        )
+    ) {
+        let all = <Heap as Corp>::allows_born(i, n, al, off, h);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::allows, Self::born)).check()
+    }
+
+    logic fn owns(x: HeapStake, l: Loc) -> Prop {
+        <Heap as Corp>::owns(x, l)
+    }
+
+    logic fn books_empty() -> @(Self::books(nothing(), <Self::Stake as Charter>::empty())) {
+        let held = <Heap as Corp>::books_empty();
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books)).check()
+    }
+
+    logic fn books_valid(v: View, x: HeapStake, h: @(Self::books(v, x))) -> @(
+        <Self::Stake as Charter>::valid(x)
+    ) {
+        let held = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        <Heap as Corp>::books_valid(v, x, held)
+    }
+
+    logic fn born_ok(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(Self::books(v, x)),
+        f: @((v.blocks)(i) === Option::None),
+    ) -> @(
+        Self::books(
+            put_fresh(v, i, n, al),
+            <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+        )
+    ) {
+        let before = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let after = <Heap as Corp>::born_ok(v, x, i, n, al, before, f);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books, Self::born)).check()
+    }
+
+    logic fn retire_ok(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(Self::books(drop_block(v, i), x)) {
+        let after = <Heap as Corp>::retire_ok(v, x, i, n, al, Pool::held(v, x, i, n, al, h));
+        prove!(_) by |g: Goal| g.simplify(names!(Self::books)).check()
+    }
+
+    logic fn born_live(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            Self::books(
+                v,
+                <Self::Stake as Charter>::join(x, Self::born(Addr { blk: i, off: 0 }, n, al)),
+            )
+        ),
+    ) -> @(matches!((v.blocks)(i), Option::Some(_))) {
+        <Heap as Corp>::born_live(v, x, i, n, al, Pool::held(v, x, i, n, al, h))
+    }
+
+    logic fn owns_empty(l: Loc) -> @(!Self::owns(<Self::Stake as Charter>::empty(), l)) {
+        let none = <Heap as Corp>::owns_empty(l);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+    }
+
+    logic fn owns_join(
+        x: HeapStake,
+        y: HeapStake,
+        l: Loc,
+        v: @(<Self::Stake as Charter>::valid(<Self::Stake as Charter>::join(x, y))),
+    ) -> @(
+        Self::owns(<Self::Stake as Charter>::join(x, y), l)
+            <==> (Self::owns(x, l) || Self::owns(y, l))
+    ) {
+        let joined = <Heap as Corp>::owns_join(x, y, l, v);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+    }
+
+    logic fn owns_stored(
+        v: View,
+        x: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(Self::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+        linear: @(r.copyable === false),
+    ) -> @(Self::owns(x, l)) {
+        let held = prove!(<Heap as Corp>::books(v, x))
+            by |g: Goal| g.learn(names!(Self::books)).check();
+        let owned = <Heap as Corp>::owns_stored(v, x, l, r, held, at, linear);
+        prove!(_) by |g: Goal| g.simplify(names!(Self::owns)).check()
+    }
+}
+
+impl Pool {
+    // The books of a claim with a block's token in it, as the Heap states them.
+    logic fn held(
+        v: View,
+        x: HeapStake,
+        i: Nat,
+        n: Nat,
+        al: Nat,
+        h: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    x,
+                    <Pool as Corp>::born(Addr { blk: i, off: 0 }, n, al),
+                ),
+            )
+        ),
+    ) -> @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <Heap as Corp>::born(Addr { blk: i, off: 0 }, n, al)),
+        )
+    ) {
+        prove!(_) by |g: Goal| g.learn(names!(<Pool as Corp>::books, <Pool as Corp>::born)).check()
+    }
+}
+
+// A claim beside others, to a value that may be exchanged.
+#[derive(Phantom, Copy)]
+struct Any<T: ?Discard + ?Send> {
+    now: Snap<T>,
+}
+
+impl<T: ?Discard + ?Send> State<HeapStake, Nat> for Any<T> {
+    logic fn holds(self: Snap<Self>, i: Nat) -> Prop {
+        i === i
+    }
+
+    logic fn stake(self: Snap<Self>, _i: Nat) -> HeapStake {
+        <HeapStake as Charter>::empty()
+    }
+}
+
+impl<T: ?Discard + ?Send> Over<Pool, Nat> for Any<T> {
+    type Of = (T,);
+
+    logic fn over(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(<(T,) as Types>::have(r)) {
+        _
+    }
+}
+
+// The only claim to a value that may be exchanged.
+#[derive(Phantom, Copy)]
+struct One<T: ?Discard + ?Send> {
+    now: Snap<T>,
+}
+
+impl<T: ?Discard + ?Send> State<HeapStake, Nat> for One<T> {
+    logic fn holds(self: Snap<Self>, i: Nat) -> Prop {
+        i === i
+    }
+
+    logic fn stake(self: Snap<Self>, _i: Nat) -> HeapStake {
+        <HeapStake as Charter>::empty()
+    }
+}
+
+impl<T: ?Discard + ?Send> Over<Pool, Nat> for One<T> {
+    type Of = (T,);
+
+    logic fn over(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(<(T,) as Types>::have(r)) {
+        _
+    }
+}
+
+impl<T: ?Discard + ?Send> Sole<Pool, Nat> for One<T> {
+    logic fn sole(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
+        l: Loc,
+        both: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+    ) -> @(
+        (
+            !<Pool as Corp>::owns(Self::stake(self, i), l)
+                && (
+                    forall |b: Loc|
+                        forall |u: Word|
+                            forall |d: HeapStake|
+                                forall |n: HeapStake|
+                                    <Pool as Corp>::owns(Self::stake(self, i), b)
+                                        ==> <Pool as Corp>::brings(b, u, d)
+                                            ==> (m === <HeapStake as Charter>::join(d, n))
+                                                ==> !<Pool as Corp>::owns(d, l)
+                )
+        )
+            || (
+                !<Pool as Corp>::owns(y, l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |n: HeapStake|
+                                        <Pool as Corp>::owns(y, b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (m === <HeapStake as Charter>::join(d, n))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+    ) {
+        _
+    }
+
+    logic fn covered(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
+        l: Loc,
+        r: Rec,
+        is: @(Self::holds(self, i)),
+        both: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |n: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (m === <HeapStake as Charter>::join(d, n))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(
+        (r.width !== 0 && (forall |a: Access| !<Pool as Corp>::allows(y, l.addr(), a)))
+            || !(
+                forall |w: View|
+                    forall |o: HeapStake|
+                        <Pool as Corp>::books(w, <HeapStake as Charter>::join(y, o))
+                            ==> (w.recs)(l) === Option::Some(r)
+            )
+    ) {
+        _
+    }
+
+    logic fn guarded(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
+        b: Loc,
+        u: Word,
+        d: HeapStake,
+        l: Loc,
+        c: Access,
+        both: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        own: @(<Pool as Corp>::owns(Self::stake(self, i), b)),
+        lies: @(<Pool as Corp>::brings(b, u, d)),
+        some: @(<Pool as Corp>::owns(d, l)),
+    ) -> @(!<Pool as Corp>::allows(y, b.addr(), c)) {
+        _
+    }
+}
+
+// A claim beside others, to a value that stays as it is.
+#[derive(Phantom, Copy)]
+struct Fixed<T: ?Discard + ?Send> {
+    now: Snap<T>,
+}
+
+impl<T: ?Discard + ?Send> State<HeapStake, Nat> for Fixed<T> {
+    logic fn holds(self: Snap<Self>, i: Nat) -> Prop {
+        i === i
+    }
+
+    logic fn stake(self: Snap<Self>, _i: Nat) -> HeapStake {
+        <HeapStake as Charter>::empty()
+    }
+}
+
+impl<T: ?Discard + ?Send> Over<Pool, Nat> for Fixed<T> {
+    type Of = (T,);
+
+    logic fn over(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        rest: HeapStake,
+        l: Loc,
+        r: Rec,
+        h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(<(T,) as Types>::have(r)) {
+        _
+    }
+}
+
+impl<T: ?Discard + ?Send> Still<Pool, Nat> for Fixed<T> {
+    logic fn still(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        w: View,
+        rest: HeapStake,
+        more: HeapStake,
+        l: Loc,
+        before: @(
+            <Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))
+        ),
+        after: @(
+            <Pool as Corp>::books(w, <HeapStake as Charter>::join(Self::stake(self, i), more))
+        ),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @((v.recs)(l) === (w.recs)(l)) {
+        _
+    }
+}
+
+#[derive(!Discard)]
+struct Cell<T: ?Discard + ?Send, i: Nat> {
+    at: Ptr<T>,
+    claim: Claim<Pool, Nat, Any<T>, i>,
+}
+
+#[derive(!Discard)]
+struct Unique<T: ?Discard + ?Send, i: Nat> {
+    at: Ptr<T>,
+    claim: Claim<Pool, Nat, One<T>, i>,
+}
+
+#[derive(!Discard)]
+struct Shared<T: ?Discard + ?Send, i: Nat> {
+    at: Ptr<T>,
+    claim: Claim<Pool, Nat, Fixed<T>, i>,
+}
+
+// Accepted: each value has one owner.
+#[derive(!Discard)]
+struct Tree {
+    left: Option<Unique<Tree, 0>>,
+    right: Option<Unique<Tree, 0>>,
+}
+
+// Accepted: a value that never changes can only own older ones.
+#[derive(!Discard)]
+struct Dag {
+    next: Option<Shared<Dag, 0>>,
+}
+
+// Accepted: the other type doesn't lead back.
+#[derive(!Discard)]
+struct Holder {
+    tree: Cell<Tree, 0>,
+}
+
+// Rejected: shared and exchanged by one claim.
+#[derive(!Discard)]
+struct Node {
+    next: Option<Cell<Node, 0>>,
+}
+
+// Rejected: shared by one field, exchanged by the other.
+#[derive(!Discard)]
+struct Both {
+    others: Option<Shared<Both, 0>>,
+    next: Option<Unique<Both, 0>>,
+}
+
+// Rejected, both of them: a circle of two types.
+#[derive(!Discard)]
+struct There {
+    back: Shared<Back, 0>,
+}
+
+#[derive(!Discard)]
+enum Back {
+    End,
+    More(Unique<There, 0>),
+}
+
+// Rejected at the implementation, which closes the circle.
+trait Key {
+    type Link: ?Discard + ?Send;
+}
+
+#[derive(!Discard)]
+struct Joint<S: Key> {
+    link: Option<<S as Key>::Link>,
+}
+
+struct Red {}
+
+impl Key for Red {
+    type Link = Cell<Joint<Red>, 0>;
+}
+
+// Rejected: what the thread gives could have the thread's own handle in it.
+#[derive(!Discard)]
+struct Relay {
+    before: Option<Thread<Relay>>,
+}
+
+// Accepted: the thread gives something else.
+#[derive(!Discard)]
+struct Worker {
+    counts: Option<Thread<u32>>,
+}
+
+fn main() -> u32 {
+    0
+}

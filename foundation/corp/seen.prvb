@@ -407,6 +407,26 @@ pub logic fn clear_of(
     h
 }
 
+// What `clear` says of one record.
+pub logic fn clear_at(
+    v: View,
+    a: Loc,
+    size: Nat,
+    h: @(clear(v, a, size)),
+    b: Loc,
+    r: Rec,
+    at: @((v.recs)(b) === Option::Some(r)),
+    hit: @(store_hits(a, size, b, r.width) === true),
+) -> @(r.copyable === true) {
+    let all: @(
+        forall |b: Loc|
+            forall |r: Rec|
+                (v.recs)(b) === Option::Some(r) && store_hits(a, size, b, r.width) === true
+                    ==> r.copyable === true
+    ) = h;
+    all(b)(r)(_)
+}
+
 // A Corp's view after the record at `a` is taken.
 pub logic fn removed(v: View, a: Loc) -> View {
     View {

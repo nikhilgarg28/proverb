@@ -34,11 +34,18 @@
    Corp has to prove it. A claim would hold a `K::Reach`, and the core knows no
    associated type that takes no bytes: it needs what `gen.assoc.copy` is for
    `Copy`, for `Phantom`.
-7. **The rule for circles** (`types.owner.circle`) and `Keeps<S>` have a Lean
-   model, `lean/Proverb/Owners.lean`, and no Rust.
-   A permission's proof of what it is over needs the exact type that a stored
-   value has (RFC 0166). No type of std can be part of a circle before there is
-   a `Mutex`.
+7. **What a claim owns** (`types.owner`, `corp.send`). The type checker has
+   both, the check for circles too. Missing:
+   - `Keeps<S>` (`types.owner.hidden`).
+   - In the core, `Send` of a claim still goes by its type arguments alone:
+     it doesn't ask whether the Corp vouches, nor for `Over`. So the core
+     would accept a claim on another thread that the type checker refuses.
+     The core has no search for implementations, so the evidence would have
+     to come from elaboration.
+   - A state or a Corp implemented with `Logical` or `Closed` bounds: the
+     solver gives no answer, and the declaration is refused (P0338).
+   - An associated type defined as `Wants<T>` where `T` lacks a class that
+     `Wants` asks for: accepted at the definition, before this too.
 8. **Statics.** `static N: Atomic<u64> = 0;` comes with `static.shared`.
 
 The trusted functions `no_claim`, `end_claim`, `exchange_beside` and

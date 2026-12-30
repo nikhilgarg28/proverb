@@ -1,0 +1,56 @@
+//~ exit 42
+// An atomic place holds a pointer (`mach.atomic`): it can be loaded, stored
+// and swapped. What a pointer that was found leads to is not known.
+use foundation::logical::subst;
+use foundation::mem::{Ptr, align_of, is_pow2, layout_align, layout_align_is_pow2, size_of};
+use std::alloc::{Allocator, Malloc};
+use std::perm::Heap;
+use std::sync::{AcqRel, Acquire, Atomic, Release};
+
+struct Two {
+    first: Ptr<u8>,
+    second: Ptr<u8>,
+}
+
+fn turn(a: &Atomic<Ptr<u8>>, t: Two) -> Two {
+    let was = a.swap(t.first, AcqRel {});
+    a.store(t.second, Release {});
+    Two { first: a.load(Acquire {}), second: was }
+}
+
+fn work(p: Ptr<u8>, q: Ptr<u8>) -> u32 needs(&Heap, m: &mut Malloc) {
+    match Atomic::new(p) {
+        Result::Ok(a) => {
+            let mut t = Two { first: p, second: q };
+            let mut i = 0u32;
+            while i < 42 {
+                t = turn(&a, t);
+                i = i.wrapping_add(1);
+            }
+            let _last = a.into_inner();
+            i
+        },
+        Result::Err(_) => 1,
+    }
+}
+
+fn main() -> u32 needs(Heap) {
+    let mut m = Malloc {};
+    let size = size_of<u64>();
+    let align = align_of<u64>();
+    let e: @(layout_align<u64>() === align) = _;
+    let ok: @(is_pow2(align)) = subst(e, |k: Nat| is_pow2(k), layout_align_is_pow2<u64>());
+    if size == 0 {
+        return 3;
+    }
+    match m.alloc(size, align) {
+        Option::Some((a, n, raw, h)) => {
+            let p = raw.ptr;
+            let r = work(p, p);
+            let both: @(n > 0 && raw.ticket.issuer() === Malloc::id()) = _;
+            m.free<a, n>(raw);
+            r
+        },
+        Option::None => 2,
+    }
+}

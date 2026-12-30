@@ -25,3 +25,28 @@ fn a_job_owns_rights_that_were_duplicated_for_it() {
 fn two_threads_take_a_static_in_turns() {
     assert_source_returns_42(include_str!("source-runs/thread-static.prvb"));
 }
+
+#[test]
+fn two_threads_sleep_until_it_is_their_turn() {
+    assert_source_returns_42(include_str!("source-runs/thread-turns.prvb"));
+}
+
+#[test]
+fn all_that_wait_are_woken() {
+    assert_source_returns_42(include_str!("source-runs/thread-wake-all.prvb"));
+}
+
+#[test]
+fn nobody_sleeps_at_another_value() {
+    assert_source_returns_42(include_str!("source-runs/thread-no-sleep.prvb"));
+}
+
+#[test]
+fn a_lock_is_free_after_every_way_out_of_its_block() {
+    assert_source_returns_42(include_str!("source-runs/mutex-lock.prvb"));
+}
+
+#[test]
+fn four_threads_add_under_one_mutex() {
+    assert_source_returns_42(include_str!("source-runs/mutex-many-threads.prvb"));
+}

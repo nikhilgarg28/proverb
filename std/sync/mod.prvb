@@ -5,6 +5,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 
 pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
+pub use std::sync::mutex::Mutex;
 
 #[path = "atomic.prvb"]
 pub spec mod atomic;
@@ -18,6 +19,12 @@ pub spec mod arc;
 #[path = "arc_impl.prvb"]
 impl mod arc;
 
+#[path = "mutex.prvb"]
+pub spec mod mutex;
+
+#[path = "mutex_impl.prvb"]
+impl mod mutex;
+
 // Below: the proof behind `Arc`. From the single block up to all of memory:
 // what each kind of claim says of a block with two counts,
 mod handles;
@@ -30,3 +37,35 @@ mod counting;
 
 // and what they share.
 mod blocks;
+
+// what each claim owns,
+mod owned;
+
+// Which records may be seen from every thread.
+mod sending;
+
+mod powers;
+
+// The memory of a lock.
+mod latched;
+
+// Its halves.
+mod tie;
+
+mod lifting;
+
+mod locking;
+
+mod tying;
+
+mod housing;
+
+mod moving;
+
+mod latching;
+
+mod making;
+
+mod guarding;
+
+mod lock;

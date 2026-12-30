@@ -1,0 +1,98 @@
+// Which kinds of memory let the claims to them go to another thread
+// (`corp.send`).
+
+use foundation::corp::{Corp, View};
+use foundation::corp::atomic::Atom;
+use foundation::corp::atomic::seen::removed;
+use foundation::logical::Snap;
+use foundation::option::Option;
+use foundation::perm::Charter;
+use foundation::marker::Typed;
+use foundation::typed::{Loc, Rec, Word, atomic_rec, rec_of};
+
+// The value of the record may be used on every thread. That is a statement
+// about the program's types, which the logic can't see: the body says nothing,
+// and it is sealed, so the two fns below are the only ways to show it. That
+// they show it only of values with `Send` is trusted (design/TRUST.md).
+pub logic fn sends(r: Rec) -> Prop {
+    r === r
+}
+
+// `T` has `Send`, as every type parameter without the mark `?Send` does.
+pub logic fn sends_of<T: ?Discard>(v: Snap<T>, cp: bool) -> @(sends(rec_of<T>(v, cp))) {
+    let e: @(rec_of<T>(v, cp) === rec_of<T>(v, cp)) = _;
+    e
+}
+
+// A place for atomic steps holds a number or a pointer.
+pub logic fn sends_place<T: Atom + Typed>() -> @(sends(atomic_rec<T>())) {
+    let e: @(atomic_rec<T>() === atomic_rec<T>()) = _;
+    e
+}
+
+// Every value in this kind of memory may be seen from every thread, so every
+// claim to it may go to another thread.
+#[attr(Lang { item: "corp.send_only" })]
+pub trait SendOnly: Corp {
+    logic fn crosses(
+        v: View,
+        x: <Self as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        h: @(<Self as Corp>::books(v, x)),
+        at: @((v.recs)(l) === Option::Some(r)),
+    ) -> @(sends(r));
+}
+
+// A claim tells only of what it owns, gains no way to a value by an exchange,
+// and what it owns stays as it is. So what a claim's state says of the types
+// decides whether the claim may go to another thread.
+#[attr(Lang { item: "corp.exact" })]
+pub trait Exact: Corp {
+    // A value that `x` doesn't own may be gone while `x` is out.
+    logic fn unseen(
+        v: View,
+        x: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        l: Loc,
+        h: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        not: @(!<Self as Corp>::owns(x, l)),
+    ) -> @(
+        exists |o: <Self as Corp>::Stake|
+            <Self as Corp>::books(removed(v, l), <<Self as Corp>::Stake as Charter>::join(x, o))
+    );
+
+    logic fn kept(
+        v: View,
+        x: <Self as Corp>::Stake,
+        y: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        l: Loc,
+        r: Rec,
+        before: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        after: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(y, rest))),
+        at: @((v.recs)(l) === Option::Some(r)),
+        o: @(<Self as Corp>::owns(y, l)),
+    ) -> @(<Self as Corp>::owns(x, l));
+
+    logic fn stays(
+        v: View,
+        w: View,
+        x: <Self as Corp>::Stake,
+        rest: <Self as Corp>::Stake,
+        more: <Self as Corp>::Stake,
+        l: Loc,
+        before: @(<Self as Corp>::books(v, <<Self as Corp>::Stake as Charter>::join(x, rest))),
+        after: @(<Self as Corp>::books(w, <<Self as Corp>::Stake as Charter>::join(x, more))),
+        o: @(<Self as Corp>::owns(x, l)),
+    ) -> @((v.recs)(l) === (w.recs)(l));
+
+    // A deposit owns nothing (a holder of a place gets nothing through it).
+    logic fn alone(
+        b: Loc,
+        u: Word,
+        d: <Self as Corp>::Stake,
+        l: Loc,
+        h: @(<Self as Corp>::brings(b, u, d)),
+    ) -> @(!<Self as Corp>::owns(d, l));
+}

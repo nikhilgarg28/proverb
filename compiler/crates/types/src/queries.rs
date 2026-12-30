@@ -21,6 +21,7 @@ use proverb_layered::List;
 
 pub(crate) use catalog::Catalog;
 use catalog::{Candidates, Declaration};
+pub(crate) use model::{Claimed, Named, Owners, Right};
 
 type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
 type Result<T> = std::result::Result<T, String>;
@@ -67,6 +68,8 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     needs: Vec<ItemId>,
+    /// the next type is a claim, and what it says is not asked
+    settled: bool,
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
@@ -94,6 +97,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             sigs,
             store,
             needs: vec![],
+            settled: false,
         }
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
@@ -197,6 +201,11 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             Kind::Adt(id, l) => {
                 self.needs.push(id);
+                let settled = std::mem::take(&mut self.settled);
+                if let Some((_, by)) = self.sigs.claims.right(id).filter(|_| !settled) {
+                    self.needs
+                        .extend([by.over, by.sole, by.still, by.exact, by.send_only]);
+                }
                 let declaration = self.sigs.adts.get(&id).ok_or("unknown source data")?;
                 if declaration.generics.len() != self.store.read_len(l) {
                     return Err("source query has the wrong number of data arguments".into());
@@ -522,7 +531,9 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         if logical_self && unsupported_supertrait(self.reader.unrecorded(), t, true).is_some() {
             return Err("unrepresented trait Self requirement".into());
         }
-        self.generic_bounds(t.file, &t.generics)?;
+        // `I: Logical` is asked of each argument where the trait is written,
+        // as for a data declaration
+        self.generic_bounds_at(t.file, &t.generics, |_| true)?;
         if t.generics.iter().any(|p| p.kind == GenericKind::Const) {
             return Err("unrepresented const parameter of a trait".into());
         }
@@ -543,13 +554,15 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         // a `where` bound on another receiver (`where ModelOf<Self>:
         // PartialOrder`) is checked of each implementation by its own
         // rule (`core.check.impl.founded`) and assumed where the trait is
-        // (`implied_where_bounds`); the solver keeps its supertraits
+        // (`implied_where_bounds`); the solver keeps its supertraits, and
+        // the bounds of its parameters (`trait Over<K: Corp>`), which they
+        // and the associated types may use
         let supers: Vec<TraitApplication> = t
             .bounds
             .iter()
             .filter(|b| {
                 Some(b.interface) != self.sigs.model_trait
-                    && matches!(self.store.read_kind(b.receiver), Kind::Param(0))
+                    && matches!(self.store.read_kind(b.receiver), Kind::Param(_))
             })
             .cloned()
             .collect();
@@ -753,6 +766,20 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(Some(model::OwnDrop { bounds, contract }))
     }
+    /// The type of a field of a declaration in `file`. What a claim says is
+    /// in the declaration's row (`send::reach_all`), so the traits it says
+    /// it by are needed only where an edit can change them.
+    fn field(&mut self, file: FileId, t: Ty) -> Result<model::Ty> {
+        let claim = match self.store.read_kind(t) {
+            Kind::Adt(id, _) => self.sigs.claims.right(id).is_some(),
+            _ => false,
+        };
+        let known = claim && file.0 < self.sigs.done_files;
+        self.settled = known;
+        let t = self.encode(t, false);
+        self.settled = false;
+        t
+    }
     fn data_decl(&mut self, id: ItemId) -> Result<model::DataDecl> {
         let a = self
             .sigs
@@ -819,7 +846,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
         };
         for f in a.fields.iter().filter(|f| !adds_nothing(f)) {
-            fields.push(self.encode(f.ty, false)?);
+            fields.push(self.field(a.file, f.ty)?);
         }
         for v in &a.variants {
             for t in &v.payload {
@@ -834,6 +861,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
         }
         Ok(model::DataDecl {
+            claim: self.sigs.claims.right(id),
             parameters,
             one_thread,
             reached,
@@ -860,8 +888,128 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(catalog)
     }
 }
-/// A logical index as `encode` writes it: a parameter, or a lending
-/// scope's key.
+/// The parameters that a type is written over, with what is assumed of them.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a> {
+    pub file: FileId,
+    pub generics: &'a [Generic],
+    pub bounds: &'a [TraitApplication],
+    pub trait_scope: bool,
+}
+
+impl<'a> Place<'a> {
+    pub fn of(f: &'a FnSig) -> Self {
+        Self {
+            file: f.file,
+            generics: &f.generics,
+            bounds: &f.bounds,
+            trait_scope: f.trait_owner.is_some(),
+        }
+    }
+
+    pub fn of_impl(imp: &'a crate::items::ImplSig) -> Self {
+        Self {
+            file: imp.file,
+            generics: &imp.generics,
+            bounds: &imp.bounds,
+            trait_scope: false,
+        }
+    }
+}
+
+/// What a declaration's place settles of a type written there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Settled {
+    /// A claim to memory, or none where a parameter decides.
+    Claim(Option<Claimed<Ty>>),
+    /// An associated type.
+    Named(Named<Ty>),
+    /// The solver cannot answer: some declaration is in error.
+    Unknown,
+}
+
+/// [`Settled`], still to be put into a store of types.
+pub(crate) struct Answer {
+    settled: SettledIn<model::Ty>,
+    trait_scope: bool,
+}
+enum SettledIn<T> {
+    Claim(Option<Claimed<T>>),
+    Named(Named<T>),
+}
+
+impl Answer {
+    pub fn decode(self, store: &mut impl Store, sigs: &Sigs) -> Result<Settled> {
+        let mut named = |n: Named<model::Ty>| {
+            Ok::<_, String>(match n {
+                Named::Projection(t) => {
+                    Named::Projection(decode(store, sigs, &t, self.trait_scope)?)
+                }
+                Named::Defined(by, member, t) => {
+                    Named::Defined(by, member, decode(store, sigs, &t, self.trait_scope)?)
+                }
+            })
+        };
+        Ok(match self.settled {
+            SettledIn::Named(n) => Settled::Named(named(n)?),
+            SettledIn::Claim(None) => Settled::Claim(None),
+            SettledIn::Claim(Some(c)) => Settled::Claim(Some(Claimed {
+                shared: c.shared,
+                opened: c.opened,
+                vouched: c.vouched,
+                names: c.names.map(named).transpose()?,
+            })),
+        })
+    }
+}
+
+/// What `at` settles of `t`, a claim to memory or an associated type
+/// (`types.owner`).
+pub(crate) fn settle(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    at: Place<'_>,
+    t: Ty,
+) -> Result<Answer> {
+    let mut b = Builder::new(reader, sigs, store);
+    // `T: Logical` says nothing of what a claim leads to
+    b.generic_bounds_at(at.file, at.generics, |_| true)?;
+    let t = b.encode(t, at.trait_scope)?;
+    let context = Scope {
+        parameters: parameters(at.generics, at.trait_scope)?,
+        bounds: b.bounds(at.bounds, at.trait_scope)?,
+    };
+    let catalog = b.finish()?;
+    let mut env = Environment::new(catalog, &context);
+    let settled = match &t {
+        model::Ty::Apply(model::Data::Item(id), args, _) => {
+            let claim = catalog.data(*id).and_then(|d| d.claim);
+            SettledIn::Claim(env.claimed(claim.ok_or("no claim to memory")?, args)?)
+        }
+        t => SettledIn::Named(env.named(t)?),
+    };
+    Ok(Answer {
+        settled,
+        trait_scope: at.trait_scope,
+    })
+}
+
+/// What the claim to memory `t` says at `at`, if that is settled.
+pub(crate) fn claim(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &mut impl Store,
+    at: Place<'_>,
+    t: Ty,
+) -> Option<Claimed<Ty>> {
+    let answer = settle(reader, sigs, store, at, t).ok()?;
+    match answer.decode(store, sigs).ok()? {
+        Settled::Claim(claim) => claim,
+        _ => None,
+    }
+}
+
 fn decode_index(
     store: &mut impl Store,
     sigs: &Sigs,
@@ -1956,8 +2104,17 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    let mut env = Environment::new(b.finish()?, &context);
-    missing_class(&mut env, &t, asked)
+    // A definition that lacks a class makes every question that needs it
+    // unanswerable, this one too where the type leads back to it. It is
+    // still what this one is about.
+    let known = b.finish();
+    let mut env = Environment::new(&sigs.solver, &context);
+    let missing = missing_class(&mut env, &t, asked);
+    match (known, missing) {
+        (Ok(_), missing) => missing,
+        (_, Ok(Some(class @ (Class::Copy | Class::Discard)))) => Ok(Some(class)),
+        (Err(e), _) => Err(e),
+    }
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets
