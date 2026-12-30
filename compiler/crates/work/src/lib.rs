@@ -2,7 +2,9 @@
 //! order. It publishes in input order, including the first error.
 pub mod graph;
 mod indexed;
+mod pool;
 pub use indexed::{for_each_mut, map_items, try_for_each_index};
+use pool::Thread;
 use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
@@ -183,7 +185,7 @@ impl<J, T> Queue<J, T> {
     }
 
     /// What one worker does until the queue closes.
-    fn work<Worker: FnMut(J) -> T>(&self, init: impl FnOnce() -> Worker) {
+    fn work<Worker: FnMut(J) -> T>(&self, init: impl FnOnce() -> Worker) -> Thread {
         let run = || {
             let mut init = Some(init);
             let mut worker = None;
@@ -194,8 +196,12 @@ impl<J, T> Queue<J, T> {
             }
         };
         let run = std::panic::AssertUnwindSafe(run);
-        if let Err(panic) = std::panic::catch_unwind(run) {
-            self.fail(panic);
+        match std::panic::catch_unwind(run) {
+            Ok(()) => Thread::Stays,
+            Err(panic) => {
+                self.fail(panic);
+                Thread::Ends
+            }
         }
     }
 
@@ -328,13 +334,14 @@ where
     let window = AHEAD * n;
     let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
     let queue = Queue::new(n);
-    std::thread::scope(|scope| {
+    let inits: Vec<_> = (0..n).map(|_| fork()).collect();
+    let inits = Mutex::new(inits);
+    let worker = || {
+        let init = inits.lock().unwrap().pop();
+        queue.work(init.expect("a state for each worker"))
+    };
+    pool::beside(n, &worker, |_| {
         let _close = Close(&queue);
-        for _ in 0..n {
-            let init = fork();
-            let queue = &queue;
-            scope.spawn(move || queue.work(init));
-        }
         let mut next = start;
         let mut jobs = Vec::new();
         let mut results = Vec::new();
@@ -390,12 +397,9 @@ pub fn beside<T: Send, R>(
     }
     let queue = Queue::new(n);
     let window = ahead.max(AHEAD * n).min(count);
-    std::thread::scope(|scope| {
-        let (queue, work) = (&queue, &work);
-        let _close = Close(queue);
-        for _ in 1..n {
-            scope.spawn(move || queue.work(|| work));
-        }
+    let worker = || queue.work(|| &work);
+    pool::beside(n - 1, &worker, |crew| {
+        let _close = Close(&queue);
         queue.push(&mut (0..window).map(|i| (i, i)).collect());
         let mut ready = (0..window).map(|_| None).collect::<Vec<_>>();
         let mut results = Vec::new();
@@ -405,7 +409,7 @@ pub fn beside<T: Send, R>(
                 return None;
             }
             if last.take().is_some() {
-                scope.spawn(move || queue.work(|| work));
+                crew.start(1);
             }
             // in groups, since each push can wake a worker
             if next < count && next - start <= window / 2 {
