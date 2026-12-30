@@ -135,7 +135,10 @@ struct Kept {
 }
 
 impl Drop for Kept {
-    fn drop(&mut self) {}
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
 }
 
 fn lend(p: &mut Pair, n: u32) -> (x: &mut u32, k: Kept, n: u32) {
@@ -155,7 +158,7 @@ fn chosen(p: &mut Pair, c: bool) -> (x: &mut u32, k: Kept, n: u32) {
 fn drops() -> u32 {
     let mut p = Pair { x: 1, y: 2 };
     lend(&mut p, 3).0 = 4;
-    lend(&mut p, 3);
+    let _ = lend(&mut p, 3);
     if p.x != 4 {
         return 1;
     }

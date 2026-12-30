@@ -42,7 +42,7 @@ fn copied(p: &mut Pair, t: Ticket) -> Ticket {
 
 fn one_part(p: &mut Pair) -> u32 {
     three(&mut p).1 = 2;
-    first(&p);
+    let _ = first(&p);
     let _ = first(&p);
     (first(&p)).0 + first(&p).1
 }
