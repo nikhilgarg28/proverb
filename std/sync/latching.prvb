@@ -39,7 +39,7 @@ use foundation::corp::{
     holding_of,
     no_claim,
 };
-use foundation::logical::{Nat, Snap, congr, subst, sym, trans, witness};
+use foundation::logical::{Nat, Snap, congr, subst, sym, witness};
 use foundation::marker::Typed;
 use foundation::mem::{Loc, Ptr, layout_size};
 use foundation::perm::Charter;
@@ -57,7 +57,6 @@ use std::sync::locking::{
     key_left,
     lock_step,
     no_late,
-
     nothing_kept,
     pick,
     picked_holds,
@@ -120,10 +119,12 @@ pub logic fn half_holds<T: ?Discard>(
 
 // ---- Steps on the word. ----
 
-
-logic fn heap_steps<T: Typed>(x: HeapStake, y: HeapStake, a: Loc, h: @(steps_at<Heap, T>(x, a))) -> @(
-    steps_at<Heap, T>(<HeapStake as Charter>::join(x, y), a)
-) {
+logic fn heap_steps<T: Typed>(
+    x: HeapStake,
+    y: HeapStake,
+    a: Loc,
+    h: @(steps_at<Heap, T>(x, a)),
+) -> @(steps_at<Heap, T>(<HeapStake as Charter>::join(x, y), a)) {
     steps_at_of<Heap, T>(
         <HeapStake as Charter>::join(x, y),
         a,
@@ -303,7 +304,14 @@ logic fn lock_from<T: ?Discard>(
     )
 }
 
-logic fn unlock_from<T: ?Discard>(a: Loc, l: Loc, x: Snap<T>, z: @(a.addr().off === 0), at: @(l === a), u: Word) -> @(
+logic fn unlock_from<T: ?Discard>(
+    a: Loc,
+    l: Loc,
+    x: Snap<T>,
+    z: @(a.addr().off === 0),
+    at: @(l === a),
+    u: Word,
+) -> @(
     step_from<Latched>(
         l,
         half(spot<T>(a)),
@@ -434,18 +442,18 @@ pub fn try_take<T: ?Discard, a: Loc>(
         );
     end_claim(got);
     let c: @(
-        l
-            === brought(spot<T>(a), full<T>(a, mine.state.seed))(<u32 as Atom>::word(snap!(old)))(d)
+        l === brought(spot<T>(a), full<T>(a, mine.state.seed))(<u32 as Atom>::word(snap!(old)))(d)
     ) = came;
     if old == 0 {
         let e: @(<u32 as Atom>::word(snap!(old)) === open_word()) = opens(snap!(old), _);
-        let k = brought_key(
-            spot<T>(a),
-            full<T>(a, mine.state.seed),
-            <u32 as Atom>::word(snap!(old)),
-            d,
-            e,
-        );
+        let k =
+            brought_key(
+                spot<T>(a),
+                full<T>(a, mine.state.seed),
+                <u32 as Atom>::word(snap!(old)),
+                d,
+                e,
+            );
         let is: @(l === key(spot<T>(a), pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap))) = _;
         let some =
             picked_holds(
@@ -456,7 +464,8 @@ pub fn try_take<T: ?Discard, a: Loc>(
             );
         let (x, same) =
             witness(
-                |x: Snap<T>| pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap) === full<T>(a, x),
+                |x: Snap<T>| pick(spot<T>(a), full<T>(a, mine.state.seed), d.heap)
+                    === full<T>(a, x),
                 some,
             );
         let found: @(
@@ -466,13 +475,14 @@ pub fn try_take<T: ?Discard, a: Loc>(
         Some(claim_of<Latch, Latched, Loc, Full<T>, l, a>(acquired(more), full_of<T>(x)))
     } else {
         let e: @(<u32 as Atom>::word(snap!(old)) !== open_word()) = busy(snap!(old), _);
-        let k = brought_none(
-            spot<T>(a),
-            full<T>(a, mine.state.seed),
-            <u32 as Atom>::word(snap!(old)),
-            d,
-            e,
-        );
+        let k =
+            brought_none(
+                spot<T>(a),
+                full<T>(a, mine.state.seed),
+                <u32 as Atom>::word(snap!(old)),
+                d,
+                e,
+            );
         let is: @(l === nothing_kept()) = _;
         let none: @(l === <Latch as Charter>::empty()) = is;
         end_claim(acquired(more));
@@ -552,7 +562,8 @@ pub fn give_back<T: ?Discard, a: Loc>(
                 <u32 as Atom>::word(u),
                 <u32 as Atom>::word(snap!(0u32)),
             )
-    ) = |u: Snap<u32>| unlock_from<T>(a, p.loc(), x, z, at, <u32 as Atom>::word(u));
+    ) =
+        |u: Snap<u32>| unlock_from<T>(a, p.loc(), x, z, at, <u32 as Atom>::word(u));
     let here = half_steps(spot<T>(a), key(spot<T>(a), full<T>(a, x)), p.loc(), at);
     let hand =
         holding<
@@ -596,18 +607,17 @@ pub fn give_back<T: ?Discard, a: Loc>(
 
 // ---- The value, for whoever has the lock. ----
 
-logic fn full_reads<T: ?Discard>(a: Loc, l: Loc, at: @(l === value_at<T>(a)), s: Snap<Full<T>>) -> @(
-    may_read<T, Latch, Latched, Loc, Full<T>>(s, a, l, s.value)
-) {
+logic fn full_reads<T: ?Discard>(
+    a: Loc,
+    l: Loc,
+    at: @(l === value_at<T>(a)),
+    s: Snap<Full<T>>,
+) -> @(may_read<T, Latch, Latched, Loc, Full<T>>(s, a, l, s.value)) {
     let f = tie_of(a.addr().blk, second(spot<T>(a)));
     let r: @(
-        reads<Latched, T>(
-            latch(full<T>(a, s.value), f),
-            value_at<T>(a),
-            s.value,
-            copyable<T>(),
-        )
-    ) = reads_beside<T>(value_at<T>(a), f, s.value);
+        reads<Latched, T>(latch(full<T>(a, s.value), f), value_at<T>(a), s.value, copyable<T>())
+    ) =
+        reads_beside<T>(value_at<T>(a), f, s.value);
     let k: @(
         reads<Latched, T>(<Full<T> as State<Latch, Loc>>::stake(s, a), l, s.value, copyable<T>())
     ) =
@@ -657,7 +667,8 @@ logic fn full_writes<T: ?Discard>(
                     copyable<T>(),
                     latch(full<T>(a, v), f),
                 )
-            ) = writes_beside<T>(value_at<T>(a), f, s.value, v);
+            ) =
+                writes_beside<T>(value_at<T>(a), f, s.value, v);
             subst(
                 sym(at),
                 |q: Loc| writes<Latched, T>(
@@ -682,10 +693,9 @@ pub fn value_of<T: ?Discard, a: Loc>(v: Ptr<T>, c: &Claim<Latched, Loc, Full<T>,
     borrow(v, &c, c.state.value)
 }
 
-pub fn value_of_mut<T: ?Discard, a: Loc>(
-    v: Ptr<T>,
-    c: &mut Claim<Latched, Loc, Full<T>, a>,
-) -> (e: &mut T)
+pub fn value_of_mut<T: ?Discard, a: Loc>(v: Ptr<T>, c: &mut Claim<Latched, Loc, Full<T>, a>) -> (
+    e: &mut T,
+)
     needs(at: @(v.loc() === value_at<T>(a)))
     gives(@(snap!(e) === c.state.value), @(final!(c).state === full_of<T>(snap!(final!(e)))))
 {

@@ -78,9 +78,7 @@ fn end_plain<T: ?Discard>(b: Body<T>) -> T
 impl<T: ?Discard> Mutex<T> {
     // A lock that guards `value`. Without memory for it, it gives the value
     // back.
-    fn new(value: T) -> (r: Result<Mutex<T>, T>)
-        needs(&Heap, m: &mut Malloc)
-    {
+    fn new(value: T) -> (r: Result<Mutex<T>, T>) needs(&Heap, m: &mut Malloc) {
         let size = size_of<T>();
         let is: @(size === layout_size<T>()) = _;
         if size > 0 {
@@ -128,9 +126,7 @@ impl<T: ?Discard> Mutex<T> {
     }
 
     // Ends the lock and gives its value. Nobody can have it borrowed.
-    fn into_inner(self) -> T
-        needs(&Heap, m: &mut Malloc)
-    {
+    fn into_inner(self) -> T needs(&Heap, m: &mut Malloc) {
         let size = size_of<T>();
         let is: @(size === layout_size<T>()) = _;
         let Mutex { body, which } = self;

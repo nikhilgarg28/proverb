@@ -1333,7 +1333,10 @@ pub logic fn ends_at<K: ?Send + Corp, T: Typed + Atom>(
     b: @(
         K::books(
             view(m, typeid<K>()),
-            <<K as Corp>::Stake as Charter>::join(<<K as Corp>::Stake as Charter>::join(x, d), rest),
+            <<K as Corp>::Stake as Charter>::join(
+                <<K as Corp>::Stake as Charter>::join(x, d),
+                rest,
+            ),
         )
     ),
 ) -> @(

@@ -1,6 +1,20 @@
 // What the claims of a lock own (RFC 0193).
 
-use foundation::corp::{self, Access, Corp, Over, Sole, State, Types, View, hidden, hidden_shut, is_record, may, shuts};
+use foundation::corp::{
+    self,
+    Access,
+    Corp,
+    Over,
+    Sole,
+    State,
+    Types,
+    View,
+    hidden,
+    hidden_shut,
+    is_record,
+    may,
+    shuts,
+};
 use foundation::logical::{Nat, Snap, congr, subst, sym, trans};
 use foundation::mem::layout_size;
 use foundation::option::Option;
@@ -26,7 +40,6 @@ use std::heap::{
     unvalued,
     unvalued_block,
     unvalued_bytes,
-    unvalued_empty,
     unvalued_join,
     unvalued_owns,
     unvalued_under,
@@ -41,17 +54,27 @@ use std::sync::housing::{
     full_far,
     gap_part,
     part,
-    some_value,
     spare,
     spot,
     value_at,
     value_part,
     word_part,
 };
-use std::sync::latched::{beside_word, not_first, same_block, Latch, Latched, free_word, guards, kept_heap, key, open_word};
+use std::sync::latched::{
+    beside_word,
+    not_first,
+    same_block,
+    Latch,
+    Latched,
+    free_word,
+    guards,
+    kept_heap,
+    key,
+    open_word,
+};
 use std::sync::latching::{Full, Half};
 use std::sync::lock::Spare;
-use std::sync::locking::{agree_books, empty_bare, half, nothing_kept};
+use std::sync::locking::{agree_books, half, nothing_kept};
 use std::sync::tie::Spot;
 
 // The record of a place for steps isn't one of a plain value.
@@ -94,11 +117,7 @@ logic fn in_order(x: Latch, d: Latch, m: Latch) -> @(
 ) {
     let a = <Latch as Charter>::assoc(x, d, m);
     let u = <Latch as Charter>::unit(x);
-    let v =
-        congr(
-            sym(u),
-            |q: Latch| <Latch as Charter>::join(<Latch as Charter>::join(q, d), m),
-        );
+    let v = congr(sym(u), |q: Latch| <Latch as Charter>::join(<Latch as Charter>::join(q, d), m));
     trans(sym(a), v)
 }
 
@@ -149,7 +168,12 @@ logic fn lying_has<T: ?Discard>(
     m: Latch,
     l: Loc,
     r: Rec,
-    h: @(<Latched as Corp>::books(v, <Latch as Charter>::join(c, <Latch as Charter>::join(key(s, g), m)))),
+    h: @(
+        <Latched as Corp>::books(
+            v,
+            <Latch as Charter>::join(c, <Latch as Charter>::join(key(s, g), m)),
+        )
+    ),
     e: @(g === full<T>(a, x)),
     at: @((v.recs)(l) === Option::Some(r)),
     o: @(<Heap as Corp>::owns(g, l)),
@@ -159,7 +183,8 @@ logic fn lying_has<T: ?Discard>(
             v,
             <HeapStake as Charter>::join(c.heap, <HeapStake as Charter>::join(g, m.heap)),
         )
-    ) = kept_heap(v, <Latch as Charter>::join(c, <Latch as Charter>::join(key(s, g), m)), h);
+    ) =
+        kept_heap(v, <Latch as Charter>::join(c, <Latch as Charter>::join(key(s, g), m)), h);
     let k1 = subst(to_front(c.heap, g, m.heap), |q: HeapStake| <Heap as Corp>::books(v, q), k);
     let k2 =
         subst(
@@ -250,7 +275,9 @@ logic fn half_over<T: ?Discard>(
         ) =
             |b: Loc| |u: Word| |d: Latch| |m: Latch| |
                 ow: @(<Latched as Corp>::owns(half(spot<T>(a)), b)),
-            | |q: @(<Latched as Corp>::brings(b, u, d))| |e: @(rest === <Latch as Charter>::join(d, m))| {
+            | |q: @(<Latched as Corp>::brings(b, u, d))| |
+                e: @(rest === <Latch as Charter>::join(d, m)),
+            | {
                 let here: @(a === b) = shared_only<u32>(a, b, ow);
                 nothing_there<T>(a, v, rest, l, r, b, u, d, m, here, q, e, h, at, not)
             };
@@ -376,10 +403,7 @@ logic fn key_over<T: ?Discard>(
     l: Loc,
     r: Rec,
     h: @(
-        <Latched as Corp>::books(
-            v,
-            <Latch as Charter>::join(key(spot<T>(a), full<T>(a, x)), rest),
-        )
+        <Latched as Corp>::books(v, <Latch as Charter>::join(key(spot<T>(a), full<T>(a, x)), rest))
     ),
     at: @((v.recs)(l) === Option::Some(r)),
     way: @(!parted<Latched>(key(spot<T>(a), full<T>(a, x)), rest, l)),
@@ -392,7 +416,8 @@ logic fn key_over<T: ?Discard>(
             |m: Loc| |o: @(<Latched as Corp>::owns(key(spot<T>(a), full<T>(a, x)), m))| {
                 let far: @(
                     forall |m: Loc| <Heap as Corp>::owns(full<T>(a, x), m) ==> beside_word(a, m)
-                ) = full_far<T>(a, x);
+                ) =
+                    full_far<T>(a, x);
                 not_first(a, m, far(m)(o))
             },
         );
@@ -472,7 +497,12 @@ logic fn spare_none<T: ?Discard>(a: Loc, n: Nat, al: Nat) -> @(
     let three = unvalued_bytes(gap_part<T>(a, al));
     let four = unvalued_under<T>(value_part<T>(a, al));
     let x =
-        unvalued_join(bytes_of(gap_part<T>(a, al)), under_cell<T>(value_part<T>(a, al)), three, four);
+        unvalued_join(
+            bytes_of(gap_part<T>(a, al)),
+            under_cell<T>(value_part<T>(a, al)),
+            three,
+            four,
+        );
     let y =
         unvalued_join(
             under_cell<u32>(word_part(a, al)),
@@ -549,10 +579,7 @@ logic fn spare_over<T: ?Discard>(
 // `x` with `y`, and `d` and `n` from the rest: `d` next to `x`.
 logic fn pick_out(x: Latch, y: Latch, d: Latch, n: Latch) -> @(
     <Latch as Charter>::join(x, <Latch as Charter>::join(y, <Latch as Charter>::join(d, n)))
-        === <Latch as Charter>::join(
-            x,
-            <Latch as Charter>::join(d, <Latch as Charter>::join(y, n)),
-        )
+        === <Latch as Charter>::join(x, <Latch as Charter>::join(d, <Latch as Charter>::join(y, n)))
 ) {
     let a = <Latch as Charter>::assoc(y, d, n);
     let c = congr(<Latch as Charter>::comm(y, d), |q: Latch| <Latch as Charter>::join(q, n));
@@ -586,7 +613,10 @@ logic fn lying_alone<T: ?Discard>(
 ) -> @(value_at<T>(a) === l && (!<Heap as Corp>::owns(y.heap, l) && closed<T>(v, y.heap, l))) {
     let r = <HeapStake as Charter>::join(y.heap, n.heap);
     let k: @(
-        <Heap as Corp>::books(v, <HeapStake as Charter>::join(c.heap, <HeapStake as Charter>::join(g, r)))
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(c.heap, <HeapStake as Charter>::join(g, r)),
+        )
     ) =
         kept_heap(
             v,
@@ -670,8 +700,7 @@ logic fn alone_closed<T: ?Discard>(
 ) -> @(closed<T>(v, y, l)) {
     let f = full<T>(a, x);
     let e1 = congr(heap_last(c, y, n), |q: HeapStake| <HeapStake as Charter>::join(f, q));
-    let e2 =
-        sym(<HeapStake as Charter>::assoc(f, <HeapStake as Charter>::join(c, n), y));
+    let e2 = sym(<HeapStake as Charter>::assoc(f, <HeapStake as Charter>::join(c, n), y));
     let k = subst(trans(e1, e2), |q: HeapStake| <Heap as Corp>::books(v, q), h);
     let open: @(may<Heap>(f, value_at<T>(a), layout_size<T>(), Access::Write)) =
         cell_open<T>(value_at<T>(a), filled<T>(x));
@@ -695,28 +724,16 @@ logic fn alone_closed<T: ?Discard>(
             o,
         );
     let is: @((v.recs)(value_at<T>(a)) === Option::Some(rec_of<T>(x, copyable<T>()))) =
-        subst(
-            sym(at),
-            |q: Loc| (v.recs)(q) === Option::Some(rec_of<T>(x, copyable<T>())),
-            there,
-        );
+        subst(sym(at), |q: Loc| (v.recs)(q) === Option::Some(rec_of<T>(x, copyable<T>())), there);
     let w = record_width<T>(x, copyable<T>());
     let all: @(unfold!(closed<T>(v, y, value_at<T>(a)))) =
         |r: Rec| |some: @(layout_size<T>() !== 0)| |
             there: @((v.recs)(value_at<T>(a)) === Option::Some(r)),
         | {
             let same =
-                one_record(
-                    (v.recs)(value_at<T>(a)),
-                    r,
-                    rec_of<T>(x, copyable<T>()),
-                    there,
-                    is,
-                );
+                one_record((v.recs)(value_at<T>(a)), r, rec_of<T>(x, copyable<T>()), there, is);
             let wide: @(r.width === layout_size<T>()) = trans(congr(same, |q: Rec| q.width), w);
-            let none: @(
-                forall |c: Access| !<Heap as Corp>::allows(y, value_at<T>(a).addr(), c)
-            ) =
+            let none: @(forall |c: Access| !<Heap as Corp>::allows(y, value_at<T>(a).addr(), c)) =
                 |z: Access| shuts<Heap>(
                     v,
                     <HeapStake as Charter>::join(f, <HeapStake as Charter>::join(c, n)),
@@ -829,9 +846,7 @@ logic fn way_alone<T: ?Discard>(
             Exists::Witness(g) @ k => {
                 let kk: @(
                     (d === key(s, g) && (s.word === b && (s.holds)(g)))
-                        && (
-                            forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)
-                        )
+                        && (forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m))
                 ) = k;
                 let is: @(d === key(s, g)) = _;
                 let word: @(s.word === b) = _;
@@ -866,8 +881,7 @@ logic fn way_alone<T: ?Discard>(
                         congr(trans(word, sym(here)), |z: Loc| z.addr().blk),
                         h3,
                     );
-                let fits: @((spot<T>(a).holds)(g)) =
-                    subst(sym(same), |z: Spot| (z.holds)(g), good);
+                let fits: @((spot<T>(a).holds)(g)) = subst(sym(same), |z: Spot| (z.holds)(g), good);
                 let some: @(exists |x: Snap<T>| g === full<T>(a, x)) = fits;
                 let o1: @(<Heap as Corp>::owns(g, l)) =
                     subst(is, |z: Latch| <Latched as Corp>::owns(z, l), o);
@@ -936,11 +950,7 @@ logic fn word_alone<T: ?Discard>(
             ),
         )
     ) =
-        kept_heap(
-            v,
-            <Latch as Charter>::join(half(spot<T>(a)), <Latch as Charter>::join(y, m)),
-            h,
-        );
+        kept_heap(v, <Latch as Charter>::join(half(spot<T>(a)), <Latch as Charter>::join(y, m)), h);
     let ok =
         <Heap as Corp>::books_valid(
             v,
@@ -963,18 +973,13 @@ logic fn part_owns(
     d: Latch,
     n: Latch,
     l: Loc,
-    h: @(
-        <Latched as Corp>::books(v, <Latch as Charter>::join(c, <Latch as Charter>::join(y, m)))
-    ),
+    h: @(<Latched as Corp>::books(v, <Latch as Charter>::join(c, <Latch as Charter>::join(y, m)))),
     e: @(m === <Latch as Charter>::join(d, n)),
     o: @(<Latched as Corp>::owns(d, l)),
 ) -> @(<Latched as Corp>::owns(m, l)) {
     let h1 =
         subst(
-            congr(
-                e,
-                |z: Latch| <Latch as Charter>::join(c, <Latch as Charter>::join(y, z)),
-            ),
+            congr(e, |z: Latch| <Latch as Charter>::join(c, <Latch as Charter>::join(y, z))),
             |z: Latch| <Latched as Corp>::books(v, z),
             h,
         );
@@ -998,9 +1003,11 @@ logic fn part_owns(
     subst(sym(e), |z: Latch| <Latched as Corp>::owns(z, l), has)
 }
 
-logic fn last_valid(x: Latch, y: Latch, h: @(<Latch as Charter>::valid(<Latch as Charter>::join(x, y)))) -> @(
-    <Latch as Charter>::valid(y)
-) {
+logic fn last_valid(
+    x: Latch,
+    y: Latch,
+    h: @(<Latch as Charter>::valid(<Latch as Charter>::join(x, y))),
+) -> @(<Latch as Charter>::valid(y)) {
     let t = subst(<Latch as Charter>::comm(x, y), |q: Latch| <Latch as Charter>::valid(q), h);
     <Latch as Charter>::valid_part(y, x, t)
 }
@@ -1044,13 +1051,13 @@ logic fn other_word<T: ?Discard>(
             Exists::Witness(g) @ k => {
                 let kk: @(
                     (d === key(s, g) && (s.word === b && (s.holds)(g)))
-                        && (
-                            forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)
-                        )
+                        && (forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m))
                 ) = k;
                 let is: @(d === key(s, g)) = _;
                 let word: @(s.word === b) = _;
-                let far: @(forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)) = _;
+                let far: @(
+                    forall |m: Loc| <Heap as Corp>::owns(g, m) ==> beside_word(s.word, m)
+                ) = _;
                 let o1: @(<Heap as Corp>::owns(g, l)) =
                     subst(is, |z: Latch| <Latched as Corp>::owns(z, l), o);
                 let blk = same_block(s.word, l, far(l)(o1));
@@ -1120,16 +1127,10 @@ logic fn half_covered<T: ?Discard>(
         let mine: @(!<Latched as Corp>::owns(half(spot<T>(a)), l)) =
             |o: @(<Latched as Corp>::owns(half(spot<T>(a)), l))| {
                 let x = half(spot<T>(a));
-                let k = kept_heap(v, <Latch as Charter>::join(x, <Latch as Charter>::join(y, m)), h);
+                let k =
+                    kept_heap(v, <Latch as Charter>::join(x, <Latch as Charter>::join(y, m)), h);
                 let is =
-                    shared_record<u32>(
-                        a,
-                        v,
-                        <HeapStake as Charter>::join(y.heap, m.heap),
-                        l,
-                        k,
-                        o,
-                    );
+                    shared_record<u32>(a, v, <HeapStake as Charter>::join(y.heap, m.heap), l, k, o);
                 let no = not_steps((v.recs)(l), r, at, is, plain);
                 unreachable(_)
             };
@@ -1183,8 +1184,12 @@ logic fn half_guarded<T: ?Discard>(
     let here = shared_only<u32>(a, b, own);
     let x = half(spot<T>(a)).heap;
     let k: @(
-        <Heap as Corp>::books(v, <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y.heap, m.heap)))
-    ) = kept_heap(v, <Latch as Charter>::join(half(spot<T>(a)), <Latch as Charter>::join(y, m)), h);
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y.heap, m.heap)),
+        )
+    ) =
+        kept_heap(v, <Latch as Charter>::join(half(spot<T>(a)), <Latch as Charter>::join(y, m)), h);
     let k1 = subst(heap_last(x, y.heap, m.heap), |q: HeapStake| <Heap as Corp>::books(v, q), k);
     let open: @(may<Heap>(x, a, layout_size<u32>(), Access::Write)) = shared_open<u32>(a);
     let four: @(layout_size<u32>() !== 0) = _;

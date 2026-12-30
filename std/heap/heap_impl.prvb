@@ -14382,9 +14382,15 @@ logic fn block_right(i: Nat, n: Nat, al: Nat) -> HeapStake {
     token(i, n, al)
 }
 
-logic fn block_within(i: Nat, n: Nat, al: Nat, a: Loc, size: Nat, here: @(a.addr().blk === i), fits: @(a.addr().off + size <= n)) -> @(
-    corp::within<Heap>(block_right(i, n, al), a, size)
-) {
+logic fn block_within(
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    a: Loc,
+    size: Nat,
+    here: @(a.addr().blk === i),
+    fits: @(a.addr().off + size <= n),
+) -> @(corp::within<Heap>(block_right(i, n, al), a, size)) {
     let x = token(i, n, al);
     corp::within_of<Heap>(
         x,
@@ -14398,19 +14404,21 @@ logic fn block_within(i: Nat, n: Nat, al: Nat, a: Loc, size: Nat, here: @(a.addr
             };
             let k: @(blk_ok((v.blocks)(i), (hjoin(x, rest).blk)(i))) =
                 books_blk(v, hjoin(x, rest), agrees_of(v, hjoin(x, rest), books), i);
-            let k1: @(blk_ok((v.blocks)(i), BlkPart::join(BlkPart::Tok(n, al), (rest.blk)(i)))) =
-                prove!(_) by |g: Goal| g.search(names!(hblk, token_same));
+            let k1: @(
+                blk_ok((v.blocks)(i), BlkPart::join(BlkPart::Tok(n, al), (rest.blk)(i)))
+            ) = prove!(_) by |g: Goal| g.search(names!(hblk, token_same));
             let one: @(blk_ok((v.blocks)(i), BlkPart::Tok(n, al))) =
                 BlkPart::ok_part((v.blocks)(i), BlkPart::Tok(n, al), (rest.blk)(i))(k1);
             let f: @(
                 there((v.blocks)(i)) === true && room((v.blocks)(i)) === n
                     && grain((v.blocks)(i)) === al
             ) = one;
-            let g = logical::subst(
-                sym(here),
-                |j: Nat| there((v.blocks)(j)) === true && room((v.blocks)(j)) === n,
-                _,
-            );
+            let g =
+                logical::subst(
+                    sym(here),
+                    |j: Nat| there((v.blocks)(j)) === true && room((v.blocks)(j)) === n,
+                    _,
+                );
             corp::contains_of(
                 v,
                 a,
@@ -17966,7 +17974,14 @@ logic fn heap_last(x: HeapStake, y: HeapStake, m: HeapStake) -> @(
     )
 }
 
-logic fn may_more(x: HeapStake, frame: HeapStake, at: Loc, size: Nat, c: Access, ok: @(corp::may<Heap>(x, at, size, c))) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c)) {
+logic fn may_more(
+    x: HeapStake,
+    frame: HeapStake,
+    at: Loc,
+    size: Nat,
+    c: Access,
+    ok: @(corp::may<Heap>(x, at, size, c)),
+) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c)) {
     may_beside(x, frame, at, size, c, ok)
 }
 
@@ -18002,7 +18017,11 @@ logic fn unvalued_owns(x: HeapStake, l: Loc, h: @(unvalued(x) === x)) -> @(
     !<Heap as Corp>::owns(x, l)
 ) {
     let none: @((unvalued(x).cell)(l) === CellSides::nothing()) = _;
-    Heap::owns_none(x, l, logical::subst(h, |q: HeapStake| (q.cell)(l) === CellSides::nothing(), none))
+    Heap::owns_none(
+        x,
+        l,
+        logical::subst(h, |q: HeapStake| (q.cell)(l) === CellSides::nothing(), none),
+    )
 }
 
 logic fn shared_alone<T: Typed>(

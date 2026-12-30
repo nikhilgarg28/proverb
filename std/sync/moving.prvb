@@ -3,7 +3,7 @@
 
 use foundation::bytes::Addr;
 use foundation::corp::{Corp, Holding, exchanges, exchanges_equal};
-use foundation::logical::{Nat, congr, subst, sym, trans};
+use foundation::logical::{Nat, congr, sym, trans};
 use foundation::mem::{is_pow2, layout_align, layout_size};
 use foundation::perm::Charter;
 use foundation::typed::Loc;
@@ -190,13 +190,7 @@ logic fn right_of(a: Loc, n: Nat, al: Nat) -> HeapStake {
     block_right(a.addr().blk, n, al)
 }
 
-logic fn born_parts(
-    a: Loc,
-    n: Nat,
-    al: Nat,
-    start: @(a.addr().off === 0),
-    some: @(n > 0),
-) -> @(
+logic fn born_parts(a: Loc, n: Nat, al: Nat, start: @(a.addr().off === 0), some: @(n > 0)) -> @(
     born(a, n, al)
         === <HeapStake as Charter>::join(
             bytes_of(whole(a, n, al)),
@@ -208,10 +202,7 @@ logic fn born_parts(
         trans(eta, congr(start, |k: Nat| Addr { blk: a.addr().blk, off: k }));
     trans(
         birth_is(whole(a, n, al), a.addr().blk, zero, _),
-        <HeapStake as Charter>::comm(
-            block_right(a.addr().blk, n, al),
-            bytes_of(whole(a, n, al)),
-        ),
+        <HeapStake as Charter>::comm(block_right(a.addr().blk, n, al), bytes_of(whole(a, n, al))),
     )
 }
 
@@ -335,7 +326,8 @@ pub fn divide<T: ?Discard, a: Loc, n: Nat, al: Nat>(
     let c1 = word_in(a, al, start, power, more);
     let h = swap_for(one, <HeapStake as Charter>::join(bare_cell(a), u), f, h, c1);
     let (word, under) = split_off(bare_cell(a), u, f, h);
-    let after = read_as(two, <HeapStake as Charter>::join(three, four), g, after, cut_gap<T>(a, al));
+    let after =
+        read_as(two, <HeapStake as Charter>::join(three, four), g, after, cut_gap<T>(a, al));
     let (gap, value) = split_off(three, four, g, after);
     let c2 = value_in<T>(a, n, al, start, power, enough, some);
     let value = swap_for(four, <HeapStake as Charter>::join(room<T>(a), v), g, value, c2);

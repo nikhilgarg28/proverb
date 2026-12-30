@@ -688,9 +688,15 @@ pub logic fn bytes_cut(
 pub logic fn block_right(i: Nat, n: Nat, al: Nat) -> HeapStake;
 
 // Whoever may give a block back knows how large it is.
-pub logic fn block_within(i: Nat, n: Nat, al: Nat, a: Loc, size: Nat, here: @(a.addr().blk === i), fits: @(a.addr().off + size <= n)) -> @(
-    corp::within<Heap>(block_right(i, n, al), a, size)
-);
+pub logic fn block_within(
+    i: Nat,
+    n: Nat,
+    al: Nat,
+    a: Loc,
+    size: Nat,
+    here: @(a.addr().blk === i),
+    fits: @(a.addr().off + size <= n),
+) -> @(corp::within<Heap>(block_right(i, n, al), a, size));
 
 pub logic fn birth_is(
     x: Span,
@@ -1463,7 +1469,14 @@ pub logic fn shared_begins<T: Typed>(a: Loc, w: Word) -> @(
 
 // takes atomic steps,
 // What a claim may do it may do with more beside it.
-pub logic fn may_more(x: HeapStake, frame: HeapStake, at: Loc, size: Nat, c: Access, ok: @(corp::may<Heap>(x, at, size, c))) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c));
+pub logic fn may_more(
+    x: HeapStake,
+    frame: HeapStake,
+    at: Loc,
+    size: Nat,
+    c: Access,
+    ok: @(corp::may<Heap>(x, at, size, c)),
+) -> @(corp::may<Heap>(<HeapStake as Charter>::join(x, frame), at, size, c));
 
 pub logic fn shared_steps<T: Typed>(a: Loc) -> @(atomic::steps_at<Heap, T>(shared_cell<T>(a), a));
 

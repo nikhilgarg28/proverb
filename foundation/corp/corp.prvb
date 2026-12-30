@@ -928,7 +928,8 @@ pub logic fn keeps_at<K: ?Send + Corp>(
         forall |rest: <K as Corp>::Stake|
             <<K as Corp>::Stake as Charter>::valid(<<K as Corp>::Stake as Charter>::join(y, rest))
                 ==> !K::owns(rest, l)
-    ) = given(linear);
+    ) =
+        given(linear);
     only(rest)(ok)
 }
 

@@ -2,37 +2,41 @@
 // at the start, and the value as far behind it as its alignment asks.
 
 use foundation::bytes::Addr;
-use foundation::corp::{Corp, Holding, exchanges_equal, no_claim, within, within_frame};
-use foundation::corp::atomic::{begin, begins, finish, ends};
-use foundation::logical::{Nat, Snap, congr, subst, sym, to_nat, trans};
-use foundation::mem::{is_pow2, layout_align, layout_align_is_pow2, layout_size, pow2_is_pow2, pow2_same};
+use foundation::corp::{Corp, within, within_frame};
+use foundation::corp::atomic::{ends};
+use foundation::logical::{Nat, Snap, congr, sym, to_nat, trans};
+use foundation::mem::{
+    is_pow2,
+    layout_align,
+    layout_align_is_pow2,
+    layout_size,
+    pow2_is_pow2,
+    pow2_same,
+};
 use foundation::perm::Charter;
-use foundation::typed::{Loc, Word};
+use foundation::typed::{Loc};
 use std::heap::{
     HeapStake,
     Span,
-    birth_is,
     block_right,
     block_within,
     bytes_cut,
     bytes_of,
     cell_of,
     cell_only,
-    emptied,
     filled,
     first_align,
     first_align_least,
     first_align_start,
-    shared_cell,
     under_cell,
 };
 use std::perm::Heap;
 use std::proof::Goal;
-use std::sync::latched::{beside_word, Latch, Latched, key, latch};
-use std::sync::lifting::{exchange_beside, within_beside};
-use std::sync::locking::half;
+use std::sync::latched::{beside_word, Latch, Latched, latch};
+use std::sync::lifting::{within_beside};
+
 use std::sync::powers::larger_power;
-use std::sync::tie::{Spot, Tie, all_comm, all_unit, first, join_all, no_ties, second, tie_of, vacant};
+use std::sync::tie::{Spot, no_ties};
 
 // ---- The places. ----
 
@@ -106,8 +110,7 @@ pub logic fn full_far<T: ?Discard>(a: Loc, x: Snap<T>) -> @(
             trans(congr(sym(e), |z: Loc| z.addr().off), f);
         let k: @(value_at<T>(a).addr().blk === a.addr().blk) =
             congr(Loc::byte_addr(a, front<T>()), |z: Addr| z.blk);
-        let b: @(m.addr().blk === a.addr().blk) =
-            trans(congr(sym(e), |z: Loc| z.addr().blk), k);
+        let b: @(m.addr().blk === a.addr().blk) = trans(congr(sym(e), |z: Loc| z.addr().blk), k);
         let n: @(m.addr().off !== 0) = _;
         let all: @(m.addr().off !== 0 && m.addr().blk === a.addr().blk) = _;
         all
@@ -208,12 +211,7 @@ pub logic fn front_power<T: ?Discard>() -> @(is_pow2(front<T>())) {
     if d: decide!(layout_align<T>() <= layout_size<u32>()) {
         pow2_same(layout_size<u32>(), front<T>(), sym(front_low<T>(_)), four_power())
     } else {
-        pow2_same(
-            layout_align<T>(),
-            front<T>(),
-            sym(front_high<T>(_)),
-            layout_align_is_pow2<T>(),
-        )
+        pow2_same(layout_align<T>(), front<T>(), sym(front_high<T>(_)), layout_align_is_pow2<T>())
     }
 }
 
@@ -226,7 +224,8 @@ pub logic fn value_aligned<T: ?Discard>(
     enough: @(layout_align<T>() <= al),
 ) -> @(layout_align<T>() <= first_align(value_part<T>(a, al))) {
     let r = front_room<T>();
-    let m = larger_power(front<T>(), layout_align<T>(), front_power<T>(), layout_align_is_pow2<T>(), _);
+    let m =
+        larger_power(front<T>(), layout_align<T>(), front_power<T>(), layout_align_is_pow2<T>(), _);
     let f: @(first_align(whole(a, n, al)) === al) = first_align_start(whole(a, n, al), start);
     let le: @(layout_align<T>() <= first_align(whole(a, n, al))) = _;
     first_align_least(
@@ -282,8 +281,7 @@ pub logic fn value_inside<T: ?Discard>(
 ) -> @(within<Latched>(part(spare<T>(a, n, al)), value_at<T>(a), k)) {
     let e = Loc::byte_addr(a, front<T>());
     let b: @(value_at<T>(a).addr().blk === a.addr().blk) = congr(e, |z: Addr| z.blk);
-    let o: @(value_at<T>(a).addr().off === a.addr().off + front<T>()) =
-        congr(e, |z: Addr| z.off);
+    let o: @(value_at<T>(a).addr().off === a.addr().off + front<T>()) = congr(e, |z: Addr| z.off);
     let w = block_within(a.addr().blk, n, al, value_at<T>(a), k, b, _);
     within_beside(
         spare<T>(a, n, al),
