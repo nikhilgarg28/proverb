@@ -3,6 +3,7 @@
 // a law and through a third trait: at a type parameter it is that
 // parameter's, and at a type it is the one its implementation gives.
 use std::logical::{ModelOf, Nat};
+use std::proof::Goal;
 
 trait Store { type Key; fn key(&self) -> <Self as Store>::Key; }
 trait Owned: Store {
@@ -20,15 +21,13 @@ impl Store for Nine { type Key = u32; fn key(&self) -> u32 { 9 } }
 impl Owned for Nine {
     logic fn owns(k: Nat) -> Prop { k === k }
     logic fn all(k: Nat) -> @(Self::owns(k)) {
-        rewrite Self::owns(k) => (k === k) by prove!(Self::owns(k) === unfold!(Self::owns(k)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
     }
 }
 impl Best for Nine {
     logic fn best() -> Nat { 9 }
     logic fn is_best(k: Nat, e: @(Self::best() === k), h: @(Self::owns(k))) -> @(Self::owns(Self::best())) {
-        rewrite Self::best() => k by e;
-        h
+        prove!(_) by |g: Goal| g.substitute().check()
     }
 }
 
@@ -41,8 +40,7 @@ impl<T: Store> Store for Wrap<T> {
 impl<T: Store> Owned for Wrap<T> {
     logic fn owns(k: ModelOf<<T as Store>::Key>) -> Prop { k === k }
     logic fn all(k: ModelOf<<T as Store>::Key>) -> @(Self::owns(k)) {
-        rewrite Self::owns(k) => (k === k) by prove!(Self::owns(k) === unfold!(Self::owns(k)));
-        _
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
     }
 }
 

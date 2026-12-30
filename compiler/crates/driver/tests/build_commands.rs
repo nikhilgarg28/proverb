@@ -13985,7 +13985,7 @@ fn using_period_packages_reach_their_verdicts() {
         // functions, not those of its key (`gen.trait.contract.restate`)
         "a-period-of-its-own.accept.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 12);
+    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 13);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -14372,6 +14372,13 @@ logic fn pair_empty(
 #[test]
 fn proof_hole_packages_reach_their_decided_verdicts() {
     assert_eq!(packages_reach_their_verdicts("proof-holes", &[]), 33);
+}
+
+/// RFC 0120's examples: what replaces the statement `rewrite`, and what is
+/// said where one is still written.
+#[test]
+fn packages_without_rewrite_reach_their_decided_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("without-rewrite", &[]), 17);
 }
 
 /// RFC 0201's examples: terms that the facts make equal are the same to a
