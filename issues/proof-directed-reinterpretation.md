@@ -807,3 +807,17 @@ judgements. It excluded 1,788 that did not check. The independent
 rejection tests above covered the affected topics. Instance comparison
 agreed on 894 Core and 260 source programs. Erasure agreed on 854
 programs under all three policies.
+
+### 2026-12-30, owner decision on the slice projection
+
+The owner [confirmed](../design/decisions/coerce-ref-stays-reversible.md)
+that `coerce_ref` stays reversible. A shared projection from `&[Log]`
+to `&[u32]` that discards the visible history is directional. The loan
+keeps its source and count. Each element needs an image proof. The
+result gives neither an inverse nor permission to change the owner's
+history. The rest of RFC 0187 remains under review.
+
+The owner retained the 5% compile-time budget. The architectural goal
+is to move structural proof construction out of Core into Foundation.
+The earlier line count is useful for comparison but does not decide
+whether the migration can proceed.
