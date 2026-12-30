@@ -51,7 +51,10 @@ impl Period for Lifetime {
 }
 
 impl<T: ?Discard + ?Send> During for Lending<T> {
-    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(x === self.value)) {
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>)
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value))
+    {
         lend_shared<k, T>(&self.value)
     }
 
@@ -59,7 +62,9 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
 }
 
 impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
-    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>) needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(x === self.value))
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value))
     {
         lend_exclusive<k, T>(&mut self.value)
     }

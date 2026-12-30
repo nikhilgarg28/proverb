@@ -17,9 +17,9 @@
 //! alone, never on the number of threads.
 
 use crate::check::{Body, CallImpl, exprs};
-use crate::queries::ScopePerms;
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
+use crate::queries::ScopePerms;
 use crate::ty::{Kind, Std, Ty, View};
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};

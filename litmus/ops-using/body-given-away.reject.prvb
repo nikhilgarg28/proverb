@@ -1,0 +1,41 @@
+//~ question: Can the block give away the `Body` of its scope?
+//~ spec: ops.using.needs
+//~ rfc: 0150
+
+use std::lifetime::{Alive, Dead, During, Lifetime};
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+
+#[derive(Phantom, !Discard)]
+pub struct Locked { _s: () }
+impl Fungible for Locked {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+}
+
+pub struct Lock { n: u32 }
+impl During for Lock {
+    type Key = Lifetime;
+    type Inside<k: Lifetime> = u32;
+    type Body = Locked;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = Suspend;
+    logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter<k: Lifetime>(&self) -> (x: u32) needs(&Alive<k>, &Needs, &mut NeedsMut, &mut Holds)
+        gives(Body, @(x === self.n)) {
+        let l = Locked { _s: () };
+        self.n # (l, _)
+    }
+    fn exit<k: Lifetime>(&self) needs(l: Body, @Dead(k), &Needs, &mut NeedsMut, &mut Holds) {
+        let Locked { _s } = l;
+    }
+}
+
+fn end(n: u32) -> u32 needs(l: Locked) { let Locked { _s } = l; n }
+
+fn f(l: &Lock) -> u32 needs(&mut Suspend) {
+    using l as x { end(x) } //~ error[P0224]: no local of type `Locked`
+}
+
+fn main() {}
