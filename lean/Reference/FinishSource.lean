@@ -382,10 +382,10 @@ def applySource (w : World) (s : Flow T L) : SourceAnswer T L → Flow T L
 variable [DecidableEq L]
 
 def endOrder (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
-    (retained : Nat) : Build (List String) := do
-  let .roots names ← RuleSite.one .source p "locals to end" ⟨.scopeExit retained,w,{flow := s}⟩ rules
-    | return ← RuleSite.modelError .source p "locals to end"
-  return names
+    (retained : Nat) : Build (List String) :=
+  Build.stage (RuleSite.one .source p "locals to end" ⟨.scopeExit retained,w,{flow := s}⟩ rules) fun
+    | .roots names => pure names
+    | _ => RuleSite.modelError .source p "locals to end"
 
 def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String)
     (xs : List String) : Build (Arrival T L) :=

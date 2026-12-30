@@ -379,5 +379,20 @@ def one [DecidableEq α] (stage : Stage) (site part : String)
   | some a => pure a
   | none => silent stage site part
 
+theorem one_selected [DecidableEq α] {rules : List (Rule ι α)} {input : ι} {a : α}
+    (accepted : Build.Yields (one stage site part input rules) a) :
+    ∃ answers, Valid rules [part] input answers ∧ answers.lookup part = some a := by
+  unfold one at accepted
+  change ((run _ _ _ _ _).run allRules _).result = _ at accepted
+  obtain ⟨answers,checked,picked⟩ := accepted_site accepted
+  cases found : answers.lookup part with
+  | none =>
+    simp [found,silent,Work.result,Work.replay] at picked
+  | some value =>
+    simp only [found] at picked
+    change Work.Outcome.accept value = Work.Outcome.accept a at picked
+    cases picked
+    exact ⟨answers,checked,found⟩
+
 end RuleSite
 end Reference.Shared

@@ -304,7 +304,7 @@ fn.contract.discharge	applies, not modelled		Ordinary calls with proof requireme
 fn.contract.entries	outside the fragment
 fn.contract.explicit	outside the fragment
 fn.contract.explicit.named	outside the fragment
-fn.contract.final	partly	Reference.Shared.fnContractFinal	Substitution of call-time and final snapshots in the two-element call facts.
+fn.contract.final	partly	Reference.Shared.fnContractFinal	Substitution of call-time and final snapshots in the two-element call facts. Indexed postcondition agreement awaits an interpretation of the source projection with the checked bound proof (milestone 5).
 fn.contract.find	outside the fragment
 fn.contract.find.choice	outside the fragment
 fn.contract.fungible	outside the fragment
@@ -1178,7 +1178,7 @@ values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the singl
 values.drop.union	outside the fragment
 values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
 values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultaneous mutable accesses to the same array. General conflicts between modes and places are deferred.
-values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md.
+values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
 values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
 values.exclusive.fields	outside the fragment
 values.local	partly	Reference.Shared.valuesLocal	Initialized immutable locals and scalar call initializers. Deferred initialization and mutable locals are deferred.

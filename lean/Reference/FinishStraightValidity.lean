@@ -82,19 +82,20 @@ def Direct : Atom → Prop
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
-call functions by value or with separate indexed mutable arguments.
+call functions by value. The runner also admits indexed mutable
+arguments, which the agreement theorem excludes by using `false`.
 A complete function ends in an explicit or implicit return. The slice
 excludes fallthrough to a block continuation, branches, loops, transfer,
 standalone expression statements, assignment, deferred initialization
 and syntax following a terminal. -/
-inductive Straight : Tree → Prop
-  | implicitUnit : Straight .implicitReturn
-  | ret : Direct a → Straight (.ret a)
-  | bind : Direct a → Straight next → Straight (.bind x a next)
-  | call : Straight next → Straight (.call f x next)
-  | result : Straight (.ret (.applied f x))
-  | bindCall : Straight next → Straight (.bind x (.applied f arg) next)
-  | elements : Straight next → Straight (.elements f x i j next)
+inductive Straight (indexed : Bool) : Tree → Prop
+  | implicitUnit : Straight indexed .implicitReturn
+  | ret : Direct a → Straight indexed (.ret a)
+  | bind : Direct a → Straight indexed next → Straight indexed (.bind x a next)
+  | call : Straight indexed next → Straight indexed (.call f x next)
+  | result : Straight indexed (.ret (.applied f x))
+  | bindCall : Straight indexed next → Straight indexed (.bind x (.applied f arg) next)
+  | elements : indexed = true → Straight indexed next → Straight indexed (.elements f x i j next)
 
 private inductive IdentityBindings : Bindings → Prop
   | nil : IdentityBindings []
@@ -117,7 +118,7 @@ private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
   induction a <;> simp_all [Atom.rename,identityName h]
 
 private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : World)
-    (header : Header) (straight : Straight tree) (namesOk : IdentityBindings names)
+    (header : Header) (straight : Straight indexed tree) (namesOk : IdentityBindings names)
     (accepted : Build.Yields (tree.fold (sourceNode K rules w header) p s) (plan,output)) :
     BodyValid K rules w p names s tree plan := by
   induction straight generalizing names p s plan output with
@@ -182,7 +183,7 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
     cases h
     exact .bindCall scalar (by simpa only [identityName namesOk] using picked) named
       (ih (.cons namesOk) continued)
-  | @elements next f x i j _ ih =>
+  | @elements next f x i j _ _ ih =>
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨⟨c,n⟩,called,h⟩ := Build.stage_accept accepted
     obtain ⟨⟨rest,after⟩,continued,h⟩ := Build.stage_accept h
@@ -201,7 +202,7 @@ private theorem parameterBindings : ∀ params : List (String × Mode × Ty),
   | (_,_,_) :: rest => .cons (parameterBindings rest)
 
 theorem source_valid (K : Logic T L) (rules : SourceRules T L) (p : Input)
-    (straight : Straight p.body)
+    (straight : Straight indexed p.body)
     (accepted : Build.Yields (source K rules p) plan) : ValidWith K rules p plan := by
   unfold source at accepted
   obtain ⟨⟨candidate,output⟩,body,h⟩ := Build.stage_accept accepted
@@ -498,6 +499,37 @@ private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
 
 theorem straight_source [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.Valid K input plan) : Straight plan := straight_body valid
+
+def terminalWithoutIndexed : Plan T L → Prop
+  | .ret .. | .result .. => True
+  | .bind _ _ _ rest | .bindCall _ _ _ _ rest | .call _ _ rest | .unpack _ rest =>
+    terminalWithoutIndexed rest
+  | _ => False
+
+omit [DecidableEq T] in
+private theorem terminalWrap (v : Selected T L) (h : terminalWithoutIndexed rest) :
+    terminalWithoutIndexed (v.wrap rest) := by
+  unfold Selected.wrap
+  split <;> exact h
+
+theorem terminal_body [DecidableEq L] {K : Logic T L}
+    (source : SourceStage.BodyValid K rules w p names flow tree plan)
+    (scope : SourceStage.Straight false tree) : terminalWithoutIndexed plan := by
+  induction source with
+  | finish => cases scope
+  | elements => cases scope with | elements impossible _ => cases impossible
+  | ret _ _ shape => rw [shape]; exact terminalWrap _ trivial
+  | implicitUnit | result => exact trivial
+  | bind picked _ _ ih =>
+    cases scope with
+    | bind _ rest => exact terminalWrap _ (ih rest)
+    | bindCall =>
+      simp [Atom.rename,select,Build.Yields,Build.blocked,Work.result,Work.replay] at picked
+  | call _ _ ih => cases scope with | call rest => exact ih rest
+  | bindCall _ _ _ _ ih =>
+    cases scope with
+    | bind direct _ => exact False.elim direct
+    | bindCall rest => exact ih rest
 
 private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (straight : Straight plan)

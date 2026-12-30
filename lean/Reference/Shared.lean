@@ -168,11 +168,14 @@ def Need.prop (K : Logic T L) : Need → L
   | .lt x y => K.inBounds (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
 
 def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
-  { params := h.params.map fun (x,m,t) => (x,m,t.core)
+  let params := h.params.map fun (x,m,t) => (x,m,t.core)
+  let contentTypes := params.map (fun (x,_,t) => (x,K.snap t)) ++
+    params.filterMap (fun (x,m,t) => if m = .mut then some (finalName x,K.snap t) else none)
+  { params
     ret := .owned h.result.core
     needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K⟩
     gives := h.finalEquals.filterMap fun (x,y) =>
-      (K.eqAt [] (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
+      (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
     dropDef := h.dropDef }
 
 def initial (K : Logic T L) (h : Header) : Flow T L :=

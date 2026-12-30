@@ -355,6 +355,12 @@ def typeCall (w : World) (p f : String) (args : List (Mode × Option Ty)) : Buil
         if sig.needs.isEmpty then pure result
         else .blocked (atType p "fn.contract.discharge") "fn.contract.discharge"
 
+def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
+  if (w.functions.lookup f).any (fun sig => !sig.finalEquals.isEmpty) then
+    .blocked (atType p "fn.contract.final") "by-value call gives outside fragment"
+  else
+    typeCall w p f [(.val,arg)]
+
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   let here : TypeInput := {node := .atom a, world := w, locals := env}
   match a with
@@ -367,7 +373,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   | .localVar _ | .field .. =>
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
-  | .applied f x => typeCall w p f [(.val,env.lookup x)]
+  | .applied f x => typeValueCall w p f (env.lookup x)
   | .construct t _ =>
     if (w.records.lookup t).isNone then
       return ← .blocked (atType p "types.struct.literal") "record resolution"
@@ -392,7 +398,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
   | .bind x a k => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
   | .call f x k =>
-    Build.stage (typeCall w p f [(.val,env.lookup x)]) fun t =>
+    Build.stage (typeValueCall w p f (env.lookup x)) fun t =>
     Build.stage (ignored t false) fun () =>
     k env
   | .elements f x i j k =>
@@ -625,8 +631,17 @@ def functionHeader (h : Header) : Build Unit :=
   if h.finalEquals.isEmpty then pure ()
   else .blocked (atType "declarations" "fn.contract.final") "function gives outside fragment"
 
+def dropHeader (h : Header) : Build Unit :=
+  if !h.dropDef then pure ()
+  else match h.params, h.result with
+    | [(_, .mut, .record _)], .unit => pure ()
+    | _, _ => .blocked (atType "declarations" "core.check.drop-def") "Drop receiver outside fragment"
+
 def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.stage (functionHeader p.header) fun () => do
+  dropHeader p.header
   typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"] rules
+  if p.world.glueSigs.any (fun (name,_) => (p.world.functions.lookup name).isSome) then
+    return ← .blocked (atType "declarations" "mod.names.collision") "generated drop name already declared"
   if !knownDeclarations p.world || !knownType p.world p.header.result ||
       !(p.header.params.all fun (_,_,t) => knownType p.world t) then
     return ← .blocked (atType "declarations" "mod.names.lookup") "mod.names.lookup"

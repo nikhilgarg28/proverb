@@ -60,6 +60,21 @@ private def unsupportedGives : Input :=
 
 example : checkedStatus unsupportedGives = some (.gap "function gives outside fragment") := rfl
 
+private def missingDropReceiver : Input :=
+  ⟨{}, {params := [], dropDef := true}, .ret .unit⟩
+
+example : checkedStatus missingDropReceiver = some (.gap "Drop receiver outside fragment") := rfl
+
+private def byValueGives : Input :=
+  let callee : Header := {params := [("v",.val,.unit)], finalEquals := [("v","v")]}
+  ⟨{functions := [("f",callee)]}, {params := [("x",.val,.unit)]},
+    .call "f" "x" .implicitReturn⟩
+
+example : checkedStatus byValueGives = some (.gap "by-value call gives outside fragment") := rfl
+
+example : checkedStatus {byValueGives with body := .ret (.applied "f" "x")} =
+    some (.gap "by-value call gives outside fragment") := rfl
+
 private def pickedSeven : Selected Term SortOf :=
   ⟨.int 32 false false,.const (.int 7 32 false false),.value (.int 7 32 false false),
     initial logic localInput.header,none⟩
@@ -185,6 +200,10 @@ private def withDrop : Input :=
   ⟨{records := [("R",{fields := [], drop := true})]},
    {params := [("r",.val,.record "R")]}, .ret .unit⟩
 
+example : checkedStatus {withDrop with
+    world := {withDrop.world with functions := [(glue "R",{params := []})]}} =
+    some (.gap "generated drop name already declared") := rfl
+
 example : CoreStage.Valid logic withDrop.world withDrop.header (bodyOf withDrop) := by
   unfold CoreStage.Valid
   coreSteps
@@ -235,7 +254,7 @@ example : CoreStage.Valid logic unsignedLiteral.world unsignedLiteral.header (bo
   apply literalAgreement logic fragmentLogicLaws {} unsignedLiteral.body
     (.int : PrimitiveLiteral (.num 255 8 false) (.int 8 false) (.int 255 8 false false))
   · exact TypingStage.typing_valid (typed := typedLiteral) rfl
-  · exact SourceStage.source_valid logic (sourceRules logic) typedLiteral (.ret trivial) rfl
+  · exact SourceStage.source_valid (indexed := false) logic (sourceRules logic) typedLiteral (.ret trivial) rfl
   · exact LoweringStage.lower_valid logic search typedLiteral.header
       (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
       .ret ⟨rfl,trivial⟩
@@ -245,7 +264,9 @@ example : LoweringStage.Valid logic swapping.header (planOf swapping) (bodyOf sw
     (fun _ _ => .blocked (coreAt "" "core.check.loop") "outside loop")
     (.elements .ret) ⟨rfl,⟨rfl,rfl,rfl,trivial⟩⟩
 
-example : ¬ SourceStage.Straight .done := by intro h; cases h
+example : ¬ SourceStage.Straight false .done := by intro h; cases h
+
+example : ¬ SourceStage.Straight false swapping.body := by intro h; cases h with | elements no _ => cases no
 
 example : fits 0 0 true = false := rfl
 
