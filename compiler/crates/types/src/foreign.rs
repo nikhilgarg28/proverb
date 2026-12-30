@@ -1118,6 +1118,20 @@ fn names_outside_entries(sigs: &Sigs, t: Ty, i: u32) -> bool {
     }
 }
 
+/// Whether `t` is a C object, or holds or points to one.
+fn holds_object(sigs: &Sigs, t: Ty) -> bool {
+    let interner = &sigs.interner;
+    let any = |l| interner.global_list(l).iter().any(|&t| holds_object(sigs, t));
+    match interner.global_kind(t) {
+        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => holds_object(sigs, t),
+        Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => any(l),
+        Kind::Adt(id, args) => {
+            sigs.adts.get(&id).is_some_and(|d| d.foreign_object) || any(args)
+        }
+        _ => false,
+    }
+}
+
 /// Whether the generic parameter `i` of `f` is a thread's id.
 fn is_thread_id(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig, i: usize) -> bool {
     let world = &reader.resolved().world;
@@ -1159,7 +1173,9 @@ fn leaves_its_thread(
                 .find_map(|t| next(t, bound))
         }
         _ => {
-            if bound || lang(t, "current") || lang(t, "suspend") {
+            // what becomes of a C object between threads is for C's caller
+            // (`foreign.caller`)
+            if bound || lang(t, "current") || lang(t, "suspend") || holds_object(sigs, t) {
                 return None;
             }
             let store = crate::ty::Types::new(interner);

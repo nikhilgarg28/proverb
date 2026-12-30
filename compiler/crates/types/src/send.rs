@@ -56,7 +56,7 @@ pub(crate) fn reach_all(sigs: &mut Sigs) {
             .map(|(_, i)| i)
             .collect();
         parts.extend(over.into_iter().map(|i| sigs.interner.mk(Kind::Param(i))));
-        let one_thread = sigs.one_thread == Some(id);
+        let one_thread = sigs.one_thread == Some(id) || a.tied;
         table.insert(
             id,
             Reached {
