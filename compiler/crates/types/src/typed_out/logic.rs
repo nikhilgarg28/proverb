@@ -338,8 +338,9 @@ impl<'a> Emit<'a> {
     /// A struct or enum type whose logical argument the signature could
     /// not read, `t: Token<k>` with `k` a field before it
     /// (`types.param.index`): each such argument as the term written,
-    /// read in the scope of the locals declared so far. `None` when every
-    /// argument is known.
+    /// read in the scope of the locals declared so far. The same for a type
+    /// with such an argument further in, `Option<Ref<k, T>>`. `None` when
+    /// every argument is known.
     fn written_logical_args(&mut self, syntax: Node<'a>, ty: crate::ty::Ty) -> R<Option<t::TyId>> {
         let Kind::Adt(item, l) = self.view.kind(ty) else {
             return Ok(None);
@@ -353,12 +354,14 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|g| g.kind == crate::items::GenericKind::Logical)
             .collect();
-        if logical.len() != parts.len()
-            || !parts
-                .iter()
-                .zip(&logical)
-                .any(|(&p, &lg)| lg && matches!(self.view.kind(p), Kind::Unknown))
-        {
+        let own = (parts.iter().zip(&logical))
+            .any(|(&p, &lg)| lg && matches!(self.view.kind(p), Kind::Unknown));
+        let inner = || {
+            adt.indices.is_empty()
+                && matches!(self.def_of_path(syntax), Some(Def::Item(id)) if id == item)
+                && (parts.iter().zip(&logical)).any(|(&p, &lg)| !lg && self.unread_index(p))
+        };
+        if logical.len() != parts.len() || !(own || inner()) {
             return Ok(None);
         }
         let Some(written) = crate::items::last_args(syntax) else {
@@ -407,6 +410,28 @@ impl<'a> Emit<'a> {
             args: types,
             indices,
         })))
+    }
+
+    /// Whether the signature could not read a logical argument somewhere in
+    /// `ty`, which only what is written gives.
+    fn unread_index(&self, ty: crate::ty::Ty) -> bool {
+        match self.view.kind(ty) {
+            Kind::Tuple(l) => self.view.list(l).iter().any(|&p| self.unread_index(p)),
+            Kind::Array(elem, _) | Kind::Slice(elem) => self.unread_index(elem),
+            Kind::Adt(item, l) => {
+                let parts = self.view.list(l);
+                self.sigs.adts.get(&item).is_some_and(|adt| {
+                    adt.generics.len() == parts.len()
+                        && (adt.generics.iter().zip(parts)).any(|(g, &p)| match g.kind {
+                            crate::items::GenericKind::Logical => {
+                                matches!(self.view.kind(p), Kind::Unknown)
+                            }
+                            _ => self.unread_index(p),
+                        })
+                })
+            }
+            _ => false,
+        }
     }
 
     /// Keep checked index expressions in the local term table, distinct
