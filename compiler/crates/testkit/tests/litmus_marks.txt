@@ -801,6 +801,9 @@ name-binding/static-pattern.reject.prvb:5 P0108: reported
 name-binding/struct-field-hidden.reject.prvb:7 P0204: reported
 name-binding/whole-list-alias.reject.prvb:7 P0103: reported
 name-binding/widened-helper.reject.prvb:7 P0101: reported
+ops-assign-order/compound-right-side-first.reject.prvb:8 P0312: reported
+ops-assign-order/index-after-right-side.reject.prvb:8 P0312: reported
+ops-assign-order/left-side-moved.reject.prvb:11 P0310: reported
 ops-deref/deref-argument.reject.prvb:7 P0200: wrong: reports P0100
 ops-for/for-lend-holds.reject.prvb:7 P0307: stopped: P0203 on line 6
 ops-index/index-mut-frame.reject.prvb:18 P0312: reported
