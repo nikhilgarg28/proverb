@@ -45,7 +45,7 @@ private def u32Snaps : TypeDecls :=
 -- read. An unapplied bound, unrelated function or missing field cannot.
 private def indexedRow (name : String) (args : List KTm) : KTm :=
   let row := Shape.named "Row" .nil
-  apps (c name) ([.shapeTy row, .var "xs", .nat 0] ++ args)
+  apps (c name [1]) ([.shapeTy row, .var "xs", .nat 0] ++ args)
 
 private def fieldKnown (row : KTm) (field : String) : Bool :=
   match shapeOf u32Snaps [] [] (.field row field) with
@@ -56,6 +56,16 @@ private def fieldKnown (row : KTm) (field : String) : Bool :=
 #guard !fieldKnown (indexedRow "List.get" []) "value"
 #guard !fieldKnown (indexedRow "List.get" [.var "h"]) "missing"
 #guard !fieldKnown (indexedRow "List.modify" [.var "h"]) "value"
+
+-- The source projection used by the shared model cannot stand in for
+-- Core's proof-bearing read of an element of a u32[4].
+run_cmd do
+  let K := logic (Integers.withIntegers {env := ← Lean.getEnv})
+  let source := K.part (.var "xs") (.elem (.nat 0))
+  let core := K.elem (.array (.int 32 false false) (.lit 4)) (.var "xs") (.nat 0) (.var "h")
+  unless source == .unrepresented "an element of a sequence, read by elem" &&
+      source != core && core.anyVar (· == "h") do
+    throwError "expected an unrepresented source projection and a proof-bearing Core read"
 
 -- Float bit conversion has no proof parameter and never changes width.
 private def bitsOK (a b : Ty) : Bool :=
@@ -97,8 +107,8 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
   let value := pack (.constant "Nat" []) (.constant "Nat.zero" [])
   let ok := fun d term => (Proverb.ProofKernel.check env {
     inductives := [d], term, type := record }).isOk
-  let ext := fun name => (Proverb.ProofKernel.check env {
-    term := .constant name [], type := Proverb.ProofKernel.semanticFunextType }).isOk
+  let ext := fun us => (Proverb.ProofKernel.check env {
+    term := .constant "funext" us, type := Proverb.ProofKernel.mapExtType 2 }).isOk
   -- A large carrier is an index only. The claim stays small and changing
   -- the issuer still changes its type (Rust proof_kernel::inductive).
   let claim : Proverb.ProofKernel.Inductive := {
@@ -113,7 +123,7 @@ private def semanticRecordChecks (env : Lean.Environment) : Bool := Id.run do
       checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Nat") &&
       !checks (indexed "Claim.mk" "Nat") (indexed "Claim" "Bool") &&
       !checks (.sort 1) (.sort 1) do return false
-  return ext "semanticFunext" && !ext "funext" && ok decl value && !ok decl (pack record value) &&
+  return ext [1, 2] && !ext [1, 1] && !ext [] && ok decl value && !ok decl (pack record value) &&
     !ok { decl with type := .sort 1 } value &&
     !ok { decl with ctors := [⟨"Record.mk", .pi (.sort 2) record⟩] } value
 
@@ -789,7 +799,7 @@ def main (args : List String) : IO UInt32 := do
     { name := "Pair.model", params := 0, type := .sort 1,
       ctors := [{ name := "Pair.model.mk", type := kpi (kc "Nat") (kpi (optT (kc "Nat")) (kc "Pair.model")) }] },
     { name := "Grid.model", params := 0, type := .sort 1,
-      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (kc "List") (kc "Pair.model")) (kc "Grid.model") }] }] }
+      ctors := [{ name := "Grid.model.mk", type := kpi (kapp (.constant "List" [1]) (kc "Pair.model")) (kc "Grid.model") }] }] }
   let pair := Shape.named "Pair" .nil
   let optNat := KTm.app (.const "Opt.model" []) nat
   let pairM := KTm.const "Pair.model" []
@@ -804,14 +814,14 @@ def main (args : List String) : IO UInt32 := do
   let grid := Shape.named "Grid" .nil
   let gridM := KTm.const "Grid.model" []
   let rowsV := apps (c "PSigma.mk" [1, 0]) [listTy pairS, arrayRange pairS (.nat 1),
-    apps (c "List.Cons") [pairS, pairV, .app (c "List.Nil") pairS], reflAt nat (.nat 1)]
+    apps (c "List.Cons" [1]) [pairS, pairV, .app (c "List.Nil" [1]) pairS], reflAt nat (.nat 1)]
   let gridV := KTm.record grid (.cons rowsV .nil)
   let gridWant := KTm.app (.const "Grid.model.mk" [])
-    (apps (c "List.Cons") [pairM, pairWant, .app (c "List.Nil") pairM])
+    (apps (c "List.Cons" [1]) [pairM, pairWant, .app (c "List.Nil" [1]) pairM])
   let casesChecks := casesChecks ++ [
     ("model of an array field", (check Pm [] (reflAt gridM gridWant) (eqAt gridM (.model gridV gridM) gridWant)).toBool),
     ("model of an array field of a variable", (check Pm [("g", .snap grid)] (.model (.var "g") gridM) (.ty gridM)).toBool),
-    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil") pairM)))).toBool),
+    ("model of an array field is not the empty list", !(check Pm [] (reflAt gridM (.app (.const "Grid.model.mk" []) (.app (c "List.Nil" [1]) pairM))) (eqAt gridM (.model gridV gridM) (.app (.const "Grid.model.mk" []) (.app (c "List.Nil" [1]) pairM)))).toBool),
     ("model of Some", (check Pm [] (reflAt optNat (someM (.nat 5))) (eqAt optNat (.model some5 optNat) (someM (.nat 5)))).toBool),
     ("model of a nested struct", (check Pm [] (reflAt pairM pairWant) (eqAt pairM (.model pairV pairM) pairWant)).toBool),
     ("model of a variable", (check Pm [("o", .snap pair)] (.model (.var "o") pairM) (.ty pairM)).toBool),

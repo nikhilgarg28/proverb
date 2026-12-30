@@ -594,6 +594,21 @@ def indexCases : List TraitCase :=
   let generic (bound : List KTm) : Sig :=
     { typeParams := [{ name := "T", bounds := [{ trait := "Tagged", indices := bound }] }]
       generic := [("b", .ty (c "Nat"))], params := [("x", .shr, .param "T")], ret := .owned .bool }
+  -- The trait names its index by. A different implementation index
+  -- with that name must not capture it in the bound on P.
+  let uses : TraitDecl :=
+    { name := "Uses", interface := .lam (.sort 1) (.lam (.sort 1) boolTy)
+      indices := [("by", .ty (c "Nat"))], params := ["P"]
+      paramDecls := [{ name := "P", bounds := [{ trait := "Tagged", indices := [v "by"] }] }] }
+  let indexed (n : String) : TraitCase :=
+    let good := n == "c"
+    let u : Impl :=
+      { name := "uses_bool", ty := .bool, trait := "Uses", witness := star
+        indices := (if good then ["c"] else ["c", n]).map fun x => (x, .ty (c "Nat"))
+        traitIndices := [v "c"], args := [ownedOf (v n)], argumentEvidence := [tagEv (ownedOf (v n))] }
+    { case_ s!"indexed argument bound at {n}" { params := [], ret := .owned .bool } (retBool true)
+        (if good then "ok" else "core.check.evidence") [taggedImpl, u] with traits := [taggedTrait, uses] }
+  [indexed "c", indexed "by", indexed "d"] ++
   [ case_ "a member called at the indices its implementation's head fixes" concrete
       (tagOf (ownedOf (.nat 3)) (.nat 3) "p") "ok",
     case_ "a member called at a trait index its implementation's head does not agree with" concrete
@@ -1456,7 +1471,7 @@ def nestedProofModelCases : List TraitCase :=
     { name := "Indexed", plain := true
       fields := [("n", .logical (.ty (c "Nat")) .plain), ("one", .named "Maybe" [cell] [] []), ("all", .array cell (.lit 2))] }
   let indexedModel := modelInductive "IndexedM"
-    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" []) (.constant "Cell2M" [])]
+    [.constant "Nat" [], .constant "MaybeCellM" [], .app (.constant "List" [1]) (.constant "Cell2M" [])]
   let case (T : Ty) (M rhs : KTm) (expect name : String) : TraitCase :=
     { proofFieldModel T M rhs expect name with
       structs := [agreeDecl, cell2Decl, indexed], enums := [maybe]
@@ -5095,10 +5110,10 @@ def listCases : List TraitCase :=
    -- `Asset` is reserved to the prelude: a program may name the type,
    -- but not build an asset or take one apart
    { case "a definition that names the asset type" 2 "ok" with
-       definitions := [{ name := "AssetOfNat", type := .sort 1, value := .app (.constant "Asset" []) (.constant "Nat" []) }] },
+       definitions := [{ name := "AssetOfNat", type := .sort 1, value := .app (.constant "Asset" [1]) (.constant "Nat" []) }] },
    { case "a definition that builds an asset" 2 "core.syntax.decls" with
-       definitions := [{ name := "forged", type := .app (.constant "Asset" []) (.constant "Nat" [])
-                         value := .app (.app (.constant "Asset.mk" []) (.constant "Nat" [])) (.nat "0") }] },
+       definitions := [{ name := "forged", type := .app (.constant "Asset" [1]) (.constant "Nat" [])
+                         value := .app (.app (.constant "Asset.mk" [1]) (.constant "Nat" [])) (.nat "0") }] },
    -- each proof of `0 = 1` is only the other: a definition names those
    -- before it alone
    { case "two definitions that prove each other" 2 "core.syntax.decls" with
@@ -5107,10 +5122,10 @@ def listCases : List TraitCase :=
          [{ name := "one", type := false_, value := .constant "two" [] },
           { name := "two", type := false_, value := .constant "one" [] }] },
    { case "a definition that names the asset recursor" 2 "core.syntax.decls" with
-       definitions := [{ name := "key", type := .pi (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])
-                         value := .lam (.app (.constant "Asset" []) (.constant "Nat" []))
-                           (.app (.app (.app (.app (.constant "Asset.rec" [1]) (.constant "Nat" []))
-                             (.lam (.app (.constant "Asset" []) (.constant "Nat" [])) (.constant "Nat" [])))
+       definitions := [{ name := "key", type := .pi (.app (.constant "Asset" [1]) (.constant "Nat" [])) (.constant "Nat" [])
+                         value := .lam (.app (.constant "Asset" [1]) (.constant "Nat" []))
+                           (.app (.app (.app (.app (.constant "Asset.rec" [1, 1]) (.constant "Nat" []))
+                             (.lam (.app (.constant "Asset" [1]) (.constant "Nat" [])) (.constant "Nat" [])))
                              (.lam (.constant "Nat" []) (.bound 0))) (.bound 0)) }] }]
 
 /-- An array length is replaced at any depth in a type (`core.syntax.types`).
@@ -5330,7 +5345,7 @@ def logicFormCases (P : Program) : List TraitCase :=
     let (names, types) := telescope snaps L
     let shape : KTm := .shapeTy (.named "Shown" (.ofList [.var "T"]))
     let M : KTm := .var (modelName "T")
-    match lower snaps L names [] (.lam shape (.app (c "List.Nil") M)), lower snaps L names [] (.pi shape (listTy M)) with
+    match lower snaps L names [] (.lam shape (.app (c "List.Nil" [1]) M)), lower snaps L names [] (.pi shape (listTy M)) with
     | .ok v, .ok t => { name := "shown_model", type := closePi types t, value := closeLam types v }
     | _, _ => { name := "shown_model", type := .sort 0, value := .sort 0 }
   -- `struct Marked<T> { b: bool }`
@@ -5501,14 +5516,14 @@ def extCases : List TraitCase :=
      (.pi (.sort 1) (.pi (.sort 1) (.pi (.pi (.bound 1) (.bound 1)) (.pi (.pi (.bound 2) (.bound 2))
        (.pi (.pi (.bound 3) (eq (.bound 3) (apps (.bound 2) [.bound 0]) (apps (.bound 1) [.bound 0])))
          (eq (.pi (.bound 4) (.bound 4)) (.bound 2) (.bound 1)))))))
-     (c "funext") "ok",
+     (c "funext" [1,1]) "ok",
    -- `fun x => x` and itself, pointwise by `Eq.refl`
    case "funext applies to a pointwise proof" (eq (.pi nat nat) (.lam nat (.bound 0)) (.lam nat (.bound 0)))
-     (apps (c "funext") [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
+     (apps (c "funext" [1,1]) [nat, nat, .lam nat (.bound 0), .lam nat (.bound 0),
        .lam nat (apps (c "Eq.refl" [1]) [nat, .bound 0])]) "ok",
    case "funext is for functions between types, not between universes"
      (eq (.pi (.sort 1) (.sort 1)) (.lam (.sort 1) (.bound 0)) (.lam (.sort 1) (.bound 0)))
-     (apps (c "funext") [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
+     (apps (c "funext" [1,1]) [.sort 1, .sort 1, .lam (.sort 1) (.bound 0), .lam (.sort 1) (.bound 0),
        .lam (.sort 1) (apps (c "Eq.refl" [2]) [.sort 1, .bound 0])]) "core.check.join"]
 
 /-! ## Declared propositions (RFC 0070, `core.decl.prop`) -/
@@ -5720,7 +5735,7 @@ def coverCases : List TraitCase :=
   let grid : Ty := .array rows (.lit 2)
   let gridE := seqTy E (arrayRange E (.nat 3))
   let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
-    apps (c "List.get") [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
+    apps (c "List.get" [1]) [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
   let n : Len := .param "n"
   let wide := arr n
   [ case "an array lent whole as a slice holds what the callee left" left
@@ -5742,7 +5757,7 @@ def coverCases : List TraitCase :=
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "core.check.join",
     case "a range of an array read as a slice has the elements of that range"
       (main read (listOf sl (fin "b"))
-        (apps (c "List.drop") [E, .nat 0, apps (c "List.take") [E, .nat 2, listOf three (v "a")]]))
+        (apps (c "List.drop" [1]) [E, .nat 0, apps (c "List.take" [1]) [E, .nat 2, listOf three (v "a")]]))
       (call "take" [.mut (loc "b"), .shr (part (loc "a") 0 2)] "h" [] (done (v "h"))) "ok",
     -- `new` holds and `old` does not: were the array not covered, the
     -- message would name `new`, and the compiler's checker is compared on
@@ -5776,7 +5791,7 @@ def coverCases : List TraitCase :=
       "core.check.apart",
     case "one array of an array lent whole as a slice, not another"
       (main [("a", .mut, grid), ("s", .shr, sl)]
-        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt") [gridE,
+        (listOf rows (row (fin "a") 1 (apps (c "List.index_lt" [1]) [gridE,
           seqList gridE (arrayRange gridE (.nat 2)) (fin "a"), .nat 1, .nat 2, embed (numeralLe 2 2),
           seqProof gridE (arrayRange gridE (.nat 2)) (fin "a")]))) (listOf sl (v "s")))
       (call "take" [.mut (part (.elem (loc "a") (ixc 0) (embed (numeralLe 1 2))) 0 3), .shr (loc "s")]

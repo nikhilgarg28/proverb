@@ -11,6 +11,7 @@
   "terms": [],
   "kind": {
     "trait": {
+      "logical": true,
       "type_params": [
         {
           "name": "T",

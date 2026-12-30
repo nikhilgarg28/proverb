@@ -46,9 +46,9 @@ use super::embedded::SetAside;
 use super::linear::Eliminator;
 use super::readings::{Scoped, follows, reading};
 use super::term::{
-    Along, Sought, Tm, abstract_term, aligned, any, applied_after, args_of, beta_head, bind_var,
-    bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts, field,
-    has_loose, head, head_const, holds, is_const, is_nat, konst, lets, negation, occurs, pi,
+    Along, At, Sought, Tm, abstract_term, aligned, any, applied_after, args_of, beta_head,
+    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, eq_at, eq_parts,
+    field, has_loose, head, head_const, holds, is_const, is_nat, konst, lets, negation, occurs, pi,
     plain_parts, replace, rewrite_term, spine, split_last, subst_var, tm, under, used, value_parts,
     visit,
 };
@@ -3597,7 +3597,7 @@ fn rewrite_within(
 ) -> Option<Tm> {
     let equations: Vec<Along> = known
         .iter()
-        .filter_map(|&(h, b)| eq_parts(st, b).map(|[ty, t, v]| Along::new(ty, t, v, h)))
+        .filter_map(|&(h, b)| super::term::equation(st, b).map(|(at, t, v)| at.along(t, v, h)))
         .collect();
     for e in &equations {
         let Along { ty, t, v, .. } = *e;
@@ -3802,7 +3802,7 @@ fn refine(
     // compared with the goal, and with `False`, in one pass each
     let (mut ats, mut proofs) = (vec![], vec![]);
     for &(h, b) in &props {
-        let Some([ty, x, v]) = eq_parts(st, b) else {
+        let Some((at_ty, x, v)) = super::term::equation(st, b) else {
             continue;
         };
         let Some(name) = mk::as_var(st, x).map(str::to_owned) else {
@@ -3819,7 +3819,7 @@ fn refine(
                 continue;
             };
             ats.push(subst_var(st, f, &name, v));
-            proofs.push(Along::new(ty, x, v, h).forward(st, body, g));
+            proofs.push(at_ty.along(x, v, h).forward(st, body, g));
         }
     }
     if ats.is_empty() {
@@ -3853,7 +3853,7 @@ fn split_and(st: &mut Store, p: Tm, t: Tm, out: &mut Vec<(Tm, Tm)>) {
 fn case_value_of(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<(Tm, Tm)> {
     let mut changed = false;
     for &(h, b) in known {
-        let Some([ty, x, v]) = eq_parts(st, b) else {
+        let Some((at_ty, x, v)) = super::term::equation(st, b) else {
             continue;
         };
         if !matches!(st.tm_view(x), View::Var { .. })
@@ -3866,7 +3866,7 @@ fn case_value_of(st: &mut Store, known: &Facts, mut g: Tm, mut f: Tm) -> Option<
         let (Some(body), Some(at)) = (abstract_term(st, f, x, 1), rewrite_term(st, f, x, v)) else {
             continue;
         };
-        g = Along::new(ty, x, v, h).forward(st, body, g);
+        g = at_ty.along(x, v, h).forward(st, body, g);
         f = at;
         changed = true;
     }
@@ -3899,7 +3899,7 @@ fn only_projected(k: &c::kernel::Kernel<'_>, st: &Store, t: Tm, goal: Tm) -> boo
             return false;
         };
         let params = ind.params as usize;
-        if levels != [1]
+        if levels.last() != Some(&1)
             || ind.ctors.len() != 1
             || args.len() != params + 2
             || args.iter().any(|a| occurs(st, t, *a))
@@ -4656,6 +4656,7 @@ fn fold_bool(st: &mut Store, t: Tm, memo: &mut FxMap<Tm, Tm>) -> Tm {
 pub(super) struct CtorValue<'p> {
     pub(super) ind: &'p proverb_core::proof_kernel::Inductive,
     pub(super) ctor: usize,
+    pub(super) levels: Vec<u32>,
     pub(super) params: Vec<Tm>,
     pub(super) fields: Vec<Tm>,
     /// the fields as written, where the value was written as this
@@ -4666,16 +4667,17 @@ pub(super) struct CtorValue<'p> {
 impl<'p> CtorValue<'p> {
     /// `t`, where it is written as a constructor applied.
     pub(super) fn written(k: &c::kernel::Kernel<'p>, st: &Store, t: Tm) -> Option<Self> {
-        let (name, _, args) = spine(st, t)?;
+        let (name, levels, args) = spine(st, t)?;
         let (ind, ctor) = k.constructor(name)?;
         let params = ind.params as usize;
-        if args.len() < params {
+        if args.len() < params || levels.len() != ind.level_params as usize {
             return None;
         }
         let (params, fields) = args.split_at(params);
         Some(CtorValue {
             ind,
             ctor,
+            levels,
             params: params.to_vec(),
             fields: fields.to_vec(),
             written: Some(fields.to_vec()),
@@ -4689,14 +4691,14 @@ impl<'p> CtorValue<'p> {
         as_written: Tm,
     ) -> Option<Self> {
         let t = reduce_head(k, st, l, as_written).unwrap_or(as_written);
-        let (name, _, args) = spine(st, t)?;
+        let (name, levels, args) = spine(st, t)?;
         let (ind, ctor) = k.constructor(name)?;
         let n = ind.params as usize;
-        if args.len() < n {
+        if args.len() < n || levels.len() != ind.level_params as usize {
             return None;
         }
         let written = spine(st, as_written)
-            .filter(|(w, _, wargs)| *w == name && wargs.len() == args.len())
+            .filter(|(w, us, wargs)| *w == name && *us == levels && wargs.len() == args.len())
             .map(|(_, _, wargs)| wargs[n..].to_vec());
         let memo = &mut FxMap::default();
         let fields = args[n..].iter().map(|a| reduced(k, st, l, *a, memo));
@@ -4704,6 +4706,7 @@ impl<'p> CtorValue<'p> {
         Some(CtorValue {
             ind,
             ctor,
+            levels,
             params: args[..n].to_vec(),
             fields,
             written,
@@ -4715,7 +4718,8 @@ impl<'p> CtorValue<'p> {
     /// recursive field under arguments.
     pub(super) fn telescope(&self, st: &mut Store, j: usize) -> Option<(Vec<Tm>, usize)> {
         let declared = c::tree::embed(&self.ind.ctors[j].r#type);
-        let mut t = c::tree::id(st, &declared);
+        let t = c::tree::id(st, &declared);
+        let mut t = c::instantiate_levels(st, t, &self.levels)?;
         // Count recursive fields on the declaration. Substituting first
         // would make the parameter of Option<Option<T>> look recursive.
         let mut declared = t;
@@ -4723,7 +4727,7 @@ impl<'p> CtorValue<'p> {
             declared = pi(st, declared)?.1;
         }
         let mut recursive = 0;
-        let me = konst(st, &self.ind.name);
+        let me = mk::c(st, &self.ind.name, &self.levels);
         while let Some((domain, body)) = pi(st, declared) {
             if head_const(st, domain) == Some(&self.ind.name) {
                 recursive += 1;
@@ -4770,10 +4774,12 @@ impl<'p> CtorValue<'p> {
             fields.resize(fields.len() + recursive, sort);
             minors.push(lams(st, &fields, body));
         }
-        let name = konst(st, &self.ind.name);
+        let name = mk::c(st, &self.ind.name, &self.levels);
         let self_ty = mk::apps(st, name, self.params.iter().copied());
         let motive = mk::lam(st, self_ty, sort);
-        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &[1]);
+        let mut levels = self.levels.clone();
+        levels.push(1);
+        let rec = mk::c(st, &format!("{}.rec", self.ind.name), &levels);
         let value = mk::bound(st, 1);
         let args = self.params.iter().copied().chain([motive]);
         Some(mk::apps(st, rec, args.chain(minors).chain([value])))
@@ -4819,7 +4825,7 @@ fn constructor_equations_of<'p>(
 ) -> Vec<(Along, CtorValue<'p>, CtorValue<'p>)> {
     let mut out = vec![];
     for &(h, b) in known {
-        let Some((level @ (1 | 2), [ty, t, v])) = eq_at(st, b) else {
+        let Some((level @ 1.., [ty, t, v])) = eq_at(st, b) else {
             continue;
         };
         if let Some(x) = CtorValue::of(k, st, l, t)
@@ -5074,9 +5080,17 @@ struct RecordField {
 fn record_fields_of(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    l: &[(String, c::LogicalTy)],
     s: c::Shape,
     n: usize,
 ) -> Option<Vec<RecordField>> {
+    let s = if let ShapeView::Named { name, args } = st.shape_view(s) {
+        let d = k.types().snap(st.name(name))?;
+        let args = st.tms_items(args);
+        d.record_at(k, st, l, &args)?
+    } else {
+        s
+    };
     let fields = k.types().fields_of(st, s)?;
     (fields.len() == n).then(|| {
         fields
@@ -5095,6 +5109,7 @@ fn record_fields_of(
 /// values at proof fields are not read.
 fn equals_record(
     st: &mut Store,
+    level: u32,
     [ty, x]: [Tm; 2],
     (s, fields): (c::Shape, &[RecordField]),
     values: &[Tm],
@@ -5122,7 +5137,7 @@ fn equals_record(
     let binders = domains.len() as u32;
     let (ty, x) = (shift(st, ty, binders), shift(st, x, binders));
     let made = mk::record(st, s, &at);
-    let body = tm!(st, ["Eq" @[1] ty x made]);
+    let body = tm!(st, ["Eq" @[level] ty x made]);
     domains
         .into_iter()
         .rev()
@@ -5140,16 +5155,17 @@ fn same_record(
     goal: Tm,
     known: &Facts,
 ) -> Option<Tm> {
-    let [ty, x, y] = eq_parts(st, goal)?;
+    let (level, [ty, x, y]) = eq_at(st, goal)?;
     let (s, xs) = record_value(k, st, l, x)?;
     let (sy, ys) = record_value(k, st, l, y)?;
     if s != sy || xs.len() != ys.len() || xs == ys {
         return None;
     }
-    let fields = record_fields_of(k, st, s, xs.len())?;
+    let fields = record_fields_of(k, st, l, s, xs.len())?;
     // `forall ps, x = x`, whose binders are those of the first step
-    let states = |st: &mut Store, values: &[Tm]| equals_record(st, [ty, x], (s, &fields), values);
-    let mut refl = tm!(st, ["Eq.refl" @[1] ty x]);
+    let states =
+        |st: &mut Store, values: &[Tm]| equals_record(st, level, [ty, x], (s, &fields), values);
+    let mut refl = tm!(st, ["Eq.refl" @[level] ty x]);
     let mut first = states(st, &xs);
     let mut proofs = vec![];
     while let View::Pi { domain, body } = st.tm_view(first) {
@@ -5171,12 +5187,13 @@ fn same_record(
         }
         // each field by a fact as it stands, else by the whole search: its
         // facts are often halves of the components' `<==>` gives
-        let eq = tm!(st, ["Eq" @[1] ty t v]);
+        let level = k.type_of(st, l, &t)?.1;
+        let eq = tm!(st, ["Eq" @[level] ty t v]);
         let h = match known.iter().find(|(_, fact)| *fact == eq) {
             Some(&(h, _)) => h,
             None => solve_t(k, st, l, eq)?,
         };
-        Some(Along::new(ty, t, v, h))
+        Some(Along { level, ty, t, v, h })
     })?;
     let given = fields.iter().zip(ys).filter(|(f, _)| f.proof);
     Some(mk::apps(st, same, given.map(|(_, p)| p)))
@@ -5193,7 +5210,7 @@ fn record_fields_of_equations(
 ) -> Vec<(Tm, Tm)> {
     let mut out = vec![];
     for &(h, b) in known {
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some((at, x, y)) = super::term::equation(st, b) else {
             continue;
         };
         let Some((s, xs)) = record_value(k, st, l, x) else {
@@ -5205,7 +5222,7 @@ fn record_fields_of_equations(
         if s != sy || xs.len() != ys.len() {
             continue;
         }
-        let Some(fields) = record_fields_of(k, st, s, xs.len()) else {
+        let Some(fields) = record_fields_of(k, st, l, s, xs.len()) else {
             continue;
         };
         for (
@@ -5225,10 +5242,15 @@ fn record_fields_of_equations(
                 let value = mk::bound(st, 1);
                 mk::field(st, value, &name)
             };
-            let body = tm!(st, ["Eq" @[1] fty xi field]);
-            let refl = tm!(st, ["Eq.refl" @[1] fty xi]);
-            let proof = Along::new(ty, x, y, h).forward(st, body, refl);
-            out.push((proof, tm!(st, ["Eq" @[1] fty xi yi])));
+            // A tuple's level can be the maximum of independent field levels.
+            let Some((_, level)) = k.known_type_of(st, l, &xi) else {
+                continue;
+            };
+            let component = At { ty: fty, level };
+            let body = component.eq(st, xi, field);
+            let refl = component.refl(st, xi);
+            let proof = at.along(x, y, h).forward(st, body, refl);
+            out.push((proof, component.eq(st, xi, yi)));
         }
     }
     out
@@ -5315,10 +5337,10 @@ fn field_reads_of_equations(
         if !new.iter().any(|&x| occurs(st, x, h)) {
             continue;
         }
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some((at, x, y)) = super::term::equation(st, b) else {
             continue;
         };
-        let Some(model) = head_const(st, ty).map(str::to_string) else {
+        let Some(model) = head_const(st, at.ty).map(str::to_string) else {
             continue;
         };
         let of = k.inductive(&model);
@@ -5326,7 +5348,7 @@ fn field_reads_of_equations(
             continue;
         }
         let sides = [x, y].map(|side| StructSide::of(k, st, l, side, &model));
-        equations.push((h, ty, sides, vec![]));
+        equations.push((h, at, sides, vec![]));
     }
     if equations.is_empty() {
         return vec![];
@@ -5342,7 +5364,7 @@ fn field_reads_of_equations(
         }
         false
     });
-    for (_, ty, [x, y], reads) in &mut equations {
+    for (_, source, [x, y], reads) in &mut equations {
         for &(call, at) in &of_calls {
             let (f, args) = mk::spine(st, call);
             if [&*x, &*y]
@@ -5359,7 +5381,7 @@ fn field_reads_of_equations(
                 (inner == at).then_some((i, fields.len()))
             });
             if let Some((i, n)) = position
-                && let Some(f) = field_reader(k, st, *ty, i, n)
+                && let Some(f) = field_reader(k, st, l, source.ty, i, n)
             {
                 reads.push(f);
             }
@@ -5385,20 +5407,20 @@ fn field_reads_of_equations(
         }
     }
     let mut out = vec![];
-    for (h, ty, [x, y], _) in equations {
+    for (h, source, [x, y], _) in equations {
         for f in read_of[&x.applied].clone() {
-            let Some(fty) = field_type_read(st, f) else {
+            let Some(field) = field_type_read(st, f) else {
                 continue;
             };
             let at_x = mk::app(st, f, x.value);
             let value = mk::bound(st, 1);
             let read = mk::app(st, f, value);
-            let body = tm!(st, ["Eq" @[1] fty at_x read]);
-            let refl = tm!(st, ["Eq.refl" @[1] fty at_x]);
-            let proof = Along::new(ty, x.value, y.value, h).forward(st, body, refl);
+            let body = field.eq(st, at_x, read);
+            let refl = field.refl(st, at_x);
+            let proof = source.along(x.value, y.value, h).forward(st, body, refl);
             let [a, b] = [&x, &y].map(|side| side.field(k, st, l, f));
             if a != b {
-                out.push((proof, tm!(st, ["Eq" @[1] fty a b])));
+                out.push((proof, field.eq(st, a, b)));
             }
         }
     }
@@ -5447,14 +5469,16 @@ pub(super) fn place_shape(
 fn field_reader(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
+    l: &[(String, c::LogicalTy)],
     ty: Tm,
     i: usize,
     n: usize,
 ) -> Option<Tm> {
-    let (name, _, args) = spine(st, ty)?;
+    let (name, levels, args) = spine(st, ty)?;
     let ind = k.inductive(name)?;
     let value = CtorValue {
         ind,
+        levels,
         ctor: 0,
         params: args.to_vec(),
         fields: vec![],
@@ -5469,7 +5493,9 @@ fn field_reader(
     for f in fields.iter().rev() {
         case = mk::lam(st, *f, case);
     }
-    let rec = mk::c(st, &format!("{}.rec", ind.name), &[1]);
+    let mut levels = value.levels;
+    levels.push(k.sort_of(st, l, &fields[i])?);
+    let rec = mk::c(st, &format!("{}.rec", ind.name), &levels);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
 
@@ -5483,17 +5509,19 @@ fn struct_read(st: &Store, t: Tm) -> Option<usize> {
 /// The type of the field that `f` takes a struct to, where `f` is the
 /// struct's recursor whose one case is that field, and the type names no
 /// other field.
-fn field_type_read(st: &Store, f: Tm) -> Option<Tm> {
+fn field_type_read(st: &Store, f: Tm) -> Option<At> {
     let (name, levels, args) = spine(st, f)?;
     field_type_of(st, name, &levels, &args)
 }
 
 /// [`field_type_read`] of the function `name` with the arguments `args`.
-fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<Tm> {
+fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<At> {
     let [.., motive, case] = *args else {
         return None;
     };
-    if !name.ends_with(".rec") || levels != [1] || args.iter().any(|&a| has_loose(st, a)) {
+    // The final recursor level is the sort of the field being read.
+    let level = *levels.last()?;
+    if !name.ends_with(".rec") || level == 0 || args.iter().any(|&a| has_loose(st, a)) {
         return None;
     }
     let View::Lam { body: ty, .. } = st.tm_view(motive) else {
@@ -5504,7 +5532,7 @@ fn field_type_of(st: &Store, name: &str, levels: &[u32], args: &[Tm]) -> Option<
         (case, fields) = (body, fields + 1);
     }
     let field = matches!(st.tm_view(case), View::Bound { i } if i < fields);
-    (field && !has_loose(st, ty)).then_some(ty)
+    (field && !has_loose(st, ty)).then_some(At { ty, level })
 }
 
 /// `False` from a fact that is a closed comparison its decider refutes,
@@ -5678,7 +5706,7 @@ fn returned_match(
         let Some((rec, levels, args)) = spine(st, fact) else {
             continue;
         };
-        if !rec.ends_with(".rec") || levels != [1] {
+        if !rec.ends_with(".rec") || levels.last() != Some(&1) {
             continue;
         }
         // A generic enum maps its payloads with explicit cases. The
@@ -6079,12 +6107,12 @@ fn known_constructors(
 ) -> Vec<Along> {
     let mut out: Vec<Along> = vec![];
     for (h, b) in facts_after(k, st, l, from) {
-        let Some([ty, x, y]) = eq_parts(st, b) else {
+        let Some((at, x, y)) = super::term::equation(st, b) else {
             continue;
         };
         // a run-time constant's model is a projection of the value written out
         let [x, y] = [x, y].map(|v| super::linear::projected(k, st, v).unwrap_or(v));
-        let e = Along::new(ty, x, y, h);
+        let e = at.along(x, y, h);
         let e = if named_value(st, x) && case_pattern(k, st, y) {
             e
         } else if named_value(st, y) && case_pattern(k, st, x) {
@@ -6313,7 +6341,7 @@ mod comparison_tests {
         let known = ["R", "S", "Q"];
         let mut l: Vec<(String, c::LogicalTy)> = (names.iter().map(String::as_str))
             .chain(known)
-            .map(|x| (x.to_owned(), prop(st, &T::Sort { u: 0 })))
+            .map(|x| (x.to_owned(), prop(st, &T::Sort { u: 0.into() })))
             .collect();
         // a fact that the others give, so the search has a scope to add it to
         l.push(("r".into(), prop(st, &var("R"))));
@@ -6418,8 +6446,8 @@ mod comparison_tests {
     fn a_fact_moved_along_an_equation_keeps_its_universe() {
         let st = &mut c::new_store();
         let k = c::kernel::Kernel::new(st, c::prelude());
-        let ty = T::Sort { u: 1 };
-        let pred = c::tree::pi(ty.clone(), T::Sort { u: 0 });
+        let ty = T::Sort { u: 1.into() };
+        let pred = c::tree::pi(ty.clone(), T::Sort { u: 0.into() });
         let eq = apps(c::tree::c("Eq", &[2]), [ty.clone(), var("x"), var("y")]);
         let at = |x| apps(var("P"), [var(x)]);
         for (source, target) in [("x", "y"), ("y", "x")] {
@@ -6450,11 +6478,12 @@ mod comparison_tests {
     #[test]
     fn predicate_search_depends_on_transparency_and_saturation_even_on_first_use() {
         let mut program = c::prelude().clone();
-        let sort = || Box::new(Term::Sort { level: 0 });
+        let sort = || Box::new(Term::Sort { level: 0.into() });
         for (name, opaque_body) in [("test::relation", false), ("test::equiv", true)] {
             program
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: name.into(),
                     r#type: Term::Pi {
                         domain: sort(),
@@ -6744,9 +6773,10 @@ mod comparison_tests {
         };
         let mut program = c::prelude().clone();
         program.inductives.push(Inductive {
+            level_params: 0,
             name: "test::S".into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![
                 Ctor {
                     name: "test::S.none".into(),
@@ -6876,10 +6906,11 @@ mod comparison_tests {
     fn final_ordering_after_equal_prefix_is_a_proof() {
         let name = "std::cmp::Ordering.model";
         let mut program = c::prelude().clone();
-        let sort = || Box::new(Term::Sort { level: 0 });
+        let sort = || Box::new(Term::Sort { level: 0.into() });
         program
             .definitions
             .push(proverb_core::proof_kernel::Definition {
+                level_params: 0,
                 name: "test::wrap".into(),
                 r#type: Term::Pi {
                     domain: sort(),
@@ -6894,9 +6925,10 @@ mod comparison_tests {
                 opaque_body: false,
             });
         program.inductives.push(Inductive {
+            level_params: 0,
             name: name.into(),
             params: 0,
-            r#type: Term::Sort { level: 1 }.into(),
+            r#type: Term::Sort { level: 1.into() }.into(),
             ctors: ["Less", "Equal", "Greater"]
                 .map(|arm| Ctor {
                     name: format!("{name}.{arm}"),
@@ -6921,7 +6953,7 @@ mod comparison_tests {
             apps(
                 c::tree::c("std::cmp::Ordering.model.rec", &[1]),
                 [
-                    lam(order.clone(), T::Sort { u: 0 }),
+                    lam(order.clone(), T::Sort { u: 0.into() }),
                     not_prop(p.clone()),
                     p.clone(),
                     not_prop(p),
@@ -6934,8 +6966,8 @@ mod comparison_tests {
             r: Arc::new(order.clone()),
         };
         let locals = vec![
-            ("P".into(), prop(st, &T::Sort { u: 0 })),
-            ("Q".into(), prop(st, &T::Sort { u: 0 })),
+            ("P".into(), prop(st, &T::Sort { u: 0.into() })),
+            ("Q".into(), prop(st, &T::Sort { u: 0.into() })),
             ("x".into(), x),
             ("hx".into(), prop(st, &contract(var("P"), first))),
             (

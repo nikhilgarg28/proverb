@@ -2290,6 +2290,30 @@ fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
 }
 
 #[test]
+fn a_field_of_a_logical_type_parameter_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Fungible, Share};
+         #[derive(Phantom, !Discard)]
+         struct Right<R: ?Discard + Charter, key: Asset<R>> {
+             stake: R,
+             empty: @(stake === R::empty()),
+             share: Share<R, key, stake>,
+         }
+         impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn total() { for i in 0usize..8usize { let _wrong: bool = i; } }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("usize"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn dependent_indices_in_a_fungible_impl_preserve_other_trait_queries() {
     let (resolved, checked) = after_prefix(PackageSource::from_example(
         "use std::perm::{Asset, Charter, Share};
