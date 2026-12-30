@@ -185,6 +185,42 @@ jobs:
           proverb test --jit --manifest-path examples/iterators/Proverb.toml
           proverb test --aot --manifest-path examples/iterators/Proverb.toml
 
+  # What depends on the processor: machine code, C calls, atomics, and the
+  # programs that the driver builds. The other tests give the same answers on
+  # every host, and `repository` runs them.
+  arm-linux:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Rust version that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Select LLVM 23
+        run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Test the backends and the driver
+        working-directory: compiler
+        run: |
+          sudo sysctl -q -w kernel.core_pattern=core
+          ulimit -c 0
+          cargo nextest run --locked --profile ci -p proverb-codegen -p proverb-target \
+            -p proverb-backend-c -p proverb-backend-cranelift -p proverb-backend-llvm \
+            -p proverb-testkit -p proverb-driver
+      - name: Standard library unit tests
+        working-directory: compiler
+        run: cargo run --locked -p proverb-driver --bin proverb -- test --std -- --require-match
+      - name: Test Jitter
+        working-directory: jitter
+        run: cargo test --locked -p jitter
+
   # Everything that is compared with the Lean model, in four jobs side by side.
   model:
     needs: scope

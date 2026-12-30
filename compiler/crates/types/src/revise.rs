@@ -252,6 +252,7 @@ impl ImplSig {
             self_ty: Ty(0),
             interface: None,
             interface_args: None,
+            const_trait_arguments: Box::default(),
             interface_indices: Vec::new(),
             generics: Vec::new(),
             logical_tys: Vec::new(),

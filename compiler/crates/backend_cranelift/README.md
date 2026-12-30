@@ -1,7 +1,8 @@
 # Cranelift prototype
 
-`emit` verifies erased IR through `proverb-codegen` and produces an ELF object
-on Linux x86-64. `emit_prepared` reuses shared preparation. The object is PIC
+`emit` verifies erased IR through `proverb-codegen` and produces an object
+for its host: ELF on Linux (x86-64 and 64-bit ARM), Mach-O on macOS (Apple
+silicon). `emit_prepared` reuses shared preparation. The object is PIC
 and can be linked into an executable or shared library by the system linker.
 Code generation does not invoke a C compiler. The object imports libc for
 allocation, freeing, abort messages and bulk memory copies. Unknown trusted
@@ -17,17 +18,19 @@ or ABI payload. Their calls and other effects remain; no runtime ownership flags
 or logical cell identifiers are added. Slices retain a pointer and a `usize` length.
 Function addresses use internal adapters, including for explicitly bound trusted
 functions, so indirect calls share the ordinary calling convention.
-Only approved extern adapters implement the public System V C ABI. Functions
+Only approved extern adapters implement the public C ABI. Functions
 and private extern adapters use local ELF linkage. Standalone extern type
 validation and header rendering use the shared preparation and C header tools.
 
-The SysV classifier handles integer-class layouts: fixed-width scalars, pointers
+[`c_call`](../codegen/src/c_call.rs) describes the C ABI of each host for this
+backend and LLVM. It handles integer-class layouts: fixed-width scalars, pointers
 in explicit trusted bindings, structs, arrays, slices and internal enums. The
 public foreign-entry policy still admits only u32, bool, unit results and
 qualified extern structs; private runtime support does not expand that policy.
-Small aggregates use one or two INTEGER eightbytes. Larger aggregates or
-aggregates that cannot wholly fit the remaining argument registers use the
-stack; large results use the ABI's result pointer. Packing small fields uses
+Small aggregates use one or two integer registers. Larger ones go on the stack
+of x86-64 and by the address of a copy on ARM. Small ones that do not wholly fit
+the remaining argument registers use the stack; large results use the ABI's
+result pointer. Packing small fields uses
 padded temporary storage, avoiding reads beyond their allocation. Qualified
 extern structs retain C field order and padding. Ordinary layout remains an
 internal implementation choice. New core types must extend this classifier;

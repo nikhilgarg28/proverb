@@ -12,8 +12,13 @@ pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
 /// What to compile generated C with, besides the optimization level. The second
 /// flag makes a function with a frame of a page or more touch each page of it
-/// in order, so that a stack overflow always faults on the guard page.
-pub const COMPILER_FLAGS: [&str; 2] = ["-std=c11", "-fstack-clash-protection"];
+/// in order, so that a stack overflow always faults on the guard page. Clang
+/// has no such code for macOS and would say so in every build.
+pub const COMPILER_FLAGS: &[&str] = if cfg!(target_os = "macos") {
+    &["-std=c11"]
+} else {
+    &["-std=c11", "-fstack-clash-protection"]
+};
 
 pub fn c_type(ty: TypeId) -> String {
     format!("pv_t{}", ty.0)
@@ -275,11 +280,12 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         Binding::InitU32 => writeln!(out, "  *{} = {};\n  return;", arg(0), arg(1)).unwrap(),
         Binding::ReadU32 | Binding::TakeU32 => writeln!(out, "  return *{};", arg(0)).unwrap(),
         Binding::Free => writeln!(out, "  free({});\n  return;", arg(0)).unwrap(),
-        // C11 takes only a nonzero multiple of the alignment as the size;
-        // any block of at least the size asked for meets the contract.
+        // C11 takes only a nonzero multiple of the alignment as the size, and
+        // macOS only an alignment of a pointer or more. Any block of at least
+        // the size and alignment asked for meets the contract.
         Binding::AlignedAlloc => writeln!(
             out,
-            "  size_t n = {1} == 0 ? 1 : {1};\n  if (n > SIZE_MAX - ({0} - 1)) pv_abort(\"allocation failed\");\n  n = (n + {0} - 1) & ~((size_t){0} - 1);\n  void *p = aligned_alloc({0}, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
+            "  size_t n = {1} == 0 ? 1 : {1};\n  size_t a = {0} < sizeof(void*) ? sizeof(void*) : {0};\n  if (n > SIZE_MAX - (a - 1)) pv_abort(\"allocation failed\");\n  n = (n + a - 1) & ~(a - 1);\n  void *p = aligned_alloc(a, n);\n  if (!p) pv_abort(\"allocation failed\");\n  return p;",
             arg(0),
             arg(1)
         )
@@ -401,8 +407,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
         }
     }
-    // Functions' bodies name statics, and a member table the tables it leads
-    // to, only in this file: what none of them names is left out.
+    // Functions' bodies name statics, and the data of a static those whose
+    // addresses it holds, only in this file: what none of them names is left
+    // out.
     let mut named = vec![false; p.statics.len()];
     let mut met = vec![];
     for (id, f) in p.functions.iter().enumerate() {
@@ -427,8 +434,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_threads() {
         thread_entries(p, &mut out);
     }
-    // After the prototypes: a member table holds function addresses. It can
-    // also hold those of tables that follow it.
+    // After the prototypes: a member table holds function addresses. A static
+    // can also hold those of statics that follow it.
     for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
         writeln!(out, "static {}{} pv_static{i};", fixed(s), c_type(s.ty)).unwrap();
     }
@@ -446,7 +453,11 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
                 Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
-                Operand::Address(id) => format!("(({})&pv_static{id})", c_type(ty)),
+                Operand::Address(i) if p.zero_sized(p.statics[i].ty) => "PV_NO_BYTES".into(),
+                Operand::Address(i) => match p.types[ty.0] {
+                    Type::Slice(t) => format!("(({} *)pv_static{i}.data)", c_type(t)),
+                    _ => format!("(({})&pv_static{i})", c_type(ty)),
+                },
                 // A witness in a member table.
                 Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
@@ -546,6 +557,12 @@ fn initializer(
                 }
             }
             parts
+        }
+        Type::Slice(_) => {
+            let mut word = || scalars.next().expect("a verified static initializer");
+            let data = constant(word(), t)?;
+            let len = constant(word(), t)?;
+            vec![format!(".data = {data}, .len = {len}")]
         }
         _ => {
             let scalar = scalars.next().expect("a verified static initializer");
