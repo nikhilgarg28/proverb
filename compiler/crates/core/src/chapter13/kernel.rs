@@ -3722,7 +3722,7 @@ impl<'p> Impls<'p, '_> {
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
     /// transitively, each supertrait at its arguments, with `Self` the
     /// receiver and the trait's parameters `b`'s arguments, breadth first
-    /// (`Kernel.Program.closureAt`).
+    /// (`Kernel.Program.closureAt`). Requires an acyclic supertrait graph.
     pub fn closure_at(&self, st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
         let mut todo = std::collections::VecDeque::from([b.clone()]);
@@ -3812,16 +3812,21 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// The traits a bound on `i` brings, by name
-    /// (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        self.closure_at(st, &me, &Bound::new(i))
-            .into_iter()
-            .map(|b| b.r#trait)
-            .collect()
+    /// The traits a bound on `i` brings, once per name regardless of arguments.
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        let mut names = vec![Name::new(i)];
+        let mut next = 0;
+        while next < names.len() {
+            if let Some(tr) = declared(&self.program.traits, &names[next]) {
+                for s in &tr.supers {
+                    if !names.contains(&s.r#trait) {
+                        names.push(s.r#trait);
+                    }
+                }
+            }
+            next += 1;
+        }
+        names
     }
 
     /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
@@ -5722,8 +5727,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        self.impls().bound_closure(st, i)
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        self.impls().bound_closure(i)
     }
 
     /// [`Impls::norm_ty`].
