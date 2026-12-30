@@ -36,6 +36,16 @@ private def introductions (base : Program) : Bool := Id.run do
   let K := logic P
   let dst := named "Header"
   let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}
+  -- A named result is a proof at its declared type, even when the
+  -- identity case also yields a direct equality. A collision cannot
+  -- replace an earlier proof in the caller's scope.
+  let same := KTy.ty (MatchParts.relation P MatchParts.sameParts word word [.var "x",.var "y"])
+  let extra := KTy.ty (eq (image P word) (.var "x") (.var "y"))
+  let S : State KTm KTy := {}
+  let label := "#parts.result.h"
+  unless (S.givesScope K σ "h" same).logic == [("h",same),(label,extra)] do return false
+  let old := (label,KTy.ty (c "True"))
+  unless ((S.addLogic [old]).givesScope K σ "h" same).logic == [old,("h",same)] do return false
   -- Use an actual replay of the identity route under a quantifier.
   for (name,values) in [(MatchParts.takes,[KTm.bound 0]),(MatchParts.returns,[])] do
     let arity := 16 + values.length
@@ -44,7 +54,7 @@ private def introductions (base : Program) : Bool := Id.run do
     let L := logic Q
     let tail := MatchParts.relation Q name word word values
     let g := KTy.ty (.pi (image Q word) tail)
-    let condition := L.partsEntry false false none [] σ g
+    let condition := L.partsEntry false none [] σ g
     if condition == g then return false
     let (.ty h, some (.ty (.pi premise conclusion))) := L.partsNeed σ g condition | return false
     unless KTy.ty h == g && KTy.ty premise == condition && conclusion == h.lift 1 0 do return false

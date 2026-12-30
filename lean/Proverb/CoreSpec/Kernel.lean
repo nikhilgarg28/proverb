@@ -5606,9 +5606,8 @@ partial def entry (K : Logic KTm KTy) (P : Program) (result loan : Bool)
     return .ty (← Common.atRange P m A B (← args[16]?))
   let step ← compare P m L A B
   if result then
-    if step matches .given then return a
-    let q ← corresponding K P m step A B (← args[16]?) (← args[17]?)
-    return .ty (andProp q p)
+    if step matches .given then none
+    return .ty (← corresponding K P m step A B (← args[16]?) (← args[17]?))
   let (_, goals) ← conditions K P m loan kind step A B args[16]?
   return .ty (all goals)
 
@@ -5750,7 +5749,8 @@ def logic (P : Program) : Logic KTm KTy :=
   let K := baseLogic P
   { K with
     takesLoan := MatchParts.takesLoan P
-    partsEntry := fun result loan m L σ a => (MatchParts.entry K P result loan m L σ a).getD a
+    partsEntry := fun loan m L σ a => (MatchParts.entry K P false loan m L σ a).getD a
+    partsResult := MatchParts.entry K P true false
     partsNeed := Protection.partsNeed P
     imageIntro := Protection.introduction K P }
 

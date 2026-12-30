@@ -441,10 +441,13 @@ structure Logic (Tm LT : Type) where
   /-- Does this premise concern the borrowed input itself? The type
   parameter and the binder are checked after actual substitution. -/
   takesLoan : String → String → String → Inst Tm LT → LT → Bool := fun _ _ _ _ _ => false
-  /-- A side condition or result of coerce.match. Only a loan of a real
-  place has the trusted byte bound. No proof search opens a relation. -/
-  partsEntry : Bool → Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
-    fun _ _ _ _ _ A => A
+  /-- Only a loan of a real place has the trusted byte bound. -/
+  partsEntry : Bool → Option String → List (String × LT) → Inst Tm LT → LT → LT :=
+    fun _ _ _ _ A => A
+  /-- Additional equations at a structural result. The result variable
+  retains the type declared by the callee. -/
+  partsResult : Option String → List (String × LT) → Inst Tm LT → LT → Option LT :=
+    fun _ _ _ _ => none
   /-- Given a replayed side condition, return the actual goal and
   any implication available for this one proof argument. -/
   partsNeed : Inst Tm LT → LT → LT → LT × Option LT := fun _ _ condition => (condition, none)
@@ -963,6 +966,18 @@ def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 
 def addLogic (S : State Tm LT) (xs : List (String × LT)) : State Tm LT :=
   { S with logic := S.logic ++ xs }
+
+/-- Keep a named guarantee available as its original proof, including
+for later entries of the same dependent telescope. Equations from
+replay have their own name. Never shadow a caller's existing name. -/
+def givesScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (x : String) (A : LT) :
+    State Tm LT :=
+  let S' := S.addLogic [(x,A)]
+  match K.partsResult S.module S.logic σ A with
+  | none => S'
+  | some eq =>
+    let label := "#parts.result." ++ x
+    if S'.names.contains label then S' else S'.addLogic [(label,eq)]
 
 def imageScope (S : State Tm LT) (K : Logic Tm LT) (σ : Inst Tm LT) (A : LT)
     (intro : Option LT) : State Tm LT :=

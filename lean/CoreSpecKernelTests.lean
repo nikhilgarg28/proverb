@@ -440,12 +440,12 @@ private def partsChecks (base : Program) : Bool := Id.run do
   unless args.length == 17 && args[16]? == some x &&
       args[4]? == some (exactTerm P (.slice (.array word (.lit 3)))) &&
       args[12]? == some (exactTerm P flat) do return false
-  let check := fun loan => K.partsEntry false loan none [] σ (.ty p)
+  let check := fun loan => K.partsEntry loan none [] σ (.ty p)
   unless check true == .ty (c "True") && check false != .ty (c "True") && check false != .ty p do return false
   let q := MatchParts.relation P MatchParts.takes word W [.bound 0]
   let σ : Inst KTm KTy := {types := [("B", W), ("C", .bool), ("A", word)]}
   let dom := image P word
-  return K.partsEntry false false none [] σ (.ty (.pi dom q)) == .ty (.pi dom (c "True"))
+  return K.partsEntry false none [] σ (.ty (.pi dom q)) == .ty (.pi dom (c "True"))
 
 -- Logical equality collapses NaNs but retains signed zero and the
 -- distinction between NaN and infinity. The snapshot keeps every bit.

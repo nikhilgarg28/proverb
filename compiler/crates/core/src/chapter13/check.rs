@@ -2390,7 +2390,10 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
             let a = k.subst(self.st, &inst, a);
             use super::coerce::rules::{Call, Position, entry};
-            let a = entry(
+            // A caller may pass the named guarantee to another lemma.
+            // Keep its declared type even when structural replay also
+            // supplies the equations for the corresponding fields.
+            let extra = entry(
                 k,
                 self.st,
                 self.module.as_deref(),
@@ -2401,9 +2404,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 },
                 &a,
                 &mut None,
-            )
-            .unwrap_or(a);
+            );
             s.logic.push((x.clone(), a));
+            if let Some(eq) = extra {
+                let label = format!("#parts.result.{x}");
+                if !s.has_name(&label) {
+                    s.logic.push((label, eq));
+                }
+            }
             inst = inst.bind(w, var(self.st, x));
         }
         need!(

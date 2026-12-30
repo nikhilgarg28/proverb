@@ -212,7 +212,7 @@ inductive LArgsOk (loan : Option (String × String × String)) : State Tm LT →
   | term {S σ σ2 t q as qs} :
       (let goal := K.subst σ q.ty
        let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ goal
-       let condition := K.partsEntry false bound S.module S.logic σ goal
+       let condition := K.partsEntry bound S.module S.logic σ goal
        let (A, intro) := K.partsNeed σ goal condition
        K.hasType (S.imageScope K σ A intro).logic t A ∨ K.hasType S.logic t goal) →
       LArgsOk loan S (σ.bind q.name t) as qs σ2 →
@@ -228,7 +228,7 @@ inductive GivesOk : State Tm LT → Inst Tm LT → List String → List (String 
   | nil {S σ} : GivesOk S σ [] [] S σ
   | cons {S S' σ σ' x xs w A gs} :
       S.fresh x →
-      GivesOk (S.addLogic [(x, K.partsEntry true false S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs S' σ' →
+      GivesOk (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs S' σ' →
       GivesOk S σ (x :: xs) ((w, A) :: gs) S' σ'
 
 /-- The arguments of a call of `f` against its signature

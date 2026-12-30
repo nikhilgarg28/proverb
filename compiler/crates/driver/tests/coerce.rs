@@ -1220,3 +1220,26 @@ fn main() {
         "no fact in scope proves",
     );
 }
+
+// The named result must still be an argument for parts_back. The
+// guarantee uses the additional field equation from the same call.
+#[test]
+fn a_named_result_retains_its_declared_proof_alongside_the_equations() {
+    runs::runs(
+        r#"
+use foundation::mem::{Coerce, parts_back};
+
+#[repr(transparent)] struct Word { n: u32 }
+fn read(x: Word) -> (out: u32)
+    gives(@(snap!(out) === snap!(x).n))
+{
+    let before = snap!(x);
+    let y # witness = x.coerce<u32>();
+    let _reverse = parts_back<Word, u32>(before, snap!(y), witness);
+    y
+}
+
+fn main() -> u32 { read(Word { n: 42 }) }
+"#,
+    );
+}

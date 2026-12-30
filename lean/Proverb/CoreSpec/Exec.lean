@@ -1015,7 +1015,7 @@ def largs (loan : Option (String × String × String)) (S : State Tm LT) : List 
   | .term t :: as, q :: qs, σ => do
     let A := K.subst σ q.ty
     let bound := loan.any fun (x,a,b) => K.takesLoan x a b σ A
-    let condition := K.partsEntry false bound S.module S.logic σ A
+    let condition := K.partsEntry bound S.module S.logic σ A
     let (premise, intro) := K.partsNeed σ A condition
     let localScope := S.imageScope K σ premise intro
     let t ← termHere K O localScope t premise
@@ -1032,7 +1032,7 @@ def gives (S : State Tm LT) : Inst Tm LT → List String → List (String × LT)
   | σ, [], [] => pure (S, σ)
   | σ, x :: xs, (w, A) :: gs => do
     need (decide (x ∉ S.names)) (err "core.check.call" s!"the name {x} is not fresh")
-    gives (S.addLogic [(x, K.partsEntry true false S.module S.logic σ (K.subst σ A))]) (σ.bind w (K.var x)) xs gs
+    gives (S.givesScope K σ x (K.subst σ A)) (σ.bind w (K.var x)) xs gs
   | _, _, _ => throw (err "core.check.call" "the names bound differ in number from the gives block")
 
 /-- The message for a callee with no signature (`core.check.call`,

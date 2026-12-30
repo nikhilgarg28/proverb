@@ -649,7 +649,7 @@ pub(in crate::chapter13) fn entry(
             return None;
         }
         let q = Rules { k, st, loan }.corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
-        goals.extend([q, term]);
+        return Some(close(st, q));
     } else {
         let x = args.get(16).copied();
         Rules { k, st, loan }.conditions(kind, &step, a, b, x, &mut goals)?;
