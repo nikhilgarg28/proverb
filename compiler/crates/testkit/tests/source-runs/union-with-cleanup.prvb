@@ -1,0 +1,22 @@
+//~ exit 42
+// A union whose variant has cleanup passes through generic code. It stores no
+// tag, so its own drop glue reads none.
+struct Loud { n: u32 }
+impl Drop for Loud {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+#[derive(!Discard)]
+union U { E(u32), F(Loud) }
+
+fn same<T: ?Discard>(x: T) -> (y: T) gives(@(snap!(y) === snap!(x))) { x }
+
+fn main() -> u32 {
+    match same(U::E(42)) {
+        U::E(n) => n,
+        U::F(_) => unreachable(_),
+    }
+}
