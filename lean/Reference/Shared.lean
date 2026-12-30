@@ -67,8 +67,9 @@ inductive Atom where
   | applied (fn arg : String)
   | callValue (fn : String) (arg : Atom)
   | element (x : String) (index : Nat)
-  | construct (name : String) (fields : List (String × Int))
-  deriving Repr, DecidableEq
+  | record (name : String) (fields : List (String × Atom))
+  | variant (ty tag : String) (args : List Atom)
+  deriving Repr
 
 inductive Direction where
   | again | leave

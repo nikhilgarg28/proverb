@@ -116,7 +116,7 @@ core.check.const.arg	outside the fragment
 core.check.const.item	outside the fragment
 core.check.const.order	outside the fragment
 core.check.const.value	outside the fragment
-core.check.construct	outside the fragment
+core.check.construct	partly	Proverb.CoreSpec.RValOk.struct	Monomorphic records and variants with runtime fields. Logical and dependent fields remain outside the fragment.
 core.check.copy	partly	Proverb.CoreSpec.OperandOk.copy	Certified in the emitted Core fragment.
 core.check.destruct	outside the fragment
 core.check.drop-def	outside the fragment		Only an empty Drop body is modelled. Core gives the body ownership of self, while Shared.initial still gives it a mutable loan.

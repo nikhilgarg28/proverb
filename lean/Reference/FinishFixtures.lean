@@ -70,20 +70,28 @@ partial def ty (cs : List (String × Nat)) (enums : List String := []) : Parser 
   let name ← pop
   if enums.contains name then pure (.enumType name) else simpleTy name
 
-def number (s : String) (neg : Bool) (hint : Ty) : Parser Atom := do
+def number (s : String) (neg : Bool) (hint : Ty) (child : Bool) : Parser Atom := do
   let digits := s.takeWhile fun c => c.isDigit || c == '_'
   let n ← nat digits.toString
   let suffix := (s.drop digits.toString.length).toString
+  if child then
+    let explicit ← if suffix == "" then pure none else some <$> simpleTy suffix
+    return .integer n neg explicit
   let t ← if suffix == "" then pure hint else simpleTy suffix
   let .int w signed false := t | throw "expected fixed-width integer context"
   if neg && !signed then return .negativeUnsigned n w
   return .num (if neg then -(Int.ofNat n) else n) w signed
 
-partial def atom (hint : Ty) : Parser Atom := do
+partial def atom (hint : Ty) (child := false) : Parser Atom := do
   let neg ← eat "-"
   let x ← pop
-  if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint
+  if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint child
   if x == "true" || x == "false" then return .bool (x == "true")
+  if ← eat ":" then
+    want ":"
+    let tag ← pop
+    let args ← if ← eat "(" then commaList ")" (atom hint true) else pure []
+    return .variant x tag args
   if ← eat "." then return .field x (← pop)
   if ← eat "[" then
     let n ← nat (← pop)
@@ -98,10 +106,9 @@ partial def atom (hint : Ty) : Parser Atom := do
   if ← eat "{" then
     let fields ← commaList "}" do
       let f ← pop
-      want ":"
-      let .num n _ _ ← number (← pop) false .unit | throw "expected integer field"
-      return (f,n)
-    return .construct x fields
+      let value ← if ← eat ":" then atom hint true else pure (.localVar f)
+      return (f,value)
+    return .record x fields
   return .localVar x
 
 def mutArg : Parser (String × String) := do

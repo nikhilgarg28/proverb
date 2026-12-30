@@ -428,6 +428,18 @@ macro "endProof" : tactic => `(tactic| (
         (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
   · emptyMem))
 
+macro "operandsProof" : tactic => `(tactic| (
+  repeat' first | exact OperandsOk.nil | (apply OperandsOk.cons; · opProof)))
+
+omit [DecidableEq T] in
+private theorem fieldAgreement {fs : List (String × CTy T L)} {f : String} {ty : CTy T L}
+    {ctx : List (String × L)} {σ : Inst T L}
+    (found : fs.lookup f = some ty) (valid : K.convTy ctx [] ty (K.substTy σ ty)) :
+    ∀ U, fs.lookup f = some U → K.convTy ctx [] ty (K.substTy σ U) := by
+  intro U h
+  cases Option.some.inj (found.symm.trans h)
+  exact valid
+
 open Lean Meta Elab Tactic in
 elab "rhsProof" : tactic => withMainContext do
   let goal ← instantiateMVars (← getMainTarget)
@@ -435,6 +447,25 @@ elab "rhsProof" : tactic => withMainContext do
   let rhs ← whnf args[args.size - 4]!
   let tactic ← match rhs.getAppFn.constName? with
     | some ``RVal.use => `(tactic| (apply RValOk.use; opProof))
+    | some ``RVal.struct => `(tactic| (
+        apply RValOk.struct
+        · rfl
+        · exact fun h => h
+        · exact fragmentValue _ _ _
+        · rfl
+        · rfl
+        · operandsProof
+        · rfl
+        · eachMember (apply fieldAgreement <;> rfl)
+        · emptyMem))
+    | some ``RVal.variant => `(tactic| (
+        apply RValOk.variant
+        · exact Or.inl rfl
+        · exact fun h => nomatch h
+        · rfl
+        · operandsProof
+        · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
+        · exact Forall₂.nil))
     | some ``RVal.call => `(tactic| (callProof))
     | some ``RVal.replace => `(tactic| (
         apply RValOk.replace
