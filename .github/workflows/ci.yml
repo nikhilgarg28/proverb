@@ -99,7 +99,7 @@ jobs:
       - name: Lint
         working-directory: compiler
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Select LLVM 23 (the model job runs LLVM 19)
+      - name: Select LLVM 23 (the model-proofs job runs LLVM 19)
         if: steps.validation.outputs.skip_implementation != 'true'
         run: bash .github/scripts/llvm23.sh >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
@@ -185,6 +185,7 @@ jobs:
           proverb test --jit --manifest-path examples/iterators/Proverb.toml
           proverb test --aot --manifest-path examples/iterators/Proverb.toml
 
+  # Everything that is compared with the Lean model, in four jobs side by side.
   model:
     needs: scope
     if: needs.scope.outputs.skip_implementation != 'true'
@@ -195,35 +196,11 @@ jobs:
           fetch-depth: 0
       - name: Check validation scope selection
         run: python3 .github/scripts/test_validation_scope.py
-      - name: Select regression corpus
+      - uses: ./.github/actions/model-setup
         id: validation
-        env:
-          BASE_REVISION: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
-        run: python3 .github/scripts/validation_scope.py --base "$BASE_REVISION" --destination "$RUNNER_TEMP/proverb-validation"
-      - name: Install the Rust version that rust-toolchain.toml names
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: compiler
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The toolchain, by lean-toolchain; the build, by every Lean source.
-      # Lake rebuilds only what changed since the restored build: its traces
-      # are content hashes. Only main saves, so branches share main's cache.
-      - name: Restore the Lean toolchain and build
-        id: lean-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.elan
-            lean/.lake
-          key: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
-          restore-keys: lean-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.*', 'lean/lake-manifest.json') }}-
-      - name: Install Lean
-        run: |
-          if [ ! -x "$HOME/.elan/bin/elan" ]; then
-            curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
-          fi
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+          rust: 'false'
       # Compiled, built in parallel and cached by lake; listed in lakefile.toml.
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
@@ -235,6 +212,32 @@ jobs:
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
           test -z "$(git status --porcelain -- ../litmus-chapter13)"
+      # The other jobs' programs too, so that they start from this cache.
+      - name: Build the rest of the model for the cache
+        if: github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
+        working-directory: lean
+        run: lake build proof-kernel term-store proof-library frame-check reference core-instances core-erase core-run
+      - name: Save the Lean toolchain and build
+        if: always() && github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.elan
+            lean/.lake
+          key: ${{ steps.validation.outputs.lean-key }}
+
+  model-proofs:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/model-setup
+        id: validation
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
       - name: Explicit proof terms, and the proofs of std and the examples, against Lean's kernel
         working-directory: ${{ steps.validation.outputs.root }}
         run: |
@@ -245,18 +248,6 @@ jobs:
           cargo xtask diff-frames --fuzz 4000
           cargo xtask diff-library
           cargo xtask diff-programs
-      - name: The compiler's lexer, parser, name resolution and type checking against their Lean references
-        working-directory: ${{ steps.validation.outputs.root }}
-        run: |
-          (cd lean && lake build reference)
-          cd compiler
-          cargo xtask lean-compare parse
-          cargo xtask lean-compare configuration
-          cargo xtask lean-compare resolve
-          cargo xtask lean-compare types
-      - name: Compare manifest module rules and dependency exposure with Lean
-        working-directory: ${{ steps.validation.outputs.root }}/compiler
-        run: cargo test -p proverb-driver --test organization -- --ignored
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19
       - name: Chapter 13 instances and erasure, and C (sanitized), Cranelift and LLVM execution, against the model
@@ -273,14 +264,40 @@ jobs:
           (cd lean && lake build export core-run)
           cd compiler
           cargo xtask diff-run --fuzz 200
-      - name: Save the Lean toolchain and build
-        if: always() && github.ref == 'refs/heads/main' && steps.lean-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+
+  model-types:
+    needs: scope
+    if: needs.scope.outputs.skip_implementation != 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        pointer-bits: [32, 64]
+    steps:
+      - uses: actions/checkout@v4
         with:
-          path: |
-            ~/.elan
-            lean/.lake
-          key: ${{ steps.lean-cache.outputs.cache-primary-key }}
+          fetch-depth: 0
+      - uses: ./.github/actions/model-setup
+        id: validation
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || format('origin/{0}', github.base_ref || 'main') }}
+      - name: The compiler's type checking against its Lean reference
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build reference)
+          cd compiler
+          cargo xtask lean-compare types --pointer-bits ${{ matrix.pointer-bits }}
+      - name: The compiler's lexer, parser and name resolution against their Lean references
+        if: matrix.pointer-bits == 32
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: |
+          cargo xtask lean-compare parse
+          cargo xtask lean-compare configuration
+          cargo xtask lean-compare resolve
+      - name: Compare manifest module rules and dependency exposure with Lean
+        if: matrix.pointer-bits == 64
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: cargo test -p proverb-driver --test organization -- --ignored
 
   compile-time:
     permissions:
