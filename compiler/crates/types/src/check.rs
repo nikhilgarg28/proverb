@@ -1546,6 +1546,7 @@ fn impl_scope(cx: &Cx<'_>, id: ImplId, name: String, node: u32, name_span: Span,
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: None,
     }
 }
@@ -1646,6 +1647,7 @@ fn item_scope(item: &proverb_resolve::Item, ret: Ty) -> FnSig {
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: None,
     }
 }
@@ -9606,6 +9608,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         {
                             self.calls.push((n.index(), fid, Vec::new()));
                         }
+                        self.constant_model(n, self.cx.sigs.fn_of_item.get(&id).copied());
                         let ty = self.cx.sigs.values.get(&id).copied();
                         ty.unwrap_or_else(|| self.unknown())
                     }
@@ -9864,6 +9867,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(d.help(
                 "name a constant of the type parameter itself, or work the value out in a function",
             ));
+        }
+    }
+
+    /// In code that proves, the use at `n` of the constant with the function
+    /// `f` reads its logic function, if it has one (`const.proof`).
+    fn constant_model(&mut self, n: Node<'r>, f: Option<FnId>) {
+        if self.logic
+            && let Some(constant) = f.and_then(|f| self.cx.sigs.constant_of(f))
+        {
+            self.calls.push((n.index(), constant.model, Vec::new()));
         }
     }
 

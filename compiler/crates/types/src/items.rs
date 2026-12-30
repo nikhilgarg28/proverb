@@ -409,6 +409,10 @@ pub struct FnSig {
     /// `restated_by`.
     #[serde(default)]
     pub restates: Option<FnId>,
+    /// The functions of the constant that this is one of, where that is not
+    /// a trait's and its value holds a proof (`const.proof`).
+    #[serde(default)]
+    pub constant: Option<ConstantFns>,
     /// `#[decidable]`: calls of the function have a decider
     /// (`logic.decide.fn`).
     #[serde(default)]
@@ -5570,10 +5574,11 @@ fn value(
     let logical = logical_type_node(reader, item.file, tnode);
     if item.kind == ItemKind::Const && (logical || in_parts(sigs.interner.kind(ty))) {
         let constant = constant_fn(reader, item.file, decl, ty, logical, None);
-        sigs.fns.push(FnSig {
+        let constant = FnSig {
             self_ty,
             ..constant
-        });
+        };
+        written_constant(reader, sigs, constant, tnode);
     }
 }
 
@@ -5731,6 +5736,9 @@ pub(crate) fn joined(
             while let Some(f) = fns.get_mut(n).filter(|f| f.file == file) {
                 f.map_types(&mut mv);
                 f.owner = f.owner.map(|o| ImplId(o.0 + impl_base));
+                for m in f.constant.iter_mut().flat_map(ConstantFns::iter_mut) {
+                    m.0 += fn_base;
+                }
                 n += 1;
             }
             while let Some(imp) = impls.get_mut(i).filter(|imp| imp.file == file) {
@@ -6333,8 +6341,8 @@ fn implementation(
                 }
                 functions.value.unwrap_or(functions.model)
             } else {
-                sigs.fns.push(f);
-                FnId(sigs.fns.len() as u32 - 1)
+                let ty = (decl.children()).find(|c| is_type_node(c.kind()));
+                written_constant(reader, sigs, f, ty.unwrap_or(decl))
             };
             sigs.impls[id.0 as usize].consts[k].function = Some(function);
         }
@@ -6382,6 +6390,80 @@ fn constant_functions(
         value: value.map(&mut add),
         default: default.map(&mut add),
     }
+}
+
+/// Collects the function of a constant that is not a trait's, of the type
+/// written at `ty`. Where the value holds a proof, code that proves cannot
+/// write it out again, so it reads a logic function (`const.proof`), which
+/// stands at the constant's name. No source identifier can spell its name.
+fn written_constant(reader: &Reader<'_>, sigs: &mut Sigs, f: FnSig, ty: Node<'_>) -> FnId {
+    let next = sigs.fns.len() as u32;
+    let value = FnId(next);
+    let name = reader.node(f.file, f.node).child(K::Ident);
+    let holds = !f.logic && holds_proof(reader, f.file, ty, &mut Default::default());
+    let Some(name) = name.filter(|_| holds) else {
+        sigs.fns.push(f);
+        return value;
+    };
+    let constant = Some(ConstantFns {
+        model: FnId(next + 1),
+        value: Some(value),
+        default: None,
+    });
+    let model = FnSig {
+        name: format!("{}$model", f.name),
+        node: name.index(),
+        logic: true,
+        open: true,
+        constant,
+        ..f.clone()
+    };
+    sigs.fns.push(FnSig { constant, ..f });
+    sigs.fns.push(model);
+    value
+}
+
+/// Whether a value of the type written at `n` holds a proof, or another
+/// logical value. `seen` has the declarations that were looked into.
+fn holds_proof(
+    reader: &Reader<'_>,
+    file: FileId,
+    n: Node<'_>,
+    seen: &mut proverb_syntax::hash::FastSet<ItemId>,
+) -> bool {
+    if is_type_node(n.kind()) && logical_type_node(reader, file, n) {
+        return true;
+    }
+    let named = last_segment(n).and_then(|l| reader.def(file, l.index()));
+    // what a handle leads to is not in the value
+    if matches!(named, Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Static") {
+        return false;
+    }
+    if n.kind() == K::PathType && named == Some(Def::SelfType) {
+        // in a struct's own declaration it says nothing new
+        let of = std::iter::successors(n.parent(), |p| p.parent())
+            .find(|p| p.kind() == K::ImplItem)
+            .and_then(|i| i.children().filter(|c| is_type_node(c.kind())).last());
+        return of.is_some_and(|of| holds_proof(reader, file, of, seen));
+    }
+    if n.kind() == K::PathType
+        && let Some(Def::Item(id)) = named
+        && seen.insert(id)
+    {
+        let item = reader.item(id);
+        let decl = reader.node(item.file, item.node);
+        let parts = match item.kind {
+            // its parameters may be logical, and its laws are no parts
+            ItemKind::Struct | ItemKind::Enum | ItemKind::Union => (decl.children())
+                .find(|c| matches!(c.kind(), K::FieldList | K::VariantList | K::TupleFieldList)),
+            ItemKind::Type => decl.children().find(|c| is_type_node(c.kind())),
+            _ => None,
+        };
+        if parts.is_some_and(|parts| holds_proof(reader, item.file, parts, seen)) {
+            return true;
+        }
+    }
+    (n.children().filter(|c| !c.is_token())).any(|c| holds_proof(reader, file, c, seen))
 }
 
 /// Whether a constant of this type has a value with parts.
@@ -6435,6 +6517,7 @@ fn constant_fn(
         filled: Vec::new(),
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: None,
     }
 }
@@ -6457,13 +6540,20 @@ impl Sigs {
 
     /// The functions of the constant that `f` is one of (`const.trait`).
     pub(crate) fn constant_of(&self, f: FnId) -> Option<ConstantFns> {
-        let beside = self.constants_beside(&self.fns[f.0 as usize]);
+        let sig = &self.fns[f.0 as usize];
+        if sig.constant.is_some() {
+            return sig.constant;
+        }
+        let beside = self.constants_beside(sig);
         (beside.iter().copied()).find(|c| c.iter().any(|of| of == f))
     }
 
     /// Whether this is what proofs read of a constant that has a value at
     /// run time.
     pub(crate) fn is_model_of_constant(&self, f: &FnSig) -> bool {
+        if f.constant.is_some() {
+            return f.logic;
+        }
         let mut beside = self.constants_beside(f).iter();
         beside.any(|c| c.value.is_some() && self.fns[c.model.0 as usize].node == f.node)
     }
@@ -6471,7 +6561,8 @@ impl Sigs {
     /// Whether this is a trait's member for the value of a constant. Its
     /// default is the body of another function.
     pub(crate) fn leaves_value_out(&self, value: FnId) -> bool {
-        self.fns[value.0 as usize].owner.is_none()
+        let f = &self.fns[value.0 as usize];
+        (f.owner.is_none() && f.trait_owner.is_some())
             && (self.constant_of(value)).is_some_and(|c| c.value == Some(value))
     }
 
@@ -6909,6 +7000,7 @@ fn function(
         filled,
         restated_by: None,
         restates: None,
+        constant: None,
         decidable: proverb_syntax::decidable(n).map(|d| match proverb_syntax::decidable_proof(d) {
             None => Decidable::Body,
             Some(p) => {
