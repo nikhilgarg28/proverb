@@ -1069,7 +1069,8 @@ struct Pending {
 
 /// Check these targets and run their tests. Then check the targets of
 /// `production`, and translate the code of all that no test reaches: a test
-/// run says what is wrong wherever it is, but not before its results.
+/// run says what is wrong wherever it is, but not before its results. If the
+/// tests leave a core free, both go on at once.
 fn run_loaded(
     mut pending: Vec<Pending>,
     flags: &HarnessOptions,
@@ -1087,16 +1088,64 @@ fn run_loaded(
         timings.mark("test-check");
     }
     drop(library);
-    let passed = run_checked(&pending, programs, flags, timings, live.as_deref())?;
-    let checked = production(&pending, timings, live.as_deref_mut())?;
-    if !flags.list {
-        let tested = pending.iter().map(|pending| &pending.target);
-        let alone = checked.is_empty();
-        for target in checked.iter().chain(tested) {
-            check_rest(target, alone, timings, live.as_deref_mut())?;
+    let pending = &pending[..];
+    #[cfg(jit)]
+    let (jitter, keep) = match &live {
+        Some(session) => (session.jitter.clone(), true),
+        None => (Arc::default(), false),
+    };
+    let tests = |timings: &mut Timings| {
+        run_checked(
+            pending,
+            programs,
+            flags,
+            timings,
+            #[cfg(jit)]
+            (&jitter, keep),
+        )
+    };
+    let rest = |timings: &mut Timings| -> Result<()> {
+        let checked = production(pending, timings, live.as_deref_mut())?;
+        if !flags.list {
+            let tested = pending.iter().map(|pending| &pending.target);
+            let alone = checked.is_empty();
+            for target in checked.iter().chain(tested) {
+                check_rest(target, alone, timings, live.as_deref_mut())?;
+            }
+            timings.mark("rest");
         }
-        timings.mark("rest");
+        Ok(())
+    };
+    let selected = |pending: &Pending| {
+        let tests = &pending.target.loaded.metadata.tests;
+        tests.matching(&flags.selection).len()
+    };
+    let count: usize = pending.iter().map(selected).sum();
+    // The parts of a request that is timed on the wall clock follow each other.
+    if flags.list || count >= proverb_work::workers(0) || timings.wall.is_some() {
+        let passed = tests(timings)?;
+        rest(timings)?;
+        return Ok(passed);
     }
+    let (passed, (rest, messages)) = thread::scope(|scope| {
+        let tests = move || {
+            let mut timings = Timings::new();
+            (tests(&mut timings), timings.stages)
+        };
+        let tests = thread::Builder::new()
+            .stack_size(1 << 30)
+            .spawn_scoped(scope, tests)
+            .expect("a thread for the tests");
+        let rest = pipeline::held(|| rest(timings));
+        let (passed, stages) = tests
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        timings.stages.extend(stages);
+        (passed, rest)
+    });
+    let passed = passed?;
+    messages.print();
+    rest?;
     Ok(passed)
 }
 
@@ -1105,7 +1154,7 @@ fn run_checked(
     programs: Vec<proverb_codegen::VerifiedProgram>,
     flags: &HarnessOptions,
     timings: &mut Timings,
-    #[cfg_attr(not(jit), expect(unused_variables))] live: Option<&Session>,
+    #[cfg(jit)] jitter: (&crate::jit::Resources, bool),
 ) -> Result<bool> {
     let count = pending
         .iter()
@@ -1133,11 +1182,6 @@ fn run_checked(
         }
     }
     let mut results = true;
-    #[cfg(jit)]
-    let (jitter, keep) = match live {
-        Some(session) => (session.jitter.clone(), true),
-        None => (Arc::default(), false),
-    };
     for (pending, checked) in pending.iter().zip(&programs) {
         let target = &pending.target;
         let (loaded, config) = (&target.loaded.metadata, &target.options);
@@ -1193,7 +1237,7 @@ fn run_checked(
             flags,
             timings,
             #[cfg(jit)]
-            (&jitter, keep),
+            jitter,
         )?;
         if !results && !flags.no_fail_fast {
             break;
@@ -1566,9 +1610,7 @@ fn run_target(
         return Ok(true);
     }
 
-    let jobs = flags
-        .jobs
-        .unwrap_or_else(|| thread::available_parallelism().map_or(1, usize::from));
+    let jobs = flags.jobs.unwrap_or_else(|| proverb_work::workers(0));
     let timeout = flags.timeout.unwrap_or(Duration::from_secs(60));
     #[cfg(jit)]
     let test_names = &loaded.tests;

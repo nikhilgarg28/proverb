@@ -19,7 +19,7 @@ use proverb_elab::from_typed::FnOrigins;
 use proverb_resolve::organization::{CrateSession, FileInput, FileSystem, Rows, Sources, Work};
 use proverb_resolve::{Inputs, ModuleId, package::File};
 use proverb_syntax::{Code, Diagnostic, Span};
-pub(crate) use reports::{Reports, emit, once, report};
+pub(crate) use reports::{Reports, emit, held, once, report};
 use sources::PackageFiles;
 pub(crate) use sources::{ModuleParses, SourceEdit};
 use std::borrow::Borrow;

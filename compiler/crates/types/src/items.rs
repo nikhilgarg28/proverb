@@ -4245,10 +4245,7 @@ fn collect_merged(
     // runs of files, a few for each thread, so that each run is worth an
     // interner of its own. How the files are cut into runs does not change
     // the merged signatures: `merge` imports them file by file.
-    let threads = match threads {
-        0 => std::thread::available_parallelism().map_or(1, |t| t.get()),
-        t => t,
-    };
+    let threads = proverb_work::workers(threads);
     let todo = world.files.len() - done;
     let runs = (threads * 4).min(todo).max(1);
     let per = if cache.is_some() {

@@ -308,9 +308,7 @@ pub fn prepare_session(target: Target, trace: &Startup<'_>, work: impl FnOnce() 
     let Some(bytes) = trace.measure("map", 0, || Bytes::map(&file(&dir()?, target))) else {
         return false;
     };
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
+    let threads = proverb_work::workers(0).min(4);
     let Some((library, prefix)) = restore_session(bytes, target, trace, threads, work) else {
         return false;
     };
