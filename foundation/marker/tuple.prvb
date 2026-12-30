@@ -53,7 +53,7 @@ impl<
 > Drop for (A0, A1, A2, A3) {
     type Needs = (A0::Needs, A1::Needs, A2::Needs, A3::Needs);
 
-    type NeedsMut = Merged<A0::NeedsMut, Merged<A1::NeedsMut, Merged<A2::NeedsMut, A3::NeedsMut>>>;
+    type NeedsMut = Merged<Merged<A0::NeedsMut, A1::NeedsMut>, Merged<A2::NeedsMut, A3::NeedsMut>>;
 
     type Gives = ();
 
@@ -70,8 +70,8 @@ impl<
     type Needs = (A0::Needs, A1::Needs, A2::Needs, A3::Needs, A4::Needs);
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
-        Merged<A1::NeedsMut, Merged<A2::NeedsMut, Merged<A3::NeedsMut, A4::NeedsMut>>>,
+        Merged<A0::NeedsMut, A1::NeedsMut>,
+        Merged<A2::NeedsMut, Merged<A3::NeedsMut, A4::NeedsMut>>,
     >;
 
     type Gives = ();
@@ -90,11 +90,8 @@ impl<
     type Needs = (A0::Needs, A1::Needs, A2::Needs, A3::Needs, A4::Needs, A5::Needs);
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
-        Merged<
-            A1::NeedsMut,
-            Merged<A2::NeedsMut, Merged<A3::NeedsMut, Merged<A4::NeedsMut, A5::NeedsMut>>>,
-        >,
+        Merged<A0::NeedsMut, Merged<A1::NeedsMut, A2::NeedsMut>>,
+        Merged<A3::NeedsMut, Merged<A4::NeedsMut, A5::NeedsMut>>,
     >;
 
     type Gives = ();
@@ -114,14 +111,8 @@ impl<
     type Needs = (A0::Needs, A1::Needs, A2::Needs, A3::Needs, A4::Needs, A5::Needs, A6::Needs);
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
-        Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<A3::NeedsMut, Merged<A4::NeedsMut, Merged<A5::NeedsMut, A6::NeedsMut>>>,
-            >,
-        >,
+        Merged<A0::NeedsMut, Merged<A1::NeedsMut, A2::NeedsMut>>,
+        Merged<Merged<A3::NeedsMut, A4::NeedsMut>, Merged<A5::NeedsMut, A6::NeedsMut>>,
     >;
 
     type Gives = ();
@@ -151,17 +142,8 @@ impl<
     );
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
-        Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<
-                    A3::NeedsMut,
-                    Merged<A4::NeedsMut, Merged<A5::NeedsMut, Merged<A6::NeedsMut, A7::NeedsMut>>>,
-                >,
-            >,
-        >,
+        Merged<Merged<A0::NeedsMut, A1::NeedsMut>, Merged<A2::NeedsMut, A3::NeedsMut>>,
+        Merged<Merged<A4::NeedsMut, A5::NeedsMut>, Merged<A6::NeedsMut, A7::NeedsMut>>,
     >;
 
     type Gives = ();
@@ -193,22 +175,10 @@ impl<
     );
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
+        Merged<Merged<A0::NeedsMut, A1::NeedsMut>, Merged<A2::NeedsMut, A3::NeedsMut>>,
         Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<
-                    A3::NeedsMut,
-                    Merged<
-                        A4::NeedsMut,
-                        Merged<
-                            A5::NeedsMut,
-                            Merged<A6::NeedsMut, Merged<A7::NeedsMut, A8::NeedsMut>>,
-                        >,
-                    >,
-                >,
-            >,
+            Merged<A4::NeedsMut, A5::NeedsMut>,
+            Merged<A6::NeedsMut, Merged<A7::NeedsMut, A8::NeedsMut>>,
         >,
     >;
 
@@ -243,25 +213,13 @@ impl<
     );
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
         Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<
-                    A3::NeedsMut,
-                    Merged<
-                        A4::NeedsMut,
-                        Merged<
-                            A5::NeedsMut,
-                            Merged<
-                                A6::NeedsMut,
-                                Merged<A7::NeedsMut, Merged<A8::NeedsMut, A9::NeedsMut>>,
-                            >,
-                        >,
-                    >,
-                >,
-            >,
+            Merged<A0::NeedsMut, A1::NeedsMut>,
+            Merged<A2::NeedsMut, Merged<A3::NeedsMut, A4::NeedsMut>>,
+        >,
+        Merged<
+            Merged<A5::NeedsMut, A6::NeedsMut>,
+            Merged<A7::NeedsMut, Merged<A8::NeedsMut, A9::NeedsMut>>,
         >,
     >;
 
@@ -298,28 +256,13 @@ impl<
     );
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
         Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<
-                    A3::NeedsMut,
-                    Merged<
-                        A4::NeedsMut,
-                        Merged<
-                            A5::NeedsMut,
-                            Merged<
-                                A6::NeedsMut,
-                                Merged<
-                                    A7::NeedsMut,
-                                    Merged<A8::NeedsMut, Merged<A9::NeedsMut, A10::NeedsMut>>,
-                                >,
-                            >,
-                        >,
-                    >,
-                >,
-            >,
+            Merged<A0::NeedsMut, A1::NeedsMut>,
+            Merged<A2::NeedsMut, Merged<A3::NeedsMut, A4::NeedsMut>>,
+        >,
+        Merged<
+            Merged<A5::NeedsMut, Merged<A6::NeedsMut, A7::NeedsMut>>,
+            Merged<A8::NeedsMut, Merged<A9::NeedsMut, A10::NeedsMut>>,
         >,
     >;
 
@@ -358,31 +301,13 @@ impl<
     );
 
     type NeedsMut = Merged<
-        A0::NeedsMut,
         Merged<
-            A1::NeedsMut,
-            Merged<
-                A2::NeedsMut,
-                Merged<
-                    A3::NeedsMut,
-                    Merged<
-                        A4::NeedsMut,
-                        Merged<
-                            A5::NeedsMut,
-                            Merged<
-                                A6::NeedsMut,
-                                Merged<
-                                    A7::NeedsMut,
-                                    Merged<
-                                        A8::NeedsMut,
-                                        Merged<A9::NeedsMut, Merged<A10::NeedsMut, A11::NeedsMut>>,
-                                    >,
-                                >,
-                            >,
-                        >,
-                    >,
-                >,
-            >,
+            Merged<A0::NeedsMut, Merged<A1::NeedsMut, A2::NeedsMut>>,
+            Merged<A3::NeedsMut, Merged<A4::NeedsMut, A5::NeedsMut>>,
+        >,
+        Merged<
+            Merged<A6::NeedsMut, Merged<A7::NeedsMut, A8::NeedsMut>>,
+            Merged<A9::NeedsMut, Merged<A10::NeedsMut, A11::NeedsMut>>,
         >,
     >;
 

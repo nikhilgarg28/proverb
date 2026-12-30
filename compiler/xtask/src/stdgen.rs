@@ -235,11 +235,7 @@ fn tuple_drops() -> String {
     );
     for n in 1..=TUPLE_ARITY {
         let comma = if n == 1 { "," } else { "" };
-        let merged = (0..n - 1)
-            .rev()
-            .fold(format!("A{}::NeedsMut", n - 1), |rest, i| {
-                format!("Merged<A{i}::NeedsMut, {rest}>")
-            });
+        let merged = merged_lists(0, n);
         out.push_str(&format!(
             "\nimpl<{}> Drop for ({}{comma}) {{\n\
              \x20   type Needs = ({}{comma});\n\
@@ -253,6 +249,20 @@ fn tuple_drops() -> String {
         ));
     }
     out
+}
+
+// The `NeedsMut` of the components `from..to`, halved at each level: the
+// cost of checking a `Merged` grows steeply with how deep it nests.
+fn merged_lists(from: usize, to: usize) -> String {
+    if to - from == 1 {
+        return format!("A{from}::NeedsMut");
+    }
+    let half = from + (to - from) / 2;
+    format!(
+        "Merged<{}, {}>",
+        merged_lists(from, half),
+        merged_lists(half, to)
+    )
 }
 
 fn fields(n: usize, f: impl Fn(usize) -> String) -> String {
