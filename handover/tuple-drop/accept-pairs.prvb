@@ -1,0 +1,19 @@
+use std::alloc::Malloc;
+use std::marker::Drop;
+use std::perm::Abort;
+fn finish<T: ?Discard + Drop<Gives = ()>>(_x: T) needs(&T::Needs, &mut T::NeedsMut) {}
+fn make(n: u32) -> (Vec<u32, Malloc>, u32) needs(&mut Malloc, &Abort) {
+  let mut v = Vec::new();
+  v.push(n).or_abort();
+  (v, n)
+}
+fn main() -> u32 needs(&mut Malloc, &Abort) {
+  finish(make(1));
+  let mut all: Vec<(Vec<u32, Malloc>, u32), Malloc> = Vec::new();
+  all.push(make(2)).or_abort();
+  all.push(make(3)).or_abort();
+  finish((all, make(4)));
+  finish(((make(5), 6u8), make(7)));
+  finish((1u8, 2u8));
+  0
+}
