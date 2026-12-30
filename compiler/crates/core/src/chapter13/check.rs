@@ -9039,8 +9039,9 @@ pub(super) fn foreign_value(
 
 /// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
 /// sealed by its module, as the roots and a thread's `Current` are. Its fields
-/// hold only `()` and `Phantom` structs of the same kind, so having one claims
-/// nothing that a proof could use.
+/// hold only `()` and `Phantom` structs of the same kind. Its indices are not
+/// looked at, so for which rights a function may list Core relies on the type
+/// checker.
 fn foreign_right(p: &Program, t: &Ty) -> bool {
     matches!(t, Ty::Named { name, args, .. }
     if args.is_empty()

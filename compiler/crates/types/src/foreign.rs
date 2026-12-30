@@ -3,7 +3,7 @@ use crate::births::sees_fields;
 use crate::codes;
 use crate::items::{AdtKind, AdtSig, FnSig, GenericKind, Mode, Reader, Sigs};
 use crate::ty::{FastMap, Kind, Std, Ty};
-use proverb_resolve::{FileId, ItemId};
+use proverb_resolve::{FileId, ItemId, World};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 use std::collections::BTreeMap;
 
@@ -1123,19 +1123,20 @@ fn names_outside_entries(sigs: &Sigs, t: Ty, i: u32) -> bool {
     }
 }
 
-/// Whether `t` is a C object, or holds or points to one.
-fn holds_object(sigs: &Sigs, t: Ty) -> bool {
+/// Whether `t` is a C object, or points to one: the object, a `Foreign`, a
+/// pointer or a borrow of one, or a sequence of those. A type that only names
+/// one, as `Pair<Foreign<W>, T>` does, is not.
+fn is_object(sigs: &Sigs, world: &World, t: Ty) -> bool {
     let interner = &sigs.interner;
-    let any = |l| {
-        interner
-            .global_list(l)
-            .iter()
-            .any(|&t| holds_object(sigs, t))
-    };
+    let next = |t| is_object(sigs, world, t);
+    let only = |l| matches!(*interner.global_list(l), [t] if next(t));
     match interner.global_kind(t) {
-        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => holds_object(sigs, t),
-        Kind::Tuple(l) | Kind::Std(Std::Ptr, l) => any(l),
-        Kind::Adt(id, args) => sigs.adts.get(&id).is_some_and(|d| d.foreign_object) || any(args),
+        Kind::Lent(t, _) | Kind::Slice(t) | Kind::Array(t, _) => next(t),
+        Kind::Std(Std::Ptr, l) => only(l),
+        Kind::Adt(id, args) => {
+            sigs.adts.get(&id).is_some_and(|d| d.foreign_object)
+                || world.is_lang(id, "foreign") && only(args)
+        }
         _ => false,
     }
 }
@@ -1184,13 +1185,22 @@ fn leaves_its_thread(
                 .chain([ret])
                 .find_map(|t| next(t, bound))
         }
+        // what may be missing, or tagged, is judged part by part
+        Kind::Adt(id, args)
+            if ["option", "result"]
+                .iter()
+                .any(|l| reader.resolved().world.is_lang(id, l)) =>
+        {
+            (interner.global_list(args).iter()).find_map(|&t| next(t, bound))
+        }
         _ => {
             // what becomes of a C object between threads is for C's caller
             // (`foreign.caller`)
-            if bound || lang(t, "current") || lang(t, "suspend") || holds_object(sigs, t) {
+            let world = &reader.resolved().world;
+            if bound || lang(t, "current") || lang(t, "suspend") || is_object(sigs, world, t) {
                 return None;
             }
-            let store = crate::ty::Types::new(interner);
+            let mut store = crate::ty::Types::new(interner);
             let asked = crate::queries::Asked {
                 copy: false,
                 discard: false,
@@ -1199,7 +1209,12 @@ fn leaves_its_thread(
             let scope = (f.file, &f.generics[..], &[][..]);
             let missing =
                 crate::queries::associated_value_classes(reader, sigs, &store, scope, t, asked);
-            matches!(missing, Ok(Some(crate::queries::Class::Send))).then_some(t)
+            let lacks = match missing {
+                Ok(class) => class.is_some(),
+                // a bound beside it that the question cannot express
+                Err(_) => crate::send::may_lack(sigs, &mut store, &f.generics, t),
+            };
+            lacks.then_some(t)
         }
     }
 }
