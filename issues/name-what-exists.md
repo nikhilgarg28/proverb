@@ -1,7 +1,8 @@
 # How does a program name a value that is only proven to exist?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0205, accepted 2026-12-30
 - **Blocks:** `Mutex` and channels
 - **Rules:** `logic.choice`
 

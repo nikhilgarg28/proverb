@@ -1,6 +1,6 @@
 # RFC 0205: Naming a value that is proven to exist
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/name-what-exists.md
 - **Supersedes:** none
 

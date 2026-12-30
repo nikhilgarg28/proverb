@@ -1,6 +1,6 @@
 # RFC 0204: A claim has a way only to what lies there
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/a-claim-has-a-way-to-what-lies-there.md
 - **Supersedes:** none
 

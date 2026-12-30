@@ -1,7 +1,8 @@
 # Does a claim lead only to what lies behind it now?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0204, accepted 2026-12-30
 - **Blocks:** `Mutex`, channels, and the build of RFC 0193
 - **Rules:** `types.owner`, `types.owner.circle`
 
