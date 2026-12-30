@@ -919,7 +919,13 @@ fn check_opaque(w: &Workspace) -> std::process::Output {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!err.contains("omitted opaque fact"), "{err}");
+    for diagnostic in [
+        "omitted opaque fact",
+        "invalid opaque goal",
+        "mismatched opaque pair",
+    ] {
+        assert!(!err.contains(diagnostic), "{err}");
+    }
     out
 }
 
@@ -966,6 +972,13 @@ fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
 fn mkm<A:Copy>(x:A) -> (r:M<A>) gives(@(r.v === x)) { M {v:x,n:1} }
 fn sw<A:Copy,B:Copy>(x:A,y:B) -> (r:(B,A)) gives(@(r.0 === y), @(r.1 === x)) { (y,x) }
 fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { p=v; }
+fn none<T:Copy>(_x:T)->(r:Option<T>) gives(@(r===None)){None}
+fn clr<T:Copy>(p:&mut Option<T>) gives(@(final!(p)===None)){p=None;}
+fn setmv<T:Copy>(p:&mut M<T>,v:T) gives(@(final!(p).v===v)){p.v=v;}
+fn rmv<T:Copy>(p:M<T>)->(r:T) gives(@(r===p.v)){p.v}
+fn readmv<T:Copy>(p:&M<T>)->(r:T) gives(@(r===p.v)){p.v}
+fn sel<T:Copy>(o:Option<T>,d:T)->(r:T)
+    gives(@(r===match o {Some(x)=>x,None=>d})){match o {Some(x)=>x,None=>d}}
 fn present<T:Copy>(o:Option<T>) -> (r:bool)
     gives(@(r === match o { Some(_) => true, None => false }))
 { match o { Some(_) => true, None => false } }
@@ -1056,6 +1069,19 @@ fn main() {}
         let projection = format!("let p={pair}; prove!(id(p.0)===id(p.0));");
         for (i, body) in [
             projection.as_str(),
+            // No payload supplies the type of the right-hand constructor.
+            "let mut o=Some(a);o=None;prove!(o===None);",
+            "let o=none(a);prove!(o===None);",
+            "let mut o=Some(a);o=None;let h:@(o===None)=_;",
+            "let p=[([a],false)];let q=same(p);prove!(p===q);",
+            "let mut o=Some(a);clr(&mut o);prove!(o===None);",
+            "let mut p=M{v:a,n:3};setmv(&mut p,c);prove!(p.v===c);",
+            "let p=M{v:a,n:3};let r=rmv(p);prove!(r===a);",
+            "let p=M{v:a,n:3};let r=readmv(&p);prove!(r===a);",
+            "let r=sel(None,a);prove!(r===a);",
+            "let mut p=[Some(a),Some(a)];p[1]=None;prove!(p[1]===None);",
+            "let o=Some(a);prove!(!(o===None));",
+            "let mut o=Some(Some(a));o=Some(None);prove!(o===Some(None));",
             "let o=Some(a); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
             "let o=Some(a); let r=number(o); prove!(r===match o {Some(_)=>1u32,None=>2u32});",
             "let o=Some((a,true)); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
@@ -1124,6 +1150,10 @@ fn main() {}
         // Check negatives separately so a failure cannot mask another claim.
         for body in [
             "let o=Some(a);let r=present(o);prove!(r===match o {Some(_)=>false,None=>true});",
+            "let o=Some(a);prove!(o===None);",
+            "let o=none(a);prove!(o===Some(a));",
+            "let mut p=M{v:a,n:3};setmv(&mut p,c);prove!(p.v===a);",
+            "let r=sel(None,a);prove!(r===c);",
             "let r=mkm(a); prove!(r.v===c);",
             "let r=sw(a,2u32); prove!(r.1===c);",
             "let mut x=a; setp(&mut x,c); prove!(x===a);",

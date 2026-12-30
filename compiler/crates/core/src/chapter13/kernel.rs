@@ -8024,12 +8024,30 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
+        self.subst_tm_with(st, s, t, &[])
+    }
+
+    /// Simultaneous substitution with caller-supplied logical arguments.
+    pub fn subst_tm_with(
+        &self,
+        st: &mut Store,
+        s: &Inst,
+        t: &Tm,
+        overrides: &[(String, Tm)],
+    ) -> Tm {
         let asked = |st: &Store| {
             Asked::by(|note| {
                 t.any_var(st, note);
             })
         };
-        let terms = self.terms_of(st, s, asked);
+        let mut terms = self.terms_of(st, s, asked);
+        if !overrides.is_empty() {
+            for (x, v) in &mut terms {
+                if let Some((_, u)) = overrides.iter().find(|(n, _)| n == x) {
+                    *v = *u;
+                }
+            }
+        }
         t.subst(st, &terms)
     }
 

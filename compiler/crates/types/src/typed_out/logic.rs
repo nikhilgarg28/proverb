@@ -34,6 +34,9 @@ impl<'a> Emit<'a> {
             };
             let was = std::mem::replace(&mut self.logic, true);
             let term = self.prop(p);
+            if let Ok(term) = &term {
+                self.public_proposition(p, term.node);
+            }
             self.logic = was;
             term?
         };
@@ -481,6 +484,45 @@ impl<'a> Emit<'a> {
     }
 
     /// A proposition: a `bool` there is `b === true`.
+    fn public_proposition(&mut self, p: Node<'a>, node: t::NodeId) {
+        if self.public.is_none()
+            && self.locals.iter().any(|l| {
+                self.body.locals.get(&l.node.0).is_some_and(|local| {
+                    self.opaque_paths(self.source_type(l.node.0, local.ty), None, &mut vec![])
+                        .is_some()
+                })
+            })
+        {
+            // Re-read the proposition where source types are still available.
+            // In particular an empty constructor has no operand from which
+            // its type argument could be reconstructed.
+            let names = self.local_index.clone();
+            let locals = self.locals.clone();
+            self.public = Some(vec![]);
+            for (i, l) in locals.iter().enumerate() {
+                if let Some(local) = self.body.locals.get(&l.node.0) {
+                    let ty = self.source_type(l.node.0, local.ty);
+                    if self.opaque_paths(ty, None, &mut vec![]).is_some()
+                        && let Ok(ty) = self.ty(p, ty)
+                    {
+                        self.locals[i].ty = ty;
+                    }
+                }
+            }
+            let public = self.prop(p);
+            let params = self.public.take().unwrap();
+            self.local_index = names;
+            self.locals[..locals.len()].clone_from_slice(&locals);
+            if !params.is_empty()
+                && let Ok(public) = public
+            {
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(public);
+                self.public_proofs.insert(node, id);
+            }
+        }
+    }
+
     pub(super) fn prop(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.term(n)?;
         Ok(self.as_prop(n, e))
@@ -1146,6 +1188,9 @@ impl<'a> Emit<'a> {
         }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
+        if let Ok(prop) = &prop {
+            self.public_proposition(p, prop.node);
+        }
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);

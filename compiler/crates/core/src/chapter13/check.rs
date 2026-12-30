@@ -359,6 +359,7 @@ pub struct Checker<'k, 'p, 'x> {
     /// returns checked there, and what each resolved to is listed by id.
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
+    search_facts: Vec<(String, Tm, Tm)>,
     fills: Vec<(u32, Tm)>,
     /// The common facts found for each join point that leaves them to
     /// elaboration, and their proofs at each jump (`elab.join.common`).
@@ -405,6 +406,9 @@ impl BodyReads {
 /// admitted logic already invalidate the enclosing declaration environment.
 /// Initializers can change independently, so record each lookup by name.
 pub struct SearchContext<'a, 'p> {
+    /// Elaboration-only companions to instantiated facts, keyed by
+    /// binder and concrete proposition. Never part of Core evidence.
+    pub facts: &'a [(String, Tm, Tm)],
     /// The elaborator's opaque identifier for a single hole. For a
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
@@ -526,6 +530,20 @@ pub struct CommonEdge<'a> {
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
 pub trait Search: Sync {
+    /// Retain source information while the generic signature and the
+    /// caller substitution are both available, before instantiation.
+    fn public_fact(
+        &self,
+        _k: &Kernel<'_>,
+        _st: &mut Store,
+        _l: &[(String, LogicalTy)],
+        _name: &str,
+        _inst: &Inst,
+        _template: Tm,
+    ) -> Option<Tm> {
+        None
+    }
+
     fn solve(
         &self,
         context: SearchContext<'_, '_>,
@@ -607,6 +625,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             next: 0,
             diffs: vec![],
             search: None,
+            search_facts: vec![],
             fills: vec![],
             splices: vec![],
             defines: vec![],
@@ -770,6 +789,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
+            facts: &self.search_facts,
             hole: None,
             request: None,
             kernel: self.k,
@@ -856,6 +876,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let vs = self.nows_here(s, open)?;
                 let value = value.fill_values(self.st, self.k.snaps(), &vs);
                 let context = SearchContext {
+                    facts: &self.search_facts,
                     hole: Some(id),
                     request: None,
                     kernel: self.k,
@@ -2450,8 +2471,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         );
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
-            let a = k.subst(self.st, &inst, a);
-            s.logic.push((x.clone(), a));
+            let concrete = k.subst(self.st, &inst, a);
+            if let Some(search) = self.search
+                && let (LogicalTy::Ty { r#type: template }, LogicalTy::Ty { r#type: prop }) =
+                    (a, &concrete)
+                && let Some(public) = search.public_fact(k, self.st, &s.logic, x, &inst, *template)
+            {
+                self.search_facts.push((x.clone(), *prop, public));
+            }
+            s.logic.push((x.clone(), concrete));
             inst = inst.bind(w, var(self.st, x));
         }
         need!(
@@ -2914,6 +2942,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .collect(),
             };
             let context = SearchContext {
+                facts: &self.search_facts,
                 hole: None,
                 request: None,
                 kernel: self.k,

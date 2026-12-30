@@ -19534,6 +19534,24 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// A checked definition of the proposition, never a proof. The
+    /// hole uses it now and subsequent searches find it by binder.
+    fn public_goal(&mut self, x: &str, node: t::NodeId) -> R<()> {
+        if !self.opaque_parameters.is_empty()
+            && let Some(id) = self.source_use(node).and_then(|u| u.proposition)
+        {
+            let (public, opens) = self.logic_with_openings(self.tys.d.term(id))?;
+            if opens.is_empty() {
+                self.let_fact(
+                    format!("$opaque.goal.{}.{x}", self.next_id),
+                    &c::TmTree::Sort { u: 0 },
+                    &public,
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn fact_value(&mut self, x: String, e: &t::Expr, written: Option<t::TyId>) -> R<()> {
         // `prove(P) by { .. }` in a body: the block proves `P` as the
         // block of `let h: @(P) = { .. }` does, its statements run where
@@ -19566,6 +19584,7 @@ impl<'a> Body<'a> {
             && !matches!(self.tys.d.term(*p).kind, t::ExprKind::Hole)
         {
             let prop = self.logic_term(self.tys.d.term(*p))?;
+            self.public_goal(&x, self.tys.d.term(*p).node)?;
             let hole = self.hole_at(e.node)?;
             self.let_fact(x, &prop, &hole);
             return Ok(());
@@ -19595,6 +19614,7 @@ impl<'a> Body<'a> {
                     None => opened.iter().find_map(|o| o.equation(&prop)),
                     Some(_) => None,
                 };
+                self.public_goal(&x, p.node)?;
                 let value = match known {
                     Some(proof) => proof,
                     None if opened.is_empty() => self.hole_at(e.node)?,
@@ -20830,6 +20850,24 @@ impl<'a> Body<'a> {
                         self.id(&c::TmTree::Hole { id })
                     })
                     .collect();
+                // The result need not mention the witness. Keep the public
+                // argument bundle beside each postcondition until Core
+                // supplies the actual argument and post-state snapshots.
+                if !self.opaque_parameters.is_empty()
+                    && !binds.is_empty()
+                    && let Some(source) = self.source_use(e.node)
+                {
+                    for (slot, public) in source.arguments.clone() {
+                        let args = self.tys.type_arg_terms(e.node, public)?;
+                        for bind in &binds {
+                            let key = format!("$opaque.call.{bind}.{slot}");
+                            let binders = logic::type_var_binders(self.tys.env.pointer_width, &key);
+                            for ((name, ty), arg) in binders.into_iter().zip(&args) {
+                                self.let_fact(name, &ty, arg);
+                            }
+                        }
+                    }
+                }
                 let call = c::RVal::Call {
                     f,
                     args,

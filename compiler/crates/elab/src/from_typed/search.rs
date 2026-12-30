@@ -650,7 +650,63 @@ struct AbstractSnapshots {
 }
 
 impl AbstractSnapshots {
+    // Concrete lowering can use a primitive Model instead of the
+    // expanded component reader. Compare both at the same reader from
+    // the recorded snapshot, including inside logical applications.
+    fn same_readers(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        back: Tm,
+        concrete: Tm,
+    ) -> bool {
+        let concrete = replace(st, concrete, &|_, _| false, &mut |st, u, _| {
+            let v = match st.tm_view(u) {
+                View::Model { t, .. } => t,
+                _ => *self
+                    .models
+                    .get(&u)
+                    .or_else(|| self.models.get(&Self::beta(st, u)))?,
+            };
+            let info = self.snapshots.get(&v)?;
+            let f = terms::subst(st, info.read, &self.back);
+            let t = mk::app(st, f, v);
+            Some(beta_head(st, t))
+        });
+        same(k, st, l, back, concrete)
+    }
+
+    /// Only the values of Now and final! have been resolved by Core.
+    /// Translate their snapshot annotations, leaving the proposition's
+    /// source type arguments (including nullary constructors) intact.
+    fn paired(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        name: &str,
+        public: Tm,
+        concrete: Tm,
+    ) -> c::LogicalTy {
+        let public = replace(st, public, &|_, _| false, &mut |st, u, _| {
+            self.snapshots
+                .contains_key(&u)
+                .then(|| self.snapshot(st, u))
+                .filter(|v| *v != u)
+        });
+        let back = terms::subst(st, public, &self.back);
+        if !same(k, st, l, back, concrete)
+            && !self.same_readers(k, st, l, back, concrete)
+            && std::env::var_os("PROVERB_TRACE_OPAQUE").is_some()
+        {
+            eprintln!("mismatched opaque pair {name}");
+        }
+        prop(Self::projected(k, st, public))
+    }
+
     fn capture(
+        facts: &[(String, Tm, Tm)],
         k: &c::kernel::Kernel<'_>,
         st: &mut Store,
         l: &[(String, c::LogicalTy)],
@@ -735,6 +791,7 @@ impl AbstractSnapshots {
                 );
             }
             out.models.insert(image, v);
+            out.models.insert(Self::beta(st, image), v);
             let reduced = Self::projected(k, st, v);
             if reduced != v {
                 let info = out.snapshots[&v];
@@ -763,6 +820,11 @@ impl AbstractSnapshots {
                 .iter()
                 .filter_map(|(_, ty)| prop_of(ty))
                 .chain(prop_of(goal))
+                .chain(l.iter().filter_map(|(n, t)| match t {
+                    L::Defined { value, .. } if n.starts_with("$opaque.goal.") => Some(*value),
+                    _ => None,
+                }))
+                .chain(facts.iter().map(|(_, _, p)| *p))
             {
                 visit(st, t, &mut |u, _| {
                     if let Some([_, xs, _, _]) = args_of(st, u, "List.get")
@@ -786,6 +848,7 @@ impl AbstractSnapshots {
                 }
             }
             for (v, (info, direct)) in reads {
+                out.snapshots.entry(v).or_insert(info);
                 let v = Self::projected(k, st, v);
                 out.snapshots.entry(v).or_insert(info);
                 let f = terms::subst(st, info.read, &out.back);
@@ -918,6 +981,21 @@ impl AbstractSnapshots {
                         L::Snap { s }
                     }
                     _ if declared.is_some() => entry(st, declared?),
+                    _ if let Some(concrete) = prop_of(ty)
+                        && let Some(public) = facts
+                            .iter()
+                            .rev()
+                            .find(|(n, c, _)| n == name && *c == concrete)
+                            .map(|(_, _, p)| *p)
+                            .or_else(|| {
+                                defs.iter().find_map(|(n, (p, _))| {
+                                    (n.strip_prefix("$opaque.goal.")?.split_once('.')?.1 == name)
+                                        .then_some(*p)
+                                })
+                            }) =>
+                    {
+                        out.paired(k, st, l, name, public, concrete)
+                    }
                     _ => out.generalize(k, st, ty),
                 };
                 out.scope.push((name.clone(), ty));
@@ -961,6 +1039,10 @@ impl AbstractSnapshots {
                 let t = self.snapshot(st, t);
                 let v = self.snapshot(st, v);
                 st.tm(View::SetField { t, f, v })
+            }
+            View::Field { t, f } => {
+                let t = self.snapshot(st, t);
+                st.tm(View::Field { t, f })
             }
             View::App { .. } => self.dependent(st, t, info),
             _ => t,
@@ -1576,6 +1658,36 @@ fn stopped(
 }
 
 impl c::check::Search for FactSearch {
+    fn public_fact(
+        &self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        name: &str,
+        inst: &c::kernel::Inst,
+        template: Tm,
+    ) -> Option<Tm> {
+        let mut args = vec![];
+        for (i, (param, _)) in inst.types.iter().enumerate() {
+            let key = format!("$opaque.call.{name}.{i}");
+            if !l.iter().any(|(n, _)| n == &key) {
+                continue;
+            }
+            for (x, y) in super::logic::type_vars(param)
+                .into_iter()
+                .zip(super::logic::type_vars(&key))
+            {
+                let (_, c::LogicalTy::Defined { value, .. }) =
+                    l.iter().rev().find(|(n, _)| n == &y)?
+                else {
+                    return None;
+                };
+                args.push((x, *value));
+            }
+        }
+        (!args.is_empty()).then(|| k.subst_tm_with(st, inst, &template, &args))
+    }
+
     fn solve(
         &self,
         context: c::check::SearchContext<'_, '_>,
@@ -1605,8 +1717,24 @@ impl c::check::Search for FactSearch {
                 self.unasked(id, kernel, st, scope, goal)
             }
         };
-        if let Some(view) = AbstractSnapshots::capture(kernel, st, &l, a) {
-            let goal = view.generalize(kernel, st, a);
+        if let Some(view) = AbstractSnapshots::capture(context.facts, kernel, st, &l, a) {
+            let key = format!("$opaque.goal.{id}.");
+            let goal = if let Some(concrete) = prop_of(a)
+                && let Some((n, c::LogicalTy::Defined { value, .. })) =
+                    l.iter().rev().find(|(n, _)| n.starts_with(&key))
+            {
+                view.paired(kernel, st, &l, n, *value, concrete)
+            } else {
+                view.generalize(kernel, st, a)
+            };
+            if std::env::var_os("PROVERB_TRACE_OPAQUE").is_some()
+                && prop_of(&goal).is_some_and(|t| kernel.sort_of(st, &view.scope, &t) != Some(0))
+            {
+                eprintln!(
+                    "invalid opaque goal {id}: {:?}",
+                    c::tree::tree(st, prop_of(&goal).unwrap())
+                );
+            }
             let proof = prove(st, &view.scope, &goal)?;
             kernel
                 .check(st, &view.scope, &proof, &goal)

@@ -663,6 +663,7 @@ struct Emit<'a> {
     /// During proof type emission, do not unfold an existential witness.
     public: Option<Vec<(Ty, String)>>,
     witness_names: FastMap<Ty, String>,
+    public_proofs: BTreeMap<t::NodeId, t::TermId>,
     owner: Option<crate::items::ImplId>,
     projecting: Vec<Ty>,
     /// Where the types found while emitting are kept.
@@ -909,6 +910,7 @@ impl<'a> Emit<'a> {
             body,
             public: None,
             witness_names: FastMap::default(),
+            public_proofs: BTreeMap::new(),
             generics,
             value_params: Vec::new(),
             field_params: Vec::new(),
@@ -2140,6 +2142,8 @@ impl<'a> Emit<'a> {
     fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
         let linear = self.opaque_paths(ty, None, &mut vec![])?;
         Some(t::OpaqueUse {
+            proposition: None,
+            arguments: vec![],
             public: None,
             by_move: !self.is_copy(ty),
             linear,
@@ -2307,7 +2311,52 @@ impl<'a> Emit<'a> {
                 u.public = Some((public, subst));
             }
         }
-        out
+        if out.is_empty() {
+            return out;
+        }
+        let mut uses: BTreeMap<_, _> = out.into_iter().collect();
+        let empty = || t::OpaqueUse {
+            proposition: None,
+            arguments: vec![],
+            public: None,
+            by_move: false,
+            linear: vec![],
+        };
+        for (node, p) in std::mem::take(&mut self.public_proofs) {
+            uses.entry(node).or_insert_with(empty).proposition = Some(p);
+        }
+        for (&n, call) in &self.body.calls {
+            let sig = &self.sigs.fns[call.function.0 as usize];
+            if sig.logic {
+                continue;
+            }
+            let at = self.node(n);
+            let mut slot = 0;
+            for (i, &ty) in call.arguments.iter().enumerate() {
+                if sig
+                    .generics
+                    .get(i)
+                    .is_some_and(|g| g.kind == GenericKind::Logical)
+                {
+                    continue;
+                }
+                if self.opaque_paths(ty, None, &mut vec![]).is_some() {
+                    self.public = Some(vec![]);
+                    let arg = self.ty(at, ty);
+                    let params = self.public.take().unwrap();
+                    if !params.is_empty()
+                        && let Ok(arg) = arg
+                    {
+                        uses.entry(t::NodeId(n))
+                            .or_insert_with(empty)
+                            .arguments
+                            .push((slot, arg));
+                    }
+                }
+                slot += 1;
+            }
+        }
+        uses.into_iter().collect()
     }
 
     fn is_copy(&self, ty: Ty) -> bool {

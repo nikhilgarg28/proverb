@@ -334,6 +334,13 @@ pub enum Decidable {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpaqueUse {
+    /// Public logical proposition, before erasing the caller's witnesses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposition: Option<TermId>,
+    /// Positions of type arguments mentioning a hidden parameter. A call
+    /// returning unit can still establish facts about these arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<(usize, TyId)>,
     /// The source type, with a distinct parameter for each hidden type.
     /// The accompanying substitutions are used only when specializing proofs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
