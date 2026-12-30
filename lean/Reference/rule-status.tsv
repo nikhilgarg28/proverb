@@ -60,6 +60,7 @@ const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
 const.impl	outside the fragment
+const.impl.projected	outside the fragment
 const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
 const.local	outside the fragment
 const.logical.place	outside the fragment
