@@ -4968,6 +4968,12 @@ mod quotient_tests {
         let part = list_op("List.drop", [number(n - 3), written]);
         assert_eq!(value(&mut k, &read(part.clone(), 1)), Some(9_u32.into()));
         assert_eq!(value(&mut k, &read(part, 2)), seven);
+        // how long a list is known to be, as far as it is looked at
+        let nil = list_op("List.replicate", [number(0), number(7)]);
+        let cons = |x, rest| list_op("List.Cons", [number(x), rest]);
+        let three = cons(1, cons(2, cons(3, nil)));
+        let three = k.input(&three).unwrap();
+        assert_eq!(k.length_up_to(three, 10_u32.into()).unwrap(), 3_u32.into());
         // a list whose rest is not known: only its first element is
         let ty = k.input(&nats()).unwrap();
         let rest = k.local(0, ty, None).unwrap();
