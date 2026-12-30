@@ -486,6 +486,13 @@ pub trait Search: Sync {
         self.solve(context, st, l, a).ok_or(None)
     }
 
+    /// Explain a goal the kernel rejected after search returned a candidate.
+    /// This is only for diagnostics on plain holes. It never changes the
+    /// result of checking the candidate.
+    fn rejected_goal(&self, _st: &Store, _a: &LogicalTy) -> Option<Why> {
+        None
+    }
+
     /// A term for each hole of `t`, a term with holes in it written where
     /// a term of type `a` is wanted (`elab.hole`), or why there is none.
     fn complete(
@@ -754,19 +761,22 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Some(f) => f.solve_or_why(context, self.st, &s.logic, a),
             None => Err(None),
         };
-        let p = match found {
-            Ok(p) => p,
-            Err(why) => {
-                let mut e = CoreError::new(
-                    Rule::ElabHole,
-                    "no fact in scope proves what the hole needs",
-                )
-                .because(Cause::Hole(id));
-                e.why = why.map(Box::new);
-                return Err(e);
-            }
+        let missing = |why: Option<Why>| {
+            let mut e = CoreError::new(
+                Rule::ElabHole,
+                "no fact in scope proves what the hole needs",
+            )
+            .because(Cause::Hole(id));
+            e.why = why.map(Box::new);
+            e
         };
+        let p = found.map_err(missing)?;
         if let Err(e) = self.k.check(self.st, &s.logic, &p, a) {
+            if matches!(self.st.tm_view(t), View::Hole { .. })
+                && let Some(why) = self.search.and_then(|f| f.rejected_goal(self.st, a))
+            {
+                return Err(missing(Some(why)));
+            }
             return Err(CoreError::new(
                 Rule::ElabHole,
                 format!("the proof found for the hole does not prove it: {e}"),

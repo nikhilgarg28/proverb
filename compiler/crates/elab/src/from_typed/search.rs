@@ -706,12 +706,21 @@ impl c::check::Search for FactSearch {
             return proof.map(|p| p.subst(st, &projections)).map_err(Some);
         }
         let found = solve_id(id, kernel, st, &l, a);
+        // In the original scope the caller performs exactly the check
+        // below. Inspect the goal for a missing snapshot only if that
+        // check fails. A filtered or projected context still needs its
+        // own check before replacing the projected proofs.
+        if let Ok(p) = found
+            && matches!(l, std::borrow::Cow::Borrowed(_))
+        {
+            return Ok(p);
+        }
         // The kernel reads no goal about such a value, so a proof found
         // for one fails its check.
-        if unrepresented(st, a) {
+        if let Some(why) = self.rejected_goal(st, a) {
             return match found {
                 Ok(p) if kernel.check(st, &l, &p, a).is_ok() => Ok(p.subst(st, &projections)),
-                _ => Err(Some(Why::Note(UNREPRESENTED.into()))),
+                _ => Err(Some(why)),
             };
         }
         let why = match found {
@@ -734,6 +743,10 @@ impl c::check::Search for FactSearch {
         }
         let why = why.or_else(|| stopped(id, kernel, st, &l, a));
         Err(why.map(|why| note(&why)))
+    }
+
+    fn rejected_goal(&self, st: &Store, a: &c::LogicalTy) -> Option<Why> {
+        unrepresented(st, a).then(|| Why::Note(UNREPRESENTED.into()))
     }
 
     fn complete(
@@ -7118,6 +7131,7 @@ mod comparison_tests {
 
     #[test]
     fn an_unrepresented_type_inside_a_shared_shape_is_still_seen() {
+        use c::check::Search;
         let st = &mut c::new_store();
         let f = mk::c(st, "f", &[]);
         let x = mk::var(st, "x");
@@ -7136,6 +7150,10 @@ mod comparison_tests {
             });
             let param = mk::app(st, f, local);
             assert_eq!(unrepresented(st, &super::prop(param)), expected);
+            assert_eq!(
+                FactSearch.rejected_goal(st, &super::prop(param)),
+                expected.then(|| Why::Note(UNREPRESENTED.into()))
+            );
         }
     }
 
