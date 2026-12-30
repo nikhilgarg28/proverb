@@ -58,7 +58,7 @@ class ValidationScope(unittest.TestCase):
 
     def test_baseline_is_isolated_and_preserves_every_old_fixture(self):
         with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp) / 'repo'; root.mkdir()
+            root = Path(temp).resolve() / 'repo'; root.mkdir()
             def git(*args):
                 return subprocess.check_output(['git', '-C', str(root), *args], text=True, stderr=subprocess.DEVNULL).strip()
             git('init'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid')

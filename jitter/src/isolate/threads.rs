@@ -1,6 +1,7 @@
 //! What compiled code calls in order to run on several threads.
 use std::cell::UnsafeCell;
 use std::ptr::{null_mut, without_provenance_mut};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Two words that a thread keeps for its compiled code: the first is the
 /// address of a region from `malloc`, or null.
@@ -58,13 +59,19 @@ extern "C" fn enter(job: *mut libc::c_void) -> *mut libc::c_void {
     result.cast()
 }
 
+/// Whether this process ever had more threads than its first.
+pub(super) static SEVERAL: AtomicBool = AtomicBool::new(false);
+
 /// Start a thread that calls that function once. Gives the thread's handle,
 /// or zero when the system has no thread to give.
 pub(super) extern "C" fn start(run: Run, argument: *mut u8) -> usize {
+    SEVERAL.store(true, Relaxed);
     let job = Box::into_raw(Box::new(Job { run, argument }));
     let mut thread = 0;
     // SAFETY: The thread owns the job from here on.
     if unsafe { libc::pthread_create(&mut thread, std::ptr::null(), enter, job.cast()) } == 0 {
+        // It has this type on macOS, and another one of its size on Linux.
+        #[allow(clippy::unnecessary_cast)]
         return thread as usize;
     }
     // SAFETY: There is no thread that could own it.
