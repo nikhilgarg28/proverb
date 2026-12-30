@@ -1,7 +1,7 @@
 //~ question: Can a consuming pattern depend on an unknown length?
 //~ spec: ops.pat.array.whole
-//~ rfc: 0176
+//~ rfc: 0208
 
 struct Job { id: u32 }
-fn take<const N: usize>(a: [Job; N]) -> Job { let [x, ..] = a; x } //~ error[P0202]: a consuming pattern needs a known length
+fn take<const N: usize>(a: [Job; N]) -> Job { let [x, ..] = a; x } //~ error[P0284]: a consuming pattern needs a known length
 fn main() {}

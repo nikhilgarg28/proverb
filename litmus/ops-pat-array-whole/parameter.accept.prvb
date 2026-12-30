@@ -1,0 +1,8 @@
+//~ question: Can a match consume a by-value array parameter?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+#[derive(!Discard)]
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> (Job, Job) { match a { [x, y] => (x, y) } }
+fn main() {}

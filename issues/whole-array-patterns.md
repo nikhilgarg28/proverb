@@ -2,13 +2,13 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** implementing RFC 0176
+- **Blocks:** implementing RFC 0208
 - **Rules:** `ops.pat.array.whole`, `ops.pat.array.skip`, `values.element.move`
 
 ## Question
 
 Should a pattern take all parts of an owned array together?
-[RFC 0176](../design/rfcs/0176-whole-array-patterns.md) proposes this for
+[RFC 0208](../design/rfcs/0208-whole-array-patterns.md) proposes this for
 known lengths, retaining the indexed-move prohibition and requiring
 discard for skipped parts. Borrowed bindings have no need for this rule.
 

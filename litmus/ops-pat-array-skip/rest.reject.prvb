@@ -1,7 +1,7 @@
 //~ question: May a pattern bind an owned rest?
 //~ spec: ops.pat.array.skip
-//~ rfc: 0176
+//~ rfc: 0208
 
 struct Job { id: u32 }
-fn take(a: [Job; 2]) -> Job { let [x, rest @ ..] = a; x } //~ error[P0202]: cannot bind the rest by value
+fn take(a: [Job; 2]) -> Job { let [x, rest @ ..] = a; x } //~ error[P0284]: cannot bind the rest by value
 fn main() {}

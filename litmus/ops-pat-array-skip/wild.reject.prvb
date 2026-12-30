@@ -1,0 +1,9 @@
+//~ question: Can a wildcard consume a linear job without using it?
+//~ spec: ops.pat.array.skip
+//~ rfc: 0208
+//~ if-run: The second job would be lost.
+
+#[derive(!Discard)]
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> Job { let [x, _] = a; x } //~ error[P0245]: the second job is linear
+fn main() {}

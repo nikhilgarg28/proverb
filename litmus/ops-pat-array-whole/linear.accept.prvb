@@ -1,0 +1,8 @@
+//~ question: Can a pattern account for every linear element?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+#[derive(!Discard)]
+struct Job { id: u32 }
+fn take(a: [Job; 2]) -> (Job, Job) { let [x, y] = a; (x, y) }
+fn main() {}

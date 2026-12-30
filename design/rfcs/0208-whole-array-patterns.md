@@ -1,6 +1,6 @@
-# RFC 0176: Taking a whole array apart
+# RFC 0208: Taking a whole array apart
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/whole-array-patterns.md
 - **Supersedes:** none
 
@@ -9,7 +9,7 @@
 Let a by-value pattern consume an entire fixed-length array. This would
 authorize a new checked operation on a whole value. The prohibition on
 moving from an element place in `values.element.move` stays in force.
-This draft contains specification examples only.
+This proposal contains specification examples only.
 
 ## Motivation
 
@@ -29,15 +29,18 @@ partly initialized array.
 
 The pattern consumes the array once. Its parts become owned together,
 just as the parts of a tuple do. A skipped part must permit discard.
+An owned field, a variant payload and a by-value parameter can each
+supply the whole array. A parameter is named in the signature and
+destructured in the body. This proposal adds no parameter syntax.
 A borrow still names a place and an indexed move remains an error.
-See [the proposed rules](../../spec/176-proposed-whole-array-patterns.md).
+See [the proposed rules](../../spec/208-proposed-whole-array-patterns.md).
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.pat.array.whole` | `litmus/ops-pat-array-whole/pair.accept.prvb`, `litmus/ops-pat-array-whole/index.reject.prvb`, `litmus/ops-pat-array-whole/length.reject.prvb` |
-| `ops.pat.array.skip` | `litmus/ops-pat-array-skip/linear.reject.prvb`, `litmus/ops-pat-array-skip/rest.reject.prvb`, `litmus/ops-pat-array-skip/ends.accept.prvb` |
+| `ops.pat.array.whole` | `litmus/ops-pat-array-whole/field.accept.prvb`, `litmus/ops-pat-array-whole/guard.accept.prvb`, `litmus/ops-pat-array-whole/index.reject.prvb`, `litmus/ops-pat-array-whole/length.reject.prvb`, `litmus/ops-pat-array-whole/linear.accept.prvb`, `litmus/ops-pat-array-whole/nested.accept.prvb`, `litmus/ops-pat-array-whole/pair.accept.prvb`, `litmus/ops-pat-array-whole/parameter.accept.prvb`, `litmus/ops-pat-array-whole/reuse.reject.prvb`, `litmus/ops-pat-array-whole/variant.accept.prvb` |
+| `ops.pat.array.skip` | `litmus/ops-pat-array-skip/ends.accept.prvb`, `litmus/ops-pat-array-skip/linear.reject.prvb`, `litmus/ops-pat-array-skip/rest.reject.prvb`, `litmus/ops-pat-array-skip/wild.reject.prvb` |
 
 ## Interactions
 

@@ -1,0 +1,13 @@
+//~ question: Does a failed guard leave the whole input for the next arm?
+//~ spec: ops.pat.array.whole
+//~ rfc: 0208
+
+#[derive(!Discard)]
+struct Job { id: u32 }
+fn take(a: [Job; 2], choose: bool) -> (Job, Job) {
+    match a {
+        [x, y] if choose => (x, y),
+        both => { let [x, y] = both; (y, x) }
+    }
+}
+fn main() {}

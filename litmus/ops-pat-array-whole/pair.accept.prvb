@@ -1,6 +1,6 @@
 //~ question: Can a whole owned array give up both jobs?
 //~ spec: ops.pat.array.whole
-//~ rfc: 0176
+//~ rfc: 0208
 
 struct Job { id: u32 }
 fn split(a: [Job; 2]) -> (Job, Job) { let [x, y] = a; (x, y) }
