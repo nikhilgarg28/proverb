@@ -17,10 +17,10 @@
 //! alone, never on the number of threads.
 
 use crate::check::{Body, CallImpl, exprs};
-use crate::queries::ScopePerms;
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, Kind, Std, Ty, View};
+use crate::queries::ScopePerms;
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;

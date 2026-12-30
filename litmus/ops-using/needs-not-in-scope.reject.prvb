@@ -1,0 +1,26 @@
+//~ question: Does a block need what its scope lists?
+//~ spec: ops.using.needs
+//~ rfc: 0150
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+pub struct Announced { n: u32 }
+impl Scope for Announced {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = Suspend;
+    type Holds = ();
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.n)) { (0, self.n) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn f(a: &Announced) -> u32 {
+    using a as x { x } //~ error[P0224]: no local of type `Suspend`
+}
+
+fn main() {}

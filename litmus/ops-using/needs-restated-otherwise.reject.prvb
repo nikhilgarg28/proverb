@@ -1,0 +1,22 @@
+//~ question: May an implementation leave out what its trait lends?
+//~ spec: ops.using.needs
+//~ rfc: 0150
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+pub struct Quiet { n: u32 }
+impl Scope for Quiet {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = Suspend;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut) //~ error[P0200]: not the contract its trait declares
+        gives((), @(x === self.n)) { (0, self.n) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn main() {}

@@ -552,7 +552,9 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(x === self.value));
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>)
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value));
 
     fn exit<k: Lifetime>(&self) needs((), @Dead(k), &(), &mut (), &mut ());
 }
@@ -578,7 +580,9 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
 
     // the trait's contract with `entered` unfolded, which a caller at
     // this type sees
-    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>) needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(x === self.value));
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value));
 
     fn exit<k: Lifetime>(&mut self) needs((), @Dead(k), &(), &mut (), &mut ());
 }
