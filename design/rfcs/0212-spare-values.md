@@ -1,6 +1,6 @@
 # RFC 0212: Spare values, small tags and the order of fields
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/spare-values.md
 - **Supersedes:** none
 
@@ -16,7 +16,7 @@ gives them, in two steps:
 A program can declare spare values of its own types with `#[spare(..)]`, and the compiler proves the declaration. In
 Rust that is reserved to the standard library, and trusted.
 
-Accepting the RFC accepts the rules of [chapter 212](../../spec/212-proposed-spare-values.md) and the change to
+The RFC adds the rules of [chapter 212](../../spec/212-proposed-spare-values.md) and changes
 `mach.value.size`. [The build](../../issues/spare-values-build.md) has a plan of its own. It changes two earlier decisions:
 
 - RFC 0112 lets only a two-variant enum with one bare pointer drop its tag. That case stays, as one of many.
@@ -223,7 +223,7 @@ Rust.
 
 ## Unresolved questions
 
-[The issue](../../issues/spare-values.md) asks the owner to accept this text. Nothing else is open.
+None. [The issue](../../issues/spare-values.md) records the owner's acceptance.
 
 One adversarial review found ten points, all repaired: `#[spare]` on a type parameter could be unsound if another
 parameter chose the `impl`, a tag could grow without limit, and the size limit, raised alignments and some examples were

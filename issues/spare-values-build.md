@@ -6,7 +6,7 @@
 
 ## Goal
 
-[RFC 0212](../design/rfcs/0212-spare-values.md), once the owner accepts it. Read
+[RFC 0212](../design/rfcs/0212-spare-values.md), accepted 2026-12-30. Read
 [chapter 212](../spec/212-proposed-spare-values.md) first: it has the exact rule.
 [The spike](../spikes/spare-values/README.md) has it in 230 lines of Python, compared with rustc.
 
@@ -42,7 +42,9 @@ Milestones 2, 3 and 4 don't depend on each other.
 - List every proof in `std`, `foundation`, `litmus` and the examples that names a size, and every trusted body that
   assumes an offset or a tag.
 
-**Done when** the numbers and the two lists are in the log of this issue.
+**Done when** the benchmark and the two lists are in a pull request. They are in
+[PR 1089](https://github.com/nikhilgarg28/proverb/pull/1089): the lists are in its description, and
+`perf/runtime/option-match/run.py` measures again after each milestone.
 
 ### 1. One layout rule for enums
 
@@ -66,10 +68,15 @@ Milestones 2, 3 and 4 don't depend on each other.
   | generated `size-two-pointers-keep-their-enum-s-tag` | 24 | 16 |
   | `driver/tests/declared_alignment.rs`, `Option<Held<16>>` | 32 | 16 |
   | `source-runs/layout-sizes.prvb`: `Color`, `Shape`, `Small` | 4, 24, 8 | 1, 16, 4 |
+  | the same: `Option<Snap<u64>>`, `[Option<(u8, Color)>; 3]`, the `Option` of two pointers | 4, 36, 24 | 1, 6, 16 |
+  | unit tests in `codegen/src/native_layout.rs`: enums around a pointer, and `a_word_is_a_pointer_only_where_every_variant_has_one` | | see PR 1089 |
 
   Search again when PR 994 is on main. The Lean comment that an aligned pointer leaves nothing for null to be told by goes.
 - Development and release builds must agree, since a value can pass between shared and specialized code.
 - Nothing tells LLVM that a field is always in its range (`!range`, `nonnull` on loads from a struct with a proof field).
+  Today a load of a `bool` has a `!range`. Reading the variant of an `Option<bool>` must load a plain integer instead.
+- The compiler's own types keep their layout: the result that C sees (`CResult`, `CPayload`), whose union is marked internal
+  today, and the record of a thread's job. They need an explicit fixed layout before milestone 4 orders fields.
 
 **Done when**
 
@@ -117,6 +124,10 @@ no slower than before.
 
 ## What is easy to get wrong
 
+- **Spare values around the end of a tag.** If the first variants can't exist, the numbers in use start above 0, and the
+  spare ones wrap around from the largest number to 0. Subtracting the first number and masking handles it. Lean, the
+  kernel, the records and the backends must all count this way.
+- **The spike is not the rule.** It has no 32-bit targets and no size limit. Where it is silent, the chapter counts.
 - **The order of the tie rules.** A simpler order of fields differed from rustc for 23 of 3,200 types.
 - **Drop and moves.** Moving out of a payload leaves its bytes, so drop flags must not be derived from them.
 - **A payload with no bytes.** Its variant still needs a spare value or a tag.
@@ -142,3 +153,8 @@ each example starts to pass.
 ### 2026-12-30, project thread
 
 Written with the RFC, at the owner's request. Nothing is built.
+
+### 2026-12-30, PR 1089
+
+Milestone 0. Reading the variant in shared code takes 18 to 19 ns with everything around the call, and 3.4 to 3.6 ns in
+specialized code. The lists of tests and of assumptions grew, and this plan with them.

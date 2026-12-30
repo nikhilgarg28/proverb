@@ -1,7 +1,8 @@
 # Do enums, tags and fields take the space that they take in Rust?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0212, accepted 2026-12-30
 - **Blocks:** [the build](spare-values-build.md)
 - **Rules:** `layout.spare`, `layout.spare.declare`, `layout.spare.param`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`, `types.enum`, `syntax.attr`, `mod.spec.fields`
 
@@ -21,3 +22,8 @@ name the size of an enum or a struct change, and that a later change to the rule
 The owner asked for Rust's optimization, was "okay with us relying on proofs", and was "not happy with restrictions that
 don't exist in rust like only variant holding data". Then asked for this RFC, with small tags and with the order of
 fields as step two, and for an implementation plan.
+
+### 2026-12-30, project thread, 20:54Z
+
+The owner accepted RFC 0212: "Yep sg", to a message that asked for the acceptance of RFC 0212 in PR 1083 and for the
+`expectation-change` label.

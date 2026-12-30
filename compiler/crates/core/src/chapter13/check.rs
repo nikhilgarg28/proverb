@@ -5739,6 +5739,31 @@ fn projected_param(
     value
 }
 
+/// Check the graph of names before instantiating any bounds. Even a
+/// depth limit permits exponentially many applications of a cyclic trait.
+fn supertraits_acyclic(p: &Program) -> Chk<()> {
+    // Missing supertraits are diagnosed by trait_bounds_ok.
+    let edges: Vec<Vec<usize>> = p
+        .traits
+        .iter()
+        .map(|t| {
+            t.supers
+                .iter()
+                .filter_map(|s| super::lookup::position(&p.traits, &s.r#trait))
+                .collect()
+        })
+        .collect();
+    if let Some(i) = proverb_work::graph::on_cycle(&edges)
+        .iter()
+        .position(|&cycle| cycle)
+    {
+        let name = &p.traits[i].name;
+        let detail = format!("{name} is its own supertrait");
+        return Err(CoreError::new(Rule::CheckTrait, detail).in_decl(name));
+    }
+    Ok(())
+}
+
 /// The rules for trait declarations and their defaults (`core.check.trait`),
 /// except for the defaults of the checked prefix. [`impl_ok`] has those for
 /// implementations.
@@ -5897,6 +5922,7 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                 t.name
             );
         }
+        let mut closure = Vec::new();
         for s in &t.supers {
             if declared(&p.traits, &s.r#trait).is_none() {
                 fail!(
@@ -5906,20 +5932,15 @@ fn trait_bounds_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Chk<
                     t.name
                 )
             }
-            if k.bound_closure(st, &s.r#trait).iter().any(|x| *x == t.name) {
+            // Name lookup reaches the first declaration. Keep checking
+            // each row's own bounds even if another row has the same name.
+            let inherited = k.bound_closure(&s.r#trait);
+            if inherited.iter().any(|x| *x == t.name) {
                 fail!(Rule::CheckTrait, "{} is its own supertrait", t.name)
             }
+            closure.extend(inherited);
         }
         // the dictionaries its interface takes are of its supertraits
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        let closure: Vec<Name> = t
-            .supers
-            .iter()
-            .flat_map(|s| k.impls().closure_at(st, &me, s))
-            .map(|b| b.r#trait)
-            .collect();
         for s in &t.super_dicts {
             if !closure.contains(&s.r#trait) {
                 fail!(
@@ -10437,6 +10458,17 @@ fn check_program_bodies(
             )
         })?),
     };
+    // Both live replacement and a full check can expand bounds, even
+    // while reporting a snapshot error. Only reuse a successful check
+    // when the shared trait table is unchanged.
+    let same_traits = session
+        .as_deref()
+        .and_then(|live| live.previous.as_ref())
+        .and_then(|old| old.environment.traits.client_changes(&p.traits))
+        .is_some_and(|changes| changes.is_empty());
+    if !same_traits {
+        supertraits_acyclic(p)?;
+    }
     if let Some(live) = session.as_deref_mut()
         && let Some(result) = live.replace_runtime(st, p, filling, library, threads)
     {

@@ -1,0 +1,85 @@
+//~ exit 42
+// Three threads sleep at one word until it is opened, and one wake reaches
+// them all.
+use std::alloc::Malloc;
+use std::sync::{Acquire, Arc, Atomic, Release};
+use std::task::{wait_until_woken, wake_all};
+use std::thread::{Current, Job, Thread, ThreadId, spawn};
+
+#[derive(!Discard)]
+struct Passes {
+    gate: Arc<Atomic<u32>>,
+    number: u32,
+    deadlock: Deadlock,
+}
+
+impl Job for Passes {
+    type Output = (u32, Arc<Atomic<u32>>);
+
+    fn run<t: ThreadId>(self) -> (u32, Arc<Atomic<u32>>) needs(&Current<t>, &mut Suspend) {
+        let Passes { gate, number, deadlock } = self;
+        let _right = &deadlock;
+        while gate.get().load(Acquire {}) == 0 {
+            wait_until_woken(&gate.get(), 0);
+        }
+        (number, gate)
+    }
+}
+
+fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
+    match gate.into_inner() {
+        Some(n) => {
+            let _ = n.into_inner();
+        }
+        None => {},
+    }
+}
+
+fn finish(started: Result<Thread<(u32, Arc<Atomic<u32>>)>, Passes>) -> u32
+    needs(&Heap, m: &mut Malloc, &mut Suspend)
+{
+    match started {
+        Ok(thread) => {
+            let (number, gate) = thread.join();
+            end(gate);
+            number
+        }
+        Err(job) => {
+            let Passes { gate, number: _, deadlock: _ } = job;
+            end(gate);
+            0
+        },
+    }
+}
+
+fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    match Atomic::new(0u32) {
+        Err(_n) => 1,
+        Ok(n) => match Arc::new(n) {
+            Err(n) => {
+                let _ = n.into_inner();
+                2
+            }
+            Ok(gate) => {
+                let a =
+                    spawn(
+                        Passes { gate: gate.clone(), number: 10, deadlock: deadlock.duplicate() },
+                    );
+                let b =
+                    spawn(
+                        Passes { gate: gate.clone(), number: 12, deadlock: deadlock.duplicate() },
+                    );
+                let c =
+                    spawn(
+                        Passes { gate: gate.clone(), number: 20, deadlock: deadlock.duplicate() },
+                    );
+                gate.get().store(1, Release {});
+                wake_all(&gate.get());
+                let (x, y, z) = (finish(a), finish(b), finish(c));
+                end(gate);
+                x.wrapping_add(y).wrapping_add(z)
+            },
+        },
+    }
+}

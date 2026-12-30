@@ -1,0 +1,13 @@
+{
+  "question": "Is a type accepted whose size would need itself, if nothing names the type at those arguments?",
+  "spec": [
+    "core.check.const.order",
+    "const.eval.order"
+  ],
+  "rfc": "0213",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Tr2 { type Z; }\ntrait Tr { type Un: Tr2; }\nstruct W<D> { d: D }\nimpl<D: Tr> W<D> { const H: usize = if size_of<<D::Un as Tr2>::Z>() == 0 { 1 } else { 0 }; }\nstruct Buf<D: Tr> { b: [u8; W<D>::H] }\nstruct E<D> { d: D }\nimpl<D: Tr> Tr2 for E<D> { type Z = Buf<D>; }\nstruct Unit {}\nimpl Tr for Unit { type Un = E<Unit>; }\nfn main() -> u32 { 0 }\n"
+  }
+}

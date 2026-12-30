@@ -10,7 +10,7 @@ and adds `mach.value.size`, and
 `corp.owns`, and
 [RFC 0166](../design/rfcs/0166-cells-record-the-exact-type.md) (accepted, not built) has
 `mach.model` name the exact type, and
-[RFC 0212](../design/rfcs/0212-spare-values.md) (proposed) changes `mach.value.size`.** Until they are
+[RFC 0212](../design/rfcs/0212-spare-values.md) (accepted, not built) changes `mach.value.size`.** Until they are
 built, chapter 9 stays in force.
 
 r[mach.model]
