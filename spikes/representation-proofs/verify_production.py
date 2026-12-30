@@ -104,6 +104,8 @@ def mutants(tmp):
          "owner : Writer S.Vs (lower t) A) (view : Writer S.Vs (lower y.ty) B)\n    (any : owner.toReader.Any)",
          "owner : Reader S.Vs (lower t) A) (view : Writer S.Vs (lower y.ty) B)\n    (any : owner.Any)",
          "Reader.exact"),
+        ("ByteCertificate", "src.read bytes = some a ∧ dst.read bytes = some b",
+         "src.read bytes = some a ∧ dst.read [] = some b", "Application type mismatch"),
         ("MoveForwarder", "tmp == rhs", "tmp == tmp", "did not evaluate to `true`"),
     ]
     for i, (module, old, new, expected) in enumerate(cases):

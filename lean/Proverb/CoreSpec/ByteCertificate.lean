@@ -36,6 +36,26 @@ theorem common_bytes {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
   rw [src.exact bs a source]
   exact target
 
+/-- Interpret the exact selector supplied by Foundation's byte_move.
+Only the selected reading needs a target. The protected occurrence
+checks come from class eligibility, never from successful validation. -/
+theorem request_common {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
+    (dst : Reader S.Vs (lower u) B) (a : A) (bytes : List AByte) (post : B → Prop)
+    (left : x.val = src.repr a)
+    (size : S.Vs.size (lower x.ty) = S.Vs.size (lower u))
+    (free : issued x.repr.read x.plan = [])
+    (selected : ∃ b, (src.read bytes = some a ∧ dst.read bytes = some b) ∧
+      post b ∧ ∀ c, post c → b = c)
+    (realize : ∀ b, post b → ∃ y : Endpoint P S D lower caller,
+      y.ty = u ∧ y.val = dst.repr b ∧ issued y.repr.read y.plan = []) :
+    Request x u (fun v => ∃ b, post b ∧ v = dst.repr b) := by
+  obtain ⟨b,⟨source,target⟩,ok,one⟩ := selected
+  obtain ⟨z,ty,val,clear⟩ := realize b ok
+  have move := common_bytes src dst left val ty size free clear source target
+  refine ⟨z,ty,move,⟨b,ok,val⟩,?_⟩
+  rintro _ ⟨c,hc,rfl⟩
+  rw [← one c hc,val]
+
 /-- A replacement through a byte view must restore the owner, even
 when the selected target was only a subset of the owner's possible
 values. A total owner reader supplies existence. Its Writer law makes
