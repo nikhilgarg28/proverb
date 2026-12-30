@@ -1,0 +1,13 @@
+{
+  "question": "Do two constants with the same text give one type, and is the parameter a handle?",
+  "spec": [
+    "core.check.static-addr",
+    "core.check.const.arg"
+  ],
+  "rfc": "0211",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "const A: Static<str> = \"north\";\nconst B: Static<str> = \"north\";\nstruct Named<const NAME: Static<str>> {}\nfn name<const NAME: Static<str>>(n: &Named<NAME>) -> Static<str> { NAME }\nfn same(n: Named<A>) -> Named<B> { n }\nfn main() -> u32 {\n    let n: Named<A> = Named {};\n    let t = name(&n);\n    if t.len() == 5 { 0 } else { 1 }\n}\n"
+  }
+}

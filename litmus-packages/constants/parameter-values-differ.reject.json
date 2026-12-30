@@ -13,6 +13,6 @@
   },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "#[derive(Copy, Literal, Structural)]\nenum Unit { Meter, Foot }\nstruct Length<const U: Unit> { n: u32 }\nstruct Flag<const ON: bool, const C: char> {}\nfn feet(a: Length<{ Unit::Meter }>) -> Length<{ Unit::Foot }> { a }\nfn main() {}\n"
+    "app/src/main.prvb": "#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Literal, Structural)]\nenum Unit { Meter, Foot }\nstruct Length<const U: Unit> { n: u32 }\nfn feet(a: Length<{ Unit::Meter }>) -> Length<{ Unit::Foot }> { a }\nfn main() {}\n"
   }
 }

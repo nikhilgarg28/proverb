@@ -651,16 +651,20 @@ is not a logical member. The core refuses a model whose path to a constant has a
 as `const.impl.projected` says.
 
 r[core.syntax.const.arg]
-A const parameter in the core has a type, and the argument for it is one of:
+A const parameter in the core has a type. The type names no generic parameter, holds no proof and no logical field, and is
+declared before the declaration that has the parameter. The argument is one of:
 
 - a closed value of that type, which is a scalar, a text, a handle to static data, or a
-  tuple, array, struct or enum variant of such values;
+  tuple, array, repeated value, struct or enum variant of such values;
 - a const parameter in scope of the same type.
 
 The length of an array type is a const argument of type `usize`. The term of a value is its snapshot, and the term of a parameter is
 a variable of type `Snap<T>`.
 
 r[core.check.const.arg]
-Two const arguments are the same when they are equal as written: scalars by value, a text by its bytes, a handle by
-what it points to, any other value part by part, and a parameter only as itself. The proofs in a value are checked where the value
-stands and are not compared. No proof makes two arguments the same.
+Two const arguments are the same when they are equal as values: scalars by value, a text by its bytes, a handle by
+what it points to, any other value part by part, where a repeated value is its elements, and a parameter only as itself.
+No proof makes two arguments the same.
+
+`core.check.static-addr`, revised in one point: a const parameter or a const argument of type `static T` is also an operand of that
+type. Its address is that of a static with this content, and which one is not specified.
