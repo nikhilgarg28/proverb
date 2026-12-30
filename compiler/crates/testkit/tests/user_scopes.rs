@@ -167,7 +167,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
             "let _ = eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
             "P0316",
         ),
-        ("while go { let _ = eat<t>(go); break; } x.v", "P0316"),
+        ("while go { let _ = eat<t>(go); break; } x.v", "P0311"),
         ("if go { let _ = eat<t>(go); } x.v", "P0311"),
         (
             "let _ = eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
