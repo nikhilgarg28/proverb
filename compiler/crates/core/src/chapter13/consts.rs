@@ -4,7 +4,8 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
-use super::functions::Body;
+use super::foreign::Foreign;
+use super::functions::{Body, Functions};
 use super::kernel::{lead, usize_max};
 use super::lookup::declared;
 use super::naming::Table;
@@ -16,15 +17,32 @@ use proverb_store::terms::Store;
 /// What a body writes where a type or a const argument stands.
 pub(super) enum Written<'t> {
     Ty(&'t Ty),
+    /// The `usize`th type argument to the function named.
+    Argument(&'t str, usize, &'t Ty),
     /// The length of `[o; n]`.
     Const(&'t Len),
 }
 
+impl<'t> Written<'t> {
+    pub(super) fn ty(&self) -> Option<&'t Ty> {
+        match self {
+            Self::Ty(t) | Self::Argument(_, _, t) => Some(t),
+            Self::Const(_) => None,
+        }
+    }
+}
+
 type Visit<'f, 't> = &'f mut dyn FnMut(Written<'t>);
 
+fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
+    for (i, t) in types.iter().enumerate() {
+        f(Written::Argument(callee, i, t));
+    }
+}
+
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
-    if let Operand::FnAddr { types, .. } = o {
-        types.iter().for_each(|t| f(Written::Ty(t)));
+    if let Operand::FnAddr { g, types, .. } = o {
+        type_arguments(g, types, f);
     }
 }
 
@@ -37,9 +55,12 @@ fn arguments<'t>(args: &'t [Arg], f: Visit<'_, 't>) {
 }
 
 fn target<'t>(t: &'t Target, f: Visit<'_, 't>) {
-    t.types.iter().for_each(|t| f(Written::Ty(t)));
-    if let Callee::Member { args, .. } = &t.callee {
-        args.iter().for_each(|t| f(Written::Ty(t)));
+    match &t.callee {
+        Callee::Fn { g } => type_arguments(g, &t.types, f),
+        Callee::Member { args, .. } => {
+            let types = t.types.iter().chain(args);
+            types.for_each(|t| f(Written::Ty(t)));
+        }
     }
 }
 
@@ -160,7 +181,7 @@ impl Stmt {
     /// The types this body writes, in order.
     pub fn written_types<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
         written(self, &mut |w| {
-            if let Written::Ty(t) = w {
+            if let Some(t) = w.ty() {
                 f(t);
             }
         });
@@ -219,7 +240,7 @@ impl<'p> Consts<'p> {
                 None => all(args),
             },
             Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.ty(scope, ret)
             }
             Ty::Any { binders, body, .. } => {
@@ -323,8 +344,10 @@ impl<'p> Consts<'p> {
         written(body, &mut |w| {
             ok = ok
                 && match w {
-                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
-                    Written::Ty(t) => self.ty(scope, t),
+                    Written::Ty(Ty::Const { arg })
+                    | Written::Argument(_, _, Ty::Const { arg })
+                    | Written::Const(arg) => self.arg(scope, arg),
+                    Written::Ty(t) | Written::Argument(_, _, t) => self.ty(scope, t),
                 }
         });
         match ok {
@@ -345,21 +368,27 @@ fn misplaced() -> CoreError {
 }
 
 /// The error of a program whose check ended with `error`: the written
-/// constants of `bodies` are checked before anything else about them, so a
-/// misplaced one is reported first. A check that succeeds has looked at them
-/// where it read each body.
+/// constants of `bodies`, and then where they have a foreign object, are
+/// checked before anything else about them, so a misplaced one is reported
+/// first. A check that succeeds has looked at both where it read each body.
 pub(super) fn first_error<'p>(
     p: &'p Program,
+    functions: &Functions<'p>,
     bodies: impl IntoIterator<Item = Body<'p>>,
     error: CoreError,
 ) -> CoreError {
-    let consts = Consts::of(p);
-    let misplaced = |job: Body<'p>| {
-        let checked = consts.body(&job.sig.type_params, &job.body.read());
-        checked.err().map(|e| e.in_decl(job.name))
-    };
-    let mut bodies = bodies.into_iter().filter(|job| !job.checked);
-    bodies.find_map(misplaced).unwrap_or(error)
+    let (consts, foreign) = (Consts::of(p), Foreign::of(p));
+    let mut misplaced = None;
+    for job in bodies.into_iter().filter(|job| !job.checked) {
+        let (scope, body) = (&job.sig.type_params, job.body.read());
+        if let Err(e) = consts.body(scope, &body) {
+            return e.in_decl(job.name);
+        }
+        if misplaced.is_none() {
+            misplaced = foreign.body(functions, job.name, scope, &body).err();
+        }
+    }
+    misplaced.unwrap_or(error)
 }
 
 /// `core.check.const` for every type that the declarations of the program
@@ -368,22 +397,36 @@ pub(super) fn first_error<'p>(
 /// What a body writes is checked with the body ([`Consts::body`]).
 pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let consts = Consts::of(p);
+    rows_after(p, base).try_for_each(|(table, i)| consts.row(st, table, i))?;
+    signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(name, sig))
+}
+
+/// The types, statics, traits and implementations the program declares after
+/// those of `base`.
+pub(super) fn rows_after(
+    p: &Program,
+    base: Option<&Program>,
+) -> impl Iterator<Item = (Table, usize)> {
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
-    for (table, rows) in [
+    [
         (Table::Struct, after(|b| b.structs.len())..p.structs.len()),
         (Table::Enum, after(|b| b.enums.len())..p.enums.len()),
         (Table::Static, after(|b| b.statics.len())..p.statics.len()),
         (Table::Trait, after(|b| b.traits.len())..p.traits.len()),
         (Table::Impl, after(|b| b.impls.len())..p.impls.len()),
-    ] {
-        rows.into_iter()
-            .try_for_each(|i| consts.row(st, table, i))?;
-    }
+    ]
+    .into_iter()
+    .flat_map(|(table, rows)| rows.map(move |i| (table, i)))
+}
+
+/// The signatures of the functions the program declares after those of
+/// `base`.
+pub(super) fn signatures_after<'p>(
+    p: &'p Program,
+    base: Option<&Program>,
+) -> impl Iterator<Item = (&'p str, &'p FnSig)> {
+    let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     let ordinary = p.fns.iter().skip(after(|b| b.fns.len()));
     let erased = p.erased_fns.iter().skip(after(|b| b.erased_fns.len()));
-    let sigs = (ordinary.map(|(n, s)| (n, s))).chain(erased.map(|(n, (s, _))| (n, s)));
-    for (name, sig) in sigs {
-        consts.signature(name, sig)?;
-    }
-    Ok(())
+    (ordinary.map(|(n, s)| (n.as_str(), s))).chain(erased.map(|(n, (s, _))| (n.as_str(), s)))
 }

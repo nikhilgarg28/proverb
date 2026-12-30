@@ -159,6 +159,8 @@ pub enum Rule {
     MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
+    #[serde(rename = "foreign.object.foreign")]
+    ForeignObject,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "types.class.phantom")]
@@ -246,6 +248,7 @@ impl Rule {
             Rule::GenRecursion => "gen.recursion",
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
+            Rule::ForeignObject => "foreign.object.foreign",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",

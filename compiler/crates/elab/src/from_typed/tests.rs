@@ -683,6 +683,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -721,6 +722,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 (
@@ -1186,6 +1188,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(&*body_of(&p, "app::ignore")).unwrap();
@@ -1214,6 +1217,7 @@ fn generic_opt() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
@@ -1223,6 +1227,7 @@ fn generic_opt() -> t::TypedDecl {
                 maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants: vec![
                 ("None".into(), vec![]),
@@ -1277,6 +1282,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[e, d]);
     let text = show(&body_of(&p, "app::ignore"));
@@ -1310,6 +1316,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
@@ -1327,6 +1334,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -1402,6 +1410,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     let p = checks(&[d]);
     let text = serde_json::to_string(&*body_of(&p, "app::id")).unwrap();
@@ -1421,6 +1430,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     }];
     d
 }
@@ -1534,6 +1544,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         maybe_local: false,
         copy: false,
         logical: false,
+        maybe_foreign: false,
     };
     let st = t::TypedDecl {
         type_impls: Vec::new(),
@@ -1551,6 +1562,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -1628,6 +1640,7 @@ fn generic_choice() -> t::TypedDecl {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
@@ -1637,6 +1650,7 @@ fn generic_choice() -> t::TypedDecl {
                 maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             variants,
             logical: false,
@@ -1959,6 +1973,7 @@ fn a_trait_and_its_implementation_reach_core() {
                 maybe_local: false,
                 copy: false,
                 logical: false,
+                maybe_foreign: false,
             }],
             generic: vec![],
             params: vec![t::Param {
@@ -3146,6 +3161,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Enum(t::EnumDecl {
+                tag: None,
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     r#const: false,
@@ -3155,6 +3171,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                     maybe_local: false,
                     copy: false,
                     logical: false,
+                    maybe_foreign: false,
                 }],
                 variants: vec![
                     ("None".into(), vec![]),
@@ -3183,6 +3200,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         (
             path,
             t::DeclKind::Struct(t::StructDecl {
+                foreign_object: false,
                 ambient: false,
                 merged: false,
                 c_abi: false,
@@ -3495,6 +3513,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -3588,6 +3607,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         tys: b.tys.clone(),
         terms: vec![],
         kind: t::DeclKind::Struct(t::StructDecl {
+            foreign_object: false,
             ambient: false,
             merged: false,
             c_abi: false,
@@ -3676,6 +3696,7 @@ fn nats_decl() -> t::TypedDecl {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Enum(t::EnumDecl {
+            tag: None,
             type_params: vec![],
             variants: vec![
                 ("Nil".into(), vec![]),
@@ -4048,6 +4069,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         copy: false,
         phantom: false,
         maybe_linear: false,
+        maybe_foreign: false,
         maybe_local: false,
     };
     let st = &mut c::new_store();
@@ -4074,6 +4096,7 @@ fn semantic_holding_keeps_issuer_binding_seal_and_erasure() {
         own: None,
         phantom: true,
         sealed: Some("lib".into()),
+        foreign: false,
         align: None,
         order: None,
     };

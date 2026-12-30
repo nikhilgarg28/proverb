@@ -5,7 +5,7 @@
 use foundation::corp::{Claim, Corp, State};
 use foundation::logical::Snap;
 
-use "pool.h" {
+import c "pool.h" {
     trusted "pool_state: a claim to any state at any index"
     fn pool_state<K: ?Discard + Corp, I: Logical, G: ?Discard + State<K::Stake, I>, i: I, now: Snap<G>>()
         -> Claim<K, I, G, i>; //~ error[P0290]: `Claim`

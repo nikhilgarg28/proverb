@@ -243,6 +243,7 @@ impl Runner {
                                 functions.push((offset, gate.to_hex().to_string()));
                             }
                             Reference::Static(id) => tables.push((offset, image_symbol(p, id))),
+                            Reference::ForeignFn(_) => return Err(native::NO_FOREIGN_FN.into()),
                         }
                         Ok(())
                     })

@@ -11,6 +11,7 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "declarations of C code are written in `import c`"
+    "contains": "declarations of C code are written in `import c`",
+    "stage": "syntax"
   }
 }

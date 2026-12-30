@@ -10,9 +10,6 @@
     "app/src/sum.h": "#include <stddef.h>\n#include <stdint.h>\nint64_t sum(const int32_t *xs, size_t n);\n",
     "app/src/lib.prvb": "import c \"sum.h\" {\n    trusted \"adds the items\"\n    fn sum(xs: &mut [i32]) -> i64;\n}\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`&mut [i32]` does not match `const int32_t *`"
