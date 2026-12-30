@@ -22,8 +22,8 @@ use std::{
     ptr::NonNull,
     slice,
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -50,7 +50,10 @@ const _: () = assert!(RUNTIME_GATES.is_multiple_of(arch::PAGE));
 const _: () = assert!(FIRST_BODY.is_multiple_of(arch::PAGE));
 const _: () = assert!(TEXT.is_multiple_of(arch::ALIAS as u64));
 
-pub(crate) const IMAGE_SLOTS_SIZE: usize = SLOTS_SIZE as usize + 8;
+/// See [`ImageSlots`].
+pub(crate) const IMAGE_SLOTS_SIZE: usize = SLOTS_SIZE as usize + 8 + 4 * LISTED;
+/// A function is on the list of an image at most twice.
+const LISTED: usize = 2 * FUNCTIONS as usize;
 
 fn runtime_gate(position: usize) -> u64 {
     TEXT + RUNTIME_GATES + position as u64 * GATE
@@ -119,55 +122,108 @@ pub(crate) fn write_slots(slots: &[[u8; 8]]) -> Result<OwnedFd> {
     memory::data_of(slots.as_flattened())
 }
 
-/// Where the functions of one image are. After the slots comes how many of
-/// them can be in use, for runs that have slots of their own.
-pub(crate) struct Slots(Shared<OwnedFd>);
+/// What is in the memory for the slots of an image, see [`Slots`].
+#[derive(Clone, Copy)]
+pub(crate) struct ImageSlots<'a> {
+    pub slots: &'a [AtomicU64],
+    /// How many functions are on the list.
+    pub listed: &'a AtomicU64,
+    pub list: &'a [AtomicU32],
+}
+
+impl ImageSlots<'_> {
+    /// # Safety
+    /// [`IMAGE_SLOTS_SIZE`] bytes are mapped there, at the start of a page, for
+    /// as long as the result is used, and only ever used as these atomics.
+    pub unsafe fn at(start: NonNull<u8>) -> Self {
+        // SAFETY: As the caller says. Each part is aligned.
+        unsafe {
+            let listed = start.add(SLOTS_SIZE as usize);
+            Self {
+                slots: slice::from_raw_parts(start.cast().as_ptr(), FUNCTIONS as usize),
+                listed: listed.cast().as_ref(),
+                list: slice::from_raw_parts(listed.add(8).cast().as_ptr(), LISTED),
+            }
+        }
+    }
+}
+
+/// Where the functions of one image are.
+///
+/// Runs that have slots of their own follow a list of the functions whose slot
+/// changed: when it first led somewhere, and when it first led to a body. A
+/// function is on it before others can see the first, and after the second.
+pub(crate) struct Slots {
+    memory: Shared<OwnedFd>,
+    /// How long the list is, for the one thread that changes slots.
+    listed: Mutex<usize>,
+}
 
 impl Slots {
     pub fn new() -> Result<Self> {
         let size = IMAGE_SLOTS_SIZE;
         let (handle, start) = memory::data(size)?;
-        Ok(Self(Shared {
-            handle,
-            start,
-            size,
-        }))
+        Ok(Self {
+            memory: Shared {
+                handle,
+                start,
+                size,
+            },
+            listed: Mutex::default(),
+        })
     }
 
     pub fn fd(&self) -> &OwnedFd {
-        &self.0.handle
+        &self.memory.handle
     }
 
     fn slot(&self, function: u32) -> &AtomicU64 {
         assert!(u64::from(function) < FUNCTIONS);
-        &self.words()[function as usize]
+        &self.image().slots[function as usize]
     }
 
-    fn words(&self) -> &[AtomicU64] {
-        // SAFETY: Aligned words of the mapping, which are only ever used as
-        // atomics here and read by the processes that run the code.
-        unsafe { slice::from_raw_parts(self.0.start.cast().as_ptr(), IMAGE_SLOTS_SIZE / 8) }
+    fn image(&self) -> ImageSlots<'_> {
+        // SAFETY: The mapping is that large, and the processes that run the
+        // code use it in the same way.
+        unsafe { ImageSlots::at(self.memory.start) }
     }
 
-    fn used(&self, function: u32) {
+    /// No other thread changes a slot until this is dropped.
+    fn listed(&self) -> MutexGuard<'_, usize> {
+        self.listed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn list(&self, length: &mut usize, function: u32) {
         if arch::OWN_SLOTS {
-            self.words()[FUNCTIONS as usize].fetch_max(u64::from(function) + 1, Ordering::Release);
+            let image = self.image();
+            image.list[*length].store(function, Ordering::Relaxed);
+            *length += 1;
+            image.listed.store(*length as u64, Ordering::Release);
         }
     }
 
     /// Calls of the function lead here until it has an address.
     pub fn expect(&self, function: u32, entry: u64) {
-        self.used(function);
-        let _ =
-            (self.slot(function)).compare_exchange(0, entry, Ordering::Release, Ordering::Relaxed);
+        let mut length = self.listed();
+        let slot = self.slot(function);
+        if slot.load(Ordering::Relaxed) == 0 {
+            self.list(&mut length, function);
+            slot.store(entry, Ordering::Release);
+        }
     }
 
     /// From now on every process calls this body, also one that runs
     /// already, unless it has slots of its own. All of the body has to be
-    /// written. Returns the slot's value until now.
-    pub fn publish(&self, function: u32, body: u64) -> u64 {
-        self.used(function);
-        self.slot(function).swap(body, Ordering::AcqRel)
+    /// written. Returns whether calls of the function led nowhere until now, or
+    /// to this entry.
+    pub fn publish(&self, function: u32, body: u64, entry: u64) -> bool {
+        let mut length = self.listed();
+        let before = self.slot(function).swap(body, Ordering::AcqRel);
+        let first = before == 0 || before == entry;
+        if first {
+            self.list(&mut length, function);
+        }
+        first
     }
 
     pub fn get(&self, function: u32) -> u64 {
@@ -729,4 +785,39 @@ pub(crate) unsafe fn map_runtime(
 pub(crate) unsafe fn map_slots(slots: impl AsFd) -> Result<()> {
     // SAFETY: As the caller says.
     unsafe { memory::map_data(slots, SLOTS, SLOTS_SIZE) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs that follow the list miss no change, and it has room for all.
+    #[test]
+    fn a_function_is_listed_when_it_leads_somewhere_and_when_it_has_a_body() -> Result<()> {
+        const ENTRY: u64 = 1;
+        let slots = Slots::new()?;
+        let list = || {
+            let image = slots.image();
+            let length = image.listed.load(Ordering::Acquire) as usize;
+            let list = image.list[..length].iter();
+            list.map(|at| at.load(Ordering::Relaxed))
+                .collect::<Vec<_>>()
+        };
+        let listed = |all: &[u32]| {
+            if arch::OWN_SLOTS {
+                all.to_vec()
+            } else {
+                vec![]
+            }
+        };
+        slots.expect(7, ENTRY);
+        slots.expect(7, ENTRY);
+        assert_eq!((slots.get(7), list()), (ENTRY, listed(&[7])));
+        assert!(slots.publish(7, 20, ENTRY) && slots.publish(5, 30, ENTRY));
+        assert!(!slots.publish(7, 20, ENTRY) && !slots.publish(5, 40, ENTRY));
+        slots.expect(5, ENTRY);
+        assert_eq!((slots.get(7), slots.get(5)), (20, 40));
+        assert_eq!(list(), listed(&[7, 7, 5]));
+        Ok(())
+    }
 }
