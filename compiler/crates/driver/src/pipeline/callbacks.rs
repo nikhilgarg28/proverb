@@ -1678,20 +1678,29 @@ pub(super) fn lower(
         busy.insert(id);
         edits[slot].extend(found);
     }
-    // One without a body, in a trait or a specification, changes as well.
+    // Functions that take a closure and don't have their interface yet. One
+    // without a body, in a trait or a specification, changes as well.
+    let mut pending = HashSet::new();
     for &id in scope.functions {
         let f = signature(&checked.sigs, id);
-        if f.logic || f.erase || busy.contains(&id) || !parameters::declares(resolved, f) {
+        if f.logic || f.erase || !parameters::declares(resolved, f) {
+            continue;
+        }
+        if busy.contains(&id) {
+            pending.insert(id);
             continue;
         }
         if let Some(edit) = parameters::lower(round, f) {
             edits[slot(f.file)].push(edit);
+            pending.insert(id);
         }
         busy.insert(id);
     }
     let last = each(&|id, f, body| {
         let mut edits: Vec<Edit> = Vec::new();
-        if busy.contains(&id) {
+        // The closures of a function wait until all that it calls are ready.
+        // Their names then do not depend on what was expanded before.
+        if busy.contains(&id) || body.calls.values().any(|c| pending.contains(&c.function)) {
             return edits;
         }
         let file = resolved.world.file(f.file);
