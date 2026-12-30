@@ -1,7 +1,8 @@
 {
   "question": "May a function body, a contract and an implementation with known types use a constant of an associated type of a type parameter?",
   "spec": [
-    "const.impl.projected"
+    "const.impl.projected",
+    "core.check.trait.acyclic"
   ],
   "rfc": "0210",
   "entry": "app",

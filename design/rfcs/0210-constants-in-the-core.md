@@ -11,7 +11,8 @@ back. The compiler builds a constant from logic fns, functions and implementatio
 for constants in traits on a decision card on 2026-12-30.
 
 Two rules about the core are replaced, and one rule is added: an initializer in generic code may not name a constant of
-an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that, and one of its accepted examples becomes a rejected one. Accepting this RFC authorizes the builds in pull requests 918 and 1068.
+an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that, and one of its accepted examples becomes a rejected one. `core.check.trait.acyclic` also counts
+run-time constants where a trait is required as a supertrait. Accepting this RFC authorizes the builds in pull requests 918 and 1068.
 
 ## Motivation
 
@@ -83,9 +84,20 @@ impl Int for X { const FLAG: bool = false; type Unsigned = Wide<X>; .. }        
 So an initializer in generic code may not name `C::Unsigned::FLAG`, nor any constant by a path with such a type in it, such as
 `Pad<C::Unsigned>::SIZE`. The new rule is `const.impl.projected`. The error is at that name, in the package that writes it.
 
-Then a model reads constants only of its own type parameters, or of types made from them. The build has to back this up: it starts with a small Lean
-model of implementations and proves there that every constant has a value. If that fails, the rule gets stricter in another RFC before anything
-relies on it. Until then it is an argument on paper.
+That leaves one more way around a circle, through a supertrait:
+
+```proverb-loose
+trait Q<T, A>: R<T, T, S<A>> {}
+impl<T, A> P<T, S<A>> for W where W: Q<T, A> { const K: bool = !<W as R<T, T, S<A>>>::J; }
+impl<B, A> R<Loop, B, S<A>> for W where W: Q<B, A> { const J: bool = <W as P<B, S<A>>>::K; }
+impl Q<Loop, U> for W {}          // needs `W: R<Loop, Loop, S<U>>`, which needs `W: Q<Loop, U>`
+```
+
+`core.check.trait.acyclic` refuses the last line already if `R` has a law. Now it does so too if `R` has a run-time constant. It only counts a constant
+where a trait is required as a supertrait or in a `where` clause, so `type Unsigned = u32` stays fine.
+
+A small [Lean model](../../spikes/constant-values/README.md) proves that with these two rules every constant can be worked out (`all_work`), and that the
+program above has no values (`loop_fails`). It assumes that evidence is a finite tree, as chapter 99 asks.
 
 `C::FLAG`, a function body or a contract that names `C::Unsigned::FLAG`, and `<u32 as Int>::Unsigned::FLAG` all stay allowed. The compiler doesn't support
 `C::Unsigned::FLAG` in an initializer today. It does build some initializers that the rule refuses, where a trait's argument is an associated type:
@@ -113,6 +125,7 @@ The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
 | `core.syntax.const.item` | `litmus-packages/constants/core-order.accept.json` |
 | `core.check.const.item` | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/core-value-type.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
 | `const.eval.order` | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
+| `core.check.trait.acyclic` | `litmus-packages/constants/projected-constant-elsewhere.accept.json`, `litmus-packages/constants/circle-through-supertrait.reject.json` |
 | `const.impl.projected` | `litmus-packages/constants/projected-constant-elsewhere.accept.json`, `litmus-packages/constants/projected-constant.reject.json`, `litmus-packages/constants/projected-constant-default.reject.json`, `litmus-packages/constants/projected-constant-inlined.reject.json` |
 
 `projected-constant.reject` was the accepted example `bound-names-no-constant` of RFC 0138. Its examples `cycle-far-away`, `cycle-through-equal-type`,
@@ -155,4 +168,5 @@ None that blocks the build. One consequence to know: a constant's value stands i
 thousand numbers to be named. If that turns out to be slow, a use can call the constant's function, which changes no program.
 
 Pull requests 918 and 1068 have the pairs, defaults and generic implementations. Not built yet are the replacement of
-constants inside generic implementations (`FRAME` above is refused today), `const.impl.projected`, and the Lean model for it.
+constants inside generic implementations (`FRAME` above is refused today), the two rules about circles. The program with `Q` can't be
+written today either, since the compiler doesn't support a `where` bound on a type that is not a parameter.

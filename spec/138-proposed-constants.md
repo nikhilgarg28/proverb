@@ -643,7 +643,9 @@ of that constant's model in its place, with the arguments put in
 (`const.eval.order` makes this end). A constant of an abstract implementation is an opaque term of
 type `Snap<T>`. Models are admitted in one order with the logic fns.
 
-`core.check.trait.acyclic` and `core.check.impl.founded.limit` ([chapter 99](99-proposed-projected-bounds.md))
-do not count the model of a run-time constant as a logical member. An implementation is still built from what the
-proofs in its models name. The core refuses a model whose path to a constant has an associated type in it,
+`core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)), revised in one point: The model of
+a run-time constant counts as a logical member of its trait where that trait is required as a supertrait or
+in a `where` clause, and not where it is the bound of an associated type. So no implementation is built from itself through a
+supertrait with constants. The proofs in a model count everywhere. For `core.check.impl.founded.limit` a model
+is not a logical member. The core refuses a model whose path to a constant has an associated type in it,
 as `const.impl.projected` says.
