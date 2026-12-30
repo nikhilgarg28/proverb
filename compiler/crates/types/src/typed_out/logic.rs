@@ -209,6 +209,12 @@ impl<'a> Emit<'a> {
         {
             return self.dependent_tuple_ty(syntax, l);
         }
+        if syntax.kind() == K::FnType
+            && let Kind::FnPtr(list, ret, false) = self.view.kind(ty)
+            && let Some(id) = self.written_pointer_ty(syntax, list, ret)?
+        {
+            return Ok(id);
+        }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
             && let Kind::Tuple(l) = self.view.kind(ty)
@@ -1596,9 +1602,7 @@ impl<'a> Emit<'a> {
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| !c.is_token())
-            .is_some_and(|base| self.place_expr(base))
+        self.base(n).is_some_and(|base| self.place_expr(base))
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a

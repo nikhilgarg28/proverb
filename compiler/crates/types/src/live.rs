@@ -3,8 +3,8 @@
 use crate::keys::Key;
 use crate::ty::FastMap;
 use crate::{
-    ExportRevision, FileTypes, FnId, Incremental, Job, exposure, items::Sigs, replay,
-    typed_out::SharedExport,
+    ExportRevision, ExportVersion, FileTypes, FnId, Incremental, Job, exposure, items::Sigs,
+    replay, typed_out::SharedExport,
 };
 use proverb_layered::Pages;
 use proverb_resolve::{BodyRevision, Def, Displacement, FileId, ItemId, ModuleId, Resolved};
@@ -144,8 +144,24 @@ fn through<'a>(sigs: &'a Sigs, calls: &'a Calls) -> impl Iterator<Item = (u32, I
 #[derive(Clone)]
 pub struct MadeCalls {
     sigs: Arc<Sigs>,
-    locations: Option<Arc<crate::keys::LocationIndex>>,
+    table: CallTable,
+}
+
+/// The same without the functions, which a session changes in place.
+#[derive(Clone)]
+pub struct CallTable {
+    /// The numbers of functions mean the same in all revisions of an export.
+    version: ExportVersion,
     calls: Pages<Vec<(u32, FnId)>>,
+}
+
+/// The traits, each with a module, of which a method is called in that
+/// module by one function.
+pub struct Through {
+    pub number: usize,
+    pub file: FileId,
+    pub node: u32,
+    pub called: Vec<(ModuleId, ItemId)>,
 }
 
 impl MadeCalls {
@@ -153,60 +169,71 @@ impl MadeCalls {
     pub fn of(checked: &crate::Checked) -> Option<Self> {
         Some(Self {
             sigs: checked.sigs.clone(),
-            locations: (checked.incremental.as_ref()).map(|kept| kept.locations.clone()),
-            calls: checked.exported_calls.clone()?,
+            table: CallTable {
+                version: checked.export_version(),
+                calls: checked.exported_calls.clone()?,
+            },
         })
     }
 
-    /// Those of `traits`, each with a module, of which a method is called in
-    /// that module, by the file and the node of each function that does.
+    pub fn table(&self) -> &CallTable {
+        &self.table
+    }
+
+    /// The functions that call a method of one of `traits` in its module.
     pub fn through(
         &self,
         resolved: &Resolved,
         traits: &FastSet<(ModuleId, ItemId)>,
         threads: usize,
-    ) -> FastMap<(FileId, u32), Vec<(ModuleId, ItemId)>> {
+    ) -> Vec<Through> {
         if traits.is_empty() {
-            return FastMap::default();
+            return Vec::new();
         }
         let modules: FastSet<ModuleId> = traits.iter().map(|(module, _)| *module).collect();
         const RUN: usize = 1024;
-        let found = proverb_work::map_items(self.calls.len().div_ceil(RUN), threads, |run| {
-            let mut found = Vec::new();
-            for i in run * RUN..self.calls.len().min((run + 1) * RUN) {
-                let made = &self.calls[i];
-                if made.is_empty() {
-                    continue;
+        let len = self.table.calls.len();
+        let found = proverb_work::map_items(len.div_ceil(RUN), threads, |run| {
+            let numbers = run * RUN..len.min((run + 1) * RUN);
+            let found = numbers.filter_map(|i| {
+                if self.table.calls[i].is_empty() {
+                    return None;
                 }
-                // its file and node, which no movement in the file changes
-                let Some(function) = self.sigs.fns.original(i) else {
-                    continue;
-                };
-                let module = resolved.world.file(function.file).module;
-                if !modules.contains(&module) {
-                    continue;
-                }
-                let called = self.among(traits, module, made);
-                if !called.is_empty() {
-                    found.push(((function.file, function.node), called));
-                }
-            }
-            found
+                let module = |file| resolved.world.file(file).module;
+                (self.sigs.fns.original(i))
+                    .is_some_and(|function| modules.contains(&module(function.file)))
+                    .then(|| self.through_one(resolved, traits, i))?
+            });
+            found.collect::<Vec<_>>()
         });
         found.into_iter().flatten().collect()
     }
 
-    /// The entry of `through` for the function at this file and node. None if
-    /// it cannot be told.
+    /// The entry of `through` for the function of this number, if it has one.
     pub fn through_one(
         &self,
         resolved: &Resolved,
         traits: &FastSet<(ModuleId, ItemId)>,
-        at: (FileId, u32),
-    ) -> Option<Vec<(ModuleId, ItemId)>> {
-        let function = self.locations.as_ref()?.function_at(&self.sigs, at)?;
-        let made = self.calls.get(function.0 as usize)?;
-        Some(self.among(traits, resolved.world.file(at.0).module, made))
+        number: usize,
+    ) -> Option<Through> {
+        // its file and node, which no movement in the file changes
+        let function = self.sigs.fns.original(number)?;
+        let module = resolved.world.file(function.file).module;
+        let called = self.among(traits, module, self.table.calls.get(number)?);
+        (!called.is_empty()).then_some(Through {
+            number,
+            file: function.file,
+            node: function.node,
+            called,
+        })
+    }
+
+    /// The numbers of the functions that do not make the calls that they
+    /// made in an earlier revision. None if this is not a later one.
+    pub fn changed_since(&self, before: &CallTable) -> Option<Vec<usize>> {
+        let (now, then) = (&self.table.version, &before.version);
+        now.edits(then)
+            .then(|| self.table.calls.changed_positions(&before.calls))
     }
 
     fn among(

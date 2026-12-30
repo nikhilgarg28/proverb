@@ -1,0 +1,7 @@
+//! Nothing is moved out of the place that a step yields, also where the dot
+//! leaves the step out (`ops.deref`).
+use std::boxed::Box;
+
+#[derive(!Discard)]
+pub struct Held { pub a: Box<u32, Malloc>, pub b: u32 }
+fn part(h: &Box<Held, Malloc>) -> Box<u32, Malloc> { h.a }

@@ -64,7 +64,7 @@ statements! {
     Hold { x, exclusive, p, apart } rest;
     HoldCall { x, f, args, largs, binds, apart, value } rest;
     Release { x, binds } rest;
-    Enter { v, f, x, key, facts } rest;
+    Enter { v, f, x, args, binds } rest;
     OpenAny { p, ty, types, logicals } body;
     -
     Case { o, h, arms };

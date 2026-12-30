@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashSet};
 thread_local! {
     /// What was printed about files in [`once`].
     static PRINTED: RefCell<Option<HashSet<String>>> = const { RefCell::new(None) };
+    /// The messages of this thread that wait in [`held`].
+    static HELD: RefCell<Option<Vec<(bool, String)>>> = const { RefCell::new(None) };
 }
 
 /// Do a command that goes through the same files for more than one target,
@@ -22,6 +24,32 @@ pub(crate) fn once<T>(command: impl FnOnce() -> T) -> T {
     PRINTED.set(Some(HashSet::new()));
     let _done = Done;
     command()
+}
+
+/// Messages that were not printed yet.
+#[must_use]
+pub(crate) struct Held(Vec<(bool, String)>);
+
+impl Held {
+    pub(crate) fn print(self) {
+        for (json, message) in self.0 {
+            emit(json, message);
+        }
+    }
+}
+
+/// Do this and keep its messages back, while another thread still prints
+/// what comes before them.
+pub(crate) fn held<T>(work: impl FnOnce() -> T) -> (T, Held) {
+    struct Done(Option<Vec<(bool, String)>>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            HELD.set(self.0.take());
+        }
+    }
+    let _before = Done(HELD.replace(Some(vec![])));
+    let value = work();
+    (value, Held(HELD.take().unwrap_or_default()))
 }
 
 /// How many warnings there are.
@@ -41,6 +69,16 @@ impl std::ops::AddAssign for Warnings {
 
 /// Print a message and end its line, in one write.
 pub(crate) fn emit(json: bool, mut message: String) {
+    let message_held = HELD.with_borrow_mut(|held| match held {
+        Some(held) => {
+            held.push((json, std::mem::take(&mut message)));
+            true
+        }
+        None => false,
+    });
+    if message_held {
+        return;
+    }
     message.push('\n');
     if json {
         print!("{message}");

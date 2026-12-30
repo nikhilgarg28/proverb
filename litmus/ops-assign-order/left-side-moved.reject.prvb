@@ -1,0 +1,13 @@
+//~ question: May the right side of `s.v += e` move `s` away?
+//~ spec: ops.assign.order
+//~ rfc: 0161
+
+struct Budget { left: u32 }
+
+fn spend(b: Budget) -> u32 { b.left }
+
+fn f() -> u32 {
+    let mut b = Budget { left: 40 };
+    b.left += spend(b); //~ error[P0310]: `b` is gone when its field is read
+    b.left
+}

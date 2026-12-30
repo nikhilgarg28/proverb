@@ -63,7 +63,8 @@ grants only the requested root permissions, each once and by value, to main or a
 use `validate_entry_roots` before erasure. Ordinary calls must still supply
 the evidence. Pure postconditions remain checked. Library emission needs no entry.
 
-`native_layout` computes the shared Linux x86-64 layout for Cranelift and LLVM.
+`native_layout` computes the shared 64-bit layout for Cranelift and LLVM, and
+`c_call` how C passes values on Linux (x86-64 and ARM) and macOS (ARM).
 It is only used after verification; it does not establish source soundness.
 Extern layouts obey C field order/padding. Other layouts remain private.
 
