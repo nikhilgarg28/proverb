@@ -96,8 +96,8 @@ r[ops.try.join]
 A try block's reaching exits satisfy the ordinary place and permission join
 rules. When one exit has consumed an outer local, any reaching exit
 that still owns the whole local may drop it before the join if that drop
-is permitted there ([values.drop.discard](03-values-and-places.md) and
-[values.drop.call](03-values-and-places.md)). If a required drop cannot
+is permitted there ([values.drop.discard](49-proposed-drop-contracts.md) and
+[values.drop.call](49-proposed-drop-contracts.md)). If a required drop cannot
 take place, the join rejects. Outer linear values may remain live only in a compatible state on
 every reaching path; conditional outer moves acquire no new correlation
 with the result's tag. Branch-specific facts survive only through existing
