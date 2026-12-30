@@ -1643,4 +1643,102 @@ theorem literalAgreement [DecidableEq T] [DecidableEq L] (K : Logic T L)
     CoreStage.Valid K w {params := [], result := primitive} body :=
   literalBindingsAgreement K laws w raw (.ret literal) typing source lowered
 
+section OwnedJoins
+
+variable {T L : Type} [DecidableEq T]
+
+-- The represented locals either have one partial shape, may be lost under
+-- the plain-local exception, or have only whole and moved-out arrivals.
+def OwnedJoinSupport (w : World) (s : Flow T L) (edges : At (Flow T L)) : Prop :=
+  partialJoinMismatch refusedPartialJoin w s edges = true ∨
+  ∀ (x : String) (l : Local T L), (x,l) ∈ s.locals →
+    (uniformPartial edges x).isSome = true ∨
+    (arrivalContents edges x).any (plainPartialJoin (policy w s x l)) = true ∨
+    (shapes edges x).isSome = true
+
+private theorem mapMSome {α β : Type} (f : α → Option β) (xs : List α)
+    (defined : ∀ x ∈ xs, (f x).isSome = true) : (xs.mapM f).isSome = true := by
+  induction xs with
+  | nil => rfl
+  | cons a as ih =>
+    have ha := defined a (by simp)
+    have hs := ih (fun a m => defined a (by simp [m]))
+    cases eq : f a with
+    | none => simp [eq] at ha
+    | some b =>
+      cases tail : as.mapM f with
+      | none => simp [tail] at hs
+      | some bs => simp [List.mapM_cons, eq, tail]
+
+omit [DecidableEq T] in
+private theorem supportedAtomic (w : World) (s : Flow T L) (edges : At (Flow T L))
+    (good : ∀ (x : String) (l : Local T L), (x,l) ∈ s.locals →
+      (uniformPartial edges x).isSome = true ∨
+      (arrivalContents edges x).any (plainPartialJoin (policy w s x l)) = true ∨
+      (shapes edges x).isSome = true) :
+    (arrivingShapes w s edges).isSome = true := by
+  unfold arrivingShapes
+  apply mapMSome
+  rintro ⟨x,l⟩ mem
+  obtain ⟨original,filter⟩ := List.mem_filter.mp mem
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at filter
+  rcases good x l original with agree | plain | atomic
+  · cases result : uniformPartial edges x with
+    | none => simp [result] at agree
+    | some c => simp [result] at filter
+  · have isUnavailable : x ∈ unavailablePlainPartials w s edges := by
+      simp only [unavailablePlainPartials, List.mem_filterMap]
+      exact ⟨(x,l),original,by simp [plain]⟩
+    simp [isUnavailable] at filter
+  · cases result : shapes edges x with
+    | none => simp [result] at atomic
+    | some _ => simp [result]
+
+omit [DecidableEq T] in
+theorem ownedJoinApplies (s : Context T L) (w : World) (site : JoinState.Site)
+    (edges : At (Flow T L)) (supported : OwnedJoinSupport w s.flow edges) :
+    (valuesOpenJoin (T:=T) (L:=L)).applies ⟨.join site edges,w,s⟩ = true := by
+  rcases supported with bad | good
+  · simp [valuesOpenJoin,bad]
+  · simp [valuesOpenJoin,supportedAtomic w s.flow edges good]
+
+omit [DecidableEq T] in
+theorem ownedJoinClaims (K : Logic T L) (s : Context T L) (w : World) (site : JoinState.Site)
+    (edges : At (Flow T L)) (supported : OwnedJoinSupport w s.flow edges) :
+    RuleSite.claims allRules (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K) =
+      [("values.open.join", valuesOpenJoin.says ⟨.join site edges,w,s⟩)] := by
+  have id : (valuesOpenJoin (T:=T) (L:=L)).id = "values.open.join" := rfl
+  simp [RuleSite.claims, sourceRules, allRules, id, ownedJoinApplies s w site edges supported,
+    valuesModesBare, valuesMoved, valuesOpenOwned, valuesOpenMove, valuesOpenUse, valuesOpenClose,
+    typesStruct, valuesLocal, opsLoop, elabJoin, elabDecides, logicFactsFlow, elabDropOrder,
+    valuesDropSource, logicVersion, fnContractFinal]
+-- For every supported input, the join site's complete set of claims either
+-- rejects under the join rule or supplies a single unavailable-local answer.
+theorem ownedJoinOutcome [DecidableEq L] (K : Logic T L) (s : Context T L) (w : World)
+    (site : JoinState.Site) (edges : At (Flow T L))
+    (supported : OwnedJoinSupport w s.flow edges) :
+    let outcome := RuleSite.resolve ["join agreement","unavailable locals"]
+      (RuleSite.claims allRules (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K))
+    (∃ xs, outcome = .ok [("unavailable locals",SourceAnswer.unavailable xs)]) ∨
+      outcome = .error (.reject ["values.open.join"]) := by
+  dsimp only
+  rw [ownedJoinClaims K s w site edges supported]
+  simp only [valuesOpenJoin]
+  split
+  · exact Or.inr rfl
+  · rename_i locals eq
+    generalize hb : (locals.map fun (x,p,xs) => (x,ArrivalMerge.merge p xs)).all
+        (fun (_,r) => r.isOk) = passes
+    cases passes
+    · exact Or.inr rfl
+    · exact Or.inl ⟨_,rfl⟩
+theorem ownedJoinKnockout [DecidableEq L] (K : Logic T L) (s : Context T L)
+    (w : World) (site : JoinState.Site) (edges : At (Flow T L)) :
+    RuleSite.resolve ["join agreement","unavailable locals"]
+      (RuleSite.claims (withoutRule "values.open.join")
+        (⟨.join site edges,w,s⟩ : SourceInput T L) (sourceRules K)) =
+      .error (.gap (.silent "join agreement")) := rfl
+
+end OwnedJoins
+
 end Reference.Shared
