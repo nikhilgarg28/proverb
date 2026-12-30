@@ -3658,6 +3658,26 @@ impl CheckedLogicEnv {
             ty: self.kernel.output(ty),
         })
     }
+    /// The level parameters that the inductive type `name` has, which its
+    /// constructors and its recursor take too.
+    pub fn level_params_of(&self, name: &str) -> u32 {
+        self.kernel.inductive_params(name) as u32
+    }
+    /// The type of the recursor `rec` into `Sort u`, over the level
+    /// parameters of the type it is of.
+    pub fn recursor_type(&mut self, rec: &str, u: u32) -> Result<Term> {
+        self.own();
+        let own = match self.kernel.recursor_of(rec) {
+            Some((t, _)) => self.level_params_of(t),
+            None => return Err(format!("`{rec}` is no recursor")),
+        };
+        let levels = (0..own).map(Level::param).chain([u.into()]).collect();
+        let name = rec.to_string();
+        let input = self.kernel.input(&Term::Constant { name, levels })?;
+        self.kernel.check_scope(input, own)?;
+        let ty = self.kernel.infer(input)?;
+        Ok(self.kernel.output(ty))
+    }
     /// Compute a checked value for source comparison, preserving all named
     /// declarations, including compact sealed projection aliases. Beta, let and
     /// primitive reduction use the existing rules. This is a candidate-building

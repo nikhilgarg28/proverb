@@ -1,12 +1,13 @@
-//~ question: Does every logical enum have a size with one equation per variant?
+//~ question: Does every logical enum have a measure with one equation per variant?
 //~ spec: types.logical.size
-//~ rfc: 0031
+//~ rfc: 0154
 
 #[derive(Logical)]
 enum Peano { Zero, Succ(Peano) }
 
-logic fn smaller(p: Peano) -> @(Peano::size(p) < Peano::size(Peano::Succ(p))) {
-    Peano::size_eq_Succ(p)
+logic fn smaller(p: Peano) -> @(Peano::measure(p) < Peano::measure(Peano::Succ(p))) {
+    let whole = Peano::measure_eq_Succ(p);
+    _
 }
 
 fn main() {}
