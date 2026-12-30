@@ -3,5 +3,10 @@
 //~ rfc: 0208
 
 struct Job { id: u32 }
-fn take<const N: usize>(a: [Job; N]) -> Job { let [x, ..] = a; x } //~ error[P0284]: a consuming pattern needs a known length
+fn take<const N: usize>(a: [Job; N]) -> Option<Job> {
+    match a {
+        [x, ..] => Some(x), //~ error[P0284]: a consuming pattern needs a known length
+        _ => None,
+    }
+}
 fn main() {}
