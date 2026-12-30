@@ -73,8 +73,7 @@ fn conv<T: ?Discard, U: ?Discard, a: Loc>(
 logic fn present<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === Slot::Init(v))) -> @(
     matches!(s, Slot::Init(_))
 ) {
-    rewrite s => Slot::Init(v) by at;
-    _
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 // one claim, two types
@@ -118,8 +117,7 @@ fn taking<T: ?Discard, a: Loc>(q: Ptr<T>, g: Grant<T, a, FULL>, v: Snap<T>) -> (
 }
 
 logic fn power(x: Nat, y: Nat, e: @(x === y), h: @(is_pow2(y))) -> @(is_pow2(x)) {
-    rewrite x => y by e;
-    h
+    prove!(_) by |g: Goal| g.substitute().check()
 }
 
 fn exercise(a: Loc, n: Nat, block: Raw<a, n>, system: &mut Malloc) -> u64

@@ -2,6 +2,8 @@
 // A law of a trait may say more about a member than that it holds: that it
 // does not, or what follows from it for every value.
 
+use std::proof::Goal;
+
 trait Owner {
     logic fn owns(x: Nat, at: Nat) -> Prop;
 
@@ -20,13 +22,14 @@ impl Owner for Below {
     }
 
     logic fn first(x: Nat, h: @(0 < x)) -> @(Self::owns(x, 0)) {
-        rewrite Self::owns(x, 0) => unfold!(Self::owns(x, 0));
-        h
+        prove!(_) by |g: Goal| g.open(names!(Self::owns)).check()
     }
 
     logic fn nobody(at: Nat) -> @(!Self::owns(0, at)) {
-        rewrite Self::owns(0, at) => unfold!(Self::owns(0, at));
-        |h: @(at < 0)| unreachable(_)
+        |h: @(Self::owns(0, at))| {
+            let open: @(unfold!(Self::owns(0, at))) = h;
+            unreachable(_)
+        }
     }
 
     logic fn inside(x: Nat) -> @(forall |at: Nat| Self::owns(x, at) ==> at < x) {
