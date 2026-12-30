@@ -1,0 +1,12 @@
+{
+  "question": "May a local have the name of a provider?",
+  "spec": [
+    "mod.import.language"
+  ],
+  "rfc": "0115",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn next(c: u32) -> u32 needs(@(c < 10)) { let cpp = c; cpp + 1 }\n"
+  }
+}
