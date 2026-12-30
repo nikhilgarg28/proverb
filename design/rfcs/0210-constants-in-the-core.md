@@ -10,8 +10,9 @@
 back. The compiler builds a constant from logic fns, functions and implementations, which the core has already. Nikhil chose this
 for constants in traits on a decision card on 2026-12-30.
 
-Two rules about the core are replaced, and `core.check.trait.acyclic` gets one sentence. One rare kind of program that RFC 0138 accepts
-becomes an error, see [below](#one-program-that-is-now-refused). Accepting this RFC authorizes the builds in pull requests 918 and 1068.
+Two rules about the core are replaced, and one rule is added: an initializer in generic code may not name a constant of
+an associated type of a type parameter, see [below](#what-an-initializer-may-no-longer-name). RFC 0138 allowed that. Accepting this RFC
+authorizes the builds in pull requests 918 and 1068.
 
 ## Motivation
 
@@ -46,10 +47,11 @@ Logical code names the first, and code that runs calls the second. The logic fn 
 a function that calls the default's. In generic code the logic fn is a member of an unknown implementation, so nothing is known of
 its value, as `const.trait` says.
 
-**A logical constant, or one that is a proof**, is only a logic fn.
+**A logical constant, or one that is a proof**, is only a logic fn. A run-time constant whose value holds a proof, such as a `NonZero`,
+has the function, and logical code calls it too.
 
-**Constants that name each other.** In a model, a constant of a known implementation is replaced by its value, again and again, until the
-model names only parameters and the constants of type parameters. `const.eval.order` makes sure that this ends. So `FRAME` below
+**Constants that name each other.** Where an initializer names a constant of a known implementation, the model has the body of that constant's
+model in its place, with the arguments put in. `const.eval.order` makes sure that this ends. So `FRAME` below
 becomes `N / 2`, and does not depend on the implementation it stands in:
 
 ```proverb-loose
@@ -60,26 +62,31 @@ impl<const N: usize> Cipher for Ring<N> {
 }
 ```
 
-### One program that is now refused
+A proof in an initializer, `C::BLOCK * 2 by C::fits()`, still names what it names, and the last part of `const.eval.order` says when that is an
+error. The compiler makes the models after the privacy check, so a model may build a struct with private fields.
 
-A trait with a logical member *carries laws*, and then no implementation may be built from itself (`core.check.trait.acyclic`). The
-model of a run-time constant is a logical member. Counting it always would refuse this, which RFC 0138 accepts:
+### What an initializer may no longer name
 
-```proverb-loose
-trait Int { const BITS: u32; type Unsigned: Int; }
-impl Int for u32 { const BITS: u32 = 32; type Unsigned = u32; }        // still accepted
-```
-
-Never counting it would be unsound, since a model could lead back to itself through `Unsigned`:
+An implementation may refer to itself through an associated type, and ordinary code does:
 
 ```proverb-loose
-impl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS + 1; type Unsigned = C; }
-impl Int for X { const BITS: u32 = 0; type Unsigned = Wide<X>; }       // Wide<X>::BITS would be Wide<X>::BITS + 1
+trait Int { const BITS: u32; const FLAG: bool; type Unsigned: Int; }
+impl Int for u32 { const BITS: u32 = 32; const FLAG: bool = true; type Unsigned = u32; }
 ```
 
-So it counts for a trait if some implementation's constant names a constant through an associated type of a type parameter, as
-`C::Unsigned::BITS` does. The difference to RFC 0138: a program that has such an implementation *and*, for the same trait, an implementation built from itself
-is refused, also where the values would be fine, such as `Wide` above together with `u32`.
+That is sound as long as no constant follows the circle. This one would:
+
+```proverb-loose
+impl<C: Int> Int for Wide<C> { const FLAG: bool = !C::Unsigned::FLAG; type Unsigned = C; .. }
+impl Int for X { const FLAG: bool = false; type Unsigned = Wide<X>; .. }          // Wide<X>::FLAG would be !Wide<X>::FLAG
+```
+
+So an initializer in generic code may not name `C::Unsigned::FLAG`. The new rule is `const.impl.projected`. The error is at that name, in the package
+that writes it. Without such names, a model reads only constants that its own type arguments give. Those types are smaller, so
+every value is reached in finitely many steps.
+
+`C::FLAG`, a function body or a contract that names `C::Unsigned::FLAG`, and `<u32 as Int>::Unsigned::FLAG` all stay allowed. The compiler doesn't support
+`C::Unsigned::FLAG` in an initializer today, so no program that builds stops building.
 
 ### What this leaves open
 
@@ -99,7 +106,12 @@ The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
 |---|---|
 | `core.syntax.const.item` | `litmus-packages/constants/core-order.accept.json` |
 | `core.check.const.item` | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/core-value-type.reject.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
-| `core.check.trait.acyclic` | `litmus-packages/constants/implementations-in-a-circle.accept.json`, `litmus-packages/constants/circle-through-associated-constant.reject.json` |
+| `const.eval.order` (one sentence says why) | `litmus-packages/constants/own-wrapper.accept.json`, `litmus-packages/constants/cycle-through-logic.reject.json` |
+| `const.impl.projected` | `litmus-packages/constants/projected-constant-elsewhere.accept.json`, `litmus-packages/constants/projected-constant.reject.json`, `litmus-packages/constants/projected-constant-default.reject.json`, `litmus-packages/constants/projected-constant-inlined.reject.json` |
+
+`projected-constant.reject` was the accepted example `bound-names-no-constant` of RFC 0138. Its examples `cycle-far-away`, `cycle-through-equal-type`,
+`cycle-through-hidden-call` and `cycle-through-member-tables`, and `cycle-through-type`, stay rejected. The new rule refuses them first, so the build changes the
+error that they expect.
 
 `core.syntax.const.item` has no rejection example: it says what a constant becomes in the core, and a program can't write that down, so
 none can get it wrong.
@@ -115,13 +127,16 @@ none can get it wrong.
 | Modules, compilation and caching | A constant's functions are compiled with the package that declares it |
 | C interoperability | None |
 | Diagnostics | A message shows the constant's name or its value, never the names of the logic fn and the function |
-| Trust model and Lean model | No new trust and no new declaration in the Lean model. The check for implementations built from themselves has to count models as described, in Lean first |
+| Trust model and Lean model | No new trust and no new declaration in the Lean model. The core refuses a model that breaks `const.impl.projected`, in Lean first, so it doesn't rely on the type checker for that |
 
 ## Alternatives
 
 - **The declaration of RFC 0138.** A proof could name a constant without repeating its value. It is one more construct in the
-  kernel for something that logic fns do, and it needs the same care with implementations built from themselves.
-- **Count every constant's model as a law.** Simpler, but it refuses `trait Int` above, which is ordinary code.
+  kernel for something that logic fns do. RFC 0138 didn't say how the core refuses `Wide<X>` above.
+- **Count every constant's model as a law**, so that no implementation of `Int` may be built from itself. It refuses `Unsigned = u32` for `u32`,
+  which is ordinary code.
+- **Count models as laws only in traits whose constants are named through an associated type somewhere.** It keeps the programs of RFC 0138, except where
+  both patterns meet. But two packages that are fine alone could fail together, and one new implementation could make old ones wrong.
 
 ## Prior art
 
@@ -133,6 +148,6 @@ instance. This RFC does the same for the logical half.
 None that blocks the build. One consequence to know: a constant's value stands in each proof that uses it, where RFC 0138 wanted a table of a
 thousand numbers to be named. If that turns out to be slow, a use can call the constant's function, which changes no program.
 
-What is built and what isn't: pull requests 918 and 1068 have the pairs, defaults and generic implementations. Not built yet are the replacement of
-constants inside generic implementations (`FRAME` above is refused today) and the new sentence of `core.check.trait.acyclic`. The unsound
-program above can't be written today, since the compiler doesn't support `C::Unsigned::BITS` yet. That support has to come after the check.
+Pull requests 918 and 1068 have the pairs, defaults and generic implementations. Not built yet are the replacement of
+constants inside generic implementations (`FRAME` above is refused today) and `const.impl.projected`, which today is a "not supported" error.
+The argument that every value is reached is on paper only.

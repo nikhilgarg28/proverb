@@ -2,8 +2,7 @@
   "question": "May implementations with constants refer to each other, and to themselves, through an associated type?",
   "spec": [
     "const.eval.order",
-    "core.check.const.item",
-    "core.check.trait.acyclic"
+    "core.check.const.item"
   ],
   "rfc": "0138",
   "entry": "app",

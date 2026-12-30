@@ -71,6 +71,18 @@ impl W<u32> { const K: u32 = 1; }
 impl W<u64> { const K: u32 = 2; }                     // reject: const.impl (`W` already has a constant `K`)
 ```
 
+r[const.impl.projected]
+The initializer of a constant of an implementation, or a trait's default, names no
+constant of an associated type of a type parameter or, in a default, of `Self`,
+as in `C::Unsigned::BITS`. That also holds for what it reaches through other constants that it names. A type parameter that a bound sets equal to an associated type
+counts as one. Function bodies, contracts and types may name such constants,
+and so may an initializer where the implementation is known.
+
+```
+impl<C: Int> Int for Wide<C> { const BITS: u32 = C::BITS; .. }                 // accept
+impl<C: Int> Int for Wide<C> { const BITS: u32 = C::Unsigned::BITS; .. }       // reject: const.impl.projected
+```
+
 r[const.trait]
 A trait may declare a constant, `const NAME: T;`, or one with a default,
 `const NAME: T = e;`. (`gen.trait` gains constants among a trait's
@@ -244,7 +256,7 @@ parameters (`const.impl`, `const.trait`), taken together: what names the
 constant at arguments that name a parameter depends on them. An implementation is
 built from them, and then a requirement by a supertrait or a `where` clause counts
 whatever its trait is. Any other run-time constant is its value in a proof, and
-naming it depends on nothing.
+naming it depends on nothing, since its model names no implementation (`core.check.const.item`).
 
 ```
 const A: usize = B + 1;
@@ -610,7 +622,8 @@ parameters is a function without parameters that gives its value, and a use is
 that value: a scalar, a text, a tuple, an array, a repeated value, a struct, an
 enum or union variant, or a handle to static data. One with parameters is an open logic
 fn that is its value, its *model*, and a function that gives a value with that
-snapshot. A logical constant, or one that is a proof, is only a logic fn. A constant of
+snapshot. A logical constant, or one that is a proof, is only a logic fn.
+A run-time constant whose value holds a proof has the function, and a use calls it in logical code too. A constant of
 a trait is such a pair of members, and an implementation gives both. Where it takes a default,
 its function calls the default's.
 
@@ -622,13 +635,12 @@ fn c<a..>() -> (r: T) gives(@(snap!(r) === c.model<a..>())) { t }
 r[core.check.const.item]
 The core checks these as it checks any logic fn, function and implementation,
 where the constant is declared. It takes nothing from the compiler's
-arithmetic: a value that stands at a use is checked there, as a literal is. A
-model names no constant of a known implementation, which has been replaced by
-its value or its model, so that it names only parameters and the constants of type
-parameters. A constant of an abstract implementation is an opaque term of
+arithmetic: a value that stands at a use is checked there, as a literal is. Where
+an initializer names a constant of a known implementation, the model has the body
+of that constant's model in its place, with the arguments put in
+(`const.eval.order` makes this end). A constant of an abstract implementation is an opaque term of
 type `Snap<T>`. Models are admitted in one order with the logic fns.
 
 `core.check.trait.acyclic` ([chapter 99](99-proposed-projected-bounds.md)), revised in one point: The
-model of a run-time constant of a trait is a logical member of the trait only if, in some
-implementation of it, a constant's model names a constant through an associated type of a type
-parameter, as `C::Unsigned::BITS` does.
+model of a run-time constant is not a logical member of its trait there. A model that names a constant
+through evidence that an associated type gives is an error in the core (`const.impl.projected`).
