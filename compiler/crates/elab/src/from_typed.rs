@@ -85,6 +85,7 @@ mod said;
 mod search;
 mod snaps;
 mod strategy;
+mod table;
 mod telescope;
 mod term;
 mod trees;
