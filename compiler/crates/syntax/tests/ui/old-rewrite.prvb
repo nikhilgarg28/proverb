@@ -1,0 +1,18 @@
+// RFC 0120: `rewrite` is no longer a statement, and its name stays reserved.
+logic fn by_name(n: Nat) -> @(double(n) === n + n) {
+    rewrite double(n) => n + n by prove!(double(n) === unfold!(double(n)));
+    _
+}
+logic fn by_path<T: Ord>(a: T, b: T) -> @(a.at_most(b)) {
+    rewrite <T as Ord>::at_most(a, b) => a <= b by prove!(_ === unfold!(<T as Ord>::at_most(a, b)));
+    rewrite order::least<T>(a, b) => a by prove!(_ === unfold!(order::least<T>(a, b)));
+    rewrite a.least(b) => a by prove!(a.least(b) === unfold!(a.least(b)));
+    _
+}
+logic fn by_proof(a: Nat, b: Nat, h: @(a === b)) -> @(b === a) {
+    rewrite a => b by h;
+    rewrite a => b using h;
+    rewrite a => b;
+    rewrite a
+}
+logic fn not_a_name(rewrite: Nat) -> Nat { rewrite }
