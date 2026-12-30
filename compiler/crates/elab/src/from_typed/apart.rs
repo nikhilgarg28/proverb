@@ -351,7 +351,24 @@ impl Body<'_> {
             entries: lookup.used.entries[from..].to_vec(),
             ..Reserved::default()
         };
-        self.find_entry(node, ty, m, &any)
+        let found = self.find_entry(node, ty, m, &any)?;
+        if let Some(found) = &found
+            && self.kept_by_block(&self.held_place(found))
+        {
+            return Err(self.tys.held_by_block(node, ty));
+        }
+        Ok(found)
+    }
+
+    /// Whether a `using` block entered here keeps `place` from its body
+    /// (`ops.using.needs`).
+    fn kept_by_block(&self, place: &c::Place) -> bool {
+        let Some(at) = root(place) else {
+            return false;
+        };
+        (self.alias_holds.iter())
+            .filter(|(_, h)| self.block_keeps.contains(h))
+            .any(|(_, h)| (self.held_from.get(h)).is_some_and(|from| from.iter().any(|x| x == at)))
     }
 
     /// The part of type `ty` that the call takes from the `Merged` that came
