@@ -277,7 +277,7 @@ replacements are syntax under builtin.syntax. `model` is removed; `snap` and
 | `Vec` | `std::vec` |
 | `String` | `std::text` |
 | `Box` | `std::boxed` |
-| `Ptr`, `Static`, `size_of`, `align_of` | `std::mem` |
+| `Ptr`, `size_of`, `align_of` | `std::mem` |
 | `Copy`, `Discard`, `Drop`, `Logical`, `Closed`, `Phantom` | `std::marker` |
 | `PartialEq`, `Eq`, `PartialOrd`, `Ord` | `std::cmp` |
 | `Clone` | `std::clone` |
