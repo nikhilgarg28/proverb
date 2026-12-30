@@ -966,6 +966,12 @@ fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
 fn mkm<A:Copy>(x:A) -> (r:M<A>) gives(@(r.v === x)) { M {v:x,n:1} }
 fn sw<A:Copy,B:Copy>(x:A,y:B) -> (r:(B,A)) gives(@(r.0 === y), @(r.1 === x)) { (y,x) }
 fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { p=v; }
+fn present<T:Copy>(o:Option<T>) -> (r:bool)
+    gives(@(r === match o { Some(_) => true, None => false }))
+{ match o { Some(_) => true, None => false } }
+fn number<T:Copy>(o:Option<T>) -> (r:u32)
+    gives(@(r === match o { Some(_) => 1u32, None => 2u32 }))
+{ match o { Some(_) => 1u32, None => 2u32 } }
 fn main() {}
 "#;
     // Keep witnesses with the same representation as the ordinary fields,
@@ -998,6 +1004,11 @@ fn main() {}
         let projection = format!("let p={pair}; prove!(id(p.0)===id(p.0));");
         for (i, body) in [
             projection.as_str(),
+            "let o=Some(a); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
+            "let o=Some(a); let r=number(o); prove!(r===match o {Some(_)=>1u32,None=>2u32});",
+            "let o=Some((a,true)); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
+            "let o=Some((true,a)); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
+            "let o=Some(Some(a)); let r=present(o); prove!(r===match o {Some(_)=>true,None=>false});",
             "let r=mkm(a); prove!(r.v===a);",
             "let r=sw(a,2u32); prove!(r.1===a); prove!(r.0===2u32);",
             "let mut x=a; setp(&mut x,c); prove!(x===c);",
@@ -1021,6 +1032,8 @@ fn main() {}
             "let mut x=a; while n<5 { let b=same(x); prove!(b===x); x=c; } let b=same(x); prove!(x===b);",
             "let mut x=a; while n<5 { x=same(x); } let b=same(x); if n<10 { let m=n+1; }",
             "let x=if n<4 {a} else {c}; let b=same(x); prove!(b===x);",
+            "let x=Some(Some(a)); if let Some(Some(y))=x { let b=same(y); prove!(b===y); }",
+            "let x=Some(Some(Some(a))); if let Some(Some(Some(y)))=x { prove!(id(y)===id(y)); }",
             "if let Some(x)=Some(a) { prove!(x===a); let b=same(x); if n<10 { let m=n+1; } }",
             "let p=[a,a]; let q=p[1]; prove!(p[0]===a); prove!(q===a);",
             "let mut p=M {v:a,n:1}; p.n=2; prove!(p.v===a); p.v=c; prove!(p.n===2u32);",
@@ -1058,6 +1071,7 @@ fn main() {}
         );
         // Check negatives separately so a failure cannot mask another claim.
         for body in [
+            "let o=Some(a);let r=present(o);prove!(r===match o {Some(_)=>false,None=>true});",
             "let r=mkm(a); prove!(r.v===c);",
             "let r=sw(a,2u32); prove!(r.1===c);",
             "let mut x=a; setp(&mut x,c); prove!(x===a);",
@@ -1069,6 +1083,7 @@ fn main() {}
             "let p=[(a,false)]; let q=[(a,true)]; prove!(p===q);",
             "let mut p=M {v:a,n:1}; p.v=c; prove!(p.v===a);",
             "if let Some(x)=Some(a) { prove!(x===c); }",
+            "let x=Some(Some(a)); if let Some(Some(y))=x { prove!(c===y); }",
             "let b=echo(a); prove!(id(b)===id(c));",
             "let mut p=[a,c]; p[0]=c; prove!(p[0]===a);",
             "let mut p=M{v:a,n:1}; if n<5 {p.v=c;} prove!(p.v===a);",
