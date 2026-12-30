@@ -446,10 +446,14 @@ private def readData (w : World) (key : String) : Build Unit := do
   let fields := (a.fields.toList.filter (!·.logical)).map (fun f => (f.name,f.ty)) ++
     a.variants.toList.flatMap (fun (v,ts) => ts.zipIdx.map (fun (t,i) => (s!"{v}:{i}",t)))
   let fields ← fields.mapM fun (n,t) => do return (n,← encode false t)
-  -- a permission is over its type arguments (`types.owner`)
-  let over : Proverb.Over := if hasClass w a.file a.node "Phantom" then .arguments else .nothing
+  -- what a permission is a right to (`types.owner`)
+  let isLang (item : String) := w.lang.get? item == some key
+  let right : Proverb.Right :=
+    if isLang "corp.claim" then .state
+    else if isLang "corp.holding" || isLang "atomic.taken" then .stake
+    else if hasClass w a.file a.node "Phantom" then .arguments else .nothing
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
-    oneThread := w.lang.get? "one_thread" == some key,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
+    oneThread := w.lang.get? "one_thread" == some key,right,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
 private partial def finish (w : World) : Build Unit := do
   let s ← get
