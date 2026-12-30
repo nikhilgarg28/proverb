@@ -1,29 +1,38 @@
 //~ question: May a static struct or tuple be lent whole, also where its fields are private?
 //~ spec: static.shared
 
+// file: lib/stats/stats.prvb
+use std::sync::{Atomic, Relaxed};
+
+#[derive(!Discard)]
+pub struct Stats {
+    hits: Atomic<u64>,
+    misses: Atomic<u32>,
+}
+
+impl Stats {
+    pub fn record_hit(&self) {
+        let _ = self.hits.fetch_add(1, Relaxed {});
+    }
+}
+
+pub static STATS: Stats = Stats { hits: 0, misses: 0 };
+
+pub static SHARDS: [Stats; 4] = [Stats { hits: 0, misses: 0 }; 4];
+
+// file: lib/client.prvb
+use lib::stats::{SHARDS, STATS};
 use std::perm::Globals;
 use std::sync::{Atomic, Relaxed};
 
-mod stats {
-    use std::sync::{Atomic, Relaxed};
-
-    #[derive(!Discard)]
-    pub struct Stats { hits: Atomic<u64>, misses: Atomic<u32> }
-
-    impl Stats {
-        pub fn record_hit(&self) { let _ = self.hits.fetch_add(1, Relaxed {}); }
-    }
-
-    pub static STATS: Stats = Stats { hits: 0, misses: 0 };
-    pub static SHARDS: [Stats; 4] = [Stats { hits: 0, misses: 0 }; 4];
-}
-
 static PAIR: (Atomic<u32>, Atomic<u32>) = (1, 2);
 
-fn first(p: &(Atomic<u32>, Atomic<u32>)) -> u32 { p.0.load(Relaxed {}) }
+fn first(p: &(Atomic<u32>, Atomic<u32>)) -> u32 {
+    p.0.load(Relaxed {})
+}
 
 fn hit(i: usize) -> u32 needs(&Globals, @(i < 4)) {
-    stats::STATS.record_hit();
-    stats::SHARDS[i].record_hit();
+    STATS.record_hit();
+    SHARDS[i].record_hit();
     first(&PAIR)
 }

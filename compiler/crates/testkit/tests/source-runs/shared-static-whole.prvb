@@ -17,7 +17,9 @@ struct Server {
 }
 
 static STATS: Counts = Counts { hits: 0, misses: 2 };
+
 static SERVERS: [Server; 3] = [Server { port: 7, counts: Counts { hits: 1, misses: 0 } }; 3];
+
 static PAIR: (Atomic<u32>, Atomic<u32>) = (3, 4);
 
 impl Counts {
@@ -64,9 +66,17 @@ fn main() -> u32 needs(mut globals: Globals) {
     if i < 3 {
         SERVERS[i].counts.record(false);
     }
-    if SERVERS[1].counts.total() != 4 || SERVERS[0].counts.total() != 1 { return 2; }
-    if STATS.total() != 4 || direct != 1 { return 3; }
-    if a != 2 || b != 3 || c != 2 { return 4; }
-    if sum(&PAIR) != 7 { return 5; }
+    if SERVERS[1].counts.total() != 4 || SERVERS[0].counts.total() != 1 {
+        return 2;
+    }
+    if STATS.total() != 4 || direct != 1 {
+        return 3;
+    }
+    if a != 2 || b != 3 || c != 2 {
+        return 4;
+    }
+    if sum(&PAIR) != 7 {
+        return 5;
+    }
     42
 }

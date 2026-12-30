@@ -1132,7 +1132,7 @@ pub fn whole() -> u32 needs(&Globals) { apart(&COUNTS[0]) }
 pub fn next";
     const FIELDS: &str = "pub a: Atomic<u32>, pub b: Atomic<u32> }";
     const TURNED: &str = "pub b: Atomic<u32>, pub a: Atomic<u32> }";
-    const MORE: &str = "pub a: Atomic<u32>, pub b: Atomic<u32>, pub c: Atomic<u64> }";
+    const WIDER: &str = "pub a: Atomic<u32>, pub b: Atomic<u32>, pub c: Atomic<u64> }";
     const HELD: &str = "static OWN: Own = 7;\nstatic NEXT";
     // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
     const COPIES: &str = "
@@ -1219,10 +1219,10 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         // the function that makes the handle of all of it is another
         ("shared", FIELDS, TURNED, true),
         ("shared", TURNED, FIELDS, true),
-        ("shared", FIELDS, MORE, false),
+        ("shared", FIELDS, WIDER, false),
         ("shared", "a: 1, b: 30", "a: 1, b: 30, c: 4", true),
         ("shared", "a: 1, b: 30, c: 4", "a: 1, b: 30", false),
-        ("shared", MORE, FIELDS, true),
+        ("shared", WIDER, FIELDS, true),
         (
             "shared",
             "pub b: Atomic<u32> }",
