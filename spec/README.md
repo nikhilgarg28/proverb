@@ -52,6 +52,7 @@ predate numbered RFCs without changing their status.
 | [30-proposed-surface-grammar](30-proposed-surface-grammar.md) | The surface grammar, words to declarations (RFC 0028, accepted, partly built) |
 | [31-proposed-patterns-and-matching](31-proposed-patterns-and-matching.md) | Patterns, exhaustiveness, facts per arm, `if let`, `let .. else`, `while let`, named branches (RFC 0029, accepted, not built) |
 | [57-proposed-trait-value-syntax](57-proposed-trait-value-syntax.md) | How trait values are written: the binder form as a type argument, names in the `Any` pattern (RFC 0057, accepted, not built) |
+| [63-proposed-search-visible-bodies](63-proposed-search-visible-bodies.md) | `open logic fn`, which logic bodies proof search sees, and what proves `v[i]` in bounds (RFC 0063, accepted, being built) |
 | [70-proposed-inductive-propositions](70-proposed-inductive-propositions.md) | Declared propositions: arms and their parts, recursion on a proof, `Or`, the core's declaration (RFC 0070, accepted, being built) |
 | [80-proposed-permissions-as-structs](80-proposed-permissions-as-structs.md) | Permissions as ordinary structs: sealing, transport by equality, `Phantom`, erased functions, `Remains<T>` (RFC 0080, accepted, not built) |
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
@@ -77,7 +78,7 @@ predate numbered RFCs without changing their status.
 | [127-proposed-types-in-groups](127-proposed-types-in-groups.md) | Types that contain each other, and logic fns that call each other (RFC 0127, accepted, not built) |
 | [120-proposed-without-rewrite](120-proposed-without-rewrite.md) | The language without `rewrite` (RFC 0120, accepted, being built) |
 | [121-proposed-asm-code](121-proposed-asm-code.md) | Asm blocks: registers as unions, instructions as functions with contracts, labels (RFCs 0121, 0130, 0171 and 0172, accepted, not built) |
-| [49-proposed-drop-contracts](49-proposed-drop-contracts.md) | What `drop` borrows and gives, `Merged` for two parts that need one permission, and the `drop` of `Vec` and `Box` (RFC 0049, accepted, not built) |
+| [49-proposed-drop-contracts](49-proposed-drop-contracts.md) | What `drop` borrows and gives, `Merged` for two parts that need one permission, and the `drop` of `Vec` and `Box` (RFC 0049, accepted, built but for some drops) |
 | [128-proposed-static-mut](128-proposed-static-mut.md) | `static mut` for every type: `StaticMut`, `StaticCell`, `MemBlock::UNINIT`, a `MemBlock`'s bytes (RFC 0128, accepted, being built) |
 | [135-proposed-contracts-as-parameters](135-proposed-contracts-as-parameters.md) | `needs` and `gives` behave as parameters and results: blocks, `final!`, mixed results, function pointers (RFC 0135, accepted, being built) |
 | [132-proposed-loop-writes](132-proposed-loop-writes.md) | Which writes make a loop forget a fact (RFC 0132, accepted, built) |

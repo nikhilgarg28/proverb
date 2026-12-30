@@ -2092,7 +2092,12 @@ fn is_call(st: &Store, t: Tm) -> bool {
     };
     match st.tm_view(of) {
         View::Const { name, .. } => match st.name(name) {
-            "PSigma.fst" => of_field(st, t),
+            // The slice's list identifies its snapshot even when the
+            // surrounding map is a recursor and gives no trigger itself.
+            "PSigma.fst" => {
+                of_field(st, t)
+                    || matches!(args_of::<3>(st, t, "PSigma.fst"), Some([ty, _, _]) if head_const(st, ty) == Some("List"))
+            }
             "List.get" => arity(st, t) == 4,
             name if name.ends_with(".rec") => of_field(st, t),
             _ => is_value(st, of),

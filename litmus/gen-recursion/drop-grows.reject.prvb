@@ -5,7 +5,10 @@
 struct Loud<T> { v: Option<T>, left: u32 }
 
 impl<T> Drop for Loud<T> {
-    fn drop(&mut self) {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         if self.left > 0 {
             let v: Option<(T, T)> = None;
             let _again = Loud { v, left: self.left.wrapping_sub(1) }; //~ error[P0237]: ending a Loud<T> ends a Loud<(T, T)>, and so on without end
