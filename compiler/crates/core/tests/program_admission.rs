@@ -165,8 +165,8 @@ fn slice_length_and_its_proof_use_the_checked_target() {
             let admission = c::check::check_program(&mut st, &p);
             let k = c::kernel::Kernel::new(&mut st, &p);
             let (_, sig) = p.fns.iter().find(|(n, _)| n == "main").unwrap();
-            let (_, body) = p.bodies.iter().find(|(n, _)| n == "main").unwrap();
-            let assignment = c::check::check_fn(&k, &mut st, sig, body);
+            let body = p.bodies.find("main").unwrap().read().into_owned();
+            let assignment = c::check::check_fn(&k, &mut st, sig, &body);
             if target == width {
                 admission.unwrap();
                 assignment.unwrap();

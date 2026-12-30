@@ -2235,6 +2235,7 @@ fn integer_width_admission() {
                     "statics": [{"name": "K", "ty": int(target, true), "init": {"const": {"c": c}}}]
                 }),
             );
+            let p = p.after(super::prelude());
             let e = super::check::check_program(&mut st, &p).unwrap_err();
             assert_eq!(e.rule.id(), "core.check.static");
             assert_eq!(e.detail, "invalid integer width for this target");
