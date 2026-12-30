@@ -64,6 +64,11 @@ fn derived_drops_borrow_what_their_parts_need() {
 }
 
 #[test]
+fn each_part_of_a_tuple_is_dropped_once() {
+    assert_source_returns_42(include_str!("source-runs/tuple-parts-dropped-once.prvb"));
+}
+
+#[test]
 fn word_codecs_keep_nan_payloads_and_negative_zero() {
     assert_source_returns_42(include_str!("source-runs/word-codecs.prvb"));
 }
