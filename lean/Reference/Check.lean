@@ -5000,11 +5000,18 @@ partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
   if f.kind place == "Lit" && (f.child place "Str").isSome then
     report "P0210" place
     return
+  let base := resultBase f place
+  -- nothing in a static is written (`static.read`)
+  if f.kind base == "PathExpr" then
+    if let some last := (pathToks f base).back? then
+      if let .item key ← nameOf last then
+        if (← read).w.kinds[key]? == some "StaticItem" then
+          report "P0228" base
+          return
   let steps ← stepsTo place
   for step in steps do
     if !(← stepChanges step) then return
   -- the place behind a constant is one behind a copy of it (`ops.deref`)
-  let base := resultBase f place
   if !steps.isEmpty && f.kind base == "PathExpr" && (← placeRoot base).isNone then
     report "P0210" place
     return
@@ -7871,7 +7878,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0228", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
