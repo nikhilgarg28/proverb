@@ -1,16 +1,12 @@
 {
-  "question": "Does a try continuation reject incompatible states of an outer nonplain place, even without a later explicit use?",
+  "question": "Can a try exit drop an outer local that another reaching exit consumed?",
   "spec": [
     "ops.try.join"
   ],
-  "rfc": "0002",
+  "rfc": "0206",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "struct Tracked { id: u32 }\nimpl Drop for Tracked { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }\nfn consume(t: Tracked) {}\nfn f(t: Tracked, input: Option<()>) -> Option<()> {\n    let result: Option<()> = try { input?; consume(t); () };\n    result\n}\n"
-  },
-  "error": {
-    "path": "app/main.prvb",
-    "contains": "the paths reaching this point disagree about which values have been moved"
   }
 }
