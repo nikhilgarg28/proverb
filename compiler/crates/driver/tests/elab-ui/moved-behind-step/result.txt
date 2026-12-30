@@ -1,0 +1,8 @@
+exit: 1
+error[P0308]: this value cannot be moved out of the value that it is reached through
+ --> app/main.prvb:7:54
+  |
+7 | fn part(h: &Box<Held, Malloc>) -> Box<u32, Malloc> { h.a }
+  |                                                      ^^^ here
+help: Lend it with `&`, or take the whole value it is in apart.
+

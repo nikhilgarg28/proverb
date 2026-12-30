@@ -626,8 +626,9 @@ pub enum Operand {
     /// The address by which foreign code calls the function, a
     /// [`Type::ForeignFn`]. Its linkage is not internal.
     ForeignFn(usize),
-    /// The address of a static, as a byte pointer. Only the value of another
-    /// static has it. A function borrows the static instead.
+    /// The address of a static: a pointer to its type, or a byte pointer in a
+    /// member table. Only the value of another static has it. A function
+    /// borrows the static instead.
     Address(usize),
     Read(Place),
     U32(u32),

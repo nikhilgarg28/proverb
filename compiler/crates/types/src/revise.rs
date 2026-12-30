@@ -255,6 +255,7 @@ impl ImplSig {
             self_ty: Ty(0),
             interface: None,
             interface_args: None,
+            const_trait_arguments: Box::default(),
             interface_indices: Vec::new(),
             generics: Vec::new(),
             logical_tys: Vec::new(),
@@ -608,6 +609,7 @@ impl Sigs {
     fn remove(&mut self, d: &Declared) {
         let Some(id) = d.item else { return };
         self.adts.remove(&id);
+        self.foreign_adts.remove(&id);
         self.held_inline.remove(&id);
         self.reached.remove(&id);
         self.ways.remove(&crate::owners::Node::Data(id));
@@ -720,7 +722,7 @@ impl Sigs {
         }
         revised.gone_impls.sort_unstable_by_key(|(_, id)| id.0);
         for (id, adt) in adts {
-            self.adts.insert(id, adt);
+            self.insert_adt(id, adt);
         }
         for (id, mut tr) in traits {
             tr.methods.iter_mut().for_each(number);

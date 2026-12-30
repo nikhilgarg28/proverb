@@ -1,5 +1,19 @@
 use foundation::bytes::Addr;
-use foundation::corp::{Access, Claim, Corp, Over, Sole, State, Still, Types, View, clash, drop_block, nothing, put_fresh};
+use foundation::corp::{
+    Access,
+    Claim,
+    Corp,
+    Over,
+    Sole,
+    State,
+    Still,
+    Types,
+    View,
+    clash,
+    drop_block,
+    nothing,
+    put_fresh,
+};
 use foundation::logical::{Nat, Snap};
 use foundation::marker::Phantom;
 use foundation::mem::Loc;
@@ -208,7 +222,6 @@ impl Pool {
     }
 }
 
-
 // A claim beside others, to a value that may be exchanged.
 #[derive(Phantom, Copy)]
 struct Any<T: ?Discard + ?Send> {
@@ -237,7 +250,6 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for Any<T> {
         r: Rec,
         h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
         way: @(
             !(
@@ -246,8 +258,11 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for Any<T> {
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: HeapStake|
-                                    <Pool as Corp>::owns(Self::stake(self, i), b)
-                                        ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
                     )
             )
         ),
@@ -284,7 +299,6 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for One<T> {
         r: Rec,
         h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
         way: @(
             !(
@@ -293,8 +307,11 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for One<T> {
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: HeapStake|
-                                    <Pool as Corp>::owns(Self::stake(self, i), b)
-                                        ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
                     )
             )
         ),
@@ -307,11 +324,17 @@ impl<T: ?Discard + ?Send> Sole<Pool, Nat> for One<T> {
     logic fn sole(
         self: Snap<Self>,
         i: Nat,
-        rest: HeapStake,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
         l: Loc,
         both: @(
-            <HeapStake as Charter>::valid(
-                <HeapStake as Charter>::join(Self::stake(self, i), rest),
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
             )
         ),
     ) -> @(
@@ -321,20 +344,101 @@ impl<T: ?Discard + ?Send> Sole<Pool, Nat> for One<T> {
                     forall |b: Loc|
                         forall |u: Word|
                             forall |d: HeapStake|
-                                <Pool as Corp>::owns(Self::stake(self, i), b)
-                                    ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                forall |n: HeapStake|
+                                    <Pool as Corp>::owns(Self::stake(self, i), b)
+                                        ==> <Pool as Corp>::brings(b, u, d)
+                                            ==> (m === <HeapStake as Charter>::join(d, n))
+                                                ==> !<Pool as Corp>::owns(d, l)
                 )
         )
             || (
-                !<Pool as Corp>::owns(rest, l)
+                !<Pool as Corp>::owns(y, l)
                     && (
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: HeapStake|
-                                    <Pool as Corp>::owns(rest, b) ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                    forall |n: HeapStake|
+                                        <Pool as Corp>::owns(y, b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (m === <HeapStake as Charter>::join(d, n))
+                                                    ==> !<Pool as Corp>::owns(d, l)
                     )
             )
     ) {
+        _
+    }
+
+    logic fn covered(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
+        l: Loc,
+        r: Rec,
+        is: @(Self::holds(self, i)),
+        both: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        at: @((v.recs)(l) === Option::Some(r)),
+        plain: @(r.steps === false),
+        way: @(
+            !(
+                !<Pool as Corp>::owns(Self::stake(self, i), l)
+                    && (
+                        forall |b: Loc|
+                            forall |u: Word|
+                                forall |d: HeapStake|
+                                    forall |n: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (m === <HeapStake as Charter>::join(d, n))
+                                                    ==> !<Pool as Corp>::owns(d, l)
+                    )
+            )
+        ),
+    ) -> @(
+        (r.width !== 0 && (forall |a: Access| !<Pool as Corp>::allows(y, l.addr(), a)))
+            || !(
+                forall |w: View|
+                    forall |o: HeapStake|
+                        <Pool as Corp>::books(w, <HeapStake as Charter>::join(y, o))
+                            ==> (w.recs)(l) === Option::Some(r)
+            )
+    ) {
+        _
+    }
+
+    logic fn guarded(
+        self: Snap<Self>,
+        i: Nat,
+        v: View,
+        y: HeapStake,
+        m: HeapStake,
+        b: Loc,
+        u: Word,
+        d: HeapStake,
+        l: Loc,
+        c: Access,
+        both: @(
+            <Pool as Corp>::books(
+                v,
+                <HeapStake as Charter>::join(
+                    Self::stake(self, i),
+                    <HeapStake as Charter>::join(y, m),
+                ),
+            )
+        ),
+        own: @(<Pool as Corp>::owns(Self::stake(self, i), b)),
+        lies: @(<Pool as Corp>::brings(b, u, d)),
+        some: @(<Pool as Corp>::owns(d, l)),
+    ) -> @(!<Pool as Corp>::allows(y, b.addr(), c)) {
         _
     }
 }
@@ -367,7 +471,6 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for Fixed<T> {
         r: Rec,
         h: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
         way: @(
             !(
@@ -376,8 +479,11 @@ impl<T: ?Discard + ?Send> Over<Pool, Nat> for Fixed<T> {
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: HeapStake|
-                                    <Pool as Corp>::owns(Self::stake(self, i), b)
-                                        ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
                     )
             )
         ),
@@ -395,8 +501,12 @@ impl<T: ?Discard + ?Send> Still<Pool, Nat> for Fixed<T> {
         rest: HeapStake,
         more: HeapStake,
         l: Loc,
-        before: @(<Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
-        after: @(<Pool as Corp>::books(w, <HeapStake as Charter>::join(Self::stake(self, i), more))),
+        before: @(
+            <Pool as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))
+        ),
+        after: @(
+            <Pool as Corp>::books(w, <HeapStake as Charter>::join(Self::stake(self, i), more))
+        ),
         way: @(
             !(
                 !<Pool as Corp>::owns(Self::stake(self, i), l)
@@ -404,8 +514,11 @@ impl<T: ?Discard + ?Send> Still<Pool, Nat> for Fixed<T> {
                         forall |b: Loc|
                             forall |u: Word|
                                 forall |d: HeapStake|
-                                    <Pool as Corp>::owns(Self::stake(self, i), b)
-                                        ==> <Pool as Corp>::brings(b, u, d) ==> !<Pool as Corp>::owns(d, l)
+                                    forall |m: HeapStake|
+                                        <Pool as Corp>::owns(Self::stake(self, i), b)
+                                            ==> <Pool as Corp>::brings(b, u, d)
+                                                ==> (rest === <HeapStake as Charter>::join(d, m))
+                                                    ==> !<Pool as Corp>::owns(d, l)
                     )
             )
         ),

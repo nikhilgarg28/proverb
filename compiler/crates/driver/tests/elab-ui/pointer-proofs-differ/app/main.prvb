@@ -1,0 +1,7 @@
+// a pointer type that states another proof than the function gives
+fn digit(n: u32) -> (r: u32) gives(@(r < 10)) { n % 10 }
+fn call(p: fn(u32) -> (r: u32) gives(@(r < 9))) -> u32 { p(3) }
+
+fn main() -> u32 {
+    call(digit)
+}

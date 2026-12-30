@@ -1,0 +1,12 @@
+fn read(b: &Box<Point, Malloc>, n: &Box<u32, Malloc>) -> u32 {
+    let old = *n;
+    let area = n.**n.*;
+    let field = (*b).x;
+    let nested = **b;
+    n.* * n.* + n.*.*
+}
+
+fn write(b: &mut Box<Point, Malloc>) {
+    *b = Point { x: 1, y: 2 };
+    *b.x += 1;
+}

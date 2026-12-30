@@ -1324,9 +1324,9 @@ partial def generics (n : Nat) : M Unit := do
         let saved ← get
         let d ← path heads true
         set saved
-        -- `Self::Key` or `T::Key`: an associated type, never a trait, so
-        -- a parameter it bounds is a value of it
-        ty := !(c.w.logicalType d || match d with | .member => true | _ => false)
+        -- `Self`, or `Self::Key` or `T::Key`, an associated type: never a
+        -- trait, so a parameter it bounds is a value of it
+        ty := !(c.w.logicalType d || match d with | .member | .selfType => true | _ => false)
     modify fun s => { s with localTypes := s.localTypes.set! (first + i) (names[i]!.2.1, ty) }
   -- `gen.param.default.order`: no default mentions its own parameter or a
   -- later one, and none is missing after the first. No list of arguments
@@ -1781,6 +1781,20 @@ partial def visit (n : Nat) : M Unit := do
       params n "component"
       pop
     else for c in f.nodes n do visit c
+  -- a pointer type: only its `gives` sees the names of the result (`fn.pointer`)
+  | "FnType" =>
+    let mut arrow := false
+    let mut result := none
+    let mut given := none
+    for c in f.children n do
+      if f.kind c == "Arrow" then arrow := true
+      else if f.kind c == "Gives" then given := some c
+      else if arrow && f.kind c == "TupleType" && (f.child c "Param").isSome then result := some c
+      else if !f.isToken c then visit c
+    push
+    if let some c := result then params c "component"
+    if let some c := given then visit c
+    pop
   | "ProofType" =>
     for c in f.nodes n do
       if f.kind c == "PathType" then segPath c false else visit c

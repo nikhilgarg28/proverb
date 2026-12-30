@@ -3,8 +3,8 @@ use super::Timings;
 use super::disk::{Paths, Seen};
 use crate::restart::archive::Archive;
 use proverb_resolve::organization::Sources;
+use proverb_syntax::hash::FastMap;
 use proverb_syntax::{Parsed, SourceText};
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -24,7 +24,17 @@ struct ModuleInputs {
     base: Option<String>,
     paths: Paths,
     /// The files that the last requests read, by their paths without links.
-    modules: HashMap<PathBuf, Module>,
+    modules: FastMap<PathBuf, Module>,
+    /// The files that got another text or were given up, oldest first, and
+    /// how many of them are no longer listed.
+    changed: Vec<PathBuf>,
+    forgotten: u64,
+    /// Once `look` has asked about the files: those that a load still has
+    /// to read, since they are not as the last request found them.
+    unsettled: Option<Vec<PathBuf>>,
+    /// A load took the files that `look` found unchanged without reading
+    /// each of them.
+    relied: bool,
     // Set only for the current request. The next plain run reloads disk.
     edit: Option<(PathBuf, SourceText)>,
 }
@@ -96,6 +106,18 @@ impl Module {
     }
 }
 
+impl ModuleInputs {
+    fn insert(&mut self, file: PathBuf, module: Module) {
+        self.changed.push(file.clone());
+        self.modules.insert(file, module);
+    }
+
+    /// Whether this request uses the module.
+    fn used(&self, module: &Module) -> bool {
+        module.age == 0 || self.relied && module.unchanged
+    }
+}
+
 impl ModuleParses {
     pub(crate) fn measure(&self, timings: &mut Timings) {
         for (archive, sources) in self.0.lock().unwrap().archives.drain(..) {
@@ -140,7 +162,7 @@ impl ModuleParses {
                 partial: true,
                 ..Module::new(text, None)
             };
-            state.modules.insert(path, module);
+            state.insert(path, module);
         }
         if state.pinned.is_some() {
             state.archives.push((archive, texts));
@@ -177,13 +199,12 @@ impl ModuleParses {
     pub(super) fn look(&self, threads: usize) {
         /// With fewer, waking the threads costs more than they save.
         const MANY: usize = 128;
-        let mut state = self.0.lock().unwrap();
+        let state = &mut *self.0.lock().unwrap();
+        state.unsettled = None;
         let known = (state.modules.iter_mut()).filter(|(_, m)| m.age == 1 && !m.unchanged);
         let known = known.filter_map(|(path, m)| Some((path, m.seen?, &mut m.unchanged)));
         let known: Vec<_> = known.collect();
-        if threads == 1 || known.len() < MANY {
-            return;
-        }
+        let threads = if known.len() < MANY { 1 } else { threads };
         let same = proverb_resolve::in_parallel(known.len(), threads, |i| {
             let (path, seen, _) = &known[i];
             Seen::now(path).is_ok_and(|now| seen.same(&now))
@@ -191,6 +212,9 @@ impl ModuleParses {
         for ((.., unchanged), same) in known.into_iter().zip(same) {
             *unchanged = same;
         }
+        let open = |(_, m): &(_, &Module)| m.age > 0 && !m.unchanged;
+        let open = state.modules.iter().filter(open);
+        state.unsettled = Some(open.map(|(path, _)| path.clone()).collect());
     }
 
     /// Read and parse the files that are new to the session, on up to
@@ -210,7 +234,10 @@ impl ModuleParses {
         });
         let read = new.into_iter().cloned().zip(read);
         let read = read.filter_map(|(file, module)| Some((file, module?)));
-        self.0.lock().unwrap().modules.extend(read);
+        let mut state = self.0.lock().unwrap();
+        for (file, module) in read {
+            state.insert(file, module);
+        }
     }
 
     /// The text of a file, which stays the same for the whole request.
@@ -226,9 +253,10 @@ impl ModuleParses {
                 None => Module::read(file)?,
             };
             let text = module.text.clone();
-            state.modules.insert(file.to_owned(), module);
+            state.insert(file.to_owned(), module);
             return Ok(text);
         };
+        let old = module.text.clone();
         if let Some((_, text)) = edited {
             module.take(text.clone(), None);
         } else if module.age > 0 && module.unchanged {
@@ -247,7 +275,11 @@ impl ModuleParses {
                 module.take(text, Some(now));
             }
         }
-        Ok(module.text.clone())
+        let text = module.text.clone();
+        if !text.same(&old) {
+            state.changed.push(file.to_owned());
+        }
+        Ok(text)
     }
 
     /// The tree of a text that `source` gave, and whether nothing was
@@ -293,7 +325,7 @@ impl ModuleParses {
         let read = state
             .modules
             .iter()
-            .filter(|(_, m)| m.age == 0 && m.seen.is_some());
+            .filter(|(_, m)| state.used(m) && m.seen.is_some());
         let same = |(path, module): (&PathBuf, &Module)| {
             std::fs::read_to_string(path).is_ok_and(|text| *text == *module.text)
         };
@@ -309,17 +341,31 @@ impl ModuleParses {
     }
 
     pub(crate) fn finish(&self, discard: bool) {
-        let mut state = self.0.lock().unwrap();
+        let state = &mut *self.0.lock().unwrap();
         state.edit = None;
+        state.unsettled = None;
         state.base = None;
         state.pinned = None;
         state.paths.finish();
         // Another target's next command may read a file that this one did not.
-        (state.modules).retain(|_, module| {
+        let relied = std::mem::take(&mut state.relied);
+        state.modules.retain(|file, module| {
+            if relied && module.unchanged {
+                module.age = 0;
+            }
             module.age += 1;
             module.unchanged = false;
-            !discard && module.age <= IDLE
+            let keep = !discard && module.age <= IDLE;
+            if !keep {
+                state.changed.push(file.clone());
+            }
+            keep
         });
+        // A load that is further behind asks for every text.
+        const LISTED: usize = 4096;
+        let old = state.changed.len().saturating_sub(LISTED);
+        state.changed.drain(..old);
+        state.forgotten += old as u64;
     }
 }
 
@@ -351,5 +397,113 @@ impl<P: FnMut(&Path, &SourceText) -> Parsed> Sources for PackageFiles<'_, P> {
     }
     fn answers(&mut self) -> Option<u64> {
         Some(self.files.0.lock().unwrap().paths.revision())
+    }
+    fn texts(&mut self) -> Option<u64> {
+        let state = self.files.0.lock().unwrap();
+        Some(state.forgotten + state.changed.len() as u64)
+    }
+    fn changed(&mut self, since: u64) -> Option<Vec<PathBuf>> {
+        let state = &mut *self.files.0.lock().unwrap();
+        let since = usize::try_from(since.checked_sub(state.forgotten)?).ok()?;
+        let changed = state.changed.get(since..)?;
+        let edited = state.edit.iter().map(|(path, _)| path);
+        let open = state.unsettled.as_ref()?.iter().chain(edited);
+        let files = changed.iter().chain(open).cloned().collect();
+        state.relied = true;
+        Some(files)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::disk::SETTLED;
+    use super::*;
+    use std::fs;
+
+    /// One request that relies on what `look` found, and reads `asked`.
+    fn request(modules: &ModuleParses, since: u64, asked: &[&Path]) -> u64 {
+        modules.look(1);
+        let mut files = PackageFiles {
+            files: modules,
+            package: Path::new(""),
+            parse: |_: &Path, text: &SourceText| proverb_syntax::parse_module(text),
+        };
+        let changed = files.changed(since).unwrap();
+        for file in asked {
+            assert!(changed.iter().any(|c| c == file), "{file:?}: {changed:?}");
+        }
+        assert_eq!(changed.is_empty(), asked.is_empty(), "{changed:?}");
+        for file in &changed {
+            let _ = files.read(file);
+        }
+        let now = files.texts().unwrap();
+        modules.finish(false);
+        now
+    }
+
+    #[test]
+    fn a_load_hears_of_each_file_that_may_have_another_text() {
+        let dir = std::env::temp_dir().join(format!("proverb-texts-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let [a, b, late] = ["a", "b", "late"].map(|name| dir.join(name));
+        for file in [&a, &b, &late] {
+            fs::write(file, "fn f() {}").unwrap();
+        }
+        // A file that was written just now is read again each time.
+        let settle = || std::thread::sleep(SETTLED + SETTLED / 10);
+        settle();
+        let modules = ModuleParses::default();
+        for file in [&a, &b] {
+            modules.source(file).unwrap();
+        }
+        let first = modules.0.lock().unwrap().changed.len() as u64;
+        // Nobody has looked at the files yet.
+        let answer = |since| {
+            let (files, package) = (&modules, Path::new(""));
+            let parse = |_: &Path, text: &SourceText| proverb_syntax::parse_module(text);
+            let mut files = PackageFiles {
+                files,
+                package,
+                parse,
+            };
+            files.changed(since)
+        };
+        assert_eq!(answer(first), None);
+        modules.finish(false);
+
+        // Files that no load reads one by one stay as fresh as the others.
+        for _ in 0..2 * IDLE {
+            assert_eq!(request(&modules, first, &[]), first);
+        }
+        assert_eq!(modules.0.lock().unwrap().modules.len(), 2);
+
+        fs::write(&a, "fn f() { g() }").unwrap();
+        settle();
+        let second = request(&modules, first, &[&a]);
+        assert_eq!(second, first + 1);
+        // A load that missed that request still hears of it.
+        assert_eq!(request(&modules, second, &[]), second);
+        assert_eq!(request(&modules, first, &[&a]), second);
+
+        // Another target read this file, which is news to all the others.
+        modules.source(&late).unwrap();
+        modules.finish(false);
+        let third = request(&modules, second, &[&late]);
+        assert_eq!(third, second + 1);
+
+        // The text of this request alone, and then the file again.
+        let text = SourceText::from("fn f() { h() }".to_string());
+        modules.0.lock().unwrap().edit = Some((b.clone(), text));
+        let fourth = request(&modules, third, &[&b]);
+        let fifth = request(&modules, fourth, &[&b]);
+        assert_eq!(fifth, fourth + 1);
+
+        fs::remove_file(&b).unwrap();
+        request(&modules, fifth, &[&b]);
+        modules.finish(true);
+        modules.look(1);
+        let gone = answer(fifth).unwrap();
+        assert!([&a, &b, &late].iter().all(|file| gone.contains(file)));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

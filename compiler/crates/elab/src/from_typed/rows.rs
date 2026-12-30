@@ -26,6 +26,9 @@ pub(super) struct Rows {
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
     pub prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// the functions whose address its body takes at a pointer type with
+    /// proofs
+    pub pointers: BTreeMap<String, pointers::Wanted>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }
@@ -125,11 +128,13 @@ impl Rows {
                     body,
                     origins: _,
                     prims,
+                    pointers,
                     strings,
                     sig_holes,
                     unwritten: _,
                 } = *f;
                 rows.prims = prims;
+                rows.pointers = pointers;
                 let texts = strings.iter().map(|(name, value)| text_place(name, value));
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {
@@ -150,7 +155,7 @@ impl Rows {
             }
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
-                rows.r#trait = Some(t);
+                rows.r#trait = Some(*t);
                 rows.inductives.extend(interface);
                 rows.definitions.extend(deciders);
             }

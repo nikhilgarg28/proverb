@@ -1,0 +1,17 @@
+//~ question: Does a if join reject when it would have to drop a linear local?
+//~ spec: values.open.join, values.drop.discard
+
+#[derive(!Discard)]
+struct Ticket {
+    id: u32,
+}
+
+fn redeem(t: Ticket) {
+    let Ticket { id: _ } = t;
+}
+
+fn f(c: bool, t: Ticket) {
+    if c {
+        redeem(t); //~ error[P0311]: the linear local cannot be dropped
+    }
+}

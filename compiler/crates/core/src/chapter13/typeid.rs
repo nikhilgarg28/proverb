@@ -88,6 +88,7 @@ pub fn type_id_of(dict: &dyn Fn(&str) -> Tm, t: &Ty) -> Option<Tm> {
         Ty::Str => atom(6),
         Ty::Never => atom(7),
         Ty::Ptr { target } => spine(8, vec![type_id_of(dict, target)?]),
+        Ty::Static { target } => spine(13, vec![type_id_of(dict, target)?]),
         Ty::Array {
             elem,
             len: Len::Lit { n },
@@ -117,7 +118,7 @@ pub fn typed_by(param: &dyn Fn(&str) -> bool, t: &Ty) -> bool {
         | Ty::Const {
             arg: Len::Lit { .. },
         } => true,
-        Ty::Ptr { target } => typed_by(param, target),
+        Ty::Ptr { target } | Ty::Static { target } => typed_by(param, target),
         Ty::Array {
             elem,
             len: Len::Lit { .. },
@@ -141,7 +142,10 @@ pub fn params_of(t: &Ty) -> Vec<Name> {
             }
             Ty::Named { args, .. } => args.iter().for_each(|u| go(u, out)),
             Ty::Tuple { elems, .. } => elems.iter().for_each(|u| go(u, out)),
-            Ty::Ptr { target: u } | Ty::Array { elem: u, .. } | Ty::Slice { elem: u } => go(u, out),
+            Ty::Ptr { target: u }
+            | Ty::Static { target: u }
+            | Ty::Array { elem: u, .. }
+            | Ty::Slice { elem: u } => go(u, out),
             _ => {}
         }
     }
