@@ -101,6 +101,7 @@ gen-trait/bound-equality-contract-variant-3.reject.prvb: P0225 P0200 P0203 P0203
 gen-trait/bound-equality-contract.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 gen-trait/bounded-equality-dispatch.reject.prvb: P0225 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0225 P0203 P0200 P0203 P0203 P0203 P0203 P0203 P0203 P0203
 gen-trait/concrete-self-candidates-variant-2.reject.prvb: P0219
+gen-trait/explicit-receiver-lowering-variant-2.reject.prvb: P0200
 gen-trait/qualified-call-keeps-indices.reject.prvb: P0201
 gen-trait/required-member-no-default.reject.prvb: P0225
 gen-trait/supertrait-bounds-generic-callers-variant-2.reject.prvb: P0203
@@ -119,6 +120,7 @@ life-final/smaller-mut.accept.prvb: P0201 P0202 P0202 P0202 P0202
 life-lend/shared-scope-key-variant-2.reject.prvb: P0234
 life-lend/shared-scope-key-variant-3.reject.prvb: P0234
 life-lend/shared-scope-key.reject.prvb: P0234
+life-lend/using-lend-mut.accept.prvb: P0210
 life-project/exclusive-static.reject.prvb: P0228
 life-project/part-outlives-lifetime.reject.prvb: P0234
 life-project/reference-by-hand.reject.prvb: P0204 P0204 P0204 P0204
@@ -204,7 +206,6 @@ machine/closure-over-a-claim.reject.prvb: P0211 P0206
 machine/grant-write-half.reject.prvb: P0200
 machine/heap-claim-for-nothing.reject.prvb: P0203
 mem-alloc/free-interior.reject.prvb: P0203
-mem-alloc/free-with-empty-block.reject.prvb: P0334
 mem-cell/cell-freed-with-value-inside.reject.prvb: P0201 P0200 P0201
 mem-containers/vec-without-allocator.reject.prvb: P0201
 mod-method/one-trait-ambiguous-arguments.reject.prvb: P0225
@@ -238,11 +239,11 @@ ops-try/missing-carrier.reject.prvb: P0287
 ops-try/option-into-result.reject.prvb: P0200
 ops-try/plain-operand.reject.prvb: P0225
 ops-try/result-not-a-carrier.reject.prvb: P0225
-ops-using/deed-borrowed-by-helper.accept.prvb: P0201 P0203
+ops-using/deed-borrowed-by-helper.accept.prvb: P0201
 ops-using/exclusive-of-shared-borrow.reject.prvb: P0210
 ops-using/exclusive-of-shared-place.reject.prvb: P0210
 ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
-ops-using/using-block-value.accept.prvb: P0203
+ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
@@ -440,6 +441,7 @@ types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-recursive/measure-equation-of-private-fields.reject.prvb: P0204
 types-recursive/measure-without-its-function.reject.prvb: P0203
 types-static/form-generic-unknown.reject.prvb: P0334
+types-static/read-not-written.reject.prvb: P0210
 types-static/reference-field.reject.prvb: P0217
 types-static/unsized-type-argument.reject.prvb: P0334 P0334
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250

@@ -28,7 +28,7 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
-pub use live::MadeCalls;
+pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
 mod objects;
@@ -149,6 +149,13 @@ pub struct ExportVersion {
     revision: u32,
 }
 
+impl ExportVersion {
+    /// Whether this is `parent` or a later revision of the same export.
+    fn edits(&self, parent: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &parent.base) && parent.revision <= self.revision
+    }
+}
+
 /// An export that is new or another one than before.
 #[derive(Clone)]
 pub struct Replacement {
@@ -214,8 +221,7 @@ impl Checked {
 
     /// Whether this edits the revision `parent`.
     fn edits(&self, parent: &ExportVersion) -> bool {
-        let version = &self.export_revision.version;
-        Arc::ptr_eq(&version.base, &parent.base) && parent.revision <= version.revision
+        self.export_revision.version.edits(parent)
     }
 
     /// Whether this edits only bodies of the revision `parent`.

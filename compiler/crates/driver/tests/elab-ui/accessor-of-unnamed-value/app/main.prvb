@@ -1,0 +1,11 @@
+//! A name can't stand for a part of a value that has no name of its own
+//! (`ops.deref`).
+pub struct Point { pub x: u32, pub y: u32 }
+pub struct Named { pub at: Point }
+impl Named { pub fn spot(&self) -> &Point { &self.at } }
+
+fn make() -> Named { Named { at: Point { x: 3, y: 4 } } }
+fn width() -> u32 {
+    let p = &make().spot();
+    p.x
+}

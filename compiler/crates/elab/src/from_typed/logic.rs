@@ -3690,7 +3690,14 @@ impl Types<'_> {
                 self.model_made(node, ty)?;
                 self.model_type(node, ty).or_else(|_| {
                     self.snapshot_type(node, ty).or_else(|_| {
-                        unsupported(node, "a logical member at a type without a model")
+                        // a type that has no value in proofs has a stand-in
+                        // (`Kernel.modelImage`)
+                        match super::no_snapshot::has_no_value(self.env, self.d, ty) {
+                            true => Ok(t_::c("Nat", &[])),
+                            false => {
+                                unsupported(node, "a logical member at a type without a model")
+                            }
+                        }
                     })
                 })
             }
@@ -6875,10 +6882,10 @@ impl Types<'_> {
     /// fields, those of each variant of an enum.
     fn field_types(&self, name: &str) -> Vec<Vec<&c::Ty>> {
         let (structs, enums) = &self.env.adts;
-        if let Some(d) = structs.iter().find(|d| d.name == name) {
+        if let Some(d) = declared(structs, name) {
             return vec![d.fields.iter().map(|f| &f.1).collect()];
         }
-        let d = enums.iter().find(|d| d.name == name);
+        let d = declared(enums, name);
         let variants = d.into_iter().flat_map(|d| &d.variants);
         variants.map(|v| v.1.iter().collect()).collect()
     }
@@ -6891,10 +6898,7 @@ impl Types<'_> {
         shapes: Vec<c::ShapeTree>,
         given: &[ArgTerms],
     ) -> Option<ParamsAt> {
-        let (structs, enums) = &self.env.adts;
-        let params = (structs.iter().find(|d| d.name == name))
-            .map(|d| &d.type_params)
-            .or_else(|| Some(&enums.iter().find(|d| d.name == name)?.type_params))?;
+        let (params, _) = self.env.core_params(name)?;
         let terms = self.parameter_terms(params, &shapes, given);
         let names = params.iter().map(|q| q.name.to_string());
         Some(ParamsAt {
@@ -7171,7 +7175,7 @@ impl Types<'_> {
         let terms: Vec<(String, c::TmTree)> = (scope.iter())
             .map(|(x, _)| (x.clone(), t_::var(x)))
             .collect();
-        let (is_struct, variants) = if let Some(d) = structs.iter().find(|d| d.name == name) {
+        let (is_struct, variants) = if let Some(d) = declared(structs, name) {
             let mut fields = vec![];
             for (j, (f, u)) in d.fields.iter().enumerate() {
                 let shape = self.core_shape(node, name, u, &[], &terms)?;
@@ -7194,7 +7198,7 @@ impl Types<'_> {
             let fields = c::ShapeTree::Record { name, fields };
             (true, vec![("mk".to_string(), fields)])
         } else {
-            let d = enums.iter().find(|d| d.name == name);
+            let d = declared(enums, name);
             let mut variants = vec![];
             for (v, us) in d.into_iter().flat_map(|d| &d.variants) {
                 let parts = us
@@ -8512,8 +8516,6 @@ impl Types<'_> {
                 t: Arc::new(self.snapshot(base, s)?),
                 f: field.clone(),
             }),
-            // a borrowed place's content is its referent's
-            K::Deref { base, via: None } => self.snapshot(base, s),
             // an element of a run-time array or slice, as a condition reads
             // it: its index is run-time code there, or what logic makes of it
             K::Index {
@@ -13380,9 +13382,7 @@ fn logical_place(e: &t::Expr, s: &Scope) -> bool {
 fn local_place(e: &t::Expr) -> bool {
     match &e.kind {
         t::ExprKind::Local(_) => true,
-        t::ExprKind::Field { base, .. } | t::ExprKind::Deref { base, via: None } => {
-            local_place(base)
-        }
+        t::ExprKind::Field { base, .. } => local_place(base),
         t::ExprKind::Use { place, .. } => local_place(place),
         _ => false,
     }
@@ -13400,7 +13400,6 @@ fn entry_field(e: &t::Expr, s: &Scope) -> Option<c::TmTree> {
             f: field.clone(),
         }),
         t::ExprKind::Use { place, .. } => entry_field(place, s),
-        t::ExprKind::Deref { base, via: None } => entry_field(base, s),
         _ => None,
     }
 }
