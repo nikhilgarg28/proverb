@@ -3566,7 +3566,14 @@ impl Types<'_> {
                 self.model_made(node, ty)?;
                 self.model_type(node, ty).or_else(|_| {
                     self.snapshot_type(node, ty).or_else(|_| {
-                        unsupported(node, "a logical member at a type without a model")
+                        // a type that has no value in proofs has a stand-in
+                        // (`Kernel.modelImage`)
+                        match super::no_snapshot::has_no_value(self.env, self.d, ty) {
+                            true => Ok(t_::c("Nat", &[])),
+                            false => {
+                                unsupported(node, "a logical member at a type without a model")
+                            }
+                        }
                     })
                 })
             }
