@@ -2349,7 +2349,7 @@ private def ctorOf (v : String) : KTm → KTm
 partial def mentioned : Ty → List String
   | .named n Ts _ _ => n :: Ts.flatMap mentioned
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.flatMap mentioned
-  | .array T _ | .slice T | .ptr T | .static T | .any _ _ T => mentioned T
+  | .array T _ | .slice T | .ptr T | .static T | .any _ _ T | .value T _ => mentioned T
   | _ => []
 
 /-- The structs and enums whose values a value of the type holds, in its
@@ -6404,7 +6404,7 @@ partial def tySize (vars : List String) : Ty → Nat
       | .snap s => s.constCount
       | _ => 0
     consts + (tyParamsIn vars T).length
-  | .const _ => 0
+  | .const _ | .value .. => 0
   | _ => 1
 
 /-- `goal` is smaller (`strict`) or not larger than `head`: its size is
@@ -6805,10 +6805,11 @@ partial def admissionNodes : Ty → List Ty
     T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
   | _ => []
 
-/-- The values other than scalars that a type has as arguments. -/
+/-- The values other than scalars that a type has as arguments, those of a
+value's own type first. -/
 partial def valuesIn : Ty → List (Ty × Datum)
-  | .value _ (.data (.const _)) => []
-  | .value T (.data d) => [(T, d)]
+  | .value T (.data (.const _)) | .value T (.param _) => valuesIn T
+  | .value T (.data d) => valuesIn T ++ [(T, d)]
   | .ptr T | .static T | .slice T | .array T _ => valuesIn T
   | .tuple Ts _ | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap valuesIn
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap valuesIn
