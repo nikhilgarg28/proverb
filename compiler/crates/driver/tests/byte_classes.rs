@@ -1935,3 +1935,41 @@ fn main() {}"#;
     );
     refused(&wrong, "P0312", "proves");
 }
+
+#[test]
+fn validity_yields_a_readable_snapshot_only_with_the_element_law_and_count_bound() {
+    let program = r#"use foundation::logical::{List, Snap, len};
+use foundation::mem::{
+    TryFromBytes, layout_size, USIZE_MAX, valid_bool_reads, valid_u8_reads, valid_slice_reads,
+};
+
+logic fn flags(
+    b: List<Snap<u8>>,
+    valid: @(<[bool] as TryFromBytes>::valid(b)),
+    bound: @(len(b) / layout_size<bool>() <= USIZE_MAX),
+) -> @(exists |s: Snap<[bool]>| <[bool] as TryFromBytes>::reads(b, s)) {
+    valid_slice_reads<bool>(b, valid, bound, |bs: List<Snap<u8>>| |h| valid_bool_reads(bs, h))
+}
+
+logic fn octets(
+    b: List<Snap<u8>>,
+    valid: @(<[u8] as TryFromBytes>::valid(b)),
+    bound: @(len(b) / layout_size<u8>() <= USIZE_MAX),
+) -> @(exists |s: Snap<[u8]>| <[u8] as TryFromBytes>::reads(b, s)) {
+    valid_slice_reads<u8>(b, valid, bound, |bs: List<Snap<u8>>| |h| valid_u8_reads(bs, h))
+}
+fn main() {}"#;
+    accepted(program);
+    let missing_bound = program
+        .replace(
+            "    bound: @(len(b) / layout_size<bool>() <= USIZE_MAX),",
+            "",
+        )
+        .replace(
+            "valid_slice_reads<bool>(b, valid, bound,",
+            "valid_slice_reads<bool>(b, valid, _,",
+        );
+    refused(&missing_bound, "P0312", "proves");
+    let missing_law = program.replace("valid_bool_reads(bs, h)", "_");
+    refused(&missing_law, "P0312", "proves");
+}
