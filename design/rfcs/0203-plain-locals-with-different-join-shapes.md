@@ -9,7 +9,7 @@
 An owned, unborrowed plain local may arrive at a join whole, partly moved
 in any shape, or moved-out. When its shapes differ, the entire local is
 unavailable after the join. A mutable local can be assigned a new whole
-value. This records the owner's December 30 decision and the compiler's
+value. This records Nikhil's December 30 decision and the compiler's
 existing behaviour. [Decision](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210415035)
 
 ## Motivation

@@ -11,7 +11,7 @@ that inconsistency. A programmer who wants to use the inconsistency to
 finish an unrelated goal writes `unreachable(_)`. The rule applies to
 implicit obligations such as overflow and separation checks. Accepting
 this RFC authorizes the rule and its implementation in proof search.
-[Owner direction](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210366259)
+[Nikhil’s direction](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210366259)
 
 ## Motivation
 
@@ -82,15 +82,47 @@ introduce the premise and discharge that hypothetical case. `linear`
 can still refute a goal's negation using its arithmetic facts. The
 goal-negation rule for `linear` stays as specified.
 
-### Replacement for the constructor sentence
+### Proposed specification text
 
-In `logic.hole.fact`, an equation between values made by different
-constructors establishes a contradiction. The hole can use that
-contradiction as specified above. The rule for equal fields of the same
-constructor still applies. RFC 0201's `logic.hole.equal` may discover the
-contradiction after chaining equalities or comparing their parts. The
-same limit on how the contradiction discharges a goal applies regardless
-of which rule discovered it. [RFC 0201](https://github.com/nikhilgarg28/proverb/pull/1026)
+Add to `logic.hole.fact`:
+
+> Facts that contradict each other prove the goal `False` and no other
+> goal. A fact of type proposition `False` in scope has the same effect.
+> This is decided by the facts in scope where the hole stands, before the
+> hole takes a case or introduces a premise. A contradiction that needs
+> the assumption of such a case or premise closes that case. The rule
+> applies to explicit and implicit holes.
+
+Replace the constructor sentence of `logic.hole.fact`:
+
+> An equation between two values of an enum or struct model, after
+> evaluation, is read by their constructors. Between different
+> constructors it establishes a contradiction. Between values of one
+> constructor it gives the equation of each corresponding pair of
+> fields, except a field whose type depends on another field.
+
+Add after the paragraph on contradictions in `logic.hole.equal`:
+
+> A contradiction found through equal terms is used by a hole under
+> the rules of `logic.hole.fact`.
+
+Replace the last two sentences of the first paragraph and the Boolean
+paragraph of `logic.hole.ruled-out`:
+
+> A side contradicts the other facts when adding that side makes
+> `False` provable and the other facts alone do not prove `False`.
+> If the other facts already prove `False`, the hole does not rule out a
+> side on that basis. A fact with neither side ruled out is not taken
+> apart: `_` never proves a goal in one case and then in the other.
+>
+> A `bool` value `b` that is in the goal and in a fact, and that no
+> fact decides, counts as the fact `b === true || b === false`. A value
+> already decided both ways opens no case.
+
+Add to `elab.hole`:
+
+> A hole introduced by elaboration uses the same rules for inconsistent
+> facts as a written hole (`logic.hole.fact`).
 
 ## Rules
 
@@ -98,6 +130,7 @@ of which rule discovered it. [RFC 0201](https://github.com/nikhilgarg28/proverb/
 |---|---|
 | `logic.hole.fact` | `litmus-packages/inconsistent-facts/source-scope.reject.json`, `litmus-packages/inconsistent-facts/false-fact.reject.json`, `litmus-packages/inconsistent-facts/explicit-unreachable.accept.json`, `litmus-packages/inconsistent-facts/opened-by-hole.accept.json` |
 | `elab.hole` | `litmus-packages/inconsistent-facts/implicit-separation.reject.json`, `litmus-packages/inconsistent-facts/explicit-separation.accept.json` |
+| `logic.hole.ruled-out` | `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`, `litmus-packages/inconsistent-facts/unrelated-disjunction.reject.json` |
 
 The rules for opening internal cases and recognizing equal terms are
 retained. `litmus-packages/inconsistent-facts/opened-by-hole.accept.json`
@@ -156,26 +189,31 @@ steps. It includes literal `False`, implications and search-opened cases,
 so it does not give the number of source edits. An instrumented #1029 build
 at `9fbc0f7fb` observed 362 root `False.elim` results from the table while
 building std for 32-bit and 64-bit little-endian targets. In all 362, the
-recorded goal was `False`. This measurement covers those std builds. The
-review's six external benchmark programs were outside this run.
+recorded goal was `False`. The table in #1029, now on main, already
+sets its unreachable flag from a proposition and its denial on entry.
+`Table::found` then declines non-`False` goals, which are absent from the
+362 results. Legacy search can still prove those goals. This baseline
+measurement therefore gives neither a count of every contradiction nor
+an estimate of source edits. The six benchmark workloads are private
+copies and are outside the repository trial.
 [Review trace](https://github.com/nikhilgarg28/proverb/pull/1004#issuecomment-8210396923)
 
 ### Existing decided examples
 
 The earlier experiment recorded in
 `issues/denied-reflexive-equations.md` changed four of 3,367 example
-verdicts. It also refused `std::tuple::lex_total`. Its log gives the count,
-without paths for the four programs, and the experiment used a different
-rule. This RFC retains the rule that a denied premise proves an
+verdicts. It also refused `std::tuple::lex_total`. That experiment used
+a different rule. The trial at #1036 determines the current migration
+list. This RFC retains the rule that a denied premise proves an
 implication. In the `Or::Right @ np` branch of `lex_total`, `q` follows
 from `p || q` and `!p`, and `p ==> s` follows from the denied premise.
 No change to the lemma is proposed. Its current body checked in the
 instrumented std builds.
 
-The complete list of decided examples requiring edits remains open. The
-compiler implementation must measure it and include each changed
-example and its replacement in the implementation PR. No existing
-decided example is edited here.
+The local trial at #1036 compares compiler verdicts for std, litmus files
+and packages, `examples/`, `packages/` and `website/content/`. Its
+migration list will accompany this review. No existing decided example
+is edited here.
 
 ## Interactions
 
@@ -205,7 +243,7 @@ the other forms of inconsistency. [December 26 decision](../decisions/write-unre
 
 ## Unresolved questions
 
-The owner reviews this text before implementation. The compiler change
+Nikhil reviews this text before implementation. The compiler change
 builds on the reduction of old search steps in #1036. The implementation
 must verify the migration against decided examples and std, including
 `lex_total`, and report how many source sites were actually changed.
