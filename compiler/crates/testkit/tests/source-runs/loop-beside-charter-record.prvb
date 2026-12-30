@@ -1,0 +1,22 @@
+//~ exit 42
+// A permission record may keep its stake as a field of the parameter's type
+// (`stake: R`). An implementation for the record is asked about beside those
+// a range `for` needs, and must not leave the loop's calls unresolved.
+use std::perm::{Asset, Charter, Fungible, Share};
+
+#[derive(Phantom, !Discard)]
+struct Right<R: ?Discard + Charter, key: Asset<R>> {
+    stake: R,
+    empty: @(stake === R::empty()),
+    share: Share<R, key, stake>,
+}
+
+impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+}
+
+fn main() -> u32 {
+    let mut n = 34u32;
+    for _i in 0usize..8usize { n = n.wrapping_add(1u32); }
+    n
+}

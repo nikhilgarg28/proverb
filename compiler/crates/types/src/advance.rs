@@ -18,7 +18,8 @@ use crate::ty::FastMap;
 use crate::typed_out::{Header, Unsupported};
 use crate::{FnId, Job, Snapshot, TypesPrefix};
 use proverb_layered::Pages;
-use proverb_resolve::{Declarations as Edit, Displacement, FileId, ItemId, Resolved};
+use proverb_resolve::organization::BlockKind;
+use proverb_resolve::{Declarations as Edit, Displacement, FileId, ItemId, Resolved, World};
 use proverb_syntax::{Kind, hash::FastSet};
 use std::sync::Arc;
 
@@ -56,28 +57,65 @@ pub(crate) struct Reader {
 }
 
 /// The declarations that read each client declaration, and each set of
-/// implementations.
-#[derive(Default)]
-pub(crate) struct Readers(FastMap<Key, Vec<Reader>>);
+/// implementations. They are in parts by the hash of what is read, so that
+/// they can be found side by side.
+pub(crate) struct Readers([FastMap<Key, Vec<Reader>>; Readers::PARTS]);
 
 impl Readers {
+    const PARTS: usize = 16;
+
+    fn part(key: &Key) -> usize {
+        let of = match key {
+            Key::Fn(id) | Key::Item(id) | Key::Impl(id) | Key::Body(id) => id[0],
+            Key::ImplsOf(id) | Key::ImplsOfTrait(id) => id[0],
+            Key::File(id) | Key::Imports(id) => id[0],
+            Key::Whole | Key::Std | Key::Derived(_) => 0,
+        };
+        usize::from(of) % Self::PARTS
+    }
+
     fn new(
         identities: &Identities,
         exports: &Pages<Option<Arc<Export>>>,
         snapshot: &Snapshot,
+        threads: usize,
     ) -> Self {
-        let mut readers = Self::default();
-        for (i, export) in exports.iter().enumerate() {
-            if let Some(export) = export {
-                readers.add(identities, Job::Function(i), export.read());
+        const MANY: usize = 512;
+        type Found<'a> = [Vec<(&'a Key, Reader)>; Readers::PARTS];
+        let functions = exports.len().div_ceil(MANY);
+        let chunks = functions + snapshot.jobs.len().div_ceil(MANY);
+        let found = proverb_resolve::in_parallel(chunks, threads, |chunk| {
+            let mut found: Found<'_> = Default::default();
+            let mut add = |job, key, checked| {
+                if Self::edited(identities, key) {
+                    found[Self::part(key)].push((key, Reader { job, checked }));
+                }
+            };
+            let rows = |chunk: usize, len: usize| chunk * MANY..len.min((chunk + 1) * MANY);
+            if chunk < functions {
+                for i in rows(chunk, exports.len()) {
+                    for (key, checked) in exports[i].iter().flat_map(|export| export.read()) {
+                        add(Job::Function(i), key, checked);
+                    }
+                }
+            } else {
+                for i in rows(chunk - functions, snapshot.jobs.len()) {
+                    for (key, checked) in snapshot.reads[i].iter().flat_map(|r| header_reads(r)) {
+                        add(snapshot.jobs[i], key, checked);
+                    }
+                }
             }
-        }
-        for (job, reads) in snapshot.jobs.iter().zip(snapshot.reads.iter()) {
-            if let Some(reads) = reads {
-                readers.add(identities, *job, header_reads(reads));
+            found
+        });
+        let parts = proverb_resolve::in_parallel(Self::PARTS, threads, |part| {
+            let mut readers: FastMap<Key, Vec<Reader>> = FastMap::default();
+            for &(key, reader) in found.iter().flat_map(|found| &found[part]) {
+                readers.entry(*key).or_default().push(reader);
             }
-        }
-        readers
+            readers
+        });
+        let mut parts = parts.into_iter();
+        Self(std::array::from_fn(|_| parts.next().unwrap_or_default()))
     }
 
     /// Whether an edit can change what a key names. The standard library is
@@ -101,7 +139,7 @@ impl Readers {
         reads: impl Iterator<Item = (&'a Key, bool)>,
     ) {
         for (key, checked) in reads.filter(|(key, _)| Self::edited(identities, key)) {
-            let readers = self.0.entry(*key).or_default();
+            let readers = (self.0[Self::part(key)].entry(*key)).or_default();
             readers.push(Reader { job, checked });
         }
     }
@@ -114,7 +152,7 @@ impl Readers {
     ) {
         for (key, checked) in reads.filter(|(key, _)| Self::edited(identities, key)) {
             let reader = Reader { job, checked };
-            if let Some(readers) = self.0.get_mut(key)
+            if let Some(readers) = self.0[Self::part(key)].get_mut(key)
                 && let Some(i) = readers.iter().position(|r| *r == reader)
             {
                 readers.swap_remove(i);
@@ -123,7 +161,8 @@ impl Readers {
     }
 
     fn of(&self, key: Key) -> &[Reader] {
-        self.0.get(&key).map_or(&[], |readers| readers)
+        let readers = self.0[Self::part(&key)].get(&key);
+        readers.map_or(&[], |readers| readers)
     }
 }
 
@@ -195,6 +234,17 @@ impl ResidentBodies {
         Some(())
     }
 
+    /// Find now who reads each declaration. The first edit that changes one
+    /// would do it otherwise.
+    pub fn prepare(&mut self, threads: usize) {
+        let (Some(saved), Some(base)) = (&self.declarations, &self.snapshot) else {
+            return;
+        };
+        let identities = &saved.revisions.identities;
+        let index = self.readers.get_mut().expect("no check panicked");
+        index.get_or_insert_with(|| Readers::new(identities, &self.exports, base, threads));
+    }
+
     /// Take what this keeps on to the next revision, as far as that can be
     /// told without checking any function. Drops the tables that cannot
     /// follow; what each function's check read is still there then.
@@ -253,8 +303,9 @@ impl ResidentBodies {
                 let Some(followed) = followed else {
                     return;
                 };
-                base.as_mut()
-                    .and_then(|base| self.reach(&saved, base, pending, &followed, resolved))
+                base.as_mut().and_then(|base| {
+                    self.reach(&saved, base, pending, &followed, resolved, threads)
+                })
             }
             (None, None) => return,
         };
@@ -314,8 +365,7 @@ impl ResidentBodies {
             .collect();
         files.sort_unstable_by_key(|file| file.0);
         files.dedup();
-        let fixed = |file: &FileId| revisions.is_std(*file) || world.spec_blocks.contains_key(file);
-        if files.iter().any(fixed) {
+        if files.iter().any(|file| revisions.is_std(*file)) {
             return None;
         }
         // A function that another one stands in is left to a whole check.
@@ -376,6 +426,12 @@ impl ResidentBodies {
         if !gone.iter().all(|d| followed(d.kind)) || gone.iter().any(foreign) {
             return None;
         }
+        // One of a specification is another where its copy is, and is left
+        // to a whole check.
+        let in_spec = |(file, _): &(FileId, u32)| world.is_spec_block(*file);
+        if gone.iter().any(|d| in_spec(&(d.file, d.node))) || written.iter().any(in_spec) {
+            return None;
+        }
 
         let mut identities = std::mem::take(&mut revisions.identities);
         let ids = Arc::make_mut(&mut identities);
@@ -419,7 +475,10 @@ impl ResidentBodies {
                 continue;
             }
             let decl = node(root);
-            if !followed(kind) || kind != Kind::FnItem && decl.child(Kind::Extern).is_some() {
+            if !followed(kind)
+                || kind != Kind::FnItem && decl.child(Kind::Extern).is_some()
+                || !stands_apart(world, root, is_generated)
+            {
                 return None;
             }
             let declared = Declared::new(root, kind, identities.item_at(root.0, root.1));
@@ -467,6 +526,7 @@ impl ResidentBodies {
         mut unchecked: Unchecked,
         followed: &Followed<'_>,
         resolved: &Resolved,
+        threads: usize,
     ) -> Option<Unchecked> {
         let Followed {
             edit,
@@ -484,7 +544,8 @@ impl ResidentBodies {
         }
 
         let index = self.readers.get_mut().expect("no check panicked");
-        let index = index.get_or_insert_with(|| Readers::new(identities, &self.exports, base));
+        let index =
+            index.get_or_insert_with(|| Readers::new(identities, &self.exports, base, threads));
         let mut keys = vec![Key::Whole];
         keys.extend((changes.files.iter()).map(|&file| Key::File(identities.file(file))));
         let mut declared = |id: Identity| keys.extend([Key::Fn(id), Key::Item(id), Key::Impl(id)]);
@@ -639,6 +700,29 @@ fn followed(kind: Kind) -> bool {
             | Kind::PropItem
             | Kind::PermItem
     )
+}
+
+/// Whether a declaration at the root of a file has no part in what a
+/// module's specification and its implementation say of each other
+/// (`mod.spec`). A generated one never has.
+fn stands_apart(world: &World, (file, at): (FileId, u32), is_generated: IsGenerated) -> bool {
+    let Some(block) = world.spec_blocks.get(&file) else {
+        return true;
+    };
+    if block.kind == BlockKind::Spec || world.completions.contains_key(&(file, at)) {
+        return false;
+    }
+    let source = world.file(file);
+    let decl = source.parsed.tree.node(at);
+    match decl.kind() {
+        Kind::FnItem | Kind::StructItem | Kind::EnumItem => true,
+        Kind::TraitItem | Kind::ImplItem => {
+            let end = decl.child(Kind::ItemList).map_or(u32::MAX, |n| n.index());
+            let mut head = decl.subtree().take_while(|n| n.index() < end);
+            head.any(|n| n.kind() == Kind::Ident && is_generated(n.text(&source.text)))
+        }
+        _ => false,
+    }
 }
 
 impl Declared {

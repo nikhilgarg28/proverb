@@ -290,7 +290,9 @@ fn mentions(d: &t::TypedDecl, ty: t::TyId, a: &str) -> bool {
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
         t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => any(args),
         t::Ty::Arrow { param, ret } => any(&[*param, *ret]),
-        t::Ty::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
+        t::Ty::FnPtr { params, ret, .. } | t::Ty::ExternFn { params, ret, .. } => {
+            any(params) || any(&[*ret])
+        }
         _ => false,
     }
 }
@@ -443,7 +445,7 @@ impl<'a, K: Known> Walk<'a, K> {
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),
             // found from the call's arguments, which are read
             t::Ty::Infer => {}
-            t::Ty::FnPtr { .. } | t::Ty::Closure(_) => self.every(),
+            t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } | t::Ty::Closure(_) => self.every(),
         }
     }
 }
@@ -459,7 +461,7 @@ impl<'a, K: Known> Visit<'a> for Walk<'a, K> {
 
     // A proposition's parameters precede its indices. Constructors
     // and elimination use the same arguments, including exact types.
-    fn prop_types(&mut self, prop: t::PathId, types: &[t::TyId]) {
+    fn proposition(&mut self, prop: t::PathId, types: &[t::TyId]) {
         let path = self.d.path_of(prop);
         for (i, u) in types.iter().enumerate() {
             self.of_type(*u, self.callee(path, i));

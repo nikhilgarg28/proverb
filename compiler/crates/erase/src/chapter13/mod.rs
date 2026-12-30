@@ -315,19 +315,44 @@ impl<'p> Cx<'p> {
     pub(crate) fn signature(&self, name: &str) -> Option<std::borrow::Cow<'p, c::FnSig>> {
         match self.fn_id(name) {
             Some(i) => self.runtime_signature(i).map(std::borrow::Cow::Borrowed),
-            None => self
-                .tuple_scope_fn(name)
-                .map(|(s, _)| std::borrow::Cow::Owned(s)),
+            None => self.built_in_signature(name).map(std::borrow::Cow::Owned),
         }
     }
 
-    /// The implementation evidence names: declared, or the built-in one for
-    /// tuples of scopes (`Kernel.Program.implNamed`).
+    /// The signature of a built-in implementation's function: a tuple scope's,
+    /// or that of the `drop` of a type that is `Discard`, which is the
+    /// primitive `drop` with permissions that have no parts.
+    pub(crate) fn built_in_signature(&self, name: &str) -> Option<c::FnSig> {
+        if name != c::kernel::DISCARD_DROP {
+            return self.tuple_scope_fn(name).map(|(s, _)| s);
+        }
+        let i = c::kernel::discard_impl(self.p, c::kernel::DISCARD_IMPL, None)?;
+        let t = declared(&self.p.traits, &i.r#trait)?;
+        let mut sig = (t.members.iter()).find(|m| m.1.drop_def)?.1.clone();
+        let unit = || c::Ty::tuple(vec![]);
+        for (at, q) in sig.params.iter_mut().enumerate() {
+            q.1.1 = if at == 0 { i.ty.clone() } else { unit() };
+        }
+        if let c::FnResult::Owned { ty } = &mut sig.ret {
+            *ty = match &*ty {
+                c::Ty::Tuple { elems, .. } => c::Ty::tuple(elems.iter().map(|_| unit()).collect()),
+                _ => unit(),
+            };
+        }
+        sig.type_params = i.type_params;
+        sig.intrinsic = Some(c::Intrinsic::Drop);
+        Some(sig)
+    }
+
+    /// The implementation evidence names: declared, or a built-in one
+    /// (`Kernel.Program.implNamed`).
     pub(crate) fn impl_named(&self, name: &str) -> Option<std::borrow::Cow<'p, c::Impl>> {
         use std::borrow::Cow;
         match declared(&self.p.impls, name) {
             Some(i) => Some(Cow::Borrowed(i)),
-            None => c::kernel::tuple_scope_impl(self.p, name, None).map(Cow::Owned),
+            None => c::kernel::tuple_scope_impl(self.p, name, None)
+                .or_else(|| c::kernel::discard_impl(self.p, name, None))
+                .map(Cow::Owned),
         }
     }
 
@@ -618,6 +643,8 @@ impl Instance {
             | InstanceKey::Shared(_)
             | InstanceKey::Glue(_)
             | InstanceKey::RecordDrop(_)
+            | InstanceKey::CResult { .. }
+            | InstanceKey::ForeignCall(_)
             | InstanceKey::SharedTupleGlue(_) => {}
         }
     }
@@ -663,6 +690,16 @@ pub enum InstanceKey {
     /// A struct or enum and its const arguments.
     SharedNamedGlue(Name, Vec<u64>),
     SharedTupleGlue(usize),
+    /// What foreign code calls for an exported function whose result C sees
+    /// as a struct (`foreign.result`).
+    CResult {
+        name: Name,
+        arguments: Vec<RuntimeType>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        chosen: Vec<Chosen>,
+    },
+    /// The call through a pointer of this `extern fn` type.
+    ForeignCall(ClosedType),
 }
 
 /// The one copy of a key, by which instances are compared.
@@ -709,10 +746,13 @@ impl InstanceKey {
         match self {
             Self::Function {
                 arguments, chosen, ..
+            }
+            | Self::CResult {
+                arguments, chosen, ..
             } => (arguments, chosen),
             // Trait arguments already appear in the display label.
             Self::Thunk { receiver: t, .. } => t.parts(),
-            Self::Glue(t) | Self::RecordDrop(Some(t)) => t.parts(),
+            Self::Glue(t) | Self::RecordDrop(Some(t)) | Self::ForeignCall(t) => t.parts(),
             _ => (&[], &[]),
         }
     }
@@ -730,6 +770,13 @@ pub(crate) enum Table {
     Record,
 }
 
+/// What the name of the function that foreign code calls has behind the name
+/// of the function that it calls ([`InstanceKey::CResult`]).
+pub(crate) const C_RESULT: &str = "<result>";
+
+/// The name of every call through a pointer to foreign code
+/// ([`InstanceKey::ForeignCall`]).
+pub(crate) const FOREIGN_CALL: &str = "$call";
 impl Table {
     /// The names of the declarations that the one for `receiver` is made
     /// from, by this evidence for the trait.
@@ -898,7 +945,9 @@ impl Cx<'_> {
         types: &[c::Ty],
         evidence: &[c::Ev],
     ) -> bool {
-        self.shares_any(name, sig) && self.fits_shared(&sig.type_params, types, evidence)
+        self.shares_any(name, sig)
+            && self.fits_shared(&sig.type_params, types, evidence)
+            && !self.lends_apart(sig, types, evidence)
     }
 
     /// Whether a shared body can have `types` for `params`, whose bounds they
@@ -944,6 +993,28 @@ impl Cx<'_> {
             trait_decl(self, &b.r#trait).is_ok_and(|decl| {
                 !decl.maybe_linear_assocs.is_empty() || self.brings_slices(&decl.supers)
             })
+        })
+    }
+
+    /// Whether the instance borrows a tuple of places that its caller may hold
+    /// apart: a `Merged`, or what an implementation says that a member borrows
+    /// (`gen.trait.perm.modes`). A shared body takes the address of one tuple,
+    /// and copying the places into one would make two places of each.
+    fn lends_apart(&self, sig: &c::FnSig, types: &[c::Ty], evidence: &[c::Ev]) -> bool {
+        let Ok(s) = ty::bind(&sig.type_params, types) else {
+            return false;
+        };
+        let evs = c::kernel::evidence_for(&sig.type_params, evidence);
+        sig.params.iter().any(|(_, (mode, t))| {
+            let parts = matches!(t, c::Ty::Assoc { .. })
+                && *mode != c::Mode::Val
+                && match self.close_ev(t, &s, &evs, &sig.type_params, &[]) {
+                    c::Ty::Tuple { elems, .. } => {
+                        (elems.iter()).any(|t| self.rty(t).is_ok_and(|t| t.is_runtime()))
+                    }
+                    _ => false,
+                };
+            parts || self.may_overlap(t, &s, &evs, &sig.type_params)
         })
     }
 
@@ -1015,6 +1086,7 @@ pub struct Foreign {
     /// C layouts, including ones reachable only through a header.
     pub structs: Vec<(String, Option<String>)>,
     pub aliases: Vec<(c::Name, c::Ty)>,
+    pub header: crate::Header,
 }
 
 impl Foreign {
@@ -1024,6 +1096,8 @@ impl Foreign {
             functions,
             structs,
             aliases,
+            // It only describes the others.
+            header: _,
         } = self;
         functions.is_empty() && structs.is_empty() && aliases.is_empty()
     }

@@ -1,6 +1,9 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
 mod entry;
 mod foreign;
+pub use foreign::{
+    beside as c_beside, identifier as c_identifier, member as c_member, pointer as c_pointer,
+};
 pub mod frame;
 pub mod native_layout;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
@@ -45,6 +48,8 @@ impl Options {
                 ("take", Binding::TakeU32),
                 ("free", Binding::Free),
                 ("aligned_alloc", Binding::AlignedAlloc),
+                // what std itself imports from the C library
+                ("std::ffi::strlen", Binding::External("strlen".into())),
             ]
             .into_iter()
             .map(|(n, b)| (n.to_string(), b))
@@ -54,11 +59,18 @@ impl Options {
     }
 
     /// These functions as well are C functions of these names, which the
-    /// linker finds (`trust.import`).
-    pub fn with_imports(mut self, imports: &[(String, String)]) -> Self {
-        let imports = imports.iter().cloned();
-        let imports = imports.map(|(function, symbol)| (function, Binding::External(symbol)));
-        self.bindings.extend(imports);
+    /// linker finds (`trust.import`). C has one function for all the
+    /// instances in `p` of a generic import.
+    pub fn with_imports(mut self, p: &Program, imports: &[(String, String)]) -> Self {
+        let external = |symbol: &String| Binding::External(symbol.clone());
+        let instances = p.imported_instances.iter().filter_map(|(&id, declared)| {
+            let (_, symbol) = imports.iter().find(|(name, _)| name == declared)?;
+            Some((p.functions[id].name.clone(), external(symbol)))
+        });
+        let imports = imports
+            .iter()
+            .map(|(name, symbol)| (name.clone(), external(symbol)));
+        self.bindings.extend(imports.chain(instances));
         self
     }
 }
@@ -528,7 +540,7 @@ impl Selection {
                     PreparationError::Invalid("compiler bug: invalid executable root".into())
                 })?;
                 references(function, |referenced| match referenced {
-                    Reference::Function(id) => {
+                    Reference::Function(id) | Reference::ForeignFn(id) => {
                         called.insert(id);
                         todo.push(id);
                     }
@@ -560,7 +572,7 @@ impl Selection {
         } else {
             for function in &program.functions {
                 references(function, |referenced| {
-                    if let Reference::Function(id) = referenced {
+                    if let Reference::Function(id) | Reference::ForeignFn(id) = referenced {
                         called.insert(id);
                     }
                 });
@@ -580,6 +592,8 @@ impl Selection {
                 .iter()
                 .copied()
                 .filter(|&id| program.functions[id].body.is_none())
+                // a call through a pointer needs no binding
+                .filter(|&id| program.functions[id].through().is_none())
                 .collect(),
             called,
             selected,
@@ -683,6 +697,16 @@ impl<'p> Prepared<'p> {
     pub fn interface(&self) -> Interface<'p> {
         self.interface
     }
+    /// The symbol by which foreign code calls a function that it can call: its
+    /// exported name, the C function of an import, or a name of this program's.
+    pub fn foreign_symbol(&self, id: usize) -> String {
+        let f = &self.interface.program.functions[id];
+        match (&f.linkage, self.options.bindings.get(&f.name)) {
+            (Linkage::Export(name), _) => name.clone(),
+            (_, Some(Binding::External(symbol))) if f.body.is_none() => symbol.clone(),
+            _ => format!("pv_c{id}"),
+        }
+    }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.selection.called
     }
@@ -732,6 +756,8 @@ impl<'p> Prepared<'p> {
 #[derive(PartialEq, Eq)]
 pub enum Reference {
     Function(usize),
+    /// A function by the address that foreign code calls.
+    ForeignFn(usize),
     Static(usize),
 }
 
@@ -742,6 +768,7 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
         let Ok(()) = stmt.try_for_each_global(|reference| {
             match reference {
                 GlobalRef::Function(i) => visit(Reference::Function(*i)),
+                GlobalRef::ForeignFn(i) => visit(Reference::ForeignFn(*i)),
                 GlobalRef::Static(i) => visit(Reference::Static(*i)),
                 GlobalRef::Struct(_) | GlobalRef::Enum(_) | GlobalRef::Type(_) => {}
             }

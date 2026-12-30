@@ -270,8 +270,10 @@ fn final_of_a_mutable_accessor_result_is_known_at_release() {
     }
 }
 
-/// M1-24. An equation alone cannot transport a proof, and a rewrite
-/// already visited is not reapplied to a later rewrite's result.
+/// M1-24. An equation with an opened body is a fact, which a hole uses
+/// (`logic.hole.equal`): without it, or with another body, the call stays
+/// closed. A rewrite already visited is not reapplied to a later rewrite's
+/// result.
 #[test]
 fn an_opening_does_not_install_a_rewrite() {
     let mut reviewed = 0;
@@ -307,13 +309,16 @@ fn an_opening_does_not_install_a_rewrite() {
         if let Some(error) = litmus::report(&explicit).all().next() {
             panic!("{id}: {}", error.rendered);
         }
-        for changed in std::iter::once(source.clone()).chain(changes.into_iter().map(
-            |(original, replacement)| {
-                let changed = source.replace(original, replacement);
-                assert_ne!(source, changed);
-                changed
-            },
-        )) {
+        let in_scope = id.starts_with("7f242");
+        if in_scope {
+            expect_accepted(&source);
+        }
+        let changed = changes.into_iter().map(|(original, replacement)| {
+            let changed = source.replace(original, replacement);
+            assert_ne!(source, changed);
+            changed
+        });
+        for changed in changed.chain((!in_scope).then(|| source.clone())) {
             let report = litmus::report(&changed);
             let errors: Vec<_> = report.all().collect();
             assert_eq!(errors.len(), 1, "{changed}");
@@ -865,11 +870,10 @@ fn permission_step_results_bind_the_evidence_for_the_returned_value() {
     }
 }
 
-/// `a === c` through one middle value (`logic.hole.fact`), each equation
-/// read either way. The step does not chain: through two, only `linear`
-/// proves it, and only for numbers.
+/// `a === c` through the values between them (`logic.hole.equal`), each
+/// equation read either way.
 #[test]
-fn equality_goes_through_one_middle_value() {
+fn equality_goes_through_the_values_between() {
     let abstract_type = |source: &str| {
         source
             .replace("fn chain", "fn chain<A: Logical + Copy>")
@@ -882,36 +886,33 @@ fn equality_goes_through_one_middle_value() {
         let two = format!(
             "logic fn chain(a: Nat, b: Nat, c: Nat, d: Nat, ab: @(a === b), bc: @({second}), cd: @(c === d)) -> @(a === d) {{ _ }}"
         );
-        for source in [&one, &abstract_type(&one), &two] {
-            if let Some(error) = litmus::report(source).all().next() {
-                panic!("{}", error.rendered);
-            }
+        for source in [&one, &two] {
+            expect_accepted(source);
+            expect_accepted(&abstract_type(source));
+            let broken = source.replace("ab: @(a === b), ", "");
+            expect_source_error(&broken, "P0312");
+            expect_source_error(&abstract_type(&broken), "P0312");
         }
-        let report = litmus::report(&abstract_type(&two));
-        let error = report.all().next().expect("a chain of three equations");
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
     }
 }
 
-/// `x === opaque(y)` does not make `opaque(y)` a known value of `x`, to be
-/// put in its place: each goal would then need one middle value and not two.
+/// A call that stays closed is a term like any other in a chain of equations
+/// (`logic.hole.equal`), and says nothing of its argument.
 #[test]
-fn an_opaque_application_is_not_a_match_pattern() {
+fn a_chain_of_equations_goes_through_a_closed_call() {
     for (facts, goal) in [
         (["a === opaque(b)", "opaque(b) === c", "c === d"], "a === d"),
         (["b === opaque(a)", "c === b", "d === c"], "d === opaque(a)"),
     ] {
         let [first, second, third] = facts;
-        let source = format!(
-            "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
-             logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
-        );
-        let report = litmus::report(&source);
-        let error = report
-            .all()
-            .next()
-            .unwrap_or_else(|| panic!("accepted {source}"));
-        assert_eq!(error.code, "P0312", "{}", error.rendered);
+        let source = |goal: &str| {
+            format!(
+                "logic fn opaque<A: Logical + Copy>(x: A) -> A {{ x }}
+                 logic fn chain<A: Logical + Copy>(a: A, b: A, c: A, d: A, h: @({first}), i: @({second}), j: @({third})) -> @({goal}) {{ _ }}"
+            )
+        };
+        expect_accepted(&source(goal));
+        expect_source_error(&source("a === b"), "P0312");
     }
 }
 
@@ -2590,7 +2591,9 @@ fn a_guarded_arm_name_proves_the_pattern_and_the_guard() {
 /// way: from `a < b` it can prove `a <= b`, but a goal `p` mentions no
 /// `a <= b` to rewrite. Legacy rewrote the search's derived weakening. The
 /// migration names the weaker fact first, so the rewrite reads it as `p`
-/// (M1-141). The frozen originals keep their legacy-only difference.
+/// (M1-141). The frozen originals keep their legacy-only difference. The
+/// equation of the two is itself a fact, so the hole needs no rewrite once the
+/// weaker fact is there (`logic.hole.equal`).
 #[test]
 fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
     let old = "{ rewrite (a<=b) => p by e; _ }";
@@ -2606,9 +2609,8 @@ fn a_rewrite_reads_a_named_weakening_not_a_derived_one() {
         // the named fact is what the rewrite reads: without it, no fact
         let unnamed = migrated.replace("let w: @(a <= b) = _; ", "");
         expect_source_error(&unnamed, "P0312");
-        // and the rewrite is what turns it into `p`
         let unrewritten = migrated.replace("rewrite (a<=b) => p by e; ", "");
-        expect_source_error(&unrewritten, "P0312");
+        expect_accepted(&unrewritten);
     }
 }
 

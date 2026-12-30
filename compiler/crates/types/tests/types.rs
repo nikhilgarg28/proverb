@@ -171,7 +171,11 @@ fn packages_check_as_recorded() {
         codes::SPEC_FIELDS,
         codes::SPEC_INCOMPLETE,
     ];
-    for code in codes::ALL.iter().filter(|c| !organized.contains(c)) {
+    // Found after the types are checked
+    // (`foreign_call_errors_survive_releasing_the_type_maps`).
+    let later = [codes::UNTRUSTED_FOREIGN];
+    let other = |c: &&_| !organized.contains(c) && !later.contains(c);
+    for code in codes::ALL.iter().filter(other) {
         assert!(seen.contains(code), "no case in tests/ui produces {code}");
     }
 }
@@ -290,7 +294,8 @@ fn everything_at(sources: &[PackageSource], threads: usize) -> Vec<u8> {
 /// What is found does not depend on how many threads look: resolution and
 /// type checking give byte-identical output at one thread and at many, for
 /// every test package and every litmus program, and for the standard
-/// library alone, the one case that checks its bodies.
+/// library alone, the one case that checks its bodies. Each case resolves
+/// the library again, so the litmus programs share a few.
 #[test]
 fn threads_do_not_change_what_is_found() {
     let mut cases: Vec<(String, Vec<PackageSource>)> = sorted(&here().join("tests/ui"))
@@ -304,13 +309,7 @@ fn threads_do_not_change_what_is_found() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
+    cases.extend(fixture::together(&litmus()));
     cases.push(("the standard library".to_string(), Vec::new()));
     // the cases are independent: several at a time
     proverb_resolve::in_parallel(cases.len(), 0, |i| {
@@ -482,7 +481,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "extern fn f(x: u32) -> u32 needs(@(true)) { x }",
             "P0221",
-            "nonempty needs block",
+            "foreign code cannot give a proof",
         ),
         (
             "pub extern fn f(x: u32) -> u32 needs(..) { x }",
@@ -497,7 +496,7 @@ fn extern_diagnostics_preserve_the_reason_and_location_in_json() {
         (
             "#[derive(Copy)] extern enum Choice { A, B }",
             "P0222",
-            "not supported yet",
+            "names the type of its tag",
         ),
     ] {
         let resolved = resolve(PackageSource::from_example(text));
@@ -718,17 +717,22 @@ fn generic_call_requirements_are_checked_with_and_without_body_retention() {
 }
 
 /// What type checking finds, written out: errors, every type found, and
-/// the signatures.
+/// the signatures. The numbers of the types do not depend on the order in
+/// which they were made.
 fn found(resolved: &proverb_resolve::Resolved, checked: &proverb_types::Checked) -> Vec<u8> {
     let mut out = checked.render(resolved);
     out += &checked.dump(resolved);
+    let (sigs, mut numbered) = checked.sigs.renumbered();
     for body in checked.bodies.iter().flatten() {
-        let mut exprs: Vec<_> = body.exprs.iter().collect();
+        let mut exprs: Vec<_> = body.exprs.iter().map(|(e, t)| (*e, *t)).collect();
         exprs.sort();
+        let (nodes, types): (Vec<_>, Vec<_>) = exprs.into_iter().unzip();
+        let types = numbered(&body.local, &types);
+        let exprs: Vec<_> = nodes.into_iter().zip(types).collect();
         out += &format!("{exprs:?}\n");
     }
     let mut bytes = out.into_bytes();
-    bytes.extend(postcard::to_allocvec(checked.sigs.as_ref()).unwrap());
+    bytes.extend(postcard::to_allocvec(&sigs).unwrap());
     bytes
 }
 
@@ -1006,7 +1010,7 @@ fn foreign_call_errors_survive_releasing_the_type_maps() {
     use proverb_types::typed_out::declaration_errors;
     let (std, types) = prefix();
     let sources = PackageSource::from_example(
-        r#"use "cache.h" { fn reset_cache(); fn unused(); }
+        r#"import c "cache.h" { fn reset_cache(); fn unused(); }
         fn reset_twice() { reset_cache(); reset_cache(); }
         fn main() {}"#,
     );
@@ -1493,7 +1497,7 @@ fn trusted_declarations_leave_other_modules_permissions_alone() {
              use foundation::mem::Loc; use foundation::perm::{{Asset, Charter, Share}}; \
              use std::heap::Grant; use std::mem::Ptr; \
              struct Pool {{}} const POOL: AllocId = AllocId::of<Pool>(); {items} \
-             use \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
+             import c \"pool.h\" {{ trusted \"the pool's own books\" fn pool{sig}; }}"
         )
     };
     let slot = "pub struct Slot<a: Loc> { pub g: Grant<u32, a, 1> }";
@@ -1615,13 +1619,13 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
     let std = "use std::perm::Fungible;";
     for (prefix, ty, contract, valid) in [
         ("", "Needs", "needs(&Needs)", false),
-        ("", "Needs", "gives(Needs)", false),
+        ("", "Kept", "gives(Kept)", false),
         ("", "Needs", "", true),
         (std, "Needs: Fungible", "needs(&Needs)", true),
         (
             "use std::perm::Fungible as F;",
-            "Needs: F",
-            "gives(Needs)",
+            "Kept: F",
+            "gives(Kept)",
             true,
         ),
         (
@@ -1651,7 +1655,7 @@ fn associated_permissions_require_the_interfaces_fungible_bound() {
         assert_eq!(checked.errors(), usize::from(!valid), "{text}: {report}");
         if !valid {
             assert!(
-                report.contains("Needs is not bounded by Fungible") && report.contains("P0225"),
+                report.contains("is not bounded by Fungible") && report.contains("P0225"),
                 "{text}: {report}"
             );
         }
@@ -2319,6 +2323,30 @@ fn a_logical_type_parameter_in_a_fungible_impl_preserves_other_trait_queries() {
     assert_eq!(checked.errors(), 1, "{errors}");
     assert!(
         errors.contains("P0200") && errors.contains("Iterator>::Item"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn a_field_of_a_logical_type_parameter_preserves_other_trait_queries() {
+    let (resolved, checked) = after_prefix(PackageSource::from_example(
+        "use std::perm::{Asset, Charter, Fungible, Share};
+         #[derive(Phantom, !Discard)]
+         struct Right<R: ?Discard + Charter, key: Asset<R>> {
+             stake: R,
+             empty: @(stake === R::empty()),
+             share: Share<R, key, stake>,
+         }
+         impl<R: ?Discard + Charter, key: Asset<R>> Fungible for Right<R, key> {
+             fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { loop {} }
+         }
+         fn total() { for i in 0usize..8usize { let _wrong: bool = i; } }",
+    ));
+    assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+    let errors = checked.render(&resolved);
+    assert_eq!(checked.errors(), 1, "{errors}");
+    assert!(
+        errors.contains("P0200") && errors.contains("usize"),
         "{errors}"
     );
 }

@@ -10,7 +10,7 @@ use std::ops::abort;
 use std::perm::{Abort, Heap};
 use std::vec::Vec;
 
-fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A) {
+fn sum_to<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut list: Vec<u32, A> = Vec::new();
     let mut n: u32 = 0;
     while n < count {
@@ -38,12 +38,16 @@ impl Fungible for Pages {
 }
 
 impl Allocator for Pages {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer { Malloc::id() }
 
     fn alloc(&mut self, size: usize, align: usize)
         -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
             && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         let mut malloc = Malloc {};
         if size > 4096 { None } else { match malloc.alloc(size, align) {
@@ -58,7 +62,7 @@ impl Allocator for Pages {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         let ours: @(raw.ticket.issuer() === <Pages as Allocator>::id()) = _;
         let from: @(raw.ticket.issuer() === Malloc::id()) = trans(ours, Pages::id_is());
@@ -68,7 +72,7 @@ impl Allocator for Pages {
 }
 
 // 0 + 1 + .. + 299, with every page from `pages`
-fn with<B: Allocator>(pages: B) -> (sum: u32, pages: B) needs(&Heap, &Abort) {
+fn with<B: Allocator>(pages: B) -> (sum: u32, pages: B) needs(&Heap, &Abort, &B::Needs, &mut B::NeedsMut) {
     let (k, arena) = Arena::new(pages);
     let mut arena = arena;
     let sum = sum_to<Arena<k, B>>(300);

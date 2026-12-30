@@ -84,7 +84,6 @@ fn grammar_examples_cover_clean_syntax() {
             Unknown,
             Eof,
             Export,
-            OldImport,
             OldInterface,
             Error,
             // made by configuration, never by the parser

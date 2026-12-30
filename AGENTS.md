@@ -243,7 +243,7 @@ cargo xtask lean-compare erase    # litmus-chapter13: chapter 13 erasure against
 cargo xtask lean-compare instances # litmus-chapter13, and source programs after std: the instances each function has (`gen.recursion`) against Lean's Instances model (needs `lake build core-instances`); --only <text>, --verbose
 cargo xtask messages              # no diagnostic uses diagnostics/banned-words.txt; --record rewrites known-leaks.txt
 cargo xtask lean-compare resolve  # name resolution against its Lean reference (needs `lake build reference`); --only <text>, --verbose
-cargo xtask lean-compare types    # type checking against its Lean reference, likewise
+cargo xtask lean-compare types    # type checking against its Lean reference, likewise; --pointer-bits 32 or 64 compares one of the two widths
 cargo run -p proverb-driver -- parse <file>..   # `proverb parse`: syntax errors; --tree prints the tree, --json the errors
 cargo run -p proverb-driver -- resolve <dir>..  # `proverb resolve`: name errors in packages; --names prints what each name refers to
 cargo run -p proverb-driver -- check <dir>..    # check source through core/IR; --executable also validates main
@@ -264,6 +264,7 @@ BLESS=1 cargo test -p proverb-testkit --test litmus_marks  # re-record what happ
 cargo xtask bench                 # time the core checker; --record --note "<what changed>" adds a line to perf/log.jsonl
 cargo xtask bench-backends --record # backend pipeline including C compilation/linking
 cargo xtask bench-gate --base origin/main   # instructions the core checker executes, against a base (needs valgrind)
+cargo xtask tuned-build           # a release `proverb` that compiles faster, built in two passes (needs `rustup component add llvm-tools`)
 cargo test --workspace
 cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings
 

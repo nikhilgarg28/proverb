@@ -2014,7 +2014,9 @@ fn free_page<B: ?Discard + ?Send + Allocator>(
     >,
     pages: &mut B,
     named: @(B::id() === from),
-) {
+)
+    needs(&B::Needs, &mut B::NeedsMut)
+{
     let (_at, _size, raw, h) = page_into(page, x, from, is, claim);
     let own = issued_by(Receipt::issuer(snap!(raw.ticket)), from, B::id(), _, named);
     pages.free(raw)
@@ -2165,7 +2167,7 @@ fn shelve<B: ?Discard + ?Send + Allocator>(
     pages: &mut B,
     named: @(B::id() === from),
 ) -> (ok: bool, now: Option<Page>, more: Parts<Page>)
-    needs(&Heap)
+    needs(&Heap, &B::Needs, &mut B::NeedsMut)
     gives(
         @(
             ok
@@ -2386,6 +2388,7 @@ fn free_pages<c: HeapStake, B: ?Discard + ?Send + Allocator>(
     pages: &mut B,
     named: @(B::id() === from),
 ) -> (none: Vec<Page, B>, claim: Holding<HeapStake, Heap, root>)
+    needs(&B::Needs, &mut B::NeedsMut)
     gives(@(Vec::elems(snap!(none)) === List::Nil))
 {
     let mut left = left;
@@ -3120,7 +3123,7 @@ impl Body {
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (ok: bool, next: Body)
-        needs(&Heap, some: @(size > 0), power: @(is_pow2(align)))
+        needs(&Heap, &B::Needs, &mut B::NeedsMut, some: @(size > 0), power: @(is_pow2(align)))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
             @(next.live === self.live),
@@ -3151,6 +3154,8 @@ impl Body {
     ) -> (ok: bool, next: Body)
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(len > 0 && n === len),
             mine: @(raw.ticket.issuer() === B::id()),
             least: @(al <= raw.bytes.align()),
@@ -3378,7 +3383,7 @@ impl Body {
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (next: Body)
-        needs(none: @(self.says.busy === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.says.busy === 0))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
             @(next.says.busy === 0),
@@ -3486,7 +3491,7 @@ impl Body {
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (claim: Holding<HeapStake, Heap, c>)
-        needs(none: @(self.says.busy === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.says.busy === 0))
     {
         let same_from: Issuer = self.from;
         let own = self.says_is();
@@ -3957,6 +3962,8 @@ impl Body {
     ) -> (next: Body, r: Option<Lease<loans, s, al>>)
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === self.loans),
@@ -4435,13 +4442,16 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn reset(&mut self)
-        needs(none: @(self.live() === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.live() === 0))
         gives(@(Self::live(snap!(final!(self))) === 0))
     {
         self = self.cleared(none);
     }
 
-    fn cleared(self, none: @(self.live() === 0)) -> (next: Self) gives(@(next.live() === 0)) {
+    fn cleared(self, none: @(self.live() === 0)) -> (next: Self)
+        needs(&B::Needs, &mut B::NeedsMut)
+        gives(@(next.live() === 0))
+    {
         let live = Self::live_is(snap!(self));
         let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
         let known = belongs_parts(k, B::id(), says, owned);
@@ -4480,6 +4490,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         >,
         pages: B,
     )
+        needs(&B::Needs, &mut B::NeedsMut)
         gives(@(is_page(snap!(given), first_page(k), k.source)))
     {
         let live = Self::live_is(snap!(self));
@@ -4513,7 +4524,9 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         (given, restate(claim, bytes_of(first_page(k)), of), pages)
     }
 
-    fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0)) {
+    fn finish(self) -> (pages: B)
+        needs(&B::Needs, &mut B::NeedsMut, own: @(k.room === 0), none: @(self.live() === 0))
+    {
         let (given, claim, pages) = self.ended(none);
         let x: Span = first_page(k);
         let shape = spans_is(x, k.page, k.room, k.align, _);
@@ -4541,7 +4554,12 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     }
 
     fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
-        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
+        needs(
+            &B::Needs,
+            &mut B::NeedsMut,
+            here: @(k.page === page && k.room === room && room > 0),
+            none: @(self.live() === 0),
+        )
         gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
     {
         let (given, claim, pages) = self.ended(none);
@@ -4588,6 +4606,8 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     )
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === k.loans),
@@ -4728,6 +4748,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Fungible for Arena<k, B> {
 }
 
 impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
+
     logic fn id() -> Issuer {
         Issuer::Ledger(k.loans)
     }
@@ -4740,7 +4761,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         let loans: Asset<Loans> = k.loans;
@@ -4756,7 +4777,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         self = self.settle_from(raw);

@@ -504,6 +504,24 @@ impl Sigs {
                 .gone
                 .iter()
                 .any(|d| d.item.is_some() && d.kind != K::FnItem);
+        // What a derived `drop` needs follows from the `drop` of every type
+        // in it, so all are worked out again. No type here is in one that
+        // the library derives.
+        let ends = |i: usize| {
+            let interface = &self.impls.unrecorded()[i].interface;
+            matches!(interface, Some((Def::Item(id), _)) if Some(*id) == self.drop_trait)
+        };
+        let derived = |id: &ImplId| {
+            let receiver = self.impls.unrecorded()[id.0 as usize].self_ty;
+            ends(id.0 as usize)
+                && matches!(self.interner.global_kind(receiver), Kind::Adt(id, _)
+                    if self.adts.unrecorded()[&id].derives_drop)
+        };
+        if (!pending.adts.is_empty() || pending.impls.iter().any(|&i| ends(i)))
+            && positions.impls.values().any(derived)
+        {
+            return None;
+        }
         self.pending = Some(pending.clone());
         inherit_values(self);
         inherit_bounds(self, resolved);

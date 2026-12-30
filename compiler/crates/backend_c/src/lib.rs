@@ -5,6 +5,7 @@ mod foreign;
 pub use foreign::{header, header_prepared, namespace_types};
 use proverb_codegen::{Reference, references};
 use proverb_erase::*;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
@@ -37,13 +38,22 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::Enum(i) => format!("pv_e{i}"),
         Type::Array(_, _) | Type::Slice(_) => format!("struct pv_a{}", ty.0),
         Type::FnPtr(..) => unreachable!("function pointer typedef has its own declarator"),
+        Type::ForeignFn => "pv_foreign".into(),
         // Pointee types are interned before pointers, so aliases keep even
         // deep reference chains linear in size.
         Type::Pointer(t) => format!("{} *", c_type(t)),
     }
 }
 
-fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> Result<()> {
+/// The definition of a type and of those it contains. A C header names the
+/// fields as their source does.
+fn declaration(
+    p: &Program,
+    ty: TypeId,
+    header: Option<&Header>,
+    state: &mut [u8],
+    out: &mut String,
+) -> Result<()> {
     if state[ty.0] == 2 {
         return Ok(());
     }
@@ -59,7 +69,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         Type::Struct(id) => {
             let d = &p.structs[id];
             for f in &d.fields {
-                declaration(p, f.ty, state, out)?;
+                declaration(p, f.ty, header, state, out)?;
             }
             writeln!(out, "struct pv_s{id} {{").unwrap();
             // The struct's own alignment, on its first field. C refuses one
@@ -71,11 +81,12 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
                 .enumerate()
                 .filter(|(_, f)| !p.zero_sized(f.ty))
             {
-                let ty = c_type(f.ty);
+                let ty = foreign::field_type(p, header, &d.name, i, f.ty);
                 if let Some(n) = align.take() {
                     write!(out, "  _Alignas({ty}) _Alignas({n})").unwrap();
                 }
-                writeln!(out, "  {ty} {};", field_name(p, id, i)).unwrap();
+                let field = proverb_codegen::c_beside(&ty, &field_name(p, id, i));
+                writeln!(out, "  {field};").unwrap();
             }
             out.push_str("};\n");
         }
@@ -83,14 +94,19 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             let d = &p.enums[id];
             for v in &d.variants {
                 for t in &v.fields {
-                    declaration(p, *t, state, out)?;
+                    declaration(p, *t, header, state, out)?;
                 }
+            }
+            if let Some(header) = header {
+                foreign::tagged_enum(p, id, header, out);
+                state[ty.0] = 2;
+                return Ok(());
             }
             writeln!(out, "struct pv_e{id} {{").unwrap();
             // a union stores no tag (`types.union`), nor does an enum
             // stored as a nullable pointer
             if !d.untagged && p.nullable(id).is_none() {
-                out.push_str("  uint32_t tag;\n");
+                writeln!(out, "  uint{}_t tag;", p.tag_bits(id)).unwrap();
             }
             if d.variants
                 .iter()
@@ -119,7 +135,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
             out.push_str("};\n");
         }
         Type::Array(t, n) => {
-            declaration(p, t, state, out)?;
+            declaration(p, t, header, state, out)?;
             writeln!(out, "struct pv_a{} {{ {} data[{n}]; }};", ty.0, c_type(t)).unwrap();
         }
         Type::Slice(t) => {
@@ -139,6 +155,7 @@ fn declaration(p: &Program, ty: TypeId, state: &mut [u8], out: &mut String) -> R
         | Type::Integer { .. }
         | Type::Bool
         | Type::Char
+        | Type::ForeignFn
         | Type::Float(_)
         | Type::Unit => (),
     }
@@ -198,11 +215,37 @@ fn signature_uses_wide_integer(p: &Program, f: &Function) -> bool {
             | Type::Integer { .. }
             | Type::Bool
             | Type::Char
+            | Type::ForeignFn
             | Type::Float(_)
             | Type::Unit => (),
         }
     }
     false
+}
+
+/// The body of a function that calls the C function `callee` with its own
+/// arguments. C takes and gives the part of a value that it sees.
+fn foreign_call(p: &Program, f: &Function, callee: &str) -> String {
+    let args = foreign::passed(p, f);
+    if p.zero_sized(f.result) {
+        return format!("  {callee}({args});\n  return;\n");
+    }
+    format!(
+        "  {} r;\n  {} = {callee}({args});\n  return r;\n",
+        c_type(f.result),
+        within(p, "r".into(), f.result, &p.c_value(f.result).0)
+    )
+}
+
+/// A function that calls the address in its first parameter with the others.
+fn through(p: &Program, id: usize, address: &Param) -> String {
+    let f = &p.functions[id];
+    let ty = foreign::imported(p, f, "(*)");
+    format!(
+        "static inline {} {{\n{}}}\n",
+        prototype(p, f, &c_function(id)),
+        foreign_call(p, f, &format!("(({ty})pv_l{})", address.local.0))
+    )
 }
 
 fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
@@ -218,25 +261,10 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         // Declared under a name of its own: the C library headers of the
         // runtime may declare the symbol with C types that this unit's own
         // names are not compatible with.
-        let params = f
-            .params
-            .iter()
-            .map(|a| (a.mode, f.locals[a.local.0].ty))
-            .filter(|&(_, t)| !p.zero_sized(t))
-            .map(|(mode, t)| match mode {
-                Mode::Value => c_type(p.c_value(t).1),
-                _ => format!("{} *", c_type(t)),
-            })
-            .collect::<Vec<_>>();
         writeln!(
             out,
-            "extern {} pv_x{id}({}) PV_SYMBOL({symbol});",
-            c_type(p.c_value(f.result).1),
-            if params.is_empty() {
-                "void".into()
-            } else {
-                params.join(", ")
-            }
+            "extern {} PV_SYMBOL({symbol});",
+            foreign::imported(p, f, &format!("pv_x{id}"))
         )
         .unwrap();
     }
@@ -256,33 +284,7 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
             arg(1)
         )
         .unwrap(),
-        Binding::External(_) => {
-            // C takes and gives the part of a value that it sees.
-            let seen = |value: String, ty: TypeId| within(p, value, ty, &p.c_value(ty).0);
-            let args = f
-                .params
-                .iter()
-                .enumerate()
-                .map(|(i, a)| (i, a.mode, f.locals[a.local.0].ty))
-                .filter(|&(_, _, t)| !p.zero_sized(t))
-                .map(|(i, mode, t)| match mode {
-                    Mode::Value => seen(arg(i), t),
-                    _ => arg(i),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            if p.zero_sized(f.result) {
-                writeln!(out, "  pv_x{id}({args});\n  return;").unwrap();
-            } else {
-                writeln!(
-                    out,
-                    "  {} r;\n  {} = pv_x{id}({args});\n  return r;",
-                    c_type(f.result),
-                    seen("r".into(), f.result)
-                )
-                .unwrap();
-            }
-        }
+        Binding::External(_) => out.push_str(&foreign_call(p, f, &format!("pv_x{id}"))),
     }
     out.push_str("}\n");
     Ok(out)
@@ -334,7 +336,10 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     if p.uses_slot_stack() {
         slot_stack(&mut out);
     }
-    target_assertions(p, &mut out);
+    if p.uses_threads() {
+        out.push_str(THREADS);
+    }
+    target_assertions(p, "_Static_assert", &mut out);
     for i in 0..p.structs.len() {
         if p.types
             .iter()
@@ -385,9 +390,10 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     let mut state = vec![0; p.types.len()];
     for i in 0..p.types.len() {
-        declaration(p, TypeId(i), &mut state, &mut out)?;
+        declaration(p, TypeId(i), None, &mut state, &mut out)?;
     }
     layout_assertions(p, &mut out)?;
+    foreign::enum_aliases(p, &mut out);
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
     for (id, f) in p.functions.iter().enumerate() {
@@ -418,6 +424,9 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     let written = |i: usize| named[i] && prepared.emits_static(i) && !p.zero_sized(p.statics[i].ty);
     let fixed = |s| if p.writes_static(s) { "" } else { "const " };
+    if p.uses_threads() {
+        thread_entries(p, &mut out);
+    }
     // After the prototypes: a member table holds function addresses. It can
     // also hold those of tables that follow it.
     for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
@@ -455,12 +464,22 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         let ty = c_type(s.ty);
         writeln!(out, "static {}{ty} pv_static{i} = {init};", fixed(s)).unwrap();
     }
+    let mut views = false;
+    foreign::addresses(prepared, &mut views, &mut out);
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
         if !prepared.emits(id) {
             Ok(String::new())
         } else if f.body.is_some() {
             Ok(emit::function(p, id))
+        } else if let Some(address) = f.through() {
+            if has_wide_integer && signature_uses_wide_integer(p, f) {
+                return Err(format!(
+                    "{}: a C function cannot use a private 128-bit integer representation",
+                    f.name
+                ));
+            }
+            Ok(through(p, id, address))
         } else {
             let binding = options
                 .bindings
@@ -472,7 +491,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     for body in bodies {
         out.push_str(&body?);
     }
-    foreign::definitions(prepared, &mut out);
+    foreign::definitions(prepared, &mut views, &mut out);
     Ok(namespace_types(p, &out))
 }
 
@@ -543,6 +562,7 @@ fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String
         out = match (proj, &p.types[ty.0]) {
             (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(p, *s, f)),
             (Proj::Payload { variant, field }, _) => format!("({out}).payload.v{variant}.f{field}"),
+            (Proj::Tag, _) => format!("({out}).tag"),
             _ => unreachable!("verified place"),
         };
         ty = p.project(ty, proj).expect("verified place");
@@ -567,12 +587,18 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
 #include <stdio.h>
 #include <string.h>
 typedef void pv_unit;
+typedef void (*pv_foreign)(void);
 #if defined(__clang__) || defined(__GNUC__)
 # define PV_UNREACHABLE() __builtin_unreachable()
 #elif defined(_MSC_VER)
 # define PV_UNREACHABLE() __assume(0)
 #else
 # define PV_UNREACHABLE() do {} while (1)
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+# define PV_THREAD_LOCAL __declspec(thread)
+#else
+# define PV_THREAD_LOCAL _Thread_local
 #endif
 /* A declaration of the C symbol `name` under another name. */
 #define PV_TEXT(x) #x
@@ -598,6 +624,66 @@ static inline uint32_t pv_mul(uint32_t a, uint32_t b) {
   if (r > UINT32_MAX) pv_abort("integer multiplication overflow");
   return (uint32_t)r;
 }
+"#;
+
+/// System threads. A thread's result is one pointer, and what stands for the
+/// thread is its handle, which no system has as zero.
+const THREADS: &str = r#"
+#ifdef _WIN32
+# include <windows.h>
+# define PV_THREAD_RESULT DWORD WINAPI
+/* A thread ends with a pointer, which is wider than its exit code. */
+struct pv_thread { HANDLE handle; void *result; DWORD (WINAPI *run)(void *); void *job; };
+static PV_THREAD_LOCAL struct pv_thread *pv_thread_self;
+static DWORD pv_thread_end(const void *result) {
+  memcpy(&pv_thread_self->result, result, sizeof(void *));
+  return 0;
+}
+static DWORD WINAPI pv_thread_enter(void *at) {
+  pv_thread_self = at;
+  return pv_thread_self->run(pv_thread_self->job);
+}
+static void *pv_thread_start(DWORD (WINAPI *run)(void *), void *job) {
+  struct pv_thread *thread = malloc(sizeof *thread);
+  if (!thread) return NULL;
+  thread->run = run;
+  thread->job = job;
+  thread->handle = CreateThread(NULL, 0, pv_thread_enter, thread, 0, NULL);
+  if (!thread->handle) { free(thread); return NULL; }
+  return thread;
+}
+static void *pv_thread_join(void *at) {
+  struct pv_thread *thread = at;
+  if (WaitForSingleObject(thread->handle, INFINITE)) pv_abort("a thread cannot be joined");
+  void *result = thread->result;
+  CloseHandle(thread->handle);
+  free(thread);
+  return result;
+}
+#else
+# include <pthread.h>
+# define PV_THREAD_RESULT void *
+_Static_assert(sizeof(pthread_t) == sizeof(void *), "a thread's handle is one pointer");
+static void *pv_thread_end(const void *result) {
+  void *r;
+  memcpy(&r, result, sizeof r);
+  return r;
+}
+static void *pv_thread_start(void *(*run)(void *), void *job) {
+  pthread_t thread;
+  void *handle;
+  if (pthread_create(&thread, NULL, run, job)) return NULL;
+  memcpy(&handle, &thread, sizeof handle);
+  return handle;
+}
+static void *pv_thread_join(void *handle) {
+  pthread_t thread;
+  void *result;
+  memcpy(&thread, &handle, sizeof thread);
+  if (pthread_join(thread, &result)) pv_abort("a thread cannot be joined");
+  return result;
+}
+#endif
 "#;
 
 /// Atomic steps (`mach.atomic`) are the compiler's builtins. No step may see a
@@ -1174,11 +1260,13 @@ pub fn emit_executable_prepared(
 }
 
 /// A C translation unit may be compiled later, so check the assumptions there.
-pub(crate) fn target_assertions(p: &Program, out: &mut String) {
+/// `assert` is the name of the static assertion: C++ reads the header and knows
+/// only `static_assert`, which C gets from `<assert.h>`.
+pub(crate) fn target_assertions(p: &Program, assert: &str, out: &mut String) {
     if let Some(t) = p.target {
         writeln!(
             out,
-            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
+            "#include <limits.h>\n{assert}(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n{assert}(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
             t.pointer_width.bits()
         )
         .unwrap();
@@ -1212,12 +1300,17 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
 }
 
 /// The slot stack (W5 of issues/witness-table-dictionaries.md): one region
-/// for the program until the language has threads, its top an offset.
+/// for each thread, made when the thread first uses it, and its top, an
+/// offset. A thread that the program started frees its own.
 fn slot_stack(out: &mut String) {
     writeln!(
         out,
-        "static _Alignas({align}) unsigned char pv_slot_base[{bytes}];
-static uint64_t pv_slot_top;
+        "static PV_THREAD_LOCAL unsigned char *pv_slot_base;
+static PV_THREAD_LOCAL uint64_t pv_slot_top;
+static inline uint64_t pv_slot_mark(void) {{
+  if (!pv_slot_base && !(pv_slot_base = malloc({bytes}))) pv_abort(\"allocation failed\");
+  return pv_slot_top;
+}}
 static inline void *pv_slot(uint64_t size, uint64_t align) {{
   uint64_t base = (uintptr_t)pv_slot_base;
   uint64_t at = ((base + pv_slot_top + align - 1) & ~(align - 1)) - base;
@@ -1225,8 +1318,51 @@ static inline void *pv_slot(uint64_t size, uint64_t align) {{
   pv_slot_top = at + size;
   return pv_slot_base + at;
 }}",
-        align = proverb_erase::SLOT_ALIGN,
         bytes = proverb_erase::SLOT_STACK_BYTES,
     )
     .unwrap();
+}
+
+/// What a thread runs, for each type of function that one is started with:
+/// the function, with the pointer it was started with.
+fn thread_entries(p: &Program, out: &mut String) {
+    let mut types = BTreeSet::new();
+    for f in &p.functions {
+        for s in &f.statements {
+            if let Stmt::Assign(_, Value::StartThread(Operand::Read(run), _)) = s {
+                types.insert(p.place_ty(f, run).0);
+            }
+        }
+    }
+    let ends = match p.uses_slot_stack() {
+        true => "  free(pv_slot_base);\n",
+        false => "",
+    };
+    for t in types {
+        let Type::FnPtr(ref params, result) = p.types[t] else {
+            unreachable!("verified thread")
+        };
+        let (run, arg, ret) = (c_type(TypeId(t)), c_type(params[0].1), c_type(result));
+        writeln!(
+            out,
+            "struct pv_job{0} {{ {run} run; {arg} arg; }};
+static PV_THREAD_RESULT pv_enter{0}(void *at) {{
+  struct pv_job{0} job = *(struct pv_job{0} *)at;
+  free(at);
+  {ret} r = job.run(job.arg);
+{ends}  return pv_thread_end(&r);
+}}
+static void *pv_start{0}({run} run, void *arg) {{
+  struct pv_job{0} *job = malloc(sizeof *job);
+  if (!job) return NULL;
+  job->run = run;
+  memcpy(&job->arg, &arg, sizeof arg);
+  void *thread = pv_thread_start(pv_enter{0}, job);
+  if (!thread) free(job);
+  return thread;
+}}",
+            t
+        )
+        .unwrap();
+    }
 }

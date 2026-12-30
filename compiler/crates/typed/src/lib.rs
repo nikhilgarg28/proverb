@@ -79,6 +79,14 @@ pub struct TypedDecl {
     /// writes it (`core.check.instance`, `core.check.evidence`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_impls: Vec<(TyId, Vec<ImplRef>)>,
+    /// How values end of each type here, or of a part of one, whose `drop`
+    /// borrows or gives something (`values.drop.call`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drops: Vec<DropOf>,
+    /// The types with a `drop` that does not hold of them in this
+    /// declaration (`values.drop.param`), which makes them linear.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub undropped: Vec<TyId>,
     /// What finds the proof at a node, in node order: at a [`ExprKind::Hole`]
     /// or [`ExprKind::Prove`] of `prove!(..) by s`, or a [`PrimProof::By`].
     /// `check` finds every proof whose node has no entry.
@@ -182,6 +190,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// The parameter of std's `Foreign`, which may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_foreign: bool,
     /// `const N: usize`: its arguments are [`Ty::Const`]
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -286,6 +298,9 @@ pub struct FnAttrs {
     /// parameters whose value logical code sees through, as a constant's.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
+    /// `open logic fn` (`logic.fn.open`): proof search sees its body.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 /// The language items of the only functions that build a `Ref` or a `RefMut`
@@ -378,6 +393,26 @@ pub struct FieldDecl {
     pub public: bool,
 }
 
+/// The fields `left` and `right` of a `Merged`, by names that no field of a
+/// program has.
+pub const LEFT_SIDE: &str = "%left";
+pub const RIGHT_SIDE: &str = "%right";
+
+/// The name of the field `field` of a `Merged` in a typed tree.
+pub fn merged_side(field: &str) -> &str {
+    match field {
+        "left" => LEFT_SIDE,
+        "right" => RIGHT_SIDE,
+        _ => field,
+    }
+}
+
+/// Whether an associated type of this name only says what a method borrows
+/// (`gen.trait.perm.modes`), so that it can be an unsized type.
+pub fn lent_assoc(name: &str) -> bool {
+    matches!(name, "Needs" | "NeedsMut")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StructDecl {
     /// A checked, public empty constructor for missing contract entries.
@@ -385,6 +420,15 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`): its fields are logical, and are not all
+    /// there is to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub foreign_object: bool,
+    /// `foundation::perm::Merged` (`perm.merged`): its two fields,
+    /// [`LEFT_SIDE`] and [`RIGHT_SIDE`], may be one place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merged: bool,
     pub type_params: Vec<TyParam>,
     pub indices: Vec<LogicalParam>,
     pub fields: Vec<FieldDecl>,
@@ -409,6 +453,9 @@ pub struct StructDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// That implementation is derived (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_drop: bool,
     /// Declared `Phantom` (`types.class.phantom`): no runtime
     /// representation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -427,6 +474,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
@@ -440,6 +490,9 @@ pub struct EnumDecl {
     /// The `drop` method of its `Drop` implementation.
     #[serde(default)]
     pub drop: Option<PathId>,
+    /// That implementation is derived (`values.drop.derive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_drop: bool,
     /// Declared `union` (`types.union`): its tag is logical.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub union: bool,
@@ -462,6 +515,9 @@ pub struct PermDecl {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraitDecl {
+    /// Whether Self is Logical directly or through a supertrait.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logical: bool,
     pub type_params: Vec<TyParam>,
     /// `trait T: ?Send`: a type that stays on one thread may implement it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -541,6 +597,9 @@ pub struct ImplDecl {
     /// arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub where_impls: Vec<ImplRef>,
+    /// Evidence for bounds on each type argument after Self.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argument_impls: Vec<Vec<TraitMet>>,
     /// What meets each supertrait with logical members of the implemented
     /// trait, and with associated types where that trait has logical
     /// members, at this implementation's type and arguments, by the
@@ -702,13 +761,28 @@ pub enum ImplRef {
     /// caller's terms (`T: Ord` met by `T: Ord`, or by a bound whose
     /// trait has `Ord` as a supertrait).
     Bound(TraitRef, TyId),
-    /// The one the compiler provides for a tuple of scopes
-    /// (`gen.scope.tuple`), with what meets the trait at each component.
+    /// The one the compiler provides: for a tuple (`gen.scope.tuple`), with
+    /// what meets the trait at each component, or `Drop` of the one type in
+    /// `elems`, which is `Discard` and has no `drop` of its own
+    /// (`values.drop.discard`).
     Builtin {
         r#trait: PathId,
         elems: Vec<TyId>,
         impls: Vec<ImplRef>,
     },
+}
+
+/// The `drop` that ends a value of type `ty`, and what its contract asks
+/// and gives there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DropOf {
+    pub ty: TyId,
+    pub by: ImplRef,
+    /// Borrowed by `&`.
+    pub needs: TyId,
+    /// Borrowed by `&mut`.
+    pub needs_mut: TyId,
+    pub gives: TyId,
 }
 
 /// A called function or trait member, with every argument the source left
@@ -905,9 +979,13 @@ pub enum ExprKind {
         place: Box<Expr>,
     },
     /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
+    /// With `merged`, the two sides of a `Merged` (`perm.merged`). A place
+    /// can be a `PlaceTuple` itself.
     PlaceTuple {
         mode: Mode,
         places: Vec<Expr>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        merged: bool,
     },
 
     /// A const parameter (`types.param.const.value`): its value, a `usize`,
@@ -1304,11 +1382,6 @@ pub enum Entry {
         /// A written `#` argument reserves its local before implicit lookup.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         explicit: Option<LocalId>,
-        /// For a leaf of an anonymous shared tuple, enclosing tuple types
-        /// and component positions, outermost first. A supplied place must
-        /// have the outer type and is projected along this path.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        projection: Option<Box<[(TyId, u32)]>>,
     },
 }
 
@@ -1479,6 +1552,16 @@ pub struct UsingHead {
     pub parts: Vec<UsingHead>,
 }
 
+impl UsingHead {
+    /// Add its key and those of its components to `out`.
+    pub fn keys(&self, out: &mut Vec<LocalId>) {
+        out.push(self.key);
+        for part in &self.parts {
+            part.keys(out);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Block {
     pub node: NodeId,
@@ -1548,6 +1631,12 @@ pub enum Ty {
         needs: Vec<(Mode, TyId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gives: Vec<TyId>,
+    },
+    /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
+    ExternFn {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
     },
     Closure(PathId),
     // Logical types.
@@ -1653,6 +1742,8 @@ mod tests {
             tys: vec![Ty::Bool, Ty::Tuple(vec![])],
             terms: vec![],
             type_impls: vec![],
+            drops: vec![],
+            undropped: vec![],
             kind: DeclKind::Fn(FnDecl {
                 passed_on: vec![],
                 wheres: vec![],

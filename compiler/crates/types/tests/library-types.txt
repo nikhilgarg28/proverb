@@ -286,10 +286,39 @@ foundation/corp/corp.prvb:
   known2: @(..)
   g: Goal
   g: Goal
+  a: Access
+  b: Access
   _l: Loc
   _w: Word
   _d: <Self as Corp>::Stake
   _l: Loc
+  x: <K as Corp>::Stake
+  a: Loc
+  size: Nat
+  c: Access
+  v: View
+  rest: <K as Corp>::Stake
+  b: Addr
+  x: <K as Corp>::Stake
+  a: Loc
+  size: Nat
+  c: Access
+  h: @(..)
+  v: View
+  rest: <K as Corp>::Stake
+  b: Addr
+  x: <K as Corp>::Stake
+  a: Loc
+  size: Nat
+  c: Access
+  ok: @(..)
+  v: View
+  rest: <K as Corp>::Stake
+  b: Addr
+  h: @(..)
+  some: @(..)
+  at: @(..)
+  all: @(..)
   y: <K as Corp>::Stake
   l: Loc
   rest: <K as Corp>::Stake
@@ -304,6 +333,11 @@ foundation/corp/corp.prvb:
   l: Loc
   cp: bool
   h: @(..)
+  p: Prop
+  q: Prop
+  r: Prop
+  no: @(..)
+  parts: @(..)
   y: <K as Corp>::Stake
   l: Loc
   cp: bool
@@ -389,15 +423,38 @@ foundation/corp/corp.prvb:
   a: Loc
   v: Snap<T>
   cp: bool
+  y: <K as Corp>::Stake
+  h: @(..)
+  all: @(..)
+  x: <K as Corp>::Stake
+  a: Loc
+  v: Snap<T>
+  cp: bool
+  y: <K as Corp>::Stake
+  h: @(..)
+  all: @(..)
+  x: <K as Corp>::Stake
+  a: Loc
+  v: Snap<T>
+  cp: bool
+  h: @(..)
+  all: @(..)
+  x: <K as Corp>::Stake
+  a: Loc
+  v: Snap<T>
+  cp: bool
+  w: @(..)
   h: @(..)
   m: Mem
   rest: <K as Corp>::Stake
+  opened: @(..)
   x: <K as Corp>::Stake
   a: Loc
   old: Snap<T>
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  w: @(..)
   k: @(..)
   h: @(..)
   m: Mem
@@ -408,7 +465,9 @@ foundation/corp/corp.prvb:
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  w: @(..)
   h: @(..)
+  all: @(..)
   allow: @(..)
   m: Mem
   rest: <K as Corp>::Stake
@@ -430,8 +489,10 @@ foundation/corp/corp.prvb:
   after: bool
   mid: <K as Corp>::Stake
   y: <K as Corp>::Stake
+  room: @(..)
   read: @(..)
   write: @(..)
+  all: @(..)
   remove: @(..)
   m: Mem
   rest: <K as Corp>::Stake
@@ -466,30 +527,14 @@ foundation/corp/corp.prvb:
   y: <K as Corp>::Stake
   read: @(..)
   write: @(..)
+  all: @(..)
   x: <K as Corp>::Stake
   a: Loc
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
   frame: <K as Corp>::Stake
-  ok: @(..)
-  access: @(..)
-  m: Mem
-  rest: <K as Corp>::Stake
-  m: Mem
-  rest: <K as Corp>::Stake
-  h: @(..)
-  before: @(..)
-  prior: @(..)
-  q: <<K as Corp>::Stake as Model>::M
-  after: @(..)
-  q: <<K as Corp>::Stake as Model>::M
-  x: <K as Corp>::Stake
-  a: Loc
-  v: Snap<T>
-  cp: bool
-  y: <K as Corp>::Stake
-  frame: <K as Corp>::Stake
+  more: @(..)
   ok: @(..)
   all: @(..)
   access: @(..)
@@ -508,6 +553,27 @@ foundation/corp/corp.prvb:
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  frame: <K as Corp>::Stake
+  more: @(..)
+  ok: @(..)
+  all: @(..)
+  access: @(..)
+  m: Mem
+  rest: <K as Corp>::Stake
+  m: Mem
+  rest: <K as Corp>::Stake
+  h: @(..)
+  before: @(..)
+  prior: @(..)
+  q: <<K as Corp>::Stake as Model>::M
+  after: @(..)
+  q: <<K as Corp>::Stake as Model>::M
+  x: <K as Corp>::Stake
+  a: Loc
+  v: Snap<T>
+  cp: bool
+  y: <K as Corp>::Stake
+  w: @(..)
   k: @(..)
   h: @(..)
   m: Mem
@@ -518,9 +584,11 @@ foundation/corp/corp.prvb:
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  w: @(..)
   h: @(..)
   m: Mem
   rest: <K as Corp>::Stake
+  opened: @(..)
   x: S
   h: Snap<Holding<S, K, x>>
   y: S
@@ -576,7 +644,9 @@ foundation/corp/corp.prvb:
   v: Snap<T>
   cp: bool
   frame: <K as Corp>::Stake
+  more: @(..)
   ok: @(..)
+  all: @(..)
   access: @(..)
   m: Mem
   rest: <K as Corp>::Stake
@@ -702,9 +772,11 @@ foundation/corp/atomic.prvb:
   l: Loc
   x: <K as Corp>::Stake
   a: Loc
+  use_: @(..)
   h: @(..)
   v: View
   rest: <K as Corp>::Stake
+  opened: @(..)
   a: Loc
   x: <K as Corp>::Stake
   s: <K as Corp>::Stake
@@ -835,6 +907,7 @@ foundation/corp/atomic.prvb:
   w: Word
   d: <K as Corp>::Stake
   y: <K as Corp>::Stake
+  use_: @(..)
   lies: @(..)
   owns: @(..)
   h: @(..)
@@ -851,11 +924,13 @@ foundation/corp/atomic.prvb:
   x: <K as Corp>::Stake
   a: Loc
   y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  use_: @(..)
   h: @(..)
   v: Snap<T>
   d: <K as Corp>::Stake
   m: Mem
   rest: <K as Corp>::Stake
+  opened: @(..)
   a: Loc
   x: <K as Corp>::Stake
   s: <K as Corp>::Stake
@@ -1047,6 +1122,7 @@ foundation/corp/seen.prvb:
   w: Word
   d: <K as Corp>::Stake
   y: <K as Corp>::Stake
+  use_: @(..)
   lies: @(..)
   owns: @(..)
   h: @(..)
@@ -1108,6 +1184,7 @@ foundation/corp/seen.prvb:
   x: <K as Corp>::Stake
   a: Loc
   y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  use_: @(..)
   h: @(..)
   w: Word
   d: <K as Corp>::Stake
@@ -1145,6 +1222,7 @@ foundation/corp/seen.prvb:
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  w: @(..)
   k: @(..)
   h: @(..)
   w: View
@@ -1167,6 +1245,7 @@ foundation/corp/seen.prvb:
   v: Snap<T>
   cp: bool
   y: <K as Corp>::Stake
+  w: @(..)
   h: @(..)
   w: View
   rest: <K as Corp>::Stake
@@ -1188,6 +1267,7 @@ foundation/corp/seen.prvb:
   a: Loc
   v: Snap<T>
   cp: bool
+  w: @(..)
   h: @(..)
   w: View
   rest: <K as Corp>::Stake
@@ -2575,6 +2655,8 @@ foundation/typed/typed.prvb:
   copyable: bool
   v: Snap<T>
   cp: bool
+  v: Snap<T>
+  cp: bool
   m: Mem
   a: Loc
   r: Option<Rec>
@@ -3002,6 +3084,35 @@ foundation/typed/typed.prvb:
   size: Nat
   b: Loc
   width: Nat
+  a: Addr
+  size: Nat
+  b: Addr
+  width: Nat
+  c: Addr
+  some: @(..)
+  first: @(..)
+  second: @(..)
+  one: @(..)
+  two: @(..)
+  all: @(..)
+  before: @(..)
+  after: @(..)
+  bytes: @(..)
+  hit: @(..)
+  g: Goal
+  blk: @(..)
+  a: Loc
+  size: Nat
+  b: Loc
+  width: Nat
+  c: Addr
+  some: @(..)
+  first: @(..)
+  second: @(..)
+  meet: @(..)
+  known: @(..)
+  known2: @(..)
+  over: @(..)
   m: Mem
   a: Loc
   size: Nat
@@ -3443,6 +3554,7 @@ foundation/option/option.prvb:
   r: bool
   a: T, held by `&`
   b: T, held by `&`
+  self at "Drop": Option<T>, held by `&mut`
   a at "Model(derive(DecidableEq))": <Option<T> as Model>::M
   b at "Model(derive(DecidableEq))": <Option<T> as Model>::M
   a0 at "Model(derive(DecidableEq))": <T as Model>::M
@@ -3458,6 +3570,18 @@ foundation/perm/perm.prvb:
   second: Share<C, prior, other>, held by `&`
   distinct: @(..)
   either: @(..)
+  a at "Fungible": Merged<A, B>, held by `&`
+  b at "Fungible": Merged<A, B>, held by `&`
+  a at "Fungible": Snap<Merged<A, B>>
+  b at "Fungible": Snap<Merged<A, B>>
+  _h0 at "Fungible": @(..)
+  _h1 at "Fungible": @(..)
+  _a0 at "Fungible": Snap<A>
+  _a1 at "Fungible": Snap<B>
+  _b0 at "Fungible": Snap<A>
+  _b1 at "Fungible": Snap<B>
+  _h0 at "Fungible": @(..)
+  _h1 at "Fungible": @(..)
 foundation/proof/proof.prvb:
   g: Goal
   g: Goal
@@ -9852,6 +9976,17 @@ std/tuple.prvb:
   decided: @(..)
   greater: @(..)
   decided: @(..)
+std/ffi.prvb:
+  s: Snap<Foreign<T>>
+  self: Foreign<T>
+  bytes: List<Nat>
+  first: Nat
+  rest: List<Nat>
+  b: List<Nat>
+  self: Snap<CStr>
+  self: CStr, held by `&`
+  b: [u8]
+  n: usize
 std/iter/api.prvb:
   self: Self
   self: Self
@@ -10510,6 +10645,7 @@ std/mem.prvb:
   a: T, held by `&mut`
   b: T, held by `&mut`
   x: T
+  _x: T
 std/representation.prvb:
   x: Snap<R>
   y: Snap<R>
@@ -10637,6 +10773,7 @@ std/ops.prvb:
   h: @(..)
   b: @(..)
   h: @(..)
+  self at "Drop": Branch<T, R>, held by `&mut`
 std/range.prvb:
   self: Range<T>, held by `&`
   self: Range<T>, held by `&`
@@ -10924,9 +11061,6 @@ std/perm.prvb:
   b: Abort, held by `&`
   a: Globals, held by `&`
   b: Globals, held by `&`
-std/thread.prvb:
-  a: Current<t>, held by `&`
-  b: Current<t>, held by `&`
 std/result.prvb:
   self: Result<T, E>, held by `&`
   r: bool
@@ -11101,6 +11235,7 @@ std/result.prvb:
   r: Result<T, E>
   x: ResultResidual<E>
   r: Result<T, E>
+  self at "Drop": Result<T, E>, held by `&mut`
   a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
   b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
   a0 at "Model(derive(DecidableEq))": <T as Model>::M
@@ -11109,6 +11244,7 @@ std/result.prvb:
   b0 at "Model(derive(DecidableEq))": <E as Model>::M
   a at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
   b at "Model(derive(DecidableEq))": <Result<T, E> as Model>::M
+  self at "Drop": ResultResidual<E>, held by `&mut`
 std/array/api.prvb:
   b: <Refs<k, Ref<k, [T]>> as Model>::M
   item: <Option<Ref<k, T>> as Model>::M
@@ -13627,6 +13763,420 @@ std/sync/handles.prvb:
   n5: @(..)
   n6: @(..)
   g: Goal
+  s: Loc
+  b: Addr
+  s: Loc
+  b: Addr
+  h: @(..)
+  s: Loc
+  b: Addr
+  first: @(..)
+  other: @(..)
+  at: @(..)
+  two: @(..)
+  l: @(..)
+  l: @(..)
+  s: Loc
+  b: Addr
+  first: @(..)
+  other: @(..)
+  no: @(..)
+  at: @(..)
+  o: Lying
+  b: Addr
+  k: Nat
+  j: Info
+  c: Many
+  b: Addr
+  _n: Nat
+  j: Info
+  c: Many
+  b: Addr
+  _n: Nat
+  j: Info
+  x: Part
+  b: Addr
+  a: Access
+  o: Lying
+  q: Lying
+  b: Addr
+  i: Info
+  p: Option<Nat>
+  w: @(..)
+  h: @(..)
+  no: @(..)
+  no: @(..)
+  k: Nat
+  j: Info
+  f: @(..)
+  g: @(..)
+  ji: @(..)
+  g2: @(..)
+  z: Info
+  pk: @(..)
+  g3: @(..)
+  one: @(..)
+  kk: @(..)
+  some: @(..)
+  no: @(..)
+  _n: Nat
+  _i: Info
+  no: @(..)
+  no: @(..)
+  k: Nat
+  n: Nat
+  e: @(..)
+  k: Nat
+  e: @(..)
+  n: Nat
+  j: Info
+  d: Many
+  i: Info
+  m: Nat
+  h: @(..)
+  f: @(..)
+  no: @(..)
+  l: Nat
+  q: Info
+  e: @(..)
+  a: @(..)
+  h1: @(..)
+  z: Info
+  f: @(..)
+  z: Many
+  a: @(..)
+  no: @(..)
+  z: Many
+  c: Many
+  d: Many
+  b: Addr
+  i: Info
+  m: Nat
+  r: @(..)
+  h: @(..)
+  no: @(..)
+  no: @(..)
+  n: Nat
+  j: Info
+  f: @(..)
+  ji: @(..)
+  g: @(..)
+  g2: @(..)
+  z: Info
+  c: Many
+  d: Many
+  b: Addr
+  i: Info
+  m: Nat
+  r: @(..)
+  h: @(..)
+  no: @(..)
+  no: @(..)
+  n: Nat
+  j: Info
+  f: @(..)
+  ji: @(..)
+  g: @(..)
+  g2: @(..)
+  z: Info
+  b: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  h: @(..)
+  z: Part
+  all: @(..)
+  f: @(..)
+  g: @(..)
+  p: Option<Nat>
+  goal: Prop
+  e: @(..)
+  d: @(..)
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  t: Nat
+  clean: Prop
+  full: Prop
+  h: @(..)
+  a: @(..)
+  c: @(..)
+  k: Nat
+  f: @(..)
+  g: @(..)
+  d: @(..)
+  e: @(..)
+  z: @(..)
+  c: Many
+  d: Many
+  at: Addr
+  i: Info
+  p: Option<Nat>
+  m: Nat
+  l: @(..)
+  weaks: @(..)
+  there: @(..)
+  apart: @(..)
+  z1: @(..)
+  g: @(..)
+  some: @(..)
+  s: @(..)
+  z: Loc
+  one: @(..)
+  y: Part
+  d: Many
+  e: Many
+  at: Addr
+  c: Access
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  k: @(..)
+  only: @(..)
+  none: @(..)
+  owners: @(..)
+  weaks: @(..)
+  there: @(..)
+  apart: @(..)
+  z1: @(..)
+  k1: @(..)
+  no: @(..)
+  z: Lying
+  k1: @(..)
+  g: @(..)
+  k1: @(..)
+  l: @(..)
+  g: @(..)
+  l: @(..)
+  b: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  c: Access
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  w: @(..)
+  k: @(..)
+  h: @(..)
+  f: @(..)
+  o: @(..)
+  there: @(..)
+  z0: @(..)
+  owners: @(..)
+  z: Many
+  weaks: @(..)
+  z: Many
+  b: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  w: @(..)
+  k: @(..)
+  h: @(..)
+  f: @(..)
+  o: @(..)
+  owners: @(..)
+  z: Many
+  weaks: @(..)
+  z: Many
+  l: @(..)
+  g: @(..)
+  l: @(..)
+  g: @(..)
+  s: @(..)
+  z: Loc
+  i: Info
+  i: Info
+  at: Addr
+  h: @(..)
+  n: @(..)
+  n: Nat
+  a: @(..)
+  b: @(..)
+  c: @(..)
+  z: Nat
+  b: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  h: @(..)
+  z: Part
+  b: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  a: Access
+  c: Access
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  k: @(..)
+  l: @(..)
+  bad: @(..)
+  h: @(..)
+  w: @(..)
+  no: @(..)
+  w: @(..)
+  w: @(..)
+  z: @(..)
+  w: @(..)
+  z: @(..)
+  w: @(..)
+  no: @(..)
+  a: Lying
+  b: Lying
+  e: @(..)
+  n: Nat
+  i: Info
+  no: @(..)
+  _m: Nat
+  _j: Info
+  no: @(..)
+  no: @(..)
+  no: @(..)
+  _m: Nat
+  _j: Info
+  no: @(..)
+  no: @(..)
+  a: Many
+  b: Many
+  e: @(..)
+  n: Nat
+  i: Info
+  no: @(..)
+  m: Nat
+  j: Info
+  h: @(..)
+  l: @(..)
+  g: @(..)
+  z: Info
+  no: @(..)
+  z: Many
+  l: @(..)
+  no: @(..)
+  z: Many
+  no: @(..)
+  no: @(..)
+  x: Part
+  y: Part
+  e: @(..)
+  o: @(..)
+  z: Part
+  c: @(..)
+  z: Part
+  d: @(..)
+  z: Part
+  t0: @(..)
+  z: Part
+  t: @(..)
+  s: @(..)
+  z: Part
+  w: @(..)
+  z: Part
+  all: @(..)
+  a: Access
+  c: Access
+  h: @(..)
+  d: @(..)
+  b: Addr
+  a: Access
+  k: @(..)
+  no: @(..)
+  no: @(..)
+  two: @(..)
+  l: @(..)
+  l: @(..)
+  b: Option<Block>
+  r: Loc -> Option<Rec>
+  x: Part
+  at: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  _c: Block
+  e: @(..)
+  e1: @(..)
+  z: Part
+  q: Block
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  bad: @(..)
+  i: Info
+  p: Option<Nat>
+  n: Nat
+  m: Nat
+  s: @(..)
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  e: @(..)
+  p: @(..)
+  z: Part
+  b: Option<Block>
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  bad: @(..)
+  q: Block
+  w: @(..)
+  w: @(..)
+  b: Option<Block>
+  r: Loc -> Option<Rec>
+  x: Part
+  y: Part
+  at: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  fine: @(..)
+  n: Nat
+  al: Nat
+  b: Addr
+  w: @(..)
+  given: @(..)
+  j: Info
+  b: Addr
+  w: @(..)
+  no: @(..)
+  given: @(..)
 std/sync/counted.prvb:
   f: Nat -> Part
   f: Nat -> Part
@@ -13888,6 +14438,35 @@ std/sync/counted.prvb:
   all: @(..)
   j: Nat
   here: @(..)
+  x: <Counted as Corp>::Stake
+  b: Addr
+  a: Access
+  v: View
+  x: <Counted as Corp>::Stake
+  b: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  all: @(..)
+  j: Nat
+  v: View
+  x: <Counted as Corp>::Stake
+  y: <Counted as Corp>::Stake
+  b: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  all: @(..)
+  j: Nat
+  i: Nat
+  n: Nat
+  al: Nat
+  off: Nat
+  h: @(..)
+  e: @(..)
+  z: Part
 std/sync/counting.prvb:
   i: Nat
   p: Part
@@ -15233,6 +15812,7 @@ std/sync/counting.prvb:
   rm: @(..)
   cl: @(..)
   kp: @(..)
+  mw: @(..)
   v: View
   rest: Parts
   k: @(..)
@@ -15248,6 +15828,7 @@ std/sync/counting.prvb:
   to: @(..)
   rm: @(..)
   at: @(..)
+  mw: @(..)
   v: View
   rest: Parts
   k: @(..)
@@ -15265,6 +15846,7 @@ std/sync/counting.prvb:
   cl: @(..)
   lies: @(..)
   no: @(..)
+  mw: @(..)
   i: Nat
   v: View
   rest: Parts
@@ -16160,6 +16742,7 @@ std/sync/counting.prvb:
   x: Info
   l: Loc
   s: @(..)
+  u: @(..)
   v: View
   rest: Parts
   k: @(..)
@@ -16172,6 +16755,7 @@ std/sync/counting.prvb:
   cp: bool
   s: @(..)
   f: @(..)
+  mr: @(..)
   v: View
   rest: Parts
   k: @(..)
@@ -16461,6 +17045,127 @@ std/sync/counting.prvb:
   a: @(..)
   b: @(..)
   z: @(..)
+  p: Part
+  l: Loc
+  size: Nat
+  c: Access
+  h: @(..)
+  b: Addr
+  _v: View
+  _rest: Parts
+  b: Addr
+  _k: _
+  some: @(..)
+  in_: @(..)
+  e: @(..)
+  w: @(..)
+  here: @(..)
+  i: Nat
+  given: @(..)
+  z: Part
+  n: Nat
+  j: Info
+  l: Loc
+  size: Nat
+  no: @(..)
+  b: Addr
+  _s: @(..)
+  _i: @(..)
+  w: @(..)
+  y: @(..)
+  given: @(..)
+  k: Plan
+  size: Nat
+  b: Addr
+  s: @(..)
+  i: @(..)
+  w: @(..)
+  o: @(..)
+  v: @(..)
+  far: @(..)
+  sp: @(..)
+  l: @(..)
+  c: @(..)
+  l: @(..)
+  c: @(..)
+  k: Plan
+  j: Info
+  size: Nat
+  s: @(..)
+  e: @(..)
+  b: Addr
+  _s: @(..)
+  i: @(..)
+  f: @(..)
+  z: Loc
+  w: @(..)
+  _y: @(..)
+  given: @(..)
+  k: Plan
+  j: Info
+  size: Nat
+  s: @(..)
+  e: @(..)
+  b: Addr
+  _s: @(..)
+  i: @(..)
+  f: @(..)
+  z: Loc
+  given: @(..)
+  c: Many
+  l: Loc
+  _n: Nat
+  j: Info
+  p: Part
+  l: Loc
+  j: Info
+  l: Loc
+  h: @(..)
+  c: @(..)
+  w: @(..)
+  given: @(..)
+  j: Info
+  l: Loc
+  h: @(..)
+  c: @(..)
+  w: @(..)
+  given: @(..)
+  s: Loc
+  l: Loc
+  b: Addr
+  u: @(..)
+  i: @(..)
+  e: @(..)
+  h: @(..)
+  z: Loc
+  e: @(..)
+  h: @(..)
+  z: Loc
+  c: Many
+  l: Loc
+  b: Addr
+  u: @(..)
+  i: @(..)
+  no: @(..)
+  no: @(..)
+  _n: Nat
+  j: Info
+  two: @(..)
+  p: Part
+  l: Loc
+  u: @(..)
+  b: Addr
+  _s: @(..)
+  i: @(..)
+  two: @(..)
+  e: @(..)
+  h: @(..)
+  w: @(..)
+  given: @(..)
+  e: @(..)
+  h: @(..)
+  w: @(..)
+  given: @(..)
 std/sync/blocks.prvb:
   r: Loc -> Option<Rec>
   i: Nat
@@ -18298,6 +19003,12 @@ std/test.prvb:
   report: Report
   failure: TestFailure
   condition: bool
+std/vec.prvb:
+  v: <Vec<T, A> as Model>::M
+  i: <usize as Model>::M
+  v: <Vec<T, A> as Model>::M
+  i: <usize as Model>::M
+  valid: @(..)
 std/alloc_impl.prvb:
   p: Ptr<u8>
   raw: Raw<a, n>
@@ -21606,6 +22317,7 @@ std/boxed_impl.prvb:
   taken: @(..)
   holds: @(..)
   storage: VacantBox<T, A>
+  self: Box<T, A>, held by `&mut`
   self: VacantBox<T, A>
   x: U
   b: Box<U, A>
@@ -21669,10 +22381,6 @@ std/boxed_impl.prvb:
   self: Box<T, A>, held by `&mut`
   r: T
 std/heap/heap_impl.prvb:
-  e: @(..)
-  f: @(..)
-  g: Goal
-  e: @(..)
   e: @(..)
   self: Snap<Cell<T>>
   i: (Loc, Frac)
@@ -26988,6 +27696,32 @@ std/heap/heap_impl.prvb:
   left: @(..)
   g: Goal
   g: Goal
+  x: HeapStake
+  b: Addr
+  a: Access
+  v: View
+  x: HeapStake
+  b: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  joined: @(..)
+  own: @(..)
+  q: HeapStake
+  i: Nat
+  n: Nat
+  al: Nat
+  off: Nat
+  h: @(..)
   _l: Loc
   _w: Word
   d: HeapStake
@@ -27771,6 +28505,7 @@ std/heap/heap_impl.prvb:
   v: Snap<T>
   cp: bool
   p: CellSides
+  plain: @(..)
   see: @(..)
   w: View
   x: HeapStake
@@ -27903,6 +28638,7 @@ std/heap/heap_impl.prvb:
   same: @(..)
   joined: @(..)
   found: @(..)
+  q: HeapStake
   l: Grant<T, a, HALF>
   r: Grant<T, a, HALF>
   g: Grant<T, a, FULL>
@@ -28328,6 +29064,756 @@ std/heap/heap_impl.prvb:
   e: @(..)
   k: @(..)
   x: HeapStake
+  p: BytePart
+  c: Carve
+  b: Option<Block>
+  off: Nat
+  p: BytePart
+  q: BytePart
+  hp: @(..)
+  hq: @(..)
+  h: @(..)
+  g: Goal
+  g: Goal
+  _al: Nat
+  _r: Nat
+  _c: Carve
+  g: Goal
+  g: Goal
+  _am: Nat
+  _s: Nat
+  _d: Carve
+  b: Option<Block>
+  off: Nat
+  p: BytePart
+  q: BytePart
+  hp: @(..)
+  h: @(..)
+  same: @(..)
+  g: Goal
+  g: Goal
+  p: BytePart
+  q: BytePart
+  l: Loc
+  w: Nat
+  hp: @(..)
+  g: Goal
+  g: Goal
+  _al: Nat
+  _r: Nat
+  c: Carve
+  g: Goal
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellPart
+  q: CellPart
+  w: Nat
+  u: Nat
+  hp: @(..)
+  hq: @(..)
+  h: @(..)
+  g: Goal
+  g: Goal
+  l: Loc
+  w: Nat
+  b: Addr
+  p: CellSides
+  w: Nat
+  p: CellSides
+  w: Nat
+  h: @(..)
+  k: @(..)
+  g: Goal
+  x: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  x: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  x: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  x: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  l: Loc
+  w: Nat
+  m: Loc
+  u: Nat
+  b: Addr
+  hl: @(..)
+  hm: @(..)
+  miss: @(..)
+  a: @(..)
+  c: @(..)
+  hit: @(..)
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellSides
+  q: CellSides
+  w: Nat
+  u: Nat
+  hp: @(..)
+  hq: @(..)
+  h: @(..)
+  sides: @(..)
+  both: @(..)
+  z: @(..)
+  right: @(..)
+  g: Goal
+  v: View
+  x: HeapStake
+  y: HeapStake
+  l: Loc
+  w: Nat
+  h: @(..)
+  one: @(..)
+  g: Goal
+  v: View
+  x: HeapStake
+  y: HeapStake
+  l: Loc
+  w: Nat
+  h: @(..)
+  swap: @(..)
+  one: @(..)
+  z: HeapStake
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  m: Loc
+  u: Nat
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  at: @(..)
+  to: @(..)
+  two: @(..)
+  u2: @(..)
+  u3: @(..)
+  all: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  m: Loc
+  u: Nat
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  k: @(..)
+  n: @(..)
+  one: @(..)
+  e: @(..)
+  here: @(..)
+  g: Goal
+  u1: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  k: @(..)
+  c: @(..)
+  u3: @(..)
+  all: @(..)
+  yes: @(..)
+  no: @(..)
+  g: Goal
+  x: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  raw: @(..)
+  found: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  found: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  kx: @(..)
+  ky: @(..)
+  raw: @(..)
+  other: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  other: @(..)
+  swap: @(..)
+  turned: @(..)
+  z: HeapStake
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  third: @(..)
+  m: Loc
+  rest: @(..)
+  u: Nat
+  there: @(..)
+  v: View
+  x: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  open: @(..)
+  raw: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  d: @(..)
+  same_blk: @(..)
+  use_: @(..)
+  g: Goal
+  all: @(..)
+  live: @(..)
+  g: Goal
+  b: Option<Block>
+  off: Nat
+  p: BytePart
+  raw: @(..)
+  h: @(..)
+  g: Goal
+  g: Goal
+  g: Goal
+  i: Nat
+  n: Nat
+  al: Nat
+  off: Nat
+  h: @(..)
+  whole: @(..)
+  at: @(..)
+  held: @(..)
+  raw: @(..)
+  g: Goal
+  found: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  open: @(..)
+  raw: @(..)
+  ok: @(..)
+  kept: @(..)
+  there_: @(..)
+  found: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  found: @(..)
+  p: CellSides
+  q: CellSides
+  w: Nat
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  r: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  open: @(..)
+  raw: @(..)
+  ok: @(..)
+  kept: @(..)
+  there_: @(..)
+  found: @(..)
+  some: @(..)
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  found: @(..)
+  p: CellPart
+  w: Nat
+  steps: bool
+  sz: Nat
+  s: Option<Rec>
+  r: Rec
+  p: CellSides
+  w: Nat
+  steps: bool
+  p: CellPart
+  w: Nat
+  steps: bool
+  h: @(..)
+  _h: _
+  sz: Nat
+  s: Option<Rec>
+  _h: _
+  g: Goal
+  _h: _
+  _h: _
+  g: Goal
+  p: CellSides
+  w: Nat
+  steps: bool
+  s: Option<Rec>
+  r: Rec
+  sz: Nat
+  al: Nat
+  s: Option<Rec>
+  w: Nat
+  steps: bool
+  h: @(..)
+  g: Goal
+  g: Goal
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellPart
+  q: CellPart
+  w: Nat
+  u: Nat
+  hp: @(..)
+  hq: @(..)
+  one: @(..)
+  two: @(..)
+  g: Goal
+  g: Goal
+  _sz: Nat
+  _al: Nat
+  s: Option<Rec>
+  g: Goal
+  g: Goal
+  _sy: Nat
+  _am: Nat
+  t: Option<Rec>
+  first: @(..)
+  second: @(..)
+  e1: @(..)
+  g: Goal
+  e2: @(..)
+  g: Goal
+  st: @(..)
+  both: @(..)
+  z: Option<Rec>
+  no: @(..)
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellSides
+  q: CellSides
+  w: Nat
+  u: Nat
+  hp: @(..)
+  hq: @(..)
+  one: @(..)
+  two: @(..)
+  k1: @(..)
+  k2: @(..)
+  other: @(..)
+  g: Goal
+  mine: @(..)
+  g: Goal
+  other: @(..)
+  g: Goal
+  x: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  steps: bool
+  x: HeapStake
+  b: Addr
+  steps: bool
+  l: Loc
+  w: Nat
+  x: HeapStake
+  b: Addr
+  steps: bool
+  h: @(..)
+  some: @(..)
+  l: Loc
+  w: Nat
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  found: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  kx: @(..)
+  l: Loc
+  w: Nat
+  ky: @(..)
+  l: Loc
+  w: Nat
+  l: Loc
+  xl: @(..)
+  w: Nat
+  xw: @(..)
+  m: Loc
+  ym: @(..)
+  u: Nat
+  yu: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  l: Loc
+  w: Nat
+  m: Loc
+  u: Nat
+  h: @(..)
+  hx: @(..)
+  hy: @(..)
+  c: @(..)
+  d: @(..)
+  e: @(..)
+  here: @(..)
+  q: Loc
+  turned: @(..)
+  z: HeapStake
+  hl: @(..)
+  hm: @(..)
+  x: HeapStake
+  b: Addr
+  a: Access
+  b: Option<Block>
+  h: @(..)
+  g: Goal
+  x: HeapStake
+  b: Addr
+  h: @(..)
+  found: @(..)
+  x: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  k: @(..)
+  x: HeapStake
+  b: Addr
+  a: Access
+  k: @(..)
+  v: View
+  x: HeapStake
+  b: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  h: @(..)
+  z: HeapStake
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  raw: @(..)
+  w: @(..)
+  r: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  a: Access
+  c: Access
+  h: @(..)
+  k: @(..)
+  l: @(..)
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellPart
+  q: CellPart
+  w: Nat
+  steps: bool
+  h: @(..)
+  ok: @(..)
+  g: Goal
+  g: Goal
+  b: Option<Block>
+  r: Option<Rec>
+  off: Nat
+  p: CellSides
+  q: CellSides
+  w: Nat
+  steps: bool
+  h: @(..)
+  ok: @(..)
+  both: @(..)
+  k: @(..)
+  k: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  steps: bool
+  h: @(..)
+  k: @(..)
+  some: @(..)
+  l: Loc
+  w: Nat
+  l: Loc
+  more: @(..)
+  w: Nat
+  at: @(..)
+  c: @(..)
+  side: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  h: @(..)
+  k: @(..)
+  raw: @(..)
+  ok: @(..)
+  kept: @(..)
+  found: @(..)
+  r: @(..)
+  kept: @(..)
+  found: @(..)
+  v: View
+  x: HeapStake
+  y: HeapStake
+  b: Addr
+  a: Access
+  h: @(..)
+  k: @(..)
+  x: HeapStake
+  frame: HeapStake
+  at: Loc
+  size: Nat
+  c: Access
+  ok: @(..)
+  v: View
+  rest: HeapStake
+  b: Addr
+  h: @(..)
+  some: @(..)
+  in_: @(..)
+  h1: @(..)
+  q: HeapStake
+  mine: @(..)
+  own: @(..)
+  two: @(..)
+  found: @(..)
+  sz: Nat
+  al: Nat
+  r: Option<Rec>
+  z: @(..)
+  g: Goal
+  sz: Nat
+  al: Nat
+  r: Option<Rec>
+  one: @(..)
+  two: @(..)
+  l: Loc
+  w: Nat
+  b: Addr
+  some: @(..)
+  at: @(..)
+  two: @(..)
+  a: Loc
+  sz: Nat
+  al: Nat
+  r: Option<Rec>
+  x: HeapStake
+  _v: View
+  _rest: HeapStake
+  b: Addr
+  _h: _
+  some: @(..)
+  in_: @(..)
+  here: @(..)
+  full: @(..)
+  two: @(..)
+  q: CellSides
+  near: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  found: @(..)
+  given: @(..)
+  a: Loc
+  p: CellSides
+  sz: Nat
+  steps: bool
+  b: Addr
+  is: @(..)
+  some: @(..)
+  in_: @(..)
+  x: HeapStake
+  here: @(..)
+  two: @(..)
+  q: CellSides
+  near: @(..)
+  one: @(..)
+  in_w: @(..)
+  w: Nat
+  in_l: @(..)
+  l: Loc
+  w: Nat
+  a: Loc
+  p: CellSides
+  sz: Nat
+  is: @(..)
+  _v: View
+  _rest: HeapStake
+  b: Addr
+  _h: _
+  some: @(..)
+  in_: @(..)
+  used_: @(..)
+  found: @(..)
+  given: @(..)
+  a: Loc
+  p: CellSides
+  sz: Nat
+  is: @(..)
+  _v: View
+  _rest: HeapStake
+  b: Addr
+  _h: _
+  some: @(..)
+  in_: @(..)
+  given: @(..)
+  a: Loc
+  sz: Nat
+  al: Nat
+  r: Option<Rec>
+  width: @(..)
+  n: Nat
+  a: Loc
+  p: CellSides
+  sz: Nat
+  width: @(..)
+  is: @(..)
+  n: Nat
+  sz: Nat
+  al: Nat
+  r: Rec
+  steps: bool
+  h: @(..)
+  one: @(..)
+  p: CellPart
+  q: CellPart
+  w: Nat
+  steps: bool
+  h: @(..)
+  e: @(..)
+  z: bool
+  p: CellPart
+  q: CellPart
+  w: Nat
+  steps: bool
+  h: @(..)
+  e: @(..)
+  z: bool
+  a: bool
+  b: bool
+  h: @(..)
+  d: @(..)
+  sz: Nat
+  al: Nat
+  r: Rec
+  steps: bool
+  h: @(..)
+  d: @(..)
+  z: @(..)
+  g: Goal
+  sz: Nat
+  al: Nat
+  r: Rec
+  f: Frac
+  side: Side
+  h: @(..)
+  one: @(..)
+  all: @(..)
+  g: Goal
+  two: @(..)
+  g: Goal
+  two: @(..)
+  g: Goal
+  a: Loc
 std/iter/body.prvb:
   x: A
   x: A
@@ -30228,6 +31714,79 @@ std/num/body.prvb:
   value: T
   n: NonZero<T>
   e: IntErrorKind
+std/thread_impl.prvb:
+  a: Current<t>, held by `&`
+  b: Current<t>, held by `&`
+  a: Suspend, held by `&`
+  b: Suspend, held by `&`
+  a: Spawn, held by `&`
+  b: Spawn, held by `&`
+  one: @(..)
+  self: Spawn, held by `&mut`
+  packet: Box<Packet<J, <J as Job>::Output>, Malloc>
+  job: J
+  room: Box<Option<<J as Job>::Output>, Malloc>
+  empty: @(..)
+  t: ThreadId
+  current: Current<t>
+  suspend: Suspend
+  out: <J as Job>::Output
+  empty: Box<Option<R>, Malloc>
+  result: R
+  vacant: @(..)
+  old: Option<R>
+  storage: VacantBox<Option<R>, Malloc>
+  out: Snap<R>
+  nothing: Option<R>
+  is: @(..)
+  _x: R
+  job: J
+  r: Result<Thread<<J as Job>::Output>, J>
+  spawn: Spawn, held by `&`
+  j: Snap<J>
+  _heap: Heap, held by `&`
+  none: Option<<J as Job>::Output>
+  room: Box<Option<<J as Job>::Output>, Malloc>
+  thread: Running<Finished<<J as Job>::Output>>
+  kept: J
+  enter: fn(Box<Packet<J, R>, Malloc>) -> Finished<R>
+  job: J
+  room: Box<Option<R>, Malloc>
+  vacant: @(..)
+  r: Result<Running<Finished<R>>, J>
+  spawn: Spawn, held by `&`
+  j: Snap<J>
+  _heap: Heap, held by `&`
+  given: Snap<J>
+  packet: Packet<J, R>
+  whole: Snap<Packet<J, R>>
+  holds: @(..)
+  unboxed: Packet<J, R>
+  same: @(..)
+  full: Box<Packet<J, R>, Malloc>
+  boxed: Snap<Box<Packet<J, R>, Malloc>>
+  inside: @(..)
+  thread: Running<Finished<R>>
+  refused: Box<Packet<J, R>, Malloc>
+  returned: @(..)
+  holds: @(..)
+  b: Snap<Box<Packet<J, R>, Malloc>>
+  unboxed: Packet<J, R>
+  same: @(..)
+  packet: Packet<J, R>
+  job: J
+  job: J
+  room: Box<Option<R>, Malloc>
+  empty: @(..)
+  none: Option<R>
+  is: @(..)
+  self: Thread<R>
+  thread: Running<Finished<R>>
+  out: Snap<R>
+  room: Box<Option<R>, Malloc>
+  full: @(..)
+  result: Option<R>
+  is: @(..)
 std/array/body.prvb:
   self: [T; N], held by `&`
   s: [T]
@@ -35309,7 +36868,51 @@ std/vec_impl.prvb:
   prefix: @(..)
   live: @(..)
   g: Goal
+  self: Parts<T>
+  end: usize
+  xs: [T], held by `&`
+  id: Issuer
+  out: Parts<T>
+  total: @(..)
+  room: @(..)
+  from: @(..)
+  from: @(..)
+  measured: @(..)
+  ptr: Ptr<T>
+  a: Loc
+  at: @(..)
+  len: usize
+  cap: usize
+  _k: Nat
+  old_counted: @(..)
+  c: Nat
+  capped: @(..)
+  run: LiveRun<T, a, c, _k>
+  n: Nat
+  sized: @(..)
+  rest: Spent<a, n>
+  carved: @(..)
+  aligned: @(..)
+  ticket: Receipt<a, n>
+  level: @(..)
+  l: Nat
+  counted: @(..)
+  spare: Nat
+  run: LiveRun<T, a, c, l>
+  out: Parts<T>
+  from: @(..)
   self: Snap<Vec<T, A>>
+  self: Snap<Vec<T, A>>
+  x: Snap<T>
+  opened: @(..)
+  l: List<Snap<T>>
+  x: Snap<T>
+  self: Snap<Vec<T, A>>
+  xs: List<Snap<T>>
+  at: @(..)
+  x: Snap<T>
+  l: List<Snap<T>>
+  x: Snap<T>
   self: Vec<T, A>, held by `&`
   v: Vec<T, A>
   p: Parts<T>
@@ -35320,6 +36923,7 @@ std/vec_impl.prvb:
   moved: @(..)
   empty: @(..)
   none: @(..)
+  shown: @(..)
   v: Snap<Vec<T, A>>
   n: Nat
   measured: @(..)
@@ -35355,11 +36959,13 @@ std/vec_impl.prvb:
   alloc: A, held by `&mut`
   y: Snap<T>
   before: Snap<Vec<T, A>>
+  shown: @(..)
   ready: Snap<Vec<T, A>>
   v: Snap<T>
   next: Vec<T, A>
   added: @(..)
   grown: @(..)
+  shown: @(..)
   self: Vec<T, A>
   x: T
   out: Vec<T, A>
@@ -35406,9 +37012,11 @@ std/vec_impl.prvb:
   measured: @(..)
   length: @(..)
   empty: @(..)
+  shown: @(..)
   x: T
   next: Vec<T, A>
   shrunk: @(..)
+  shown: @(..)
   self: Vec<T, A>
   x: T
   out: Vec<T, A>
@@ -35520,6 +37128,10 @@ std/vec_impl.prvb:
   v: Vec<U, A>
   length: @(..)
   empty: @(..)
+  self: Vec<T, A>
+  id: Issuer
+  named: @(..)
+  p: Parts<T>
   self: Vec<T, A>
   id: Issuer
   named: @(..)
@@ -35708,6 +37320,7 @@ std/vec_impl.prvb:
   measured: @(..)
   length: @(..)
   empty: @(..)
+  shown: @(..)
   xs: List<X>
   l: Nat
   i: Nat
@@ -36773,47 +38386,148 @@ std/vec_impl.prvb:
   m: Nat
   x: List<Snap<T>>
   self: Vec<T, A>, held by `&mut`
+  self: Vec<T, A>, held by `&mut`
   xs: [T], held by `&`
   r: Result<(), ()>
   alloc: A, held by `&mut`
   before: Snap<Vec<T, A>>
   count: usize
   counted: @(..)
+  shown: @(..)
   end: usize
   sum: @(..)
+  shown: @(..)
   ready: Snap<Vec<T, A>>
   kept: @(..)
+  room: @(..)
+  parts: Parts<T>
+  bare: Snap<Parts<T>>
+  same: @(..)
+  same: @(..)
+  cells: @(..)
+  room: @(..)
+  c: Nat
+  from: @(..)
   total: @(..)
   l: List<Snap<T>>
   n: Nat
+  longer: Parts<T>
+  long: Snap<Parts<T>>
+  appended: @(..)
+  from: @(..)
   next: Vec<T, A>
+  whole: @(..)
   done: @(..)
   l: List<Snap<T>>
-  self: Vec<T, A>
-  end: usize
-  xs: [T], held by `&`
-  out: Vec<T, A>
-  total: @(..)
-  room: @(..)
-  measured: @(..)
-  ptr: Ptr<T>
-  a: Loc
-  at: @(..)
-  len: usize
-  cap: usize
-  _k: Nat
-  old_counted: @(..)
-  c: Nat
-  capped: @(..)
-  run: LiveRun<T, a, c, _k>
+  shown: @(..)
+  l: List<Snap<T>>
   n: Nat
-  sized: @(..)
-  rest: Spent<a, n>
-  carved: @(..)
-  aligned: @(..)
-  ticket: Receipt<a, n>
-  from: @(..)
-  l: Nat
   counted: @(..)
-  spare: Nat
-  run: LiveRun<T, a, c, l>
+  x: Snap<T>
+  x: Snap<T>
+  s: Snap<Vec<T, A>>
+  x: Snap<T>
+  self: Snap<Vec<T, A>>
+  n: Nat
+  same: @(..)
+  seen: @(..)
+  l: List<<T as Model>::M>
+  v: Snap<Vec<T, A>>
+  s: Snap<[T]>
+  at: @(..)
+  x: Snap<T>
+  v: Snap<Vec<T, A>>
+  s: Snap<[T]>
+  i: Nat
+  at: @(..)
+  bound: @(..)
+  x: Snap<T>
+  l: List<<T as Model>::M>
+  v: Snap<Vec<T, A>>
+  s: Snap<[T]>
+  i: Nat
+  at: @(..)
+  here: @(..)
+  x: Snap<T>
+  there: @(..)
+  x: Snap<T>
+  itself: @(..)
+  x: Snap<T>
+  x: Snap<T>
+  every: @(..)
+  h: @(..)
+  x: Snap<T>
+  l: List<<T as Model>::M>
+  h: @(..)
+  x: Snap<T>
+  _h: _
+  v: Snap<Vec<T, A>>
+  s: Snap<[T]>
+  i: Nat
+  at: @(..)
+  bound: @(..)
+  x: Snap<T>
+  l: List<<T as Model>::M>
+  self: Vec<T, A>, held by `&`
+  i: usize
+  r: <Vec<T, A> as Index<usize>>::Output
+  bound: @(..)
+  valid: @(..)
+  s: [T], held by `&`
+  at: @(..)
+  same: @(..)
+  held: @(..)
+  l: List<<T as Model>::M>
+  r: T, held by `&`
+  here: @(..)
+  is: @(..)
+  valid: @(..)
+  l: List<<T as Model>::M>
+  read: @(..)
+  h: @(..)
+  l: List<<T as Model>::M>
+  h: @(..)
+  _h: _
+  self: Vec<T, A>, held by `&mut`
+  i: usize
+  r: <Vec<T, A> as Index<usize>>::Output
+  bound: @(..)
+  valid: @(..)
+  end: @(..)
+  j: <usize as Model>::M
+  j: <usize as Model>::M
+  before: @(..)
+  after: @(..)
+  me: Snap<Vec<T, A>>
+  s: [T], held by `&mut`
+  t: Snap<[T]>
+  at: @(..)
+  same: @(..)
+  held: @(..)
+  l: List<<T as Model>::M>
+  r: T, held by `&mut`
+  here: @(..)
+  x: Snap<T>
+  read: @(..)
+  x: Snap<T>
+  valid: @(..)
+  seen: @(..)
+  written: @(..)
+  w: Snap<Vec<T, A>>
+  u: Snap<[T]>
+  e: Snap<T>
+  h: @(..)
+  x: Snap<T>
+  x: Snap<T>
+  there: @(..)
+  w: Snap<Vec<T, A>>
+  u: Snap<[T]>
+  _e: _
+  at: @(..)
+  h: @(..)
+  read: @(..)
+  there: @(..)
+  g: Goal
+  g: Goal
+  g: Goal
+  g: Goal

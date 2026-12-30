@@ -1,0 +1,59 @@
+//~ exit 42
+use std::perm::Globals;
+
+static mut DROPS: u32 = 0;
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        if let Some(mut cell) = DROPS.acquire() {
+            let n = cell.get().wrapping_mul(10).wrapping_add(self.n);
+            cell.get_mut() = n;
+            DROPS.release(cell);
+        }
+    }
+}
+
+fn count() -> u32 needs(&Globals) {
+    let Some(cell) =
+        DROPS.acquire() else {
+            return 100;
+        };
+    let n = cell.get().wrapping_add(0);
+    DROPS.release(cell);
+    n
+}
+
+fn consume(_r: Guard) needs(&Globals) {}
+
+fn split(c: bool, r: Guard) -> u32 needs(&Globals) {
+    loop {
+        if c {
+            consume(r);
+            break;
+        } else {
+            let _inner = Guard { n: 2 };
+            break;
+        }
+    }
+    count()
+}
+
+fn main() -> u32 needs(Globals) {
+    let kept = split(false, Guard { n: 1 });
+    let moved = split(true, Guard { n: 3 });
+    if kept == 21 && moved == 213 && count() == 213 {
+        42
+    } else {
+        1
+    }
+}

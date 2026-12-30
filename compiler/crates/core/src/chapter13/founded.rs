@@ -69,7 +69,7 @@ impl<'a> Measure<'a> {
             Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
                 self.extend(terms, ts);
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 self.add(terms, ret);
                 self.extend(terms, params);
             }
@@ -139,7 +139,7 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } => {
             ts.iter().for_each(|t| assoc_goals(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             assoc_goals(ret, out);
             params.iter().for_each(|t| assoc_goals(t, out))
         }

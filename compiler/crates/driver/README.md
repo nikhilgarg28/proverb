@@ -430,7 +430,7 @@ a serial check.
 
 ### C headers
 
-Each `use "x.h"` block is checked against its header by the C compiler. The
+Each `import c "x.h"` block is checked against its header by the C compiler. The
 daemon keeps what the host's compiler accepted, with the size and times of
 every file that it read, and runs it again when one of them is another file,
 or when a file is there now that it would have read instead. A toolchain

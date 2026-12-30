@@ -87,7 +87,7 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .number n => require (.number n); return .named (numberName n)
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
-  | .fnPtr ps r false =>
+  | .fnPtr ps r foreign =>
     let lent (t : Ty) : Proverb.Mode × Ty := match t with
       | .lent t true => (.mut, t)
       | .lent t false => (.shr, t)
@@ -96,11 +96,8 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
       let .entry t gives := p | return ((lent p).1, ← encode traitScope (lent p).2)
       require (.entry gives)
       return ((lent t).1, .apply (entryName gives) [← encode traitScope (lent t).2] [])
-    return .fnPtr params (← encode traitScope r)
-  | .fnPtr ps r true =>
-    if ps.any (fun p => match p with | .lent .. => true | _ => false) then
-      throw "source query contains a lent extern parameter"
-    return .externFn (← ps.mapM (encode traitScope)) (← encode traitScope r)
+    let ret ← encode traitScope r
+    return if foreign then .externFn params ret else .fnPtr params ret
   | .param i => return .param (parameter traitScope i)
   | .adt key args =>
     require (.data key)
@@ -406,16 +403,24 @@ private def readData (w : World) (key : String) : Build Unit := do
     | _ => false
   if a.kind == "UnionItem" || a.fields.any (fun fl => fl.logical && !holdsNothing fl) then
     throw "unrepresented data class dependencies"
-  -- a type that implements `Drop` is `Discard` whatever its fields are
-  -- (`values.drop.discharges`); its `Drop` holds at every instance, since it
-  -- is written at the type's own parameters and bounds
-  let drops := (w.lang.get? "drop").any fun drop => (w.implSites.getD drop #[]).any fun (fi,n) =>
+  -- a type whose own `drop` asks for nothing and gives nothing is `Discard`
+  -- whatever its fields are, and with any other it is not
+  -- (`values.drop.discard`); its `Drop` holds at every instance, since it is
+  -- written at the type's own parameters and bounds
+  let own := (w.lang.get? "drop").bind fun drop => (w.implSites.getD drop #[]).find? fun (fi,n) =>
     let f := w.files[fi]!.src
     let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
     ((f.nodes n).filter (fun c => isType (f.kind c)))[1]?.any fun selfNode =>
       match readTy w sc selfNode with
       | .adt owner _ => owner == key
       | _ => false
+  let drops := own.any fun (fi,n) =>
+    let f := w.files[fi]!.src
+    let sc : TyScope := {file := fi,generics := genericsOf w fi n,selfTy := none}
+    let items := (((f.child n "ItemList").map f.nodes).getD #[]).filter (f.kind · == "TypeItem")
+    items.all fun a => ((f.nodes a).find? (fun c => isType (f.kind c))).any fun t =>
+      readTy w sc t matches .tuple []
+  let linear := linear || (own.isSome && !drops)
   let sc : TyScope := {file := a.file,generics := a.generics,selfTy := some (.adt key ((List.range a.generics.size).map Ty.param))}
   if (f.child a.node "Params").isSome then throw "unrepresented data requirements"
   -- `Literal` (`types.class.literal`), `Phantom` (`types.class.phantom`)
@@ -562,23 +567,8 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     let some i := (n.drop 1).toString.toNat? | throw "unknown source parameter"
     return .param (if traitScope then i+1 else i)
   | .ptr u => return .ptr (← decode traitScope u)
-  | .fnPtr ps r =>
-    let params ← ps.mapM fun (m, u) => do
-      let (u, gives) := match u with
-        | .apply n [t] [] =>
-          if n == entryName false then (t, some false)
-          else if n == entryName true then (t, some true) else (u, none)
-        | _ => (u, none)
-      let t ← decode traitScope u
-      let t := match m with
-        | .val => t
-        | .shr => Ty.lent t false
-        | .mut => Ty.lent t true
-      return match gives with
-        | some g => Ty.entry t g
-        | none => t
-    return .fnPtr params (← decode traitScope r) false
-  | .externFn ps r => return .fnPtr (← ps.mapM (decode traitScope)) (← decode traitScope r) true
+  | .fnPtr ps r => pointer ps r false
+  | .externFn ps r => pointer ps r true
   | .slice u => return .slice (← decode traitScope u)
   | .apply n args [] =>
     let args ← args.mapM (decode traitScope)
@@ -599,6 +589,24 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     return .assoc (n.drop "source trait ".length).toString member
       ((← decode traitScope receiver) :: (← args.mapM (decode traitScope)))
   | _ => throw "unrepresented query result"
+where
+  pointer (ps : List (Proverb.Mode × Proverb.Ty)) (r : Proverb.Ty) (foreign : Bool) :
+      Except String Ty := do
+    let params ← ps.mapM fun (m, u) => do
+      let (u, gives) := match u with
+        | .apply n [t] [] =>
+          if n == entryName false then (t, some false)
+          else if n == entryName true then (t, some true) else (u, none)
+        | _ => (u, none)
+      let t ← decode traitScope u
+      let t := match m with
+        | .val => t
+        | .shr => Ty.lent t false
+        | .mut => Ty.lent t true
+      return match gives with
+        | some g => Ty.entry t g
+        | none => t
+    return .fnPtr params (← decode traitScope r) foreign
 
 def normalize (w : World) (scope : TyScope) (declared : Array TraitApplication) (t : Ty) : Except String Ty := do
   let (program,s,args,_) ← build w [t] scope declared

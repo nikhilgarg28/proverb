@@ -1,0 +1,28 @@
+//~ question: Can a Drop local moved on one break be used after the loop?
+//~ spec: values.open.join
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(_r: Guard) {}
+
+fn split(c: bool, r: Guard) {
+    loop {
+        if c {
+            consume(r);
+            break;
+        } else {
+            break;
+        }
+    }
+    consume(r); //~ error[P0310]: r is unavailable at the loop exit
+}

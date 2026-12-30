@@ -49,6 +49,10 @@ pub enum Rule {
     CheckClear,
     #[serde(rename = "core.check.bind")]
     CheckBind,
+    #[serde(rename = "core.level")]
+    Level,
+    #[serde(rename = "core.level.check")]
+    LevelCheck,
     #[serde(rename = "core.check.const")]
     CheckConst,
     #[serde(rename = "core.check.construct")]
@@ -93,6 +97,8 @@ pub enum Rule {
     CheckPrim,
     #[serde(rename = "core.check.bound")]
     CheckBound,
+    #[serde(rename = "core.check.merged")]
+    CheckMerged,
     #[serde(rename = "core.check.place-tuple")]
     CheckPlaceTuple,
     #[serde(rename = "core.check.put")]
@@ -157,6 +163,8 @@ pub enum Rule {
     MemBlockUninit,
     #[serde(rename = "logic.transport")]
     LogicTransport,
+    #[serde(rename = "foreign.object.foreign")]
+    ForeignObject,
     #[serde(rename = "perm.struct")]
     PermStruct,
     #[serde(rename = "types.class.phantom")]
@@ -182,6 +190,8 @@ impl Rule {
             Rule::CheckCase => "core.check.case",
             Rule::CheckClear => "core.check.clear",
             Rule::CheckBind => "core.check.bind",
+            Rule::Level => "core.level",
+            Rule::LevelCheck => "core.level.check",
             Rule::CheckConst => "core.check.const",
             Rule::CheckConstruct => "core.check.construct",
             Rule::CheckCopy => "core.check.copy",
@@ -204,6 +214,7 @@ impl Rule {
             Rule::CheckPack => "core.check.pack",
             Rule::CheckPrim => "core.check.prim",
             Rule::CheckBound => "core.check.bound",
+            Rule::CheckMerged => "core.check.merged",
             Rule::CheckPlaceTuple => "core.check.place-tuple",
             Rule::CheckPut => "core.check.put",
             Rule::CheckRelease => "core.check.release",
@@ -243,6 +254,7 @@ impl Rule {
             Rule::GenRecursion => "gen.recursion",
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
+            Rule::ForeignObject => "foreign.object.foreign",
             Rule::PermStruct => "perm.struct",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",

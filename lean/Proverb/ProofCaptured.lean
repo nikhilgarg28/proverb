@@ -24,7 +24,7 @@ private def checkAt (env : Lean.Environment) (definitions : List ProofKernel.Def
   ProofKernel.check env {definitions,term := close domains value true,type := close domains type false}
 private def arguments : Term → Except String (List Term)
   | .pi domain body => return domain :: (← arguments body)
-  | .sort 0 => pure []
+  | .sort (.num 0) => pure []
   | _ => throw "proof captures: a template signature must end in Prop"
 
 def Snapshot.shift (snapshot : Snapshot) (amount : Nat) : Snapshot :=

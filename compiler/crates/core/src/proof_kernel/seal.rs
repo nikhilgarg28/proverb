@@ -5,7 +5,7 @@
 //! are projections, so clients retain dependent signatures without seeing
 //! implementation bodies. This builder grants no authority: its output must
 //! pass normal declaration admission.
-use super::{Definition, Term};
+use super::{Definition, Level, Term};
 use std::collections::{BTreeMap, HashMap};
 
 /// Independent definitions need not share a dependent bundle. Partition by
@@ -125,13 +125,13 @@ pub fn file(bundle_prefix: &str, fields: &[(Definition, u32)]) -> Vec<Definition
     output
 }
 
-fn constant(name: &str, levels: Vec<u32>) -> Term {
+fn constant(name: &str, levels: Vec<Level>) -> Term {
     Term::Constant {
         name: name.into(),
         levels,
     }
 }
-fn apps(name: &str, levels: Vec<u32>, args: impl IntoIterator<Item = Term>) -> Term {
+fn apps(name: &str, levels: Vec<Level>, args: impl IntoIterator<Item = Term>) -> Term {
     args.into_iter()
         .fold(constant(name, levels), |f, a| Term::App {
             r#fn: Box::new(f),
@@ -148,11 +148,20 @@ fn lam(domain: Term, body: Term) -> Term {
 /// Replace references to preceding declarations by the corresponding binders.
 /// Existing local binders retain their identity, including under dependent
 /// annotations. An originally loose index remains loose after abstraction.
-fn abstract_names(t: &Term, names: &[String], depth: u32) -> Term {
+fn abstract_names(t: &Term, names: &[(String, u32)], depth: u32) -> Term {
     match t {
-        Term::Constant { name, levels } if levels.is_empty() && names.contains(name) => {
+        Term::Constant { name, levels }
+            if let Some(position) = names
+                .iter()
+                .rev()
+                .position(|(n, arity)| n == name && *arity as usize == levels.len())
+                && levels
+                    .iter()
+                    .enumerate()
+                    .all(|(i, l)| *l == Level::param(i as u32)) =>
+        {
             Term::Bound {
-                index: depth + names.iter().rev().position(|n| n == name).unwrap() as u32,
+                index: depth + position as u32,
             }
         }
         Term::Bound { index } if *index >= depth => Term::Bound {
@@ -206,35 +215,41 @@ fn shifted(t: &Term, depth: u32) -> Term {
         _ => t.clone(),
     }
 }
-fn level(fields: &[(Definition, u32)]) -> u32 {
+fn level(fields: &[(Definition, Level)]) -> Level {
     if fields.is_empty() {
-        0
+        Level::Num(0)
     } else {
-        fields.iter().map(|(_, u)| *u).max().unwrap().max(1)
+        fields
+            .iter()
+            .fold(Level::Num(1), |l, (_, u)| l.join(u.clone()))
     }
 }
-fn pair_parts(fields: &[(Definition, u32)], names: &mut Vec<String>) -> (Term, Term) {
+fn pair_parts(fields: &[(Definition, Level)], names: &mut Vec<(String, u32)>) -> (Term, Term) {
     let first = &fields[0].0;
     let domain = abstract_names(&first.r#type, names, 0);
-    names.push(first.name.clone());
+    names.push((first.name.clone(), first.level_params));
     let range = bundle_type(&fields[1..], names);
     names.pop();
     (domain.clone(), lam(domain, range))
 }
-fn bundle_type(fields: &[(Definition, u32)], names: &mut Vec<String>) -> Term {
+fn bundle_type(fields: &[(Definition, Level)], names: &mut Vec<(String, u32)>) -> Term {
     let Some((_, u)) = fields.first() else {
         return constant("True", vec![]);
     };
     let (domain, family) = pair_parts(fields, names);
-    apps("PSigma", vec![*u, level(&fields[1..])], [domain, family])
+    apps(
+        "PSigma",
+        vec![u.clone(), level(&fields[1..])],
+        [domain, family],
+    )
 }
-fn bundle_value(fields: &[(Definition, u32)], names: &mut Vec<String>) -> Term {
+fn bundle_value(fields: &[(Definition, Level)], names: &mut Vec<(String, u32)>) -> Term {
     let Some((first, u)) = fields.first() else {
         return constant("True.intro", vec![]);
     };
     let (domain, family) = pair_parts(fields, names);
     let value = abstract_names(&first.value, names, 0);
-    names.push(first.name.clone());
+    names.push((first.name.clone(), first.level_params));
     let tail = bundle_value(&fields[1..], names);
     names.pop();
     Term::LetE {
@@ -242,7 +257,7 @@ fn bundle_value(fields: &[(Definition, u32)], names: &mut Vec<String>) -> Term {
         value: Box::new(value),
         body: Box::new(apps(
             "PSigma.mk",
-            vec![*u, level(&fields[1..])],
+            vec![u.clone(), level(&fields[1..])],
             [
                 shifted(&domain, 0),
                 shifted(&family, 0),
@@ -257,21 +272,35 @@ fn bundle_value(fields: &[(Definition, u32)], names: &mut Vec<String>) -> Term {
 /// annotations, checked again through the generated PSigma applications.
 /// Neither a false field nor a bad level can make a checked interface.
 pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Definition> {
+    let fields = fields
+        .iter()
+        .map(|(d, u)| (d.clone(), Level::Num(*u)))
+        .collect::<Vec<_>>();
+    over_levels(bundle_name, &fields)
+}
+
+/// A function and its equation share one level telescope. Project both
+/// fields at those parameters, without specializing either declaration.
+pub(super) fn over_levels(bundle_name: String, fields: &[(Definition, Level)]) -> Vec<Definition> {
+    let level_params = fields.first().map_or(0, |f| f.0.level_params);
+    let params = || (0..level_params).map(Level::param).collect();
     if fields.is_empty() {
         return vec![];
     }
     let mut output = vec![Definition {
+        level_params,
         name: bundle_name.clone(),
         r#type: bundle_type(fields, &mut vec![]).into(),
         value: bundle_value(fields, &mut vec![]).into(),
         opaque_body: true,
     }];
-    let mut current = constant(&bundle_name, vec![]);
+    let mut current = constant(&bundle_name, params());
     for (i, (field, u)) in fields.iter().enumerate() {
         let (domain, family) = pair_parts(&fields[i..], &mut vec![]);
-        let levels = vec![*u, level(&fields[i + 1..])];
+        let levels = vec![u.clone(), level(&fields[i + 1..])];
         let args = [domain, family, current.clone()];
         output.push(Definition {
+            level_params,
             name: field.name.clone(),
             r#type: field.r#type.clone(),
             value: apps("PSigma.fst", levels.clone(), args.clone()).into(),
@@ -283,12 +312,13 @@ pub fn definitions(bundle_name: String, fields: &[(Definition, u32)]) -> Vec<Def
             // This is a transparent abbreviation, not an assumed field.
             let tail_name = format!("{bundle_name} tail {}", i + 1);
             output.push(Definition {
+                level_params,
                 name: tail_name.clone(),
                 r#type: bundle_type(&fields[i + 1..], &mut vec![]).into(),
                 value: apps("PSigma.snd", levels, args).into(),
                 opaque_body: false,
             });
-            current = constant(&tail_name, vec![]);
+            current = constant(&tail_name, params());
         }
     }
     output

@@ -1515,7 +1515,7 @@ impl<T: ?Send + Clone> [T] {
 
 impl<T: ?Send> [T] {
     fn fill_with<F: ?Send + Produce<Output = T>>(&mut self, mut f: F)
-        needs(&F::Needs)
+        needs(&F::Needs, &mut F::NeedsMut)
         gives(@(final!(self).len() === self.len()))
     {
         let n = self.len();
@@ -4917,7 +4917,10 @@ fn middle(lo: usize, hi: usize) -> (m: usize) needs(@(lo < hi)) gives(@(lo <= m)
 }
 
 impl<T: ?Send> [T] {
-    fn partition_point<F: ?Send + Predicate<T, Needs = ()>>(&self, mut predicate: F) -> (i: usize)
+    fn partition_point<F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>>(
+        &self,
+        mut predicate: F,
+    ) -> (i: usize)
         gives(@(i <= self.len()))
     {
         let mut lo = 0usize;
@@ -4969,10 +4972,10 @@ impl<T: ?Send + Copy> [T] {
         true
     }
 
-    fn is_sorted_by_key<K: ?Send + PartialOrd, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
-        &self,
-        mut key: F,
-    ) -> (ok: bool)
+    fn is_sorted_by_key<
+        K: ?Send + PartialOrd,
+        F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+    >(&self, mut key: F) -> (ok: bool)
         gives(@(!ok ==> 1 < self.len()))
     {
         if self.len() == 0 {
@@ -5387,7 +5390,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
 }
 
 impl<T: ?Send + Copy> [T] {
-    fn binary_search_by<F: ?Send + Mapper<T, Output = Ordering, Needs = ()>>(
+    fn binary_search_by<F: ?Send + Mapper<T, Output = Ordering, Needs = (), NeedsMut = ()>>(
         &self,
         mut compare: F,
     ) -> (r: Result<usize, usize>)
@@ -5433,7 +5436,7 @@ impl<T: ?Send + Copy> [T] {
 
     fn binary_search_by_key<
         K: ?Send + Ord + PartialEq,
-        F: ?Send + Mapper<T, Output = K, Needs = ()>,
+        F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
     >(&self, key: &K, mut extract: F) -> (r: Result<usize, usize>)
         gives(
             @(
@@ -6403,9 +6406,11 @@ struct ByKey<T: ?Send, K: ?Send, F: ?Send> {
     extract: F,
 }
 
-impl<T: ?Send + Copy, K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>> SliceOrder<
-    T,
-> for ByKey<T, K, F> {
+impl<
+    T: ?Send + Copy,
+    K: ?Send + Ord,
+    F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+> SliceOrder<T> for ByKey<T, K, F> {
     fn compare(&mut self, x: &T, y: &T) -> Ordering {
         let a = self.extract.apply(x);
         let b = self.extract.apply(y);
@@ -6414,7 +6419,10 @@ impl<T: ?Send + Copy, K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = (
 }
 
 impl<T: ?Send + Copy + Model> [T] {
-    fn sort_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(&mut self, key: F)
+    fn sort_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>>(
+        &mut self,
+        key: F,
+    )
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6461,10 +6469,10 @@ impl<T: ?Discard + ?Send + Model> [T] {
 }
 
 impl<T: ?Send + Copy + Model> [T] {
-    fn sort_unstable_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
-        &mut self,
-        key: F,
-    )
+    fn sort_unstable_by_key<
+        K: ?Send + Ord,
+        F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+    >(&mut self, key: F)
         gives(
             @(final!(self).len() === self.len()),
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
@@ -6778,11 +6786,10 @@ impl<T: ?Discard + ?Send + Model> [T] {
 }
 
 impl<T: ?Send + Copy + Model> [T] {
-    fn select_nth_unstable_by_key<K: ?Send + Ord, F: ?Send + Mapper<T, Output = K, Needs = ()>>(
-        &mut self,
-        i: usize,
-        key: F,
-    ) -> (a: &mut [T], x: &mut T, b: &mut [T])
+    fn select_nth_unstable_by_key<
+        K: ?Send + Ord,
+        F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
+    >(&mut self, i: usize, key: F) -> (a: &mut [T], x: &mut T, b: &mut [T])
         needs(@(i < self.len()))
         gives(
             @(a.len() === i),

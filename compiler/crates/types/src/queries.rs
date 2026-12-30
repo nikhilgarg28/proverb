@@ -98,7 +98,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
         self.function_where_bounds(scope)?;
-        self.generic_bounds(scope.file, &scope.generics)?;
+        self.given_bounds(scope.file, &scope.generics)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
             bounds: Vec::new(),
@@ -281,9 +281,6 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                         };
                     }
                     let mode = match self.store.read_kind(p) {
-                        Kind::Lent(..) if ext => {
-                            return Err("source query contains a lent extern parameter".into());
-                        }
                         Kind::Lent(lent, mutable) => {
                             p = lent;
                             if mutable {
@@ -298,7 +295,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 }
                 let ret = Arc::new(self.encode(r, trait_scope)?);
                 if ext {
-                    model::Ty::ExternFn(params.into_iter().map(|(_, p)| p).collect(), ret)
+                    model::Ty::ExternFn(params.into(), ret)
                 } else {
                     model::Ty::FnPtr(params.into(), ret)
                 }
@@ -420,6 +417,29 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
         self.generic_bounds_at(file, ps, |_| false)
+    }
+    /// The same for parameters in scope, whose bounds are given. `Closed`
+    /// meets no other requirement, so it may be left out here.
+    fn given_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
+        for p in ps.iter().filter(|p| p.kind != GenericKind::Logical) {
+            for &n in &p.bound_nodes {
+                if !(p.closed && self.is_closed(file, n)) {
+                    self.written_bound_at(file, n, || false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Whether this bound is `Closed`, plainly written.
+    fn is_closed(&self, file: FileId, node: u32) -> bool {
+        let bound = self.reader.node(file, node);
+        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
+            matches!(
+                std_name(self.reader.def(file, n.index())),
+                Some(("Closed", _, _))
+            )
+        });
+        class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
     }
 
     /// The written bounds of `ps`, where `logical` says that the parameter
@@ -596,6 +616,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             bounds,
             associated,
             typed: Some(id) == self.sigs.typed_trait,
+            model: Some(id) == self.sigs.model_trait,
+            drop: Some(id) == self.sigs.drop_trait,
         };
         let mut implementations = vec![];
         // Every candidate is represented, including unused implementations.
@@ -612,6 +634,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         {
             let i = selected.0 as usize;
             let imp = &self.sigs.impls[i];
+            // one for a type in error, which is reported there, stands for no
+            // type, and the others still hold
+            let mut head =
+                std::iter::once(imp.self_ty).chain(imp.interface_args.iter().flatten().copied());
+            if head.any(|t| in_error(self.store, t)) {
+                continue;
+            }
             let node = self.reader.node(imp.file, imp.node);
             self.check_where_bounds(imp.file, node, false)?;
             if node
@@ -704,21 +733,32 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         Ok(Candidates::new(declaration, implementations))
     }
+    /// The `Drop` of a type, at the type's own parameters: it is written at
+    /// those, in order (`core.check.drop-def`).
+    fn own_drop(&mut self, id: ItemId) -> Result<Option<model::OwnDrop>> {
+        let Some(imp) = self.sigs.drop_impl(id) else {
+            return Ok(None);
+        };
+        let own: Vec<TraitApplication> = (imp.bounds.iter())
+            .filter(|b| Some(b.interface) == self.sigs.drop_trait)
+            .cloned()
+            .collect();
+        let bounds = self.bounds(&own, false)?;
+        let mut contract = vec![];
+        for name in ["Needs", "NeedsMut", "Gives"] {
+            // one that is left out is reported at the implementation
+            if let Some(value) = imp.associated_value(name) {
+                contract.push(self.encode(value, false)?);
+            }
+        }
+        Ok(Some(model::OwnDrop { bounds, contract }))
+    }
     fn data_decl(&mut self, id: ItemId) -> Result<model::DataDecl> {
         let a = self
             .sigs
             .adts
             .get(&id)
             .ok_or("unavailable data declaration")?;
-        // a proof or a logical value field (`captured: ModelOf<T>`) holds
-        // nothing at run time and is copied and dropped freely: it adds no
-        // class requirement; a permission field is not represented
-        let holds_nothing = |f: &crate::items::FieldSig| {
-            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
-        };
-        if a.fields.iter().any(|f| f.logical && !holds_nothing(f)) {
-            return Err("unrepresented data class dependencies".into());
-        }
         let node = self.reader.node(a.file, self.reader.item(id).node);
         if node.child(K::Params).is_some() {
             return Err("unrepresented data requirements".into());
@@ -771,7 +811,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
-        for f in a.fields.iter().filter(|f| !f.logical) {
+        // A proof or a logical value (`captured: ModelOf<T>`) is copied and
+        // dropped freely: it adds no class requirement. Any other logical
+        // field has the classes of its type, as the parameter in
+        // `e: R` with `R: Charter` does.
+        let adds_nothing = |f: &crate::items::FieldSig| {
+            f.logical && (f.proof || self.sigs.logical_value(self.store.read_kind(f.ty)))
+        };
+        for f in a.fields.iter().filter(|f| !adds_nothing(f)) {
             fields.push(self.encode(f.ty, false)?);
         }
         for v in &a.variants {
@@ -801,9 +848,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             fields,
             copy: a.copy,
             discard: !a.not_discard,
-            // Its `Drop` holds at every instance: it is written at the
-            // type's own parameters and bounds.
-            drops: self.sigs.drop_impl(id).is_some(),
+            drops: self.own_drop(id)?,
+            merged: a.merged,
             union: a.kind == AdtKind::Union,
         })
     }
@@ -857,7 +903,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             decode(store, sigs, n, trait_scope)?,
         ),
         model::Ty::Slice(t) => Kind::Slice(decode(store, sigs, t, trait_scope)?),
-        model::Ty::FnPtr(ps, r) => {
+        model::Ty::FnPtr(ps, r) | model::Ty::ExternFn(ps, r) => {
             let mut params = Vec::with_capacity(ps.len());
             for (slot, p) in ps {
                 let p = decode(store, sigs, p, trait_scope)?;
@@ -877,15 +923,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 });
             }
             let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, false)
-        }
-        model::Ty::ExternFn(ps, r) => {
-            let params = ps
-                .iter()
-                .map(|p| decode(store, sigs, p, trait_scope))
-                .collect::<Result<Vec<_>>>()?;
-            let l = store.mk_list(&params);
-            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, true)
+            let ext = matches!(t, model::Ty::ExternFn(..));
+            Kind::FnPtr(l, decode(store, sigs, r, trait_scope)?, ext)
         }
         model::Ty::Ptr(t) => {
             let t = decode(store, sigs, t, trait_scope)?;
@@ -950,6 +989,20 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
         _ => return Err("unrepresented query result".into()),
     };
     Ok(store.mk(kind))
+}
+
+/// Whether a type or one it is made of is one that was reported as an error.
+fn in_error(store: &impl ReadTypes, t: Ty) -> bool {
+    match store.read_kind(t) {
+        Kind::Error => true,
+        Kind::Associated(_, _, l, _) | Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) => {
+            (0..store.read_len(l)).any(|i| in_error(store, store.read_at(l, i)))
+        }
+        Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+            in_error(store, t)
+        }
+        _ => false,
+    }
 }
 
 /// Query only after metadata and coherence checks. `Unknown` and
@@ -1246,6 +1299,7 @@ fn known_logical(sigs: &Sigs, store: &impl ReadTypes, ty: Ty) -> bool {
             crate::record::record(crate::record::Dep::Item(id));
             sigs.adts.get(&id).is_some_and(|a| a.logical)
         }
+        Kind::Associated(tr, ..) => Some(tr) == sigs.model_trait,
         kind => kind.logical(),
     }
 }
@@ -1351,7 +1405,7 @@ pub(crate) const CLOSURE_LIMIT: usize = 256;
 
 /// Adds what each available bound requires (supertraits and `where`
 /// clauses, whatever their receiver), transitively, up to `limit` bounds.
-fn close_bounds(
+pub(crate) fn close_bounds(
     sigs: &Sigs,
     store: &mut impl Store,
     available: &mut Vec<TraitApplication>,
@@ -1462,6 +1516,7 @@ impl Picked {
         match evidence {
             Evidence::Bound => Self::Bound,
             Evidence::Components(parts) => Self::Builtin(all(parts)),
+            Evidence::Supplied => Self::Builtin(vec![]),
             Evidence::Implementation(selected) => {
                 Self::Impl(selected.declaration.source, Some(all(&selected.nested)))
             }
@@ -2036,7 +2091,7 @@ mod tests {
     #[test]
     fn a_type_that_implements_drop_is_discard_whatever_its_fields_are() {
         // `type Out` asks for `Discard`, so `Out = Auto` is one more use
-        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { fn drop(&mut self) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
+        let source = "#[derive(!Discard)] struct Share {} struct Auto<T: ?Discard> { share: Share, t: T } impl<T: ?Discard> Drop for Auto<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} } trait Family { type Out; } impl Family for bool { type Out=Auto<Share>; } impl Family for Auto<Share> { type Out=u32; }";
         assert_eq!(
             query(&format!(
                 "{source} fn query() -> <<bool as Family>::Out as Family>::Out;"

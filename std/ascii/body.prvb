@@ -1045,7 +1045,7 @@ fn escape_default(byte: u8) -> Iter<FromFn<u8, EscapeDefault>, u8> {
 
 impl Generate for EscapeDefault {
 
-    fn generate(&mut self) -> Option<u8> needs(&Self::Needs) {
+    fn generate(&mut self) -> Option<u8> needs(&Self::Needs, &mut Self::NeedsMut) {
         let b = self.byte;
         let i = self.index;
         if i >= 4u8 {

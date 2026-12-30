@@ -11,13 +11,13 @@
 //! The kernel checks both; no lemma is assumed.
 
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_len, list_ty};
+use proverb_core::chapter13::kernel::{self as k, array_list, array_range, list_ty};
 use proverb_core::chapter13::terms::{ShapeView, Terms, TmIds, View, mk};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store};
 
 use super::term::{
-    Along, Sought, Tm, args_of, arity, each, has_loose, head_const, konst, lets, occurs,
+    Along, At, Sought, Tm, args_of, arity, each, has_loose, head_const, konst, lets, occurs,
     plain_parts, replace, spine, split_last, tm, under,
 };
 
@@ -40,59 +40,60 @@ fn list_of_array(st: &mut Store, t: Tm) -> Option<[Tm; 3]> {
 /// that is no array's, `n` is that list's length. `len` is the prelude's
 /// `List.length`, or a function the kernel computes to it at `M` and `xs`
 /// (std's `len`, an ordinary logic fn with the same recursion).
-fn array_length(
+pub(super) fn array_length(
     kern: &k::Kernel<'_>,
     st: &mut Store,
     l: &[(String, c::LogicalTy)],
     t: Tm,
 ) -> Option<(Tm, Tm)> {
-    let (_, _, args) = spine(st, t)?;
+    let (head, levels, args) = spine(st, t)?;
     let [m, xs] = args[..] else {
         return None;
     };
-    let is_length = |st: &mut Store| {
-        let len = list_len(st, m, xs);
+    let direct = head == "List.length";
+    let is_length = |st: &mut Store, v| {
+        let len = tm!(st, ["List.length" @[v] m xs]);
         super::search::same(kern, st, l, t, len)
     };
     if let Some([e, n, x]) = list_of_array(st, xs) {
-        return (m == e && is_length(st)).then(|| (n, snd(st, e, n, x)));
+        return (m == e && is_length(st, 1)).then(|| (n, snd(st, e, n, x)));
     }
-    if head_const(st, t) == Some("List.length")
-        && let Some(known) = written_length(st, m, xs)
-    {
-        return Some(known);
-    }
-    // A second write may reuse an index bound from before the first.
-    // Peel off the rebuilt snapshot and transport the bound along
-    // the checked length theorem, without assuming that contents agree.
-    if head_const(st, t) == Some("List.length") {
+    if direct {
+        let [u] = levels[..] else { return None };
+        if let Some(known) = written_length(st, At { ty: m, level: u }, xs) {
+            return Some(known);
+        }
+        // Transport an index bound along the length theorem even when the
+        // original length is unknown.
         let list = args_of(st, xs, "PSigma.fst")
             .and_then(|[_, _, pair]| args_of(st, pair, "PSigma.mk"))
             .map_or(xs, |[_, _, list, _]| list);
         if let Some([e, old, i, f]) = args_of(st, list, "List.modify")
             && e == m
         {
-            let h = tm!(st, ["List.length_modify" m old i f]);
-            return Some((list_len(st, m, old), h));
+            let h = tm!(st, ["List.length_modify" @[u] m old i f]);
+            return Some((tm!(st, ["List.length" @[u] m old]), h));
         }
         if let Some([e, old, lo, hi, part]) = args_of(st, list, "List.splice")
             && e == m
         {
-            let written = tm!(st, ["List.take" m ["Nat.sub" hi lo] part]);
-            let h = tm!(st, ["List.length_overwrite" m written old lo]);
-            return Some((list_len(st, m, old), h));
+            let written = tm!(st, ["List.take" @[u] m ["Nat.sub" hi lo] part]);
+            let h = tm!(st, ["List.length_overwrite" @[u] m written old lo]);
+            return Some((tm!(st, ["List.length" @[u] m old]), h));
         }
     }
     // `map f (list of x)`
     let [e, _, _, cons, inner] = args_of(st, xs, "List.rec")?;
+    let (_, levels, _) = spine(st, xs)?;
+    let [u, v] = levels[..] else { return None };
     let f = mapped_fn(st, cons)?;
-    if k::list_map(st, e, m, f, inner) != xs || !is_length(st) {
+    if k::list_map_at(st, [u, v], e, m, f, inner) != xs || !is_length(st, v) {
         return None;
     }
     // len M (map f l) = len E l
-    let kept = map_keeps_length(st, e, m, f);
+    let kept = map_keeps_length(st, [u, v], e, m, f);
     let kept = mk::app(st, kept, inner);
-    let inner_len = list_len(st, e, inner);
+    let inner_len = tm!(st, ["List.length" @[u] e inner]);
     // a list that is no array's (a slice's elements): its mapped list
     // is as long as it is, the length a slice's `len` states
     // (`core.check.len`)
@@ -126,7 +127,10 @@ pub(super) fn repeated_length(
     l: &[(String, c::LogicalTy)],
     t: Tm,
 ) -> Option<Along> {
-    let [m, xs] = args_of(st, t, "List.length")?;
+    let (head, levels, args) = spine(st, t)?;
+    let ("List.length", &[u], &[m, xs]) = (head, &levels[..], &args[..]) else {
+        return None;
+    };
     let list = if let Some(x) = mk::as_var(st, xs) {
         let (_, c::LogicalTy::Defined { value, .. }) = l.iter().rev().find(|(y, _)| y == x)? else {
             return None;
@@ -144,54 +148,64 @@ pub(super) fn repeated_length(
     if head_const(st, list) != Some(WRITTEN) {
         return None;
     }
-    let (n, proof) = written_length(st, m, list)?;
+    let (n, proof) = written_length(st, At { ty: m, level: u }, list)?;
     Some(Along::new(konst(st, "Nat"), t, n, proof))
 }
 
 /// `len(M, list) = n` with its proof, where `list` is `[x; n]` written out,
 /// after any writes to its elements and any ranges taken of it: `n` is a
 /// numeral. The kernel would count the elements to find it.
-fn written_length(st: &mut Store, m: Tm, list: Tm) -> Option<(Tm, Tm)> {
+fn written_length(st: &mut Store, elem: At, list: Tm) -> Option<(Tm, Tm)> {
+    let At { ty: m, level: u } = elem;
     let nat = konst(st, "Nat");
     let (head, _, args) = spine(st, list)?;
     let (head, args) = (head.to_owned(), args);
     // `len(M, list) = v`, from `h : len(M, list) = t` and `e : t = v`
     let through = |st: &mut Store, t: Tm, h: Tm, (v, e): (Tm, Tm)| {
-        let len = list_len(st, m, list);
+        let len = tm!(st, ["List.length" @[u] m list]);
         let body = tm!(st, ["Eq" @[1] nat len {1}]);
         (v, Along::new(nat, t, v, e).forward(st, body, h))
     };
     match (head.as_str(), &args[..]) {
         ("PSigma.fst", &[_, _, pair]) => {
             let [_, _, list, _] = args_of(st, pair, "PSigma.mk")?;
-            written_length(st, m, list)
+            written_length(st, elem, list)
         }
         (WRITTEN, &[_, n, x]) => {
             let v = index_numeral(st, n)?;
             let v = mk::nat(st, v);
-            Some((v, tm!(st, ["List.length_replicate" m n x])))
+            Some((v, tm!(st, ["List.length_replicate" @[u] m n x])))
         }
         ("List.modify", &[_, old, i, f]) => {
-            let known = written_length(st, m, old)?;
-            let h = tm!(st, ["List.length_modify" m old i f]);
-            let old = list_len(st, m, old);
+            let known = written_length(st, elem, old)?;
+            let h = tm!(st, ["List.length_modify" @[u] m old i f]);
+            let old = tm!(st, ["List.length" @[u] m old]);
             Some(through(st, old, h, known))
         }
         ("List.splice", &[_, old, lo, hi, part]) => {
-            let (n, h) = written_length(st, m, old)?;
+            let (n, h) = written_length(st, elem, old)?;
             let is_n = tm!(st, [fun nat ["Eq" @[1] nat {0} n]]);
-            Some((n, tm!(st, ["List.splice_keeps" m is_n old lo hi part h])))
+            Some((
+                n,
+                tm!(st, ["List.splice_keeps" @[u] m is_n old lo hi part h]),
+            ))
         }
         ("List.take", &[_, hi, of]) => {
-            let (_, le) = within(st, m, hi, of)?;
+            let (_, le) = within(st, elem, hi, of)?;
             let v = index_numeral(st, hi)?;
-            Some((mk::nat(st, v), tm!(st, ["List.length_take" m of hi le])))
+            Some((
+                mk::nat(st, v),
+                tm!(st, ["List.length_take" @[u] m of hi le]),
+            ))
         }
         ("List.drop", &[_, lo, of]) => {
-            let ((n, e), le) = within(st, m, lo, of)?;
+            let ((n, e), le) = within(st, elem, lo, of)?;
             // `len(M, list) + lo = len(M, of)`
-            let h = tm!(st, ["List.length_drop" m lo of le]);
-            let (old, len) = (list_len(st, m, of), list_len(st, m, list));
+            let h = tm!(st, ["List.length_drop" @[u] m lo of le]);
+            let (old, len) = (
+                tm!(st, ["List.length" @[u] m of]),
+                tm!(st, ["List.length" @[u] m list]),
+            );
             let sum = tm!(st, ["Nat.add" len lo]);
             let body = tm!(st, ["Eq" @[1] nat sum {1}]);
             let h = Along::new(nat, old, n, e).forward(st, body, h);
@@ -215,15 +229,16 @@ fn written_length(st: &mut Store, m: Tm, list: Tm) -> Option<(Tm, Tm)> {
 
 /// `at <= len(M, list)` for the numeral `at` of a range's end, where the
 /// length of `list` is known: that length, and the proof.
-fn within(st: &mut Store, m: Tm, at: Tm, list: Tm) -> Option<((Tm, Tm), Tm)> {
-    let (n, e) = written_length(st, m, list)?;
+fn within(st: &mut Store, elem: At, at: Tm, list: Tm) -> Option<((Tm, Tm), Tm)> {
+    let At { ty: m, level: u } = elem;
+    let (n, e) = written_length(st, elem, list)?;
     if index_numeral(st, at)? > index_numeral(st, n)? {
         return None;
     }
     let (nat, yes) = (konst(st, "Nat"), super::search::decided_as(st, true));
     let le = tm!(st, ["Nat.ble.sound" at n yes]);
     let body = tm!(st, ["Nat.le" at {1}]);
-    let len = list_len(st, m, list);
+    let len = tm!(st, ["List.length" @[u] m list]);
     let le = Along::new(nat, len, n, e).transport(st, body, le);
     Some(((n, e), le))
 }
@@ -264,13 +279,16 @@ fn snd(st: &mut Store, e: Tm, n: Tm, x: Tm) -> Tm {
 /// `fun xs => _ : len M (map f xs) = len E xs`, by the list's recursor:
 /// both are `0` at `nil`, and at `cons x r` each is one more than at `r`,
 /// so the hypothesis at `r` carries over. `e`, `m` and `f` are closed.
-fn map_keeps_length(st: &mut Store, e: Tm, m: Tm, f: Tm) -> Tm {
-    let (nat, one, list) = (konst(st, "Nat"), mk::nat(st, 1), list_ty(st, e));
+fn map_keeps_length(st: &mut Store, [u, v]: [u32; 2], e: Tm, m: Tm, f: Tm) -> Tm {
+    let (nat, one, list) = (konst(st, "Nat"), mk::nat(st, 1), tm!(st, ["List" @[u] e]));
     // `len M (map f xs)` and `len E xs` at `xs` bound `i` binders out
     let lengths = |st: &mut Store, i: u32| {
         let xs = mk::bound(st, i);
-        let mapped = k::list_map(st, e, m, f, xs);
-        (list_len(st, m, mapped), list_len(st, e, xs))
+        let mapped = k::list_map_at(st, [u, v], e, m, f, xs);
+        (
+            tm!(st, ["List.length" @[v] m mapped]),
+            tm!(st, ["List.length" @[u] e xs]),
+        )
     };
     let (mapped, len) = lengths(st, 0);
     let claim = tm!(st, ["Eq" @[1] nat mapped len]);
@@ -285,7 +303,7 @@ fn map_keeps_length(st: &mut Store, e: Tm, m: Tm, f: Tm) -> Tm {
     let ih = mk::bound(st, 0);
     let cons_case = Along::new(nat, lhs, rhs, ih).forward(st, body, refl);
     let zero = mk::nat(st, 0);
-    tm!(st, [fun list ["List.rec" @[0] e
+    tm!(st, [fun list ["List.rec" @[u, 0] e
         [fun list claim]
         ["Eq.refl" @[1] nat zero]
         [fun e [fun list [fun claim cons_case]]]
@@ -500,7 +518,11 @@ fn known_lengths(st: &mut Store, ts: &[Tm]) -> Vec<Along> {
         let Some([m, xs]) = length(st, len) else {
             continue;
         };
-        let Some((n, h)) = written_length(st, m, xs) else {
+        let Some((_, levels, _)) = spine(st, len) else {
+            continue;
+        };
+        let [level] = levels[..] else { continue };
+        let Some((n, h)) = written_length(st, At { ty: m, level }, xs) else {
             continue;
         };
         let e = Along::new(nat, len, n, h);

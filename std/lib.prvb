@@ -90,7 +90,10 @@ pub mod option;
 
 pub mod perm;
 
-pub mod thread;
+pub spec mod thread;
+
+#[path = "thread_impl.prvb"]
+impl mod thread;
 
 pub mod proof;
 

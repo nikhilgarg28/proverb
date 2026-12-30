@@ -192,7 +192,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     }
 
     fn new(x: T) -> (r: Result<Self, T>)
-        needs(&Heap, alloc: &mut A)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(
             @(
                 match snap!(r) {
@@ -253,7 +253,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     }
 
     fn into_inner(self) -> (x: T)
-        needs(alloc: &mut A)
+        needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut)
         gives(@(snap!(x) === Self::value(snap!(self))))
     {
         let (x, storage) = self.into_parts();
@@ -371,6 +371,12 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
     }
 }
 
+impl<T: ?Discard + ?Send + Drop<Gives = ()>, A: ?Discard + ?Send + Allocator> Drop for Box<T, A> {
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        let _ = self.into_inner();
+    }
+}
+
 struct VacantBox<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     ptr: Ptr<T>,
     a: Loc,
@@ -429,7 +435,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {
         b
     }
 
-    fn release(self) needs(alloc: &mut A) {
+    fn release(self) needs(alloc: &mut A, &A::Needs, &mut A::NeedsMut) {
         let VacantBox { ptr, a, at, grant, empty, n: _n, sized, rest, carved, ticket, from } = self;
         let bytes = Bytes::from_grant(grant, rest);
         if size_of<T>() == 0 {

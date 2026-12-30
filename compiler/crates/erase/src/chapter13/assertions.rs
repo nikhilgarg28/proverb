@@ -58,6 +58,7 @@ pub(super) fn instrument(cx: &Cx<'_>, inst: &Instance, body: &mut Lowered) {
             local,
             mode: Mode::Value,
             limits: None,
+            apart: true,
         });
     }
     for stmt in &mut f.statements {

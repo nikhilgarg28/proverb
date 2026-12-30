@@ -7,7 +7,11 @@ use std::logical::{Model, ModelOf, drop_list, length, read_at, take_list, trans}
 use std::option::Option;
 use std::test::{TestResult, expect};
 
-logic fn exhausted_loop<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, Needs = Alive<k>>>(
+logic fn exhausted_loop<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+>(
     o: ModelOf<Scoped<k, A, F>>,
     n: ModelOf<Scoped<k, A, F>>,
     w: @(<Scoped<k, A, F> as Iterator>::within(o, n)),
@@ -18,9 +22,11 @@ logic fn exhausted_loop<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, N
     same(done)
 }
 
-fn checked_scoped_step<k: Lifetime, A: ?Send, F: ?Send + Generate<Output = A, Needs = Alive<k>>>(
-    it: &mut Iter<Scoped<k, A, F>, A>,
-) -> (x: Option<A>)
+fn checked_scoped_step<
+    k: Lifetime,
+    A: ?Send,
+    F: ?Send + Generate<Output = A, Needs = Alive<k>, NeedsMut = ()>,
+>(it: &mut Iter<Scoped<k, A, F>, A>) -> (x: Option<A>)
     needs(&Alive<k>)
     gives(
         @(

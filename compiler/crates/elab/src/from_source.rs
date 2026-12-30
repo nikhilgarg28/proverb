@@ -16,27 +16,54 @@ use crate::from_typed::{
 
 /// A checked source declaration for the target's C interface. Layouts
 /// can be required by a public signature even without a public name.
-pub enum ForeignDecl {
-    Function(String, String),
-    Struct(String, Option<String>),
-    Alias(c::Name, c::Ty),
+pub enum ForeignDecl<'a> {
+    /// Its path, its C name and its signature.
+    Function(String, String, &'a proverb_types::FnSig),
+    /// The path of a struct or enum, its C name if it has one, and its
+    /// declaration.
+    Type(String, Option<String>, &'a proverb_types::AdtSig),
+    /// Its C name and its target.
+    Alias(c::Name, c::Ty, proverb_types::Ty),
+}
+
+/// Whether C may pass a float somewhere in what it knows a `ty` as. A pointer to
+/// a function counts too, since each `extern fn` pointer that Proverb code calls
+/// comes from such a declaration.
+fn has_float(resolved: &Resolved, sigs: &proverb_types::Sigs, ty: proverb_types::Ty) -> bool {
+    use proverb_types::Kind;
+    let float = |ty| has_float(resolved, sigs, ty);
+    let list = |l| sigs.interner.global_list(l).iter().any(|ty| float(*ty));
+    match sigs.interner.global_kind(ty) {
+        Kind::Float(_) => true,
+        Kind::Slice(ty) | Kind::Lent(ty, _) => float(ty),
+        Kind::Array(ty, _) => float(ty),
+        Kind::FnPtr(params, ret, _) => list(params) || float(ret),
+        Kind::Adt(id, args) => {
+            ["option", "result"]
+                .iter()
+                .any(|lang| resolved.world.is_lang(id, lang))
+                && list(args)
+        }
+        _ => false,
+    }
 }
 
 /// Keep publication outside Core. Type checking already establishes the
 /// permitted C value shapes. Diagnose backend limitations at the declaring
 /// source, including unused layouts and transparent aliases. `concerned` are
 /// the files with a declaration that has the word `extern`, or more.
-pub fn foreign_declarations(
+pub fn foreign_declarations<'a>(
     resolved: &Resolved,
-    sigs: &proverb_types::Sigs,
+    sigs: &'a proverb_types::Sigs,
     concerned: &[bool],
-    mut emit: impl FnMut(ForeignDecl),
+    mut emit: impl FnMut(ForeignDecl<'a>),
 ) -> Result<(), Box<(proverb_resolve::FileId, proverb_syntax::Diagnostic)>> {
     use proverb_core::chapter13::Ty;
     use proverb_resolve::{ItemKind, Vis};
     use proverb_syntax::Diagnostic;
     use proverb_types::{IntTy, Kind, typed_out::item_path};
     let kind = |ty| sigs.interner.global_kind(ty);
+    let float = |ty| has_float(resolved, sigs, ty);
     if !concerned.contains(&true) {
         return Ok(());
     }
@@ -66,7 +93,7 @@ pub fn foreign_declarations(
                 let f = &sigs.fns[fid.0 as usize];
                 if std::iter::once(f.ret)
                     .chain(f.params.iter().map(|p| p.ty))
-                    .any(|ty| matches!(kind(ty), Kind::Float(_)))
+                    .any(float)
                 {
                     return Err(unsupported(item.name_span, "extern signature"));
                 }
@@ -74,33 +101,38 @@ pub fn foreign_declarations(
                     emit(ForeignDecl::Function(
                         item_path(resolved, sigs, id),
                         item.name.clone(),
+                        f,
                     ));
                 }
             }
-            ItemKind::Struct => {
+            ItemKind::Struct | ItemKind::Enum => {
                 let Some(adt) = sigs.adts.get(&id).filter(|a| a.foreign) else {
                     continue;
                 };
-                if let Some(f) = adt
-                    .fields
-                    .iter()
-                    .find(|f| matches!(kind(f.ty), Kind::Float(_)))
-                {
+                if let Some(f) = adt.fields.iter().find(|f| float(f.ty)) {
                     return Err(unsupported(
                         f.span,
                         "this field uses a float in an extern layout",
                     ));
                 }
-                emit(ForeignDecl::Struct(
+                let mut payloads = adt.variants.iter().flat_map(|v| &v.payload);
+                if payloads.any(|ty| float(*ty)) {
+                    return Err(unsupported(
+                        item.name_span,
+                        "a payload of this enum is a float",
+                    ));
+                }
+                emit(ForeignDecl::Type(
                     item_path(resolved, sigs, id),
                     public.then(|| item.name.clone()),
+                    adt,
                 ));
             }
             ItemKind::Type => {
-                let Some(ty) = sigs.foreign_aliases.get(&id) else {
+                let Some(target) = sigs.foreign_aliases.get(&id) else {
                     continue;
                 };
-                let ty = match kind(*ty) {
+                let ty = match kind(*target) {
                     Kind::Float(_) => {
                         return Err(unsupported(
                             item.name_span,
@@ -112,6 +144,13 @@ pub fn foreign_declarations(
                         width: i.bits(sigs.target),
                         signed: i.signed(),
                         size: matches!(i, IntTy::Isize | IntTy::Usize),
+                    },
+                    // one representation for each: an address. The header gets the
+                    // signature from the target.
+                    Kind::FnPtr(_, _, true) => Ty::ExternFn {
+                        modes: Default::default(),
+                        params: Default::default(),
+                        ret: Box::new(Ty::unit()),
                     },
                     Kind::Adt(a, _) => Ty::Named {
                         name: item_path(resolved, sigs, a).into(),
@@ -132,7 +171,7 @@ pub fn foreign_declarations(
                     }
                 };
                 if public {
-                    emit(ForeignDecl::Alias(item.name.clone().into(), ty));
+                    emit(ForeignDecl::Alias(item.name.clone().into(), ty, *target));
                 }
             }
             _ => {}
@@ -414,7 +453,7 @@ pub fn chapter13_override(
     // Only the just-checked declarations, with fewer reductions, are
     // admitted as the prefix. No override gets persisted as a sysroot.
     let prefix = c::kernel::LibraryKernel::admit(st, &exported).map_err(|e| internal(e.why))?;
-    let (mut linked, client) = elaborate_client(
+    let (mut linked, client, _) = elaborate_client(
         st,
         own,
         Some(&checked.sigs.identities),
@@ -445,7 +484,7 @@ pub fn chapter13_override(
 fn hidden_body(resolved: &Resolved, d: &proverb_typed::TypedDecl) -> bool {
     matches!(&d.kind, proverb_typed::DeclKind::LogicFn(f)
         if f.body.is_some() && !f.attrs.constant && !f.attrs.structural_comparison
-        && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
+        && !f.attrs.open && f.attrs.lang.is_none() && resolved.inside_implementation(proverb_resolve::FileId(d.file)))
 }
 
 // The name at a call can be public even when its definition lives
@@ -488,7 +527,7 @@ pub fn chapter13_program_after(
     std_env: &Env,
     library: &c::Program,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    elaborate_client(
+    let (program, origins, _) = elaborate_client(
         st,
         own_trees(resolved, checked)?,
         Some(&checked.sigs.identities),
@@ -496,7 +535,8 @@ pub fn chapter13_program_after(
         library.into(),
         1,
         None,
-    )
+    )?;
+    Ok((program, origins))
 }
 
 /// Elaborate independent declarations against the same immutable environment.
@@ -509,7 +549,7 @@ pub fn chapter13_program_parallel<'b>(
     threads: usize,
     cache: Option<&mut crate::from_typed::ElaborationCache>,
 ) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
-    let (program, origins) = chapter13_revision(
+    let (program, origins, _) = chapter13_revision(
         st,
         resolved,
         checked,
@@ -525,7 +565,8 @@ pub fn chapter13_program_parallel<'b>(
 /// Elaborate a program and add its host entries (`entry`), which have no
 /// origins. Where the host refuses one, the caller will reject the program,
 /// and the session keeps none of it. The client pages are shared with the
-/// next live revision.
+/// next live revision. The checker can start from the admitted logic
+/// ([`c::check::FillingSession::start_from`]), which an edit in place has not.
 #[allow(clippy::too_many_arguments)]
 pub fn chapter13_revision<'b>(
     st: &mut Store,
@@ -536,7 +577,7 @@ pub fn chapter13_revision<'b>(
     threads: usize,
     mut cache: Option<&mut crate::from_typed::ElaborationCache>,
     host: &mut crate::entry::Host<'_>,
-) -> Result<(c::Program, proverb_core::layered::LayeredVec<FnOrigins>), Stop> {
+) -> Result<Revision, Stop> {
     let checked = checked.into();
     let library = library.into();
     let base = library.program;
@@ -548,13 +589,14 @@ pub fn chapter13_revision<'b>(
                 st, resolved, checked, std_env, base, threads, live, host, &output,
             );
         }
-        return output.map_err(elaboration_stop);
+        let (program, origins) = output.map_err(elaboration_stop)?;
+        return Ok((program, origins, None));
     }
     let version = checked.export_version();
     let (checked, replay) = checked.consume(cache.as_deref_mut());
     let identities = checked.sigs.identities.clone();
     let own = collect_trees(typed_out::into_shared(resolved, checked))?;
-    let (mut program, mut origins) = elaborate_client(
+    let (mut program, mut origins, logic) = elaborate_client(
         st,
         own,
         Some(&identities),
@@ -571,8 +613,15 @@ pub fn chapter13_revision<'b>(
     if let Some((live, entries)) = cache.zip(entries) {
         live.retain_assembly(version, base, &mut program, &mut origins, entries);
     }
-    Ok((program, origins))
+    Ok((program, origins, logic))
 }
+
+/// A program, where its functions come from, and its admitted logic.
+pub type Revision = (
+    c::Program,
+    proverb_core::layered::LayeredVec<FnOrigins>,
+    Option<CheckedLogicEnv>,
+);
 
 type Revised = Result<
     (c::Program, proverb_core::layered::LayeredVec<FnOrigins>),
@@ -601,7 +650,7 @@ fn assert_replaced(
     let env = std_env.clone().source(&own).with_inputs(st, &own, threads);
     let whole = after_with_workers(st, &env, &own, library, threads, Some(&identities), None);
     match (whole, output) {
-        (Ok((mut program, origins)), Ok(edited)) => {
+        (Ok((mut program, origins, _)), Ok(edited)) => {
             let _ = crate::entry::add(&mut program, library.fns.len(), host);
             live.assert_revision(&env, library, program, origins, edited);
         }
@@ -618,7 +667,7 @@ fn elaborate_client(
     library: c::kernel::Base<'_>,
     threads: usize,
     cache: Option<crate::from_typed::Replay<'_>>,
-) -> Result<(c::Program, Vec<FnOrigins>), Stop> {
+) -> Result<(c::Program, Vec<FnOrigins>, Option<CheckedLogicEnv>), Stop> {
     if let Some(mut replay) = cache {
         let env = replay.environment(st, std_env, &own, threads);
         return after_with_workers(st, &env, &own, library, threads, identities, Some(replay))
@@ -1201,6 +1250,20 @@ mod tests {
         }
     }
 
+    /// The program of `own` after the prelude, without its logic.
+    fn elaborated(
+        st: &mut Store,
+        env: &Env,
+        own: &[proverb_typed::TypedDecl],
+        threads: usize,
+        ids: Option<&proverb_types::identity::Identities>,
+        cache: Option<crate::from_typed::Replay<'_>>,
+    ) -> (c::Program, Vec<FnOrigins>) {
+        let made = after_with_workers(st, env, own, c::prelude(), threads, ids, cache);
+        let (program, origins, _) = made.unwrap();
+        (program, origins)
+    }
+
     #[test]
     fn retained_declarations_match_clean_elaboration_in_source_order() {
         use crate::from_typed::ElaborationCache;
@@ -1227,16 +1290,7 @@ mod tests {
             let key = ids
                 .of(proverb_resolve::FileId(last.file), last.node.0)
                 .unwrap();
-            let actual = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                3,
-                Some(ids),
-                Some((&mut cache).into()),
-            )
-            .unwrap();
+            let actual = elaborated(st, &env, &own, 3, Some(ids), Some((&mut cache).into()));
             assert_eq!(cache.counts(), (own.len() - misses, misses));
             assert_eq!(actual.1.last().unwrap().identity, Some(key));
             if misses == 0 {
@@ -1245,8 +1299,7 @@ mod tests {
             // The single-threaded control has no cache, but must receive
             // the same source identities and term arena.
             // Compare both the program and every published origin.
-            let clean =
-                after_with_workers(st, &env, &own, c::prelude(), 1, Some(ids), None).unwrap();
+            let clean = elaborated(st, &env, &own, 1, Some(ids), None);
             assert_eq!(actual, clean);
         };
         run(&mut st, [1; 5], false, 64, 5);
@@ -1292,17 +1345,8 @@ mod tests {
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
             let ids = Some(checked.sigs.identities.as_ref());
-            let live = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                3,
-                ids,
-                Some((&mut cache).into()),
-            )
-            .unwrap();
-            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
+            let live = elaborated(st, &env, &own, 3, ids, Some((&mut cache).into()));
+            let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
             assert_eq!(cache.counts(), (4 - misses, misses), "{post}");
             let (mut program, mut control) = (live.0, fresh.0);
@@ -1368,17 +1412,8 @@ mod tests {
             let own = own_trees(&resolved, &checked).unwrap();
             let env = Env::empty(64).source(&own).with(st, &own);
             let ids = Some(checked.sigs.identities.as_ref());
-            let live = after_with_workers(
-                st,
-                &env,
-                &own,
-                c::prelude(),
-                workers,
-                ids,
-                Some((&mut cache).into()),
-            )
-            .unwrap();
-            let fresh = after_with_workers(st, &env, &own, c::prelude(), 1, ids, None).unwrap();
+            let live = elaborated(st, &env, &own, workers, ids, Some((&mut cache).into()));
+            let fresh = elaborated(st, &env, &own, 1, ids, None);
             assert_eq!(live, fresh);
             let (mut p, mut control) = (live.0, fresh.0);
             c::check::check_and_fill(st, &mut control, &FactSearch, None, 1).unwrap();
@@ -2515,66 +2550,19 @@ impl Get for S {
     }
 
     #[test]
-    fn semantic_claim_rules_require_the_erased_holding_declaration() {
+    fn claim_rules_share_their_stake_parameter_across_levels() {
         let resolved =
             proverb_resolve::resolve(proverb_resolve::PackageSource::from_example("fn main() {}"));
         let checked = proverb_types::check_with_locals(&resolved, 1);
-        let mut decls = std_trees(&resolved, &checked, 1).unwrap();
+        let decls = std_trees(&resolved, &checked, 1).unwrap();
         let mut st = c::new_store();
         let env = Env::of(&mut st, 64, &decls);
         for op in ["split", "join", "exchange"] {
-            assert!(
-                env.semantic_access
-                    .contains(&format!("foundation::corp::Holding::{op}"))
-            );
+            let path = format!("foundation::corp::Holding::{op}");
+            let params = &env.type_levels.get(&path).unwrap().params;
+            assert!(params.iter().any(|(n, m)| n == "S" && *m), "{path}");
+            assert!(params.iter().any(|(n, m)| n == "K" && !*m), "{path}");
         }
-        assert!(
-            !env.semantic_access
-                .contains("foundation::perm::Share::split")
-        );
-        // The memory primitive determines the family even when none
-        // of the trait, associated type or record names are familiar.
-        let mut take = decls
-            .iter()
-            .find(|d| d.path_of(d.path) == "foundation::corp::take_at")
-            .unwrap()
-            .clone();
-        for path in &mut take.paths {
-            *path = path
-                .replace("::Corp", "::Registry")
-                .replace("::Holding", "::Permit")
-                .into();
-        }
-        let proverb_typed::DeclKind::Fn(f) = &mut take.kind else {
-            unreachable!()
-        };
-        for bound in &mut f.type_params[2].bounds {
-            for (name, _) in &mut bound.bindings {
-                *name = "Entry".into();
-            }
-        }
-        let proverb_typed::DeclKind::Fn(f) = &take.kind else {
-            unreachable!()
-        };
-        assert_eq!(
-            Env::memory_dependency(&take, f),
-            Some((
-                "foundation::corp::Registry".into(),
-                "Entry".into(),
-                "foundation::corp::Permit".into()
-            ))
-        );
-        let split = "foundation::corp::Holding::split";
-        let d = decls
-            .iter_mut()
-            .find(|d| d.path_of(d.path) == split)
-            .unwrap();
-        let proverb_typed::DeclKind::Fn(f) = &mut d.kind else {
-            unreachable!()
-        };
-        f.attrs.erase = false;
-        f.attrs.erased = false;
-        assert!(!Env::of(&mut st, 64, &decls).semantic_access.contains(split));
     }
 
     #[test]
