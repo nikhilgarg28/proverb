@@ -43,7 +43,7 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
 };
-use std::owning::{away, away_of};
+use std::owning::{away, away_of, parted, parted_of, way_of};
 use std::alloc::{AllocId, Allocator, Issuer, Malloc, Raw, SYS, is_pow2};
 use std::loans;
 use std::loans::{Lent, Loans};
@@ -1089,6 +1089,27 @@ pub logic fn shared_record<T: Typed>(
     o: @(<Heap as Corp>::owns(shared_cell<T>(a), l)),
 ) -> @((v.recs)(l) === Option::Some(atomic_rec<T>()));
 
+// If two together don't own what is at `l`, neither does.
+pub logic fn neither(
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    both: @(
+        <HeapStake as Charter>::valid(
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    no: @(!<Heap as Corp>::owns(<HeapStake as Charter>::join(y, m), l)),
+) -> @(!<Heap as Corp>::owns(y, l) && !<Heap as Corp>::owns(m, l));
+
+pub logic fn heap_parted(
+    x: HeapStake,
+    rest: HeapStake,
+    l: Loc,
+    h: @(!<Heap as Corp>::owns(x, l)),
+) -> @(parted<Heap>(x, rest, l));
+
 // `x` without its rights to values.
 pub logic fn unvalued(x: HeapStake) -> HeapStake;
 
@@ -1128,9 +1149,8 @@ impl Over<Heap, HeapStake> for Storage {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, i), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, i), l)),
+        way: @(!parted<Heap>(Self::stake(self, i), rest, l)),
     ) -> @(<() as Types>::have(r));
 }
 
@@ -1376,3 +1396,20 @@ pub logic fn nothing_else(
 pub logic fn all_overwritten(l: Loc) -> @(<Heap as Corp>::overwritten(l));
 
 pub logic fn nothing_owned() -> @(atomic::may_lie<Heap>(<HeapStake as Charter>::empty()));
+
+// Nobody gets at a value with a claim that doesn't own it (`corp.send`).
+pub logic fn heap_hidden(
+    v: View,
+    x: HeapStake,
+    y: HeapStake,
+    m: HeapStake,
+    l: Loc,
+    r: Rec,
+    h: @(
+        <Heap as Corp>::books(
+            v,
+            <HeapStake as Charter>::join(x, <HeapStake as Charter>::join(y, m)),
+        )
+    ),
+    not: @(!<Heap as Corp>::owns(y, l)),
+) -> @(corp::hidden<Heap>(y, l, r));

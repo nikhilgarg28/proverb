@@ -1,7 +1,7 @@
 // `Atomic`: the implementation of atomic.prvb.
 
 use std::alloc::{Allocator, Raw};
-use std::owning::away;
+use std::owning::{parted, way_of};
 use std::heap::{
     Bytes,
     Grant,
@@ -269,11 +269,11 @@ impl<T: Typed> Over<Heap, Loc> for Shared<T> {
         r: Rec,
         h: @(<Heap as Corp>::books(v, <HeapStake as Charter>::join(Self::stake(self, a), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Heap>(Self::stake(self, a), l)),
+        way: @(!parted<Heap>(Self::stake(self, a), rest, l)),
     ) -> @(<() as Types>::have(r)) {
-        let o = heap_way(Self::stake(self, a), l, way);
+        let own_way = way_of<Heap>(Self::stake(self, a), rest, l, way);
+        let o = heap_way(Self::stake(self, a), l, own_way);
         let is = shared_record<T>(a, v, rest, l, h, o);
         let no = not_plain<T>((v.recs)(l), r, at, is);
         unreachable(_)

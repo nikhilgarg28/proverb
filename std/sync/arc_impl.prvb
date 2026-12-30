@@ -51,20 +51,7 @@ use foundation::corp::atomic::{
     steps,
     steps_at,
 };
-use foundation::logical::{
-    pow2,
-    Nat,
-    congr,
-    pow,
-    pow2_grows,
-    pow2_pos,
-    pow2_next,
-    pred,
-    pred_pos,
-    subst,
-    sym,
-    trans,
-};
+use foundation::logical::{pow2, Nat, congr, subst, sym, trans};
 use foundation::mem::{
     Addr,
     Loc,
@@ -76,7 +63,6 @@ use foundation::mem::{
     layout_size,
     pow2_is_pow2,
     pow2_same,
-    pow2_says,
     size_of,
 };
 use foundation::typed::{
@@ -90,12 +76,11 @@ use foundation::typed::{
     block_factor,
     multiple,
     multiple_of,
-    multiple_through,
     rec_of,
 };
 use foundation::bytes::Block;
 use foundation::perm::Charter;
-use std::owning::{away, one_of};
+use std::owning::{one_of, parted, way_of};
 use foundation::corp::{Over, Still, Types, is_of};
 use std::sync::blocks::{inside, inside_in, no_recs, no_recs_at};
 use std::proof::Goal;
@@ -207,66 +192,9 @@ use std::sync::counting::{
 };
 use std::alloc::{Allocator, Raw, SYS};
 use std::ops::abort;
+use std::sync::powers::larger_power;
 
 // ---- Where the value lies behind the two counts. ----
-
-#[decreases(x)]
-logic fn power_multiple(y: Nat, x: Nat, h: @(y <= x)) -> @(multiple(pow(2, x), pow(2, y))) {
-    if decide!(x === y) {
-        let e: @(pow(2, x) === 1 * pow(2, y)) = {
-            let a: @(pow(2, x) === pow(2, y)) = _;
-            let b: @(1 * pow(2, y) === pow(2, y)) = _;
-            trans(a, sym(b))
-        };
-        multiple_of(pow(2, x), pow(2, y), 1, e)
-    } else {
-        let dec: @(pred(x) + 1 === x) = pred_pos(x, _);
-        let last: @(pow(2, x) === 2 * pow(2, pred(x))) = pow2_next(x, pred(x), dec);
-        let ih = power_multiple(y, pred(x), _);
-        multiple_through(
-            pow(2, x),
-            pow(2, pred(x)),
-            pow(2, y),
-            multiple_of(pow(2, x), pow(2, pred(x)), 2, last),
-            ih,
-        )
-    }
-}
-
-logic fn power_order(y: Nat, x: Nat, h: @(pow(2, y) <= pow(2, x))) -> @(y <= x) {
-    if decide!(y <= x) {
-        _
-    } else {
-        let g: @(2 * pow(2, x) <= pow(2, y)) = pow2_grows(x, y, _);
-        let p: @(1 <= pow(2, x)) = pow2_pos(x);
-        unreachable(_)
-    }
-}
-
-// The larger of two powers of two is a multiple of the other.
-logic fn larger_power(b: Nat, a: Nat, pb: @(is_pow2(b)), pa: @(is_pow2(a)), h: @(a <= b)) -> @(
-    multiple(b, a)
-) {
-    if g: classical!(multiple(b, a)) {
-        g
-    } else {
-        let left: @(!(forall |k: Nat| b !== pow(2, k))) = pow2_says(b, pb);
-        let none: @(forall |k: Nat| b !== pow(2, k)) =
-            |k: Nat| |e: @(b === pow(2, k))| {
-                let right: @(!(forall |j: Nat| a !== pow(2, j))) = pow2_says(a, pa);
-                let no: @(forall |j: Nat| a !== pow(2, j)) =
-                    |j: Nat| |f: @(a === pow(2, j))| {
-                        let o: @(pow(2, j) <= pow(2, k)) = _;
-                        let m = power_multiple(j, k, power_order(j, k, o));
-                        let m1 = subst(sym(e), |z: Nat| multiple(z, pow(2, j)), m);
-                        let m2: @(multiple(b, a)) = subst(sym(f), |z: Nat| multiple(b, z), m1);
-                        unreachable(_)
-                    };
-                unreachable(_)
-            };
-        unreachable(_)
-    }
-}
 
 logic fn counts_size() -> Nat {
     layout_size<usize>() + layout_size<usize>()
@@ -803,11 +731,11 @@ impl<T: ?Discard + ?Send> Over<Counted, Loc> for Owns<T> {
         r: Rec,
         h: @(<Counted as Corp>::books(v, <Parts as Charter>::join(Self::stake(self, a), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Counted>(Self::stake(self, a), l)),
+        way: @(!parted<Counted>(Self::stake(self, a), rest, l)),
     ) -> @(<(T, Birth) as Types>::have(r)) {
-        let e = std::sync::owned::arc_reads(v, plan<T>(a, self.s), rest, l, h, way);
+        let own_way = way_of<Counted>(Self::stake(self, a), rest, l, way);
+        let e = std::sync::owned::arc_reads(v, plan<T>(a, self.s), rest, l, h, own_way);
         let at1 = trans(sym(e), at);
         let w = std::sync::owned::arc_has(plan<T>(a, self.s), l, r, at1, plain);
         one_of<T, Birth>(r, self.s.value, copyable<T>(), self.s.birth, copyable<Birth>(), w)
@@ -827,10 +755,11 @@ impl<T: ?Discard + ?Send> Still<Counted, Loc> for Owns<T> {
             <Counted as Corp>::books(v, <Parts as Charter>::join(Self::stake(self, a), rest))
         ),
         after: @(<Counted as Corp>::books(w, <Parts as Charter>::join(Self::stake(self, a), more))),
-        way: @(!away<Counted>(Self::stake(self, a), l)),
+        way: @(!parted<Counted>(Self::stake(self, a), rest, l)),
     ) -> @((v.recs)(l) === (w.recs)(l)) {
-        let x = std::sync::owned::arc_reads(v, plan<T>(a, self.s), rest, l, before, way);
-        let y = std::sync::owned::arc_reads(w, plan<T>(a, self.s), more, l, after, way);
+        let own_way = way_of<Counted>(Self::stake(self, a), rest, l, way);
+        let x = std::sync::owned::arc_reads(v, plan<T>(a, self.s), rest, l, before, own_way);
+        let y = std::sync::owned::arc_reads(w, plan<T>(a, self.s), more, l, after, own_way);
         trans(x, sym(y))
     }
 }
@@ -847,11 +776,11 @@ impl<T: ?Discard + ?Send> Over<Counted, Loc> for Waits<T> {
         r: Rec,
         h: @(<Counted as Corp>::books(v, <Parts as Charter>::join(Self::stake(self, a), rest))),
         at: @((v.recs)(l) === Option::Some(r)),
-        linear: @(r.copyable === false),
         plain: @(r.steps === false),
-        way: @(!away<Counted>(Self::stake(self, a), l)),
+        way: @(!parted<Counted>(Self::stake(self, a), rest, l)),
     ) -> @(<(Birth,) as Types>::have(r)) {
-        let e = std::sync::owned::weak_reads_of(v, plan<T>(a, self.s), rest, l, h, way);
+        let own_way = way_of<Counted>(Self::stake(self, a), rest, l, way);
+        let e = std::sync::owned::weak_reads_of(v, plan<T>(a, self.s), rest, l, h, own_way);
         let at1 = trans(sym(e), at);
         let w = std::sync::owned::weak_has(plan<T>(a, self.s), l, r, at1, plain);
         is_of<Birth>(r, self.s.birth, copyable<Birth>(), w)
@@ -871,10 +800,11 @@ impl<T: ?Discard + ?Send> Still<Counted, Loc> for Waits<T> {
             <Counted as Corp>::books(v, <Parts as Charter>::join(Self::stake(self, a), rest))
         ),
         after: @(<Counted as Corp>::books(w, <Parts as Charter>::join(Self::stake(self, a), more))),
-        way: @(!away<Counted>(Self::stake(self, a), l)),
+        way: @(!parted<Counted>(Self::stake(self, a), rest, l)),
     ) -> @((v.recs)(l) === (w.recs)(l)) {
-        let x = std::sync::owned::weak_reads_of(v, plan<T>(a, self.s), rest, l, before, way);
-        let y = std::sync::owned::weak_reads_of(w, plan<T>(a, self.s), more, l, after, way);
+        let own_way = way_of<Counted>(Self::stake(self, a), rest, l, way);
+        let x = std::sync::owned::weak_reads_of(v, plan<T>(a, self.s), rest, l, before, own_way);
+        let y = std::sync::owned::weak_reads_of(w, plan<T>(a, self.s), more, l, after, own_way);
         trans(x, sym(y))
     }
 }
