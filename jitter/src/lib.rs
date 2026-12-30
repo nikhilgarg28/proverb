@@ -1,9 +1,11 @@
 //! Jitter runs functions of a program as they are compiled, each run in a
 //! process of its own.
-#[cfg(not(target_os = "linux"))]
-compile_error!("Jitter targets Linux.");
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-compile_error!("Jitter targets x86-64 and 64-bit ARM.");
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+compile_error!("Jitter targets Linux on x86-64 or 64-bit ARM, and macOS on ARM.");
 #[cfg_attr(target_arch = "x86_64", path = "arch/x86_64.rs")]
 #[cfg_attr(target_arch = "aarch64", path = "arch/aarch64.rs")]
 mod arch;
@@ -12,7 +14,8 @@ pub mod demo;
 mod engine;
 pub mod isolate;
 mod link;
-#[path = "memory/linux.rs"]
+#[cfg_attr(target_os = "linux", path = "memory/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "memory/macos.rs")]
 mod memory;
 mod revision;
 mod space;

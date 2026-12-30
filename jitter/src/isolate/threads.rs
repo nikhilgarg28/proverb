@@ -70,6 +70,8 @@ pub(super) extern "C" fn start(run: Run, argument: *mut u8) -> usize {
     let mut thread = 0;
     // SAFETY: The thread owns the job from here on.
     if unsafe { libc::pthread_create(&mut thread, std::ptr::null(), enter, job.cast()) } == 0 {
+        // It has this type on macOS, and another one of its size on Linux.
+        #[allow(clippy::unnecessary_cast)]
         return thread as usize;
     }
     // SAFETY: There is no thread that could own it.

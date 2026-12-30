@@ -19,7 +19,7 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 
-// The compiler runtime on Linux supplies the same 128-bit division
+// The compiler runtime supplies the same 128-bit division
 // helpers used by native objects linked ahead of time.
 unsafe extern "C" {
     fn __udivti3(a: u128, b: u128) -> u128;
@@ -79,7 +79,10 @@ pub(crate) extern "C" fn find(function: u32) -> u64 {
 /// know about it.
 extern "C" fn abort_guest(payload: u64) -> ! {
     with_host(|host| host.send(&Event::Abort(payload).words(), &[]));
-    std::process::abort()
+    // The host does not ask how this process ended, and the system may write a
+    // report about one that aborts.
+    // SAFETY: Ends this process at once.
+    unsafe { libc::_exit(1) }
 }
 
 /// Run one function in a process of its own.
@@ -142,13 +145,17 @@ pub unsafe fn worker_main() -> Result<()> {
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e).context("receiving a request"),
         };
+        let peer = Socket::from(peer);
+        #[cfg(target_os = "macos")]
+        // The host waits for this before it closes its copy.
+        let _ = peer.send(&[], &[]);
         // No runtime, locks or other threads exist in this process, and the
         // new one ends without unwinding into this loop.
         match unsafe { libc::fork() } {
             // Dropping the socket tells the host.
             -1 => continue,
             0 => {
-                let result = guest(keeper, peer.into(), &[slots, errors], call);
+                let result = guest(keeper, peer, &[slots, errors], call);
                 unsafe { libc::_exit(i32::from(result.is_err())) }
             }
             _ => {}

@@ -86,7 +86,8 @@ enum Slot {
 impl ImageFactory {
     /// The executable has to call [`worker_main`](super::worker_main) first
     /// of all when started with `--image-worker`, and to stay as it is. A run
-    /// can map that much memory beyond what the process starts with.
+    /// can map that much memory beyond what the process starts with. On macOS,
+    /// which has no such limit, it can map more.
     pub fn new(executable: impl Into<PathBuf>, memory_bytes: u64) -> Self {
         Self {
             executable: executable.into(),
