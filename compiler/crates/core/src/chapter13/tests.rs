@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1856;
+const CORPUS_SIZE: usize = 1867;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -688,6 +688,7 @@ fn models_of_struct_and_enum_values_reduce() {
     let opt_t = |t: Term| kapp(kc("Opt.model"), t);
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Opt.model".into(),
         params: 1,
         r#type: pi(s1(), s1()).into(),
@@ -709,6 +710,7 @@ fn models_of_struct_and_enum_values_reduce() {
     });
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Pair.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -722,6 +724,7 @@ fn models_of_struct_and_enum_values_reduce() {
     // an array field.
     p.inductives.push(Inductive {
         level_params: 0,
+        group: vec![],
         name: "Grid.model".into(),
         params: 0,
         r#type: s1().into(),
@@ -2345,6 +2348,7 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         name: "Pair".into(),
         params,
         variants: vec![("mk".into(), mk::record_shape(&mut st, "mk", &fields))],
+        group: vec![],
         is_struct: true,
         recursive: false,
     };

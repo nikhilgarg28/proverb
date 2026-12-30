@@ -1135,7 +1135,7 @@ impl<'a> Lo<'a> {
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
                 let us = self.snap_levels(ctx, self.decl(&of), &args)?;
-                let cases = self.decl(&of).cases(self.st, u, us);
+                let cases = self.decl(&of).cases(self.st, u, &us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1489,7 +1489,7 @@ impl Lo<'_> {
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
         let level = self.field_level(r, ctx)?;
-        let cases = self.decl(of).cases(self.st, level, us);
+        let cases = self.decl(of).cases(self.st, level, &us);
         Ok(mk::apps(self.st, cases, args))
     }
 

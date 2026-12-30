@@ -116,6 +116,9 @@ pub struct Environment<'p> {
     classed: HashMap<Ty, Classes>,
     /// the search passed a limit: nothing it asks is answered any more
     endless: bool,
+    /// a type that [`Self::send`] came to is too large to look at, so it was
+    /// taken not to have `Send`
+    too_large: bool,
 }
 impl<'p> Environment<'p> {
     /// The declarations that `scope` and the questions name must have been
@@ -133,7 +136,12 @@ impl<'p> Environment<'p> {
             counted: HashMap::new(),
             classed: HashMap::new(),
             endless: false,
+            too_large: false,
         }
+    }
+    /// Whether an answer of [`Self::send`] comes from the size of a type.
+    pub fn too_large(&self) -> bool {
+        self.too_large
     }
     fn query<T>(&mut self, q: Query, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if self.queries.is_empty() {
@@ -746,7 +754,10 @@ impl<'p> Environment<'p> {
                 true
             }
             Ty::Assoc(..) if seen.contains(t) => true,
-            Ty::Assoc(..) if !fits(t, &mut { crate::send::LIMIT }) => false,
+            Ty::Assoc(..) if !fits(t, &mut { crate::send::LIMIT }) => {
+                self.too_large = true;
+                false
+            }
             Ty::Assoc(..) => match self.normalize(t)? {
                 Ty::Assoc(id, _, _, _, member, _) => self.associated(id, member)?.send,
                 value => {
