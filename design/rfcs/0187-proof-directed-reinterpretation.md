@@ -69,9 +69,9 @@ fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
 struct Percent { n: u8, ok: @(n <= 100) }
 
 fn percent(n: u8) -> Percent
-    needs(@(n <= 100))
+    needs(h: @(n <= 100))
 {
-    let y: Snap<Percent> = Percent { n: snap!(n), ok: _ };
+    let y: Snap<Percent> = Percent { n: snap!(n), ok: h };
     reinterpret(n, y)
 }
 
@@ -118,22 +118,36 @@ supplies both interpretations. Programmers prove facts about them. There
 is no user implementation of the primitive, unchecked cast, layout axiom or
 trusted validator.
 
-A proof library should expose the following introduction rules. For
-automatic use, the library strategy for these `needs` checks an exact fact first, then
-identity and visible layouts, leaving elementary facts to existing proof
-rules. It never guesses the witness or an intermediate type. The names
-in this table describe proof steps, independent of final library spelling.
+### Five local rules
 
-| Evidence | Permitted conclusion |
+A piece says how many bytes it covers, what it requires of them at a
+given offset and which obligations it carries in order. The checker
+certifies a description of **one** endpoint at a time. The proof library
+combines these descriptions. A proof for a child can come from the
+caller, including a theorem whose private implementation is hidden.
+
+| Step | Premise and conclusion |
 |---|---|
-| An intact typed leaf | Identity, including any opaque obligations |
-| Two consecutive conversions through the same intermediate snapshot | Their composition |
-| Visible fixed fields, offsets, tags and gap widths | Split or join the representation in layout order |
-| Equal scalar data or equal provenance fragments | The same storage satisfies the target leaf |
-| A target gap of the same width | Forget that storage, provided all protected parts are accounted for |
-| A pure logical witness or a proved predicate | Supply a zero-width field or a refinement |
-| Element proofs and an explicit count | Repeat, concatenate or regroup with the corresponding boundary proof |
-| A theorem exported by the defining module | Use exactly its conclusion subject to its premises |
+| Identity | The same snapshot at the same exact type passes intact. This works for an unknown `T`, a private enum or a loan without knowing its size or opening it. |
+| Fields | Use a visible fixed layout on each side. Join proofs of adjacent pieces in order. Equal prefix widths place the next fields at the same offset. Account for gaps and final extent. |
+| Elements | Supply the same count and a proof at every corresponding index. Preserve the count at stride zero. Check element layouts even when the count is zero. |
+| Pure field | Add, remove or change an erased field with no duties. Construct its typed witness, including required proofs, on the target side. |
+| Padding | Forget initialized data into a gap of the same width. Never forget a protected part or read data from a hole. |
+
+Proofs compose through the **same** intermediate snapshot, with a fitting
+intermediate layout. A generic identity stands for the law at every fitting
+instantiation. It implies neither that the type fits nor that it has no
+obligations. The checker can establish equal offsets symbolically for the
+same sequence of field layouts and the same alignment directive.
+
+As a test, put an arbitrary `T` before a `u32` in two records. Identity
+on `T` proves that the next alignment calculation has the same input.
+No bound on `T` and no conversion to bytes is needed. Replacing the
+second field by a transparent, proof-free newtype needs a separate field
+proof. Conversely, two logs `{ n: 7, h: 1 }` and `{ n: 7, h: 2 }` can
+both project to 7. A structural `same_parts` proof would imply by
+`parts_back` and `parts_one` that those logs are equal. Use a directional
+view with a chosen result for that case, including for a slice.
 
 For `change`, expand the two visible layouts, prove identity on `kind`,
 identity on the gap and identity on `id`, then concatenate twice. Neither
@@ -309,6 +323,25 @@ implemented by assuming bodyless declarations. The existing
 `trusted.transmute` entry covers chapter 111. Adoption requires recording
 the actual Core and backend obligations and proving the new rules,
 including erasure, before implementation. It grants no new library trust.
+
+On adoption, replace the structural part of the `trusted.transmute`
+row in [the trust ledger](../TRUST.md). Charge the primitive operations
+`move_image`, `project_image` and `edit_image` for the contract at **any**
+permitted result predicate, the caller-scoped introduction of
+`reinterprets`, and the existence, transport and replacement laws
+(`structural_move` and `structural_returns`) used to introduce a structural
+certificate. Require independent replay of the actual arguments, permissions,
+layout and metadata and of the emitted move or loan. The three `coerce`
+methods are checked clients. Counting declarations alone misses this change
+of responsibility. The old trust entry remains authoritative for RFC 0111.
+
+The machine proof is conditional. Each endpoint needs a correct decoder
+and a faithful translation of its holdings. In particular `WellFormed`
+requires that raw data and pure fields have no extra duties. The record
+translation constructs such fields with a trivial duty payload. This does
+not prove the classification for every future type. Recheck `?Send`,
+`Current<t>`, atomics, shared owners and every claim-producing shared
+accessor against the integration base before treating that gate as closed.
 
 Retain the byte classes, derives and existing `check` forms during migration.
 No new field annotation is required. A user may write an ordinary checked

@@ -88,6 +88,28 @@ alone conveys no constructor authority. Preserve any existing author opt-in
 for the chapter 111 APIs. User code cannot define the decoder, declare a new
 protection classification, or add a trusted introduction rule.
 
+Use five local rules for a proof on a region of the original storage.
+Each step preserves extent, every admissible image and the ordered
+obligations. The two endpoint descriptions must each follow from their
+own layout, decoder and typing rules.
+
+1. Preserve an equal snapshot at the same type, even an unknown parameter.
+   This law is parametric in the fitting layout and proves no layout fact.
+2. Join proofs of adjacent pieces of visible fixed records. Check equal
+   offsets and widths, including intervening gaps and trailing padding.
+   Equal layout expressions suffice without evaluating their parameters.
+3. Repeat a proof pointwise at equal count, with fitting element layouts
+   and equal strides. Check both count and element layout independently
+   of total size. Regrouping still requires its separate count proof.
+4. Add, replace or omit a pure field. Require the actual target witness
+   and check its type and proofs. Only a duty-free erased field qualifies.
+5. Forget initialized plain data into target padding of the same width.
+   This step has no inverse.
+
+An explicit proof may discharge any child premise. Composition uses the
+same intermediate type, arguments and snapshot with a fitting layout.
+Neither operation grants access to hidden fields.
+
 For the representation premises of `needs`, the standard library's `check`
 strategy (`logic.prove.strategy`) dispatches to the corresponding library
 lemmas. The checker supplies layout and protected-part facts scoped to the
@@ -227,8 +249,8 @@ consumes its argument once. It cannot compute bytes or metadata from a
 proof or synthesize a value based on existence alone.
 
 A fixed-layout record eligible for the following rule has one structural
-part. Its key consists of the ordered exact field types and offsets,
-total size and alignment. Its value is the ordered tuple of field
+part. Its key consists of ordered field layouts and structural parts,
+including offsets, total size and alignment. Its value is the ordered tuple of field
 snapshots. Eligibility and the key are independent of who asks. Start
 with ordinary non-foreign `repr(C)` records with no outer protection
 barrier or dependent fields. Leave records with proofs, dependent indices
@@ -239,8 +261,11 @@ the empty-array part marker.
 Just before the fallback to a known fact in step 6 of `coerce.match`, the
 library may establish a structural proof for two eligible records with
 equal keys and the same protected occurrences. The introduction requires
-authority to construct and decompose both types. Each field passes intact
-at its exact type. This establishes `coerces`, `takes` for every source,
+authority to construct and decompose both types. Each field requires either
+identity at its exact type or a reversible correspondence that is total
+on both sides, such as a visible transparent wrapper with only unit
+companions. Keep the exact type of an opaque field. No erased history
+may be lost or invented by this rule. This establishes `coerces`, `takes` for every source,
 and `returns` for every replacement. The library proves `same_parts` by
 pointwise equality of the ordered snapshots and projects those equalities
 at an authorized call. The element rule lifts this proof to slices.
