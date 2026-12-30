@@ -11,9 +11,6 @@
     "app/src/uv.h": "struct uv_loop;\nvoid queue_work(const struct uv_loop *l, void *ctx, void (*work)(void *), void (*after)(void *));\n",
     "app/src/lib.prvb": "use std::boxed::Box;\nuse std::thread::{Current, ThreadId};\n\nimport c \"uv.h\" {\n    pub struct uv_loop;\n    trusted \"calls work on a thread of its pool, and then after from the loop\"\n    fn queue_work<C>(l: &uv_loop, ctx: Box<C, Malloc>, work: extern fn(&mut C), after: extern fn(Box<C, Malloc>));\n}\n\npub struct Found { rows: u32 }\nextern fn paint<t: ThreadId>(f: &mut Found) needs(&Current<t>) { f.rows = 0; }\nextern fn done(f: Box<Found, Malloc>) { f.into_inner(); }\n\npub fn find<t: ThreadId>(l: &uv_loop<t>, f: Box<Found, Malloc>) needs(&Current<t>) { queue_work(&l, f, paint, done) }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`paint` needs `&Current<t>`, and `extern fn(&mut Found)` does not list it"

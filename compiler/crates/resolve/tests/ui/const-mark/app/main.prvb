@@ -1,6 +1,6 @@
 use std::ffi::{c_char, c_int};
 
-use "unistd.h" {
+import c "unistd.h" {
     trusted "POSIX" fn execv(path: const Ptr<c_char>, argv: const Ptr<Option<Ptr<c_char>>>) -> c_int;
     trusted "C standard" fn abs(n: const c_int) -> c_int;
 }

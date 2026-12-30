@@ -321,8 +321,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 )
             )
         }
-        Ty::FnPtr { modes, params, ret } => format!(
-            "fn({}) -> {}",
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => format!(
+            "{}fn({}) -> {}",
+            if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            },
             commas(
                 modes
                     .iter()
@@ -331,13 +336,6 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             ),
             ty(st, ret)
         ),
-        Ty::ExternFn { params, ret } => {
-            format!(
-                "extern fn({}) -> {}",
-                commas(params.iter().map(|x| ty(st, x))),
-                ty(st, ret)
-            )
-        }
         // binders are printed by their position names (`core.any.type`)
         Ty::Any {
             binders,
@@ -989,6 +987,9 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.copy {
         bounds.push("Copy");
     }
+    if p.maybe_foreign {
+        bounds.push("?Foreign");
+    }
     let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
     bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
@@ -1219,10 +1220,13 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
         }
     });
     format!(
-        "{}{}{}{}enum {}{} {{ {} }}\n",
+        "{}{}{}{}{}enum {}{} {{ {} }}\n",
         if e.plain { "#[plain]\n" } else { "" },
         if e.linear { "#[linear]\n" } else { "" },
         if e.copy { "#[copy]\n" } else { "" },
+        e.tag
+            .as_ref()
+            .map_or(String::new(), |t| format!("#[repr(C, {})]\n", ty(st, t))),
         drop_attr(&e.drop),
         e.name,
         generics(

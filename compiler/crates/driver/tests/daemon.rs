@@ -540,7 +540,7 @@ fn a_program_in_memory_goes_on_from_the_last_one() {
 fn an_import_is_checked_again_when_its_header_is_another_one() {
     let main = |code: u32| {
         format!(
-            "use \"local.h\" {{ trusted \"C standard\" fn abs(n: i32) -> i32; }}\n\
+            "import c \"local.h\" {{ trusted \"C standard\" fn abs(n: i32) -> i32; }}\n\
              fn main() -> u32 {{ if abs(-5i32) == 5i32 {{ {code}u32 }} else {{ 1u32 }} }}\n"
         )
     };

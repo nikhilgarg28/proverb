@@ -10,9 +10,6 @@
     "app/src/loop.h": "struct event_loop;\n",
     "app/src/lib.prvb": "import c \"loop.h\" { pub struct event_loop { no: @(1 === 2) } }\n"
   },
-  "unparsed": {
-    "app/src/lib.prvb": "`import` of foreign code awaits the parser"
-  },
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "a logical field of a foreign object holds plain data"

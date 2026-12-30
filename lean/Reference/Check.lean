@@ -3013,12 +3013,23 @@ partial def literal (n : Nat) (exp : Option Ty) (negative : Bool := false) : B T
       modify fun s => { s with literals := s.literals.push (n, t, magnitude, negative) }
   return t
 
+/-- The arguments of the type expected of a variant of `key`, if one is a
+function pointer: a function's name in the payload is checked against it, so
+it gives the function's address (`fn.pointer.from`). -/
+partial def functionArguments (key : String) (exp : Option Ty) : B (Option (Array Ty)) := do
+  let some e := exp | return none
+  let .adt found args ← shallow e | return none
+  if found != key then return none
+  for t in args do
+    if (← shallow t) matches .fnPtr .. then return some args.toArray
+  return none
+
 /-- The name of a function where a function pointer is expected: its
 address, at the type its signature gives (`fn.pointer.from`,
 `fn.pointer.extern`, `trust.abi.pointer`). -/
 partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B Ty := do
   let df := (← read).w.files[s.file]!.src
-  if (df.has s.node "Extern") != ext then
+  if (df.has s.node "Extern" || isImported df s.node) != ext then
     report "P0200" last
     return .error
   if s.logic || s.owner.isSome || s.traitOwner.isSome || unsaidContract (← read).w s ||
@@ -4605,10 +4616,27 @@ partial def isPlaceExpr (e : Nat) : B Bool := do
   | "CallExpr" | "MethodCall" => return (← placeRoot e).isSome
   | _ => return false
 
+/-- Whether a place is a field of an object of foreign code, or inside one. -/
+partial def inObject (place : Nat) : B Bool := do
+  let f ← file
+  let some base := (f.nodes place)[0]? | return false
+  if !["FieldExpr", "IndexExpr", "ParenExpr", "WithPerms", "ByExpr"].contains (f.kind place) then
+    return false
+  if f.kind place == "FieldExpr" then
+    if let some (_, t) := (← get).exprs.reverse.find? (·.1 == base) then
+      if let .adt key _ ← shallow t then
+        if (((← read).w.adts[key]?).map (·.foreignObject)).getD false then return true
+  inObject base
+
 /-- A place changed: assigned, or borrowed by `&mut`. It is changed only
 through `mut` or `&mut` (`values.local`, `P0210`). -/
 partial def changeable (place : Nat) (at_ : Nat) : B Unit := do
   let f ← file
+  -- a field of an object of foreign code is for contracts alone
+  -- (`foreign.object.fields`)
+  if (← read).w.foreignObjects && (← inObject place) then
+    report "P0333" place
+    return
   if f.kind place == "Lit" && (f.child place "Str").isSome then
     report "P0210" place
     return
@@ -4653,6 +4681,7 @@ partial def assign (n : Nat) (exp : Option Ty) : B Ty := do
     expect n unit exp
     return unit
   changeable place n
+  if (heldObject (← read).w false (← zonk a)).isSome then report "P0263" place
   -- on a value of a generic type, its `OpAssign` trait's member
   -- (`ops.trait.assign`)
   if op != "=" then
@@ -5020,7 +5049,10 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     | .variant key v =>
       if let some a := w.adts[key]? then
         let mexp ← modelExpected exp
-        let (vs, model) ← adtArguments key a.generics mexp
+        let (fresh, model) ← adtArguments key a.generics mexp
+        let vs ← match model with
+          | none => pure ((← functionArguments key exp).getD fresh)
+          | some _ => pure fresh
         let payload := (a.variants[v]?.map (·.2)).getD []
         -- a variant of a structural model holds its parts' models
         let parts ← payload.mapM fun u => do
@@ -5267,15 +5299,11 @@ partial def call (n : Nat) (exp : Option Ty) : B Ty := do
     expect n .proof exp
     return .proof
   -- through a function pointer (`fn.pointer.call`)
-  | .fnPtr ps r ext =>
+  | .fnPtr ps r _ =>
     if (← get).logic then
       report "P0206" callee
       unknownArgs n
       return .error
-    -- `trust.abi.call`
-    let sig := (← read).sig
-    if ext && !((← read).w.files[sig.file]!.src.has sig.node "TrustedNote") then
-      report "P0231" callee
     modify fun st => { st with pointerCalls := st.pointerCalls.push (n, ps) }
     args n ((ps.filter (fun p => !(p matches .entry ..))).toArray.map lentMode)
     expect n r exp
@@ -5701,6 +5729,11 @@ partial def structLit (n : Nat) (exp : Option Ty) : B Ty := do
   if a.kind != "StructItem" then
     -- an enum or union is built by a variant (`P0209`)
     report "P0209" last
+    fields (fun _ => some .unknown)
+    return .error
+  if a.foreignObject then
+    -- only foreign code makes one (`foreign.object.foreign`)
+    report "P0333" n
     fields (fun _ => some .unknown)
     return .error
   let mexp ← modelExpected exp
@@ -6132,6 +6165,7 @@ partial def patternOf (n : Nat) (t : Ty) (mode : Mode) : B Unit := do
       | some last => match ← nameOf last with
         | .item key => match w.adts[key]? with
           | some a =>
+            if a.foreignObject then report "P0333" n; return
             let (vs, model) ← adtArguments key a.generics (some t)
             if model.isNone && !(← unify (.adt key vs.toList) t) then report "P0200" n
             for fp in f.nodes n do
@@ -6437,10 +6471,14 @@ def anyWitnesses (w : World) : B Unit := do
       if !(← unify (← resolvedType p) v) then report "P0225" n
 
 /-- Each argument for a parameter bounded `Closed` mentions no open name
-(`gen.any.closed`). -/
+(`gen.any.closed`). So does each for an `extern fn` whose address is taken,
+which is compiled for each choice (`foreign.callback.generic`). -/
 def closedArguments (n : Nat) (callee : FnSig) (arguments : Array Ty) : B Unit := do
+  let df := (← read).w.files[callee.file]!.src
+  let address := (← file).kind n != "CallExpr" &&
+    (df.has callee.node "Extern" || isImported df callee.node)
   for (g, a) in callee.generics.zip arguments do
-    if g.closed && !(← openNames a).isEmpty then report "P0225" n
+    if (g.closed || address) && !(← openNames a).isEmpty then report "P0225" n
 
 namespace Founded
 
@@ -6895,6 +6933,11 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
     let t ← resolvedType l.ty
     locals := locals.insert d { l with ty := t }
   modify fun st => { st with exprs, locals }
+  -- a local that is no borrow holds a value (`foreign.object.foreign`)
+  if w.foreignObjects && !s.logic then
+    for (d, l) in locals.toList do
+      if l.mode == .val && l.origin == .binding && (heldObject w false l.ty).isSome then
+        report "P0263" d
   let mut failed : List Nat := []
   for (n, group, t, equality) in (← get).comparisons do
     let ok ← if equality then hasEq t else hasOrd t
@@ -6960,6 +7003,11 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
         openKnown := open_ ++ openKnown
         continue
     closedArguments n callee actual
+    let valueNeeded := fun ((t, i) : Ty × Nat) =>
+      (heldObject w (mayStandForObject w callee i) t).isSome
+    if !callee.logic && actual.zipIdx.any valueNeeded then
+      report "P0263" n
+      continue
     -- and so has what a call gives for a type parameter
     for (g, t) in callee.generics.toList.zip actual.toList do
       if g.kind == .type && g.name != "Self" then sized n t
@@ -7386,7 +7434,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool
@@ -8714,6 +8762,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0283", w.files[fi]!.src.line pos) }
   for (fi, pos) in externTypeErrors w do
     out := out.modify fi fun r => { r with errors := r.errors.push ("P0222", w.files[fi]!.src.line pos) }
+  for (fi, code, pos) in objectErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push (code, w.files[fi]!.src.line pos) }
+  for (fi, pos) in ownErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0335", w.files[fi]!.src.line pos) }
+  for (fi, pos) in externNameErrors w do
+    out := out.modify fi fun r => { r with errors := r.errors.push ("P0331", w.files[fi]!.src.line pos) }
   -- The standard library's own declarations are checked in a case of
   -- their own (`alone`): in a package's case their results are dropped,
   -- so they are not checked again (the compiler, too, checks std once).
@@ -8721,6 +8775,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for s in w.fns do
     if skipped s.file then continue
     let f := w.files[s.file]!.src
+    if let some pos := exclusiveResultError w s then
+      out := out.modify s.file fun r => { r with errors := r.errors.push ("P0332", f.line pos) }
+    for pos in importedParameterErrors w s do
+      out := out.modify s.file fun r => { r with errors := r.errors.push ("P0221", f.line pos) }
     -- a trait's method has one member table entry, so its own parameters
     -- are not specialized: none is `Closed` (`gen.any.closed`)
     if s.traitOwner.isSome then
@@ -8813,6 +8871,25 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
+  -- `#[repr(u8)]` and `#[repr(C, u8)]`: a type of at most 64 bits that numbers
+  -- the variants of an `extern enum`, with `C` if a payload has bytes
+  -- (`layout.repr.tag`)
+  for (_, a) in w.adts.toList do
+    if skipped a.file || a.kind != "EnumItem" then continue
+    let (si, decl) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
+    let g := w.files[si]!.src
+    let some (c, tag) := g.declaredTag decl | continue
+    let written := g.text tag
+    let signed := written.startsWith "i"
+    if !intNames.contains written then continue
+    let bits := width written w.pointerBits
+    let f := w.files[a.file]!.src
+    let payload := (f.child a.node "VariantList").any fun l => (f.nodes l).any fun v =>
+      (f.child v "TupleType").any fun tt => (f.nodes tt).any (!logicalTy w a.file ·)
+    let tags := 2 ^ (if signed then bits - 1 else bits)
+    if !f.has a.node "Extern" || bits > 64 || a.variants.isEmpty || a.variants.size > tags ||
+        (payload && !c) then
+      out := out.modify si fun r => { r with errors := r.errors.push ("P0296", g.line tag) }
   for (_, a) in w.adts.toList do
     let (ci, _) := w.structSpecs.getD (a.file, a.node) (a.file, a.node)
     if !skipped ci then

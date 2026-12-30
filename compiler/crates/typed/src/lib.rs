@@ -190,6 +190,10 @@ pub struct TyParam {
     /// of the parameter is a logical value (`types.logical`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logical: bool,
+    /// The parameter of std's `Foreign`, which may stand for a foreign object
+    /// (`foreign.object.foreign`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub maybe_foreign: bool,
     /// `const N: usize`: its arguments are [`Ty::Const`]
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -416,6 +420,11 @@ pub struct StructDecl {
     pub ambient: bool,
     #[serde(default)]
     pub c_abi: bool,
+    /// The type of an object that foreign code makes
+    /// (`foreign.object.foreign`): its fields are logical, and are not all
+    /// there is to it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub foreign_object: bool,
     /// `foundation::perm::Merged` (`perm.merged`): its two fields,
     /// [`LEFT_SIDE`] and [`RIGHT_SIDE`], may be one place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -465,6 +474,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub type_params: Vec<TyParam>,
     pub variants: Vec<(String, Vec<FieldDecl>)>,
+    /// The type of an `extern enum`'s tag (`layout.repr.tag`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<IntTy>,
     pub logical: bool,
     /// Declared `Copy`, as for a struct.
     #[serde(default)]
@@ -1608,6 +1620,12 @@ pub enum Ty {
         needs: Vec<(Mode, TyId)>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         gives: Vec<TyId>,
+    },
+    /// `extern fn(P1, .., Pn) -> R` (`fn.pointer.extern`)
+    ExternFn {
+        modes: Vec<Mode>,
+        params: Vec<TyId>,
+        ret: TyId,
     },
     Closure(PathId),
     // Logical types.

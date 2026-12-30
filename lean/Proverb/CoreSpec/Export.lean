@@ -196,22 +196,21 @@ instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson 
 deriving instance ToJson, FromJson for Stmt, NeedsParam, TyParam, Result
 
 /-- A type parameter not bounded `Phantom` or not marked `?Send` is written
-without that field, as is one that is not a const parameter, so programs that use neither keep
-their form. -/
+without that field, as is one that is not a const parameter or stands for no
+foreign object, so programs that use none of these keep their form. -/
 instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyParam Tm L) where
   toJson q := match instToJsonTyParam.toJson q with
     | .obj kvs =>
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
-      .obj (if q.const then kvs else kvs.erase "const")
+      let kvs := if q.const then kvs else kvs.erase "const"
+      .obj (if q.maybeForeign then kvs else kvs.erase "maybeForeign")
     | j => j
 
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (TyParam Tm L) where
   fromJson? j := match j with
-    | .obj kvs =>
-      let default (kvs : Std.TreeMap.Raw String Json compare) (k : String) :=
-        if kvs.contains k then kvs else kvs.insert k (.bool false)
-      instFromJsonTyParam.fromJson? (.obj (default (default (default kvs "phantom") "maybeLocal") "const"))
+    | .obj kvs => instFromJsonTyParam.fromJson? (.obj (["phantom", "const", "maybeForeign", "maybeLocal"].foldl (init := kvs)
+        fun kvs f => if kvs.contains f then kvs else kvs.insert f (.bool false)))
     | _ => instFromJsonTyParam.fromJson? j
 
 -- derived after the type parameter instances above, so a signature's
@@ -395,6 +394,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.proofs.isEmpty then kvs.erase "proofs" else kvs
       let kvs := if s.proofIndices.isEmpty then kvs.erase "proofIndices" else kvs
       let kvs := if s.phantom then kvs else kvs.erase "phantom"
+      let kvs := if s.foreign then kvs else kvs.erase "foreign"
       let kvs := if s.align.isSome then kvs else kvs.erase "align"
       let kvs := if s.merged then kvs else kvs.erase "merged"
       let kvs := if s.derivedDrop then kvs else kvs.erase "derivedDrop"
@@ -409,6 +409,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "proofs" then kvs else kvs.insert "proofs" (.arr #[])
       let kvs := if kvs.contains "proofIndices" then kvs else kvs.insert "proofIndices" (.arr #[])
       let kvs := if kvs.contains "phantom" then kvs else kvs.insert "phantom" (.bool false)
+      let kvs := if kvs.contains "foreign" then kvs else kvs.insert "foreign" (.bool false)
       let kvs := if kvs.contains "align" then kvs else kvs.insert "align" .null
       let kvs := if kvs.contains "merged" then kvs else kvs.insert "merged" (.bool false)
       let kvs := if kvs.contains "derivedDrop" then kvs else kvs.insert "derivedDrop" (.bool false)
@@ -426,6 +427,7 @@ instance : ToJson EnumDecl where
     (if d.derivedDrop then [("derivedDrop", toJson true)] else []) ++
     (if d.linear then [("linear", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
+    (d.tag.elim [] fun t => [("tag", toJson t)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where
@@ -444,6 +446,7 @@ instance : FromJson EnumDecl where
              derivedDrop := ← opt "derivedDrop" false
              linear := ← opt "linear" false
              union := ← opt "union" false
+             tag := ← opt "tag" none
              phantom := ← opt "phantom" false }
 deriving instance ToJson, FromJson for BoundDecl
 deriving instance ToJson, FromJson for ScalarAlign
