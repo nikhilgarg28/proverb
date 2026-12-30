@@ -169,3 +169,289 @@ fn encode_then_decode(input: &[u8], block: &mut [u8], out: &mut [u8])
             roundtrip(src, bytes, dst, model!(n), _, _, _, _)
         };
 }
+
+use super::extension::{LongBlock, Extended};
+
+// At a given output position, which byte belongs here?
+prop CodeByte(data: Bytes, src: Nat, rem: Nat, j: Nat, value: Nat) {
+    Byte => {
+        (j === 0 ==> value === 240) && (1 <= j ==> j + 1 < src ==> value === 255)
+            && (j + 1 === src ==> value === rem)
+            && forall |i: Nat|
+                j === src + i ==> i < length(data) ==> value === u8::model(read_at(data, i, _))
+    }
+}
+
+fn byte(input: &[u8], src: usize, rem: u8, j: usize) -> (x: u8)
+    needs(@(2 <= src), @(j < src + input.len()))
+    gives(@CodeByte(snapshots(snap!(input)), src, rem, j, x))
+{
+    let data = snapshots(snap!(input));
+    let _len: @(length(data) === input.len()) = _;
+    if j == 0 {
+        let _h: @CodeByte(data, src, rem, j, 240) = CodeByte::Byte @ (
+            |_h| _,
+            |_h, _z| unreachable(_),
+            |_eq| unreachable(_),
+            |_i, _eq, _lt| unreachable(_),
+        );
+        return 240;
+    }
+    if j < src {
+        if j + 1 < src {
+            let _h: @CodeByte(data, src, rem, j, 255) = CodeByte::Byte @ (
+                |_h| unreachable(_),
+                |_h, _z| _,
+                |_eq| unreachable(_),
+                |_i, _eq, _lt| unreachable(_),
+            );
+            return 255;
+        }
+        let _end: @(j + 1 === src) = _;
+        let _h: @CodeByte(data, src, rem, j, rem) = CodeByte::Byte @ (
+            |_h| unreachable(_),
+            |_h, _z| unreachable(_),
+            |_eq| _,
+            |_i, _eq, _lt| unreachable(_),
+        );
+        return rem;
+    }
+    let k = j - src;
+    let x = input[k];
+    let _at: @(x === u8::model(read_at(data, k, _))) = _;
+    let payload: @(
+        forall |i: Nat| j === src + i ==> i < length(data) ==> x === u8::model(read_at(data, i, _))
+    ) =
+        |i, _eq, _lt| {
+            let _same: @(i === k) = _;
+            let moved: @(i < length(data) ==> x === u8::model(read_at(data, i, _))) =
+                std::logical::subst(
+                    std::logical::sym(_same),
+                    |p: Nat| p < length(data) ==> x === u8::model(read_at(data, p, _)),
+                    |_b| _at,
+                );
+            moved(_lt)
+        };
+    let _h: @CodeByte(data, src, rem, j, x) = CodeByte::Byte @ (
+        |_h| unreachable(_),
+        |_h, _z| unreachable(_),
+        |_eq| unreachable(_),
+        payload,
+    );
+    x
+}
+
+fn encode_long(input: &[u8], block: &mut [u8])
+    needs(
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+    gives(@LongEncoding(snapshots(snap!(final!(block))), snapshots(snap!(input))))
+{
+    let src = block.len() - input.len();
+    let full = src - 2;
+    let _low: @(15 + 255 * full <= input.len()) = _;
+    let _high: @(input.len() < 15 + 255 * full + 255) = _;
+    let span = 15 + 255 * full;
+    let rem = (input.len() - span) as u8;
+    let _small: @(rem < 255) = _;
+    let _sum: @(input.len() === 15 + 255 * full + rem) = _;
+    let data = snapshots(snap!(input));
+    let _size: @(length(data) === input.len()) = _;
+    use std::logical::{kept, written, subst, congr, sym};
+    let mut i = 0usize;
+    let mut width: @(block.len() === src + input.len()) = _;
+    let mut code: @(
+        forall |j: Nat| j < i ==> j < block.len() ==> CodeByte(data, src, rem, j, block[j])
+    ) =
+        |_j, _lt, _b| unreachable(_);
+    while i < block.len() {
+        let previous = code;
+        let old = snapshots(snap!(block));
+        let _length: @(length(old) === src + input.len()) = _;
+        let at = model!(i);
+        let value = byte(&input, src, rem, i);
+        let here: @CodeByte(data, src, rem, at, value) = _;
+        let v = snap!(value);
+        block[i] = value;
+        width = _;
+        i += 1;
+        code = |j: Nat, _lt, _b| {
+            if decide!(j < at) {
+                let keep: @(read_at(snapshots(snap!(block)), j, _) === read_at(old, j, _)) =
+                    kept(old, at, |_u: Snap<u8>| v, j)(_, _, _);
+                subst(
+                    sym(congr(keep, |b: Snap<u8>| u8::model(b))),
+                    |n: Nat| CodeByte(data, src, rem, j, n),
+                    previous(j, _, _),
+                )
+            } else {
+                let same: @(at === j) = _;
+                let write: @(read_at(snapshots(snap!(block)), at, _) === v) =
+                    written(old, at, |_u: Snap<u8>| v)(_, _);
+                let entry: @CodeByte(data, src, rem, at, block[at]) =
+                    subst(
+                        sym(congr(write, |b: Snap<u8>| u8::model(b))),
+                        |n: Nat| CodeByte(data, src, rem, at, n),
+                        here,
+                    );
+                let moved: @(j < block.len() ==> CodeByte(data, src, rem, j, block[j])) =
+                    subst(
+                        same,
+                        |p: Nat| p < block.len() ==> CodeByte(data, src, rem, p, block[p]),
+                        |_in| entry,
+                    );
+                moved(_b)
+            }
+        };
+    }
+    let bytes = snapshots(snap!(block));
+    let _length: @(length(bytes) === src + input.len()) = _;
+    let last: Nat = model!(full) + 1;
+    let b: @(last < length(bytes)) = _;
+    let a: @(0 < length(bytes)) = _;
+    let CodeByte::Byte @ (first, _, _, _) = code(0, _, _);
+    let tag: @(u8::model(read_at(bytes, 0, a)) === 240) = first(_);
+    let final_byte: @CodeByte(data, src, rem, last, block[last]) = code(last, _, _);
+    let CodeByte::Byte @ (_, _, end, _) = final_byte;
+    let rest: @(rem === u8::model(read_at(bytes, last, b))) = sym(end(_));
+    let more: @(
+        forall |j: Nat|
+            1 <= j
+                ==> j < last
+                    ==> forall |g: @(j < length(bytes))| u8::model(read_at(bytes, j, g)) === 255
+    ) =
+        |j: Nat, lo, _hi, _g| {
+            let full_byte: @CodeByte(data, src, rem, j, block[j]) = code(j, _, _);
+            let CodeByte::Byte @ (_, marker, _, _) = full_byte;
+            marker(lo, _)
+        };
+    let payload: @(
+        forall |k: Nat|
+            k < length(data)
+                ==> u8::model(read_at(bytes, src + k, _)) === u8::model(read_at(data, k, _))
+    ) =
+        |k: Nat, lt| {
+            let literal: @CodeByte(data, src, rem, src + k, block[src + k]) =
+                code(model!(src) + k, _, _);
+            let CodeByte::Byte @ (_, _, _, copy) = literal;
+            copy(k, _, lt)
+        };
+    let complete: @Extended(bytes, 1, 15, src, length(data)) = Extended::Final(
+        last,
+        b,
+        model!(rem),
+    ) @ (_, _, _, rest, _small, _, _, more);
+    let hi: @(u8::model(read_at(bytes, 0, a)) >> 4 === 15) = prove!(_)
+        by |g: std::proof::Goal| g.search(names!());
+    let encoded: @LongBlock(bytes, length(data), src, length(data)) = LongBlock::Fits(a) @ (
+        hi,
+        complete,
+        _,
+        _,
+    );
+    let _sent: @LongEncoding(bytes, data) = LongEncoding::Encoded(model!(src), a) @ (
+        tag,
+        encoded,
+        _,
+        payload,
+    );
+}
+
+// The data argument is logical. Recovery only needs the block at runtime.
+fn unpack_long<data: Bytes>(block: &[u8], out: &mut [u8]) -> (n: usize)
+    needs(@LongEncoding(snapshots(snap!(block)), data), @(length(data) <= out.len()))
+    gives(
+        @(n === length(data)),
+        @(n <= final!(out).len()),
+        @(forall |i: Nat| i < length(data) ==> final!(out)[i] === u8::model(read_at(data, i, _))),
+    )
+{
+    let bytes = snapshots(snap!(block));
+    let cap = out.len();
+    let _size: @(length(bytes) === block.len()) = _;
+    let given: @LongEncoding(bytes, data) = _;
+    match decode(&block, &mut out) {
+        None => {
+            let no: @(forall |at: Nat| forall |count: Nat| !LongBlock(bytes, cap, at, count)) = _;
+            let bad: @(!LongEncoding(bytes, data)) =
+                |encoded| {
+                    let LongEncoding::Encoded(src, _b) @ (
+                        _token,
+                        literal,
+                        _end,
+                        _payload,
+                    ) = encoded;
+                    let LongBlock::Fits(b) @ (tag, extended, width, _) = literal;
+                    let valid: @LongBlock(bytes, cap, src, length(data)) = LongBlock::Fits(b) @ (
+                        tag,
+                        extended,
+                        width,
+                        _,
+                    );
+                    no(src, length(data), valid)
+                };
+            std::ops::unreachable(bad(given))
+        },
+        Some(n) => {
+            let read: @(
+                forall |at: Nat|
+                    forall |count: Nat|
+                        LongBlock(bytes, cap, at, count)
+                            ==> n === count
+                                && forall |i: Nat|
+                                    i < n
+                                        ==> i < out.len()
+                                            ==> at + i < block.len() ==> out[i] === block[at + i]
+            ) = _;
+            let success: @(
+                LongEncoding(bytes, data)
+                    ==> n === length(data) && n <= out.len()
+                        && forall |i: Nat|
+                            i < length(data) ==> out[i] === u8::model(read_at(data, i, _))
+            ) =
+                |encoded| {
+                    let LongEncoding::Encoded(src, _b) @ (_token, literal, _end, payload) = encoded;
+                    let LongBlock::Fits(b) @ (tag, extended, width, _) = literal;
+                    let valid: @LongBlock(bytes, cap, src, length(data)) = LongBlock::Fits(b) @ (
+                        tag,
+                        extended,
+                        width,
+                        _,
+                    );
+                    let _run = read(src, length(data), valid);
+                    let _size: @(n === length(data)) = _;
+                    let copied: @(
+                        forall |i: Nat|
+                            i < n
+                                ==> i < out.len()
+                                    ==> src + i < block.len() ==> out[i] === block[src + i]
+                    ) = _;
+                    let _same: @(
+                        forall |i: Nat|
+                            i < length(data) ==> out[i] === u8::model(read_at(data, i, _))
+                    ) =
+                        |i, lt| std::logical::trans(copied(i, _, _, _), payload(i, lt));
+                    _
+                };
+            let _all = success(given);
+            return n # (_, _, _);
+        },
+    }
+}
+
+fn long_roundtrip(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        @(input.len() <= out.len()),
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+{
+    encode_long(&input, &mut block);
+    let data = snapshots(snap!(input));
+    let n = unpack_long<data>(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i]);
+}

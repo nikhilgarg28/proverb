@@ -8,7 +8,10 @@ through the root's child array. All keys live in leaves.
 Read the two scenarios at the bottom of the [spec](src/spec.prvb) first.
 The [implementation](src/impl.prvb) supplies the proofs and the scanner.
 The [index](src/index.prvb) handles descent and rebalancing.
+[Pages](src/pages.prvb) connects array reads to stored keys.
+[Order](src/order.prvb) tracks the qualifying keys as the cursor moves.
 
+- `singleton(key)` constructs an ordered tree containing just that key.
 - `new()` starts with one empty leaf. `contains` tests membership and
   `leaves` reports the number of active pages.
 - `insert` returns `Some(true)` on insertion and `Some(false)` on a
@@ -31,11 +34,21 @@ of operations, for arbitrary slice lengths, contents and valid cuts.
 The original leaf retains inactive bytes after a split. The proof relies
 only on its active prefix.
 
-Every scan result lies in the requested half-open interval. In particular,
-two scans meeting at a pivot cannot return a key in common. These facts
-hold on return. Global tree ordering, the set of keys recovered after
-updates, and completeness of scans are checked by [tests](tests/index.prvb).
-The [diary](DIARY.md) shows a boundary mistake that passed the proofs.
+Every scan result lies in the requested half-open interval and occurs in
+a used slot of an active leaf. Two scans meeting at a pivot cannot
+return a key in common.
+
+Given [`Ordered`](src/spec.prvb#L73), a caller also gets the exact
+strictly increasing prefix. Each eligible key occurs in the output or
+the buffer is full of smaller keys. The [one-slot client](tests/index.prvb#L190)
+uses this to prove that any eligible key forces success with the
+minimum. For an arbitrary key below `high`, [`find_only`](tests/index.prvb#L254)
+builds a singleton and proves an exact `Some(key)` answer.
+
+There is no ordering obligation at the call site. The proof of ordering
+is needed to use the stronger result. Maintaining that ordering and the
+set of keys through arbitrary insertions and removals is still covered
+by [tests](tests/index.prvb). See the [diary](DIARY.md#the-first-eligible-keys).
 
 ## Checks
 

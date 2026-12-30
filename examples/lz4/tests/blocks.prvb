@@ -184,3 +184,52 @@ fn two_encodings() needs(Abort) {
     }
     assert(decode(&short[..], &mut a[..13]).is_none());
 }
+
+// The client does not look inside LongEncoding or know the decoder's loop
+// invariants. Its only size restriction is the space needed by the wire format.
+fn check_long(input: &[u8], block: &mut [u8], out: &mut [u8])
+    needs(
+        &Abort,
+        @(input.len() <= out.len()),
+        @(input.len() + 2 <= block.len()),
+        @(15 + 255 * (block.len() - input.len() - 2) <= input.len()),
+        @(input.len() < 15 + 255 * (block.len() - input.len() - 2) + 255),
+    )
+{
+    use lz4::api::{encode_long, unpack_long};
+    encode_long(&input, &mut block);
+    let data = snapshots(snap!(input));
+    let n = unpack_long<data>(&block, &mut out);
+    prove!(n === input.len());
+    prove!(forall |i: Nat| i < input.len() ==> out[i] === input[i]);
+    assert(n == input.len());
+    let mut i = 0usize;
+    while i < n {
+        assert(out[i] == input[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn extension_boundaries() needs(Abort) {
+    let mut input = [42u8; 525];
+    input[0] = 0;
+    input[14] = 255;
+    input[269] = 7;
+    input[524] = 91;
+    let mut block = [0x55u8; 529];
+    let mut out = [0xa5u8; 526];
+    check_long(&input[..15], &mut block[..17], &mut out[..15]);
+    assert(block[0] == 0xf0 && block[1] == 0);
+    check_long(&input[..269], &mut block[..271], &mut out[..269]);
+    assert(block[0] == 0xf0 && block[1] == 254);
+    check_long(&input[..270], &mut block[..273], &mut out[..270]);
+    assert(block[1] == 255 && block[2] == 0);
+    check_long(&input[..524], &mut block[..527], &mut out[..524]);
+    assert(block[1] == 255 && block[2] == 254);
+    check_long(&input[..], &mut block[..], &mut out[..]);
+    assert(block[1] == 255 && block[2] == 255 && block[3] == 0);
+    assert(out[524] == 91 && out[525] == 0xa5);
+    assert(decode(&block[..], &mut out[..524]).is_none());
+    assert(decode(&block[..3], &mut out[..]).is_none());
+}

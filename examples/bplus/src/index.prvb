@@ -1,5 +1,7 @@
 use super::{Child, Tree};
-use super::api::{merge, split};
+use super::api::{merge, split, Ordered, Slot};
+use super::pages::{child, Found};
+use std::logical::Model;
 
 fn empty() -> Child {
     Child { fence: 0, used: 0, keys: [0u32; 8] }
@@ -13,20 +15,44 @@ pub fn leaves(tree: &Tree) -> usize {
     tree.count
 }
 
-// Find the last separator <= key. The first child also covers the gap
-// before the current minimum. Inside a page use lower_bound.
+// Each time descent skips earlier pages it has compared this fence.
 pub(crate) fn descend(tree: &Tree, key: u32, n: usize) -> (i: usize)
-    needs(@(0 < n), @(n <= 16))
-    gives(@(i < n))
+    needs(@(0 < n), @(n <= 16), @(n === tree.count))
+    gives(
+        @(i < n),
+        @(
+            Ordered(model!(tree))
+                ==> forall |a: Nat, b: Nat, x: Nat|
+                    Slot(model!(tree), a, b, x) ==> key <= x ==> i <= a
+        ),
+    )
 {
+    let t = Tree::model(snap!(tree));
     let mut lo = 0usize;
     let mut hi = n;
     let mut bounds: @(lo < hi && hi <= n) = _;
+    let mut first: @(
+        Ordered(t) ==> forall |a: Nat, b: Nat, x: Nat| Slot(t, a, b, x) ==> key <= x ==> lo <= a
+    ) =
+        |_ok, _a, _b, _x, _slot, _lower| _;
     while lo + 1 < hi {
         let mid = (lo + hi) / 2;
         let _inside: @(lo < mid && mid < hi) = _;
-        if tree.root[mid].fence <= key {
+        let page = child(&tree, mid);
+        if page.fence <= key {
+            let row = Child::model(snap!(page));
+            let found: @Found(t, mid, row) = _;
+            let Found::Here @ (bound, eq) = found;
             lo = mid;
+            first = |ok, a: Nat, b, x, slot, _lower| {
+                if decide!(a < model!(mid)) {
+                    let Ordered::Pages @ (_, _, _, fence) = ok;
+                    let _before = fence(a, b, x, model!(mid), row, slot, _, _, bound, eq);
+                    unreachable(_)
+                } else {
+                    _
+                }
+            };
             bounds = _;
         } else {
             hi = mid;

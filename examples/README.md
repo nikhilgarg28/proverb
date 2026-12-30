@@ -13,8 +13,8 @@ different package can rely on. Run it from the repository root with
 | A generic API with opaque facts and public theorems | [Hash map](hashmap/) | Absence of the removed key after deletion |
 | Byte copies and overlapping matches | [LZ4](lz4/) | Acceptance of general compressed blocks |
 | A custom grammar and a proof about a selected field | [JSON](json/) | Which other valid inputs must be accepted beyond singleton counters |
-| Composing range and prefix proofs | [B+ tree](bplus/) | Whether scans skip eligible keys |
-| Failure conditions and preserving unrelated state | [Allocators](allocators/) | Which fitting block is chosen |
+| Composing range and prefix proofs | [B+ tree](bplus/) | Preservation of tree order after edits |
+| First fit and preserving unrelated state | [Allocators](allocators/) | Behavior across long sequences of mixed-size requests |
 
 Each directory has a `DIARY.md` with counterexamples. The
 [program guide](PROGRAMS.md) links to the proofs, measurements and

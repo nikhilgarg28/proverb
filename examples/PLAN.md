@@ -19,7 +19,7 @@ a reference test today without enabling the proposed language rule.
 | Slice snapshots and range proofs | [RFC 0181, #962][slices] | [#971][slice-build] · draft | The [three free calls](ranges/README.md#taking-the-lemmas-from-std) checked from std in the tree, LZ4 and allocator. The two conversions preserve exact elements. |
 | Logical range indexing | [RFC 0189, #995][ranges-rfc] | [#996][ranges-build] · draft | Explicit calls check the proposed obligations. Resolve [nested call growth][range-cost] before enabling brackets. |
 | Methods on proof receivers | [RFC 0182, #970][methods] | [#972][method-build] · draft | Free-lemma clients in two packages, including loss of a public lemma. Next, check the method form against the same obligations. |
-| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. The decoder can apply a named guarantee in either arm. Its intermediate conjunction still needs an annotation. |
+| Proof argument inference | [Existing RFC 0088, #317][inference] | [Build #974][inference-build] · draft, with small fixes in [#973][polish] | Nested results, named facts, block tails and proof fields now compose. [The decoder](lz4/inferred.patch) uses one named guarantee in both arms and infers both intermediate proofs. |
 | Mutable slice lengths | [RFC 0176, #940][len] | [#943][len-build] | [LZ4 retest](lz4/DIARY.md#which-length-proofs-can-go-away) replaced both mutable loop witnesses with one local fact. The signature still needs a bound. Removing the last fact took 187 seconds to fail. |
 
 ## Delivery order
@@ -78,10 +78,12 @@ the same cache.
 [Conditional evidence in the decoder](lz4/DIARY.md#using-the-same-guarantee-in-both-arms)
 now works on the draft. The kernel checks a transport along the
 constructor equation for the matched result. Taking another guarantee,
-overwriting the result or mutating the output all fail. The [remaining
-annotation](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-argument-through-inferred-conjunction.md)
-tells the next lemma what the right conjunct says before the compiler
-adds its internal premise.
+overwriting the result or mutating the output all fail. The [shorter version](lz4/DIARY.md#removing-both-intermediate-proof-types)
+also checks with `let all = read(room);` and `let copy = right(all);`.
+The compiler preserves the written arity of the right conjunct, so
+an explicit premise still requires a proof. [The closure fix](https://github.com/nikhilgarg28/proverb/blob/codex/example-polish/issues/proof-closure-arithmetic.md)
+in [#973][polish] takes the type of an arithmetic index from the immediate
+quantifier in a binding, function result or constructor.
 
 A separate test recovers 16
 distinct logical parameters for a lemma whose result just says `true`.
@@ -210,17 +212,26 @@ public operations separate from any private representation lemma.
 |---|---|
 | Hash map | [Proved for unequal keys](hashmap/DIARY.md#keeping-another-key-readable), including colliding deletions. Absence of a removed key needs a separate law and a condition on duplicates. |
 | JSON | [Proved for singleton counters](json/DIARY.md#making-success-part-of-the-spec) with room for the digits. The external caller also constructs requests independently. |
-| LZ4 | Decoding every successful encoding recovers the input. Test general valid blocks too. Multiple encodings can represent the same bytes. |
-| B+ tree | Every eligible key appears exactly once in the scan, in order and subject to the result limit. |
-| Allocator | Name the placement policy and show that an earlier fitting block cannot be skipped if first fit is promised. |
+| LZ4 | [Proved for both encoders](lz4/DIARY.md#a-round-trip-for-every-literal-length) at every fitting input length. Compressed blocks with matches still need acceptance tests. |
+| B+ tree | [Proved the exact prefix](bplus/DIARY.md#the-first-eligible-keys) on ordered trees. The singleton constructor supplies the ordering proof. General updates still need to preserve it. |
+| Allocator | [Proved first fit](allocators/DIARY.md#proving-first-fit) for every permitted width. A client can use a released block to bound the next result. |
 
 ### 6. Evaluate proof tests and specification mutation
 
 [The scenario runner](PROGRAMS.md#checking-the-scenarios) now compares
-all eight functions outside ten proof blocks. A deletion to `Empty`
+all ten functions outside eleven proof blocks. A deletion to `Empty`
 used to pass the verifier and fail the client. It now fails at the proof
 of passage through the changed slot. A second mutation leaves the
 deleted entry in place. That still verifies and fails a client.
+The tree rejects an invented key at the leaf read and a skipped
+lower endpoint at the skip proof. Withholding either membership or
+prefix coverage breaks the one-slot caller. Refusing to split still
+verifies and fails a test that spans pages.
+The allocator now rejects a later fit at the return. Withholding
+the ordering guarantee alone breaks the first-fit scenario.
+LZ4 now checks a scenario without holes. Withholding the public
+byte guarantee breaks that client at its second claim. Cutting off
+an extension after one 255 fails inside the length reader.
 For JSON, returning `None` unconditionally now fails at verification.
 Restricting this refusal to nonempty keys after the counter reader
 misses still passes verification and fails a duplicate-key test. The
@@ -293,8 +304,8 @@ can handle several holes and has **one** elapsed time.
 |---|---:|---:|---:|---:|---|
 | JSON | 37 | 34 | 705 | 489 / 773 | [`quad`](json/src/strings.prvb#L262) |
 | Map | 35 | 11 | 139 | 72 / 131 | [`probe`](hashmap/src/lib.prvb#L208) |
-| Tree | 21 | 18 | 271 | 119 / 313 | [`copy_keys`](bplus/src/impl.prvb#L63) |
-| Allocator | 23 | 11 | 236 | 132 / 290 | [`paint`](allocators/src/impl.prvb#L227) and `take` |
+| Tree | 21 | 18 | 271 | 119 / 313 | [`copy_keys`](bplus/src/impl.prvb#L80) |
+| Allocator | 23 | 11 | 236 | 132 / 290 | [`paint`](allocators/src/impl.prvb#L251) and `take` |
 | LZ4 | 11 | 7 | 258 | 112 / 329 | [`unpack`](lz4/src/impl.prvb#L127) |
 
 The four underscores in JSON's `Hex::Digit` had four distinct byte

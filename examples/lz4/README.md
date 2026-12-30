@@ -13,24 +13,32 @@ requires a positive distance into the available history and enough space
 for the whole match. The proof also preserves the history and relates
 every newly written byte to the one at the given distance.
 
-## A spec for short literal blocks
+## A spec for literal blocks of any length
 
-The [spec](src/spec.prvb) pairs a short encoder with an infallible call
-to the existing decoder. Its [implementation](src/impl.prvb) proves that
-decoding recovers every input byte for lengths 0 through 14, given a block
-buffer exactly one byte longer and sufficient output space. A
-[client](tests/blocks.prvb#L130) applies the theorem and tests both limits.
-Two distinct blocks can decode to the same bytes.
+The [spec](src/spec.prvb) and [implementation](src/impl.prvb) prove
+that encoding then decoding recovers the original length and every
+input byte. Give the encoder a block of exactly the size below and
+the decoder room for the original payload. Both wrappers call the
+general [decoder](src/lib.prvb#L267).
+
+| Payload size `n` | Block size | Encoder | Wrapper |
+|---|---|---|---|
+| 0 through 14 | `1 + n` | `encode_short` | `unpack` |
+| 15 and above | `2 + n + floor((n - 15) / 255)` | `encode_long` | `unpack_long<data>` |
+
+The [client](tests/blocks.prvb#L190) passes `data` as a logical snapshot.
+There is no extra runtime argument. See [the diary](DIARY.md#a-round-trip-for-every-literal-length)
+for the effect of changing one quantified bound in the spec.
 
 ## Checked guarantees
 
-On success [decode](src/lib.prvb#L192) returns a count within the original
+On success [decode](src/lib.prvb#L267) returns a count within the original
 capacity and a [derivation](src/block.prvb) relating the whole input to
 the output prefix. It covers tokens, extension bytes, literals, offsets,
 overlapping matches and terminal restrictions. A [client](tests/blocks.prvb)
 uses the proof to identify the last byte of a nonempty result.
 
-For a single short literal run with enough room, the client also proves
+For a single final literal run with enough room, the client also proves
 success and equality of every output byte to its corresponding literal.
 General acceptance of compressed blocks remains a test obligation.
 The [diary](DIARY.md) includes failed proofs, deliberate mistakes and
@@ -51,10 +59,14 @@ and short buffers, malformed offsets, truncation and terminal restrictions.
 The optional [comparison](compare.py) needs Python 3.9+ and the system
 liblz4 shared library. It asks the library to compress 21 deterministic inputs
 and generates Proverb tests in a temporary package to check each decoded
-length and byte. The benchmark has no liblz4 dependency.
+length and byte. Ten more cases compare the encoded bytes to literal
+blocks constructed in Python and decoded with liblz4. The benchmark
+has no liblz4 dependency.
 
 Try these changes separately in a scratch copy to see what each check catches.
 
+- Stop reading an extended length after the first 255. The proof of
+  refusal fails with P0312.
 - Remove the `distance == 0` guard. The call to `expand` fails with P0312.
 - Return five for short matches in `tail_required`. The twelve-byte
   condition fails with P0312.

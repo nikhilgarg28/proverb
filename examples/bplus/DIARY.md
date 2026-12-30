@@ -2,19 +2,19 @@
 
 ## Two different meanings of "the keys survived"
 
-I started with the [page scenario](src/spec.prvb#L59). Split a full page
+I started with the [page scenario](src/spec.prvb#L134). Split a full page
 at any interior position, then put the two parts back together. A caller
 should be able to choose any rank and recover the original key there.
 This even makes sense for a page full of duplicate keys, so I didn't ask
 the proof to assume sortedness or uniqueness.
 
 The shortest useful model I found was `Run`. It says two slices contain
-the same sequence at specified offsets. The [split](src/impl.prvb#L100)
+the same sequence at specified offsets. The [split](src/impl.prvb#L116)
 leaves the prefix in place. The merge needs two promises. It preserves
 that prefix and copies the right sibling after it. With only the copy
 promise, a merge that overwrote the first key could still pass.
 
-The [public theorem](src/impl.prvb#L155) handles the two sides of the cut.
+The [public theorem](src/impl.prvb#L172) handles the two sides of the cut.
 For a rank in the right half, subtract the cut, follow the two copies
 and translate back to the original rank. I liked being able to hand that
 proof to [a separate caller](tests/index.prvb#L1-L39). It gets the actual
@@ -37,14 +37,14 @@ example here uses the existing list primitives.
 
 ## How much can two scans tell us?
 
-I wanted a property of the public tree itself. [Partition](src/spec.prvb#L74)
+I wanted a property of the public tree itself. [Partition](src/spec.prvb#L149)
 scans `[0, pivot)` and `[pivot, high)` into unrelated buffers. Every key
 in the first result is strictly smaller than every key in the second,
 even if a buffer fills halfway through a leaf.
 
 Writing the scenario took two calls and one quantified comparison.
 Proving the scanner contract took more work. After each write I had to
-keep the interval proof for every earlier element. [extend](src/impl.prvb#L184)
+keep the interval proof for every earlier element. [extend](src/impl.prvb#L201)
 handles the logical update and `push` connects it to the physical one.
 In the first attempt P0200 pointed at the outer closure. I got a useful
 error location by extracting a logic function with explicit index bounds.
@@ -141,7 +141,7 @@ two equal arrays at runtime still visits every element.
 
 ## Carrying a bound through a branch
 
-I retested [the descent](src/index.prvb#L18) on
+I retested [the descent](src/index.prvb#L19) on
 [#973 at `e0a30a909`](https://github.com/nikhilgarg28/proverb/commit/e0a30a909ab92c259d608a514c598b2a76b80bd7).
 After the lower arm writes `lo = mid`, the useful comparison is
 `mid < hi`. After the upper arm writes `hi = mid`, it is `lo < mid`.
@@ -186,7 +186,162 @@ failed at exactly that proof. Passing the preserved prefix instead of
 the second copy to `compose` failed too. All four tests passed after
 repair. The split and merge entry produced identical C.
 
-## Measurements
+## Proving scan membership
+
+I replaced the value being written by `low`. The old proof passed.
+The bounds held and adjacent scans still had disjoint outputs. With a
+tree of even keys, scanning from 9 could return 9.
+
+My first fix also passed a bad experiment. I put `member(t, x) -> Prop`
+in the public signature and defined it privately. Replacing its body
+by `true` still verified the program and passed all five tests. The
+only signal was two unused parameters. The implementation could now
+choose what the property meant.
+
+The [spec](src/spec.prvb#L65) defines `Member` itself. Its witness
+names an active child of the root, a used slot in that child and the
+key read there. Both reads also need physical bounds. The spec names
+`Child`, so I made the type public and left its fields private. The
+[client](tests/index.prvb#L190) needs none of those details. It uses
+`hits(0, _)` and `bounds(0, _)` to justify returning the single key
+in its buffer. A successful result now means the tree stores that key.
+
+The two nested arrays took more work than the loop. A full slice of
+an array has the right contents, but its list of snapshots must be
+mapped through the element model. I needed to transport both the
+length and the particular read across the equality of the two lists.
+I could reuse `same_length` and `cell` for both arrays. Supplying
+`ModelOf<Child>` once was enough for the checker to infer both list
+arguments from the equality. The bound in `cell` depends on the list,
+so the proof quantifies over the bound before substituting.
+
+I had to name intermediate values. Using a field of a model call
+directly gave P0300. Binding the model to `tree` and using
+`tree.root` worked. A named `page_keys` let the read helper talk
+about the list without repeatedly expanding the model. Changing
+either read to slot zero then gave P0312 at its `from_slice` binding.
+
+The [runner](../check_scenarios.py) checks both sides of the contract.
+Writing `low` and claiming it was the stored value fails at the leaf
+read. Replacing just the membership guarantee by `true` lets the
+library check and breaks the outside caller at `Some(out[0])`. Both
+fail with P0312. Skipping the inclusive lower endpoint still verifies
+and fails the vector oracle. Even an empty scan satisfies membership.
+
+All five tests passed with incremental verification in both profiles,
+including queries on a tree built from twenty even keys. The local
+range patch passed all five too. In eight alternating pairs of
+single-threaded library checks against `7036d471c`, the median paired
+CPU cost rose by 40 ms fresh and 131 ms on an unchanged check.
+Individual fresh differences ranged from −269 to +187 ms. Unchanged
+checks reused 26/26 typed bodies, up from 21/21. The release benchmark
+object and executable were byte-identical.
+
+## The first eligible keys
+
+On `47cdf4609`, changing `low <= key` to `low < key` still passed.
+I wanted a guarantee strong enough to prove a minimum using just one
+slot. Requiring every eligible key to appear would be wrong. A scan of
+20 keys into four slots has to omit 16 of them.
+
+I kept the unconditional interval and membership facts and added one
+[conditional guarantee](src/spec.prvb#L120). If the tree is ordered,
+the output prefix is strictly increasing. For **each** eligible key
+`x`, [`Covered`](src/spec.prvb#L101) gives the caller one of two proofs.
+
+* `Hit(r)` identifies an actual rank below the returned count with value `x`.
+* `Full` says the count equals the buffer length and every returned
+  key is strictly smaller than `x`.
+
+So an empty buffer can omit everything. With one free slot it is
+impossible to omit any eligible key. Strict order rules out duplicates.
+Together these properties fix which prefix to return, even when full.
+
+The [ordering hypothesis](src/spec.prvb#L73) relates keys to physical
+positions, bounds the active slots and says that earlier leaves hold
+smaller keys than the next fence. It says nothing about scans. At each
+step of [binary descent](src/index.prvb#L19), I only have to explain
+why the pages being skipped cannot qualify. For the inner loop, using
+`8 * i + j` instead of comparing pairs of page and slot numbers made
+the arithmetic much easier.
+
+The useful [loop invariant](src/order.prvb#L9) quantifies over an
+arbitrary eligible slot. Behind the cursor, it has a rank and value
+in the result. Ahead of the cursor, it is larger than all previous
+results. I can instantiate this fact at the very key about to be
+written. That proves the write extends a strictly increasing sequence.
+The proof for an arbitrary slot then either carries a previous rank
+through `kept`, records the new rank or preserves the strict bound.
+Exiting at the upper limit or the last page rules out all remaining
+eligible slots. Exiting at capacity turns those slots into `Full`.
+
+### Can someone else use this?
+
+The [one-slot caller](tests/index.prvb#L190) uses only the public
+proofs. On an ordered tree, if there is any eligible key, the call
+succeeds and its answer is no larger than that key. To see why,
+consider a proposed key `x`. A hit must be at rank zero. In the full
+case the single output is strictly smaller. If no key was returned,
+neither proof is possible.
+
+I also wanted to know whether anyone could supply `Ordered`.
+[`singleton`](src/impl.prvb#L477) builds a tree for an arbitrary
+`u32` key and proves both ordering and exact membership. The outside
+[`find_only`](tests/index.prvb#L254) proves an answer of `Some(key)`
+for every `key < high`, with no ordering assumption left for its
+caller. It took explicit writes to expose the first array cells and a
+separate length fact to prove that index zero was readable.
+
+In this version, arbitrary `insert` and `remove` calls still give no
+preservation proof. I changed insertion to refuse every full leaf.
+The library still checked and `first_across_pages` failed on the ninth
+insertion. This is where the next state invariant is needed.
+
+### Proof arguments across a write
+
+The eight logical arguments of `emit` can be inferred. Keeping the
+specific names on either side of the write makes the difference.
+
+```proverb
+let old = snapshots(snap!(out));
+let before: @(Ordered(t) ==> Cursor(t, lo, hi, old, used, i, j)) = walk;
+let _ # (wrote, _, more) = push(&tree, &mut out, used, key, low, high);
+let appended: @Added(old, snapshots(snap!(out)), used, key) = wrote;
+let next = emit(t, before, slot, _, _, appended);
+```
+
+Using `walk` and `wrote` directly gave P0200 at the entire function on
+both `6537054ed` and [#974](https://github.com/nikhilgarg28/proverb/pull/974)
+at `047041ffb`. The [reduction](https://github.com/nikhilgarg28/proverb/blob/codex/build-proof-arguments/issues/proof-inference-across-write.md)
+separates those failures. In the outside caller I also needed to type
+the result of `exact(ok)` before unpacking `Prefix::First`.
+
+### Checking the stronger scan
+
+The [runner](../check_scenarios.py) rejects both inventing a key and
+skipping the inclusive endpoint. Weakening membership alone breaks the
+`Some` return. Weakening the prefix law alone breaks the proof for the
+empty answer. Both libraries still check before the client runs.
+In separate edits, stopping after one output, skipping the eighth
+slot, reversing the fence comparison and returning zero on one-page
+trees all failed with P0312.
+
+All six tests passed with incremental verification in both profiles.
+The optional range patch also passed all six. The release benchmark
+executable and object file were byte-identical to `d7bcd8be1`. That
+benchmark exercises ordinary updates and scans. It does not call the
+new constructor.
+
+In eight alternating pairs of single-threaded library checks, the median
+paired CPU cost over the membership version rose by 139 ms fresh and
+151 ms unchanged. Typed bodies went from 26 to 43, with full reuse on
+each unchanged check. I repeated the measurements separately after a
+run overlapping a debug compiler's std check showed a much noisier
++1,014 ms fresh and +211 ms unchanged. The extra checking here includes
+the new constructor, lemmas and proof obligations. Both programs used
+the same compiler.
+
+## Original measurements
 
 Five samples of `python3 examples/bench.py bplus --samples 5 --json` on
 the [shared setup](../PROGRAMS.md#measurements-for-04-and-05) gave a median
@@ -203,6 +358,7 @@ incremental verification passed and the C executable ran successfully.
 
 Run `python3 examples/check_scenarios.py --mutations --package bplus`
 from the repository root. On `6537054ed` the original passed and each
-omitted proof failed at its goal. The [mutated program](../check_scenarios.py)
-verified and `vector_oracle` failed.
-Changing the inclusive lower bound to a strict one skips eligible keys while every emitted key remains in range.
+omitted proof failed at its goal. The original mutation skipped
+the lower endpoint and failed `vector_oracle`. The [current runner](../check_scenarios.py)
+requires that mutation to fail verification and checks a separate fault
+in insertion against `first_across_pages`.

@@ -1,6 +1,6 @@
 --- a/examples/allocators/src/impl.prvb
 +++ b/examples/allocators/src/impl.prvb
-@@ -566,13 +566,28 @@
+@@ -592,13 +592,28 @@
  }
 
  fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
@@ -32,7 +32,7 @@
              fits(model!(width), _, _)
          };
      let Some(p) =
-@@ -596,9 +611,12 @@
+@@ -622,9 +637,12 @@
                  _,
              )
          };
@@ -41,7 +41,6 @@
 -            std::ops::unreachable(_)
 -        };
 -    prove!(base === 0);
--}
 +    let last = take(&mut tags, 64);
 +    prove!(last === Some(0))
 +        by {
@@ -50,10 +49,10 @@
 +                None => std::ops::unreachable(_),
 +            }
 +        };
-+}
+ }
 --- a/examples/allocators/src/spec.prvb
 +++ b/examples/allocators/src/spec.prvb
-@@ -153,10 +153,14 @@
+@@ -157,10 +157,14 @@
  // No allocation may strand bytes once it is released.
  #[cfg(false)]
  fn reclaim(width: u8) needs(@(0 < width), @(width <= 64)) {
@@ -70,7 +69,7 @@
      prove!(Fit(initial, 0, width))
          by {
              todo
-@@ -171,9 +175,9 @@
+@@ -175,9 +179,9 @@
          by {
              todo
          };
@@ -87,11 +86,11 @@
 --- a/examples/check_scenarios.py
 +++ b/examples/check_scenarios.py
 @@ -16,7 +16,7 @@
-     "lz4": {"encode_then_decode": 1},
+     "lz4": {"encode_then_decode": 1, "long_roundtrip": 0},
      "json": {"locate_then_emit": 1},
      "bplus": {"round_trip": 1, "partition": 1},
--    "allocators": {"two_sizes": 1, "reclaim": 2},
-+    "allocators": {"two_sizes": 1, "reclaim": 4},
+-    "allocators": {"two_sizes": 1, "reclaim": 2, "first_fit": 1},
++    "allocators": {"two_sizes": 1, "reclaim": 4, "first_fit": 1},
  }
  TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
  HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")

@@ -1,0 +1,43 @@
+--- a/examples/lz4/src/impl.prvb
++++ b/examples/lz4/src/impl.prvb
+@@ -81,4 +81,8 @@
+ }
+
++logic fn right<p: Prop, q: Prop>(_h: @(p && q)) -> @q {
++    prove!(q)
++}
++
+ fn unpack(input: &[u8], out: &mut [u8]) -> (size: usize)
+     needs(
+@@ -104,26 +108,13 @@
+     let cap = out.len();
+     let room: @Plain(bytes, cap) = Plain::Fits(b, model!(n)) @ (head, small, size, fits);
+-    match decode(&input, &mut out) {
++    let decoded # (_, read, _, _) = decode(&input, &mut out);
++    match decoded {
+         None => {
+-            let no: @(!Plain(bytes, cap)) = _;
+-            std::ops::unreachable(no(room))
++            std::ops::unreachable(read(room))
+         },
+         Some(size) => {
+-            let read: @(
+-                Plain(bytes, cap)
+-                    ==> (
+-                        size + 1 === input.len()
+-                            && forall |i: Nat|
+-                                i < size
+-                                    ==> i < out.len()
+-                                        ==> 1 + i < input.len() ==> out[i] === input[1 + i]
+-                    )
+-            ) = _;
+-            let _all = read(room);
++            let all = read(room);
+             let _size: @(size + 1 === input.len()) = _;
+-            let copy: @(
+-                forall |j: Nat|
+-                    j < size ==> j < out.len() ==> 1 + j < input.len() ==> out[j] === input[1 + j]
+-            ) = _;
++            let copy = right(all);
+             let data = snapshots(snap!(out));
+             let _length: @(out.len() === length(data)) = _;

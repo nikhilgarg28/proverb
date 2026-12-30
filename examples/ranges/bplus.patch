@@ -2,7 +2,7 @@
 +++ b/examples/bplus/src/impl.prvb
 @@ -1,2 +1,4 @@
 +use super::range_eq::{compose, join, at};
-+use std::logical::{read_at, Model};
++use std::logical::Model;
  use std::logical::{kept, written, congr, trans, sym, subst};
  use std::proof::Goal;
 @@ -8,8 +10,10 @@
@@ -208,10 +208,10 @@
 --- a/examples/bplus/src/spec.prvb
 +++ b/examples/bplus/src/spec.prvb
 @@ -1,16 +1,9 @@
- use super::Tree;
+ use super::{Tree, Child};
  pub use super::index::{new, leaves, insert, remove, contains};
--use std::logical::{List, Model, length, snapshots, read_at};
-+use std::logical::{List, length, snapshots};
+-use std::logical::{List, Model, ModelOf, length, snapshots, read_at};
++use std::logical::{List, ModelOf, length, snapshots, read_at};
 
  pub type Page = List<Snap<u32>>;
 
@@ -262,7 +262,7 @@
 +    joined: @(RangeEq(right, 0, after, cut, length(right))),
 +) -> @(RangeEq(before, 0, after, 0, length(before)));
 
- // Scan [low, high) in key order, stopping when the buffer fills.
+ // This constructor supplies both facts for an arbitrary key.
 @@ -64,5 +65,5 @@
      prove!(pivot === right[0]);
      merge(&mut leaf, cut, &right);
@@ -273,8 +273,8 @@
 --- a/examples/bplus/tests/index.prvb
 +++ b/examples/bplus/tests/index.prvb
 @@ -1,3 +1,3 @@
--use bplus::api::{split, merge, reassembled, Run, Page};
-+use bplus::api::{split, merge, reassembled, RangeEq, Page};
+-use bplus::api::{split, merge, reassembled, Run, Page, Member, Ordered, Prefix, Covered};
++use bplus::api::{split, merge, reassembled, RangeEq, Page, Member, Ordered, Prefix, Covered};
  use std::logical::{length, snapshots, Model, read_at};
 
 @@ -9,10 +9,10 @@

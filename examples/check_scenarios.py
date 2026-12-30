@@ -13,10 +13,10 @@ HERE = Path(__file__).resolve().parent
 # Pin the intended holes. Losing an entire template must fail the comparison.
 SCENARIOS = {
     "hashmap": {"overwrite": 2, "erase_other": 1},
-    "lz4": {"encode_then_decode": 1},
+    "lz4": {"encode_then_decode": 1, "long_roundtrip": 0},
     "json": {"locate_then_emit": 1},
     "bplus": {"round_trip": 1, "partition": 1},
-    "allocators": {"two_sizes": 1, "reclaim": 2},
+    "allocators": {"two_sizes": 1, "reclaim": 2, "first_fit": 1},
 }
 TEMPLATE = re.compile(rb"(?m)^#\[cfg\(false\)\]\nfn (\w+)\b")
 HOLE = re.compile(rb"(?m)^( +)by \{\n\1    (todo)\n\1\};")
@@ -82,8 +82,8 @@ def compare(package, spec, impl):
     return proofs
 
 
-# Each change is permitted by the current contracts and violates a separately
-# tested behavior. If a stronger contract catches one, revisit this expectation.
+# Each change used to verify and fail a separate client. Require a failure
+# at the precise proof obligation once a stronger contract catches it.
 MUTATIONS = {
     "hashmap": ("lib", "let marker: Slot<K, V> = Slot::Deleted;",
                 "if i == 0 { return Some(v); }\n            let marker: Slot<K, V> = Slot::Deleted;",
@@ -92,7 +92,9 @@ MUTATIONS = {
             "        if input.len() - pos < 2 {", "overlapping_match_and_exact_fit"),
     "json": ("impl", "let s = locate(&input, &key)?;", "if key.len() > 0 { return None; }\n"
              "    let s = locate(&input, &key)?;", "last_equal_key_wins"),
-    "bplus": ("impl", "if low <= key {", "if low < key {", "vector_oracle"),
+    # A full leaf can still split when the root has space.
+    "bplus": ("index", "if len > 8 {\n        return None;",
+              "if len >= 8 {\n        return None;", "first_across_pages"),
     # If this slot fits, prefer any later fit. A recursive hit has its own Grid proof.
     "allocators": ("impl", "if vacant(&tags, start, w) {", """if vacant(&tags, start, w) {
         if let Some(p) = find(&tags, start + w, w) {
@@ -164,6 +166,114 @@ def reject_always_none(driver, root):
     print("json always returning None rejected at the return", flush=True)
 
 
+def reject_cut_extension(driver, root):
+    """Stop after the first 255 even though another byte is required."""
+    path = root / "src" / "lib.prvb"
+    source = path.read_bytes()
+    guard = b"if pos >= input.len() {"
+    start = source.index(guard, source.index(b"fn read_length("))
+    edited = source[:start] + source[start:].replace(guard, b"if pos >= input.len() || n > 15 {", 1)
+    goal = edited.index(b"_no:", start)
+    require_rejection(driver, root, path, edited, goal)
+    print("lz4 premature rejection of extended lengths caught at the refusal", flush=True)
+
+
+def reject_length_only(driver, root):
+    """Weaken just the public byte guarantee and its matching implementation signature."""
+    spec = root / "src" / "spec.prvb"
+    path = root / "src" / "impl.prvb"
+    public = spec.read_bytes()
+    source = path.read_bytes()
+    post = b"        @(forall |i: Nat| i < length(data) ==> final!(out)[i] === u8::model(read_at(data, i, _))),\n"
+    result = b"return n # (_, _, _);"
+    if public.count(post) != 1 or source.count(post) != 1 or source.count(result) != 1:
+        raise ValueError("expected the byte guarantee and its proof slot")
+    edited = source.replace(post, b"").replace(result, b"return n # (_, _);")
+    goal = edited.index(b"prove!(forall", edited.index(b"fn long_roundtrip("))
+    spec.write_bytes(public.replace(post, b""))
+    require_rejection(driver, root, path, edited, goal)
+    spec.write_bytes(public)
+    print("lz4 length alone failed at the byte equality in long_roundtrip", flush=True)
+
+
+def reject_late_fit(driver, root, path, edited):
+    """Check both the private search and the public contract used by a caller."""
+    later = edited.index(b"return Some(p);", edited.index(b"let _next:"))
+    require_rejection(driver, root, path, edited, later)
+    print("allocators skipping a fitting block rejected at the later return", flush=True)
+
+    spec = root / "src" / "spec.prvb"
+    public = spec.read_bytes()
+    source = path.read_bytes()
+    post = b"""
+                    && forall |q: Nat|
+                        Grid(0, width, q) ==> Free(snapshots(snap!(tags)), q, width) ==> p <= q"""
+    if public.count(post) != 1 or source.count(post) != 1:
+        raise ValueError("expected the first-fit guarantee of take")
+    weaker = source.replace(post, b"")
+    goal = weaker.index(b"first: @(", weaker.index(b"fn first_fit("))
+    spec.write_bytes(public.replace(post, b""))
+    require_rejection(driver, root, path, weaker, goal)
+    spec.write_bytes(public)
+    print("allocators missing first-fit guarantee caught in first_fit", flush=True)
+
+
+def reject_bad_scans(driver, root):
+    """Require a stored value, the inclusive lower bound and both client proofs."""
+    path = root / "src" / "impl.prvb"
+    source = path.read_bytes()
+    start = source.index(b"let stored: @(key ===")
+    # Shadow the actual read. The replacement satisfies the lower bound
+    # but must still be justified by the same used slot.
+    edited = source[:start] + b"let key = low;\n            " + source[start:]
+    require_rejection(driver, root, path, edited, edited.index(b"prove!(_)", start))
+    print("bplus invented in-range value rejected at the leaf read", flush=True)
+
+    guard = b"if low <= key {"
+    if source.count(guard) != 1:
+        raise ValueError("expected the inclusive lower bound")
+    edited = source.replace(guard, b"if low < key {")
+    goal = edited.index(b"prove!(_)", edited.index(b"let _below: @(key < low)"))
+    require_rejection(driver, root, path, edited, goal)
+    print("bplus skipping the lower endpoint rejected at the skip proof", flush=True)
+
+    # Preserve arity and all other promises. The library must still check
+    # before we look for the missing fact in the independent caller.
+    spec = root / "src" / "spec.prvb"
+    public = spec.read_bytes()
+    manifest = root / "Proverb.toml"
+    client = root / "tests" / "index.prvb"
+    index = client.read_bytes()
+    for post, claim, label in [
+        (b"==> Member(model!(tree), final!(out)[j])", b"Some(out[0])", "membership"),
+        (b"==> Prefix(model!(tree), low, high, snapshots(snap!(final!(out))), written)",
+         b"_absent: @(", "prefix"),
+    ]:
+        if source.count(post) != 1 or public.count(post) != 1:
+            raise ValueError(f"expected the {label} guarantee of scan")
+        for file, content in [(spec, public), (path, source)]:
+            file.write_bytes(content.replace(post, b"==> true"))
+        subprocess.run([driver, "check", "--lib", "--manifest-path", manifest], check=True)
+        goal = index.index(claim, index.index(b"fn first_in_range("))
+        result = subprocess.run(
+            [driver, "test", "--manifest-path", manifest, "--test", "index", "--json"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        expect_rejection_at(result, client, goal)
+        spec.write_bytes(public)
+        path.write_bytes(source)
+        print(f"bplus missing {label} guarantee caught in first_in_range", flush=True)
+
+
+def expect_rejection_at(result, path, goal):
+    errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    if result.returncode != 1 or not any(
+        e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
+        for e in errors
+    ):
+        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
+
+
 def require_rejection(driver, root, path, edited, goal):
     source = path.read_bytes()
     path.write_bytes(edited)
@@ -171,12 +281,7 @@ def require_rejection(driver, root, path, edited, goal):
         [driver, "check", "--lib", "--manifest-path", root / "Proverb.toml", "--json"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
-    errors = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-    if result.returncode != 1 or not any(
-        e.get("code") == "P0312" and Path(e["file"]) == path and e["primary"]["start"] == goal
-        for e in errors
-    ):
-        raise RuntimeError(f"expected P0312 in {path} at {goal}, got\n{result.stdout}")
+    expect_rejection_at(result, path, goal)
     path.write_bytes(source)
 
 
@@ -193,9 +298,18 @@ def exercise(driver, package, proofs):
         omit_proofs(driver, root, proofs)
         if package == "hashmap":
             reject_empty_slot(driver, root)
+        if package == "lz4":
+            reject_cut_extension(driver, root)
+            reject_length_only(driver, root)
+        if package == "bplus":
+            reject_bad_scans(driver, root)
         if package == "json":
             reject_always_none(driver, root)
-        path.write_text(source.replace(original, replacement))
+        edited = source.replace(original, replacement)
+        if package == "allocators":
+            reject_late_fit(driver, root, path, edited.encode())
+            return
+        path.write_text(edited)
         check_client(driver, root, client, True)
         print(f"{package} mutation verified and {client} caught it", flush=True)
 

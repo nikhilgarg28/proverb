@@ -6,6 +6,7 @@ use allocators::api::{
     pool_size,
     reusable,
     Grid,
+    Free,
     reset,
     Fit,
 };
@@ -28,6 +29,11 @@ fn recycle(tags: &mut [u8], width: u8) -> (out: usize)
     let Some(q) =
         take(&mut tags, width) else {
             std::ops::unreachable(_)
+        };
+    prove!(q <= p)
+        by {
+            let first: @(forall |j: Nat| Grid(0, width, j) ==> Free(m, j, width) ==> q <= j) = _;
+            first(model!(p), _, _)
         };
     q
 }
