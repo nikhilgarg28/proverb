@@ -151,7 +151,7 @@ fn borrowed_reduction() needs(Abort) {
 fn generic_source<I: Iterator<Item = u32>>(mut it: I, limit: u32) -> bool
     needs(&I::Needs, &mut I::NeedsMut)
 {
-    it.any([& limit] |x| x == limit)
+    it.any([&limit] |x| x == limit)
 }
 
 #[test]
