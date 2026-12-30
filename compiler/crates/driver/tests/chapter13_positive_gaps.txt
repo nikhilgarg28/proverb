@@ -1,6 +1,5 @@
 allocator/global-is-ambient.accept.prvb P0312
 allocator/origin-alias-of-named.accept.prvb P0908
-const-item/const-static-text.accept.prvb P0100
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300
 fn-accessor/accessor-write-updates-model.accept.prvb P0230
@@ -129,7 +128,6 @@ perm-struct/remains-discardable.accept.prvb P0100
 range-loops/within-kept.accept.prvb P0312
 static-mut/static-mut-acquire.accept.prvb P0300
 text-lit/from-static.accept.prvb P0100
-text-lit/read-without-permission.accept.prvb P0100
 trust-conditional/conditional-result-perm.accept.prvb P0201
 type-numeric/aggregate-equality.accept.prvb P0300
 type-numeric/checked-shifts.accept.prvb P0312
@@ -142,7 +140,6 @@ type-numeric/rotate.accept.prvb P0312
 type-numeric/rotation-max-count.accept.prvb P0312
 type-numeric/unreached-unordered.accept.prvb P0300
 type-numeric/variant-order.accept.prvb P0312
-types-class/literal-struct.accept.prvb P0100
 types-class/structural-enum.accept.prvb P0017
 types-class/structural-written-eq.accept.prvb P0017
 types-groups/even-and-odd.accept.prvb P0326
@@ -161,16 +158,10 @@ types-param/linear-elements-consumed.accept.prvb P0300
 types-recursive/values-of-a-list.accept.prvb P0203
 types-slice/array-loan.accept.prvb P0100
 types-slice/empty-array-loan.accept.prvb P0100
-types-static/address-for-c.accept.prvb P0100
-types-static/empty-text-address.accept.prvb P0100
-types-static/form-literals.accept.prvb P0100
-types-static/form-nested.accept.prvb P0100
-types-static/form-static-item.accept.prvb P0100
-types-static/read-outlives-handle.accept.prvb P0100
-types-static/read-through-dot.accept.prvb P0100
-types-static/static-equal-by-contents.accept.prvb P0100
-types-static/static-field.accept.prvb P0100
-types-static/text-address-for-c.accept.prvb P0100
+types-static/address-for-c.accept.prvb P0203
+types-static/empty-text-address.accept.prvb P0203
+types-static/static-equal-by-contents.accept.prvb P0206
+types-static/text-address-for-c.accept.prvb P0203
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
 values-alias/alias-read-keeps-root-readable.accept.prvb P0230
