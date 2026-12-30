@@ -67,16 +67,17 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final x) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+fn take(x: &mut [u32], s: &[u32]) -> (result: val (); h: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf final x) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf s));
 
-fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf final p.0) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s));
+fn take2(p: &mut ([u32], [u32]), s: &[u32]) -> (result: val (); h: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf final p.0) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf s));
 
-fn main(a: &mut [u32; 3], b: &mut [u32], s: &[u32]) -> (result: val (); pf: Eq.{1} (List (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @96b3e0a3 final a) (PSigma.fst.{1, 0} (List (PSigma.{1, 0} Nat u32.fits)) @bfb142cf s)) {
+fn main(a: &mut [u32; 3], b: &mut [u32], s: &[u32]) -> (result: val (); pf: Eq.{1} (List.{1} (PSigma.{1, 0} Nat u32.fits)) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @6dd177d4 final a) (PSigma.fst.{1, 0} (List.{1} (PSigma.{1, 0} Nat u32.fits)) @d6b286bf s)) {
     var uh: ();
     uh := take2(&mut (a[0u64..3u64; @425615cc], b), &s) -> (h);
     return ((); h)
 }
 
-@bfb142cf := fun _: List (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length (PSigma.{1, 0} Nat u32.fits) #0)
-@96b3e0a3 := fun _: List (PSigma.{1, 0} Nat u32.fits) => Eq.{1} Nat (List.length (PSigma.{1, 0} Nat u32.fits) #0) 3
+@d6b286bf := fun _: List.{1} (PSigma.{1, 0} Nat u32.fits) => u64.fits (List.length.{1} (PSigma.{1, 0} Nat u32.fits) #0)
+@ca081bff := Eq.{1} Nat (List.length.{1} (PSigma.{1, 0} Nat u32.fits) #0) 3
+@6dd177d4 := fun _: List.{1} (PSigma.{1, 0} Nat u32.fits) => @ca081bff
 @425615cc := And.intro (Nat.le 0 3) (Nat.le 3 3) (Nat.ble.sound 0 3 (Eq.refl.{1} Bool Bool.true)) (Nat.ble.sound 3 3 (Eq.refl.{1} Bool Bool.true))
