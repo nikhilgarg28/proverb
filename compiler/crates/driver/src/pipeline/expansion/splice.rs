@@ -2,7 +2,7 @@
 //! The declarations that stay keep their expansion. A function that changed
 //! goes back to its source, and the items generated for it are dropped.
 //! Expanding the result again then has only that function to do.
-use super::{Edited, Rewritten, Trace};
+use super::{Edited, Rewritten};
 use crate::pipeline::callbacks;
 use crate::testing::ReportWrapper;
 use proverb_syntax::{Kind, Node, Parsed, SourceText, Span, expansion::Assembly, identity};
@@ -86,7 +86,6 @@ fn align(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
 }
 
 struct Differ<'a> {
-    trace: &'a Trace,
     old: File<'a>,
     new: File<'a>,
     open: &'a HashSet<u32>,
@@ -98,18 +97,12 @@ impl<'a> Changes<'a> {
     /// start at the places in `open` are written again even if they are the
     /// same. None where an edit can reach how other functions expand in a
     /// way that what they read does not tell.
-    pub(super) fn between(
-        trace: &'a Trace,
-        old: File<'a>,
-        new: File<'a>,
-        open: &'a HashSet<u32>,
-    ) -> Option<Self> {
+    pub(super) fn between(old: File<'a>, new: File<'a>, open: &'a HashSet<u32>) -> Option<Self> {
         let clean = |f: File<'_>| f.parsed.diags.is_empty() && !callbacks::crowds(f.text);
         if !clean(old) || !clean(new) {
             return None;
         }
         let mut differ = Differ {
-            trace,
             old,
             new,
             open,
@@ -172,9 +165,13 @@ impl<'a> Differ<'a> {
                     Origin::Members(old[before?], self.list(&from, &to, end)?)
                 }
                 None => {
-                    self.apart(self.new, *node)?;
+                    // Callers read no more of a function than its head.
+                    let same = before.is_some_and(|i| self.same_head(old[i], *node));
+                    if !same && (offers(*node) || before.is_some_and(|i| offers(old[i]))) {
+                        return None;
+                    }
                     if let Some(i) = before {
-                        self.drop(kept(i))?;
+                        self.drop(kept(i));
                     }
                     Origin::Written
                 }
@@ -182,7 +179,10 @@ impl<'a> Differ<'a> {
             items.push((*node, origin));
         }
         for i in gone.into_values().flatten() {
-            self.drop(kept(i))?;
+            if offers(old[i]) {
+                return None;
+            }
+            self.drop(kept(i));
         }
         Some(items)
     }
@@ -197,19 +197,34 @@ impl<'a> Differ<'a> {
         (head(self.old, old, from) == head(self.new, new, to)).then_some([from, to])
     }
 
-    fn drop(&mut self, kept: Kept<'a>) -> Option<()> {
-        self.apart(self.old, kept.old)?;
+    /// Whether two functions differ only in their bodies.
+    fn same_head(&self, old: Node<'a>, new: Node<'a>) -> bool {
+        let head = |file: File<'a>, item: Node<'a>| {
+            let end = body(item)?.span().start;
+            Some(file.read(Span::new(item.span().start, end)))
+        };
+        let old = head(self.old, old);
+        old.is_some() && old == head(self.new, new)
+    }
+
+    fn drop(&mut self, kept: Kept<'a>) {
         if has_callbacks(kept.old) {
             self.dropped.push(kept);
         }
-        Some(())
     }
+}
 
-    /// Whether what else is rewritten does not depend on the declaration's
-    /// text, but for what is generated for it.
-    fn apart(&self, file: File<'_>, item: Node<'_>) -> Option<()> {
-        (!self.trace.joins(item, |name| file.text(name))).then_some(())
-    }
+fn body(item: Node<'_>) -> Option<Node<'_>> {
+    let function = item.kind() == Kind::FnItem;
+    function.then(|| item.child(Kind::Block)).flatten()
+}
+
+/// Whether a declaration has the type of a callback outside of a body, as a
+/// function has that takes one. Expansion changes how others see it.
+pub(super) fn offers(item: Node<'_>) -> bool {
+    let body = body(item).map(Node::index);
+    let mut types = item.callbacks().filter(|n| n.kind() == Kind::ClosureType);
+    types.any(|n| body.is_none_or(|body| n.index() < body))
 }
 
 /// Whether a declaration writes a callback or the type of one.
@@ -226,6 +241,9 @@ struct Piece<'a> {
     /// source and from the old expansion.
     from_new: i64,
     from_to: i64,
+    /// How far the text between it and the next piece has moved, from the
+    /// new source.
+    after: i64,
 }
 
 struct Splicer<'a> {
@@ -313,6 +331,7 @@ impl<'a> Splicer<'a> {
                         index,
                         from_new: distance(span.start, start),
                         from_to: 0,
+                        after: distance(span.start, start),
                     });
                     self.out.open(*node);
                     let head = node.children().take_while(|n| n.index() != list.index());
@@ -343,6 +362,7 @@ impl<'a> Splicer<'a> {
             index,
             from_new,
             from_to: 0,
+            after: from_new,
         });
         self.out.copy(self.new.text, span.start..span.end, [node]);
     }
@@ -363,6 +383,7 @@ impl<'a> Splicer<'a> {
             index,
             from_new: distance(node.span().start, start),
             from_to,
+            after: distance(node.span().end, moved(span.end, from_to)),
         });
         self.moves.push((kept.old.span(), from_old));
         let nodes = starting(siblings, span.start, span.end);
@@ -383,7 +404,13 @@ impl<'a> Splicer<'a> {
         if let Ok(i) = self.places.binary_search_by_key(&at, |&(at, _)| at) {
             return Some(self.places[i].1);
         }
-        let piece = self.piece(at)?;
+        // The text of modules written in the file is not in its items.
+        let Some(piece) = self.piece(at) else {
+            return Some(at);
+        };
+        if at >= piece.new.span().end {
+            return Some(moved(at, piece.after));
+        }
         let Some(old) = piece.kept else {
             return Some(moved(at, piece.from_new));
         };

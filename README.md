@@ -71,7 +71,10 @@ all three code generators, external C compilation and linking. See
 ## Building a program
 
 From `compiler/`, build the CLI with `cargo build -p proverb-driver`; the
-binary is `target/debug/proverb`. For the currently supported source fragment:
+binary is `target/debug/proverb`. `cargo xtask tuned-build` makes a release
+binary that takes about 10% less time to compile a program than an ordinary
+one, `target/tuned/release/proverb`. Building it takes two to three times as
+long. For the currently supported source fragment:
 
 ```sh
 proverb check path/to/package

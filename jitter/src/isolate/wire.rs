@@ -45,7 +45,7 @@ fn invalid() -> io::Error {
 }
 
 const MOST_WORDS: usize = 16;
-const MOST_FDS: usize = 2;
+const MOST_FDS: usize = 3;
 
 /// One end of a connection. Packets of several threads do not mix.
 pub(super) struct Socket(OwnedFd);
@@ -77,8 +77,8 @@ impl Socket {
 
     pub fn send(&self, words: &[u64], fds: &[BorrowedFd]) -> io::Result<()> {
         let mut packet = [0; MOST_WORDS * 8];
-        for (to, word) in packet.chunks_exact_mut(8).zip(words) {
-            to.copy_from_slice(&word.to_le_bytes());
+        for (to, word) in packet.as_chunks_mut().0.iter_mut().zip(words) {
+            *to = word.to_le_bytes();
         }
         let packet = &packet[..words.len() * 8];
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(MOST_FDS))];

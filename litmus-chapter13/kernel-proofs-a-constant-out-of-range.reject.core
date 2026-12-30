@@ -6,6 +6,8 @@ struct Tag<; a: Nat> { b: bool }
 
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
+struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
+
 #[plain]
 struct Abort { _seal: () }
 
@@ -21,7 +23,23 @@ fn check(x: bool; h: Eq.{1} Bool x Bool.true) -> (result: val bool);
 
 fn order(t: &mut (bool, bool)) -> (result: val bool; pf: Eq.{1} Bool final t.0 t.1);
 
+fn order_inner(t: &mut (bool, (bool, bool))) -> (result: val bool; pf: Eq.{1} Bool final t.1.0 t.0);
+
+fn order_same(t: &mut (bool, bool, Eq.{1} Bool #1 #0)) -> (result: val bool);
+
 fn first_of(t: &(bool, bool)) -> (result: val bool; pf: Eq.{1} Bool result t.0);
+
+fn either(m: &mut Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool final m.%left m.%right);
+
+fn either_and(m: &mut Merged<bool, bool>, n: &mut bool) -> (result: val bool);
+
+fn either_pairs(m: &mut (Merged<bool, bool>, Merged<bool, bool>)) -> (result: val bool);
+
+fn both_of(m: &Merged<bool, bool>) -> (result: val bool; pf: Eq.{1} Bool result m.%right);
+
+fn flip(b: &mut bool) -> (result: val bool; pf: Eq.{1} Bool final b b);
+
+fn any_of<T: ?Discard>(t: &T) -> (result: val bool);
 
 fn takes_true<; p: True>() -> (result: val bool);
 
@@ -33,12 +51,9 @@ fn abort(_: &Abort) -> (result: val !);
 #[erased]
 fn pass(t: Tok) -> (result: val Tok);
 
-fn main() -> (result: val u8; pf: Eq.{1} (PSigma.{1, 0} Nat u8.fits) result @2e5e1ca0) {
-    return (300u8; @c5c336aa)
+fn main() -> (result: val u8; pf: Eq.{1} (PSigma.{1, 0} Nat u8.fits) result @4e390f98) {
+    return (300u8; @3b0facf8)
 }
 
-@4f0eaffa := fun _: Nat.le 5 (Nat.add 5 #0) => Nat.le.step 5 (Nat.add 5 #1) #0
-@dc30acfc := fun _: Nat => @4f0eaffa
-@24f0ed2a := Nat.rec.{0} (fun _: Nat => Nat.le 5 (Nat.add 5 #0)) (Nat.le.refl 5) @dc30acfc 250
-@2e5e1ca0 := PSigma.mk.{1, 0} Nat u8.fits 5 @24f0ed2a
-@c5c336aa := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @2e5e1ca0
+@4e390f98 := PSigma.mk.{1, 0} Nat u8.fits 5 (Nat.ble.sound 5 255 (Eq.refl.{1} Bool Bool.true))
+@3b0facf8 := Eq.refl.{1} (PSigma.{1, 0} Nat u8.fits) @4e390f98

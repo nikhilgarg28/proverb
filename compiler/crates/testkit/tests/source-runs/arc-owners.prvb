@@ -1,0 +1,100 @@
+//~ exit 42
+// Owners of one value and handles that don't keep it (`std.sync.own`): only the
+// last owner gets the value, `upgrade` works while there is one, and the last
+// handle gives the block back.
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+use std::sync::{Arc, Weak};
+
+fn more(a: &Arc<u64>) -> Arc<u64> needs(&Abort) {
+    a.clone()
+}
+
+fn less(a: Arc<u64>) -> Option<u64> needs(&Heap, m: &mut Malloc) {
+    a.into_inner()
+}
+
+fn read(a: &Arc<u64>) -> u64 {
+    a.get()
+}
+
+fn weaker(a: &Arc<u64>) -> Weak<u64> needs(&Abort) {
+    a.downgrade()
+}
+
+fn stronger(a: &Weak<u64>) -> Option<Arc<u64>> needs(&Abort) {
+    a.upgrade()
+}
+
+fn gone(a: Weak<u64>) needs(&Heap, m: &mut Malloc) {
+    a.release()
+}
+
+fn run(v: u64) -> u32 needs(&Heap, &Abort, m: &mut Malloc) {
+    match Arc::new(v) {
+        Result::Err(_v) => 100,
+        Result::Ok(a) => {
+            let b = more(&a);
+            let w = weaker(&a);
+            let w2 = w.clone();
+            let mut score: u32 = 0;
+            if read(&b) == 42 {
+                score = 1;
+            }
+            if a.strong_count() == 2 {
+                score = score | 2;
+            }
+            match less(a) {
+                Option::None => {
+                    score = score | 4;
+                },
+                Option::Some(_x) => {},
+            }
+            match stronger(&w) {
+                Option::None => {},
+                Option::Some(c) => {
+                    score = score | 8;
+                    match less(c) {
+                        Option::None => {},
+                        Option::Some(_x) => {
+                            score = 101;
+                        },
+                    }
+                },
+            }
+            match less(b) {
+                Option::None => {},
+                Option::Some(x) => {
+                    if x == 42 {
+                        score = score | 16;
+                    }
+                },
+            }
+            match stronger(&w2) {
+                Option::None => {
+                    score = score | 32;
+                },
+                Option::Some(c) => {
+                    match less(c) {
+                        Option::None => {},
+                        Option::Some(_x) => {},
+                    }
+                    score = 102;
+                },
+            }
+            gone(w);
+            gone(w2);
+            score
+        },
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _m = Malloc {};
+    let score = run(42);
+    if score == 63 {
+        42
+    } else {
+        score
+    }
+}

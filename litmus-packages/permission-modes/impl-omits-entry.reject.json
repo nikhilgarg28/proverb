@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "does not match the contract of `Source::next`"
+    "contains": "are not the contract its trait declares"
   }
 }

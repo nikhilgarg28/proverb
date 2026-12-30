@@ -30,7 +30,7 @@ enum Input { New(Sample) }
 fn ready(s: Sample) -> bool { match s { Sample::Value(_) => false } }
 fn observe(input: Input, leave: bool) -> u32 {
     match { input } {
-        Input::New(mut s) if { if leave { return 1; } ready(s) } => 7, //~ error[P0300]: the compiler cannot translate changing or moving a non-Copy payload in a match
+        Input::New(mut s) if { if leave { return 1; } ready(s) } => 7, //~ error[P0308]: a guard moves a value out of the matched place, which it holds by `&`
         Input::New(sample) => match sample { Sample::Value(n) => n },
     }
 }

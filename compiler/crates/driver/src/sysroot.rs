@@ -3,9 +3,9 @@
 //! no build checks the standard library again. A build that finds none
 //! stored for this compiler makes it first.
 
+use crate::exit::ExitCode;
 use crate::pipeline::{Failure, Result};
 use proverb_sysroot::Library;
-use std::process::ExitCode;
 use std::sync::Arc;
 
 /// The checked standard library for this target.

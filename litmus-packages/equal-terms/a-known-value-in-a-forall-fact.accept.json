@@ -1,0 +1,13 @@
+{
+  "question": "Is a known value still put into a `forall` fact?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.hole.goal"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "logic fn f(n: Nat) -> Nat { n + 1 }\n\nlogic fn known(y: Nat, e: @(y === 3), h: @(forall |x: Nat| f(x) <= y)) -> @(forall |x: Nat| f(x) <= 3) { _ }\n"
+  }
+}

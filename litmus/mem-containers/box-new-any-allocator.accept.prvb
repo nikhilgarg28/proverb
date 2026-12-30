@@ -5,7 +5,7 @@
 use std::alloc::Allocator;
 use std::perm::{Abort, Heap};
 
-fn boxed<A: ?Discard + Allocator>(x: u32) -> Box<u32, A> needs(&Heap, &Abort, &mut A) {
+fn boxed<A: ?Discard + Allocator>(x: u32) -> Box<u32, A> needs(&Heap, &Abort, &mut A, &A::Needs, &mut A::NeedsMut) {
     Box::new(x).or_abort()
 }
 

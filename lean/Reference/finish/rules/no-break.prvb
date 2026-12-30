@@ -1,0 +1,6 @@
+fn f() -> u32 {
+    loop {
+        continue;
+    }
+    7
+}

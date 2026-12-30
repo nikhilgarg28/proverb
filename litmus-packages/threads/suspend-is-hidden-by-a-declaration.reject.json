@@ -1,0 +1,17 @@
+{
+  "question": "Does a module's own `Suspend` hide the one of the prelude?",
+  "spec": [
+    "mod.prelude"
+  ],
+  "rfc": "0192",
+  "issue": "issues/names-of-permissions.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Suspend { n: u32 }\n\nfn later(n: u32) -> u32 needs(&mut Suspend) { n }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

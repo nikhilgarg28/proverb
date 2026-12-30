@@ -266,7 +266,7 @@ pub logic fn find(t: Term, f: Term -> Option<Equation>) -> Option<Equation> {
 
 // ---- helpers ----
 
-logic fn first<T: Logical>(a: Option<T>, b: Option<T>) -> Option<T> {
+logic fn first<T: ?Send + Logical>(a: Option<T>, b: Option<T>) -> Option<T> {
     match a {
         Option::Some(a) => Option::Some(a),
         Option::None => b,

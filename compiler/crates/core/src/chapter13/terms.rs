@@ -558,9 +558,14 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
             s.tm(View::Var { x })
         }
         Tm::Bound { i } => s.tm(View::Bound { i: fits(*i)? }),
-        Tm::Sort { u } => s.tm(View::Sort { u: fits(*u)? }),
+        Tm::Sort { u } => {
+            let u = u.intern(s)?;
+            s.tm(View::Sort { u })
+        }
         Tm::Const { name, levels } => {
-            let (name, levels) = (s.sym(name), s.list(levels));
+            let name = s.sym(name);
+            let us = crate::proof_kernel::Level::intern_list(s, levels)?;
+            let levels = s.list(&us);
             s.tm(View::Const { name, levels })
         }
         Tm::App { .. } => {
@@ -718,10 +723,12 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
         View::Var { x } => Tm::Var { x: name(x) },
         View::Bound { i } => Tm::Bound { i },
         View::Local { .. } => unreachable!("a program's terms name their variables"),
-        View::Sort { u } => Tm::Sort { u },
+        View::Sort { u } => Tm::Sort {
+            u: crate::proof_kernel::Level::read(s, u),
+        },
         View::Const { name: n, levels } => Tm::Const {
             name: name(n),
-            levels: s.items(levels).to_vec(),
+            levels: crate::proof_kernel::Level::read_list(s, levels),
         },
         View::App { f, args } => {
             (s.args_items(args).into_iter()).fold(unfold(s, f), |f, a| Tm::App {
@@ -1403,11 +1410,85 @@ pub fn names_constant(st: &Store, t: TmId, name: &str) -> bool {
 
 thread_local! {
     static SERDE_STORE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) };
-    /// Set inside [`with_ids`].
+    /// Set inside [`with_ids`] and [`Packed`].
     static SERDE_IDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The sealed store being read from, inside [`with_stored`].
     static SERDE_STORED: std::cell::RefCell<Option<Arc<Store>>> =
         const { std::cell::RefCell::new(None) };
+    /// The ids of the value that a [`Packed`] writes or reads.
+    static SERDE_PACKED: std::cell::RefCell<Option<Listed>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The term ids and the shape ids of a value, each in the order in which it
+/// writes them, with the place of the next one to read. They are apart
+/// because an id has no bit left to say which it is.
+#[derive(Default)]
+struct Listed {
+    terms: (Vec<TmId>, usize),
+    shapes: (Vec<ShapeId>, usize),
+}
+
+/// A value in little memory: its bytes, and apart from them its term and
+/// shape ids, so that these can be replaced without reading it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Packed {
+    bytes: std::sync::Arc<[u8]>,
+    terms: Box<[TmId]>,
+    shapes: Box<[ShapeId]>,
+}
+
+impl Packed {
+    pub fn new(value: &impl serde::Serialize) -> Self {
+        let write = || postcard::to_allocvec(value);
+        let (bytes, listed) = Self::with(Listed::default(), write);
+        Self {
+            bytes: bytes.expect("any value can be written").into(),
+            terms: listed.terms.0.into(),
+            shapes: listed.shapes.0.into(),
+        }
+    }
+
+    pub fn read<T: serde::de::DeserializeOwned>(&self) -> T {
+        let listed = Listed {
+            terms: (self.terms.to_vec(), 0),
+            shapes: (self.shapes.to_vec(), 0),
+        };
+        let (value, _) = Self::with(listed, || postcard::from_bytes(&self.bytes));
+        value.expect("it was written so")
+    }
+
+    /// Replace every term and shape id of the value.
+    pub fn ids(&mut self, m: &mut dyn super::ids::Ids) {
+        self.terms.iter_mut().for_each(|t| *t = m.tm(*t));
+        self.shapes.iter_mut().for_each(|s| *s = m.shape(*s));
+    }
+
+    /// Run `f` with these ids to read, or none and those it writes.
+    fn with<R>(ids: Listed, f: impl FnOnce() -> R) -> (R, Listed) {
+        struct Before(bool);
+        impl Drop for Before {
+            fn drop(&mut self) {
+                SERDE_IDS.set(self.0);
+                SERDE_PACKED.set(None);
+            }
+        }
+        let _before = Before(SERDE_IDS.replace(true));
+        assert!(SERDE_PACKED.replace(Some(ids)).is_none());
+        let value = f();
+        let ids = SERDE_PACKED.take().expect("nothing else takes them");
+        (value, ids)
+    }
+
+    /// The ids of the value that is being written or read, if one is.
+    fn listed<R>(f: impl FnOnce(&mut Listed) -> R) -> Option<R> {
+        SERDE_PACKED.with_borrow_mut(|listed| listed.as_mut().map(f))
+    }
+
+    fn next<T: Copy>((ids, next): &mut (Vec<T>, usize)) -> T {
+        *next += 1;
+        ids[*next - 1]
+    }
 }
 
 /// Runs `f` with `st` lent as [`with_store`] does, but a term or shape id
@@ -1528,7 +1609,10 @@ fn lent<R>(f: impl FnOnce(&mut Store) -> R) -> R {
 impl serde::Serialize for TmId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            return ser.serialize_newtype_struct(STORED_ID, &self.0.0);
+            return match Packed::listed(|l| l.terms.0.push(*self)) {
+                Some(()) => ser.serialize_unit(),
+                None => ser.serialize_newtype_struct(STORED_ID, &self.0.0),
+            };
         }
         lent(|st| unfold(st, *self)).serialize(ser)
     }
@@ -1537,6 +1621,9 @@ impl serde::Serialize for TmId {
 impl<'de> serde::Deserialize<'de> for TmId {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<TmId, D::Error> {
         if as_ids() {
+            if let Some(t) = Packed::listed(|l| Packed::next(&mut l.terms)) {
+                return Ok(t);
+            }
             let n = u32::deserialize(de)?;
             return stored_id(n, Sort::Term)
                 .map(TmId)
@@ -1581,7 +1668,10 @@ impl<'de, T: Tree + serde::Deserialize<'de>> serde::Deserialize<'de> for Shared<
 impl serde::Serialize for ShapeId {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
         if as_ids() {
-            return ser.serialize_newtype_struct(STORED_ID, &self.0.0);
+            return match Packed::listed(|l| l.shapes.0.push(*self)) {
+                Some(()) => ser.serialize_unit(),
+                None => ser.serialize_newtype_struct(STORED_ID, &self.0.0),
+            };
         }
         lent(|st| unfold_shape(st, *self)).serialize(ser)
     }
@@ -1590,6 +1680,9 @@ impl serde::Serialize for ShapeId {
 impl<'de> serde::Deserialize<'de> for ShapeId {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<ShapeId, D::Error> {
         if as_ids() {
+            if let Some(s) = Packed::listed(|l| Packed::next(&mut l.shapes)) {
+                return Ok(s);
+            }
             let n = u32::deserialize(de)?;
             return stored_id(n, Sort::Shape)
                 .map(ShapeId)

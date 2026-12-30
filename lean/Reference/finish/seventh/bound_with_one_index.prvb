@@ -1,0 +1,5 @@
+use std::mem::swap;
+
+fn f(xs: &mut [u32; 4], i: usize) {
+    swap(&mut xs[i], &mut xs[i]);
+}

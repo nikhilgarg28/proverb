@@ -8,8 +8,8 @@ impl<'p> super::Cx<'p> {
         Some(self.functions.positions(name)?.0)
     }
 
-    pub(super) fn declared_body(&self, name: &str) -> Option<&'p c::Stmt> {
-        Some(&self.p.bodies[self.body_slot(name)?].1)
+    pub(super) fn declared_body(&self, name: &str) -> Option<c::Reading<'p>> {
+        Some(self.p.bodies.read(self.body_slot(name)?))
     }
 
     pub(super) fn body_slot(&self, name: &str) -> Option<usize> {
