@@ -12,6 +12,11 @@ import tempfile
 def source(kind):
     if kind == "std":
         return "fn main() {}\n"
+    if kind == "reader":
+        fields = ", ".join(f"f{i}: u8" for i in range(8))
+        return ("use foundation::mem::TryFromBytes;\n"
+                "#[repr(C)] #[derive(TryFromBytes)]\n"
+                f"pub struct Header {{ {fields} }}\nfn main() {{}}\n")
     calls = kind != "ordinary"
     text = "use foundation::mem::Coerce;\n" if calls else ""
     text += "#[repr(transparent)] struct Id { value: u32 }\n"
@@ -70,7 +75,7 @@ def main():
     parser.add_argument("--std-samples", type=int,
                         help="override --samples only for the cold std workload")
     cases = ["coerce", "ordinary", "std"]
-    parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied"], default=cases)
+    parser.add_argument("--cases", nargs="+", choices=cases + ["fixed", "varied", "reader"], default=cases)
     parser.add_argument("--timings", action="store_true", help="also time the Core checker in ms")
     parser.add_argument("--stage", action="append", default=[],
                         help="report a named stage in ms on warm workloads (repeatable)")
