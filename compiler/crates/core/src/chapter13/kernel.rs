@@ -2474,6 +2474,8 @@ struct Known {
     /// A parallel worker discards its local term store after each body.
     /// Only keys containing neither parameters nor store IDs may survive.
     worker_routes: Rc<RefCell<Routes>>,
+    /// Only literal arguments and constructor names cross store boundaries.
+    suggestions: Rc<RefCell<crate::intern::FxMap<String, Rc<[String]>>>>,
     /// Checked against this exact program, shared only by its scopes.
     parts_contract: Rc<std::cell::OnceCell<bool>>,
     /// Those that mention no type parameter. The program alone says what
@@ -2491,6 +2493,7 @@ impl Known {
         Self {
             places: Rc::clone(&self.places),
             worker_routes: Rc::clone(&self.worker_routes),
+            suggestions: Rc::clone(&self.suggestions),
             parts_contract: Rc::clone(&self.parts_contract),
             closed: Rc::clone(&self.closed),
             scoped: RefCell::default(),
@@ -5082,6 +5085,70 @@ impl<'p> Kernel<'p> {
             }
         }
         valid
+    }
+
+    /// Evaluate a closed Foundation function returning a chain of
+    /// unary constructors. This memoizes computation, never a judgement.
+    /// Nominally distinct types often present exactly the same question.
+    /// Replay the suggestion separately in each caller's scope and store.
+    pub(super) fn suggestion(
+        &self,
+        st: &mut Store,
+        mut call: Tm,
+        limit: usize,
+    ) -> Option<Rc<[String]>> {
+        // The quotation language consists of constants without levels,
+        // natural literals and applications. Keep the full tree, including
+        // argument boundaries, so even identical store IDs cannot alias.
+        fn quote(st: &Store, t: Tm, out: &mut String) -> Option<()> {
+            use super::terms::{Terms, View};
+            match st.tm_view(t) {
+                View::Const { name, levels } if st.items(levels).is_empty() => {
+                    out.push('c');
+                    out.push_str(st.name(name));
+                    out.push(' ');
+                }
+                View::Nat { n } => {
+                    out.push('n');
+                    out.push_str(&st.digits(n));
+                    out.push(' ');
+                }
+                View::App { f, args } => {
+                    out.push('(');
+                    quote(st, f, out)?;
+                    for a in st.args_items(args) {
+                        quote(st, a, out)?;
+                    }
+                    out.push(')');
+                }
+                _ => return None,
+            }
+            Some(())
+        }
+        let mut key = String::new();
+        quote(st, call, &mut key)?;
+        if let Some(result) = self.types.suggestions.borrow().get(&key) {
+            return (result.len() <= limit).then(|| Rc::clone(result));
+        }
+        let mut answer = vec![];
+        for _ in 0..limit {
+            let normal = self.whnf(st, &[], &call)?;
+            let (head, args) = mk::spine(st, normal);
+            answer.push(mk::as_const(st, head)?.to_owned());
+            match args.as_slice() {
+                [] => {
+                    let result: Rc<[String]> = answer.into();
+                    self.types
+                        .suggestions
+                        .borrow_mut()
+                        .insert(key, Rc::clone(&result));
+                    return Some(result);
+                }
+                [next] => call = *next,
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// Keep proposals within a worker and its immutable program. Use

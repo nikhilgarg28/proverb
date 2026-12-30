@@ -50,23 +50,20 @@ pub(in crate::chapter13) fn field_route(
         tail
     };
     let args = [quote(left), quote(right)];
-    let mut term = call(st, "foundation::mem::field_route", args);
-    let mut steps = Vec::with_capacity(left.len());
-    // Bound even a malformed suggestion by the input size.
-    for _ in 0..=left.len() {
-        let normal = k.whnf(st, &[], &term)?;
-        let (head, args) = mk::spine(st, normal);
-        let tag = mk::as_const(st, head)?.strip_prefix("foundation::mem::FieldRoute.")?;
-        match (tag, args.as_slice()) {
-            ("End", []) if steps.len() == left.len() => return Some(steps),
-            ("Keep" | "Forget", [rest]) => {
-                steps.push(tag == "Keep");
-                term = *rest;
-            }
-            _ => return None,
-        }
+    let term = call(st, "foundation::mem::field_route", args);
+    let tags = k.suggestion(st, term, left.len() + 1)?;
+    let (end, steps) = tags.split_last()?;
+    if end != "foundation::mem::FieldRoute.End" || steps.len() != left.len() {
+        return None;
     }
-    None
+    steps
+        .iter()
+        .map(|tag| match tag.as_str() {
+            "foundation::mem::FieldRoute.Keep" => Some(true),
+            "foundation::mem::FieldRoute.Forget" => Some(false),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Inputs {
@@ -196,7 +193,8 @@ fn evaluate(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<Step> {
         "foundation::mem::coerce_route",
         [fuel, x, y, ids, facts],
     );
-    replay(cx, a, b, plan)
+    let tags = cx.kernel.suggestion(cx.store, plan, inputs.fuel + 1)?;
+    replay(cx, a, b, &tags)
 }
 
 /// After a refusal, ask the library which pair failed. The only names
@@ -232,45 +230,50 @@ pub fn mismatch(cx: &mut At<'_, '_>, a: &Ty, b: &Ty) -> Option<(Ty, Ty)> {
 // Check every constructor against the original types and caller facts.
 // Each recursive step consumes a field, array or slice. No argument to
 // a strategy (or to this function) can confer access to a private field.
-fn replay(cx: &mut At<'_, '_>, a: &Ty, b: &Ty, plan: Tm) -> Option<Step> {
-    let normal = cx.kernel.whnf(cx.store, &[], &plan)?;
-    let (head, args) = mk::spine(cx.store, normal);
-    let tag = mk::as_const(cx.store, head)?.strip_prefix("foundation::mem::Route.")?;
-    match (tag, &args[..]) {
+fn replay(cx: &mut At<'_, '_>, a: &Ty, b: &Ty, plan: &[String]) -> Option<Step> {
+    let (head, rest) = plan.split_first()?;
+    let tag = head.strip_prefix("foundation::mem::Route.")?;
+    match (tag, rest) {
         ("Same", []) if a == b => Some(Step::Identical),
         ("ById", []) if cx.same_type_id(a, b) => Some(Step::TypeId),
         ("Record", []) => cx.records(a, b).then_some(Step::Record),
         ("Given", []) if cx.coerces(a, b) => Some(Step::Fact),
-        ("Source", [p]) => {
+        ("Source", [_, ..]) => {
             let x = cx.field(a)?;
-            Some(Step::Field(Side::Source, Box::new(replay(cx, &x, b, *p)?)))
+            Some(Step::Field(
+                Side::Source,
+                Box::new(replay(cx, &x, b, rest)?),
+            ))
         }
-        ("Target", [p]) => {
+        ("Target", [_, ..]) => {
             let y = cx.field(b)?;
-            Some(Step::Field(Side::Target, Box::new(replay(cx, a, &y, *p)?)))
+            Some(Step::Field(
+                Side::Target,
+                Box::new(replay(cx, a, &y, rest)?),
+            ))
         }
-        ("Each", [p]) => {
+        ("Each", [_, ..]) => {
             let (x, y) = match (a, b) {
                 (Ty::Array { elem: x, len: i }, Ty::Array { elem: y, len: j }) if i == j => (x, y),
                 (Ty::Slice { elem: x }, Ty::Slice { elem: y }) => (x, y),
                 _ => return None,
             };
-            Some(Step::Elements(Box::new(replay(cx, x, y, *p)?)))
+            Some(Step::Elements(Box::new(replay(cx, x, y, rest)?)))
         }
-        ("Join", [p]) => {
+        ("Join", [_, ..]) => {
             let (x, n, y) = group(a, b)?;
             Some(Step::Group(
                 Side::Source,
                 n.clone(),
-                Box::new(replay(cx, x, y, *p)?),
+                Box::new(replay(cx, x, y, rest)?),
             ))
         }
-        ("Cut", [p]) => {
+        ("Cut", [_, ..]) => {
             let (y, n, x) = group(b, a)?;
             Some(Step::Group(
                 Side::Target,
                 n.clone(),
-                Box::new(replay(cx, x, y, *p)?),
+                Box::new(replay(cx, x, y, rest)?),
             ))
         }
         _ => None,

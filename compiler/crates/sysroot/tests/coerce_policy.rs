@@ -72,6 +72,11 @@ fn foundation_matches_the_original_table() {
     program
         .structs
         .push(wrapper("Private", common.clone(), true));
+    for i in 0..128 {
+        program
+            .structs
+            .push(wrapper(&format!("Id{i}"), Ty::Bool, false));
+    }
     let kernel =
         Admission::new_waiting(&mut store, &program, lib.base(), &Default::default()).finish();
     let a = Ty::Param { name: "A".into() };
@@ -87,6 +92,26 @@ fn foundation_matches_the_original_table() {
         known: &[],
         module: None,
     };
+    // All 128 names quote the same closed question. Use the same
+    // evaluator across sibling stores, but replay against each actual
+    // declaration. Neither an inaccessible field nor another target
+    // gets the previous wrapper's result.
+    let field = Step::Field(Side::Target, Box::new(Step::Identical));
+    for i in 0..128 {
+        let target = named(&format!("Id{i}"));
+        let mut sibling = lib.new_store();
+        let mut local = At {
+            store: &mut sibling,
+            ..cx
+        };
+        assert_eq!(propose(&mut local, &Ty::Bool, &target), Some(field.clone()));
+        assert_eq!(propose(&mut local, &Ty::Char, &target), None);
+    }
+    assert_eq!(propose(&mut cx, &common, &private), None);
+    cx.module = Some("vault");
+    assert_eq!(propose(&mut cx, &common, &private), Some(field));
+    cx.module = None;
+    assert_eq!(propose(&mut cx, &common, &private), None);
     let join = Step::Group(Side::Source, Len::Lit { n: 1 }, Box::new(Step::Identical));
     assert_eq!(propose(&mut cx, &left, &right), Some(join));
     assert_eq!(propose(&mut cx, &public, &private), None);
