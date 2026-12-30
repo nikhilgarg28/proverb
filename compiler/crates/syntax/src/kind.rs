@@ -149,6 +149,7 @@ kinds! {
     }
     keywords {
         As "as",
+        Asm "asm",
         Break "break",
         Const "const",
         Continue "continue",
@@ -336,6 +337,11 @@ kinds! {
         ForExpr,
         UsingExpr,
         TryBlockExpr,
+        // `asm name [inputs] { .. }`
+        AsmExpr,
+        AsmInputs,
+        // `rax = e` in the brackets of an `asm` block
+        AsmInput,
         // `<k>` or `<(j, k)>` after `using`: the key's names
         UsingKey,
         ReturnExpr,

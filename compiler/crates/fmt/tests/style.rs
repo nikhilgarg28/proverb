@@ -117,6 +117,37 @@ fn try_blocks() {
     );
 }
 
+/// The inputs of an `asm` block stay on its line where they fit, and the
+/// block breaks as any other.
+#[test]
+fn asm_blocks() {
+    golden(
+        "fn f(a:u64,b:u64)->u64{asm aarch64{};asm x86_64[rax=a,rcx = b+1,]{mul(rcx);let mut spill:u64;rdx.get()}}",
+        r"fn f(a: u64, b: u64) -> u64 {
+    asm aarch64 {};
+    asm x86_64 [rax = a, rcx = b + 1] {
+        mul(rcx);
+        let mut spill: u64;
+        rdx.get()
+    }
+}
+",
+    );
+    golden(
+        "fn f(){asm x86_64[rax=first_operand_of_the_product,rcx=second_operand_of_the_product,rdx=carry_from_before]{nop();}}",
+        r"fn f() {
+    asm x86_64 [
+        rax = first_operand_of_the_product,
+        rcx = second_operand_of_the_product,
+        rdx = carry_from_before,
+    ] {
+        nop();
+    }
+}
+",
+    );
+}
+
 /// A rewrite that fits stays on one line; one that does not breaks before
 /// `=>` and before the `by` of its proof (`logic.rewrite.by`).
 #[test]
