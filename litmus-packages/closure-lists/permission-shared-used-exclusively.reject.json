@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "no local of type `Alive` is in scope"
+    "contains": "no local of type `Alive<k>` is in scope"
   }
 }
