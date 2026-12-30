@@ -5986,6 +5986,359 @@ pub logic fn valid_unit_reads(b: List<Snap<u8>>, valid: @(<() as TryFromBytes>::
     Exists::Witness(snap!(())) @ read
 }
 
+// Read the low byte first. The bound and inverse are proved by
+// induction on the list, independently of the width of a machine word.
+logic fn pack(xs: List<Snap<u8>>) -> Nat {
+    match xs {
+        List::Nil => 0,
+        List::Cons(x, rest) => x.as_nat() + 256 * pack(rest),
+    }
+}
+
+logic fn pack_step(x: Snap<u8>, rest: List<Snap<u8>>) -> @(
+    pack(List::Cons(x, rest)) === x.as_nat() + 256 * pack(rest)
+) {
+    prove!(_) by |g: Goal| g.open(names!(pack)).check()
+}
+
+logic fn packed(xs: List<Snap<u8>>) -> @(pack(xs) < pow(256, length(xs))) {
+    match xs {
+        List::Nil => {
+            let _limit = logical::pow_zero(256);
+            prove!(_) by |g: Goal| g.open(names!(pack)).check()
+        },
+        List::Cons(x, rest) => {
+            let _less = packed(rest);
+            let _new = pack_step(x, rest);
+            let _len: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            let _pow = logical::pow_next(256, length(rest));
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+logic fn div_byte(x: Snap<u8>, n: Nat) -> @(
+    (x.as_nat() + 256 * n) / 256 === n && (x.as_nat() + 256 * n) % 256 === x.as_nat()
+) {
+    _
+}
+
+#[cfg(target_endian = "little")]
+logic fn ordered(xs: List<Snap<u8>>) -> List<Snap<u8>> {
+    xs
+}
+
+#[cfg(target_endian = "little")]
+logic fn order_laws(xs: List<Snap<u8>>) -> @(
+    length(ordered(xs)) === length(xs) && ordered(ordered(xs)) === xs
+) {
+    _
+}
+
+#[cfg(target_endian = "little")]
+logic fn order_step(x: Snap<u8>, rest: List<Snap<u8>>) -> @(
+    ordered(List::Cons(x, rest)) === List::Cons(x, ordered(rest))
+) {
+    _
+}
+
+#[cfg(target_endian = "big")]
+logic fn ordered(xs: List<Snap<u8>>) -> List<Snap<u8>> {
+    match xs {
+        List::Nil => List::Nil,
+        List::Cons(x, rest) => logical::append(ordered(rest), List::Cons(x, List::Nil)),
+    }
+}
+
+#[cfg(target_endian = "big")]
+logic fn order_step(x: Snap<u8>, rest: List<Snap<u8>>) -> @(
+    ordered(List::Cons(x, rest)) === logical::append(ordered(rest), List::Cons(x, List::Nil))
+) {
+    prove!(_) by |g: Goal| g.open(names!(ordered)).check()
+}
+
+#[cfg(target_endian = "big")]
+logic fn order_snoc(xs: List<Snap<u8>>, y: Snap<u8>) -> @(
+    ordered(logical::append(xs, List::Cons(y, List::Nil))) === List::Cons(y, ordered(xs))
+) {
+    match xs {
+        List::Nil => {
+            let _left = logical::append_nil(List::Cons(y, List::Nil));
+            let _empty = prove!(ordered(List::Nil) === List::Nil)
+                by |g: Goal| g.open(names!(ordered)).check();
+            let _step = order_step(y, List::Nil);
+            let more =
+                logical::congr(
+                    _empty,
+                    |l: List<Snap<u8>>| logical::append(l, List::Cons(y, List::Nil)),
+                );
+            let done = logical::trans(_step, logical::trans(more, _left));
+            logical::trans(
+                logical::congr(_left, |l: List<Snap<u8>>| ordered(l)),
+                logical::trans(
+                    done,
+                    logical::congr(logical::sym(_empty), |l: List<Snap<u8>>| List::Cons(y, l)),
+                ),
+            )
+        },
+        List::Cons(x, rest) => {
+            let one = List::Cons(y, List::Nil);
+            let _left = logical::append_cons(x, rest, one);
+            let _step = order_step(x, logical::append(rest, one));
+            let _prev = order_snoc(rest, y);
+            let _more = logical::append_cons(y, ordered(rest), List::Cons(x, List::Nil));
+            let _right = order_step(x, rest);
+            let prev =
+                logical::congr(
+                    _prev,
+                    |l: List<Snap<u8>>| logical::append(l, List::Cons(x, List::Nil)),
+                );
+            let done = logical::trans(_step, logical::trans(prev, _more));
+            logical::trans(
+                logical::congr(_left, |l: List<Snap<u8>>| ordered(l)),
+                logical::trans(
+                    done,
+                    logical::congr(logical::sym(_right), |l: List<Snap<u8>>| List::Cons(y, l)),
+                ),
+            )
+        },
+    }
+}
+
+#[cfg(target_endian = "big")]
+logic fn order_laws(xs: List<Snap<u8>>) -> @(
+    length(ordered(xs)) === length(xs) && ordered(ordered(xs)) === xs
+) {
+    match xs {
+        List::Nil => {
+            let _zero = prove!(ordered(List::Nil) === List::Nil)
+                by |g: Goal| g.open(names!(ordered)).check();
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let _length: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            let _ih = order_laws(rest);
+            let _step = order_step(x, rest);
+            let _more = logical::len_snoc(ordered(rest), x);
+            let _len = length_is_len(ordered(rest));
+            let _final = length_is_len(logical::append(ordered(rest), List::Cons(x, List::Nil)));
+            let _back = order_snoc(ordered(rest), x);
+            let l: @(length(ordered(rest)) === length(rest)) = _;
+            let r: @(ordered(ordered(rest)) === rest) = _;
+            let count =
+                logical::trans(
+                    logical::congr(_step, |ys: List<Snap<u8>>| length(ys)),
+                    logical::trans(_final, _more),
+                );
+            let n =
+                logical::trans(
+                    count,
+                    logical::congr(logical::trans(logical::sym(_len), l), |v: Nat| v + 1),
+                );
+            let _same = logical::trans(n, logical::sym(_length));
+            let _both =
+                logical::trans(
+                    logical::congr(_step, |ys: List<Snap<u8>>| ordered(ys)),
+                    logical::trans(
+                        _back,
+                        logical::congr(r, |ys: List<Snap<u8>>| List::Cons(x, ys)),
+                    ),
+                );
+            _
+        },
+    }
+}
+
+#[cfg(target_endian = "little")]
+logic fn put_digit(x: Snap<u8>, ys: List<Snap<u8>>) -> List<Snap<u8>> {
+    List::Cons(x, ys)
+}
+
+#[cfg(target_endian = "big")]
+logic fn put_digit(x: Snap<u8>, ys: List<Snap<u8>>) -> List<Snap<u8>> {
+    logical::append(ys, List::Cons(x, List::Nil))
+}
+
+logic fn pack_byte(x: Snap<u8>, n: Nat, k: Nat) -> @(
+    digits(x.as_nat() + 256 * n, k + 1) === put_digit(x, digits(n, k))
+) {
+    let v = x.as_nat() + 256 * n;
+    let _split = div_byte(x, n);
+    let digit: @(octet(v) === x) = same_u8(octet(v), x, prove!(octet(v).as_nat() === x.as_nat()));
+    let _step = prove!(digits(v, k + 1) === unfold!(digits(v, k + 1)));
+    let _positive: @(decide!(k + 1 === 0) === false) = _;
+    let prev: Nat = k + 1 - 1;
+    let _pred: @(prev === k) = _;
+    let _unfold: @(digits(v, k + 1) === put_digit(octet(v), digits(v / 256, prev))) =
+        subst(
+            _positive,
+            |q: bool| digits(v, k + 1)
+                === if q {
+                    List::Nil
+                } else {
+                    put_digit(octet(v), digits(v / 256, prev))
+                },
+            _step,
+        );
+    let index: @(v / 256 === n) = _;
+    let fix = logical::congr(index, |t: Nat| digits(t, prev));
+    let tail = logical::trans(fix, logical::congr(_pred, |i: Nat| digits(n, i)));
+    let apply_tail = logical::congr(tail, |ys: List<Snap<u8>>| put_digit(octet(v), ys));
+    logical::trans(
+        _unfold,
+        logical::trans(apply_tail, logical::congr(digit, |b: Snap<u8>| put_digit(b, digits(n, k)))),
+    )
+}
+
+logic fn pack_bytes(xs: List<Snap<u8>>) -> @(digits(pack(xs), length(xs)) === ordered(xs)) {
+    match xs {
+        List::Nil => {
+            let _p = prove!(pack(List::Nil) === 0) by |g: Goal| g.open(names!(pack)).check();
+            let _o = prove!(ordered(List::Nil) === List::Nil)
+                by |g: Goal| g.open(names!(ordered)).check();
+            let _base = prove!(digits(0, 0) === List::Nil);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let _old = pack_bytes(rest);
+            let _new = pack_step(x, rest);
+            let _len: @(length(List::Cons(x, rest)) === length(rest) + 1) = _;
+            let _byte = pack_byte(x, pack(rest), length(rest));
+            let cons = logical::congr(_old, |ys: List<Snap<u8>>| put_digit(x, ys));
+            let placed: @(ordered(List::Cons(x, rest)) === put_digit(x, ordered(rest))) =
+                order_step(x, rest);
+            let both = logical::trans(_byte, logical::trans(cons, logical::sym(placed)));
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+logic fn unpack(xs: List<Snap<u8>>, n: Nat, size: @(len(xs) === n)) -> @(
+    pack(ordered(xs)) < pow(256, n) && digits(pack(ordered(xs)), n) === xs
+) {
+    let law = order_laws(xs);
+    let count: @(length(ordered(xs)) === length(xs)) = _;
+    let nbytes = logical::trans(count, logical::trans(length_is_len(xs), size));
+    let _limit = subst(nbytes, |k: Nat| pack(ordered(xs)) < pow(256, k), packed(ordered(xs)));
+    let bytes = logical::trans(pack_bytes(ordered(xs)), prove!(ordered(ordered(xs)) === xs));
+    let _actual = subst(nbytes, |k: Nat| digits(pack(ordered(xs)), k) === xs, bytes);
+    _
+}
+
+logic fn power2() -> @(pow(256, 2) === 65536) {
+    let _previous = logical::pow_zero(256);
+    let _step0 = logical::pow_next(256, 0);
+    let _step1 = logical::pow_next(256, 1);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+#[attr(Lang { item: "u16.of_nat" })]
+logic fn snapshot_u16(n: Nat, _bound: @(n <= 65535)) -> Snap<u16> {
+    ..
+}
+
+pub logic fn valid_u16_reads(b: List<Snap<u8>>, valid: @(<u16 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<u16>| <u16 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<u16 as TryFromBytes>::valid(b) ==> len(b) === 2)
+        by |g: Goal| g.open(names!(<u16 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 2, size(valid));
+    let _power = power2();
+    let v = snapshot_u16(pack(ordered(b)), _);
+    let read = prove!(<u16 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<u16 as TryFromBytes>::reads, <u16 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+logic fn power4() -> @(pow(256, 4) === 4294967296) {
+    let _previous = power2();
+    let _step2 = logical::pow_next(256, 2);
+    let _step3 = logical::pow_next(256, 3);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+#[attr(Lang { item: "u32.of_nat" })]
+logic fn snapshot_u32(n: Nat, _bound: @(n <= 4294967295)) -> Snap<u32> {
+    ..
+}
+
+pub logic fn valid_u32_reads(b: List<Snap<u8>>, valid: @(<u32 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<u32>| <u32 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<u32 as TryFromBytes>::valid(b) ==> len(b) === 4)
+        by |g: Goal| g.open(names!(<u32 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 4, size(valid));
+    let _power = power4();
+    let v = snapshot_u32(pack(ordered(b)), _);
+    let read = prove!(<u32 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<u32 as TryFromBytes>::reads, <u32 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+logic fn power8() -> @(pow(256, 8) === 18446744073709551616) {
+    let _previous = power4();
+    let _step4 = logical::pow_next(256, 4);
+    let _step5 = logical::pow_next(256, 5);
+    let _step6 = logical::pow_next(256, 6);
+    let _step7 = logical::pow_next(256, 7);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+#[attr(Lang { item: "u64.of_nat" })]
+logic fn snapshot_u64(n: Nat, _bound: @(n <= 18446744073709551615)) -> Snap<u64> {
+    ..
+}
+
+pub logic fn valid_u64_reads(b: List<Snap<u8>>, valid: @(<u64 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<u64>| <u64 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<u64 as TryFromBytes>::valid(b) ==> len(b) === 8)
+        by |g: Goal| g.open(names!(<u64 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 8, size(valid));
+    let _power = power8();
+    let v = snapshot_u64(pack(ordered(b)), _);
+    let read = prove!(<u64 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<u64 as TryFromBytes>::reads, <u64 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
+logic fn power16() -> @(pow(256, 16) === 340282366920938463463374607431768211456) {
+    let _previous = power8();
+    let _step8 = logical::pow_next(256, 8);
+    let _step9 = logical::pow_next(256, 9);
+    let _step10 = logical::pow_next(256, 10);
+    let _step11 = logical::pow_next(256, 11);
+    let _step12 = logical::pow_next(256, 12);
+    let _step13 = logical::pow_next(256, 13);
+    let _step14 = logical::pow_next(256, 14);
+    let _step15 = logical::pow_next(256, 15);
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+#[attr(Lang { item: "u128.of_nat" })]
+logic fn snapshot_u128(n: Nat, _bound: @(n <= 340282366920938463463374607431768211455)) -> Snap<
+    u128,
+> {
+    ..
+}
+
+pub logic fn valid_u128_reads(b: List<Snap<u8>>, valid: @(<u128 as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<u128>| <u128 as TryFromBytes>::reads(b, x)
+) {
+    let size = prove!(<u128 as TryFromBytes>::valid(b) ==> len(b) === 16)
+        by |g: Goal| g.open(names!(<u128 as TryFromBytes>::valid, fits)).check();
+    let _decoded = unpack(b, 16, size(valid));
+    let _power = power16();
+    let v = snapshot_u128(pack(ordered(b)), _);
+    let read = prove!(<u128 as TryFromBytes>::reads(b, v))
+        by |g: Goal| g.open(names!(<u128 as TryFromBytes>::reads, <u128 as IntoBytes>::bytes))
+            .check();
+    Exists::Witness(v) @ read
+}
+
 // Lift the element law to any representable slice. The element count
 // is an explicit bound. No proof supplies runtime length metadata.
 pub logic fn valid_slice_reads<T: TryFromBytes>(

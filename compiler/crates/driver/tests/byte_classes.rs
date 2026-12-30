@@ -2001,3 +2001,25 @@ fn main() {}"#;
     let wrong_count = program.replace("valid_array_reads<(), 17>", "valid_array_reads<(), 0>");
     refused(&wrong_count, "P0312", "does not prove the proposition");
 }
+
+#[test]
+fn unsigned_word_readers_supply_the_missing_direction_of_validity() {
+    let mut source =
+        String::from("use foundation::logical::List;\nuse foundation::mem::TryFromBytes;\n");
+    for ty in ["u16", "u32", "u64", "u128"] {
+        source.push_str(&format!(
+            r#"
+logic fn read_{ty}(b: List<Snap<u8>>, h: @(<{ty} as TryFromBytes>::valid(b))) -> @(
+    exists |x: Snap<{ty}>| <{ty} as TryFromBytes>::reads(b, x)
+) {{
+    foundation::mem::valid_{ty}_reads(b, h)
+}}
+"#,
+        ));
+    }
+    source.push_str("fn main() {}");
+    accepted(&source);
+    let misapplied = source.replace("valid_u16_reads(b, h)", "valid_u16_reads(b, _)");
+    let missing = misapplied.replace(", h: @(<u16 as TryFromBytes>::valid(b))", "");
+    refused(&missing, "P0312", "proves");
+}

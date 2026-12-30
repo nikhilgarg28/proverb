@@ -11468,15 +11468,24 @@ impl Types<'_> {
                     },
                 )
             }
-            // An array has the same dependent pair as a slice, with
-            // the exact length equation in place of the upper bound.
-            // Use the declared result family and check the caller's
-            // proof by ordinary application of the kernel constructor.
-            (None, Some(item)) if item == "array.of_snapshots" => {
-                let (Some(("PSigma", [1, 0], args)), [xs, length]) =
+            // Array, slice and integer snapshots are checked dependent
+            // pairs. Use their declared result type, so the kernel
+            // requires the exact length, bound or range at this value.
+            (None, Some(item))
+                if matches!(
+                    item.as_str(),
+                    "array.of_snapshots"
+                        | "slice.of_snapshots"
+                        | "u16.of_nat"
+                        | "u32.of_nat"
+                        | "u64.of_nat"
+                        | "u128.of_nat"
+                ) =>
+            {
+                let (Some(("PSigma", [1, 0], args)), [value, proof]) =
                     (super::trees::spine(&ret), domains.as_slice())
                 else {
-                    return unsupported(node, "an array snapshot without a list and its length");
+                    return unsupported(node, "a snapshot without its value and range proof");
                 };
                 let contents = t_::apps(
                     t_::c("PSigma.mk", &[1, 0]),
@@ -11484,26 +11493,7 @@ impl Types<'_> {
                         .cloned()
                         .chain([t_::bound(1), t_::bound(0)]),
                 );
-                t_::lam(xs.clone(), t_::lam(length.clone(), contents))
-            }
-            // A slice snapshot is its list paired with the usize bound.
-            // Build the pair with the caller's proof, checked by the
-            // kernel against exactly the range that snapshots projects.
-            (None, Some(item)) if item == "slice.of_snapshots" => {
-                let ([(x, _), ..], [xs, bounded]) = (binders.as_slice(), domains.as_slice()) else {
-                    return unsupported(node, "a slice snapshot without a list and its bound");
-                };
-                let e = t_::var(x);
-                let contents = t_::apps(
-                    t_::c("PSigma.mk", &[1, 0]),
-                    [
-                        t_::list_ty(e.clone()),
-                        t_::slice_range(self.env.pointer_width, e),
-                        t_::bound(1),
-                        t_::bound(0),
-                    ],
-                );
-                t_::lam(xs.clone(), t_::lam(bounded.clone(), contents))
+                t_::lam(value.clone(), t_::lam(proof.clone(), contents))
             }
             (None, Some(item)) if item == "slice.snapshots" => {
                 // the element type's snapshot type, before its model
