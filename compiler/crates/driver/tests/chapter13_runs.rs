@@ -844,7 +844,7 @@ impl Drop for G {
     type Gives = Key;
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let _ = putchar(self.tag);
-        let k = Key { _seal: () };
+        let _k = Key { _seal: () };
     }
 }
 fn eat_giving(_r: G) gives(Key) {}
@@ -883,6 +883,7 @@ fn main() -> u32 {
     giving_match(Some(R { tag: 81i32 }), G { tag: 82i32 });
     giving_let(Some(R { tag: 81i32 }), G { tag: 82i32 });
     giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, false);
+    giving_chain(Some(R { tag: 81i32 }), G { tag: 82i32 }, true);
     0
 }
 "#,
@@ -896,10 +897,11 @@ fn main() -> u32 {
         );
         // A failed link drops Q before R unless test already consumed R.
         // The inner join drops S then R while Q lives until the outer join.
-        // The last three joins must also end the permissions that R gives.
+        // Both failures reach else without the Key, whether the join
+        // or test_giving dropped G.
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "QRQRQR.RQ.SRQQRQRQR.",
+            concat!("QRQRQR.RQ.SRQ", "QRQRQR.RQ."),
             "{profile}"
         );
     }
