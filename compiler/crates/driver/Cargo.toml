@@ -56,5 +56,8 @@ jitter = { path = "../../../jitter" }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+jitter = { path = "../../../jitter" }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio", "time"] }

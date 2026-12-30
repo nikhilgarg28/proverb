@@ -23,6 +23,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::Arc;
 use std::time::Instant;
+use target_lexicon::{BinaryFormat, Triple};
 
 const UNSUPPORTED: &str = "the Cranelift backend supports Linux on x86-64 and 64-bit ARM, and macOS on Apple silicon; use the C backend on this host";
 
@@ -344,7 +345,8 @@ pub struct UnitBackend {
 
 impl UnitBackend {
     pub fn new(native: &NativeOptions) -> Result<Self> {
-        let isa = native_isa(native)?;
+        // Jitter links ELF objects on every system.
+        let isa = isa(native, BinaryFormat::Elf)?;
         use std::fmt::Write;
         let mut identity = format!("{}\n{}\n", isa.triple(), isa.flags());
         for flag in isa.isa_flags() {
@@ -416,15 +418,24 @@ pub fn emit_address_table(
     module.finish().emit().map_err(|e| e.to_string())
 }
 
+/// For objects that the linker of this system takes.
 fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
+    isa(native, BinaryFormat::host())
+}
+
+/// For this processor and the calls of this system.
+fn isa(
+    native: &NativeOptions,
+    format: BinaryFormat,
+) -> Result<Arc<dyn cranelift_codegen::isa::TargetIsa>> {
     let mut flags = settings::builder();
     // It looks for mistakes of this crate, not of the program, and takes a
     // third of Cranelift's time. The tests are built with debug assertions,
     // so they run it.
     let verifier = cfg!(debug_assertions).to_string();
-    let tls_model = match cfg!(target_os = "macos") {
-        true => "macho",
-        false => "elf_gd",
+    let tls_model = match format {
+        BinaryFormat::Macho => "macho",
+        _ => "elf_gd",
     };
     for (name, value) in [
         ("opt_level", if native.optimize { "speed" } else { "none" }),
@@ -442,8 +453,13 @@ fn native_isa(native: &NativeOptions) -> Result<Arc<dyn cranelift_codegen::isa::
     ] {
         flags.set(name, value).map_err(|e| e.to_string())?;
     }
-    cranelift_native::builder()
-        .map_err(str::to_string)?
+    let triple = Triple {
+        binary_format: format,
+        ..Triple::host()
+    };
+    let mut builder = cranelift_codegen::isa::lookup(triple).map_err(|e| e.to_string())?;
+    cranelift_native::infer_native_flags(&mut builder).map_err(str::to_string)?;
+    builder
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())
 }

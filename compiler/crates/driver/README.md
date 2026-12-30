@@ -400,7 +400,8 @@ from a lock file and `--verify-incremental` always run it.
 
 ### Tests in memory
 
-On Linux a development build runs tests without an executable, with
+On Linux (x86-64 and 64-bit ARM) and macOS (Apple silicon) a development build
+runs tests without an executable, with
 [Jitter](../../../jitter/README.md). `--aot` writes one instead. With
 `--release`, `--jit` requests optimized code.
 
