@@ -180,6 +180,21 @@ fn proposition_accepts_a_record() {
     );
 }
 #[test]
+fn propositions_mix_records_and_ordinary_types() {
+    accepted(
+        "use foundation::typed::Rec;
+    prop Both<A, B>(a: A, b: B) { Is => { a === a && b === b } }
+    logic fn f(r: Rec, n: u32) -> Prop {
+        Both<Rec, u32>(r, n) && Both<u32, Rec>(n, r) && Both<Rec, Rec>(r, r)
+    }
+    prop Chain<A>(a: A, b: A) {
+        End => { a === b }
+        Step(c: A) => { Chain<A>(a, c) && c === b }
+    }
+    logic fn g(r: Rec) -> @Chain<Rec>(r, r) { Chain::End @ _ }",
+    );
+}
+#[test]
 fn concrete_charter_contract_uses_argument_evidence() {
     let source = include_str!("../../../../litmus/perm-charter/charter-relay.accept.prvb");
     let (trait_decl, rest) = source
