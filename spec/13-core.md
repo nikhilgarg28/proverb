@@ -1138,7 +1138,11 @@ default body names in the trait the function that is the body, over `Self: I`
 and the trait's parameters and then the member's own; `Self` there may be
 linear, since any type may implement the trait, so the body never drops a
 `Self` value; an implementation that
-names no function for the member uses it at its receiver and arguments.
+names no function for the member uses it at its receiver and arguments. The
+implementing type may be one that proofs can't describe, such as a function
+type, a type that holds one, or a type that contains itself and has no
+snapshot. The trait's logical interface then takes a stand-in type for it.
+No proposition speaks about a value of such a type, so this gives no facts.
 A trait's logical members are its interface, a family of types over the
 receiver's model type, the model types of the trait's arguments and of its
 associated types, in that order: in logic a run-time value is its model

@@ -1907,6 +1907,14 @@ def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
 
+/-- The model type of a type argument: its model, else its snapshot type,
+else a stand-in, for a type that proofs can't describe, such as a function.
+No proposition speaks about a value of it. -/
+def modelOrStandIn (model : Option KTm) (shape : Option Shape) : KTm :=
+  match model with
+  | some m => m
+  | none => (shape.map Shape.asType).getD (.const "Nat" [])
+
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
 for a parameter: an argument's variable is never taken for a field. -/
@@ -2409,7 +2417,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | .logical A f => A.anyVar p || f.mentions "" (·.anyVar p) (·.anyVar p)
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
       (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
@@ -2531,7 +2539,7 @@ partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm 
         let types := (typeParams.map (·.name)).zip ts
         let evs := evidenceFor typeParams es
         let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-        let model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+        let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
         let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
         let σ := typeTerms P image model read types typeParams evs ++
           (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
@@ -3125,7 +3133,7 @@ where
   value (Γ : Around) (A t : KTm) : KTm := apps (c "ExactType.Value") [Γ.type, Γ.close A, Γ.close t]
   number (n : KTm) : KTm := value {} (c "Nat") n
   image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  model (T : Ty) : KTm := (modelWithin P fuel T).getD (image T)
+  model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3554,7 +3562,8 @@ partial def modelWithin (P : Program) : Nat → Ty → Option KTm
       let U := Us.getD i .never
       let s := shapeWithin P fuel U
       if s.any (·.boundBelow i 0) then none
-      let r := m.getD (imageWith P (shapeWithin P fuel) U)
+      -- a component with neither leaves the tuple with no model
+      let r ← m <|> s.map Shape.asType
       if r.boundBelow i 0 then none
       pure (toString i, r.drop i 0)
     some (.shapeTy (.record "()" (.ofList (parts.mapIdx fun j (f, r) => (f, .scalar (r.lift j 0))))))
@@ -3578,9 +3587,9 @@ def image (P : Program) (T : Ty) : KTm := imageWith P (shapeOfTy P fuel) T
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
-type. -/
+type, and one that has neither by a stand-in. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  (modelOfTy P fuel T).getD (image P T)
+  modelOrStandIn (modelOfTy P fuel T) (shapeOfTy P fuel T)
 
 def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 

@@ -418,6 +418,19 @@ def genericImplCases : List TraitCase :=
     dictCase "a generic implementation's witness that mentions a variable not in its scope"
       (v "U::Flag") star "core.check.trait" ]
 
+/-- A type that proofs can't describe, such as a function, may implement a
+trait (`core.check.trait`): the trait's interface takes a stand-in
+for it. -/
+def standInCases : List TraitCase :=
+  let fnTy : Ty := .fnPtr [.val] [.bool] .bool
+  let case_ (name : String) (ty : Ty) : TraitCase :=
+    { name, impls := [flagImpl, { flagImpl with name := "flag_stand_in", ty, members := [("get", "stand_in_get")] }]
+      fns := [("pair_get", pairGetSig), ("stand_in_get", { params := [("x", .shr, ty)], ret := .owned .bool })]
+      bodies := [("pair_get", pairGetBody), ("stand_in_get", retBool true)]
+      sig := { ret := .owned .bool }, body := retBool true, expect := "ok" }
+  [ case_ "an implementation for a function pointer type" fnTy,
+    case_ "an implementation for a tuple that holds a function pointer" (.tuple [fnTy, .bool]) ]
+
 /-- A bounded struct's instance (`core.check.instance`, `core.check.evidence`):
 `struct Held<T: Flag> { v: bool }` read at `Held<pair>`, its `Flag`
 evidence carried by the type. Core reads a bounded instance's fields and
@@ -1891,7 +1904,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
+    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

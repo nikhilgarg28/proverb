@@ -6864,7 +6864,9 @@ impl<'p> Kernel<'p> {
                     }
                     let r = match m {
                         Some(m) => m,
-                        None => self.image_within(st, next, &elems[i]),
+                        // a component with neither leaves the tuple with no
+                        // model
+                        None => self.shape_within(st, next, &elems[i])?.as_type(st),
                     };
                     if super::terms::bound_below(st, r, i as u32, 0) {
                         return None;
@@ -6911,7 +6913,10 @@ impl<'p> Kernel<'p> {
     fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
         match self.model_within(st, at, t) {
             Some(m) => m,
-            None => self.image_within(st, at, t),
+            None => match self.shape_within(st, at, t) {
+                Some(s) => s.as_type(st),
+                None => c(st, "Nat", &[]),
+            },
         }
     }
 
