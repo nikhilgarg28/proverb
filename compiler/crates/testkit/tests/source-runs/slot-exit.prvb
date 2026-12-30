@@ -1,0 +1,28 @@
+//~ exit 42
+use std::heap::Slot;
+
+#[derive(!Discard)]
+struct Ticket {
+    n: u32,
+}
+
+fn choose(stop: bool, x: Ticket) -> Ticket {
+    let first = Slot::Init(x);
+    let second: Slot<Ticket> = Slot::Uninit;
+    if stop {
+        return match first {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        };
+    }
+    match first {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let Ticket { n: a } = choose(true, Ticket { n: 17 });
+    let Ticket { n: b } = choose(false, Ticket { n: 25 });
+    a.wrapping_add(b)
+}
