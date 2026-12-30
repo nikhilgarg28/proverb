@@ -279,7 +279,12 @@ test the proposed compiler boundary against current Core and the machine.
 * [ByteCertificate](../../lean/Proverb/CoreSpec/ByteCertificate.lean)
   relates a successful machine decoder to a witness and proves transport
   from a common data image with empty protected sequences. A one-way
-  soundness proof for a validator is insufficient. For an exclusive
+  soundness proof for a validator is insufficient. `request_common`
+  applies the result selector to the exact source and destination
+  readings. `checked_reading` discharges its conditional version from
+  the borrowed extent and the exact input that was tested. This covers
+  the reading obligation for a whole aligned middle once the cuts have
+  been justified. It cannot certify the cuts or the address. For an exclusive
   byte view, `byte_replacement` uses the owner's total reader to find
   a unique restoration for each replacement. The owner's writer law
   gives identical stored bytes, hence a read through the view recovers
@@ -304,7 +309,7 @@ proverb check spikes/representation-proofs/Witness.prvb --offline --threads 1
 proverb check spikes/representation-proofs/Headers.prvb --offline --threads 1
 ```
 
-The production check audits each public theorem and tries sixteen changes
+The production check audits each public theorem and tries 22 changes
 in temporary files. Two changes ignore the field offset and allow forgetting
 protected fields. Others drop the capacity equality, discard a replacement,
 change a length ratio, reject a legal erased argument, drop the mandatory
@@ -312,9 +317,10 @@ seal, shift a ghost to the next field, permit copying a marked record,
 omit opaque objects from field correspondence, remove the incoming
 holding, make the first write win, bind the wrong final value, allow a
 component list to stand in for a whole record, weaken the source writer
-to a reader and permit a move wrapper to return a different local. A proof of composition
-alone did not catch the first-write-wins change. The theorem about the owner on
-close after a list of writes does.
+to a reader, substitute a different byte list for the checked input or
+permit a move wrapper to return a different local. A proof of composition
+alone did not catch the first-write-wins change. The theorem about the
+owner on close after a list of writes does.
 
 The generator uses seed 187 and the same 64-bit recurrence and cases in
 Lean and Rust. Each checks 1,024 accepted lists against the expected

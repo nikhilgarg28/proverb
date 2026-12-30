@@ -56,6 +56,29 @@ theorem request_common {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
   rintro _ ⟨c,hc,rfl⟩
   rw [← one c hc,val]
 
+/-- The checked reference and aligned middle paths supply a reading
+conditional on the length of the tested input. Recover that length
+from the source writer and the actual extent of the borrowed place.
+An unrelated successful check supplies no fact about this loan. This
+does not derive either the address or ownership from the reading. -/
+theorem checked_reading {A B : Type} {u : Ty} (src : Writer S.Vs (lower x.ty) A)
+    (dst : Reader S.Vs (lower u) B) (a : A) (bytes : List AByte)
+    (left : x.val = src.repr a) (tested : bytes = S.Vs.encode (src.repr a))
+    (size : S.Vs.size (lower x.ty) = S.Vs.size (lower u))
+    (free : issued x.repr.read x.plan = [])
+    (valid : bytes.length = S.Vs.size (lower u) → ∃ b, dst.read bytes = some b)
+    (realize : ∀ b, dst.read bytes = some b → ∃ y : Endpoint P S D lower caller,
+      y.ty = u ∧ y.val = dst.repr b ∧ issued y.repr.read y.plan = []) :
+    Request x u (fun v => ∃ b, dst.read bytes = some b ∧ v = dst.repr b) := by
+  have width : bytes.length = S.Vs.size (lower u) := by
+    rw [tested]
+    exact (S.Vs.encode_len _ _ (src.typed a)).trans size
+  obtain ⟨b,read⟩ := valid width
+  apply request_common src dst a bytes (fun z => dst.read bytes = some z)
+    left size free _ realize
+  refine ⟨b,⟨?_,read⟩,read,fun c hc => Option.some.inj (read.symm.trans hc)⟩
+  rw [tested,src.inverse]
+
 /-- A replacement through a byte view must restore the owner, even
 when the selected target was only a subset of the owner's possible
 values. A total owner reader supplies existence. Its Writer law makes

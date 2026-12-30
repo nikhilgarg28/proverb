@@ -106,6 +106,8 @@ def mutants(tmp):
          "Reader.exact"),
         ("ByteCertificate", "src.read bytes = some a ∧ dst.read bytes = some b",
          "src.read bytes = some a ∧ dst.read [] = some b", "Application type mismatch"),
+        ("ByteCertificate", "tested : bytes = S.Vs.encode (src.repr a)",
+         "tested : bytes = []", "Type mismatch"),
         ("MoveForwarder", "tmp == rhs", "tmp == tmp", "did not evaluate to `true`"),
     ]
     for i, (module, old, new, expected) in enumerate(cases):
