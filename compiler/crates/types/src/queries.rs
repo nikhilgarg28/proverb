@@ -1933,8 +1933,17 @@ pub(crate) fn associated_value_classes(
         bounds: b.bounds(assumed, false)?,
     };
     let t = b.encode(ty, false)?;
-    let mut env = Environment::new(b.finish()?, &context);
-    missing_class(&mut env, &t, asked)
+    // A definition that lacks a class makes every question that needs it
+    // unanswerable, this one too where the type leads back to it. It is
+    // still what this one is about.
+    let known = b.finish();
+    let mut env = Environment::new(&sigs.solver, &context);
+    let missing = missing_class(&mut env, &t, asked);
+    match (known, missing) {
+        (Ok(_), missing) => missing,
+        (_, Ok(Some(class @ (Class::Copy | Class::Discard)))) => Ok(Some(class)),
+        (Err(e), _) => Err(e),
+    }
 }
 
 /// Whether `ty`, the default of a declaration's parameter `index`, meets

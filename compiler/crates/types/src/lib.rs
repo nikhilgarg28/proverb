@@ -2203,7 +2203,12 @@ fn declaration_reports(
             None => PASSES[i - runs.len()](reader, sigs),
         },
     });
-    found.concat()
+    let mut found = found.concat();
+    let refused = |found: &[(FileId, Diagnostic)]| found.iter().any(|(_, d)| !d.is_warning());
+    if !refused(&sigs.diags) && !refused(&found) {
+        found.extend(owners::unanswered(reader, sigs));
+    }
+    found
 }
 
 /// What a function's bounds fix through their traits: a bound `W: Words`
