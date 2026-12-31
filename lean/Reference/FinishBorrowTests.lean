@@ -93,7 +93,17 @@ witness late_use from fixture% "finish/borrows/late_use.prvb" expect (some (.rej
 
 witness loop_return from fixture% "finish/borrows/loop_return.prvb" expect none
 
-def borrowCases := [loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
+witness usize_known from fixture% "finish/borrows/usize_known.prvb" expect none
+
+witness usize_known2 from fixture% "finish/borrows/usize_known2.prvb" expect none
+
+witness usize_knownbad from fixture% "finish/borrows/usize_knownbad.prvb" expect (some (.reject "elab.hole"))
+
+witness usize_lp_idx from fixture% "finish/borrows/usize_lp_idx.prvb" expect (some (.reject "elab.hole"))
+
+witness usize_oob_block2 from fixture% "finish/borrows/usize_oob_block2.prvb" expect (some (.reject "elab.hole"))
+
+def borrowCases := [usize_oob_block2,usize_lp_idx,usize_knownbad,usize_known2,usize_known,loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
   index_three_literals,index_three,index_mixed,index_nested_write,
   return_write,nested_write,loop_sibling,join_sibling,keep_twice,
   index_late,index_oob,index_two_literals,

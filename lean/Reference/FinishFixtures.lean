@@ -79,9 +79,9 @@ def number (s : String) (neg : Bool) (hint : Ty) (child : Bool) : Parser Atom :=
     let explicit ← if suffix == "" then pure none else some <$> simpleTy suffix
     return .integer n neg explicit
   let t ← if suffix == "" then pure hint else simpleTy suffix
-  let .int w signed false := t | throw "expected fixed-width integer context"
+  let .int w signed size := t | throw "expected integer context"
   if neg && !signed then return .negativeUnsigned n w
-  return .num (if neg then -(Int.ofNat n) else n) w signed
+  return .num (if neg then -(Int.ofNat n) else n) w signed size
 
 partial def atom (hint : Ty) (child := false) : Parser Atom := do
   if ← eat "{" then
@@ -270,7 +270,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     return .assign x value (← block result outer) path
   | x :: "=" :: _ =>
     want x; want "="
-    let v ← atom result
+    let v ← atom result true
     want ";"
     return .assign x v (← block result outer)
   | _ =>

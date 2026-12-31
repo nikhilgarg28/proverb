@@ -453,8 +453,8 @@ def elabDecides : Rule (SourceInput T L) (SourceAnswer T L) where
   applies i := match i.node with | .literal _ => true | _ => false
   says i := match i.node with
     | .literal .unit => {answers := [("Core literal",.literal .unit .unit)]}
-    | .literal (.num v n signed) =>
-      {answers := [("Core literal",.literal (.int n signed false) (.int v n signed false))]}
+    | .literal (.num v n signed size) =>
+      {answers := [("Core literal",.literal (.int n signed size) (.int v n signed size))]}
     | .literal (.bool b) => {answers := [("Core literal",.literal .bool (.bool b))]}
     | _ => {}
 

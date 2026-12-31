@@ -66,7 +66,7 @@ inductive ArrayIndex where
 
 inductive Atom where
   | proveField (x f : String) (n : Nat)
-  | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool)
+  | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
   | annotated (value : Atom) (ty : Ty)
   | localVar (x : String) | field (x f : String)

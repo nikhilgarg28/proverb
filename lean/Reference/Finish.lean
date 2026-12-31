@@ -50,7 +50,7 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
   | .unit | .proveField .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
-  | .num _ n s => some (.int n s)
+  | .num _ n s size => some (.int n s size)
   | .bool _ => some .bool
   | .localVar x => env.lookup x
   | .nested x path => do
@@ -296,6 +296,7 @@ def defaultInt : Ty := .int 32 true
 -- describing how it was found. Other integer forms can extend it later.
 def validType (t : Ty) (fixed : List Ty) : Bool :=
   match t with
+  | .int _ _ true => t == Ty.word && !fixed.isEmpty && fixed.all (· == t)
   | .int _ _ false =>
     (fixed.isEmpty && t == defaultInt) || (!fixed.isEmpty && fixed.all (· == t))
   | _ => false
@@ -361,7 +362,7 @@ def typesLiteralRange : Rule TypeInput Ty where
   checkParts := ["literal fits"]
   applies input := match input.node with | .atom (.num ..) => true | _ => false
   says input := match input.node with
-    | .atom (.num n b s) => {checks := [("literal fits",fits n b s)]}
+    | .atom (.num n b s _) => {checks := [("literal fits",fits n b s)]}
     | _ => {}
 
 -- spec: ops.int.neg
@@ -960,7 +961,7 @@ def chooseType (p : String) (fixed : List Ty) (candidate : Ty)
 
 def proposedType (fixed : List Ty) : Ty :=
   match fixed.head? with
-  | some (.int w s false) => .int w s false
+  | some (.int w s size) => .int w s size
   | _ => defaultInt
 
 def findType (p : String) (fixed : List Ty) : Build Ty :=
@@ -973,9 +974,10 @@ def resolveSlot (edges : List Use) : Slot → Build (Option Ty)
   | .unknown => pure none
 
 def spellInteger (n : Nat) (neg : Bool) (t : Ty) : Option Atom := do
-  let .int bits signed false := t | none
+  let .int bits signed size := t | none
+  guard (!size || t == Ty.word)
   return if neg && !signed then .negativeUnsigned n bits
-    else .num (if neg then -(Int.ofNat n) else Int.ofNat n) bits signed
+    else .num (if neg then -(Int.ofNat n) else Int.ofNat n) bits signed size
 
 mutual
 def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
@@ -1123,7 +1125,7 @@ def checkIntegerType (site : String) (fixed : List Ty) (candidate : Ty) : Build 
 def sameLeaf : Atom → Atom → Bool
   | .unit, .unit => true
   | .bool x, .bool y => x == y
-  | .num n w s, .num m v t => n == m && w == v && s == t
+  | .num n w s a, .num m v t b => n == m && w == v && s == t && a == b
   | .negativeUnsigned n w, .negativeUnsigned m v => n == m && w == v
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
@@ -1143,8 +1145,8 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
   | .integer n neg written => do
     let t ← match written,candidate with
       | some t,_ => pure t
-      | none,.num _ width signed =>
-        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width signed)
+      | none,.num _ width signed size =>
+        checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width signed size)
       | none,.negativeUnsigned _ width =>
         checkIntegerType site (IntegerTyping.fixedUses edges site) (.int width false)
       | _,_ => .invalidCandidate (atType site "") "expected an integer literal"
