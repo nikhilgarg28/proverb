@@ -29,4 +29,18 @@ fn number(x: NonZero) -> u32 {
     x.coerce()
 }
 
+// The content need not be `Copy`: it moves out of the wrapper.
+struct Ticket {
+    id: u32,
+}
+
+fn unwrap(m: Marked<Ticket>) -> Ticket {
+    m.coerce()
+}
+
+fn unwrap_twice(m: Marked<Marked<Ticket>>) -> Ticket {
+    let inner: Marked<Ticket> = m.coerce();
+    inner.coerce()
+}
+
 fn main() {}

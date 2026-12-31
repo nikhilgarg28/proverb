@@ -1009,6 +1009,11 @@ fn proof_fields_quantify() {
 }
 
 #[test]
+fn an_owner_moves_out_of_a_wrapper_by_coerce() {
+    assert_source_returns_42(include_str!("source-runs/coerce-out-of-a-wrapper.prvb"));
+}
+
+#[test]
 fn recursion_on_run_time_values_ends_by_their_measure() {
     assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
 }

@@ -668,13 +668,17 @@ impl Body<'_> {
                 && let Some(f) = self.sole_payload(a, b)
                 && !structural_contract(self.tys.d, src, dst)
             {
+                let whole = p.clone();
                 let p = c::Place::Field {
-                    p: Box::new(p.clone()),
+                    p: Box::new(whole.clone()),
                     f,
                 };
                 let o = if self.copy(b) {
                     c::Operand::Copy { p }
                 } else if matches!(o, c::Operand::Move { .. }) {
+                    // The operand already left the wrapper in flow. Its
+                    // field moves out of the opened value.
+                    self.push(Frame::Unpack { p: whole });
                     c::Operand::Move { p }
                 } else {
                     return Ok(None);

@@ -4066,7 +4066,12 @@ partial def letStmt (n : Nat) : B Bool := do
       if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
       else if mode == .mut then changeable (f.nodes e)[0]! e
     else
-      let found ← expr e annTy
+      -- the expected `Snap` gives the literal's fields their views, so the
+      -- literal is checked in logic, with its proof fields
+      let snapshot ← match annTy with
+        | some a => pure (f.kind e == "StructExpr" && (← shallow a) matches .snap (.adt ..))
+        | none => pure false
+      let found ← if snapshot then logical (expr e annTy) else expr e annTy
       diverges := (← shallow found) == .never
       -- a closure type is not one of the types here: the value is compared
       -- with what is written
