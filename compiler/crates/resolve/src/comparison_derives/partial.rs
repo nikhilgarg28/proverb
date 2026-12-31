@@ -87,13 +87,18 @@ struct Leaves {
 }
 
 impl Leaves {
-    fn add(&mut self, path: &Tokens, proof: &Tokens) {
+    fn add(&mut self, path: &Tokens) {
         self.needs
             .splice(&quote!("@(matches!(self." [path] ", std::partial::Slot::Init(_))),"));
         self.empty
             .splice(&quote!("@(p." [path] "=== std::partial::Slot::Uninit),"));
-        self.filled.splice(&quote!(", @(snap!(self." [path] ") === std::partial::Slot::Init(snap!(v." [path] ")))"));
-        self.proofs.splice(&quote!(","[proof]));
+        // State the equality in the field's model. For example a caller
+        // asking about a u32 field needs the number, not its snapshot.
+        self.filled.splice(&quote!(
+            ", @(match self." [path] "{ std::partial::Slot::Init(payload) => v."
+            [path] "=== payload, std::partial::Slot::Uninit => false, })"
+        ));
+        self.proofs.splice(&quote!(", _"));
         self.count += 1;
     }
 }
@@ -134,7 +139,7 @@ fn nested_empty(
         } else {
             let proof = Tokens::ident(format!("leaf{}", leaves.count));
             bindings.splice(&quote!(","[proof]));
-            leaves.add(&leaf, &proof);
+            leaves.add(&leaf);
             quote!("std::partial::Slot::Uninit")
         };
         fields.splice(&quote!([name] ":" [init] ","));
@@ -287,7 +292,7 @@ pub(super) fn expand(
         } else {
             slot = quote!("std::partial::Slot<" [t] ">");
             image = quote!("std::partial::Slot::Init(v." [field] ")");
-            leaves.add(&field, &evidence);
+            leaves.add(&field);
             close_args
                 .splice(&quote!("std::partial::internal_recover<" [t] ">(p." [field] ", _),"));
             fields.splice(&quote!([vis] [field] ":" [slot] ","));

@@ -4,7 +4,11 @@ pub use std::heap::Slot;
 impl<T: ?Discard + ?Send> Slot<T> {
     pub fn write(&mut self, x: T)
         needs(@(self === Slot::Uninit))
-        gives(@(final!(self) === Slot::Init(x)), @(matches!(final!(self), Slot::Init(_))))
+        gives(
+            @(snap!(final!(self)) === Slot::Init(snap!(x))),
+            @(final!(self) === Slot::Init(x)),
+            @(matches!(final!(self), Slot::Init(_))),
+        )
     {
         self = Slot::Init(x);
     }
