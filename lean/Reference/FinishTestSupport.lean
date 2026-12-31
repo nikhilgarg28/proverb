@@ -38,8 +38,28 @@ elab "nextEvidence" : tactic => withMainContext do
     g.assign (mkApp4 (mkConst ``And.intro) a b x y)
     replaceMainGoal [x.mvarId!,y.mvarId!]
 
-macro "deriveFile" : tactic => `(tactic| (
-  repeat' first | nextEvidence | coreSteps))
+open Lean Meta Elab Tactic in
+partial def proveFile : TacticM Unit := do
+  unless (← getGoals).isEmpty do
+    let goal ← getMainGoal
+    let rest := (← getGoals).drop 1
+    setGoals [goal]
+    let type ← instantiateMVars (← goal.getType)
+    if type.isAppOf ``Proverb.CoreSpec.FnChecks then
+      evalTactic (← `(tactic| coreSteps))
+    else
+      evalTactic (← `(tactic| nextEvidence))
+    setGoals ((← getGoals) ++ rest)
+    proveFile
+
+open Lean Elab Tactic in
+elab "deriveFile" : tactic => do
+  -- Generated constructor applications have no source locations of their
+  -- own. Retain the outer tactic's info without saving every intermediate goal.
+  let enabled := (← getInfoState).enabled
+  modifyInfoState fun s => {s with enabled := false}
+  try proveFile
+  finally modifyInfoState fun s => {s with enabled}
 
 open Lean in
 elab "compilerFixture% " path:str index:num : term => do

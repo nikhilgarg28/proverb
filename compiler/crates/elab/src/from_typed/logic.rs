@@ -51,6 +51,7 @@ pub(super) enum Sort {
 pub(super) struct Scope<'s> {
     /// The locals of the logic: the generic group, `needs` and `gives`.
     pub logical: &'s [t::LocalId],
+    pub(super) opaque: &'s [(t::NodeId, t::OpaqueUse)],
     /// The run-time locals whose model a term may take: the parameters and
     /// the result of a signature; none in a body yet.
     pub modeled: &'s [t::LocalId],
@@ -516,6 +517,7 @@ impl<'s> Scope<'s> {
     ) -> Scope<'s> {
         Scope {
             logical,
+            opaque: &[],
             modeled,
             names,
             parts: vec![],
@@ -1105,7 +1107,7 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1224,6 +1226,7 @@ impl Types<'_> {
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
+            t::Ty::Array { .. } | t::Ty::Slice(_) => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
@@ -2072,9 +2075,7 @@ impl Types<'_> {
                 None => by = Eliminator::Induction,
             }
         }
-        let Some(cases) = adt.eliminator(by, path, self.env.adt_levels(path, &args), level) else {
-            return unsupported(e.node, LARGE_FROM_NESTED);
-        };
+        let cases = adt.eliminator(by, path, self.env.adt_levels(path, &args), level);
         Ok(t_::apps(
             cases,
             args.into_iter()
@@ -2412,7 +2413,7 @@ impl Types<'_> {
                     ty: p.ty,
                     column: level,
                     result: &|_| prop.clone(),
-                    u: 1,
+                    u: 1.into(),
                 };
                 self.snapshot_cases(
                     of,
@@ -2490,20 +2491,21 @@ impl Types<'_> {
                     body: Arc::new(prop.clone()),
                 };
                 let x = at(s, level);
-                let cases = adt
-                    .eliminator(
-                        adt.for_cases(),
-                        path,
-                        self.env.adt_levels(path, &args),
-                        1.into(),
-                    )
-                    .expect("into a small universe");
+                let cases = adt.eliminator(
+                    adt.for_cases(),
+                    path,
+                    self.env.adt_levels(path, &args),
+                    1.into(),
+                );
                 Ok(t_::apps(
                     cases,
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Proof { .. } => {
+            t::PatKind::Tuple(_)
+            | t::PatKind::Slice { .. }
+            | t::PatKind::Any { .. }
+            | t::PatKind::Proof { .. } => {
                 unsupported(p.node, "this pattern in `matches!` in logic")
             }
         }
@@ -2600,7 +2602,7 @@ impl Types<'_> {
         Ok(c::TmTree::Cases {
             t: Arc::new(bound(s, of.column)),
             r: Arc::new(t_::lam(shape_type(shape.clone()), (of.result)(base + 1))),
-            u: of.u,
+            u: of.u.clone(),
             s: Arc::new(shape),
             arms,
         })
@@ -2679,7 +2681,7 @@ impl Types<'_> {
                 ty: p.ty,
                 column: pos,
                 result: &shifted,
-                u: 1 + u32::from(self.env.large(result)),
+                u: self.scoped_level(result),
             };
             return self.snapshot_cases(of, &tested, s, &mut |arm, s| {
                 let mut cases = vec![];
@@ -2764,11 +2766,8 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
-        let level = 1 + u32::from(self.env.large(result));
         let us = self.env.adt_levels(path, &args);
-        let Some(cases) = adt.eliminator(adt.for_cases(), path, us, level.into()) else {
-            return unsupported(node, LARGE_FROM_NESTED);
-        };
+        let cases = adt.eliminator(adt.for_cases(), path, us, self.scoped_level(result));
         Ok(t_::apps(
             cases,
             args.into_iter()
@@ -2990,9 +2989,9 @@ impl Types<'_> {
                 t: Arc::new(scrut.clone()),
                 r: Arc::new(motive),
                 u: if proves {
-                    0
+                    0.into()
                 } else {
-                    1 + u32::from(self.env.large(&result))
+                    self.scoped_level(&result)
                 },
                 s: Arc::new(shape),
                 arms: minors,
@@ -3182,7 +3181,7 @@ impl Types<'_> {
         Ok(c::TmTree::Cases {
             t: Arc::new(self.term(scrutinee, s)?),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), prop)),
-            u: 1,
+            u: 1.into(),
             s: Arc::new(shape),
             arms: minors,
         })
@@ -3687,7 +3686,7 @@ impl Types<'_> {
             s: Arc::new(shape.clone()),
             t: Arc::new(at),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
-            u: 1,
+            u: 1.into(),
             arms,
         })
     }
@@ -5359,11 +5358,6 @@ impl PartialWitness<'_, '_> {
     }
 }
 
-/// A `match` on a nested logical type whose result has a type outside `Type`,
-/// for which there is no case analysis ([`super::LogicalAdt::eliminator`]).
-const LARGE_FROM_NESTED: &str =
-    "a `match` that gives a type, on a type that holds itself in another";
-
 /// The field `at` of `b`, a value of the logical structure `path` at
 /// `args`, by its recursor, whose one minor premise returns that field.
 /// A field whose type names earlier fields has them projected from the
@@ -5426,15 +5420,13 @@ pub(super) fn project_field(
         1 + u32::from(env.large(&subst_under(ty, &under(0))))
     };
     let nested = env.logical_adts.get(path).filter(|a| a.nested);
-    let rec = match nested.and_then(|a| {
-        a.eliminator(
+    let rec = match nested {
+        Some(a) => a.eliminator(
             a.for_cases(),
             path,
             env.adt_levels(path, args),
             level.into(),
-        )
-    }) {
-        Some(cases) => cases,
+        ),
         None => env.adt_const(path, &format!("{path}.rec"), args, Some(level)),
     };
     t_::apps(rec, args.iter().cloned().chain([motive, minor, b]))
@@ -5657,6 +5649,9 @@ impl Types<'_> {
                     return Ok(c::TmTree::Var {
                         x: s.names[x.0 as usize].clone(),
                     });
+                }
+                if matches!(self.d.ty(e.ty), t::Ty::Param(_)) {
+                    return self.model(e, s);
                 }
                 // a run-time local of a logical type (a `Nat` a call
                 // returned) holds its own snapshot and model
@@ -5958,7 +5953,9 @@ impl Types<'_> {
             // A value of a type parameter is read as its model; a logic
             // fn's own parameter is its binder.
             K::Use { place, .. } if matches!(self.d.ty(e.ty), t::Ty::Param(_)) => {
-                if logical_place(place, s) {
+                if self.logical_value(e.ty) {
+                    self.model(place, s)
+                } else if logical_place(place, s) {
                     self.term(place, s)
                 } else {
                     let at = self.snapshot(place, s)?;
@@ -6662,6 +6659,13 @@ impl Types<'_> {
         if logical_place(place, s) {
             return self.term(place, s);
         }
+        // A logical field of a runtime record already holds the model.
+        if matches!(self.d.ty(e.ty), t::Ty::Param(_))
+            && self.logical_value(e.ty)
+            && let Some(value) = self.held_field(place, s)
+        {
+            return Ok(value);
+        }
         // a field of a model is the model's field: a logic fn's parameter
         // of a run-time struct type is that struct's model
         // A snapshot's field is a snapshot (`types.logical.snapshot`), not
@@ -6807,6 +6811,11 @@ impl Types<'_> {
             )),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
+            t::Ty::Any { .. } => {
+                let mut st = c::new_store();
+                let u = self.ty(&mut st, node, ty)?;
+                Ok(shape_type(self.core_shape(node, "", &u, &[], &[])?))
+            }
             t::Ty::Adt { .. } | t::Ty::Tuple(_) => Ok(shape_type(self.snapshot_shape(node, ty)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
@@ -7393,6 +7402,26 @@ impl Types<'_> {
                     x: name.to_string(),
                 }),
             },
+            // Match Kernel::any_shape even when this type is a field of
+            // another snapshot. Only free arguments contribute images.
+            c::Ty::Any { .. } if u.is_logical() => scalar(t_::unit_ty()),
+            c::Ty::Any { .. } => {
+                let Some((skeleton, holes)) = c::any::any_skeleton(u) else {
+                    return unsupported(node, "the snapshot of this trait value");
+                };
+                let args = holes
+                    .iter()
+                    .map(|h| self.core_shape(node, owner, h, sub, terms).map(shape_type))
+                    .collect::<R<Vec<_>>>()?;
+                let levels: Vec<_> = args.iter().map(|a| self.env.level_of(a)).collect();
+                scalar(t_::apps(
+                    c::TmTree::Const {
+                        name: c::any::any_const(&skeleton),
+                        levels,
+                    },
+                    args,
+                ))
+            }
             c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
@@ -7811,6 +7840,12 @@ impl Types<'_> {
     /// parameter), which logic reads as that model, or where the two types
     /// are one.
     fn snap(&self, e: &t::Expr, inner: &t::Expr, s: &mut Scope) -> R<c::TmTree> {
+        // The typer reduces Snap<T> to T for a Logical parameter. Logic
+        // represents that T by its model type, even when the Core place
+        // holds a value of the separate snapshot type.
+        if matches!(self.d.ty(e.ty), t::Ty::Param(_)) && self.logical_value(e.ty) {
+            return self.model(inner, s);
+        }
         if self.rooted_in_binder(inner, s) {
             // A logical value is already its snapshot. In particular,
             // Snap<u8> is the bounded value, not its Nat model.
@@ -7822,7 +7857,21 @@ impl Types<'_> {
             }
             return self.model(inner, s);
         }
-        self.snapshot(inner, s)
+        let value = self.snapshot(inner, s)?;
+        // Keep an explicitly requested snapshot distinct from its model
+        // even when the private reader is the identity. This ascription
+        // specializes by ordinary let reduction in Core.
+        if let Ok(i) = s.opaque.binary_search_by_key(&inner.node, |x| x.0)
+            && let Some((public, _)) = &s.opaque[i].1.public
+            && let Ok(ty) = self.snapshot_type(inner.node, *public)
+        {
+            return Ok(c::TmTree::LetE {
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(c::TmTree::Bound { i: 0 }),
+            });
+        }
+        Ok(value)
     }
 
     /// A value of `ty` is a logical value, its own snapshot and model, also
@@ -7923,7 +7972,7 @@ impl Types<'_> {
             // model; a run-time one's model is its model function at the
             // snapshot, which instantiating `a` at `u32` makes the
             // snapshot's `Nat` (`logic.model`, `core.check.trait`)
-            t::Ty::Param(a) if self.logic_generic(a) || self.env.logical(self.d, ty) => at,
+            t::Ty::Param(a) if self.logic_generic(a) => at,
             t::Ty::Param(a) => t_::app(
                 c::TmTree::Var {
                     x: k::model_fn_name(a),
@@ -11899,7 +11948,7 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
 }
 
 /// [`type_vars`] as binders, each with its type at the pointer width `w`.
-fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
+pub(super) fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
     let sort = c::TmTree::Sort { u: 1.into() };
     let [
@@ -12360,67 +12409,39 @@ impl super::Env {
         vars: &[(String, proverb_core::proof_kernel::Level)],
     ) -> Option<c::TmTree> {
         use c::TmTree as T;
-        let child = |t: &Arc<T>| self.with_field_levels(t, vars).map(Arc::new);
-        match ty {
-            T::App { .. } => {
-                let mut args = vec![];
-                let mut head = ty;
-                let mut changed = false;
-                while let T::App { f, a } = head {
-                    let new = child(a);
-                    changed |= new.is_some();
-                    args.push(new.unwrap_or_else(|| a.clone()));
-                    head = f;
-                }
-                let mut new_head = None;
-                if let T::Const { name, levels } = head {
-                    let mut updated = levels.clone();
-                    self.field_head(name, &mut updated, &args, vars);
-                    if &updated != levels {
-                        new_head = Some(T::Const {
-                            name: name.clone(),
-                            levels: updated,
-                        });
-                    }
-                }
+        use c::tree::Part;
+        ty.changed(&mut |t| {
+            if !matches!(t, T::App { .. }) {
+                return Part::Within;
+            }
+            let mut args = vec![];
+            let mut head = t;
+            let mut changed = false;
+            while let T::App { f, a } = head {
+                let new = self.with_field_levels(a, vars).map(Arc::new);
+                changed |= new.is_some();
+                args.push(new.unwrap_or_else(|| a.clone()));
+                head = f;
+            }
+            let new_head = if let T::Const { name, levels } = head {
+                let mut updated = levels.clone();
+                self.field_head(name, &mut updated, &args, vars);
+                (&updated != levels).then(|| T::Const {
+                    name: name.clone(),
+                    levels: updated,
+                })
+            } else {
                 // An applied lambda (e.g. the function in congruence)
                 // can itself contain occurrences of the type parameters.
-                if !matches!(head, T::Const { .. }) {
-                    new_head = self.with_field_levels(head, vars);
-                }
-                if !changed && new_head.is_none() {
-                    return None;
-                }
-                let head = new_head.unwrap_or_else(|| head.clone());
-                Some(
-                    args.into_iter()
-                        .rev()
-                        .fold(head, |f, a| T::App { f: Arc::new(f), a }),
-                )
+                self.with_field_levels(head, vars)
+            };
+            if !changed && new_head.is_none() {
+                return Part::Is(None);
             }
-            T::LetE { ty, value, body } => {
-                let (t, v, b) = (child(ty), child(value), child(body));
-                (t.is_some() || v.is_some() || b.is_some()).then(|| T::LetE {
-                    ty: t.unwrap_or_else(|| ty.clone()),
-                    value: v.unwrap_or_else(|| value.clone()),
-                    body: b.unwrap_or_else(|| body.clone()),
-                })
-            }
-            T::Pi { domain, body } | T::Lam { domain, body } => {
-                let (a, b) = (child(domain), child(body));
-                if a.is_none() && b.is_none() {
-                    return None;
-                }
-                let domain = a.unwrap_or_else(|| domain.clone());
-                let body = b.unwrap_or_else(|| body.clone());
-                Some(if matches!(ty, T::Pi { .. }) {
-                    T::Pi { domain, body }
-                } else {
-                    T::Lam { domain, body }
-                })
-            }
-            _ => None,
-        }
+            let head = new_head.unwrap_or_else(|| head.clone());
+            let applied = |f, a| T::App { f: Arc::new(f), a };
+            Part::Is(Some(args.into_iter().rev().fold(head, applied)))
+        })
     }
 
     /// Arguments are in reverse order, from the outermost application.
@@ -12499,7 +12520,7 @@ impl super::Env {
             }
         };
         if !slots.is_empty() {
-            let motive = if name.ends_with(".rec") {
+            let motive = if Eliminator::read(name).is_some_and(|(_, by)| by.has_level(name)) {
                 let mut result = levels.last().cloned();
                 if result != Some(0.into())
                     && let Some(c::TmTree::Lam { body, .. }) = args
@@ -13175,6 +13196,11 @@ impl Types<'_> {
         let all = |ts: &[t::TyId]| ts.iter().map(|&a| one(a)).collect::<R<Vec<_>>>();
         let target = || Box::new(c::Ty::Never);
         Ok(match self.d.ty(a) {
+            // Layout.package reads the bound paths and payload layout.
+            // As for snapshot_type, retain the package scope while lowering
+            // its payload. The layout does not inspect indices or evidence.
+            t::Ty::Any { .. } => self.ty(&mut c::new_store(), node, a)?,
+            t::Ty::Bound { .. } => return unsupported(node, "a binder outside its trait value"),
             t::Ty::Param(n) if self.logic_generic(n) => LOGICAL,
             t::Ty::Param(n) => c::Ty::Param {
                 name: n.clone().into(),
@@ -13678,7 +13704,7 @@ struct SnapshotCases<'a> {
     ty: t::TyId,
     column: usize,
     result: &'a dyn Fn(usize) -> c::TmTree,
-    u: u32,
+    u: proverb_core::proof_kernel::Level,
 }
 
 /// An arm of [`SnapshotCases`]: its constructor, whose fields are `names`,
