@@ -53,6 +53,7 @@ fn-result/key-left-out.reject.prvb: P0200
 fn-result/key-of-member-left-out.reject.prvb: P0200
 fn-result/key-of-other-call.reject.prvb: P0200 P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
+gen-assoc/bound-with-own-parameter.reject.prvb: P0225
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
