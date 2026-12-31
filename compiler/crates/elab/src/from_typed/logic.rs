@@ -9338,6 +9338,46 @@ impl Types<'_> {
         })
     }
 
+    /// Specialize a logical function of two closed field types and a
+    /// constant length. Use the same argument selection as a source call.
+    pub(super) fn field_mapper(
+        &self,
+        node: t::NodeId,
+        path: &str,
+        args: [c::Ty; 2],
+        len: &c::Len,
+    ) -> Option<c::TmTree> {
+        let params = self.env.logic_generics.get(path)?;
+        let used = self.env.used_params.get(path);
+        let shapes = args
+            .iter()
+            .map(|a| self.core_shape(node, "", a, &[], &[]).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let terms = self.field_arguments(node, "", (path, &args), &shapes, &[], &[]);
+        let mut prefix = Vec::new();
+        for (((ty, shape), fields), param) in args.iter().zip(shapes).zip(terms).zip(params.iter())
+        {
+            let ArgTerms::Type(mut fields) = fields else {
+                return None;
+            };
+            let usage = super::used_params::of_param(used, &param.name);
+            if matches!(usage, Used::All | Used::Exact | Used::Storage) {
+                fields.exact = self.exact_field(node, "", ty, &[]);
+            }
+            let vars = [
+                Some(shape_type(shape)),
+                fields.model,
+                fields.reader,
+                fields.layout,
+            ]
+            .into_iter()
+            .chain(fields.exact);
+            prefix.extend(usage.taken(vars).collect::<Option<Vec<_>>>()?);
+        }
+        prefix.extend(const_terms(self.env.pointer_width, len));
+        Some(t_::apps(self.logical_constant(path), prefix))
+    }
+
     /// A call of a logic fn: the application of its definition, named by
     /// its path (`logic.fn`).
     fn logic_call(

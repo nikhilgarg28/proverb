@@ -63,7 +63,21 @@ impl End {
     }
 }
 
+struct Array {
+    elem: Pair,
+    types: Vec<c::Ty>,
+    maps: [Term; 2],
+}
+
+fn lambda(domain: &End, body: Term) -> Term {
+    Term::Lam {
+        domain: Arc::new(logic::shape_type(domain.shape.clone())),
+        body: Arc::new(body),
+    }
+}
+
 struct Pair {
+    array: Option<Box<Array>>,
     left: End,
     right: End,
     children: Vec<Option<Pair>>,
@@ -71,6 +85,12 @@ struct Pair {
 
 impl Pair {
     fn build(&self, x: &Term, reverse: bool) -> Term {
+        if let Some(arr) = &self.array {
+            return c::tree::apps(
+                arr.maps[usize::from(reverse)].clone(),
+                [x.clone(), arr.elem.map(reverse)],
+            );
+        }
         let (a, b) = if reverse {
             (&self.right, &self.left)
         } else {
@@ -105,16 +125,91 @@ impl Pair {
         }
     }
 
-    fn images(&self, body: &mut Body<'_>, x: &Term) -> R<()> {
+    fn side(&self, reverse: bool) -> &End {
+        if reverse { &self.right } else { &self.left }
+    }
+
+    fn needs_lift(&self) -> bool {
+        self.array.is_some() || self.children.iter().flatten().any(Self::needs_lift)
+    }
+
+    // At each step, previously proved fields have already made the round
+    // trip. All later fields are still projections of the original value.
+    fn lift(&self, body: &mut Body<'_>, ty: &c::Ty, reverse: bool) -> R<()> {
+        let from = self.side(reverse);
+        for (i, child) in self.children.iter().enumerate() {
+            let Some(p) = child else { continue };
+            if !p.needs_lift() {
+                continue;
+            }
+            let field = p.side(reverse);
+            let x = Term::Bound { i: 0 };
+            let get = lambda(from, from.get(i, &x));
+            let values = self
+                .children
+                .iter()
+                .enumerate()
+                .map(|(j, c)| {
+                    if i == j {
+                        return x.clone();
+                    }
+                    let v = from.get(j, &Term::Bound { i: 1 });
+                    if j < i
+                        && let Some(q) = c
+                        && q.needs_lift()
+                    {
+                        return q.build(&q.build(&v, reverse), !reverse);
+                    }
+                    v
+                })
+                .collect();
+            let put = lambda(
+                from,
+                lambda(
+                    field,
+                    Term::Record {
+                        s: from.shape.clone().into(),
+                        values,
+                    },
+                ),
+            );
+            let change = lambda(field, p.build(&p.build(&x, reverse), !reverse));
+            body.prove_fields(
+                "lift_roundtrip",
+                vec![ty.clone(), from.fields[i].1.clone()],
+                &[get, put, change],
+                2,
+                1,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn images(&self, body: &mut Body<'_>, x: &Term, a: &c::Ty, b: &c::Ty) -> R<()> {
+        if let Some(arr) = &self.array {
+            return body.prove_fields(
+                "array_presentation",
+                arr.types.clone(),
+                &[x.clone(), arr.elem.map(false), arr.elem.map(true)],
+                4,
+                4,
+            );
+        }
+
         for (i, child) in self.children.iter().enumerate() {
             let Some(pair) = child else { continue };
             let v = self.left.get(i, x);
-            pair.images(body, &v)?;
+
             let y = pair.build(&v, false);
             let a = &self.left.fields[i].1;
             let b = &self.right.fields[i].1;
+            pair.images(body, &v, a, b)?;
             body.image_fact(a, b, &v, &y)?;
             body.image_fact(b, a, &y, &v)?;
+        }
+        if self.needs_lift() {
+            self.lift(body, a, false)?;
+            self.lift(body, b, true)?;
         }
         Ok(())
     }
@@ -176,6 +271,45 @@ impl Body<'_> {
         actual: Option<(t::TyId, t::TyId)>,
     ) -> Option<Pair> {
         *fuel = fuel.checked_sub(1)?;
+        if let (c::Ty::Array { elem: t, len }, c::Ty::Array { elem: u, len: m }) = (a, b) {
+            if len != m || !matches!(len, c::Len::Lit { .. }) {
+                return None;
+            }
+            let elem = self.presentations(t, u, fuel, None)?;
+            if elem.needs_lift() {
+                return None;
+            }
+            let array_end = |ty| {
+                Some(End {
+                    shape: self.tys.core_shape(self.at, "", ty, &[], &[]).ok()?,
+                    scalar: false,
+                    wrapper: false,
+                    fields: vec![],
+                })
+            };
+            let mapper = |x: &c::Ty, y: &c::Ty| {
+                self.tys.field_mapper(
+                    self.at,
+                    "foundation::mem::map_array",
+                    [x.clone(), y.clone()],
+                    len,
+                )
+            };
+            return Some(Pair {
+                left: array_end(a)?,
+                right: array_end(b)?,
+                children: vec![],
+                array: Some(Box::new(Array {
+                    elem,
+                    types: vec![
+                        (**t).clone(),
+                        (**u).clone(),
+                        c::Ty::Const { arg: len.clone() },
+                    ],
+                    maps: [mapper(t, u)?, mapper(u, t)?],
+                })),
+            });
+        }
         let left = self.endpoint(a, actual.map(|x| x.0))?;
         let right = self.endpoint(b, actual.map(|x| x.1))?;
         if (left.scalar && !right.wrapper)
@@ -196,6 +330,7 @@ impl Body<'_> {
             });
         }
         Some(Pair {
+            array: None,
             left,
             right,
             children,
@@ -203,19 +338,38 @@ impl Body<'_> {
     }
 
     fn image_fact(&mut self, a: &c::Ty, b: &c::Ty, x: &Term, y: &Term) -> R<()> {
+        self.prove_fields(
+            "certify_image",
+            vec![a.clone(), b.clone()],
+            &[x.clone(), y.clone()],
+            1,
+            1,
+        )
+    }
+
+    fn prove_fields(
+        &mut self,
+        name: &str,
+        types: Vec<c::Ty>,
+        indices: &[Term],
+        needs: usize,
+        gives: usize,
+    ) -> R<()> {
         let u = self.temp(c::Ty::unit());
         let r = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn {
-                    g: "foundation::mem::certify_image".into(),
+                    g: format!("foundation::mem::{name}"),
                 },
-                types: vec![a.clone(), b.clone()],
-                indices: vec![self.id(x), self.id(y)],
+                types,
+                indices: indices.iter().map(|x| self.id(x)).collect(),
                 evidence: vec![],
             },
             args: vec![],
-            largs: vec![c::LArg::Term { t: self.hole() }],
-            binds: vec![self.fresh("image")],
+            largs: (0..needs)
+                .map(|_| c::LArg::Term { t: self.hole() })
+                .collect(),
+            binds: (0..gives).map(|_| self.fresh("image")).collect(),
             apart: vec![],
         };
         self.push(Frame::Assign {
@@ -293,7 +447,7 @@ impl Body<'_> {
             return Ok(());
         };
         let x = self.capture_now(&x, self.at)?;
-        pair.images(self, &x)?;
+        pair.images(self, &x, a, b)?;
         f.callee = c::Callee::Fn { g: op.into() };
         f.indices = vec![self.id(&pair.map(false)), self.id(&pair.map(true))];
         *largs = (0..count)

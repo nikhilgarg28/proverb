@@ -74,6 +74,7 @@ def mutants(tmp):
         ("PieceCoerce", "build (key x) = x", "build (key x) = build (key x)", "type mismatch"),
         ("PieceCoerce", "key (build k) = k", "key (build k) = key (build k)", "type mismatch"),
         ("PieceCoerce", "(dst : Presents b right part)", "{other : K → Piece S D} (dst : Presents b right other)", "type mismatch"),
+        ("PieceCoerce", "xs.val.map src.key", "xs.val.reverse.map src.key", "unsolved goals"),
         ("ImagePieces", "width : a.width = b.width", "width : a.width = a.width", "Application type mismatch"),
         ("ImagePieces", "parts : a.parts = b.parts", "parts : a.parts = a.parts", "type mismatch"),
         ("ImagePieces", "[q]⟩", "[]⟩", "type mismatch"),

@@ -977,3 +977,47 @@ type pair still go through the original method. The selection happens
 before proof search and does not yet handle arbitrary indirect facts.
 Moving the selection into Foundation, unifying the result relation,
 and replacing the existing Core contract remain open.
+
+### 2026-12-31, record costs and arrays
+
+The last revision before the array changes, `640dc1fa`, compared with
+the #914 control using `compile_time.py --threads 2 --samples 21 --timings`.
+Each cell is the median of the paired changes with alternating order.
+The check column measures elapsed time for chapter13-check alone.
+
+| Workload | CPU | Check |
+| --- | ---: | ---: |
+| distinct | +7.08% | +13.48% |
+| varied | +3.72% | +2.05% |
+| coerce | −3.78% | −31.79% |
+| ordinary | −1.86% | +0.19% |
+| fixed | −20.60% | −50.86% |
+| reader | +0.22% | −19.82% |
+
+Distinct lengths still exceed the target in 12 of 21 CPU pairs.
+These are interim numbers. The later workloads overlapped with some
+local testing and the results do not measure array field synthesis.
+
+`Whole.array` and `Presents.array` lift both directions through fixed
+length lists. The proof uses actual elements, including those of zero
+size. It preserves their order. The production audit now checks 113
+theorems and rejects 35 mutations including reversing the source list.
+
+Foundation's `map_array` acts entirely on snapshots. Its indexing and
+inverse laws follow from list projection and array extensionality.
+`array_presentation` requires both element inverses and both image
+directions for the same pair, even for an empty field. It supplies two
+array inverse laws and two pointwise proofs. `lift_roundtrip` transports
+a component equality through an arbitrary enclosing constructor, once
+per changed field. Actual layout and borrowing checks remain at the
+request. The proposal currently covers literal counts and element
+maps with directly provable inverse and image laws. It does not recurse
+through another changed array within the element.
+
+The array-field client checks a move and a shared loan, plus a second
+pair with two fields, one of length zero. All six backend/profile runs
+returned 42 and exported Core replayed. All 73 conversion tests passed.
+Negative controls change the length, substitute an incompatible empty
+element, or add a history without supplying an inverse. The new mutable
+tests reject a setter that ignores replacements and a record that
+exposes a proof-constrained field for unrestricted writes.

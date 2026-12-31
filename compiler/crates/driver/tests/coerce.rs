@@ -2032,3 +2032,54 @@ fn main() {}
         }
     }
 }
+
+#[test]
+fn a_setter_cannot_use_the_original_nonzero_value_for_all_writes() {
+    runs::refused(
+        r#"
+use foundation::mem::view_mut_with;
+#[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
+fn open(x: &mut NonZero) -> &mut u32 {
+    let original = snap!(x);
+    view_mut_with<NonZero, u32>(&mut x,
+        |v: Snap<NonZero>| v.n,
+        |_n: Snap<u32>| original)
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove",
+    );
+}
+
+#[test]
+fn a_mutable_record_cannot_expose_a_field_with_a_proof_for_writing() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(transparent)] struct NonZero { n: u32, h: @(n !== 0) }
+#[repr(C)] struct Owner { tag: u8, field: NonZero }
+#[repr(C)] struct Raw { tag: u8, field: u32 }
+fn open(x: &mut Owner) -> &mut Raw {
+    x.coerce_mut()
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove",
+    );
+}
+
+#[test]
+fn array_fields_lift_element_evidence_through_the_record() {
+    let src = include_str!("coerce/array-field.prvb");
+    runs::runs(src);
+    // The empty field contributes no bytes. It still needs a reversible
+    // element map, and no map may change the length of a sibling.
+    let empty = src.replace("a: [Id; 0]", "a: [bool; 0]");
+    runs::refused(&empty, "P0312", "inner types");
+    let changed = src.replace("ys: [Id; 4]", "ys: [Id; 3]");
+    runs::refused(&changed, "P0312", "inner types");
+    let lost = src.replace("n: u32,", "n: u32, history: Nat,");
+    runs::refused(&lost, "P0312", "inner types");
+}

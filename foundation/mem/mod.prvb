@@ -7595,6 +7595,134 @@ logic fn same_array<T, const N: usize>(
     same_elements<T, N>(x, y, eq)
 }
 
+// Lift a pointwise equation through one field of a larger builder.
+// The builder may read other fields from the original snapshot, so the
+// result of lifting one field is the base case for the next.
+#[attr(Erase)]
+pub fn lift_roundtrip<A: ?Discard, X: ?Discard>(
+    get: Snap<A> -> Snap<X>,
+    put: Snap<A> -> Snap<X> -> Snap<A>,
+    change: Snap<X> -> Snap<X>,
+)
+    needs(
+        base: @(forall |a: Snap<A>| put(a)(get(a)) === a),
+        step: @(forall |x: Snap<X>| change(x) === x),
+    )
+    gives(@(forall |a: Snap<A>| put(a)(change(get(a))) === a))
+{
+    let law: @(forall |a: Snap<A>| put(a)(change(get(a))) === a) =
+        |a: Snap<A>| trans(congr(step(get(a)), put(a)), base(a));
+}
+
+// Map an array snapshot without inspecting the physical stride. The
+// element proof is needed even at N = 0. Only the caller's concrete
+// image check establishes layout compatibility.
+pub logic fn map_array<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>) -> Snap<
+    [B; N],
+> {
+    let xs = elements<A, N>(x);
+    let count = trans(length_is_len(xs), element_count<A, N>(x));
+    array_of<B, N>(project(xs, f), trans(project_length(xs, f), count))
+}
+
+pub logic fn map_array_at<A, B, const N: usize>(
+    x: Snap<[A; N]>,
+    f: Snap<A> -> Snap<B>,
+    i: Nat,
+    h: @(i < N),
+) -> @(map_array<A, B, N>(x, f)[i] === f(x[i])) {
+    let xs = elements<A, N>(x);
+    let count = trans(length_is_len(xs), element_count<A, N>(x));
+    let size = trans(project_length(xs, f), count);
+    let a = subst(sym(count), |n: Nat| i < n, h);
+    let b = subst(sym(size), |n: Nat| i < n, h);
+    let read = array_of_at<B, N>(project(xs, f), size, i, h, b);
+    let result = trans(read, project_read(xs, f, i)(a)(b));
+    prove!(_) by |g: Goal| g.search(names!(map_array, array_at))
+}
+
+pub logic fn map_array_back<A, B, const N: usize>(
+    x: Snap<[A; N]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+    inverse: @(forall |v: Snap<A>| g(f(v)) === v),
+) -> @(map_array<B, A, N>(map_array<A, B, N>(x, f), g) === x) {
+    let y = map_array<A, B, N>(x, f);
+    let z = map_array<B, A, N>(y, g);
+    same_array<A, N>(
+        z,
+        x,
+        |i: Nat| |h: @(i < N)| {
+            let outer = map_array_at<B, A, N>(y, g, i, h);
+            let inner = map_array_at<A, B, N>(x, f, i, h);
+            trans(outer, trans(congr(inner, g), inverse(x[i])))
+        },
+    )
+}
+
+#[attr(Erase)]
+pub fn array_images<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>)
+    needs(point: @(forall |v: Snap<A>| reinterprets<A, B>(v, f(v))))
+    gives(
+        @(
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<A, B>(x[i], map_array<A, B, N>(x, f)[i])
+        ),
+    )
+{
+    let y = map_array<A, B, N>(x, f);
+    let each: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<A, B>(x[i], y[i])) =
+        |i: Nat| |a: @(i < N)| |_b: @(i < N)| {
+            let hit = map_array_at<A, B, N>(x, f, i, a);
+            subst(sym(hit), |w: Snap<B>| reinterprets<A, B>(x[i], w), point(x[i]))
+        };
+}
+
+// Keep the inverse and image requirements separate. For a concrete
+// request the two image premises refer to the same pair of arrays.
+// The element round trips must hold even when this array is empty.
+#[attr(Erase)]
+pub fn array_presentation<A, B, const N: usize>(
+    x: Snap<[A; N]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+)
+    needs(
+        left: @(forall |a: Snap<A>| g(f(a)) === a),
+        right: @(forall |b: Snap<B>| f(g(b)) === b),
+        forward: @(forall |a: Snap<A>| reinterprets<A, B>(a, f(a))),
+        reverse: @(forall |a: Snap<A>| reinterprets<B, A>(f(a), a)),
+    )
+    gives(
+        @(forall |xs: Snap<[A; N]>| map_array<B, A, N>(map_array<A, B, N>(xs, f), g) === xs),
+        @(forall |ys: Snap<[B; N]>| map_array<A, B, N>(map_array<B, A, N>(ys, g), f) === ys),
+        @(
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<A, B>(x[i], map_array<A, B, N>(x, f)[i])
+        ),
+        @(
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<B, A>(map_array<A, B, N>(x, f)[i], x[i])
+        ),
+    )
+{
+    array_images<A, B, N>(x, f) # (forward);
+    let first: @(
+        forall |xs: Snap<[A; N]>| map_array<B, A, N>(map_array<A, B, N>(xs, f), g) === xs
+    ) =
+        |xs: Snap<[A; N]>| map_array_back<A, B, N>(xs, f, g, left);
+    let second: @(
+        forall |ys: Snap<[B; N]>| map_array<A, B, N>(map_array<B, A, N>(ys, g), f) === ys
+    ) =
+        |ys: Snap<[B; N]>| map_array_back<B, A, N>(ys, g, f, right);
+    let y = map_array<A, B, N>(x, f);
+    let back: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<B, A>(y[i], x[i])) =
+        |i: Nat| |h: @(i < N)| |_k: @(i < N)| {
+            let hit = map_array_at<A, B, N>(x, f, i, h);
+            subst(sym(hit), |w: Snap<B>| reinterprets<B, A>(w, x[i]), reverse(x[i]))
+        };
+}
+
 logic fn same_items<T: TryFromBytes, const N: usize>(
     b: List<Snap<u8>>,
     x: Snap<[T; N]>,

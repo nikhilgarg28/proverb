@@ -1,0 +1,50 @@
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Id {
+    n: u32,
+}
+
+#[repr(C)]
+struct Local {
+    tag: u8,
+    xs: [u32; 4],
+}
+
+#[repr(C)]
+struct Wire {
+    kind: u8,
+    ys: [Id; 4],
+}
+
+fn wrap(x: Local) -> Wire {
+    x.coerce()
+}
+
+fn read(x: &Wire) -> &Local {
+    x.coerce_ref()
+}
+
+#[repr(C)]
+struct Two {
+    a: [u32; 0],
+    b: [u32; 4],
+}
+
+#[repr(C)]
+struct Both {
+    a: [Id; 0],
+    b: [Id; 4],
+}
+
+fn both(x: Two) -> Both {
+    x.coerce()
+}
+
+fn main() -> u32 {
+    let ids = wrap(Local { tag: 8, xs: [10u32, 42, 0, 6] });
+    if ids.kind != 8 || ids.ys[1].n != 42 {
+        return 1;
+    }
+    read(&ids).xs[1]
+}

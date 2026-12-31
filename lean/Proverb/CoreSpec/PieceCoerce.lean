@@ -58,6 +58,41 @@ theorem Presents.fields {c : Whole B U} {other : U → Piece S D}
   ⟨fun v => (x.forward v.1).fields (y.forward v.2),
    fun v => (x.backward v.1).fields (y.backward v.2)⟩
 
+/-- The length stays in the type, including for arrays of zero-sized
+owners. Both maps act on actual elements, never on byte extents. -/
+abbrev Fixed (A : Type) (n : Nat) := {xs : List A // xs.length = n}
+
+def Whole.array (src : Whole A K) (n : Nat) : Whole (Fixed A n) (Fixed K n) where
+  key xs := ⟨xs.val.map src.key, by simp [xs.property]⟩
+  build ks := ⟨ks.val.map src.build, by simp [ks.property]⟩
+  value xs := by
+    apply Subtype.ext
+    simp [List.map_map, Function.comp_def, src.value]
+  complete ks := by
+    apply Subtype.ext
+    simp [List.map_map, Function.comp_def, src.complete]
+
+private theorem mapPieces {f g : A → Piece S D} (step : ∀ x, PieceProof (f x) (g x))
+    (xs : List A) : PerElement (xs.map f) (xs.map g) := by
+  induction xs with
+  | nil => exact .nil
+  | cons x _ ih => exact .cons (step x) ih
+
+/-- Lifting needs a presentation at the element type even at length
+zero. No equality of strides, or alignment for a borrow, follows from
+an empty pack. Those checks remain separate. -/
+theorem Presents.array (src : Presents a left part) (n : Nat) :
+    Presents (a.array n)
+      (fun xs => Piece.pack (xs.val.map left))
+      (fun ks => Piece.pack (ks.val.map part)) := by
+  constructor
+  · intro xs
+    simp only [Whole.array, List.map_map]
+    exact (PieceProof.repeat (mapPieces (g := part ∘ a.key) src.forward xs.val)).2
+  · intro xs
+    simp only [Whole.array, List.map_map]
+    exact (PieceProof.repeat (mapPieces (f := part ∘ a.key) src.backward xs.val)).2
+
 /-- Use the source as the key of the destination, as required by
 Foundation's coerce_with. Each endpoint knows only its own presentation. -/
 def Whole.via (src : Whole A K) (dst : Whole B K) : Whole B A where
