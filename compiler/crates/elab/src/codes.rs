@@ -34,6 +34,9 @@ pub const NO_DECIDER: Code = Code(325);
 /// that depends on itself through other definitions
 pub const LOGICAL_CYCLE: Code = Code(326);
 
+/// `const.eval.order`: a constant that needs its own value. The type checker
+/// reports it where the constants of known types say so.
+pub const CONSTANT_CIRCLE: Code = Code(337);
 /// `logic.strategy.run`: a strategy that is stopped, or that reaches a
 /// value or a body that is not known
 pub const STRATEGY_NOT_RUN: Code = Code(328);

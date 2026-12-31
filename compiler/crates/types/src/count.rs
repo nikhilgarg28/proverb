@@ -86,6 +86,7 @@ impl Evaluator<'_, '_> {
         match n.kind() {
             K::Lit => self.literal(n),
             K::PathExpr | K::PathType => self.name(n),
+            K::QualifiedExpr => self.member(n),
             K::BinExpr => self.operator(n),
             K::FieldExpr | K::IndexExpr | K::MethodCall => self.read(n),
             K::CallExpr if constants::query(self.cx.reader, self.file, n).is_some() => {
@@ -164,11 +165,7 @@ impl Evaluator<'_, '_> {
                 });
             }
             // an implementation's constant, `Page::SIZE`
-            Some(Def::Member) => {
-                let named = self.cx.names_member(self.file, n);
-                named.map_err(|e| self.why(n, e))?;
-                return self.constant(n);
-            }
+            Some(Def::Member) => return self.member(n),
             _ => return Err(NoCount::Open),
         };
         let item = self.cx.reader.item(id);
@@ -183,6 +180,13 @@ impl Evaluator<'_, '_> {
             }
             _ => return Err(NoCount::Open),
         }
+        self.constant(n)
+    }
+
+    /// A constant of a type, `Page::SIZE` or `<Page as Block>::SIZE`.
+    fn member(&self, n: Node<'_>) -> Result<u64, NoCount> {
+        let named = self.cx.names_member(self.file, n);
+        named.map_err(|e| self.why(n, e))?;
         self.constant(n)
     }
 

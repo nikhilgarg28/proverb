@@ -300,8 +300,9 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
-    /// A logical constant (`const.logical`): a logic fn with no
-    /// parameters whose value logical code sees through, as a constant's.
+    /// A logical constant (`const.logical`), or what proofs see of a
+    /// constant: a logic fn with no parameters of its own whose value
+    /// logical code sees through.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
     /// `open logic fn` (`logic.fn.open`): proof search sees its body.
@@ -642,6 +643,11 @@ pub struct ImplDecl {
     /// The values of the associated types with indices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
+    /// The functions of the constants that it takes from its trait
+    /// (`const.trait`), each at its path, which `members` names: a call of
+    /// the function of the trait's default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<(PathId, FnDecl)>,
 }
 
 /// What an expression is in the logic's eyes.

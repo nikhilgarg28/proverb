@@ -2810,8 +2810,12 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
   let mut out := (notTypes w fi n).map ("P0209", ·)
   let count (scope : Option TyScope) (n : Nat) :=
     countError w fi n scope ++ (measured w fi n).flatMap (typeErrors w fi · scope)
-  let rec walk (scope : Option TyScope) (n : Nat) : Array (String × Nat) := Id.run do
+  -- `counts` are the const arguments around `n`: `count` checks them
+  let rec walk (scope : Option TyScope) (n : Nat) (counts : Array Nat := #[]) :
+      Array (String × Nat) := Id.run do
+    if counts.contains n then return #[]
     let mut acc := #[]
+    let mut counts := counts
     if f.kind n == "PathType" then
       let (segs, gargs) := segments f n
       if let some last := segs.back? then
@@ -2837,7 +2841,9 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
             let required := (a.generics.filter (·.default.isNone)).size
             if given > a.generics.size || given < required then acc := acc.push ("P0201", n)
             for (g, node) in a.generics.zip (argNodes f gargs) do
-              if g.kind == .const then acc := acc ++ count scope node
+              if g.kind == .const then
+                acc := acc ++ count scope node
+                counts := counts.push node
           if let (some arguments, some count) := (f.child n "ValueArgs", logicalStructIndices w (.item key)) then
             if (f.nodes arguments).size != count then acc := acc.push ("P0201", n)
     if f.kind n == "ArrayType" then
@@ -2881,7 +2887,7 @@ partial def typeErrors (w : World) (fi : Nat) (n : Nat) (scope : Option TyScope 
       return acc
     for c in f.nodes n do
       if f.kind c == "GenericArgs" || isType (f.kind c) || f.kind c == "PathSeg" then
-        acc := acc ++ walk scope c
+        acc := acc ++ walk scope c counts
     return acc
   out := out ++ walk scope n
   return out
@@ -3255,6 +3261,18 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
            bounds := (declarationBounds w sc n).toList.eraseDups.toArray,
            equalities := declarationEqualities w sc n }
 
+/-- The function that `m` declares in the trait or the implementation of a
+type `self`: a function's, or that of a constant of a trait, whose type is
+read in `sc` (`const.trait`). -/
+def memberFn (w : World) (fi m : Nat) (outer : Array Generic) (self : Ty)
+    (context : Option TraitApplication) (sc : TyScope) (constants : Bool) : Option FnSig := do
+  let f := w.files[fi]!.src
+  if f.kind m == "FnItem" then return collectFn w fi m outer (some self) context
+  guard (constants && f.kind m == "ConstItem")
+  let ty ← (f.nodes m).find? (isType <| f.kind ·)
+  return { constantFn f fi m outer (readTy w sc ty) with
+    owner := some self, traitContext := context, isOpen := true }
+
 def itemKinds : List String :=
   ["FnItem", "StructItem", "EnumItem", "UnionItem", "TraitItem", "TypeItem",
    "ConstItem", "StaticItem", "PropItem", "PermItem", "ImplItem"]
@@ -3452,9 +3470,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
                   key := boundKey,receiver
                   arguments := (argNodes f args).map (readTy w sc)}
             w := {w with associatedBounds := w.associatedBounds.insert (key,f.text tok) promised}
-          if f.kind m != "FnItem" then continue
-          let sig := collectFn w fi m outer (some (.param 0)) (some selfBound)
           let traitSc : TyScope := {file := fi, generics := outer, selfTy := some (.param 0), traitContext := some selfBound}
+          let some sig := memberFn w fi m outer (.param 0) (some selfBound) traitSc true | continue
           let sig := { sig with
             -- what the trait's bounds fix holds in its members too
             equalities := sig.equalities ++ traitDeclEqualities w traitSc n
@@ -3490,7 +3507,8 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
               let (tfi,tn) ← w.locate traitKey
               let traitFile := w.files[tfi]!.src
               let body ← traitFile.child tn "ItemList"
-              return ((traitFile.nodes body).filter (fun m => traitFile.kind m == "FnItem")).filterMap
+              return ((traitFile.nodes body).filter
+                  (fun m => ["FnItem", "ConstItem"].contains (traitFile.kind m))).filterMap
                 (fun m => (traitFile.child m "Ident").map traitFile.text)
             w := { w with ifaceReceivers := w.ifaceReceivers.insert k ((w.ifaceReceivers[k]?.getD #[]).push (selfTy,members)) }
             if let some last := (segments f i).1.back? then
@@ -3507,11 +3525,12 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
             constants := constants.push {
               base, name := f.text name, head := selfTy, ty := readTy w { sc with selfTy := some selfTy } ty,
               generics := gens, file := fi, node := m, vis := visibility f m, after := 0 }
-          if f.kind m != "FnItem" then continue
+          let some collected := memberFn w fi m gens selfTy traitContext
+            { sc with selfTy := some selfTy, traitContext } iface | continue
           let id := w.fns.size
           let unusedIndices := if iface || (f.child n "WhereClause").isSome then 0
             else unusedReceiverIndices tf selfNode m gens
-          let mut sig := { (collectFn w fi m gens (some selfTy) traitContext) with implementsTrait := iface, implementedTrait, unusedIndices }
+          let mut sig := { collected with implementsTrait := iface, implementedTrait, unusedIndices }
           -- the implementation's `where` clause holds in its members, as
           -- the bounds on its parameters do
           let implScope := {sc with selfTy := some selfTy, traitContext}
@@ -3568,6 +3587,10 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
           if logical then
             w := { w with fns := w.fns.push (constantFn f fi c.node c.generics c.ty) }
           let logicFn := if logical then some (w.fns.size - 1) else none
+          -- one of a generic implementation is read in proofs through a
+          -- logic fn, too (`const.impl`)
+          if !logical && !gens.isEmpty then
+            w := { w with fns := w.fns.push { constantFn f fi c.node c.generics c.ty with isOpen := true } }
           w := { w with inherentConsts := w.inherentConsts.push { c with after, logicFn } }
       | "ForeignBlock" =>
         let some l := f.child n "ItemList" | continue

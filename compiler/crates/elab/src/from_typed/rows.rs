@@ -165,7 +165,15 @@ impl Rows {
                 rows.inductives.extend(interface.map(|i| *i));
                 rows.definitions.extend(deciders);
             }
-            Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
+            Elaborated::Impl(i, constants) => {
+                rows.r#impl = Some((path.to_owned(), i));
+                // each only calls a function, at a contract without proofs
+                for f in constants {
+                    rows.origins.push(FnOrigins::of_function(identity, d, &f));
+                    rows.bodies.extend(f.body);
+                    rows.fns.push((f.name, f.sig));
+                }
+            }
             Elaborated::Definitions(ds, later) => {
                 rows.definitions.extend(ds);
                 rows.unfilled.definitions = later;

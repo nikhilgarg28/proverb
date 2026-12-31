@@ -453,7 +453,7 @@ impl ElaborationCache {
         // An implementation has the name of its declaration.
         let impls = old.items.values();
         let mut impls: Vec<_> = impls
-            .filter(|entry| matches!(entry.output, Elaborated::Impl(_)))
+            .filter(|entry| matches!(entry.output, Elaborated::Impl(..)))
             .collect();
         impls.sort_unstable_by_key(|entry| entry.position);
         let names: Vec<_> = impls.iter().map(|entry| path(&entry.input)).collect();

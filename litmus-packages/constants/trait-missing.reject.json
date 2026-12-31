@@ -10,11 +10,8 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/main.prvb": "struct Aes {}\ntrait Cipher { const BLOCK: usize; }\nimpl Cipher for Aes {}\nfn main() {}\n"
   },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
-  },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "`BLOCK` is missing"
+    "contains": "is missing `BLOCK`"
   }
 }

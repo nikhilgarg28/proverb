@@ -526,14 +526,83 @@ impl<'a> Emit<'a> {
     /// A term of logical code; a `bool` where a proposition is expected
     /// is that proposition, `b === true` (`types.logical.bool`).
     pub(super) fn term(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.body.decides.binary_search(&n.index()).is_ok()
+            && matches!(self.operator_token(n), Some("&&" | "||"))
+        {
+            return self.decided(n);
+        }
         let e = self.term_as_written(n)?;
         Ok(self.as_expected(n, e))
+    }
+
+    /// The `bool` of a condition in what proofs read of a constant. `&&` and
+    /// `||` are the `if` that they are when the program runs, so that the two
+    /// are the same term (`const.trait`).
+    fn decided(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let n = super::through_parens(n);
+        let node = t::NodeId(n.index());
+        let ty = self.intern(t::Ty::Bool);
+        let role = t::Role::Term;
+        let bool_of = |kind| t::Expr {
+            node,
+            ty,
+            role,
+            kind,
+        };
+        let op = (n.kind() == K::BinExpr).then(|| self.operator_token(n));
+        let Some(Some(op @ ("&&" | "||"))) = op else {
+            let e = self.term_as_written(n)?;
+            return Ok(match self.tys[e.ty.0 as usize] {
+                t::Ty::Prop => bool_of(t::ExprKind::Decide(Box::new(e))),
+                _ => e,
+            });
+        };
+        let mut operands = n.children().filter(|c| !c.is_token());
+        let (Some(a), Some(b)) = (operands.next(), operands.next()) else {
+            return unsupported(n, "an operator with a missing operand");
+        };
+        let (cond, other) = (self.decided(a)?, self.decided(b)?);
+        let known = bool_of(t::ExprKind::Lit(t::Lit::Bool(op == "||")));
+        let (then, els) = match op {
+            "&&" => (other, known),
+            _ => (known, other),
+        };
+        Ok(bool_of(t::ExprKind::If {
+            cond: Box::new(cond),
+            then: t::Block {
+                node: then.node,
+                ty: then.ty,
+                stmts: Vec::new(),
+                tail: Some(Box::new(then)),
+            },
+            els: Some(Box::new(els)),
+            name: None,
+        }))
     }
 
     /// `e` with the coercion the type checker found at `n`, if any.
     fn as_expected(&mut self, n: Node<'a>, mut e: t::Expr) -> t::Expr {
         if self.body.to_nat.binary_search(&n.index()).is_ok() {
             return self.convert_to_nat(n, e);
+        }
+        let decided = |n: Node<'_>| self.body.decides.binary_search(&n.index()).is_ok();
+        if decided(n) {
+            // the expectation reaches the parts of these, where each is decided
+            let within = match n.kind() {
+                K::Block | K::IfExpr | K::MatchExpr => true,
+                K::ParenExpr => n.children().any(decided),
+                _ => false,
+            };
+            let node = e.node;
+            return t::Expr {
+                node,
+                ty: self.intern(t::Ty::Bool),
+                role: t::Role::Term,
+                kind: match within {
+                    true => e.kind,
+                    false => t::ExprKind::Decide(Box::new(e)),
+                },
+            };
         }
         if self.body.props.binary_search(&n.index()).is_err() {
             return e;
@@ -653,6 +722,14 @@ impl<'a> Emit<'a> {
                 };
                 return self.term(inner);
             }
+            // an operation of a constant, whose proof the function of its
+            // value uses
+            K::ByExpr
+                if let Some(e) = n.children().find(|c| !c.is_token())
+                    && crate::check::operation(super::through_parens(e)) =>
+            {
+                return self.term(e);
+            }
             K::BinExpr => self.logic_binary(n)?,
             // `f(..)#(p)`: the call with the proofs given (`fn.contract.explicit`)
             K::WithPerms => return self.with_givens(n),
@@ -722,7 +799,7 @@ impl<'a> Emit<'a> {
                 t::ExprKind::FnItem(self.any_callee(n)?.1)
             }
             // a logical constant: a call of it (`const.logical`)
-            K::PathExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
+            K::PathExpr | K::QualifiedExpr if self.calls_logic_fn(n) => t::ExprKind::Call {
                 callee: self.any_callee(n)?.1,
                 args: Vec::new(),
                 needs: Vec::new(),

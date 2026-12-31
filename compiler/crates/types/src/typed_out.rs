@@ -130,6 +130,16 @@ enum Operand<'a> {
     },
 }
 
+/// `e` without the parentheses around it.
+fn through_parens(mut e: Node<'_>) -> Node<'_> {
+    while e.kind() == K::ParenExpr
+        && let Some(inner) = e.children().find(|c| !c.is_token())
+    {
+        e = inner;
+    }
+    e
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported::new(node.index(), what))
 }
@@ -272,6 +282,7 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let decl = decl.constant_named().unwrap_or(decl);
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
     e.extra = Some(&extra);
@@ -456,6 +467,7 @@ pub fn emit_impl(
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let arguments = crate::founded::argument_evidence(sigs, &mut store, id);
     let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
+    let inherited = crate::founded::inherited_constants(sigs, &mut store, id);
     let mut member_met = Vec::new();
     if let Some((Def::Item(interface), _)) = &imp.interface
         && let Some(tr) = sigs.traits.get(interface)
@@ -645,9 +657,20 @@ pub fn emit_impl(
             .collect::<R<Vec<_>>>()?;
         member_impls.push((name.clone(), refs));
     }
+    let mut constants = Vec::new();
+    for constant in &inherited {
+        if !indices.is_empty() || !aliases.is_empty() {
+            return unsupported(decl, "a constant's default in this implementation");
+        }
+        let (name, f) = e.inherited_constant(decl, constant, &type_params, &wheres)?;
+        let at = e.path(format!("{}::{name}", impl_path(resolved, sigs, id)));
+        members.push((name, at));
+        constants.push((at, f));
+    }
     e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
+        constants,
         type_params,
         indices,
         locals,
@@ -2091,7 +2114,16 @@ impl<'a> Emit<'a> {
         } = self.result(decl, f, written_ret)?;
         let needs = self.needs(decl, f)?;
         // Written contract slots retain their original numbering.
-        let gives = self.gives(decl, f)?;
+        let mut gives = self.gives(decl, f)?;
+        let result = match valued_constant(f, decl) {
+            Some(name) => {
+                let default = is_default(f, decl);
+                let (result, promise) = self.promised_value(name, ret, default)?;
+                gives.push(promise);
+                Some(result)
+            }
+            None => result,
+        };
         self.given_tys = gives.iter().map(|g| g.ty).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -2158,23 +2190,27 @@ impl<'a> Emit<'a> {
         };
         // a constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
-            let Some(init) = decl
-                .children()
-                .skip_while(|c| c.kind() != K::Eq)
-                .find(|c| crate::check::is_expr(c.kind()))
-            else {
+            // a trait's may have none (`const.trait`)
+            let init = crate::constants::initializer(decl)
+                .filter(|_| f.logic || f.trait_owner.is_none() || is_default(f, decl));
+            if init.is_none() && f.trait_owner.is_none() {
                 return unsupported(decl, "a constant without an initializer");
-            };
+            }
             let was = std::mem::replace(&mut self.logic, f.logic);
-            let value = self.value(init);
+            let value = init.map(|init| (init, self.value(init)));
             self.logic = was;
-            let value = value?;
-            Some(t::Block {
-                node: t::NodeId(init.index()),
-                ty: value.ty,
-                stmts: Vec::new(),
-                tail: Some(Box::new(value)),
-            })
+            match value {
+                Some((init, value)) => {
+                    let value = value?;
+                    Some(t::Block {
+                        node: t::NodeId(init.index()),
+                        ty: value.ty,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(value)),
+                    })
+                }
+                None => None,
+            }
         } else {
             match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
                 // in a run-time body, a value's proof parts take their
@@ -2268,6 +2304,139 @@ impl<'a> Emit<'a> {
             });
         }
         Ok(out)
+    }
+
+    /// What the function that gives the value of a trait's constant promises
+    /// (`const.trait`): its result is the constant that proofs read, whose
+    /// use stands at the constant's `name`. A trait's default is not known
+    /// to be the constant, and is the definition the trait has for proofs.
+    /// With the local of the result.
+    fn promised_value(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        default: bool,
+    ) -> R<(t::LocalId, t::Give)> {
+        let callee = self.any_callee(name)?.1;
+        Ok(self.promise(name, ret, callee, default))
+    }
+
+    /// The function that gives the value of a constant that an implementation
+    /// takes from its trait (`const.trait`), with its name: it calls the
+    /// function of the default.
+    fn inherited_constant(
+        &mut self,
+        decl: Node<'a>,
+        constant: &crate::founded::InheritedConstant,
+        type_params: &[t::TyParam],
+        wheres: &[t::WhereBound],
+    ) -> R<(String, t::FnDecl)> {
+        let model = self.sigs.constant_of(constant.member);
+        let (Some(model), Some(evidence)) = (model, &constant.evidence) else {
+            return unsupported(decl, "a constant's default in this implementation");
+        };
+        let ret = self.ty(decl, constant.ty)?;
+        let types = (constant.head.iter())
+            .map(|t| self.ty(decl, *t))
+            .collect::<R<Vec<_>>>()?;
+        let evidence = self.impl_ref(decl, evidence)?;
+        let mut callee = |f| t::Callee {
+            item: self.path(fn_path(self.resolved, self.sigs, f)),
+            outputs: Vec::new(),
+            types: types.clone(),
+            logical: Vec::new(),
+            impls: vec![evidence.clone()],
+            agree: Vec::new(),
+        };
+        let (model, default) = (callee(model.model), callee(constant.default));
+        let outer = std::mem::take(&mut self.locals);
+        let (result, promise) = self.promise(decl, ret, model, false);
+        let locals = std::mem::replace(&mut self.locals, outer);
+        let node = t::NodeId(decl.index());
+        let value = t::Expr {
+            node,
+            ty: ret,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Call {
+                callee: default,
+                args: Vec::new(),
+                needs: Vec::new(),
+            },
+        };
+        let f = t::FnDecl {
+            type_params: type_params.to_vec(),
+            wheres: wheres.to_vec(),
+            generic: Vec::new(),
+            params: Vec::new(),
+            needs: Vec::new(),
+            ret,
+            ret_mode: t::Mode::Val,
+            ret_places: Vec::new(),
+            result: Some(result),
+            result_parts: Vec::new(),
+            logical_results: Vec::new(),
+            gives: vec![promise],
+            passed_on: Vec::new(),
+            decreases: None,
+            decidable: None,
+            attrs: t::FnAttrs::default(),
+            locals,
+            unwritten: Vec::new(),
+            body: Some(t::Block {
+                node,
+                ty: ret,
+                stmts: Vec::new(),
+                tail: Some(Box::new(value)),
+            }),
+        };
+        let name = self.sigs.fns[constant.member.0 as usize].name.clone();
+        Ok((name, f))
+    }
+
+    /// A local for the result of a function that gives a constant's value,
+    /// and its promise, given the constant for proofs.
+    fn promise(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        callee: t::Callee,
+        default: bool,
+    ) -> (t::LocalId, t::Give) {
+        let result = self.declare(name, "value", ret, false);
+        let term = |kind| t::Expr {
+            node: t::NodeId(name.index()),
+            ty: ret,
+            role: t::Role::Term,
+            kind,
+        };
+        let mut constant = term(t::ExprKind::Call {
+            callee,
+            args: Vec::new(),
+            needs: Vec::new(),
+        });
+        if default {
+            constant = term(t::ExprKind::Unfold {
+                call: Box::new(constant),
+            });
+        }
+        let equation = t::Expr {
+            node: t::NodeId(name.index()),
+            ty: self.intern(t::Ty::Prop),
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq,
+                args: vec![term(t::ExprKind::Local(result)), constant],
+            },
+        };
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(equation);
+        let ty = self.intern(t::Ty::Proof(id));
+        let promise = t::Give {
+            local: self.declare(name, "_", ty, false),
+            ty,
+            at_release: false,
+        };
+        (result, promise)
     }
 
     fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
@@ -4341,6 +4510,11 @@ impl<'a> Emit<'a> {
         if !self.body.calls.contains_key(&n.index()) {
             return unsupported(n, "a constant whose value is not known");
         }
+        self.constant_call(n)
+    }
+
+    /// The call of a constant's function that the name `n` is.
+    fn constant_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (_, callee) = self.any_callee(n)?;
         Ok(t::ExprKind::Call {
             callee,
@@ -5213,11 +5387,17 @@ impl<'a> Emit<'a> {
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
                         let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
-                        let Some(constant) = cx.member(self.file, n) else {
-                            return unsupported(n, "this name as a value");
-                        };
-                        let value = crate::constants::associated_value(cx, &constant);
-                        self.constant_use(n, value)?
+                        match cx.member(self.file, n) {
+                            Some(constant) => {
+                                let value = crate::constants::associated_value(cx, &constant);
+                                self.constant_use(n, value)?
+                            }
+                            // a trait's, of a type that only a use fixes
+                            None if self.body.calls.contains_key(&n.index()) => {
+                                self.constant_call(n)?
+                            }
+                            None => return unsupported(n, "this name as a value"),
+                        }
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = self.enum_variant(n, id, v)?;
@@ -5260,6 +5440,10 @@ impl<'a> Emit<'a> {
                 }
             }
             K::DerefExpr | K::Dot | K::LBracket => self.step(n)?,
+            // `<S as Tr>::NAME` (`const.trait`)
+            K::QualifiedExpr if self.body.calls.contains_key(&n.index()) => {
+                self.constant_call(n)?
+            }
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
@@ -5634,15 +5818,7 @@ impl<'a> Emit<'a> {
         };
         // a value that is no operation is moved to a type with equal
         // logical arguments (`logic.transport`)
-        let through = {
-            let mut t = e;
-            while t.kind() == K::ParenExpr
-                && let Some(inner) = t.children().find(|c| !c.is_token())
-            {
-                t = inner;
-            }
-            t
-        };
+        let through = through_parens(e);
         if !crate::check::operation(through) {
             let value = self.value(e)?;
             let written = if p.kind() == K::TupleExpr {
@@ -9271,6 +9447,19 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
 
 /// A part of a written result list: the part, its name and its type.
 type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
+
+/// The name of the constant whose value `f`, declared at `decl`, gives, if
+/// it is one of a trait (`const.trait`).
+fn valued_constant<'a>(f: &FnSig, decl: Node<'a>) -> Option<Node<'a>> {
+    decl.child(K::Ident)
+        .filter(|name| name.index() == f.node || is_default(f, decl))
+}
+
+/// Whether `f` gives the value that a trait has for the constant that
+/// `decl` declares (`const.trait`).
+fn is_default(f: &FnSig, decl: Node<'_>) -> bool {
+    (decl.child(K::Const)).is_some_and(|word| word.index() == f.node)
+}
 
 struct Results {
     logical: Vec<t::LocalId>,

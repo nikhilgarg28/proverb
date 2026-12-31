@@ -319,6 +319,9 @@ pub struct TraitSig {
     #[serde(default)]
     pub equalities: Vec<Equality>,
     pub methods: Vec<FnId>,
+    /// the functions of each constant (`const.trait`)
+    #[serde(default)]
+    pub constants: Vec<ConstantFns>,
     pub associated: Vec<AssociatedSig>,
 }
 
@@ -534,6 +537,35 @@ pub fn contract_labels<'a>(
     Ok(slots)
 }
 
+/// The functions that a constant of a trait or an implementation is
+/// (`const.trait`, `const.impl`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConstantFns {
+    /// the logic function that proofs read
+    pub model: FnId,
+    /// for a constant of a run-time type, the function that gives its
+    /// value, which promises that it is the one proofs read
+    pub value: Option<FnId>,
+    /// the same for the value that a trait has for its constant. It is no
+    /// member: an implementation without the constant has a function of its
+    /// value that calls this one.
+    pub default: Option<FnId>,
+}
+
+impl ConstantFns {
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut FnId> {
+        (std::iter::once(&mut self.model))
+            .chain(&mut self.value)
+            .chain(&mut self.default)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = FnId> {
+        (std::iter::once(self.model))
+            .chain(self.value)
+            .chain(self.default)
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ImplSig {
     pub file: FileId,
@@ -574,6 +606,10 @@ pub struct ImplSig {
     /// (`Type::NAME`).
     #[serde(default)]
     pub consts: Vec<ConstSig>,
+    /// the functions of each constant whose value a caller may not know:
+    /// those of a trait, and those that may use a parameter
+    #[serde(default)]
+    pub constants: Vec<ConstantFns>,
     /// `derive impl<T> Tr for T`: the one implementation of a derived
     /// trait, for every type (`gen.impl.no-blanket`)
     #[serde(default)]
@@ -4680,6 +4716,11 @@ fn explicit_supers(
 pub(crate) fn runtime_parameters_in_logic(sigs: &mut Sigs) {
     let mut found = Vec::new();
     for f in sigs.pending_functions().filter(|f| f.logic) {
+        // a constant is written once for proofs and for code that runs, so
+        // its type may be `Self` (`const.trait`): proofs read its snapshot
+        if sigs.is_model_of_constant(f) {
+            continue;
+        }
         let logical = |i: u32| -> bool {
             let Some(g) = f.generics.get(i as usize) else {
                 return true;
@@ -5375,8 +5416,39 @@ fn interface(
     bounds.extend(lower.requirements(self_ty, &inherited));
     let equalities = std::mem::take(&mut lower.equalities);
     let associated = lower.associated(decl, Some(&app));
+    // its constants (`const.trait`), each a function with no parameters
+    let mut written = Vec::new();
+    for c in constants_in(decl) {
+        let Some(tnode) = c.children().find(|t| is_type_node(t.kind())) else {
+            continue;
+        };
+        written.push((
+            c,
+            lower.ty(tnode),
+            logical_type_node(reader, item.file, tnode),
+        ));
+    }
+    let outer_logical = logical_tys(&mut lower, item.file, &outer);
+    let mut constants = Vec::new();
+    for (c, ty, logical) in written {
+        let model = FnSig {
+            inherited_generics: outer.len(),
+            generics: outer.clone(),
+            logical_tys: outer_logical.clone(),
+            self_ty: Some(self_ty),
+            trait_owner: Some(id),
+            vis: item.vis,
+            bounds: vec![app.clone()],
+            ..constant_fn(reader, item.file, c, ty, true, None)
+        };
+        let default = c.child(K::Eq).is_some();
+        let functions = constant_functions(reader, sigs, model, logical, default);
+        methods.extend([functions.model].into_iter().chain(functions.value));
+        constants.push(functions);
+    }
     // what the trait's bounds fix holds in its members too
-    for &m in &methods {
+    let defaults = constants.iter().filter_map(|c| c.default);
+    for m in methods.iter().copied().chain(defaults) {
         sigs.fns[m.0 as usize]
             .equalities
             .extend(equalities.iter().copied());
@@ -5389,6 +5461,7 @@ fn interface(
         bounds,
         equalities,
         methods,
+        constants,
         associated,
     };
     // Reject an unrepresented prerequisite even on an unused trait.
@@ -5654,14 +5727,16 @@ pub(crate) fn joined(
                 for f in imp.consts.iter_mut().filter_map(|c| c.function.as_mut()) {
                     f.0 += fn_base;
                 }
-                for m in &mut imp.methods {
+                let constants = imp.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+                for m in imp.methods.iter_mut().chain(constants) {
                     m.0 += fn_base;
                 }
                 i += 1;
             }
             while let Some((_, tr)) = traits.get_mut(t).filter(|(_, tr)| tr.file == file) {
                 tr.map_types(&mut mv);
-                for m in &mut tr.methods {
+                let constants = tr.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+                for m in tr.methods.iter_mut().chain(constants) {
                     m.0 += fn_base;
                 }
                 t += 1;
@@ -6125,11 +6200,7 @@ fn implementation(
     let associated = lower.associated(n, None);
     let logical_tys = logical_tys(&mut lower, file, &generics);
     // its associated constants (`items.impl.const`)
-    let consts: Vec<ConstSig> = n
-        .child(K::ItemList)
-        .into_iter()
-        .flat_map(|list| list.children())
-        .filter(|c| c.kind() == K::ConstItem)
+    let consts: Vec<ConstSig> = constants_in(n)
         .filter_map(|c| {
             let name = c.child(K::Ident)?.text(text).to_string();
             let tnode = c.children().find(|t| is_type_node(t.kind()))?;
@@ -6190,6 +6261,7 @@ fn implementation(
         associated,
         inherited: Vec::new(),
         consts,
+        constants: Vec::new(),
         derived: n
             .children()
             .any(|c| c.kind() == K::Ident && c.text(text) == "derive"),
@@ -6224,12 +6296,79 @@ fn implementation(
             .children()
             .find(|c| is_type_node(c.kind()))
             .is_some_and(|t| logical_type_node(reader, file, t));
-        if logical || !imp.generics.is_empty() || in_parts(sigs.interner.kind(constant.ty)) {
-            let f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
-            let fid = FnId(sigs.fns.len() as u32);
-            sigs.fns.push(f);
-            sigs.impls[id.0 as usize].consts[k].function = Some(fid);
+        let of_trait = imp.interface.is_some();
+        if of_trait
+            || logical
+            || !imp.generics.is_empty()
+            || in_parts(sigs.interner.kind(constant.ty))
+        {
+            let mut f = constant_fn(reader, file, decl, constant.ty, logical, Some((id, imp)));
+            if let Some((Def::Item(iface), _)) = &imp.interface {
+                let declared = reader.item(*iface);
+                f.vis = declared.vis;
+                f.visibility_file = declared.file;
+            }
+            let generic = !imp.generics.is_empty();
+            let function = if of_trait || generic {
+                f.logic = true;
+                let functions = constant_functions(reader, sigs, f, logical, false);
+                let imp = &mut sigs.impls[id.0 as usize];
+                imp.constants.push(functions);
+                // one of a trait is members of it (`const.trait`)
+                if of_trait {
+                    let members = [functions.model].into_iter().chain(functions.value);
+                    imp.methods.extend(members);
+                }
+                functions.value.unwrap_or(functions.model)
+            } else {
+                sigs.fns.push(f);
+                FnId(sigs.fns.len() as u32 - 1)
+            };
+            sigs.impls[id.0 as usize].consts[k].function = Some(function);
         }
+    }
+}
+
+/// The constants that a trait or an implementation declares.
+fn constants_in(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    (decl.child(K::ItemList).into_iter())
+        .flat_map(|list| list.children())
+        .filter(|c| c.kind() == K::ConstItem)
+}
+
+/// Collects the functions of a constant (`const.trait`), given the first:
+/// the logic function that proofs read, at the declaration. That of the
+/// value stands at the declaration's name, and that of a trait's `default`
+/// at the word `const`. No source identifier can spell their names.
+fn constant_functions(
+    reader: &Reader<'_>,
+    sigs: &mut Sigs,
+    mut model: FnSig,
+    logical: bool,
+    default: bool,
+) -> ConstantFns {
+    model.open = true;
+    let decl = reader.node(model.file, model.node);
+    let runs = |at: K, part: &str| {
+        let at = decl.child(at).filter(|_| !logical)?;
+        Some(FnSig {
+            name: format!("{}${part}", model.name),
+            node: at.index(),
+            logic: false,
+            open: false,
+            ..model.clone()
+        })
+    };
+    let value = runs(K::Ident, "value");
+    let default = runs(K::Const, "default").filter(|_| default);
+    let mut add = |f: FnSig| {
+        sigs.fns.push(f);
+        FnId(sigs.fns.len() as u32 - 1)
+    };
+    ConstantFns {
+        model: add(model),
+        value: value.map(&mut add),
+        default: default.map(&mut add),
     }
 }
 
@@ -6292,19 +6431,56 @@ impl Sigs {
     /// Whether a function of the type `of` has this name, of any
     /// implementation.
     pub(crate) fn has_function(&self, of: crate::associated::Root, name: &str) -> bool {
-        let own = match of {
-            crate::associated::Root::Data(id) => self
-                .adt_methods
-                .get(&id)
-                .is_some_and(|all| all.contains_key(name)),
+        self.members_named(of, name).is_some() || self.derived_method(name).is_some()
+    }
+
+    /// The constants beside `f` in its trait or implementation.
+    fn constants_beside(&self, f: &FnSig) -> &[ConstantFns] {
+        match (f.owner, f.trait_owner) {
+            (Some(owner), _) => &self.impls[owner.0 as usize].constants,
+            (None, Some(owner)) => (self.traits.get(&owner)).map_or(&[], |t| &t.constants),
+            (None, None) => &[],
+        }
+    }
+
+    /// The functions of the constant that `f` is one of (`const.trait`).
+    pub(crate) fn constant_of(&self, f: FnId) -> Option<ConstantFns> {
+        let beside = self.constants_beside(&self.fns[f.0 as usize]);
+        (beside.iter().copied()).find(|c| c.iter().any(|of| of == f))
+    }
+
+    /// Whether this is what proofs read of a constant that has a value at
+    /// run time.
+    pub(crate) fn is_model_of_constant(&self, f: &FnSig) -> bool {
+        let mut beside = self.constants_beside(f).iter();
+        beside.any(|c| c.value.is_some() && self.fns[c.model.0 as usize].node == f.node)
+    }
+
+    /// Whether this is a trait's member for the value of a constant. Its
+    /// default is the body of another function.
+    pub(crate) fn leaves_value_out(&self, value: FnId) -> bool {
+        self.fns[value.0 as usize].owner.is_none()
+            && (self.constant_of(value)).is_some_and(|c| c.value == Some(value))
+    }
+
+    /// The members of this name that the implementations for the type `of`
+    /// give it, a trait's by its declaration.
+    pub(crate) fn members_named(
+        &self,
+        of: crate::associated::Root,
+        name: &str,
+    ) -> Option<Vec<FnId>> {
+        match of {
+            crate::associated::Root::Data(id) => {
+                let all = self.adt_methods.get(&id)?.get(name)?;
+                Some(all.iter().map(|(_, (f, _))| *f).collect())
+            }
             crate::associated::Root::Primitive(i) => {
                 let kind = crate::associated::primitive_kind(i).method_key();
-                self.primitive_methods
-                    .get(&kind)
-                    .is_some_and(|all| all.contains_key(name))
+                let all = self.primitive_methods.get(&kind)?.get(name)?;
+                Some(all.iter().map(|(f, _)| *f).collect())
             }
-        };
-        own || self.derived_method(name).is_some()
+        }
     }
 }
 

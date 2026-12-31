@@ -53,6 +53,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             self.expect(e, t, exp);
         }
+        // The function of a constant's value checks the proof. What proofs
+        // read of it is the number, whose operations owe nothing.
+        if operation && self.run_time_text {
+            return t;
+        }
         let owes = self.owes(target);
         match owes {
             Owes::Proof => {}

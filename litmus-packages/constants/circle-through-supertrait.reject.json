@@ -9,9 +9,6 @@
     "path": "app/src/main.prvb",
     "contains": "itself"
   },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
-  },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/main.prvb": "trait P<T, A> { const K: bool; }\ntrait R<L, B, A> { const J: bool; }\ntrait Q<T, A>: R<T, T, S<A>> {}\nstruct S<A> { a: A }\nstruct W {}\nstruct Loop {}\nstruct U {}\nimpl<T, A> P<T, S<A>> for W where W: Q<T, A> { const K: bool = !<W as R<T, T, S<A>>>::J; }\nimpl<B, A> R<Loop, B, S<A>> for W where W: Q<B, A> { const J: bool = <W as P<B, S<A>>>::K; }\nimpl Q<Loop, U> for W {}\nfn main() {}\n"

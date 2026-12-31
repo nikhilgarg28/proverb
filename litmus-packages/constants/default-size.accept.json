@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/main.prvb": "trait Cipher {\n    const BLOCK: usize;\n    const FRAME: usize = size_of<Frame<Self>>();\n}\nstruct Frame<C: Cipher> { b: [u8; C::BLOCK] }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nfn main() -> u32 { if Aes::FRAME == 16 { 0 } else { 1 } }\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
   }
 }

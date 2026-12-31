@@ -137,12 +137,17 @@ impl<'a> Declarations<'a> {
         let n = world.file(f.file).parsed.tree.node(f.node);
         let error = match n.child(K::Block) {
             // a logical constant's body is its initializer (`const.logical`)
-            None if !world.is_spec_block(f.file) && n.kind() != K::ConstItem => Diagnostic::new(
-                Code(115),
-                "a function declaration needs an implementation",
-                f.name_span,
-                "a signature alone cannot establish its contract",
-            ),
+            None if !world.is_spec_block(f.file)
+                && n.kind() != K::ConstItem
+                && n.constant_named().is_none() =>
+            {
+                Diagnostic::new(
+                    Code(115),
+                    "a function declaration needs an implementation",
+                    f.name_span,
+                    "a signature alone cannot establish its contract",
+                )
+            }
             Some(block) if crate::check::elided(block) => Diagnostic::new(
                 Code(111),
                 "a body to come is allowed only in the standard library",
@@ -246,7 +251,14 @@ impl<'a> Declarations<'a> {
                     .map(move |(k, _)| (of, k))
             })
             .peekable();
-        if values.peek().is_some() || associated.peek().is_some() {
+        // the values that traits have for their constants (`const.trait`)
+        let mut defaults: Vec<_> = (sigs.traits.values())
+            .filter(|t| !world.beside_std(t.file))
+            .flat_map(|t| t.constants.iter().filter_map(|c| c.default))
+            .map(|f| &sigs.fns[f.0 as usize])
+            .collect();
+        defaults.sort_by_key(|f| (f.file, f.node));
+        if values.peek().is_some() || associated.peek().is_some() || !defaults.is_empty() {
             let foreign = crate::foreign::Values::new(crate::Reader::new(resolved), sigs);
             let cx = crate::body_context(crate::Reader::new(resolved), sigs, &foreign, false);
             // the circles that a constant or static is in, each once
@@ -303,9 +315,27 @@ impl<'a> Declarations<'a> {
                     .child(proverb_syntax::Kind::Ident)
                     .map_or(decl.span(), |n| n.span());
                 let spot = Spot::associated(imp, k);
-                let value = declared_value(&cx.reader, sigs, spot);
+                let value = match declared_value(&cx.reader, sigs, spot) {
+                    // its value depends on parameters, or on a trait's
+                    // constant: what is proved and emitted is the function
+                    // of its value (`const.impl`, `const.trait`)
+                    Err(NoValue::Unsupported)
+                        if (imp.constants.iter())
+                            .any(|c| c.iter().any(|f| Some(f) == imp.consts[k].function)) =>
+                    {
+                        crate::constants::is_expression(&cx.reader, sigs, imp.file, decl)
+                    }
+                    value => value.map(drop),
+                };
                 let found = crate::check::check_associated_constant(&cx, id, k);
-                settle(spot, imp.file, name, found, value.map(drop));
+                settle(spot, imp.file, name, found, value);
+            }
+            for f in &defaults {
+                let decl = cx.reader.node(f.file, f.node);
+                let decl = decl.constant_named().unwrap_or(decl);
+                if let Err(why) = crate::constants::is_expression(&cx.reader, sigs, f.file, decl) {
+                    errors.push(no_value(f.file, f.name_span, why));
+                }
             }
             errors.extend(led.iter().filter_map(|path| {
                 let path: Vec<_> = path.iter().map(|&id| Spot::Item(id)).collect();

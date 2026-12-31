@@ -10216,6 +10216,66 @@ fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
     child.wait().unwrap();
 }
 
+/// What a constant of a trait gives follows an edit of the implementation
+/// and of the trait's default: in a generic function, a length, and a proof.
+#[test]
+fn chapter13_live_the_constants_of_a_trait_follow_their_edits() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"blocks\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod head;
+         use head::{Block, Head};
+         struct Page { bytes: [u8; <Head as Block>::WIDTH] }
+         const ALL: usize = size_of<Page>();
+         fn step<T: Block>() -> (r: u32) gives(@(r === T::STEP)) { T::STEP }
+         fn read() -> u32 {
+             let s = step<Head>();
+             prove!(s < 9);
+             if ALL == 4 { s + 40 } else if ALL == 8 { s + 80 } else { 1 }
+         }
+         #[test] fn report() -> Result<(), u32> { Err(read()) }",
+    );
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let edits = [
+        ("const STEP: u32 = 2;", "", Some(42)),
+        ("const STEP: u32 = 3;", "", Some(43)),
+        ("const STEP: u32 = 3;", "const STEP: u32 = 5;", Some(45)),
+        ("const STEP: u32 = 4;", "const STEP: u32 = 5;", Some(45)),
+        ("const STEP: u32 = 4;", "const WIDTH: usize = 8;", Some(84)),
+        ("const STEP: u32 = 9;", "const WIDTH: usize = 8;", None),
+        ("const STEP: u32;", "const WIDTH: usize = 8;", None),
+        (
+            "const STEP: u32;",
+            "const WIDTH: usize = 8; const STEP: u32 = 6;",
+            Some(86),
+        ),
+        (
+            "const STEP: u32 = Self::MORE; const MORE: u32 = 1;",
+            "const MORE: u32 = 7;",
+            Some(47),
+        ),
+    ];
+    for (i, (declared, given, code)) in edits.into_iter().enumerate() {
+        w.write(
+            "src/head.prvb",
+            format!(
+                "pub trait Block {{ const WIDTH: usize = 4; {declared} }}
+                 pub struct Head {{}}
+                 impl Block for Head {{ {given} }}"
+            ),
+        );
+        let (events, _) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let found = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(found, code, "revision {i}: {events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.
@@ -13892,6 +13952,14 @@ fn deref_packages_reach_their_verdicts() {
         "target-size.reject.json",
     ];
     assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
+}
+
+/// The examples of constants (RFC 0138), each checked the same way, but not
+/// those that wait for a step that is not built.
+#[test]
+fn constants_packages_reach_their_verdicts() {
+    let pending: Vec<_> = include_str!("constants_pending.txt").lines().collect();
+    assert_eq!(packages_reach_their_verdicts("constants", &pending), 64);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same

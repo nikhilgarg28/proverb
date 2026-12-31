@@ -74,7 +74,7 @@ pub(crate) fn root(reader: &Reader<'_>, mut def: Def) -> Option<Root> {
         }
     }
 }
-fn plain_path(n: Node<'_>) -> bool {
+pub(crate) fn plain_path(n: Node<'_>) -> bool {
     n.kind() == K::PathType
         && n.child(K::ValueArgs).is_none()
         && !n.children().any(|s| {
@@ -164,6 +164,17 @@ pub(crate) fn around(n: Node<'_>) -> Option<Node<'_>> {
 /// The type that the path `Type::NAME` of `file` names a member of. `Self` is
 /// the type of the implementation that the path stands in.
 pub(crate) fn qualifier(reader: &Reader<'_>, file: FileId, path: Node<'_>) -> Option<Root> {
+    qualifier_within(reader, None, file, path)
+}
+
+/// [`qualifier`], where `Self` is the type of the implementation `within`, if
+/// that is given: what a trait declares is read for each one.
+pub(crate) fn qualifier_within(
+    reader: &Reader<'_>,
+    within: Option<(FileId, u32)>,
+    file: FileId,
+    path: Node<'_>,
+) -> Option<Root> {
     let segments = path.children().filter(|c| c.kind() == K::PathSeg);
     let [.., of, _] = segments.collect::<Vec<_>>()[..] else {
         return None;
@@ -171,8 +182,12 @@ pub(crate) fn qualifier(reader: &Reader<'_>, file: FileId, path: Node<'_>) -> Op
     let named = (of.children()).find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))?;
     let def = match reader.def(file, named.index())? {
         Def::SelfType => {
-            let imp = reader.node(file, around(path)?.index());
-            reader.def(file, last_segment(implemented(imp)?)?.index())?
+            let (file, imp) = match within {
+                Some(at) => at,
+                None => (file, around(path)?.index()),
+            };
+            let of = implemented(reader.node(file, imp))?;
+            reader.def(file, last_segment(of)?.index())?
         }
         def => def,
     };
@@ -197,12 +212,18 @@ fn constants_of(reader: &Reader<'_>, file: FileId, imp: Node<'_>) -> Option<Root
         .filter(|r| matches!(r, Root::Data(_)) || world.in_std(world.file(file).module))
 }
 
-/// A constant that an implementation declares.
+/// A constant that an implementation declares, or that it leaves to the
+/// default of its trait.
 pub(crate) struct Constant<'r> {
     pub of: Root,
-    pub file: FileId,
+    /// where the implementation is
+    pub within: FileId,
     pub owner: Node<'r>,
+    /// where the constant is declared, in the implementation or the trait
+    pub file: FileId,
     pub decl: Node<'r>,
+    /// the trait that declares it
+    pub interface: Option<ItemId>,
 }
 
 impl Constant<'_> {
@@ -211,7 +232,7 @@ impl Constant<'_> {
     /// clear from the name alone.
     pub fn of_plain_type(&self, file: FileId, path: Node<'_>) -> bool {
         let own = || {
-            around(path).is_some_and(|imp| (file, imp.index()) == (self.file, self.owner.index()))
+            around(path).is_some_and(|imp| (file, imp.index()) == (self.within, self.owner.index()))
         };
         let has = |kind| path.subtree().any(|n| n.kind() == kind);
         self.owner.child(K::Generics).is_none()
@@ -351,9 +372,11 @@ impl HeadIndex {
             })?;
             Some(Constant {
                 of,
-                file,
+                within: file,
                 owner,
+                file,
                 decl,
+                interface: None,
             })
         });
         // One that is found was read where it is declared, and another of
@@ -366,6 +389,48 @@ impl HeadIndex {
             });
         }
         found
+    }
+    /// The constants `name` that traits, or `only` that one, give the type `of`
+    /// (`const.trait`), each None where the type or the trait has parameters.
+    pub fn trait_constants<'r>(
+        &self,
+        reader: &Reader<'r>,
+        of: Root,
+        name: &str,
+        only: Option<ItemId>,
+    ) -> Vec<Option<Constant<'r>>> {
+        use crate::record::{Dep, record};
+        self.ask(of);
+        record(match of {
+            Root::Data(id) => Dep::ImplsOf(id),
+            Root::Primitive(_) => Dep::Std,
+        });
+        let declared = |file: FileId, node: Node<'r>| {
+            node.child(K::ItemList)?.children().find(|c| {
+                c.kind() == K::ConstItem
+                    && (c.child(K::Ident)).is_some_and(|own| own.text(reader.text(file)) == name)
+            })
+        };
+        let heads = self.roots.get(&of).into_iter().flatten();
+        let heads = heads.filter(|head| only.is_none_or(|only| head.interface == only));
+        let found = heads.filter_map(|head| {
+            let tr = reader.item(head.interface);
+            let by_trait = declared(tr.file, reader.node(tr.file, tr.node))?;
+            let owner = reader.node(head.file, head.node);
+            let (file, decl) = match declared(head.file, owner) {
+                Some(own) => (head.file, own),
+                None => (tr.file, by_trait),
+            };
+            Some(head.represented.then_some(Constant {
+                of,
+                within: head.file,
+                owner,
+                file,
+                decl,
+                interface: Some(head.interface),
+            }))
+        });
+        found.collect()
     }
     /// None is an explicit representation gap, not permission to drop a
     /// potentially matching head and select another implementation instead.

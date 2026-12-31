@@ -2931,8 +2931,9 @@ pub struct LogicDef {
     /// fn still to be written (`mod.std.pending`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
-    /// A logical constant (`const.logical`): its calls are its value,
-    /// which logical code sees through as a constant's (`const.use`).
+    /// A logical constant (`const.logical`). Where it has no parameters its
+    /// calls are its value, which logical code sees through as a constant's
+    /// (`const.use`).
     #[serde(default)]
     pub constant: bool,
     /// The names of its parameters, including generic binders and proof
@@ -3253,8 +3254,9 @@ pub enum Elaborated {
         Option<Box<proverb_core::proof_kernel::Inductive>>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
-    /// An implementation of a trait.
-    Impl(c::Impl),
+    /// An implementation of a trait, with the functions of the constants
+    /// that it takes from the trait (`const.trait`).
+    Impl(c::Impl, Vec<ElabFn>),
     /// A logical definition with its checked equation when requested, and
     /// what of it leaves proofs to the search: definitions once they are
     /// found, after the definitions they use.
@@ -3278,18 +3280,7 @@ impl Elaborated {
     /// definitions, inductives and pending definitions are trees.
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         match self {
-            Elaborated::Fn(f) => {
-                f.sig.ids(m);
-                if let Some(pair) = &mut f.adapter {
-                    pair.sig.ids(m);
-                    pair.body.ids(m);
-                }
-                if let Some(b) = &mut f.body {
-                    b.ids(m);
-                }
-                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
-                f.placed.iter_mut().for_each(|s| s.ids(m));
-            }
+            Elaborated::Fn(f) => f.ids(m),
             Elaborated::Static(s, placed) => {
                 s.ids(m);
                 placed.iter_mut().for_each(|s| s.ids(m));
@@ -3297,7 +3288,10 @@ impl Elaborated {
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
-            Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Impl(i, constants) => {
+                i.ids(m);
+                constants.iter_mut().for_each(|f| f.ids(m));
+            }
             Elaborated::Bound(bs) => {
                 for (_, b) in bs {
                     match b {
@@ -3442,6 +3436,22 @@ impl PendingDecider {
         declared::of_body(env, &f, &def.ty, value, def.fuel.as_ref())
             .map_err(|e| error(e.node.unwrap_or(self.node), e.why.error(self.file)))?
             .ok_or_else(|| missing("the decider of a logic fn with this body"))
+    }
+}
+
+impl ElabFn {
+    /// As [`Elaborated::ids`].
+    fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.sig.ids(m);
+        if let Some(pair) = &mut self.adapter {
+            pair.sig.ids(m);
+            pair.body.ids(m);
+        }
+        if let Some(b) = &mut self.body {
+            b.ids(m);
+        }
+        (self.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
+        self.placed.iter_mut().for_each(|s| s.ids(m));
     }
 }
 
@@ -4387,7 +4397,21 @@ fn elaborate_with_reads(
                     )?);
                 }
             }
-            Ok(Elaborated::Impl(c::Impl {
+            // the functions of the constants it takes from its trait, as
+            // functions of their own (`const.trait`)
+            let mut constants = vec![];
+            for (path, f) in &i.constants {
+                let own = t::TypedDecl {
+                    path: *path,
+                    kind: t::DeclKind::Fn(f.clone()),
+                    ..d.clone()
+                };
+                let Elaborated::Fn(f) = elaborate_with_reads(st, env, &own, reads, None)? else {
+                    unreachable!("a function elaborates to one");
+                };
+                constants.push(*f);
+            }
+            let implementation = c::Impl {
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -4435,7 +4459,8 @@ fn elaborate_with_reads(
                         }
                     })
                     .collect(),
-            }))
+            };
+            Ok(Elaborated::Impl(implementation, constants))
         }
         // An opaque proposition, `prop Dead(k: Lifetime);`
         // (`logic.prop.opaque`, RFC 0063): a definition of type
@@ -7464,6 +7489,17 @@ fn logical_cycles(
             }),
         });
     }
+    let constant = |i: &usize| {
+        let of = env.logic_fns.get(holes::signature_of(defs[*i].0));
+        let member = (i.checked_sub(p.definitions.len())).and_then(|i| pending.get(i));
+        of.or(member.map(|d| &d.def)).is_some_and(|d| d.constant)
+    };
+    if path.iter().all(constant) {
+        let through: String = (names.iter().skip(1))
+            .map(|n| format!("`{n}`, which needs "))
+            .collect();
+        return Err(constant_circle(file, node, &names[0], &through));
+    }
     let chain = names
         .iter()
         .skip(2)
@@ -7516,6 +7552,25 @@ fn logical_cycles(
             help,
         }),
     })
+}
+
+/// The error for the constant `name`, which needs its own value `through`
+/// others (`const.eval.order`).
+fn constant_circle(file: u32, node: t::NodeId, name: &str, through: &str) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a constant that needs its own value".into(),
+        internal: false,
+        file: Some(file),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::CONSTANT_CIRCLE.0,
+            message: SourceMessage::Text(format!("`{name}` needs its own value").into()),
+            help: format!(
+                "`{name}` needs {through}`{name}`. Write the value of one of them without the others."
+            ),
+        }),
+    }
 }
 
 /// A logical definition's name as written: a trait member's
