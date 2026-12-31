@@ -2062,13 +2062,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let FnResult::Owned { ty: r } = &sig.ret else {
                     fail!(Rule::CheckFnAddress, "the function yields places")
                 };
-                // the pointer's type has no place for them, and C passes none
-                let mut inputs = sig.params.iter().map(|q| &q.1.1);
-                need!(
-                    !(sig.c_abi && inputs.any(|t| foreign_right(k.program, t))),
-                    Rule::CheckFnAddress,
-                    "the function needs a right"
-                );
                 let target = Target {
                     callee: super::Callee::Fn {
                         g: g.clone().into(),
@@ -9469,29 +9462,52 @@ pub(super) fn foreign_value(
 }
 
 /// A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
-/// sealed by its module, as the roots are. It has no parameters and its
-/// fields hold only `()`, so having one claims nothing that a proof could use.
+/// sealed by its module, as the roots and a thread's `Current` are. Its fields
+/// hold only `()` and `Phantom` structs of the same kind. Its indices are not
+/// looked at, so for which rights a function may list Core relies on the type
+/// checker.
 fn foreign_right(p: &Program, t: &Ty) -> bool {
-    let Ty::Named {
-        name,
-        args,
-        indices,
-        ..
-    } = t
-    else {
+    matches!(t, Ty::Named { name, args, .. }
+    if args.is_empty()
+        && declared(&p.structs, name).is_some_and(|s| {
+            s.sealed.is_some() && empty_right(p, s)
+        }))
+}
+
+fn empty_right(p: &Program, s: &super::StructDecl) -> bool {
+    s.phantom
+        && s.type_params.is_empty()
+        && s.fields.iter().all(|(_, t)| match t {
+            Ty::Tuple { elems, .. } => elems.is_empty(),
+            Ty::Named { name, args, .. } => {
+                args.is_empty() && declared(&p.structs, name).is_some_and(|s| empty_right(p, s))
+            }
+            _ => false,
+        })
+}
+
+/// A logical parameter of a defined extern function, which no foreign caller
+/// writes: its type has a value whatever the program says, since it has a
+/// constructor that takes numbers alone, as `ThreadId` does.
+fn foreign_name(p: &Program, st: &mut Store, t: &LogicalTy) -> bool {
+    let LogicalTy::Ty { r#type } = t else {
         return false;
     };
-    args.is_empty()
-        && indices.is_empty()
-        && declared(&p.structs, name).is_some_and(|s| {
-            s.phantom
-                && s.sealed.is_some()
-                && s.type_params.is_empty()
-                && s.indices.is_empty()
-                && s.fields
-                    .iter()
-                    .all(|(_, t)| matches!(t, Ty::Tuple { elems, .. } if elems.is_empty()))
-        })
+    let Some(name) = super::terms::mk::as_const(st, *r#type) else {
+        return false;
+    };
+    let numbers = |mut t: &crate::proof_kernel::Term| {
+        use crate::proof_kernel::Term;
+        while let Term::Pi { domain, body } = t {
+            if !matches!(&**domain, Term::Constant { name, .. } if name == "Nat") {
+                return false;
+            }
+            t = body;
+        }
+        matches!(t, Term::Constant { name: own, .. } if own == name)
+    };
+    declared(&p.inductives, name)
+        .is_some_and(|i| i.params == 0 && i.ctors.iter().any(|c| numbers(&c.r#type)))
 }
 
 /// An object of which foreign code gets the address and no more
@@ -9628,9 +9644,10 @@ fn foreign_loan(
 /// borrow of one place.
 fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     need!(
-        sig.generic.is_empty() && !sig.type_params.iter().any(|q| q.r#const),
+        (sig.generic.iter()).all(|(_, t)| foreign_name(k.program, st, t))
+            && !sig.type_params.iter().any(|q| q.r#const),
         Rule::CheckForeign,
-        "defined extern functions cannot have logical or const parameters"
+        "the logical parameters of a defined extern function name threads, and it has no const ones"
     );
     need!(
         sig.needs.is_empty(),
@@ -9640,11 +9657,19 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
     let mut known = std::collections::HashMap::new();
     let mut rights: Vec<&Ty> = vec![];
     for (_, (m, t)) in &sig.params {
-        if *m != Mode::Mut && foreign_right(k.program, t) {
+        if foreign_right(k.program, t) {
             need!(
                 !rights.contains(&t),
                 Rule::CheckForeign,
                 "an extern function lists a right twice"
+            );
+            // a right that names something, as a thread's `Current` does,
+            // could be kept past the call unless it is lent with `&`
+            need!(
+                matches!(m, Mode::Shr)
+                    || !matches!(t, Ty::Named { indices, .. } if !indices.is_empty()),
+                Rule::CheckForeign,
+                "an extern parameter has no form that crosses to C"
             );
             rights.push(t);
             continue;
@@ -9686,11 +9711,8 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         }
     };
     if !sig.gives.is_empty() {
-        let mut logic: Vec<_> = sig
-            .params
-            .iter()
-            .map(|(x, (_, t))| (x.clone(), k.snap(st, t)))
-            .collect();
+        let mut logic = sig.generic.clone();
+        logic.extend((sig.params.iter()).map(|(x, (_, t))| (x.clone(), k.snap(st, t))));
         // what is lent with `&mut` has a value at the return, which `gives`
         // may name
         for (x, (m, t)) in &sig.params {
