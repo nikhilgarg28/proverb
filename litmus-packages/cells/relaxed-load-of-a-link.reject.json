@@ -1,6 +1,7 @@
 {
   "question": "Can a link to a node be loaded with `Relaxed`?",
   "spec": [
+    "cell.right.step",
     "std.cell.atomic"
   ],
   "rfc": "0217",

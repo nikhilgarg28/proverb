@@ -26,10 +26,11 @@ keeps each `Atomic` and `Mutex` in a heap block for that reason. Here `&` promis
 stays the same, and that everything a proof can say about the value stays true.
 
 **State of this draft.** It is to be read and commented on. A fresh reader has reviewed the first version, found the
-idea sound and eight places where the text was too weak or said too little. A second reading found three more. This
-version repairs them all. It has no `RefCell`, which is left for later. Three small Lean models are proved, and a skip
-list with stand-ins for the trusted parts has run (see *What has been tried*). No `Mutex` with the new type
-`PrimitiveCell` has been built, but a trial of one in place has run.
+idea sound and eight places where the text was too weak or said too little. A second reading found three more, and a
+third one five, two of which allowed a data race. This version has a repair for each, and the last ones are to be read
+again. It has no `RefCell`, which is left for later. Three small Lean models are proved, and a skip list with stand-ins
+for the trusted parts has run (see *What has been tried*). No `Mutex` with the new type `PrimitiveCell` has been built,
+but a trial of one in place has run.
 
 ## Motivation
 
@@ -78,7 +79,7 @@ impl<T: ?Discard> PrimitiveCell<T> {
 right to one would then pass for the right to the other: lock `a`, and use its right to write what `b` guards. So a cell
 has an id, a logical value of which nothing is known except that no other cell has the same one. It has no bytes.
 "No other cell" takes care: in `f(&c, &c)` both parameters are the same cell. That two ids differ follows only for two
-cells that one has by value or with `&mut`.
+cells of which one has each by value or with `&mut`.
 
 **A cell is never copied.** Two cells with one id would both open with one right. `Copy` is refused, and the
 memory model may not count a stored cell as copyable either, although a `PrimitiveCell<u32>` holds nothing linear.
@@ -98,7 +99,7 @@ with the right in hand, never from the cell alone.
 plain field does: the cell is linear if `T` is, it is dropped by dropping the `T`, and a right can be dropped at any time.
 Whoever has the cell by value has nobody beside them who could use it, so `into_inner` needs no right.
 
-### Three ways to hold a right
+### Four ways to hold a right
 
 A type that is used through `&` can't just keep a `Right` in a field. From `&self` it would only get a `&Right`, which can
 read but not write. And a `&Right` promises that the content stays the same. So a right can be given away to a
@@ -109,29 +110,41 @@ read but not write. And a `&Right` promises that the content stays the same. So 
 | `Right<i, T>` | plain reads with `&`, plain writes with `&mut` | all of it |
 | `AtomicRight<i, P>` | atomic steps, from any thread | what `P` says |
 | `LocalRight<i, P>` | plain steps, on one thread | what `P` says |
+| `FrozenRight<i, T>`, which is `Copy` | plain reads, from any thread, forever | all of it |
 
 ```proverb
 pub trait Protocol<T> {
-    type Deposit: ?Send;                                      // what may lie with a value, no bytes
+    type Deposit: ?Send;                                      // what may lie with a value, has no bytes
     logic fn brings(v: Snap<T>, d: Self::Deposit) -> Prop;    // which deposit goes with which value
     ..                                                        // the proofs of `mach.atomic.step`
 }
 ```
 
 A protocol says which values may be there and what lies with each of them, as a Corp does for a location in
-`mach.atomic.step`. `Free` allows every value and leaves nothing with it. Four rules keep this sound:
+`mach.atomic.step`. `Free` allows every value and leaves nothing with it. Five rules keep this sound:
 
 - While others may make steps on a cell, nobody has its `Right`, because giving it to the protocol uses it up. So a protocol
   can hand out rights to other cells, as a lock does, and never to its own.
 - A deposit is moved, not copied. A step that reads and writes takes out the old one and puts in a new one. A load only
-  looks, so it gives a copy if the deposit is `Copy` and nothing otherwise. Loading "free" from a lock's word gives no right.
+  looks, so it can bring back something that is `Copy` and nothing else. Loading "free" from a lock's word gives no right.
+- The value at the cell has limits of its own. `load` needs `T: Copy`, `store` a `T` that can be dropped without a
+  permission, and links need orders that acquire and release. These hold for every step with a claim, not only for std's
+  `Atomic`.
 - `AtomicRight<i, P>` has `Send` only if the deposit has. Otherwise a `LocalRight` left at a word would reach another thread.
 - A deposit holds nothing that must be ended, because a cell and its claims can be dropped at any time. A lock doesn't
   need that: the value belongs to its cell, and only the right to it, which may be dropped, lies at the word. `Arc` does
   need it, and stays with a claim to its heap block.
 
-Whoever has the cell and its claim to themselves, by value or with `&mut`, can turn the claim back into the `Right`.
-That is how `Atomic::get_mut` and `Cell::get_mut` work.
+Whoever has the claim by value can turn it back into the `Right`, and gets the deposit too. With only `&mut` of the
+claim that would be wrong: the claim would still be there after the loan, beside a `Right` to the same cell. For
+`Atomic::get_mut` and `Cell::get_mut` there is a smaller step. Under `Free`, `&mut` of the cell and of the claim lend
+the content as a place, and give no right.
+
+An atomic step needs a place that is aligned to its size. On 32-bit x86 a `u64` has an alignment of 4. So an `AtomicRight` is
+only made for a type whose alignment is its size, and `Atomic<T>` puts its `T` in a wrapper that is aligned that way.
+
+A `FrozenRight` is for a value that is set once and then read by many. It is made from a `Right`, which it uses up, and
+nothing turns it back. So what it says of the content stays true, and it can be copied freely.
 
 A step with a `LocalRight` is the same as an atomic one, but made of plain instructions. Nothing else runs on the thread
 between its read and its write, since it calls no code. A `LocalRight` lacks `Send`, and so does every type that has one.
@@ -141,7 +154,7 @@ These two rights already exist in another form. They are the claims of RFC 0134 
 ### `Atomic<T>`
 
 ```proverb
-pub struct Atomic<T: Atom> { cell: PrimitiveCell<T>, i: CellId, is: @(cell.id() === i), right: AtomicRight<i, Free> }
+pub struct Atomic<T: Atom> { cell: PrimitiveCell<Aligned<T>>, i: CellId, is: @(cell.id() === i), right: AtomicRight<i, Free> }
 
 static NEXT: Atomic<u64> = 0;
 let id = NEXT.fetch_add(1, Relaxed);
@@ -150,9 +163,10 @@ let id = NEXT.fetch_add(1, Relaxed);
 `Atomic::new(v)` gives an `Atomic<T>`: no `Result`, no `&Heap`. The methods and orders are those of RFC 0134, and
 `into_inner(self)` and `get_mut(&mut self)` are those of Rust.
 
-`T: Atom` holds of integers and `bool`, of `Ptr`, `Ref` and `Static`, of an `Option` of one of these three, and of a struct
-with one such field and nothing else that has bytes. The target needs an atomic step for the size, as today. Rust has one
-type for each case instead. Two bounds go beyond Rust, because here `T` can carry rights:
+`T: Atom` holds of integers, of `bool`, of *pointer-like* types and of an `Option` of one. Pointer-like are `Ptr`, `Ref` and
+`Static`, and a struct with one pointer-like field and nothing else that has bytes. The target needs an atomic step for the
+size, as today. Rust has one type for each case instead. Two bounds go beyond Rust, because here `T` can carry rights. They
+belong to the steps themselves, so they also hold for a protocol of one's own:
 
 - `load` needs `T: Copy`. `store` needs a `T` that can be dropped without a permission, since it overwrites one and lists
   none. `swap` needs neither.
@@ -225,7 +239,14 @@ keeps the `Mutex` borrowed. The protocol can't know it, so `get_mut` is trusted.
 
 `Arc` and `Rc` stay as they are. Sharing a block by count is what they are for, and nobody has a `&` to the count, so it
 needs no cell. The last owner also gets something that must be ended, the block, which a cell's protocol can't keep.
-`Once` and `Lazy` are stored in place. A channel keeps its block.
+A channel keeps its block.
+
+`Once` and `Lazy` are stored in place. The right to the value lies at the word while the word says "empty". Whoever
+changes it to "running" takes the right out, sets the value, freezes the right, and leaves the `FrozenRight` there with
+"set". Every `get` that loads "set" brings back a copy, and reads the value with it.
+
+`RwLock` is not covered. Its word counts readers who each need a part of the right, and a deposit can't say that. It keeps a
+block of its own until there is a claim that can be divided.
 
 ### Statics
 
@@ -246,6 +267,10 @@ skip list needs both RFCs.
 - Every byte of `x` outside its cells stays the same while `x` is lent with `&`.
 - Every fact about `x` stays true, because the snapshot of a cell is its id, which doesn't change.
 - For a type without a cell nothing changes at all, and whether a type has one shows in its declaration.
+
+Rust must also keep a `Cell<&'a T>` from being used as a `Cell<&'b T>` with a shorter `'b`. We need no such rule, since
+a lifetime is an index of the type and never gets shorter. A conversion that shortens one, if it is ever added, has to
+skip cells.
 
 What is lost: `a === b` for two structs with cells says that the ids are equal, and nothing of the contents. So two
 different `Atomic`s are never equal to a proof, and a contract about a content has to name a right.
@@ -304,7 +329,9 @@ are on paper, since nothing of this is built.
 | `cell.primitive` | `litmus-packages/cells/cell-without-a-right.reject.json`, `litmus-packages/cells/copy-of-a-struct-with-a-cell.reject.json`, `litmus-packages/cells/write-through-a-shared-loan.accept.json` |
 | `cell.id` | `litmus-packages/cells/cell-that-moves.accept.json`, `litmus-packages/cells/content-from-the-cell-alone.reject.json`, `litmus-packages/cells/right-of-another-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/two-loans-of-one-cell.reject.json` |
 | `cell.right` | `litmus-packages/cells/cell-without-a-right.reject.json`, `litmus-packages/cells/mutex-moved-while-locked.reject.json`, `litmus-packages/cells/right-of-another-cell.reject.json`, `litmus-packages/cells/write-through-a-shared-loan.accept.json`, `litmus-packages/cells/write-with-a-shared-right.reject.json` |
-| `cell.right.shared` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/cell-counts.accept.json`, `litmus-packages/cells/cell-in-two-threads.reject.json`, `litmus-packages/cells/deposit-that-stays-on-its-thread.reject.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/load-of-a-free-lock.reject.json`, `litmus-packages/cells/right-after-giving-it-away.reject.json` |
+| `cell.right.shared` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/cell-counts.accept.json`, `litmus-packages/cells/cell-in-two-threads.reject.json`, `litmus-packages/cells/claim-back-from-a-loan.reject.json`, `litmus-packages/cells/claim-given-back.accept.json`, `litmus-packages/cells/deposit-that-stays-on-its-thread.reject.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/right-after-giving-it-away.reject.json` |
+| `cell.right.step` | `litmus-packages/cells/load-of-a-free-lock.reject.json`, `litmus-packages/cells/load-of-what-is-not-copy.reject.json`, `litmus-packages/cells/local-word-that-shares-a-value.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
+| `cell.right.frozen` | `litmus-packages/cells/frozen-value-read-by-many.accept.json`, `litmus-packages/cells/local-word-that-shares-a-value.accept.json`, `litmus-packages/cells/write-after-freezing.reject.json` |
 | `cell.holds` | `litmus-packages/cells/content-from-the-cell-alone.reject.json`, `litmus-packages/cells/field-beside-a-cell.accept.json`, `litmus-packages/cells/insert-behind-a-node.accept.json`, `litmus-packages/cells/write-through-a-shared-loan.accept.json` |
 | `cell.bytes` | `litmus-packages/cells/bytes-of-a-cell-behind-mut.reject.json`, `litmus-packages/cells/cell-turned-into-its-bytes.reject.json`, `litmus-packages/cells/constant-with-a-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/static-with-a-cell.accept.json` |
 | `std.cell.atomic` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/insert-behind-a-node.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
@@ -325,16 +352,16 @@ are on paper, since nothing of this is built.
 | Trust model and Lean model | See below |
 
 **Trusted by this RFC:** the operations of `PrimitiveCell`; that a new cell's id is new; the atomic steps, as today; the
-swap of two `Cell`s; `Mutex::get_mut`; and that a step with a `LocalRight` is not interrupted by other code of the thread that has
-the same cell. A signal handler could interrupt it, but reaches a cell only through a static, and what a static holds
-has `Send`.
+swap of two `Cell`s; `Mutex::get_mut`; and that a step with a `LocalRight` is not interrupted by other code of the
+thread that has the same cell. A signal handler could interrupt it, but reaches a cell only through a static, and what a
+static holds has `Send`.
 
 **No longer trusted or proved:** the block of each `Atomic` and `Mutex`, its size, alignment and end.
 
 **What has been tried:**
 
 - Lean, `CellRights.lean`: what may be held at the same time never allows a data race, for cells of any size and for cells
-  inside a cell's content. Without ids this fails.
+  inside a cell's content. Without ids this fails. `FrozenRight` was added later and isn't in the model yet.
 - Lean, `CellLock.lean`: `lock` and `unlock` hand the right over soundly, and the right to one cell doesn't free another's
   lock.
 - Lean, `CellCount.lean`: a count as a cell beside its value also works for an `Arc`. With a rule that lets anyone store, it
@@ -387,8 +414,8 @@ Open choices, with recommendations, in [issues/cells.md](../../issues/cells.md):
 1. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
 2. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
 
-Before this RFC can be accepted: these two choices, tests for transmute and spare values, and a reading of the whole text by the
-reviewer.
+Before this RFC can be accepted: these two choices, tests for transmute and spare values, and a reading of the whole
+text by the reviewer.
 
 Then the build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new
 form, before the present one is merged; statics; the rest.

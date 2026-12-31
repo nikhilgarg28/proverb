@@ -3,8 +3,8 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Atomic<T>` and `Mutex<T>` in their final form, LevelDB's skip list, C structs with atomics
-- **Rules:** `cell.primitive`, `cell.id`, `cell.right`, `cell.right.shared`, `cell.holds`, `cell.bytes`,
-  `std.cell.atomic`, `std.cell.local`, `std.cell.lock`
+- **Rules:** `cell.primitive`, `cell.id`, `cell.right`, `cell.right.shared`, `cell.right.step`, `cell.right.frozen`,
+  `cell.holds`, `cell.bytes`, `std.cell.atomic`, `std.cell.local`, `std.cell.lock`
 
 ## Question
 
@@ -29,3 +29,6 @@ Two choices inside it:
   no deposit unless it is `Copy`, and a whole claim can be turned back into the right.
 - 2026-12-31: `RefCell` is left out for now (`design/decisions/refcell-is-left-for-later.md`). Its design and trials are
   in [refcell.md](refcell.md). `LocalMutex` of RFC 0150 stays.
+- 2026-12-31: a third reading found that a claim lent with `&mut` could be turned into a second right, and that the limits on
+  loads and stores held only for std's `Atomic`. Both are repaired. New are `FrozenRight`, for values that are set once, an
+  alignment rule, and *pointer-like* types for `Atom`. `RwLock` keeps its block for now.
