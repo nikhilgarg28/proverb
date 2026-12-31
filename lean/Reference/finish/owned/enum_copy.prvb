@@ -1,0 +1,22 @@
+#[derive(Copy)]
+enum C {
+    A(u32),
+    B,
+}
+
+fn consume(_n: u32) {}
+
+fn control(c: C) {
+    match c {
+        C::A(n) => {
+            consume(n);
+        },
+        C::B => {},
+    }
+    match c {
+        C::A(n) => {
+            consume(n);
+        },
+        C::B => {},
+    }
+}
