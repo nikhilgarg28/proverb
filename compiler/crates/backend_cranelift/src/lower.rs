@@ -4,7 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::native_layout::most_elements;
-use proverb_codegen::{Binding, Result, futex};
+use proverb_codegen::{Binding, Result, wait};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +40,7 @@ struct Lower<'a, 'b> {
     b: FunctionBuilder<'b>,
     shared: &'a Shared<'a>,
     f: &'a Function,
+    slots: &'a proverb_codegen::slots::Plan,
     abi: &'a Abi,
     locals: Vec<ir::Value>,
     sret: Option<ir::Value>,
@@ -1424,35 +1425,34 @@ impl Lower<'_, '_> {
             self.store(to, Value { ty, value });
         }
     }
-    /// Linux's system call for waiting at an address, without a time limit.
-    fn futex(&mut self, at: ir::Value, operation: u32, value: ir::Value) {
-        let syscall = self.shared.syscall.as_ref();
-        let syscall = syscall.expect("declared for a wait");
-        let number = self.b.ins().iconst(types::I64, i64::from(futex::SYS_FUTEX));
-        let operation = self.b.ins().iconst(types::I64, i64::from(operation));
-        let forever = self.b.ins().iconst(types::I64, 0);
-        self.raw_call(syscall, &[number, at, operation, value, forever]);
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).value;
+        let old = old.map(|old| {
+            let old = self.operand(old).value;
+            self.b.ins().uextend(types::I64, old)
+        });
+        let call = wait::call(self.shared.convention, step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => at,
+                wait::Arg::Old => old.expect("a wait names the value"),
+                wait::Arg::Number(n) => self.b.ins().iconst(types::I64, i64::from(*n)),
+            })
+            .collect();
+        let shared = self.shared;
+        self.raw_call(&shared.waits[call.function], &args);
     }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
-        match &self.f.statements[id.0] {
+        match self.slots.statement(self.f, id) {
             Stmt::Free(o) => {
                 let free = self.shared.free.as_ref().expect("declared for a release");
                 let p = self.operand(o).value;
                 self.raw_call(free, &[p]);
             }
-            Stmt::Wait(at, old) => {
-                let at = self.operand(at).value;
-                let old = self.operand(old).value;
-                let old = self.b.ins().uextend(types::I64, old);
-                self.futex(at, futex::WAIT, old);
-            }
-            Stmt::Wake { at, all } => {
-                let at = self.operand(at).value;
-                let most = if *all { i64::from(i32::MAX) } else { 1 };
-                let most = self.b.ins().iconst(types::I64, most);
-                self.futex(at, futex::WAKE, most);
-            }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, at, Some(old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all: *all }, at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let state = self.slot_stack();
@@ -1817,7 +1817,9 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
     b.append_block_params_for_function_params(entry);
     b.switch_to_block(entry);
     let params = b.block_params(entry).to_vec();
+    let slots = proverb_codegen::slots::Plan::new(shared.p, f);
     let mut lower = Lower {
+        slots: &slots,
         b,
         shared,
         f,
@@ -1840,8 +1842,12 @@ pub(super) fn function(func: &mut ir::Function, shared: &Shared<'_>, job: &Job) 
         scratch: None,
     };
     if !matches!(job.kind, Kind::Entry(_) | Kind::Report(_)) {
-        for l in &f.locals {
-            let ptr = lower.stack(l.ty)?;
+        for (i, l) in f.locals.iter().enumerate() {
+            let ptr = if lower.slots.unused(i) {
+                lower.no_bytes()
+            } else {
+                lower.stack(l.ty)?
+            };
             lower.locals.push(ptr);
         }
     }

@@ -1,0 +1,65 @@
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: Guard,
+    b: Guard,
+}
+
+struct Q {
+    p: P,
+    c: Guard,
+}
+
+struct S {
+    x: u32,
+    y: u32,
+}
+
+#[derive(Copy)]
+enum T {
+    L,
+    M(u32),
+    N,
+}
+
+enum E {
+    A(Guard, Guard),
+    B(Guard),
+    C,
+}
+
+enum W {
+    V(S),
+    Z,
+}
+
+fn eat(_g: Guard) {}
+
+fn eat_p(_p: P) {}
+
+fn eat_e(_e: E) {}
+
+fn num(_x: u32) {}
+
+fn f(e: E) {
+    match e {
+        E::A(a, _) => {
+            eat(a);
+            eat(a);
+        },
+        E::B(_) => {},
+        E::C => {},
+    }
+}

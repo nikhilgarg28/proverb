@@ -170,23 +170,26 @@ pub(crate) fn tool(command: &mut Command, stage: &str) -> Result<()> {
 
 /// The reference checks the identical unfilled program in the same term
 /// store serially, with no retained judgments, and in two passes also in a
-/// dev build.
+/// dev build. `written` is what the check it is compared with was given, so
+/// that both report the same one of several errors.
 pub(crate) fn proof_reference(
     source: &Chapter13Source,
     options: &Options,
     timings: &mut Timings,
     st: &mut proverb_store::terms::Store,
     program: &core13::Program,
+    written: Option<core13::check::Written<'_>>,
 ) -> Option<core13::check::Chk<core13::Program>> {
     (options.verify_incremental && !options.core).then(|| {
         timings.measure("verify-admission", || {
             let mut fresh = program.clone();
-            core13::check::check_and_fill(
+            core13::check::check_and_fill_written(
                 st,
                 &mut fresh,
                 &proverb_elab::from_typed::FactSearch,
                 source.library_kernel.as_deref(),
                 1,
+                written,
             )
             .map(|()| fresh)
         })
@@ -227,7 +230,7 @@ pub(crate) fn check_chapter13<'p>(
     // left, by elaboration's search, each proof checked where it stands
     // (`elab.hole`); the library's are checked already
     // (`core.syntax.decls`).
-    let reference = proof_reference(source, options, timings, st, joined);
+    let reference = proof_reference(source, options, timings, st, joined, None);
     let checked = timings.measure("chapter13-check", || {
         if options.core {
             return Checked13::verifying_parallel(

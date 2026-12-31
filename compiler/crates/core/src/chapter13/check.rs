@@ -20,6 +20,7 @@ use super::context::{
 };
 use super::erase;
 use super::fill::{found_index, found_param};
+use super::followed::Logic;
 use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
@@ -231,6 +232,35 @@ struct Lent {
     whole: Option<[Tm; 3]>,
 }
 
+/// The proofs found for the holes of a body.
+#[derive(Default)]
+struct Filled {
+    /// Each with its hole, in the order they were found.
+    terms: Vec<(u32, Tm)>,
+    /// By hole, the first one found for it.
+    of: proverb_store::fx::FxMap<u32, Tm>,
+}
+
+impl Filled {
+    fn get(&self, hole: u32) -> Option<Tm> {
+        self.of.get(&hole).copied()
+    }
+
+    /// Take `term` for `hole`, in place of any that was found for it.
+    fn replace(&mut self, hole: u32, term: Tm) {
+        self.terms.retain(|e| e.0 != hole);
+        self.of.insert(hole, term);
+        self.terms.push((hole, term));
+    }
+
+    fn extend(&mut self, terms: impl IntoIterator<Item = (u32, Tm)>) {
+        for (hole, term) in terms {
+            self.of.entry(hole).or_insert(term);
+            self.terms.push((hole, term));
+        }
+    }
+}
+
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
 /// new logical variable, and `h : @(t === V(y..))`.
 /// What a jump to a join point found: the locals that differ from the
@@ -257,7 +287,7 @@ struct Edge {
     /// ([`Checker::unstated`]).
     named: Vec<Tm>,
     passed: Inst,
-    logic: Shared<(String, LogicalTy)>,
+    logic: Logic,
     contents: Vec<(Tm, String)>,
 }
 
@@ -362,7 +392,8 @@ pub struct Checker<'k, 'p, 'x> {
     /// returns checked there, and what each resolved to is listed by id.
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
-    fills: Vec<(u32, Tm)>,
+    search_facts: Vec<(String, Tm, Tm)>,
+    fills: Filled,
     /// The common facts found for each join point that leaves them to
     /// elaboration, and their proofs at each jump (`elab.join.common`).
     splices: Vec<(u32, Vec<Tm>)>,
@@ -408,6 +439,9 @@ impl BodyReads {
 /// admitted logic already invalidate the enclosing declaration environment.
 /// Initializers can change independently, so record each lookup by name.
 pub struct SearchContext<'a, 'p> {
+    /// Elaboration-only companions to instantiated facts, keyed by
+    /// binder and concrete proposition. Never part of Core evidence.
+    pub facts: &'a [(String, Tm, Tm)],
     /// The elaborator's opaque identifier for a single hole. For a
     /// compound term, `complete` can inspect the holes in the term.
     pub hole: Option<u32>,
@@ -526,12 +560,55 @@ pub struct CommonEdge<'a> {
     pub contents: &'a [(Tm, String)],
 }
 
+/// Which proposition of a signature, by position.
+#[derive(Clone, Copy)]
+enum Stated {
+    Needs(usize),
+    Gives(usize),
+}
+
+impl Stated {
+    fn of(self, sig: &FnSig) -> Option<&LogicalTy> {
+        match self {
+            Stated::Needs(i) => sig.needs.get(i).map(|q| &q.ty),
+            Stated::Gives(i) => sig.gives.get(i).map(|g| &g.1),
+        }
+    }
+}
+
+/// What a call's condition is called where it has no name of its own: by
+/// the hole that proves it.
+pub fn condition_name(hole: u32) -> String {
+    format!("?{hole}")
+}
+
 /// Elaboration's search for the proofs it leaves as holes (`elab.hole`):
 /// asked where a hole stands, with the facts in scope there and the
 /// proposition to prove. The checker checks the proof it returns as it
 /// checks a written one, so a search can make a program fail, never pass
 /// wrongly.
 pub trait Search: Sync {
+    /// Whether [`Search::public_fact`] has source information for `name`.
+    fn has_public(&self, _st: &Store, _l: &[(String, LogicalTy)], _name: &str) -> bool {
+        false
+    }
+
+    /// The proposition that a call states for `name` (one it gives, or the
+    /// condition a hole of it proves, by [`condition_name`]), in the types
+    /// that the source names. `inst` and `template` are those of the
+    /// declaration, before instantiation.
+    fn public_fact(
+        &self,
+        _k: &Kernel<'_>,
+        _st: &mut Store,
+        _l: &[(String, LogicalTy)],
+        _name: &str,
+        _inst: &Inst,
+        _template: Tm,
+    ) -> Option<super::kernel::PublicTm> {
+        None
+    }
+
     fn solve(
         &self,
         context: SearchContext<'_, '_>,
@@ -616,7 +693,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             next: 0,
             diffs: vec![],
             search: None,
-            fills: vec![],
+            search_facts: vec![],
+            fills: Filled::default(),
             splices: vec![],
             defines: vec![],
             reads: BodyReads::default(),
@@ -776,9 +854,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
+        let k = self.k;
+        let _within = k.within(&s.logic);
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
+            facts: &self.search_facts,
             hole: None,
             request: None,
             kernel: self.k,
@@ -790,13 +871,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 return Ok(t);
             }
             // A term read more than once keeps its holes' proofs.
-            let known: Vec<(u32, Tm)> = self
-                .fills
-                .iter()
-                .filter(|(i, _)| open.contains(i))
-                .cloned()
-                .collect();
-            if known.len() == open.len() {
+            let known = open.iter().map(|i| Some((*i, self.fills.get(*i)?)));
+            if let Some(known) = known.collect::<Option<Vec<_>>>() {
                 return Ok(t.fill(self.st, &known));
             }
             let found = match self.search {
@@ -815,8 +891,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         // A place is read more than once (its uses, then its value): a hole
         // already filled keeps its proof.
-        if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
-            return Ok(*p);
+        if let Some(p) = self.fills.get(id) {
+            return Ok(p);
         }
         context.hole = Some(id);
         context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
@@ -843,7 +919,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             )
             .because(Cause::Hole(id)));
         }
-        self.fills.push((id, p));
+        self.fills.extend([(id, p)]);
         Ok(p)
     }
 
@@ -857,14 +933,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let View::Hole { id } = self.st.tm_view(*r#type) else {
             return Ok(ty.clone());
         };
-        let prop = match self.fills.iter().find(|(i, _)| *i == id) {
-            Some((_, prop)) => *prop,
+        let prop = match self.fills.get(id) {
+            Some(prop) => prop,
             None => {
                 let mut open = r#type.holes(self.st);
                 open.extend(value.holes(self.st));
                 let vs = self.nows_here(s, open)?;
                 let value = value.fill_values(self.st, self.k.snaps(), &vs);
                 let context = SearchContext {
+                    facts: &self.search_facts,
                     hole: Some(id),
                     request: None,
                     kernel: self.k,
@@ -880,7 +957,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "nothing in scope says what the binding proves"
                     );
                 };
-                self.fills.push((id, prop));
+                self.fills.extend([(id, prop)]);
                 self.fills.extend(proofs);
                 prop
             }
@@ -2440,9 +2517,48 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         Ok(parts)
     }
 
+    /// Keeps what a call states for `name` in the types that the source
+    /// names, where elaboration has them. `at` is the proposition's place in
+    /// the callee's signature. A trait member's is read from its declaration,
+    /// since `Self` and the trait's parameters are replaced in `fs`.
+    fn keep_public(
+        &mut self,
+        s: &State,
+        name: String,
+        call: (&Target, &FnSig, &Inst),
+        at: Stated,
+        concrete: &LogicalTy,
+    ) {
+        let (f, fs, inst) = call;
+        let Some(search) = self
+            .search
+            .filter(|x| x.has_public(self.st, &s.logic, &name))
+        else {
+            return;
+        };
+        let k = self.k;
+        let member = k.member_decl(self.st, &f.callee, &f.evidence);
+        let (sig, inst) = match &member {
+            Some((sig, lead)) => (sig, &lead.then(inst)),
+            None => (fs, inst),
+        };
+        if let Some(LogicalTy::Ty { r#type: template }) = at.of(sig)
+            && let LogicalTy::Ty { r#type: prop } = concrete
+            && let Some(public) = search.public_fact(k, self.st, &s.logic, &name, inst, *template)
+        {
+            for e in public.evidence {
+                if !self.search_facts.contains(&e) {
+                    self.search_facts.push(e);
+                }
+            }
+            self.search_facts.push((name, *prop, public.prop));
+        }
+    }
+
     /// `LArgsOk`.
     fn largs(
         &mut self,
+        f: &Target,
         fs: &FnSig,
         s: State,
         largs: &[LArg],
@@ -2450,7 +2566,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     ) -> Chk<(State, Inst)> {
         let k = self.k;
         let mut largs = largs.iter();
-        let mut qs = fs.needs.iter();
+        let mut qs = fs.needs.iter().enumerate();
         loop {
             let (a, q) = match (largs.next(), qs.next()) {
                 (None, None) => return Ok((s, inst)),
@@ -2460,10 +2576,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "the logical arguments do not match the needs block"
                 ),
             };
+            let (at, q) = q;
             let name = &q.name;
             match a {
                 LArg::Term { t } => {
                     let want = k.subst(self.st, &inst, &q.ty);
+                    if let Some(id) = super::terms::hole(self.st, *t) {
+                        let at = Stated::Needs(at);
+                        self.keep_public(&s, condition_name(id), (f, fs, &inst), at, &want);
+                    }
                     let t = self.term_here(&s, t, &want).map_err(|err| {
                         // A hole inside a supplied proof can ask for a different fact.
                         if err.rule == Rule::ElabHole && super::terms::hole(self.st, *t).is_some() {
@@ -2493,6 +2614,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         mut inst: Inst,
         xs: &[String],
         gs: &[(String, LogicalTy)],
+        call: Option<(&Target, &FnSig)>,
     ) -> Chk<(State, Inst)> {
         let k = self.k;
         need!(
@@ -2502,8 +2624,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         );
         for (x, (w, a)) in xs.iter().zip(gs) {
             need!(!s.has_name(x), Rule::CheckCall, "the name {x} is not fresh");
-            let a = k.subst(self.st, &inst, a);
-            s.logic.push((x.clone(), a));
+            let concrete = k.subst(self.st, &inst, a);
+            if let Some((f, fs)) = call
+                && let Some(at) = fs.gives.iter().position(|(n, _)| n == w)
+            {
+                let at = Stated::Gives(at);
+                self.keep_public(&s, x.clone(), (f, fs, &inst), at, &concrete);
+            }
+            s.logic.push((x.clone(), concrete));
             inst = inst.bind(w, var(self.st, x));
         }
         need!(
@@ -2552,7 +2680,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         // `apart_all` reads no state.
         let before = (!us.is_empty()).then(|| s.clone());
         let (s1, inst1, ws, used, held) = self.args(s, args, &fs.params, inst0)?;
-        let (s2, inst2) = self.largs(&fs, s1, largs, inst1)?;
+        let (s2, inst2) = self.largs(f, &fs, s1, largs, inst1)?;
         self.apart_all(before.as_ref().unwrap_or(&s2), &used, us)?;
         Ok((fs, inst2, s2, ws, held))
     }
@@ -2587,13 +2715,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// A jump where `logic` is known passes `t` for the parameter `y`,
     /// which wants a term of type `want` there.
-    fn proves(
-        &mut self,
-        logic: &[(String, LogicalTy)],
-        y: &str,
-        t: &Tm,
-        want: &LogicalTy,
-    ) -> Chk<()> {
+    fn proves(&mut self, logic: &Logic, y: &str, t: &Tm, want: &LogicalTy) -> Chk<()> {
+        let k = self.k;
+        let _within = k.within(logic);
         if self.k.has_type(self.st, logic, t, want) {
             return Ok(());
         }
@@ -2989,6 +3113,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .collect(),
             };
             let context = SearchContext {
+                facts: &self.search_facts,
                 hole: None,
                 request: None,
                 kernel: self.k,
@@ -3050,8 +3175,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 return Err(error.because(Cause::BranchProofs));
             };
-            self.fills.retain(|e| e.0 != id);
-            self.fills.push((id, prop));
+            self.fills.replace(id, prop);
             out[at].1 = LogicalTy::Ty { r#type: prop };
         }
         let mut facts = vec![];
@@ -3442,13 +3566,19 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 // name (`core.check.call`)
                 let n = fs.results.min(fs.gives.len());
                 let bn = n.min(binds.len());
-                let (s3, inst) = self.gives(s3, inst, &binds[..bn], &fs.gives[..n])?;
+                let (s3, inst) =
+                    self.gives(s3, inst, &binds[..bn], &fs.gives[..n], Some((f, &fs)))?;
                 let res = self.fresh(&s3)?;
                 let r = k.subst_ty(self.st, &inst, r);
                 let s3 = s3.add_logic([(res.clone(), self.result_ty(&f.callee, &fs, &inst, &r))]);
                 let v = var(self.st, &res);
-                let (s4, _) =
-                    self.gives(s3, inst.bind(&fs.result, v), &binds[bn..], &fs.gives[n..])?;
+                let (s4, _) = self.gives(
+                    s3,
+                    inst.bind(&fs.result, v),
+                    &binds[bn..],
+                    &fs.gives[n..],
+                    Some((f, &fs)),
+                )?;
                 // the names bound to results declared `Closed`
                 let closed = binds
                     .iter()
@@ -3928,7 +4058,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let ts = Self::yielded_whole(&l.content)?;
                 let s1 = self.writes_all(s.drop_hold(x), writes)?;
                 let inst = inst.bind(&final_name(result), self.result_term(&l.ty, ts));
-                Ok(self.gives(s1, inst, zs, finals)?.0)
+                Ok(self.gives(s1, inst, zs, finals, None)?.0)
             }
             _ => fail!(Rule::CheckRelease, "malformed hold"),
         }
@@ -4620,6 +4750,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     need!(
                         s.held().all(|e| !on_payload.prefix_of(e.0)),
                         Rule::AnyClose,
+                        Cause::HeldPayload,
                         "a hold on the payload is in force"
                     );
                     let x = self.fresh(&s)?;
@@ -4761,9 +4892,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let u = super::any::any_at(self.st, &cs, &ts, body_ty);
                 let snap = k.snap(self.st, &u);
                 let payload = Content::Whole(var(self.st, &e));
-                let s1 = self
-                    .writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?
-                    .add_logic([(e, snap)]);
+                let s1 = self.writes(s, &rp, Content::AnyOpen(m, w, u, Box::new(payload)))?;
                 // `openedState`
                 let mut s1 = s1;
                 for (x, b) in names.iter().zip(binders) {
@@ -4783,6 +4912,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         .zip(ls)
                         .map(|(x, a)| (x.clone(), a.subst(self.st, &terms))),
                 );
+                // The payload snapshot can refer to any of the opened
+                // binders. Introduce it only after its dependencies.
+                let mut s1 = s1.add_logic([(e, snap)]);
                 s1.opened
                     .extend(bound.iter().map(|x| ((*x).into(), t.clone())));
                 self.check_stmt(sig, j, s1, body)
@@ -5372,8 +5504,13 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .iter()
                     .cloned()
                     .partition(|g| k.mentions_final(self.st, &g.1));
-                let (mut s3, inst2) =
-                    self.gives(s2b, inst.bind(&fs.result, result), binds, &plain)?;
+                let (mut s3, inst2) = self.gives(
+                    s2b,
+                    inst.bind(&fs.result, result),
+                    binds,
+                    &plain,
+                    Some((f, &fs)),
+                )?;
                 need!(
                     !binds.contains(x),
                     Rule::CheckAccessor,
@@ -5446,7 +5583,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let s2 = self.writes_all(s1, &ws)?;
                 let n = fs.results.min(fs.gives.len());
                 let bn = n.min(binds.len());
-                let (mut s0, inst) = self.gives(s2, inst, &binds[..bn], &fs.gives[..n])?;
+                let (mut s0, inst) =
+                    self.gives(s2, inst, &binds[..bn], &fs.gives[..n], Some((f, &fs)))?;
                 need!(
                     !s0.has_name(v),
                     Rule::CheckEnter,
@@ -5463,7 +5601,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     },
                 ));
                 s0.logic.push((v.clone(), k.snap(self.st, &r)));
-                let (mut s1, _) = self.gives(s0, inst, &binds[bn..], &fs.gives[n..])?;
+                let (mut s1, _) =
+                    self.gives(s0, inst, &binds[bn..], &fs.gives[n..], Some((f, &fs)))?;
                 let keys: Vec<Tm> = binds[..bn].iter().map(|y| var(self.st, y)).collect();
                 let Some(target) = k.exit_of(f, &keys) else {
                     fail!(Rule::CheckEnterPinned, "the implementation names no exit")
@@ -5628,7 +5767,7 @@ fn check_pass<'k>(
     }
     Ok(BodyResult {
         fills: BodyFills {
-            terms: c.fills,
+            terms: c.fills.terms,
             splices: c.splices,
             defines: c.defines,
         },
@@ -8554,7 +8693,27 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    check_and_fill_indexed(st, p, search, Passes::Two, library, threads).map(drop)
+    check_and_fill_written(st, p, search, library, threads, None)
+}
+
+/// [`check_and_fill`] of a program whose functions are not in the order of
+/// their source: `written` gives that order, and the error is the first in it.
+pub fn check_and_fill_written(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+    written: Option<Written<'_>>,
+) -> Chk<()> {
+    let filling = Some(Filling {
+        search,
+        passes: Passes::Two,
+        written,
+    });
+    let (fills, _) = check_program_bodies(st, p, filling, library, threads, None, None)?;
+    apply_fills(st, p, fills, threads);
+    Ok(())
 }
 
 /// [`check_and_fill`] in as many passes as given, with where each function

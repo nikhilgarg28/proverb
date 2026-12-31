@@ -6,11 +6,12 @@ pub use foreign::{
     beside as c_beside, identifier as c_identifier, member as c_member, pointer as c_pointer,
 };
 pub mod frame;
-pub mod futex;
 pub mod native_layout;
+pub mod slots;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
+pub mod wait;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
