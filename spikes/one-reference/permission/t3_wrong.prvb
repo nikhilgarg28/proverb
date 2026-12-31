@@ -1,0 +1,6 @@
+use std::lifetime::{Lifetime, RefMut, Alive, Last, settle};
+struct End { k: Lifetime, v: Snap<u32>, l: Last<k, u32, v>, e: @(model!(v) === 42) }
+struct EndK<k: Lifetime> { v: Snap<u32>, l: Last<k, u32, v>, e: @(model!(v) === 42) }
+fn set<k: Lifetime>(mut r: RefMut<k, u32>) -> EndK<k> needs(&Alive<k>) { r.deref_mut() = 42; let h: @(model!(r) === 42) = _; let (v, l) = r.done(); EndK { v, l, e: _ } }
+fn f() -> (n: u32) gives(@(n === 41)) { let mut x = 1u32; let e = using<k> x.lend_mut() as r { let o = set(r); let EndK { v, l, e } = o; End { k, v, l, e } }; let End { k, v, l, e } = e; settle(&x, &l); x }
+fn main() -> u32 { f() }

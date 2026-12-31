@@ -1,0 +1,28 @@
+--- ../g/std0/lifetime/api.prvb	2026-12-31 10:26:46
++++ ../g/stdtok/lifetime/api.prvb	2026-12-31 11:08:23
+@@ -113,7 +113,7 @@
+ impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
+     #[attr(Lang { item: "ref_mut.deref_mut" })]
+     pub trusted "Open gives an exclusive place while the lifetime is alive"
+-    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>);
++    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>) gives(@(place === self), @(final!(self) === final!(place)));
+ 
+     #[attr(Lang { item: "ref_mut.freeze" })]
+     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
+@@ -866,3 +866,16 @@
+     mid: usize,
+ ) -> Option<(RefMut<k, [T]>, RefMut<k, [T]>)>
+     needs(&Alive<k>);
++
++// TRIAL. The right to say that the borrow with lifetime `k` ended with `v`. A
++// permission and not a proposition, so no logical value can depend on it early.
++#[derive(Phantom, Copy)]
++pub struct Last<k: Lifetime, T: ?Discard + ?Send, v: Snap<T>> { _seal: () }
++
++impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
++    pub trusted "Giving the reference up fixes what the place ends with"
++    fn done(self) -> (v: Snap<T>, l: Last<k, T, v>) gives(@(<T as Model>::model(v) === model!(self)));
++}
++
++pub trusted "TRIAL: only sound right after the borrow, which the block's exit would ensure"
++fn settle<k: Lifetime, T: ?Discard + ?Send, v: Snap<T>>(x: &T, l: &Last<k, T, v>) gives(@(<T as Model>::model(v) === model!(x)));

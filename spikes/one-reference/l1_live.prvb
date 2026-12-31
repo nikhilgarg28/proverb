@@ -1,0 +1,9 @@
+use std::lifetime::{Lifetime, Ref, Alive};
+use foundation::perm::Fungible;
+trait Size: ?Send { type Live: ?Send + ?Discard + Fungible; fn size(&self) -> u32 needs(&Live); }
+struct View<a: Lifetime> { r: Ref<a, u32> }
+impl<a: Lifetime> Size for View<a> { type Live = Alive<a>; fn size(&self) -> u32 needs(&Alive<a>) { self.r.get() } }
+struct Two<A: ?Send, B: ?Send> { a: A, b: B }
+impl<A: ?Send + Size, B: ?Send + Size> Size for Two<A, B> { type Live = (A::Live, B::Live); fn size(&self) -> u32 needs(l: &(A::Live, B::Live)) { let p = &l.0; let q = &l.1; self.a.size().wrapping_add(self.b.size()) } }
+fn total<T: ?Send + Size>(x: &T) -> u32 needs(&T::Live) { x.size() }
+fn main() -> u32 { let a = 40u32; let b = 2u32; using<k> a.lend() as r { let v = View { r: r }; total(&v).wrapping_add(b) } }

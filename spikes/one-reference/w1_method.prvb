@@ -1,0 +1,9 @@
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+struct S { ix: u32, v: u32 }
+fn get<k: Lifetime>(r: Ref<k, u32>) -> Option<Ref<k, u32>> needs(&Alive<k>) { Some(r) }
+fn find<a: Lifetime>(mut s: RefMut<a, S>) -> Option<RefMut<a, S>> needs(&Alive<a>) {
+    let mut i = 0u32;
+    { using s.*.ix.lend() as e { match get(e) { Some(q) => { i = q.get(); } None => {} } } }
+    if i == 7 { Some(s) } else { None }
+}
+fn main() -> u32 { let mut x = S { ix: 7, v: 1 }; using x.lend_mut() as r { match find(r) { Some(mut m) => { m.deref_mut().v = 42; } None => {} } } x.v }

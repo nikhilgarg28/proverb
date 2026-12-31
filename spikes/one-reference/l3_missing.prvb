@@ -1,0 +1,4 @@
+use foundation::perm::Fungible;
+trait Size: ?Send { type Live: ?Send + ?Discard + Fungible; fn size(&self) -> u32 needs(&Live); }
+fn total<T: ?Send + Size>(x: &T) -> u32 { x.size() }
+fn main() -> u32 { 42 }
