@@ -71,7 +71,7 @@ The law's statement names the model, so the model can't use that law, neither di
 
 ## Rules
 
-The proposed text is in [chapter 138](../../spec/138-proposed-constants.md).
+The proposed text is in [chapter 220](../../spec/220-proposed-what-a-law-may-name.md).
 
 | Rule | Examples |
 |---|---|
