@@ -1360,15 +1360,19 @@ impl<'p> Follow<'p> {
         let form = self.kept.forms[&form].clone();
         let parts = self.kept.types.parts(n.parts).clone();
         let mut parts = parts.iter();
-        let mut bounds = |f: &mut Self, all: &[(Sym, usize)]| -> Vec<Bound> {
+        let mut bounds = |f: &mut Self, all: &[(Sym, usize, Vec<Sym>)]| -> Vec<Bound> {
             all.iter()
-                .map(|&(r#trait, len)| {
+                .map(|&(r#trait, len, ref names)| {
                     let args = parts.by_ref().take(len);
                     let args: Vec<Id> = args.map(|&t| f.kept.types.unbind(t, 0, by)).collect();
                     Bound {
                         r#trait,
                         args: f.kept.types.list(&args),
-                        fixed: Arc::new([]),
+                        fixed: names
+                            .iter()
+                            .zip(parts.by_ref())
+                            .map(|(&n, &t)| (n, f.kept.types.unbind(t, 0, by)))
+                            .collect(),
                     }
                 })
                 .collect()
