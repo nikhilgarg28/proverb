@@ -131,6 +131,22 @@ impl Lower<'_> {
         ));
         n
     }
+    /// The slot and size of a local whose lifetime LLVM may be told about:
+    /// in a release build only, for a local larger than a register that
+    /// lives in a slot this function made. A parameter, an incoming
+    /// `%aN` and `%a0`, the result address, live elsewhere, and erasure
+    /// gives them no markers in any case.
+    fn lifetime(&self, l: LocalId) -> Option<(String, u32)> {
+        if !self.release || self.f.params.iter().any(|a| a.local == l) {
+            return None;
+        }
+        let size = self.layouts[self.f.locals[l.0].ty.0].size;
+        if size <= self.p.pointer_bits() / 8 {
+            return None;
+        }
+        let ptr = &self.locals[l.0];
+        ptr.starts_with("%v").then(|| (ptr.clone(), size))
+    }
     fn offset(&mut self, p: &str, n: u32) -> String {
         if n == 0 {
             p.into()
@@ -1575,7 +1591,20 @@ impl Lower<'_> {
                 self.abort(4);
                 return false;
             }
-            Stmt::Start(_) | Stmt::End(_) => (),
+            Stmt::Start(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.start.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
+            Stmt::End(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.end.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
             Stmt::Assert(o) => {
                 let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
