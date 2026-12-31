@@ -2123,6 +2123,19 @@ impl<'p> Fx<'_, 'p> {
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                // A const parameter can close to zero. Lower the operand as
+                // usual, then use the empty literal required by runtime IR.
+                Some(_)
+                    if matches!(
+                        t,
+                        Ty::Array {
+                            len: c::Len::Lit { n: 0 },
+                            ..
+                        }
+                    ) =>
+                {
+                    Some(Value::Array(Vec::new()))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },

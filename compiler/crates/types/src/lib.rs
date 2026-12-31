@@ -2895,6 +2895,76 @@ fn copy_parameters<'s>(
         .collect()
 }
 
+// Only a use bound by an earlier field makes the type dependent.
+// A same-spelled type or a constant in a different module does not.
+fn field_reference(reader: &Reader<'_>, file: FileId, node: proverb_syntax::Node<'_>) -> bool {
+    if node.kind() == K::Ident {
+        return matches!(reader.def(file, node.index()), Some(proverb_resolve::Def::Local(local))
+            if local.kind == proverb_resolve::LocalKind::Field);
+    }
+    node.children().any(|n| field_reference(reader, file, n))
+}
+
+fn partial_rejection(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Option<Diagnostic> {
+    let item = reader.item(adt.item);
+    let bounds = reader.node(adt.file, item.node).child(K::Bounds)?;
+    let interface = reader.std().std_item("partial", "Partible")?;
+    let request = bounds.children().find(|b| {
+        b.child(K::PathType)
+            .and_then(items::last_segment)
+            .and_then(|t| reader.def(adt.file, t.index()))
+            == Some(proverb_resolve::Def::Item(interface))
+    })?;
+    let reason = if adt.kind != AdtKind::Struct {
+        "only a struct can be filled field by field".to_string()
+    } else if sigs.drop_impl(adt.item).is_some() {
+        "its destructor needs the whole value".to_string()
+    } else if adt.not_discard {
+        "the struct itself must be consumed exactly once".to_string()
+    } else if adt.logical {
+        "the struct is a logical value".to_string()
+    } else {
+        let fields = reader.node(adt.file, item.node).child(K::FieldList)?;
+        let written = fields.children().filter(|n| n.kind() == K::Field);
+        adt.fields.iter().zip(written).find_map(|(f, field)| {
+            let ty = field.children().find(|n| n.kind().is_type_node())?;
+            if f.proof || f.logical || logical_value(sigs, f.ty) {
+                Some(format!(
+                    "field `{}` holds a proof or a logical value",
+                    f.name
+                ))
+            } else if field_reference(reader, adt.file, ty) {
+                Some(format!("the type of field `{}` depends on another field", f.name))
+            } else if matches!(sigs.interner.global_kind(f.ty), Kind::Adt(id, _)
+                if births::ROOTS.iter().any(|name| reader.is_lang(id, name)))
+                || items::last_segment(ty).and_then(|t| reader.def(adt.file, t.index()))
+                    .is_some_and(|d| matches!(d, proverb_resolve::Def::Item(i) if reader.item(i).kind == proverb_resolve::ItemKind::Perm))
+            {
+                Some(format!("field `{}` holds a permission", f.name))
+            } else if !reader
+                .std()
+                .visibility_scope_covers(f.vis, item.module, item.vis, adt.file)
+            {
+                Some(format!(
+                    "field `{}` is less visible than `{}`",
+                    f.name, adt.name
+                ))
+            } else {
+                None
+            }
+        })?
+    };
+    Some(
+        Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("cannot derive `Partible` for `{}`", adt.name),
+            request.span(),
+            reason,
+        )
+        .help("remove this derive and construct the whole value before storing it in a slot"),
+    )
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let (adts, traits, impls) = (
         sigs.pending_adts(),
@@ -2911,6 +2981,9 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = copy_parameters(reader, lists);
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
+        if let Some(d) = partial_rejection(reader, sigs, adt) {
+            out.push((adt.file, d));
+        }
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and

@@ -1,0 +1,8 @@
+exit: 1
+error[P0312]: field `y` is not known to be `Init`
+ --> app/main.prvb:9:13
+  |
+9 |     let q = p.finish();
+  |             ^^^^^^^^^^ this call requires that variant
+help: establish that `y` is `Init` on every path before this call
+

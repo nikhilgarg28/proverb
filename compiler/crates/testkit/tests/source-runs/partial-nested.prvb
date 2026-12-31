@@ -1,0 +1,18 @@
+//~ exit 42
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+
+#[derive(Partible)]
+struct Line { start: Point, end: Point }
+
+fn main() -> u32 {
+    let mut line = Line::uninit();
+    line.end.x.write(25);
+    line.start.y.write(17);
+    line.start.x.write(0);
+    line.end.y.write(0);
+    let v = line.finish();
+    v.start.y.wrapping_add(v.end.x)
+}

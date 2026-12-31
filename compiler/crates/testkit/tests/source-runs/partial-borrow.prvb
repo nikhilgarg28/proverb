@@ -1,0 +1,16 @@
+//~ exit 42
+use std::partial::Slot;
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn main() -> u32 {
+    let mut s: Slot<Ticket> = Slot::Uninit;
+    s.write(Ticket { n: 17 });
+    let before = s.get().n;
+    prove!(before === 17);
+    s.get_mut().n = 25;
+    prove!(s === Slot::Init(Ticket { n: 25 }));
+    let Ticket { n: after } = s.take();
+    before.wrapping_add(after)
+}

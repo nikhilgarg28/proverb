@@ -1,0 +1,19 @@
+//~ exit 42
+// Even when the result has no elements, evaluate a Copy operand once.
+fn next(n: &mut u32) -> u32 {
+    n = n.wrapping_add(1);
+    n
+}
+
+fn repeat<const N: usize>(n: &mut u32) -> [u32; N] {
+    [next(&mut n); N]
+}
+
+fn main() -> u32 {
+    let mut n = 40u32;
+    let empty = repeat<0>(&mut n);
+    if empty.len() != 0 || n != 41 { return 1; }
+    let pair = repeat<2>(&mut n);
+    if n != 42 || pair[0] != 42 { return 2; }
+    pair[1]
+}
