@@ -120,7 +120,9 @@ fn sample(
     };
     let link_ms = tool(
         Command::new(cc)
-            .args(["-shared", "-Wl,-z,defs"])
+            .arg("-shared")
+            // Refuse missing symbols, as Apple's linker does by itself.
+            .args((!cfg!(target_os = "macos")).then_some("-Wl,-z,defs"))
             .arg(&object)
             .arg("-o")
             .arg(&library),
@@ -205,17 +207,11 @@ fn execute(root: &Path, args: &[String]) -> Result<()> {
         }
     }
     if args.iter().any(|a| a == "--record") {
-        let cpu = fs::read_to_string("/proc/cpuinfo")
-            .unwrap_or_default()
-            .lines()
-            .find(|l| l.starts_with("model name"))
-            .unwrap_or("unknown")
-            .to_string();
         let commit = output(root, "git", &["rev-parse", "--short", "HEAD"]);
         let dirty = !output(root, "git", &["status", "--porcelain"]).is_empty();
         let line = json!({"schema":1, "date":output(root,"date",&["-u","+%Y-%m-%dT%H:%M:%SZ"]),
             "commit":format!("{commit}{}",if dirty { "+changes" } else { "" }), "note":crate::flag(args,"--note").unwrap_or_default(),
-            "machine":{"cpu":cpu,"cores":std::thread::available_parallelism().map_or(1, usize::from)},
+            "machine":crate::bench::machine(root),
             "rustc":output(root,"rustc",&["--version"]), "cranelift":"0.138.0", "llvm":proverb_backend_llvm::llvm_major()?.to_string(),
             "cc":cc.to_string_lossy(), "cc_version":String::from_utf8_lossy(&cc_version.stdout).lines().next().unwrap_or("unknown"),
             "functions":functions, "units":units, "workload":"chapter13", "artifact":"shared-library", "results":results});

@@ -102,6 +102,7 @@ predate numbered RFCs without changing their status.
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
 | [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
 | [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, accepted, not implemented) |
+| [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
 
 ## Conventions
 

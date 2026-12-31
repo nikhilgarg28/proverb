@@ -424,6 +424,9 @@ fn the_first_error_in_the_source_is_reported_after_an_edit() {
     let without = said(&w.run(&["check"]));
     assert!(without.contains("main.prvb:4:19"), "{without}");
     w.0.write("src/main.prvb", program(IMPL));
+    // the fresh check that it is compared with names the same one
+    let compared = said(&w.run(&["check", "--verify-incremental"]));
+    assert!(compared.contains("main.prvb:3:44"), "{compared}");
     let again = said(&w.run(&["check"]));
     assert!(again.contains("main.prvb:3:44"), "{again}");
 }
