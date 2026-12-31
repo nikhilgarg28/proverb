@@ -218,7 +218,8 @@ mod tests {
             assert_eq!(follow(&mut followed, &current, list), shared);
             // the start of it, and an equal list elsewhere
             assert_eq!(follow(&mut followed, &current, &list[..1]), 1);
-            assert_eq!(follow(&mut followed, &current, &list.to_vec()), 1);
+            let copy = list.to_vec();
+            assert_eq!(follow(&mut followed, &current, &copy), 1);
             assert_eq!(follow(&mut followed, &current, list), list.len());
         }
         // an equal list that was made apart, then one that differs at the end
