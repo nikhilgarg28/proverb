@@ -390,6 +390,10 @@ pub struct Env {
     /// (`types.tuple.dependent`).
     #[serde(default)]
     pub result_tuples: LayeredMap<String, results::ResultTuple>,
+    /// The field and variant of a direct matches! precondition, indexed
+    /// by the declaration's needs position. Diagnostics only.
+    #[serde(default)]
+    pub field_tests: LayeredMap<String, Vec<(usize, String, String)>>,
     /// Ordinary client definitions. The flag requests a checked equation
     /// alongside the opaque body when a client explicitly opens it.
     #[serde(skip)]
@@ -693,6 +697,7 @@ impl Env {
         self.logic_cycles.freeze();
         self.dependent_results.freeze();
         self.result_tuples.freeze();
+        self.field_tests.freeze();
         self.field_witnesses.freeze();
         self.field_keys.freeze();
         self.witnesses.freeze();
@@ -1606,6 +1611,7 @@ impl Env {
             logic_cycles: LayeredMap::new(),
             dependent_results: LayeredMap::new(),
             result_tuples: LayeredMap::new(),
+            field_tests: LayeredMap::new(),
             source_logic: BTreeMap::new(),
             restated: BTreeSet::new(),
             supers_met: BTreeMap::new(),
@@ -2551,6 +2557,31 @@ impl Env {
     /// callers.
     fn declare(&mut self, d: &t::TypedDecl, f: &t::FnDecl) {
         let path = d.path_of(d.path);
+        let mut tests = Vec::new();
+        for (position, need) in f.needs.iter().enumerate() {
+            if let t::Ty::Proof(proof) = d.ty(need.ty)
+                && let t::ExprKind::Matches {
+                    scrutinee,
+                    pat,
+                    guard: None,
+                } = &d.term(*proof).kind
+                && let t::ExprKind::Field { field, .. } = match &scrutinee.kind {
+                    t::ExprKind::Model(inner) | t::ExprKind::Use { place: inner, .. } => {
+                        &inner.kind
+                    }
+                    other => other,
+                }
+                && let t::PatKind::Variant { variant, fields } = &pat.kind
+                && fields
+                    .iter()
+                    .all(|part| matches!(part.kind, t::PatKind::Wild))
+            {
+                tests.push((position, field.clone(), variant.clone()));
+            }
+        }
+        if !tests.is_empty() {
+            self.field_tests.insert(path.to_string(), tests);
+        }
         if f.ret_mode != t::Mode::Val {
             self.accessors.insert(path.to_string());
             if projection::element(f) {
@@ -3628,6 +3659,7 @@ fn elaborate_with_reads(
                         Origins {
                             chain,
                             bounds: body.bounds,
+                            field_tests: body.field_tests,
                             ranges: body.ranges,
                             strategies: body.strategies,
                             guarantees: body.guarantees,
@@ -9922,6 +9954,7 @@ pub struct Origin {
 pub struct Origins {
     /// Bounds obligations may occur inside operands of the same statement.
     pub bounds: BTreeMap<u32, t::NodeId>,
+    pub field_tests: BTreeMap<u32, (t::NodeId, String, String)>,
     /// The ranges whose bounds are stated as facts, each fact's statement
     /// having the range as its node.
     pub ranges: Vec<t::NodeId>,
@@ -11220,6 +11253,7 @@ struct Body<'a> {
     /// When the last write was elaborated.
     last_write: writes::Time,
     bounds: BTreeMap<u32, t::NodeId>,
+    field_tests: BTreeMap<u32, (t::NodeId, String, String)>,
     /// The ranges whose bounds are facts of the block.
     ranges: Vec<t::NodeId>,
     /// Where the strategy that fills a hole is written.
@@ -12230,6 +12264,7 @@ impl<'a> Body<'a> {
             next_id: 0,
             last_write: 0,
             bounds: BTreeMap::new(),
+            field_tests: BTreeMap::new(),
             ranges: vec![],
             strategies: BTreeMap::new(),
             guarantees: BTreeSet::new(),
@@ -20937,7 +20972,26 @@ impl<'a> Body<'a> {
                 })?;
                 let entries = self.value_args(e.node, &mut args, needs)?;
                 args.extend(entries);
-                largs.extend(self.entries(e.node, needs, false)?);
+                let proofs = self.entries(e.node, needs, false)?;
+                if !proofs.is_empty()
+                    && proofs.len() == needs.len()
+                    && let Some(tests) = self
+                        .tys
+                        .env
+                        .field_tests
+                        .get(self.tys.d.path_of(callee.item))
+                {
+                    for (index, field, variant) in tests {
+                        if let Some(c::LArg::Term { t }) = proofs.get(*index)
+                            && matches!(needs[*index], t::Entry::Hole)
+                            && let Some(id) = c::tree::tree(self.st, *t).hole()
+                        {
+                            self.field_tests
+                                .insert(id, (e.node, field.clone(), variant.clone()));
+                        }
+                    }
+                }
+                largs.extend(proofs);
                 let counts = self.tys.gives_count(&target);
                 if !results.is_empty() && results.len() != counts.results {
                     return unsupported(e.node, "a call's logical results bound to other parts");

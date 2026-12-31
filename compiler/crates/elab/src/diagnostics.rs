@@ -214,6 +214,20 @@ pub fn rejection<'a>(
         let node = f.origins.strategies.get(&e.hole).unwrap_or(&f.decl);
         return Ok((f.file, unfound(e, tree.node(node.0))));
     }
+    if let Some(Cause::Hole(id)) = &e.cause
+        && let Some((node, field, variant)) = f.origins.field_tests.get(id)
+    {
+        let d = Diagnostic::new(
+            crate::codes::PROOF_NOT_FOUND,
+            format!("field `{field}` is not known to be `{variant}`"),
+            tree.node(node.0).span(),
+            "this call requires that variant",
+        )
+        .help(format!(
+            "establish that `{field}` is `{variant}` on every path before this call"
+        ));
+        return Ok((f.file, d));
+    }
     // A range's bounds are a fact stated before the range itself, so its
     // proof is a hole of that fact, or is refused as that fact's.
     if let Some(Cause::MissingBounds(id) | Cause::Hole(id)) = &e.cause
