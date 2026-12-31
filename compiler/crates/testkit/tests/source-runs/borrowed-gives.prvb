@@ -1,0 +1,27 @@
+//~ exit 42
+use std::perm::Fungible;
+
+struct Ticket { amount: u32, fixed: @(amount === 21) }
+
+impl Fungible for Ticket {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        prove!(a.amount === b.amount);
+        _
+    }
+}
+
+struct Held { n: u32, ticket: Ticket }
+
+fn look(h: &Held) -> u32 gives(pass: &Ticket) {
+    h.n # {pass: h.ticket}
+}
+
+fn read(x: u32) -> u32 needs(pass: &Ticket) {
+    x.wrapping_add(pass.amount)
+}
+
+fn main() -> u32 {
+    let held = Held { n: 21, ticket: Ticket { amount: 21, fixed: _ } };
+    let n # {pass: ticket} = &look(&held);
+    read(n) # (&ticket)
+}

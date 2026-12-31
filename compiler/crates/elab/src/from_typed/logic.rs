@@ -8366,9 +8366,21 @@ impl Types<'_> {
         // Core binds one final tuple for all yielded places. Project
         // exactly the same field as the entry result, only for &mut.
         if let t::DeclKind::Fn(f) = &self.d.kind
-            && let Some(i) = f.result_parts.iter().position(|p| *p == x)
-            && f.ret_places.get(i) == Some(&t::Mode::Mut)
-            && let t::Ty::Tuple(parts) = self.d.ty(f.ret)
+            && let Some(ty) = f
+                .gives
+                .iter()
+                .find(|g| g.local == x && g.mode == t::Mode::Mut)
+                .map(|g| g.ty)
+                .or_else(|| {
+                    if f.has_borrowed_gives() && f.result == Some(x) && f.ret_mode == t::Mode::Mut {
+                        return Some(f.ret);
+                    }
+                    let i = f.result_parts.iter().position(|p| *p == x)?;
+                    let t::Ty::Tuple(parts) = self.d.ty(f.ret) else {
+                        return None;
+                    };
+                    (f.ret_places.get(i) == Some(&t::Mode::Mut)).then(|| parts[i])
+                })
             && let Some((_, at)) = s.parts.iter().find(|(p, _)| *p == x)
         {
             let last = |x: &str| c::TmTree::Var {
@@ -8382,7 +8394,7 @@ impl Types<'_> {
                 },
                 _ => return super::bug(e.node, "a yielded place of another form"),
             };
-            return Ok((parts[i], at));
+            return Ok((ty, at));
         }
         // A named exclusive result is also a place whose final value
         // the caller supplies at release (fn.accessor.final). Its binder

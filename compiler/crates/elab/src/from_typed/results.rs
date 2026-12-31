@@ -285,7 +285,7 @@ impl Types<'_> {
     }
 
     pub(super) fn split_result(&self, f: &t::FnDecl) -> Option<Split> {
-        if f.attrs.erased || f.ret_mode != t::Mode::Val {
+        if f.attrs.erased || f.accessor() {
             return None;
         }
         // a proof alone (`-> @(C::valid(old))`): nothing at run time

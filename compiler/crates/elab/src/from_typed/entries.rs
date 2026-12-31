@@ -38,6 +38,9 @@ impl Types<'_> {
     /// The value entries of `f`'s `gives`, in order: the parts of its
     /// result after the written one.
     pub(super) fn value_gives<'f>(&self, f: &'f t::FnDecl) -> Vec<&'f t::Give> {
-        f.gives.iter().filter(|g| self.value_entry(g.ty)).collect()
+        f.gives
+            .iter()
+            .filter(|g| g.mode.is_val() && self.value_entry(g.ty))
+            .collect()
     }
 }

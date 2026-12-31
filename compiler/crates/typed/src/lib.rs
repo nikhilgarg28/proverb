@@ -263,6 +263,8 @@ pub struct Need {
 /// permission), which may mention the parameters, `result` and `final x`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Give {
+    #[serde(default = "Mode::val", skip_serializing_if = "Mode::is_val")]
+    pub mode: Mode,
     /// Accessor evidence mentioning a final place is bound when the
     /// caller releases the result, not when the accessor yields it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -391,6 +393,16 @@ pub struct FnDecl {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unwritten: Vec<LocalId>,
     pub body: Option<Block>,
+}
+
+impl FnDecl {
+    pub fn has_borrowed_gives(&self) -> bool {
+        self.gives.iter().any(|entry| !entry.mode.is_val())
+    }
+
+    pub fn accessor(&self) -> bool {
+        !self.ret_mode.is_val() || self.has_borrowed_gives()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

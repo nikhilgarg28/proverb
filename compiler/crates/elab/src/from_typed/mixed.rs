@@ -135,27 +135,19 @@ impl Types<'_> {
     /// Empty where it is one place. Every proof is a [`Part::Proof`] here:
     /// the Core signature says which are given at the release.
     pub(super) fn accessor_parts(&self, st: &mut Store, f: &t::FnDecl) -> R<Vec<Part>> {
-        if f.ret_places.is_empty() {
+        if f.ret_places.is_empty() && !f.has_borrowed_gives() {
             return Ok(vec![]);
         }
         let node = self.d.node;
-        let t::Ty::Tuple(parts) = self.d.ty(f.ret) else {
-            return unsupported(node, "a tuple of places of another type");
-        };
-        if parts.len() != f.ret_places.len() {
-            return bug(node, "a result with other parts than its modes");
-        }
         let (contract, modeled): (Vec<_>, Vec<_>) = (
             Bindings::new(self.d, f).contract,
             f.params.iter().map(|p| p.local).collect(),
         );
         let names = local_names(f);
-        parts
-            .clone()
+        self.accessor_slots(f)
             .into_iter()
-            .zip(&f.ret_places)
-            .map(|(ty, m)| {
-                Ok(if *m != t::Mode::Val {
+            .map(|(m, ty)| {
+                Ok(if m != t::Mode::Val {
                     Part::Place
                 } else if t::is_evidence(&self.d.tys, ty) {
                     Part::Proof
@@ -168,6 +160,28 @@ impl Types<'_> {
                 })
             })
             .collect()
+    }
+
+    /// The mode and type of each part, including the borrowed contract outputs.
+    pub(super) fn accessor_slots(&self, f: &t::FnDecl) -> Vec<(t::Mode, t::TyId)> {
+        let mut slots = if f.ret_places.is_empty() {
+            vec![(f.ret_mode, f.ret)]
+        } else if let t::Ty::Tuple(tys) = self.d.ty(f.ret) {
+            f.ret_places
+                .iter()
+                .copied()
+                .zip(tys.iter().copied())
+                .collect()
+        } else {
+            vec![]
+        };
+        slots.extend(
+            f.gives
+                .iter()
+                .filter(|g| !g.mode.is_val())
+                .map(|g| (g.mode, g.ty)),
+        );
+        slots
     }
 
     /// What a caller of the accessor `f` must know of its result: its parts,
@@ -213,9 +227,25 @@ impl Types<'_> {
             },
             _ => unreachable!("a part is a local or a field of one"),
         };
-        let terms = f.result_parts.iter().enumerate().filter_map(|(i, x)| {
+        let given: Vec<_> = f
+            .gives
+            .iter()
+            .filter(|g| !g.mode.is_val())
+            .map(|g| g.local)
+            .collect();
+        let written = parts.len() - given.len();
+        let names_by_part = (0..written)
+            .map(|i| {
+                f.result_parts
+                    .get(i)
+                    .copied()
+                    .or_else(|| (written == 1).then_some(f.result).flatten())
+            })
+            .chain(given.into_iter().map(Some));
+        let terms = names_by_part.enumerate().filter_map(|(i, x)| {
+            let x = x?;
             Some((
-                *x,
+                x,
                 match parts.get(i)? {
                     Part::Place => read(yielded_place(result, parts, i)),
                     Part::Owned => read(owned_place(&value, parts, i)),
@@ -304,8 +334,13 @@ impl Body<'_> {
         }
         self.fresh_results = results.clone();
         if let Some(value) = &value {
+            let given = Self::borrowed_gives(e).map_or(0, |outputs| {
+                outputs.iter().filter(|(_, g)| !g.mode.is_val()).count()
+            });
+            let written_len = held.len() - given;
             let written = match self.tys.d.ty(e.ty) {
-                t::Ty::Tuple(tys) if tys.len() == held.len() => tys.clone(),
+                _ if given > 0 && written_len == 1 => vec![e.ty],
+                t::Ty::Tuple(tys) if tys.len() == written_len => tys.clone(),
                 _ => return unsupported(e.node, "a call's parts of another type"),
             };
             let mut tys = vec![];
@@ -416,6 +451,127 @@ impl Body<'_> {
             self.check_proof_binding(local)?;
         }
         Ok(())
+    }
+
+    /// A call whose written result is followed by borrowed contract entries.
+    pub(super) fn borrowed_gives(e: &t::Expr) -> Option<&[(usize, t::Give)]> {
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            return None;
+        };
+        callee
+            .outputs
+            .iter()
+            .any(|(_, g)| !g.mode.is_val())
+            .then_some(&callee.outputs)
+    }
+
+    pub(super) fn hold_borrowed_gives(&mut self, e: &t::Expr) -> R<(String, Vec<HeldPart>)> {
+        let c::Place::Loc { x } = self.place(e)? else {
+            return bug(e.node, "a call held by no name");
+        };
+        let held = self.parts_held.get(&x).cloned().unwrap_or_default();
+        Ok((x, held))
+    }
+
+    /// Take the written result of a held call, leaving the contract entries
+    /// to the caller's choice of access extent.
+    pub(super) fn read_contract_result(
+        &mut self,
+        e: &t::Expr,
+        held: &[HeldPart],
+        outputs: &[(usize, t::Give)],
+    ) -> R<c::Operand> {
+        let written = held.len() - outputs.iter().filter(|(_, g)| !g.mode.is_val()).count();
+        if written != 1 {
+            return unsupported(e.node, "a multipart written result read as one value");
+        }
+        match &held[0] {
+            HeldPart::Owned(place, ty) => self.take_part(e.node, place.clone(), ty),
+            HeldPart::Place(p) => {
+                let ty = self.ty(e)?;
+                if self.copy(&ty) {
+                    Ok(c::Operand::Copy { p: p.clone() })
+                } else {
+                    Err(moved_from_yielded(e.node, self.tys.d.file))
+                }
+            }
+            _ => unsupported(e.node, "a logical result read as a value"),
+        }
+    }
+
+    pub(super) fn bind_borrowed_gives(
+        &mut self,
+        pat: &t::Pat,
+        e: &t::Expr,
+        mode: t::Mode,
+    ) -> R<()> {
+        let outputs = Self::borrowed_gives(e).expect("a call with borrowed entries");
+        let (hold, held) = self.hold_borrowed_gives(e)?;
+        let count = outputs.iter().filter(|(_, g)| !g.mode.is_val()).count();
+        let (written, given) = held.split_at(held.len() - count);
+        let depth = self.holds.len();
+        match written {
+            [HeldPart::Owned(p, ty)] => match name_of(pat) {
+                Some(Some(local)) => {
+                    let x = self.local(local);
+                    let o = self.take_part(pat.node, p.clone(), ty)?;
+                    self.declare(x.clone(), ty.clone());
+                    self.write_at(pat.node, c::Place::Loc { x }, c::RVal::Use { o });
+                }
+                Some(None) => {}
+                None => self.bind_pattern(pat, p.clone(), true, pat.ty, None, None)?,
+            },
+            [HeldPart::Place(p)] => {
+                if !matches!(pat.kind, t::PatKind::Wild) {
+                    self.bind_pattern(pat, p.clone(), false, pat.ty, None, None)?;
+                }
+            }
+            _ => return unsupported(e.node, "a borrowed contract beside this written result"),
+        }
+        for ((_, g), part) in outputs.iter().filter(|(_, g)| !g.mode.is_val()).zip(given) {
+            let HeldPart::Place(p) = part else {
+                return bug(e.node, "a borrowed contract entry held as a value");
+            };
+            let h = self.hold_path(g.local, p.clone(), mode == t::Mode::Mut);
+            self.holds.push(h);
+        }
+        debug_assert!(self.holds.len() > depth);
+        debug_assert!(self.holds.contains(&hold));
+        Ok(())
+    }
+
+    pub(super) fn yield_borrowed_gives(&mut self, e: &t::Expr) -> R<()> {
+        let entries = self.giving.clone().unwrap_or_default();
+        let count = self.gives.iter().filter(|g| !g.mode.is_val()).count();
+        let written = self.parts.len() + self.leading_results - count;
+        let mut parts = if written == 1 {
+            vec![e.clone()]
+        } else if let t::ExprKind::Tuple(parts) = &e.kind {
+            parts.clone()
+        } else {
+            return unsupported(
+                e.node,
+                "a borrowed contract beside a multipart result that is not a tuple",
+            );
+        };
+        for (i, _) in self
+            .gives
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| !g.mode.is_val())
+        {
+            let Some(t::Entry::Passed(place)) = entries.get(i) else {
+                return unsupported(
+                    e.node,
+                    "a borrowed permission missing from the returned `#` entries",
+                );
+            };
+            parts.push((**place).clone());
+        }
+        self.yield_apart(&t::Expr {
+            kind: t::ExprKind::Tuple(parts),
+            ..e.clone()
+        })
     }
 
     /// Release the calls held since `depth`, innermost first.

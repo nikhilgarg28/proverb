@@ -2449,8 +2449,9 @@ mutual
 /-- An expression against what it is expected to be. -/
 partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
+  let giving := (← get).returnTails.contains n
   modify fun s => { s with result := false }
-  if res && !(← read).sig.retPlaces.isEmpty then takesApart n
+  if res && !giving && !(← read).sig.retPlaces.isEmpty then takesApart n
   let t ← exprInner n exp res
   let t ← resolvedType t
   -- in logical code, `unreachable(p)` is a value of the type expected
@@ -2458,7 +2459,7 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let t ← match exp with
     | some e => if (← get).logic && t == .never && (← callsUnreachable n) then pure e else pure t
     | none => pure t
-  if res && (← read).sig.retMode != .val && t != .never && t != .error then
+  if res && (← read).sig.retMode != .val && t != .never && t != .error && !giving then
     if ["PathExpr", "CallExpr", "MethodCall", "FieldExpr", "IndexExpr", "WithPerms", "Lit",
         "StructExpr", "ArrayExpr", "RepeatExpr", "BinExpr", "ChainExpr", "PrefixExpr", "CastExpr",
         "DerefExpr"].contains ((← file).kind n) then
@@ -2993,7 +2994,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- `v # (p)` returning `v`: the function's `gives` (`fn.contract.return`)
     if (← get).returnTails.contains n then
       modify fun s => { s with returnTails := s.returnTails.filter (· != n) }
-      let t ← expr parts[0]! exp
+      let t ← exprR parts[0]! exp res
       returnEntries n
       return t
     -- `v # (p)` ending a loop's `else` block (`ops.loop.gives`)
@@ -3279,7 +3280,7 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     report "P0200" last
     return .error
   if s.logic || s.owner.isSome || s.traitOwner.isSome || unsaidContract (← read).w s ||
-      (ext && (df.has s.node "Needs" || df.has s.node "Gives")) || s.retMode != .val || s.generics.any (·.kind != .type) then
+      (ext && (df.has s.node "Needs" || df.has s.node "Gives")) || s.accessor || s.generics.any (·.kind != .type) then
     report "P0226" last
     return .error
   -- `gen.any.fn-address`
@@ -3316,7 +3317,7 @@ partial def logicFunction (n : Nat) (s : FnSig) (e : Ty) : B Ty := do
   let df := (← read).w.files[s.file]!.src
   if !s.logic || df.has s.node "Needs" || df.has s.node "Gives" || s.owner.isSome ||
       s.traitOwner.isSome || s.generics.any (·.kind != .type) || s.params.isEmpty ||
-      s.params.any (·.mode != .val) || s.retMode != .val then
+      s.params.any (·.mode != .val) || s.accessor then
     report "P0200" n
     return .error
   let own := (← read).sig
@@ -3742,9 +3743,15 @@ partial def letStmt (n : Nat) : B Bool := do
       if f.has e "Mut" then changesPlace (f.nodes e)[0]!
       t ← expr (f.nodes e)[0]! annTy
       mode := if f.has e "Mut" then .mut else .shr
+      let borrowed := ((← get).calls.find? (·.1 == callIn f (f.nodes e)[0]!)).map (·.2)
+      if let some sig := borrowed.filter (·.hasBorrowedGives) then
+        if mode == .mut && (sig.retMode == .shr || sig.giveModes.contains .shr) then
+          report "P0210" e
+        if sig.retMode == .val then mode := .val
       -- only a place is named (`values.alias`, `P0220`)
-      if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
-      else if mode == .mut then changeable (f.nodes e)[0]! e
+      if !(borrowed.any (·.hasBorrowedGives)) then
+        if (← placeRoot (f.nodes e)[0]!).isNone then report "P0220" e
+        else if mode == .mut then changeable (f.nodes e)[0]! e
     else
       let found ← expr e annTy
       diverges := (← shallow found) == .never
@@ -4062,7 +4069,9 @@ on the right gives, and no more (`fn.contract.explicit`), one for a `?`
 (`ops.try.fact`). -/
 partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   let f ← file
-  let call ← outermost init
+  let borrow := if f.kind init != "RefExpr" then Mode.val
+    else if f.has init "Mut" then .mut else .shr
+  let call := borrowedCall f init
   if noOperation.contains (f.kind call) then report "P0201" list; return
   if ["Block", "IfExpr", "MatchExpr", "UsingExpr"].contains (f.kind call) then
     passedNames list call
@@ -4088,8 +4097,14 @@ partial def outputNames (list : Nat) (init : Nat) : B Unit := do
   for (entry, name) in entries.zip names do
     if let some name := name then
       if f.kind name != "Ident" then continue
-      if !(proofAnnotation df entry).isSome then bindGiven name (← entryType m s entry).2
-      else if s.retMode == .val then bindProof name
+      if !(proofAnnotation df entry).isSome then
+        let (mode, ty) ← entryType m s entry
+        if mode == .val then bindGiven name ty
+        else if borrow == .val then report "P0202" name
+        else
+          modify fun st => { st with locals := st.locals.insert name
+            { ty, mode := borrow, mutable := borrow == .mut, origin := .exempt } }
+      else if !s.accessor then bindProof name
 
 /-- `v # (p, ..)` or `v # {g: p}` returning `v`: one entry for each of the
 function's `gives`, in order or by name (`fn.contract.return`). A proof
@@ -4111,6 +4126,9 @@ partial def returnEntries (w : Nat) : B Unit := do
     let some a := slots[i]! | continue
     if (entries[i]?.map (fun e => (proofAnnotation df e).isSome)).getD false then
       logical do let _ ← expr a (some .proof)
+    else if let some mode := s.giveModes[i]?.filter (· != .val) then
+      let (_, ty) ← entryType w s entries[i]!
+      let _ ← yieldedComponent a (some ty) mode
     else
       let _ ← expr a none
 
@@ -7787,12 +7805,14 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let (mode, ty) := modeTy w sc written
         let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
-    -- Resolution restricts named output proofs to later guarantees.
+    -- Output names are in scope in later guarantees.
     if let some gives := f.child s.node "Gives" then
       for item in f.nodes gives do
-        if f.kind item != "ContractItem" || (proofAnnotation f item).isNone then continue
+        if f.kind item != "ContractItem" then continue
         let some name := f.child item "Ident" | continue
-        modify fun st => { st with locals := st.locals.insert name { ty := .proof, mode := .val, mutable := false, origin := .exempt } }
+        let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
+        let (mode, ty) := modeTy w sc written
+        modify fun st => { st with locals := st.locals.insert name { ty, mode, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
       -- the written type of `self` leads to that of the methods
       -- (`fn.method.receiver`)
@@ -9009,6 +9029,10 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
       let retAt := ((f.child m "Ret").bind fun r => (f.nodes r)[0]?).getD nameAt
       if own.retMode != declared.retMode || own.retPlaces != declared.retPlaces then out := out.push (i.file, "P0202", retAt); continue
       if !same own.ret declared.ret then out := out.push (i.file, "P0200", retAt); continue
+      if let some k := ((own.giveModes.zip declared.giveModes).findIdx? fun (a, b) => a != b) then
+        let entries := ((f.child m "Gives").map f.nodes).getD #[] |>.filter (f.kind · == "ContractItem")
+        out := out.push (i.file, "P0202", entries[k]?.getD nameAt)
+        continue
       if let some at_ := contractDifference w own declared then out := out.push (i.file, "P0200", at_)
   return out
 

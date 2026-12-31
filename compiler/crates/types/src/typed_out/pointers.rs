@@ -219,6 +219,7 @@ impl<'a> Emit<'a> {
             outputs.push((
                 i,
                 t::Give {
+                    mode: t::Mode::Val,
                     local,
                     ty,
                     at_release: false,

@@ -391,6 +391,26 @@ impl Member<'_, '_> {
             );
             self.report(codes::MISMATCH, message, at, "declared here");
         }
+        for ((_, own_entry), (_, declared_entry)) in
+            own.permission_outputs().zip(declared.permission_outputs())
+        {
+            if own_entry.mode != declared_entry.mode {
+                let at = self.reader.node(own.file, own_entry.node).span();
+                self.report(
+                    codes::WRONG_MODE,
+                    format!(
+                        "`{}` gives a permission {} here, and {} in `{}`",
+                        own.name,
+                        own_entry.mode.written(),
+                        declared_entry.mode.written(),
+                        self.trait_name
+                    ),
+                    at,
+                    "declared here",
+                );
+                return;
+            }
+        }
         if self.found.is_none()
             && let Some((span, what)) = self.contract_difference()
         {

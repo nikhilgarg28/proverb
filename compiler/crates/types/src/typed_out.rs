@@ -263,7 +263,7 @@ fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
 
 // The shared member-table ABI currently only returns owned values.
 fn static_accessor(sigs: &Sigs, f: &FnSig) -> bool {
-    (f.ret_mode != Mode::Val || !f.ret_places.is_empty()) && constrained(sigs, f)
+    f.accessor() && constrained(sigs, f)
 }
 
 fn emit_function(
@@ -773,6 +773,7 @@ struct Emit<'a> {
     returning: Option<Node<'a>>,
     /// the type of each entry of its `gives`
     given_tys: Vec<t::TyId>,
+    given_modes: Vec<t::Mode>,
     /// Each `v # (p)` of the body that returns from the function.
     return_tails: Vec<u32>,
     /// Each last expression of a branch that returns by itself.
@@ -928,6 +929,7 @@ impl<'a> Emit<'a> {
             ret_places: &[],
             exit_entries: Vec::new(),
             given_tys: Vec::new(),
+            given_modes: Vec::new(),
             returning: None,
             return_tails: Vec::new(),
             returns: Vec::new(),
@@ -2094,6 +2096,7 @@ impl<'a> Emit<'a> {
         // Written contract slots retain their original numbering.
         let gives = self.gives(decl, f)?;
         self.given_tys = gives.iter().map(|g| g.ty).collect();
+        self.given_modes = gives.iter().map(|g| g.mode).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
         // A pure term can be copied or forgotten. A bare logical type
@@ -2285,13 +2288,11 @@ impl<'a> Emit<'a> {
             let given = self.contract_entry(entry, f);
             self.components.pop();
             let (local, mode, ty) = given?;
-            if mode != t::Mode::Val {
-                return unsupported(entry, "a borrowed entry in `gives`");
-            }
             out.push(t::Give {
                 local,
                 ty,
-                at_release: f.ret_mode != Mode::Val && self.mentions_final,
+                mode,
+                at_release: f.accessor() && self.mentions_final,
             });
         }
         Ok(out)
@@ -3171,7 +3172,8 @@ impl<'a> Emit<'a> {
                 call.output_names.iter().find(|(i, _)| *i == g.position)
             {
                 let name = self.node(*token);
-                let mutable = self.written_mut(name);
+                let mutable = self.written_mut(name)
+                    || self.body.locals.get(token).is_some_and(|l| l.mutable);
                 self.declare(name, name.text(self.text), ty, mutable)
             } else {
                 self.declare(n, "_", ty, false)
@@ -3181,6 +3183,7 @@ impl<'a> Emit<'a> {
                 t::Give {
                     local,
                     ty,
+                    mode: mode(g.mode),
                     at_release: false,
                 },
             ));
@@ -3209,6 +3212,7 @@ impl<'a> Emit<'a> {
                 t::Give {
                     local,
                     ty,
+                    mode: t::Mode::Val,
                     at_release: false,
                 },
             ));
@@ -3650,7 +3654,28 @@ impl<'a> Emit<'a> {
         let init = match init {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
-            Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
+            Some(e) if e.kind() == K::RefExpr => {
+                let place = self.borrowed_place(e)?;
+                let borrowed_gives = matches!(&place.kind, t::ExprKind::Call { callee, .. }
+                    if callee.outputs.iter().any(|(_, g)| !g.mode.is_val()));
+                Some(if borrowed_gives {
+                    let mode = if e.child(K::Mut).is_some() {
+                        t::Mode::Mut
+                    } else {
+                        t::Mode::Shr
+                    };
+                    self.node_expr(
+                        e,
+                        place.ty,
+                        t::ExprKind::Borrow {
+                            mode,
+                            place: Box::new(place),
+                        },
+                    )
+                } else {
+                    place
+                })
+            }
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -6426,6 +6451,10 @@ impl<'a> Emit<'a> {
                 Some(a) if entry.proof_annotation().is_some() => {
                     t::Entry::Given(Box::new(self.expr(a)?))
                 }
+                Some(a) if !self.given_modes[i].is_val() => {
+                    self.yields.insert(a.index());
+                    t::Entry::Passed(Box::new(self.value(a)?))
+                }
                 Some(a) => match self.permission_local(a) {
                     explicit @ Some(_) => t::Entry::Perm {
                         ty: self.given_tys[i],
@@ -8111,7 +8140,13 @@ impl<'a> Emit<'a> {
             .ok_or_else(|| Unsupported::new(scrut.index(), "a borrow of nothing"))?;
         // the places an accessor call yields, which a pattern names
         // (`values.alias.tuple`)
-        if !self.place_expr(inner) && !self.accessor_call(inner) {
+        let call = crate::check::outermost_call(inner);
+        let borrowed_gives = self
+            .body
+            .calls
+            .get(&call.index())
+            .is_some_and(|c| self.sigs.fns[c.function.0 as usize].has_borrowed_gives());
+        if !borrowed_gives && !self.place_expr(inner) && !self.accessor_call(inner) {
             return unsupported(scrut, "a borrow of a value that is not a place");
         }
         self.expr(inner)
