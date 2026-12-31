@@ -13,6 +13,7 @@
 
 use super::context::RProj;
 use super::exact::parts_named;
+use super::followed::{self, Current, Followed, Logic, Marks};
 use super::lookup::declared;
 use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_id};
 use super::snaps::SnapDecl;
@@ -2446,6 +2447,8 @@ pub struct Kernel<'p> {
     /// The context of the last judgement, lowered, which `env` keeps
     /// checked: shared with `env`.
     tele: Rc<RefCell<Telescope>>,
+    /// The list of facts that judgements are made in at the moment.
+    current: Rc<Current>,
     /// The scalar constants built so far, shared as `tele` is.
     constants: Rc<RefCell<Constants>>,
     /// What the proof search found for the hole it is at, `None` between
@@ -2727,6 +2730,7 @@ impl<'p> Shared<'_, 'p> {
             relations: Rc::new(relations.map_or_else(Default::default, Into::into)),
             open: Rc::default(),
             tele: Rc::default(),
+            current: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
             kept: RefCell::default(),
@@ -2753,8 +2757,11 @@ impl<'p> Shared<'_, 'p> {
 /// each judgement lowered and checked every definition before it.
 #[derive(Default)]
 struct Telescope {
-    /// The context, entry by entry.
-    full: Vec<(String, LogicalTy)>,
+    /// The context, entry by entry: first those that the type parameters
+    /// bring.
+    full: Followed,
+    /// How many entries of `full` have each name.
+    placed: proverb_store::fx::FxMap<String, u32>,
     /// The names of the entries whose types the kernel represents: those
     /// it binds, outermost first.
     names: Vec<String>,
@@ -2778,6 +2785,13 @@ impl Telescope {
     /// Cut the context back to its first `n` entries, of which the kernel
     /// binds `bound`.
     fn cut(&mut self, n: usize, bound: usize) {
+        for (x, _) in &self.full.entries()[n..] {
+            let placed = self.placed.get_mut(x).expect("a name of an entry");
+            *placed -= 1;
+            if *placed == 0 {
+                self.placed.remove(x);
+            }
+        }
         self.full.truncate(n);
         self.before.truncate(n);
         self.names.truncate(bound);
@@ -2794,10 +2808,10 @@ impl Telescope {
             self.ids.push(Default::default());
         }
         let (_, ids) = self.ids.last_mut().expect("just made");
-        ids.at_length(self.full.len());
+        ids.at_length(self.full.entries().len());
         let scope = Scope {
             types,
-            l: &self.full,
+            l: self.full.entries(),
             names: &self.names,
             vars: Some(&self.vars),
         };
@@ -2805,18 +2819,19 @@ impl Telescope {
     }
 
     /// Add an entry, which the kernel is to bind next if at all.
-    fn push(&mut self, x: &String, a: &LogicalTy) {
-        if changes_meaning(self.full.iter().map(|(y, _)| y), x) {
+    fn push(&mut self, x: &String, a: &LogicalTy, mark: u64) {
+        if changes_meaning(self.placed.contains_key(x), x) {
             // what closed terms were lowered to stays
             let memo = self.ids.last().map(|(_, ids)| ids.memo.beside());
             let ids = Ids {
                 memo: memo.unwrap_or_default(),
                 ..Ids::default()
             };
-            self.ids.push((self.full.len() + 1, ids));
+            self.ids.push((self.full.entries().len() + 1, ids));
         }
         self.before.push(self.names.len());
-        self.full.push((x.clone(), a.clone()));
+        *self.placed.entry(x.clone()).or_default() += 1;
+        self.full.push((x.clone(), a.clone()), mark);
     }
 }
 
@@ -5507,6 +5522,7 @@ impl<'p> Kernel<'p> {
             relations: Rc::default(),
             open: Rc::default(),
             tele: Rc::default(),
+            current: Rc::default(),
             constants: Rc::default(),
             found: RefCell::default(),
             kept: RefCell::default(),
@@ -5621,6 +5637,7 @@ impl<'p> Kernel<'p> {
             relations: Rc::clone(&self.relations),
             open: Rc::clone(&self.open),
             tele: Rc::clone(&self.tele),
+            current: Rc::clone(&self.current),
             constants: Rc::clone(&self.constants),
             found: RefCell::default(),
             kept: RefCell::default(),
@@ -5637,6 +5654,22 @@ impl<'p> Kernel<'p> {
         self.scope = scope;
         self.types.scoped = RefCell::default();
         self.context.take();
+    }
+
+    /// While the result lives, judgements in `l` find what they share with the
+    /// last ones by its marks ([`super::followed`]).
+    pub(super) fn within(&self, l: &Logic) -> followed::Within<'_> {
+        self.current.enter(l)
+    }
+
+    /// The marks of `l`, where judgements are [made in it](Self::within).
+    pub fn marks(&self, l: &[(String, LogicalTy)]) -> Marks {
+        self.current.marks(l)
+    }
+
+    /// `l` to keep, without a copy where judgements are [made in it](Self::within).
+    pub fn keep_scope(&self, l: &[(String, LogicalTy)]) -> Logic {
+        self.current.keep(l)
     }
 
     /// `search`, which fills one hole, with a table for what it finds. A
@@ -8091,7 +8124,7 @@ impl<'p> Kernel<'p> {
         let program = self.program;
         let (scope, levels) = self.scope_with_levels(st);
         let arity = self.definition_levels + levels;
-        let wanted = scope.iter().chain(l);
+        let marks = self.marks(l);
         let mut tele = self.tele.borrow_mut();
         let tele = &mut *tele;
         let caught_up = st.catch_up(&mut tele.lineage);
@@ -8099,14 +8132,16 @@ impl<'p> Kernel<'p> {
         if !caught_up && !proverb_store::terms::keeps_all(&tele.lineage, &st.lineage()) {
             *tele = Telescope::default();
         }
-        let p = tele
-            .full
-            .iter()
-            .zip(wanted.clone())
-            .take_while(|(a, b)| a == b)
-            .count();
+        let full = tele.full.entries().iter().zip(&*scope);
+        let mut p = full.take_while(|(a, b)| a == b).count();
+        if p == scope.len() {
+            p += tele.full.shared(p, l, &marks);
+        }
         let keep = tele.before.get(p).copied().unwrap_or(tele.names.len());
         tele.cut(p, keep);
+        if p > scope.len() {
+            tele.full.mark(scope.len(), &marks);
+        }
         if !caught_up {
             let lineage = st.lineage();
             if !proverb_store::terms::grown(&tele.lineage, &lineage) {
@@ -8124,7 +8159,11 @@ impl<'p> Kernel<'p> {
         let mut bad = false;
         let result = self.with_env(st, |env| {
             env.keep_telescope(keep, arity)?;
-            for (x, a) in wanted.skip(p) {
+            for at in p..scope.len() + l.len() {
+                let ((x, a), mark) = match at.checked_sub(scope.len()) {
+                    None => (&scope[at], 0),
+                    Some(i) => (&l[i], marks.at(i)),
+                };
                 // an entry is lowered under those before it, as `telescope`
                 let (scope, ids) = tele.scope(types);
                 let entry = env.in_store(|st| {
@@ -8137,7 +8176,7 @@ impl<'p> Kernel<'p> {
                     };
                     Some((ty, value))
                 });
-                tele.push(x, a);
+                tele.push(x, a, mark);
                 if let Some((ty, value)) = entry {
                     match env.bind_stored(ty, value) {
                         Ok(variable) => {

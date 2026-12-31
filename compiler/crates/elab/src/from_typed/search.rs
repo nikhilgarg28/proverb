@@ -297,7 +297,7 @@ impl FactSearch {
         l: &[(String, c::LogicalTy)],
         a: &c::LogicalTy,
     ) -> Result<Tm, Option<Why>> {
-        at_hole(l, || {
+        at_hole(k, l, || {
             if let View::App { .. } = st.tm_view(hole) {
                 return super::strategy::prove(self, k, st, l, hole, a);
             }
@@ -387,7 +387,7 @@ pub(super) fn check(
     // A goal that a fact states, and a closed one that computes, need no more
     // of the scope, which all that follows reads in full.
     if let Some(goal) = prop_of(a)
-        && let Some(p) = by_a_fact(st, l, goal)
+        && let Some(p) = by_a_fact(k, st, l, goal)
             .or_else(|| by_computation(k, st, l, goal))
             .or_else(|| by_the_case(k, st, l, goal))
     {
@@ -485,7 +485,7 @@ fn joined_comparisons(
         return None;
     }
     let part = |st: &mut Store, l: &[(String, c::LogicalTy)], goal| {
-        by_a_fact(st, l, goal)
+        by_a_fact(k, st, l, goal)
             .or_else(|| comparison(k, st, l, goal, &mut None))
             .or_else(|| joined_comparisons(k, st, l, goal))
     };
@@ -1805,7 +1805,7 @@ impl c::check::Search for FactSearch {
         let kernel = context.kernel;
         let l = visible(l);
         let prove = |st: &mut Store, scope: &[(String, c::LogicalTy)], goal: &c::LogicalTy| {
-            at_hole(scope, || {
+            at_hole(kernel, scope, || {
                 if let Some(request) = context.request {
                     super::strategy::prove(self, kernel, st, scope, request, goal)
                 } else {
@@ -1899,7 +1899,7 @@ impl c::check::Search for FactSearch {
             && !has_holes(st, ty)
         {
             let goal = prop(ty);
-            let proof = at_hole(&l, || {
+            let proof = at_hole(context.kernel, &l, || {
                 super::strategy::prove(self, context.kernel, st, &l, hole, &goal)
             })?;
             return match context.kernel.has_type(st, &l, &proof, &goal) {
@@ -3173,7 +3173,7 @@ fn solve_reporting(
     // A join often asks for precisely the guarantee just established
     // by its predecessor. Compare the interned propositions before
     // unfolding models.
-    if let Some(p) = by_a_fact(st, l, stated) {
+    if let Some(p) = by_a_fact(k, st, l, stated) {
         return Some(p);
     }
     if !k.may_ask() {
@@ -3244,7 +3244,7 @@ fn solve_whole(
     if HOLE.with_borrow(Option::is_some) {
         solve_new(k, st, &[], l, a, failure)
     } else {
-        at_hole(l, || solve_new(k, st, &[], l, a, failure))
+        at_hole(k, l, || solve_new(k, st, &[], l, a, failure))
     }
 }
 
@@ -3287,7 +3287,7 @@ fn by_parts(
     if let Some([p, q]) = args_of(st, goal, "And") {
         let known = facts(k, st, l);
         // a fact may conclude both at once
-        let whole = by_a_fact(st, l, goal)
+        let whole = by_a_fact(k, st, l, goal)
             .or_else(|| fact_from(k, st, l, goal, &known))
             .or_else(|| modus_ponens(k, st, l, goal, &known));
         if whole.is_some() {
@@ -3359,7 +3359,7 @@ fn stated(
             .or_else(|| modus_ponens(k, st, l, goal, known))
             .or_else(|| refine(k, st, l, goal))
     };
-    if let Some(p) = by_a_fact(st, l, goal) {
+    if let Some(p) = by_a_fact(k, st, l, goal) {
         return Some(p);
     }
     let known = facts(k, st, l);
@@ -4249,7 +4249,9 @@ pub(super) fn derive(
         return None;
     }
     let found = goal
-        .and_then(|goal| by_a_fact(st, l, goal).or_else(|| comparison(k, st, l, goal, &mut None)))
+        .and_then(|goal| {
+            by_a_fact(k, st, l, goal).or_else(|| comparison(k, st, l, goal, &mut None))
+        })
         .or_else(|| derive_reporting(k, st, l, a, &mut None));
     if let Some(goal) = goal {
         k.keep_found(l, goal, found);
@@ -4306,7 +4308,7 @@ fn derive_reporting(
     }
     // Kernel::first_same prefers identical IDs over conversion, with
     // original premises preceding projections and reflected facts.
-    if let Some(p) = by_a_fact(st, l, goal) {
+    if let Some(p) = by_a_fact(k, st, l, goal) {
         return Some(p);
     }
     let known = &facts(k, st, l);
@@ -4399,7 +4401,7 @@ fn by_form(
 // Save the original facts across recursive calls and check them lazily,
 // only when search actually attempts elimination (logic.hole.fact).
 struct HoleScope {
-    facts: Vec<(String, c::LogicalTy)>,
+    facts: c::followed::Logic,
     inconsistent: Option<bool>,
 }
 
@@ -4407,7 +4409,11 @@ thread_local! {
     static HOLE: std::cell::RefCell<Option<HoleScope>> = const { std::cell::RefCell::new(None) };
 }
 
-fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
+fn at_hole<R>(
+    k: &c::kernel::Kernel<'_>,
+    l: &[(String, c::LogicalTy)],
+    run: impl FnOnce() -> R,
+) -> R {
     struct Restore(Option<HoleScope>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -4415,7 +4421,7 @@ fn at_hole<R>(l: &[(String, c::LogicalTy)], run: impl FnOnce() -> R) -> R {
         }
     }
     let _restore = Restore(HOLE.replace(Some(HoleScope {
-        facts: l.to_vec(),
+        facts: k.keep_scope(l),
         inconsistent: None,
     })));
     run()
@@ -4432,10 +4438,10 @@ pub(super) fn entry_inconsistent(
         }
         // A probe of False must not recursively probe its own assumptions.
         let mut root = scope.replace(Some(HoleScope {
-            facts: Vec::new(),
+            facts: Default::default(),
             inconsistent: Some(false),
         }));
-        let l = root.as_ref().map_or(fallback, |s| s.facts.as_slice());
+        let l = root.as_ref().map_or(fallback, |s| &s.facts[..]);
         let result = k.keeping_found(|| {
             let goal = konst(st, "False");
             let known = facts(k, st, l);
@@ -5370,9 +5376,15 @@ pub(super) fn same_site(st: &mut Store, a: Tm, b: Tm) -> bool {
 }
 
 /// The last fact of the scope that states `goal`, word for word.
-fn by_a_fact(st: &mut Store, l: &[(String, c::LogicalTy)], goal: Tm) -> Option<Tm> {
-    let (x, _) = l.iter().rev().find(|(_, a)| prop_of(a) == Some(goal))?;
-    Some(mk::var(st, x))
+fn by_a_fact(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    super::readings::reading(k, st, l, |read, st| {
+        read.stating(goal).map(|x| mk::var(st, x))
+    })
 }
 
 /// The proof of a closed goal that its deciders compute.
