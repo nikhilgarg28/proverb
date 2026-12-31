@@ -319,7 +319,7 @@ impl<'a> Declaration<'a> {
     /// fn read(x: &E) -> (r: u32) gives(@(r === unfold!(number(x)))) {
     ///     match &x { E::A => 0, E::B => 1, _ => 2 }
     /// }
-    /// logic fn compare(a: ModelOf<E>, b: ModelOf<E>, i: Int, h: @(i < 2), hi: @(i === unfold!(number(a))))
+    /// logic fn compare(a: ModelOf<E>, b: ModelOf<E>, i: Int, h: @(!(i === 2)), hi: @(i === unfold!(number(a))))
     ///     -> @(decide!(unfold!(number(a)) === unfold!(number(b))) <==> a == b)
     /// { .. }
     /// match &self {
@@ -371,7 +371,7 @@ impl<'a> Declaration<'a> {
         if mixed {
             arms.splice(&quote!("_ =>" [after] ","));
             pairs.splice(&quote!("_ => { let _hi: @(i ===" [after] ") = hi; unreachable(_) }"));
-            own = quote!(", i: Int, h: @(i <" [after] "), hi: @(i ===" [of(quote!("a"))] ")");
+            own = quote!(", i: Int, h: @(!(i ===" [after] ")), hi: @(i ===" [of(quote!("a"))] ")");
         }
         let model = quote!([model_of] "<" [receiver] ">");
         let body = if mixed {

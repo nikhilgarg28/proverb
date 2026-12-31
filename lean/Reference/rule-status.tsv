@@ -38,6 +38,14 @@ cancel.report	outside the fragment
 cancel.request	outside the fragment
 cancel.scopes	outside the fragment
 cancel.thread	outside the fragment
+cell.bytes	outside the fragment
+cell.holds	outside the fragment
+cell.id	outside the fragment
+cell.primitive	outside the fragment
+cell.right	outside the fragment
+cell.right.frozen	outside the fragment
+cell.right.shared	outside the fragment
+cell.right.step	outside the fragment
 cfg.feature-contexts	outside the fragment
 cfg.feature-defaults	outside the fragment
 cfg.feature-forwarding	outside the fragment
@@ -487,6 +495,7 @@ logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
 logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
 logic.capture.perm	outside the fragment
+logic.capture.written	outside the fragment
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -556,6 +565,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
+logic.method.lookup	outside the fragment
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
@@ -986,6 +996,9 @@ static.shared	outside the fragment
 static.shared.class	outside the fragment
 static.shared.globals	outside the fragment
 static.thread	outside the fragment
+std.cell.atomic	outside the fragment
+std.cell.local	outside the fragment
+std.cell.lock	outside the fragment
 std.io.close	outside the fragment
 std.io.linux	outside the fragment
 std.io.many	outside the fragment

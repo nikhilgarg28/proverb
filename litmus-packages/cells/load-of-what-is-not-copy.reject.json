@@ -1,0 +1,17 @@
+{
+  "question": "Can a load with a claim of one's own make a second value of a type that isn't `Copy`?",
+  "spec": [
+    "cell.right.step"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{AtomicRight, CellId, Free, PrimitiveCell};\nuse std::sync::Acquire;\n\nstruct Key {\n    at: Ptr<u64>,\n}\n\nfn second<i: CellId>(c: &PrimitiveCell<Key>, claim: &AtomicRight<i, Free>) -> Key needs(@(c.id() === i)) {\n    let (key, _) = c.load(claim, Acquire);\n    key\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Copy`"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Does a right still fit after the struct with its cell has moved?",
+  "spec": [
+    "cell.id"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{CellId, PrimitiveCell, Right};\n\nstruct Slot<i: CellId> {\n    cell: PrimitiveCell<u32>,\n    is: @(cell.id() === i),\n}\n\nfn read<i: CellId>(s: Slot<i>, right: &Right<i, u32>) -> u32 {\n    let moved = s;\n    moved.cell.get(right) by moved.is\n}\n"
+  }
+}
