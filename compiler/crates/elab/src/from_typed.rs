@@ -3065,6 +3065,7 @@ pub enum SourceMessage {
     /// The local of this type that would serve a call's entry already serves
     /// another one (`fn.contract.find.choice`).
     TakenEntry(Box<str>),
+    HeldByBlock(Box<str>),
     /// What a call takes from a `Merged`, a permission of this type among it,
     /// is in no one of its sides (`perm.merged`).
     SidesApart(Box<str>),
@@ -3130,6 +3131,9 @@ impl SourceMessage {
             }
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
+            }
+            Self::HeldByBlock(ty) => {
+                format!("`{ty}` is held by the `using` block until it ends")
             }
             Self::TakenEntry(ty) => format!("this call needs two permissions of type `{ty}`"),
             Self::SidesApart(ty) => format!(
@@ -9473,22 +9477,29 @@ impl Types<'_> {
     /// (`fn.contract.entries`).
     fn result_part_terms(&self, f: &t::FnDecl, result: &c::TmTree) -> Vec<(t::LocalId, c::TmTree)> {
         let split = self.split_result(f);
-        let field = |i: usize| c::TmTree::Field {
-            t: Arc::new(result.clone()),
+        let field = |t: &c::TmTree, i: usize| c::TmTree::Field {
+            t: Arc::new(t.clone()),
             f: i.to_string(),
+        };
+        // a permission stands beside the whole result
+        let beside = !self.value_gives(f).is_empty();
+        let result = &if beside {
+            field(result, 0)
+        } else {
+            result.clone()
         };
         let parts = f.result_parts.iter().enumerate().filter_map(|(i, p)| {
             let term = match split {
-                None => field(i),
+                None => field(result, i),
                 Some(layout) => match layout.data_slot(&self.d.tys, i)? {
                     (_, true) => result.clone(),
-                    (j, false) => field(j),
+                    (j, false) => field(result, j),
                 },
             };
             Some((*p, term))
         });
-        let named = f.result.filter(|_| !self.value_gives(f).is_empty());
-        parts.chain(named.map(|l| (l, field(0)))).collect()
+        let named = f.result.filter(|_| beside);
+        parts.chain(named.map(|l| (l, result.clone()))).collect()
     }
 
     fn sig(
@@ -10866,6 +10877,23 @@ impl Types<'_> {
         }
     }
 
+    /// What a `using` block holds, which a call in it needs
+    /// (`ops.using.needs`).
+    fn held_by_block(&self, node: t::NodeId, ty: t::TyId) -> Unsupported {
+        Unsupported {
+            node,
+            construct: "an entry that a `using` block holds".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.d.file,
+                code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
+                message: SourceMessage::HeldByBlock(self.written(ty).into()),
+                help: "Move this call out of the block.".into(),
+            }),
+        }
+    }
+
     fn missing_entry(&self, node: t::NodeId, ty: t::TyId, mode: t::Mode) -> Unsupported {
         Unsupported {
             node,
@@ -11328,6 +11356,51 @@ struct ScopeExit {
     /// The periods of the scope's block, all of which end before the first
     /// of its scopes is exited (`ops.using.period.one`).
     periods: std::sync::Arc<[PeriodEnd]>,
+    /// The block's own place for what a scope entered during a period gives
+    /// the body, and its type (`ops.using.needs`).
+    body: Option<(String, c::Ty)>,
+    /// What entering hands on to leaving, of a scope entered during a period
+    /// (`ops.using.kept`).
+    kept: Option<Kept>,
+    /// What the block found for entering and leaving, which leaving is lent
+    /// too (`ops.using.needs`).
+    lent: Vec<LentPart>,
+}
+
+impl ScopeExit {
+    /// Whether `x` is the block's own place for a permission.
+    fn keeps(&self, x: &str) -> bool {
+        self.place == x
+            || self.body.as_ref().is_some_and(|(y, _)| y == x)
+            || self.kept.as_ref().is_some_and(|kept| kept.place == x)
+    }
+}
+
+/// The value that entering a scope hands on to leaving it.
+#[derive(Clone)]
+struct Kept {
+    /// The block's own place for it, which has no name in the source.
+    place: String,
+    ty: c::Ty,
+    /// The fact that entering states of it. A scope entered by `&mut`
+    /// states none, since the block may write its place.
+    says: Option<String>,
+}
+
+/// A permission that entering and leaving a scope are lent: its type, how it
+/// is lent and the places that serve it.
+#[derive(Clone)]
+struct LentPart {
+    ty: t::TyId,
+    mode: t::Mode,
+    parts: apart::Parts,
+}
+
+/// A scope of a `using` head before it is entered: the hold of its place, and
+/// what the block found for it.
+struct HeldScope {
+    x: String,
+    lent: Vec<LentPart>,
 }
 
 /// What makes a type implement a trait whose functions `using` calls.
@@ -11602,6 +11675,11 @@ struct Body<'a> {
     opaque: &'a [(t::NodeId, t::OpaqueUse)],
     opaque_linear: BTreeMap<String, Vec<Vec<String>>>,
     moved_reads: Vec<t::NodeId>,
+    /// The permissions that a `using` block gives its body to borrow only
+    /// (`ops.using.needs`).
+    borrow_only: BTreeSet<t::LocalId>,
+    /// The holds of what a `using` block keeps from its body.
+    block_keeps: BTreeSet<String>,
     /// What leaves the `using` blocks here: a `return`, `break` or
     /// `continue`, or the block itself where its body ends.
     leaving: Option<t::NodeId>,
@@ -12586,6 +12664,8 @@ impl<'a> Body<'a> {
             opaque_parameters: BTreeSet::new(),
             opaque_fields: BTreeMap::new(),
             moved_reads: vec![],
+            borrow_only: BTreeSet::new(),
+            block_keeps: BTreeSet::new(),
             leaving: None,
             tuples: BTreeSet::new(),
             level: 0,
@@ -15019,7 +15099,7 @@ impl<'a> Body<'a> {
         let Some((last, inner)) = fs.split_last() else {
             self.seg.flow.whole.remove(&x);
             self.seg.flow.open.remove(&x);
-            if self.exits.values().any(|e| e.place == x) {
+            if self.exits.values().any(|e| e.keeps(&x)) {
                 self.used_up.insert(x, node);
             }
             return Ok(());
@@ -15722,7 +15802,7 @@ impl<'a> Body<'a> {
     fn enter_head(
         &mut self,
         head: &t::UsingHead,
-        held: &mut impl Iterator<Item = String>,
+        held: &mut impl Iterator<Item = HeldScope>,
         periods: &std::sync::Arc<[PeriodEnd]>,
     ) -> R<Entered> {
         if head.parts.is_empty() {
@@ -15773,8 +15853,6 @@ impl<'a> Body<'a> {
     /// The place of what is inside an entered scope.
     fn inside(&mut self, head: &t::UsingHead, entered: &Entered) -> R<c::Place> {
         match entered {
-            // nothing is given beside it
-            Entered::One(v) if head.period.is_some() => Ok(c::Place::Loc { x: v.clone() }),
             Entered::One(v) => Ok(c::Place::Field {
                 p: Box::new(c::Place::Loc { x: v.clone() }),
                 f: "0".into(),
@@ -15821,8 +15899,9 @@ impl<'a> Body<'a> {
     fn forget_scope(&mut self, head: &t::UsingHead, entered: &Entered) {
         match entered {
             Entered::One(_) => {
-                let place = self.local(head.pin);
-                self.exits.retain(|_, e| e.place != place);
+                let pin = head.body.map_or(head.pin, |(_, body)| body);
+                let place = self.local(pin);
+                self.exits.retain(|_, e| !e.keeps(&place));
             }
             Entered::Tuple(parts) => {
                 for (part, entered) in head.parts.iter().zip(parts) {
@@ -15836,7 +15915,7 @@ impl<'a> Body<'a> {
     /// trait (`ops.using.exclusive`), or that of each scope of a tuple. The
     /// holds, which are returned, are listed at block depth `level`, to be
     /// released on each way out.
-    fn hold_scope(&mut self, head: &t::UsingHead, level: usize) -> R<Vec<String>> {
+    fn hold_scope(&mut self, head: &t::UsingHead, level: usize) -> R<Vec<HeldScope>> {
         let at = mem::replace(&mut self.at, head.place.node);
         let held = self.holds.len();
         let outer = mem::replace(&mut self.in_head, true);
@@ -15855,8 +15934,9 @@ impl<'a> Body<'a> {
             self.alias_holds.push((level, x));
         }
         let mut holds = vec![];
-        self.hold_parts(head, p, level, &mut holds);
+        let held = self.hold_parts(head, p, level, &mut holds);
         self.at = at;
+        held?;
         Ok(holds)
     }
 
@@ -15865,21 +15945,67 @@ impl<'a> Body<'a> {
         head: &t::UsingHead,
         p: c::Place,
         level: usize,
-        holds: &mut Vec<String>,
-    ) {
+        holds: &mut Vec<HeldScope>,
+    ) -> R<()> {
         if head.parts.is_empty() {
+            // what the block holds is let go after the scope is left
+            let lent = self.find_lent(head, level)?;
             let x = self.hold_place(p, head.exclusive);
             self.alias_holds.push((level, x.clone()));
-            holds.push(x);
-            return;
+            holds.push(HeldScope { x, lent });
+            return Ok(());
         }
         for (i, part) in head.parts.iter().enumerate() {
             let p = c::Place::Field {
                 p: Box::new(p.clone()),
                 f: i.to_string(),
             };
-            self.hold_parts(part, p, level, holds);
+            self.hold_parts(part, p, level, holds)?;
         }
+        Ok(())
+    }
+
+    /// Find what entering and leaving the scope of `head` are lent, by the
+    /// rules of a call, and hold what the block keeps from its body
+    /// (`ops.using.needs`).
+    fn find_lent(&mut self, head: &t::UsingHead, level: usize) -> R<Vec<LentPart>> {
+        let node = head.place.node;
+        let needs = [
+            (head.needs, t::Mode::Shr),
+            (head.needs_mut, t::Mode::Mut),
+            (head.holds, t::Mode::Mut),
+        ];
+        let entries = needs.map(|(ty, mode)| t::Entry::Perm {
+            ty,
+            mode,
+            explicit: None,
+        });
+        let used = Reserved {
+            entries: self.hold_entries.values().flatten().cloned().collect(),
+            places: self.lent_places(&[]),
+            written: false,
+        };
+        let mut lookup = self.lookup(node, &entries, used)?;
+        let mut lent = Vec::with_capacity(needs.len());
+        for (slot, (ty, mode)) in needs.into_iter().enumerate() {
+            let parts = self.entry_parts(node, ty, mode, slot, &mut lookup)?;
+            lent.push(LentPart { ty, mode, parts });
+        }
+        let holds = lent.last_mut().expect("the last is what the block holds");
+        for place in self.held_parts(&mut holds.parts) {
+            let x = self.hold_place(place.clone(), true);
+            self.alias_holds.push((level, x.clone()));
+            self.block_keeps.insert(x.clone());
+            *place = c::Place::Loc { x };
+        }
+        Ok(lent)
+    }
+
+    /// The arguments that lend `lent` to a scope's `enter` or `exit`.
+    fn lend_parts(&mut self, node: t::NodeId, lent: &[LentPart]) -> R<Vec<c::Arg>> {
+        lent.iter()
+            .map(|one| self.pass_parts(node, one.ty, one.mode, one.parts.clone()))
+            .collect()
     }
 
     /// The function `m` of the trait that `at` meets, at the trait's own
@@ -16003,7 +16129,7 @@ impl<'a> Body<'a> {
     fn enter(
         &mut self,
         head: &t::UsingHead,
-        x: String,
+        HeldScope { x, lent }: HeldScope,
         periods: &std::sync::Arc<[PeriodEnd]>,
     ) -> R<String> {
         let scope_trait = self.scope_trait(head)?;
@@ -16028,11 +16154,12 @@ impl<'a> Body<'a> {
         // a restated `enter` states the trait's proposition, as the trait
         // does, and any other its own
         let own = matches!(&enter.callee, c::Callee::Fn { g } if env.gives.contains_key(&**g));
-        let before_facts = usize::from(head.period.is_none());
-        let facts: Vec<_> = (before_facts..gives.immediate)
+        // the first entry is the permission
+        let facts: Vec<_> = (1..gives.immediate)
             .map(|_| self.fresh("entered"))
             .collect();
         let before = self.scope_before(head, &x)?;
+        let listed = self.lend_parts(node, &lent)?;
         let period = head.period.map(|i| &periods[i as usize]);
         self.push(Frame::Enter {
             v: v.clone(),
@@ -16044,6 +16171,7 @@ impl<'a> Body<'a> {
                         x: period.place.clone(),
                     },
                 })
+                .chain(listed)
                 .collect(),
             binds: (period.is_none().then(|| key.clone()).into_iter())
                 .chain(facts.iter().cloned())
@@ -16056,25 +16184,39 @@ impl<'a> Body<'a> {
         self.open_entered(head, own, &before, &v, &facts, wraps)?;
         let inside = self.body_ty(node, head.inside)?;
         self.seg.flow.scope.push(v.clone());
-        let (place, held) = match period {
+        // beside what is inside stands the permission of the block
+        let (ty, pin) = head.body.unwrap_or((head.held, head.pin));
+        let held = self.body_ty(node, ty)?;
+        let kept = head.kept.map(|ty| self.body_ty(node, ty)).transpose()?;
+        let yields = match &kept {
+            Some(kept) => c::Ty::tuple(vec![inside, kept.clone()]),
+            None => inside,
+        };
+        self.owned
+            .insert(v.clone(), c::Ty::tuple(vec![yields.clone(), held.clone()]));
+        self.tuples.insert(v.clone());
+        self.seg.flow.open.insert(v.clone(), Opened::new());
+        self.push(Frame::Unpack {
+            p: c::Place::Loc { x: v.clone() },
+        });
+        let entered = v.clone();
+        let (v, kept) = match kept {
+            Some(ty) => {
+                let (pair, place) = self.set_aside(node, &v, yields, &ty)?;
+                let says = (!head.exclusive).then(|| facts.last().cloned()).flatten();
+                (pair, Some(Kept { place, ty, says }))
+            }
+            None => (v, None),
+        };
+        let place = self.local(pin);
+        self.pin(node, &entered, place.clone(), &held)?;
+        let (place, held, body) = match period {
             Some(period) => {
-                self.owned.insert(v.clone(), inside);
-                self.seg.flow.whole.insert(v.clone());
-                (period.place.clone(), period.held.clone())
+                self.borrow_only.insert(pin);
+                let body = Some((place, held));
+                (period.place.clone(), period.held.clone(), body)
             }
-            None => {
-                let held = self.body_ty(node, head.held)?;
-                self.owned
-                    .insert(v.clone(), c::Ty::tuple(vec![inside, held.clone()]));
-                self.tuples.insert(v.clone());
-                self.seg.flow.open.insert(v.clone(), Opened::new());
-                self.push(Frame::Unpack {
-                    p: c::Place::Loc { x: v.clone() },
-                });
-                let place = self.local(head.pin);
-                self.pin(node, &v, place.clone(), &held)?;
-                (place, held)
-            }
+            None => (place, held, None),
         };
         self.exits.insert(
             x,
@@ -16085,10 +16227,44 @@ impl<'a> Body<'a> {
                 held,
                 during: head.period.is_some(),
                 periods: periods.clone(),
+                body,
+                kept,
+                lent,
             },
         );
         self.at = at;
         Ok(v)
+    }
+
+    /// Take what entering a scope yields, the first part of the local `v`,
+    /// apart: what is inside, and what is handed on to leaving, of type
+    /// `kept`, which goes into a place of the block's own that nothing in
+    /// the source can name (`ops.using.kept`). Returns the local whose first
+    /// part is what is inside, and that place.
+    fn set_aside(
+        &mut self,
+        node: t::NodeId,
+        v: &str,
+        yields: c::Ty,
+        kept: &c::Ty,
+    ) -> R<(String, String)> {
+        let given = c::Place::Field {
+            p: Box::new(c::Place::Loc { x: v.to_owned() }),
+            f: "0".into(),
+        };
+        let o = self.take_part(node, given, &yields)?;
+        let pair = self.fresh("entered");
+        self.declare(pair.clone(), yields);
+        self.write(c::Place::Loc { x: pair.clone() }, c::RVal::Use { o });
+        self.tuples.insert(pair.clone());
+        self.seg.flow.whole.remove(&pair);
+        self.seg.flow.open.insert(pair.clone(), Opened::new());
+        self.push(Frame::Unpack {
+            p: c::Place::Loc { x: pair.clone() },
+        });
+        let place = self.fresh("kept");
+        self.pin(node, &pair, place.clone(), kept)?;
+        Ok((pair, place))
     }
 
     /// The model a scope has as it is entered, through the hold `x`. An
@@ -16215,6 +16391,10 @@ impl<'a> Body<'a> {
             else {
                 continue;
             };
+            // `exit` takes the fact of what is kept as it was given
+            if head.kept.is_some() && !head.exclusive && i + 1 == facts.len() {
+                continue;
+            }
             if open & (1 << i) == 0 || inputs.iter().any(|x| matches!(x, Input::Snapshot(_))) {
                 continue;
             }
@@ -16250,14 +16430,14 @@ impl<'a> Body<'a> {
                     Input::Part(0) | Input::Result => {
                         // `v` names what entering yielded, though its
                         // permission is pinned from here on
-                        let at = c::TmTree::Var { x: v.to_owned() };
-                        let at = match head.period {
-                            Some(_) => at,
-                            None => c::TmTree::Field {
+                        let mut at = c::TmTree::Var { x: v.to_owned() };
+                        // beside what entering hands on, where it does
+                        for _ in 0..1 + usize::from(head.kept.is_some()) {
+                            at = c::TmTree::Field {
                                 t: Arc::new(at),
                                 f: "0".into(),
-                            },
-                        };
+                            };
+                        }
                         self.tys.model_by_fields(node, head.inside, at)?
                     }
                     _ => return unsupported(node, "what entering this scope states"),
@@ -16367,9 +16547,27 @@ impl<'a> Body<'a> {
         } else {
             c::Arg::Shr { p: place }
         }];
+        let node = self.at;
+        if let Some(kept) = &exit.kept {
+            let place = c::Place::Loc {
+                x: kept.place.clone(),
+            };
+            args.push(c::Arg::Val {
+                o: self.take_part(node, place, &kept.ty)?,
+            });
+        }
+        if let Some((body, ty)) = &exit.body {
+            args.push(c::Arg::Val {
+                o: self.take_part(node, c::Place::Loc { x: body.clone() }, ty)?,
+            });
+        }
         if exit.during {
+            args.extend(self.lend_at_exit(&exit)?);
             let mut largs = vec![];
-            for x in over {
+            for x in over
+                .iter()
+                .chain(exit.kept.iter().filter_map(|kept| kept.says.as_ref()))
+            {
                 let t = self.id(&c::TmTree::Var { x: x.clone() });
                 largs.push(c::LArg::Term { t });
             }
@@ -16392,8 +16590,26 @@ impl<'a> Body<'a> {
             (None, None) => return Err(self.no_held(&exit.place)),
         };
         args.push(c::Arg::Val { o: held });
+        args.extend(self.lend_at_exit(&exit)?);
         self.call_for_unit(exit.target, args, vec![], vec![]);
         Ok(())
+    }
+
+    /// What the block found as it started, lent to the scope's `exit`: it
+    /// must be there on every way out (`ops.using.needs`).
+    fn lend_at_exit(&mut self, exit: &ScopeExit) -> R<Vec<c::Arg>> {
+        for one in &exit.lent {
+            for held in one.parts.held() {
+                let x = self.local(held.local);
+                let gone = self.aliases.get(&held.local).is_none()
+                    && self.owned.contains_key(&x)
+                    && !self.seg.flow.whole.contains(&x);
+                if gone {
+                    return Err(self.no_held(&x));
+                }
+            }
+        }
+        self.lend_parts(self.at, &exit.lent)
     }
 
     /// End a period, which takes the permission held for it. Returns the
@@ -16454,7 +16670,7 @@ impl<'a> Body<'a> {
                 continue;
             };
             if !self.plain(&ty)
-                && !self.exits.values().any(|e| e.place == y)
+                && !self.exits.values().any(|e| e.keeps(&y))
                 && !returned.iter().any(|r| self.holds_type(&y, r))
             {
                 self.drop_local(&y)?;
@@ -16494,7 +16710,7 @@ impl<'a> Body<'a> {
         let locals: Vec<String> = inside.map_or(vec![], |i| scope[i + 1..].to_vec());
         locals.into_iter().rev().find(|y| {
             self.seg.flow.whole.contains(y)
-                && !self.exits.values().any(|e| e.place == *y)
+                && !self.exits.values().any(|e| e.keeps(y))
                 && self.holds_type(y, held)
         })
     }
@@ -20409,7 +20625,7 @@ impl<'a> Body<'a> {
                 let owned = match self.param_mode(local) {
                     Some(t::Mode::Shr) => mode == t::Mode::Shr,
                     Some(t::Mode::Mut) => mode != t::Mode::Val,
-                    _ => true,
+                    _ => mode != t::Mode::Val || !self.borrow_only.contains(&local),
                 };
                 // a name of a part of another local stands while that local
                 // is in scope. It is only shared, as the `Alive` a `using`

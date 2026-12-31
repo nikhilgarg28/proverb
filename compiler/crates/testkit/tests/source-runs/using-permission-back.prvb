@@ -19,12 +19,15 @@ impl ScopeMut for Count {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = Pass<k>;
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&mut self) -> (k: Nat, x: u32) gives(Pass<k>, @(x === self.v)) {
+    fn enter(&mut self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives(Pass<k>, @(x === self.v)) {
         let p: Pass<0> = Pass { _s: () };
         (0, self.v) # (p, _)
     }
-    fn exit<k: Nat>(&mut self) needs(p: Pass<k>) {
+    fn exit<k: Nat>(&mut self) needs(p: Pass<k>, &Needs, &mut NeedsMut, &mut Holds) {
         let Pass { _s } = p;
         self.exits = self.exits.wrapping_add(1u32);
     }

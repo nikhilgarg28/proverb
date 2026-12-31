@@ -32,20 +32,26 @@ impl<k: Nat> Scope for Named<k> {
     type Key = Nat;
     type Inside<k: Nat> = u32;
     type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.v }
-    fn enter(&self) -> (k: Nat, x: u32) gives((), @(x === self.v)) { (0, self.v) }
-    fn exit<k: Nat>(&self) needs(_h: ()) {}
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x === self.v)) { (0, self.v) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 struct Shown<n: Nat> { v: u32 }
 impl<n: Nat> Scope for Shown<n> {
     type Key = Nat;
     type Inside<j: Nat> = View<n>;
     type Held<j: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
     logic fn entered<j: Nat>(s: ModelOf<Self>, x: ModelOf<View<n>>) -> Prop { x.v === s.v }
-    fn enter(&self) -> (j: Nat, x: View<n>) gives((), @(x.v === self.v)) {
+    fn enter(&self) -> (j: Nat, x: View<n>) needs(&Needs, &mut NeedsMut, &mut Holds) gives((), @(x.v === self.v)) {
         (0, View { v: self.v })
     }
-    fn exit<j: Nat>(&self) needs(_h: ()) {}
+    fn exit<j: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
 }
 fn named(s: &Named<3>) -> (r: u32) gives(@(r === s.v)) { using s as x { x } }
 fn shown(s: &Shown<3>) -> u32 { using s as x { let y: View<3> = x; y.v } }

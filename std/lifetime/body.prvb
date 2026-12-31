@@ -51,22 +51,27 @@ impl Period for Lifetime {
 }
 
 impl<T: ?Discard + ?Send> During for Lending<T> {
-    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>) needs(&Alive<k>) gives(@(x === self.value)) {
-        lend_shared<k, T>(&self.value)
+    fn enter<k: Lifetime>(&self) -> (x: Ref<k, T>, kept: ())
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value), @(Self::kept(self, kept)))
+    {
+        (lend_shared<k, T>(&self.value), ())
     }
 
-    fn exit<k: Lifetime>(&self) needs(@Dead(k)) {}
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ())
+    {}
 }
 
 impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
-    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>)
-        needs(&Alive<k>)
-        gives(@(x === self.value))
+    fn enter<k: Lifetime>(&mut self) -> (x: RefMut<k, T>, kept: ())
+        needs(&Alive<k>, &(), &mut (), &mut ())
+        gives((), @(x === self.value))
     {
-        lend_exclusive<k, T>(&mut self.value)
+        (lend_exclusive<k, T>(&mut self.value), ())
     }
 
-    fn exit<k: Lifetime>(&mut self) needs(@Dead(k)) {}
+    fn exit<k: Lifetime>(&mut self, _kept: ()) needs((), @Dead(k), &(), &mut (), &mut ()) {}
 }
 
 impl State {

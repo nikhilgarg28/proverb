@@ -3,7 +3,7 @@
 // the parameter's associated types (`ops.using`, `gen.scope.tuple`).
 use std::lifetime::Scope;
 
-fn generic<S: Scope<Inside = u32>>(s: &S) -> u32 {
+fn generic<S: Scope<Inside = u32>>(s: &S) -> u32 needs(&S::Needs, &mut S::NeedsMut, &mut S::Holds) {
     using s as v { v }
 }
 

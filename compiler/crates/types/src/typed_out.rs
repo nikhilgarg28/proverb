@@ -20,6 +20,7 @@ use crate::check::{Body, CallImpl, exprs};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
 use crate::ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, Kind, Std, Ty, View};
+use crate::queries::ScopePerms;
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
@@ -6506,7 +6507,7 @@ impl<'a> Emit<'a> {
         for ((place, c), (key, period, entry, evidence)) in
             places.into_iter().zip(&components).zip(scopes)
         {
-            let types = (entry.key, entry.inside, entry.held);
+            let types = (entry.key, entry.inside, entry.held, entry.perms);
             heads.push(self.using_head(
                 *c,
                 place,
@@ -6582,7 +6583,7 @@ impl<'a> Emit<'a> {
         at: Node<'a>,
         place: t::Expr,
         (key, period): (t::LocalId, Option<(u32, t::LocalId)>),
-        types: (Ty, Ty, Ty),
+        types: (Ty, Ty, Ty, ScopePerms),
         evidence: &CallImpl,
         exclusive: bool,
     ) -> R<t::UsingHead> {
@@ -6607,7 +6608,22 @@ impl<'a> Emit<'a> {
                 ) else {
                     return unsupported(at, "this tuple of scopes");
                 };
-                each.push((receiver, (key, inside, held), found));
+                let perms = types.3;
+                let (Some(needs), Some(needs_mut), Some(holds)) = (
+                    component(perms.needs, i),
+                    component(perms.needs_mut, i),
+                    component(perms.holds, i),
+                ) else {
+                    return unsupported(at, "this tuple of scopes");
+                };
+                let perms = ScopePerms {
+                    needs,
+                    needs_mut,
+                    holds,
+                    body: perms.body.and_then(|body| component(body, i)),
+                    kept: perms.kept.and_then(|kept| component(kept, i)),
+                };
+                each.push((receiver, (key, inside, held, perms), found));
             }
             for (i, (receiver, types, found)) in each.into_iter().enumerate() {
                 let place = t::Expr {
@@ -6630,7 +6646,24 @@ impl<'a> Emit<'a> {
             }
         }
         let held = self.ty(at, types.2)?;
+        let perms = types.3;
+        let body = match perms.body {
+            Some(body) if parts.is_empty() => {
+                let ty = self.ty(at, body)?;
+                Some((ty, self.declare(at, "_", ty, false)))
+            }
+            _ => None,
+        };
+        let kept = match perms.kept {
+            Some(kept) if parts.is_empty() => Some(self.ty(at, kept)?),
+            _ => None,
+        };
         Ok(t::UsingHead {
+            kept,
+            needs: self.ty(at, perms.needs)?,
+            needs_mut: self.ty(at, perms.needs_mut)?,
+            holds: self.ty(at, perms.holds)?,
+            body,
             place,
             scope: self.impl_ref(at, evidence)?,
             exclusive,

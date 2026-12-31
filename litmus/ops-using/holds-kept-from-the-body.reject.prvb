@@ -1,0 +1,30 @@
+//~ question: Can the body use what its block holds?
+//~ spec: ops.using.needs
+
+use std::lifetime::Scope;
+use std::logical::ModelOf;
+
+pub struct Quiet { n: u32 }
+impl Scope for Quiet {
+    type Key = Nat;
+    type Inside<k: Nat> = u32;
+    type Held<k: Nat> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = Suspend;
+    logic fn entered<k: Nat>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === s.n }
+    fn enter(&self) -> (k: Nat, x: u32) needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.n)) { (0, self.n) }
+    fn exit<k: Nat>(&self) needs(_h: (), &Needs, &mut NeedsMut, &mut Holds) {}
+}
+
+fn wait() needs(&mut Suspend) {}
+
+fn f(q: &Quiet) -> u32 needs(&mut Suspend) {
+    using q as x {
+        wait(); //~ error[P0224]: is held by the `using` block
+        x
+    }
+}
+
+fn main() {}

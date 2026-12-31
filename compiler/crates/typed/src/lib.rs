@@ -1655,6 +1655,22 @@ pub struct UsingHead {
     /// The local that is what is held while inside, which calls in the body
     /// that need it are passed (`ops.using.deed`).
     pub pin: LocalId,
+    /// The permissions entering and leaving are lent, found as the block
+    /// starts (`ops.using.needs`): by `&`, by `&mut`, and by `&mut` with the
+    /// block holding them in between. Only of a head without `parts`.
+    pub needs: TyId,
+    pub needs_mut: TyId,
+    pub holds: TyId,
+    /// Of a scope entered during a period, the type of what entering gives
+    /// the body, and the local that is it, which calls in the body may only
+    /// borrow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<(TyId, LocalId)>,
+    /// The type of what entering hands on to leaving, of a scope entered
+    /// during a period (`ops.using.kept`). No name in the source stands for
+    /// the value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<TyId>,
     /// A tuple of scopes is entered as its components, left to right
     /// (`gen.scope.tuple`): each one's head, with its own key and held
     /// value, `key` being the tuple of their keys. Empty for any other
