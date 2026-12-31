@@ -9835,6 +9835,22 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// A declaration at arguments of which one has bytes, where the parameter
+    /// is declared `Phantom` (`Kernel.isMisgiven`, `types.class.phantom`).
+    pub(super) fn misgiven(&self, st: &mut Store, t: &Ty) -> bool {
+        let Ty::Named { name, args, .. } = t else {
+            // Only an associated type stands for another one.
+            let is = self.norm_ty(st, t);
+            return matches!(is, Ty::Named { .. }) && self.misgiven(st, &is);
+        };
+        let params = declared(&self.program.structs, name)
+            .map(|d| &d.type_params)
+            .or_else(|| declared(&self.program.enums, name).map(|d| &d.type_params));
+        params.is_some_and(|ps| {
+            (ps.iter().zip(args.iter())).any(|(q, t)| q.phantom && !self.phantom(st, t))
+        })
+    }
+
     /// The type is a `Merged`, holds one, or may
     /// (`Kernel.isLentOnly`, `core.check.merged`): its places are only lent.
     pub(super) fn lent_only(&self, st: &mut Store, t: &Ty) -> bool {

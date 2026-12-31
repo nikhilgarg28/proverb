@@ -7019,23 +7019,44 @@ fn function(
         .chain([n])
         .flat_map(where_predicates)
     {
-        if let Some(receiver) = pred.children().find(|c| is_type_node(c.kind()))
-            && pred
-                .child(K::Bounds)
-                .into_iter()
-                .flat_map(|b| b.children())
-                .filter(|b| b.kind() == K::Bound)
-                .any(|b| {
-                    b.child(K::PathType)
-                        .and_then(last_segment)
-                        .and_then(|seg| std_name(lower.reader.def(file, seg.index())))
-                        .is_some_and(|(name, _, _)| name == "Copy")
-                })
-        {
-            let ty = lower.ty(receiver);
-            if matches!(lower.interner.kind(ty), Kind::Associated(..)) {
-                projected_copy.push(ty);
+        let Some(receiver) = pred.children().find(|c| is_type_node(c.kind())) else {
+            continue;
+        };
+        let reader = lower.reader;
+        let classes = (pred.child(K::Bounds).into_iter())
+            .flat_map(|b| b.children())
+            .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
+            .filter_map(|b| {
+                let last = b.child(K::PathType).and_then(last_segment)?;
+                let (name, _, _) = std_name(reader.def(file, last.index()))?;
+                Some((b, name))
+            });
+        for (bound, name) in classes {
+            if !matches!(name, "Copy" | "Discard" | "Send" | "Phantom") {
+                continue;
             }
+            let ty = lower.ty(receiver);
+            if !matches!(lower.interner.kind(ty), Kind::Associated(..)) {
+                continue;
+            }
+            if name == "Copy" {
+                projected_copy.push(ty);
+                continue;
+            }
+            lower.diags.push((
+                file,
+                Diagnostic::new(
+                    codes::GENERIC_REQUIREMENT,
+                    format!("a `where` clause cannot ask for `{name}` of an associated type"),
+                    bound.span(),
+                    "only `Copy` can be asked for here",
+                )
+                .help(if name == "Phantom" {
+                    "write the bound where the trait declares the type, `type Name: Phantom;`".into()
+                } else {
+                    format!("the type has it if its trait declares it without `?{name}`")
+                }),
+            ));
         }
     }
     let mut bounds = bounds.clone();

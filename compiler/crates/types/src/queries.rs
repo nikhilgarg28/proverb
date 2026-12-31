@@ -2009,7 +2009,7 @@ pub(crate) fn parameter_requirements(
 }
 
 /// The classes that a declaration's parameter asks of its argument.
-fn asked(p: &Generic) -> Asked {
+pub(crate) fn asked(p: &Generic) -> Asked {
     Asked {
         copy: p.copy,
         discard: !p.maybe_linear,

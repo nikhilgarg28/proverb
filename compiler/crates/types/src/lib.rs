@@ -3654,9 +3654,10 @@ fn drop_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     out
 }
 
-/// An implementation's associated value has the classes its trait declares
-/// (`gen.assoc.discard`): it is `Copy` where the trait asks for `Copy`, and
-/// discardable unless the trait declares it `?Discard`.
+/// The types that an implementation gives have the classes that its trait
+/// declares, for its associated types (`gen.assoc.discard`) and its
+/// parameters: `Copy` where the trait asks for `Copy`, and discardable unless
+/// it declares them `?Discard`.
 fn associated_classes(
     reader: &Reader<'_>,
     sigs: &Sigs,
@@ -3680,24 +3681,30 @@ fn associated_classes(
             .inherited
             .iter()
             .map(|(name, value)| (name, *value, None));
-        for (name, value, node) in written.chain(inherited) {
-            let Some(declared) = tr.associated.iter().find(|d| d.name == *name) else {
-                continue;
+        let associated = written.chain(inherited).filter_map(|(name, value, node)| {
+            let d = tr.associated.iter().find(|d| d.name == *name)?;
+            let asked = queries::Asked {
+                copy: d.copy,
+                discard: d.discard,
+                send: d.send,
+                literal: false,
+                phantom: d.phantom,
+                logical: d.logical,
             };
+            Some((name, value, node, asked, d.node))
+        });
+        let arguments = (tr.generics.iter())
+            .zip(imp.interface_args.iter().flatten())
+            .filter(|(g, _)| g.kind == GenericKind::Type)
+            .map(|(g, t)| (&g.name, *t, None, queries::asked(g), g.decl));
+        for (name, value, node, asked, declared) in associated.chain(arguments) {
             let missing = queries::associated_value_classes(
                 reader,
                 sigs,
                 &sigs.interner,
                 (imp.file, &imp.generics, &imp.bounds),
                 value,
-                queries::Asked {
-                    copy: declared.copy,
-                    discard: declared.discard,
-                    send: declared.send,
-                    literal: false,
-                    phantom: declared.phantom,
-                    logical: declared.logical,
-                },
+                asked,
             );
             // what the trait solver cannot represent is left to the core
             let failure = match missing {
@@ -3738,7 +3745,7 @@ fn associated_classes(
                 .then(|| send::why_declared(reader, sigs, &imp.generics, value))
                 .flatten();
             let d = d.noted(lacks);
-            let at = reader.node(tr.file, declared.node).span();
+            let at = reader.node(tr.file, declared).span();
             let d = if tr.file == imp.file {
                 d.also(at, "declared here")
             } else {

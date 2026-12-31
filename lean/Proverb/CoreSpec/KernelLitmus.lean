@@ -3490,6 +3490,19 @@ def permStructCases : List TraitCase :=
   let wrap (bounded : Bool) : StructDecl :=
     { name := "Wrap", typeParams := [{ name := "T", phantom := bounded }], fields := [("v", .param "T")],
       plain := true, phantom := true }
+  let byte : Const := .int 1 8 false false
+  -- `fn main() -> Hold<T> { Hold { v: arg } }`, and the same with a union
+  let hold (name : String) (phantom : Bool) (T : Ty) (arg : Const) (expect : String) : TraitCase :=
+    let ty : Ty := .named "Hold" [T] [] []
+    { name, sig := { ret := .owned ty }, expect
+      structs := [{ name := "Hold", typeParams := [{ name := "T", phantom }], fields := [("v", .param "T")], plain := true }]
+      body := .var "r" ty (.assign (loc "r") (.struct ty [("v", .const arg)] []) (.ret (.move (loc "r")) [])) }
+  let lie (name : String) (phantom : Bool) (T : Ty) (arg : Const) (expect : String) : TraitCase :=
+    let ty : Ty := .named "Lie" [T] [] []
+    { name, sig := { ret := .owned ty }, expect
+      enums := [{ name := "Lie", typeParams := [{ name := "T", phantom }], plain := true, union := true,
+                  variants := [("Here", [.param "T"]), ("Away", [])] }]
+      body := .var "r" ty (.assign (loc "r") (.variant ty "Here" [.const arg] []) (.ret (.move (loc "r")) [])) }
   [ { name := "a struct built in its own module", sig := build (some "perm"), body := buildBody,
       expect := "ok", structs := [tok] },
     { name := "a struct built in a descendant of its module", sig := build (some "perm::inner"),
@@ -3536,7 +3549,13 @@ def permStructCases : List TraitCase :=
     { name := "an enum declared Phantom with a runtime payload", sig := {}, body := unitBody,
       expect := "types.class.phantom", enums := [one [("Only", [u8])]] },
     keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",
-    keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom" ]
+    keepCase "a parameter bounded Phantom at a runtime type" u8 (.int 1 8 false false) "types.class.phantom",
+    hold "a struct built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
+    hold "a struct built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    hold "a struct built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok",
+    lie "a union built at a Phantom type for a parameter bounded Phantom" true (.tuple []) .unit "ok",
+    lie "a union built at a runtime type for a parameter bounded Phantom" true u8 byte "types.class.phantom",
+    lie "a union built at a runtime type for a parameter not bounded Phantom" false u8 byte "ok" ]
 
 /-- Transport by proved equality (`logic.transport`): `struct Tag<; i> { b:
 bool }`, `struct Dep<; i> { b: bool, f: i = i -> Nat }`, whose snapshot's

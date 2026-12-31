@@ -74,6 +74,8 @@ structure Oracle (Tm LT : Type) where
   levelsOk : List (String × LT) → List (TyParam Tm LT) → List (CTy Tm LT) → Bool
   /-- `Decls.lentOnly`. -/
   lentOnly : CTy Tm LT → Bool := fun _ => false
+  /-- `Decls.misgiven`. -/
+  misgiven : CTy Tm LT → Bool := fun _ => false
   memberBounds : List (String × LT) → Target Tm LT → Bool
   /-- Whether an instantiated logical component is a proof. -/
   proofType : List (String × LT) → LT → Bool
@@ -1374,6 +1376,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     let some fs := D.fieldsOf ty | throw (err "core.syntax.statements" "not a struct type")
     need (!O.sealedFrom ty S.module) (err "perm.struct" "the struct is sealed: it is built only in its own module")
     need (!O.lentOnly ty) (err "core.check.merged" "a type that is only lent has no values")
+    need (!O.misgiven ty)
+      (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
     need ((fs.filter fun e => !e.2.isLogical).map Prod.fst == rf.map Prod.fst)
       (err "core.syntax.statements" "the runtime fields given are not the struct's")
     need ((fs.filter fun e => e.2.isLogical).map Prod.fst == lf.map Prod.fst)
@@ -1393,6 +1397,8 @@ def rval (S : State Tm LT) (dest : CTy Tm LT) : RVal Tm LT → M Tm LT (CTy Tm L
     pure (ty, K.struct ty ((rf.map Prod.fst).zip ts ++ lf), S1)
   | .variant ty v os lts => do
     need (ty != .bool) (err "core.syntax.statements" "a bool is a constant")
+    need (!O.misgiven ty)
+      (err "types.class.phantom" "a type argument bounded Phantom has a runtime representation")
     let some Us := payloadOf D ty v | throw (err "core.syntax.statements" s!"no variant {v}")
     let (Ts, ts, S1) ← operands K D O S os
     let runtime := Us.filter fun U => !U.isLogical

@@ -9917,13 +9917,29 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
     for (code, pos) in defaultErrors w sc (s.generics.size - own) s.bounds s.traitOwner.isSome do
       out := out.modify s.file fun r => {r with errors := r.errors.push (code, w.files[s.file]!.src.line pos)}
-  -- an implementation's associated value has the classes its trait
+  -- an implementation's associated type has the classes its trait
   -- declares for it (`gen.assoc.discard`)
   for i in w.instances do
     let some (tfi, tdecl) := w.locate i.application.key | continue
     let ttf := w.files[tfi]!
-    let some titems := ttf.src.child tdecl "ItemList" | continue
     let f := w.files[i.file]!.src
+    -- so has each type that it gives for a parameter of the trait
+    let own : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
+    for (g, ty) in (genericsOf w tfi tdecl).zip i.application.arguments do
+      if g.kind != .type || hasLogicalIndices w ty then continue
+      let phantom := Queries.namesClass w tfi g.boundNodes "Phantom" &&
+        Queries.phantomType w (Queries.phantomParams w own) ty == some false
+      let asked : Queries.Asked := {
+        copy := Queries.namesClass w tfi g.boundNodes "Copy"
+        discard := !Queries.waives w tfi g.boundNodes "Discard"
+        send := !Queries.waives w tfi g.boundNodes "Send"}
+      let missing := match Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[]
+          <|> Queries.checkRequirements w own (boundsOf w own) [(ty, asked)] #[] (definedClasses := false) with
+        | .ok (some (.copy _)) | .ok (some (.discard _)) | .ok (some (.send _)) => true
+        | _ => false
+      if phantom || missing then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line i.node)}
+    let some titems := ttf.src.child tdecl "ItemList" | continue
     let some items := f.child i.node "ItemList" | continue
     for m in f.nodes items do
       if f.kind m != "TypeItem" then continue

@@ -1,0 +1,12 @@
+//~ question: Is a type with bytes refused for a trait's parameter with the bound `Phantom`?
+//~ spec: types.class.phantom
+
+trait Keeps<D: Phantom> {
+    fn keep(&self, d: D) -> D { d }
+}
+
+struct Shelf { n: u32 }
+
+impl Keeps<()> for Shelf {}
+
+impl Keeps<u32> for Shelf {} //~ error[P0225]

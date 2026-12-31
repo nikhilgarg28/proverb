@@ -847,6 +847,16 @@ def namesClass (w : World) (fi : Nat) (nodes : Array Nat) (c : String) : Bool :=
       | .builtin _ n | .planned _ n => n == c
       | _ => false
 
+/-- Whether the bounds `nodes`, written in file `fi`, give up the class `c`,
+as `?Discard` does. -/
+def waives (w : World) (fi : Nat) (nodes : Array Nat) (c : String) : Bool :=
+  let tf := w.files[fi]!
+  nodes.any fun b => tf.src.has b "Question" &&
+    (((tf.src.child b "PathType").bind fun p => (segments tf.src p).1.back?).bind
+      (tf.names[·]?)).any fun
+      | .builtin _ n | .planned _ n => n == c
+      | _ => false
+
 /-- Whether an associated type is declared `Phantom`, or `Logical`. -/
 def phantomAssociated (w : World) (key member : String) : Option Bool := do
   let (fi, n) ← w.locate key

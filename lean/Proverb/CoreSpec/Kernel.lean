@@ -5471,6 +5471,15 @@ def isLentOnly (P : Program) (T : Ty) : Bool :=
   -- without either there is no such type
   (P.structs.any (·.merged) || P.traits.any (!·.lentAssocs.isEmpty)) && lentOnlyN P (normTy P T)
 
+/-- `Decls.misgiven`. -/
+def isMisgiven (P : Program) (T : Ty) : Bool :=
+  match normTy P T with
+  | .named nm Ts _ _ =>
+    let params := ((P.structs.find? (·.name == nm)).map (·.typeParams)).orElse fun _ =>
+      (P.enums.find? (·.name == nm)).map (·.typeParams)
+    ((params.getD []).zip Ts).any fun (q, T) => q.phantom && !isPhantom P T
+  | _ => false
+
 /-- How many nodes an associated type in the table may have, how many of
 them a declaration may reach, and how many are looked up one from the other.
 A declaration that names itself with arguments that grow would go on without
@@ -5565,7 +5574,7 @@ def isSend (P : Program) (t : Ty) : Bool :=
 /-- The type has the classes the parameter `q` asks for
 (`core.check.instance`). -/
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
-  q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
+  q.const || ((!q.phantom || isPhantom P t) && (!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
@@ -6185,6 +6194,7 @@ def decls (P : Program) : Decls KTm KTy where
   merged := mergedOf P
   sides := sidesOf P
   lentOnly T := isLentOnly P T = true
+  misgiven T := isMisgiven P T = true
   classes q T := hasClasses P q T = true
   exact L T := hasExact P L T = true
   norm := normTy P
@@ -6274,6 +6284,7 @@ def oracle (P : Program) : Oracle KTm KTy where
   phantom := isPhantom P
   unsized := isUnsized P
   lentOnly := isLentOnly P
+  misgiven := isMisgiven P
   classes := hasClasses P
   exact := hasExact P
   norm := normTy P
