@@ -50,15 +50,20 @@ impl Allocator for Counted {
     {
         let mut malloc = Malloc {};
         record(1);
-        if size > 4096 { None } else { match malloc.alloc(size, align) {
-            None => None,
-            Some((a, n, raw, h)) => {
-                let from: @(raw.ticket.issuer() === Malloc::id()) = _;
-                let ours: @(raw.ticket.issuer() === <Counted as Allocator>::id()) = trans(from, sym(Counted::id_is()));
-                let sized: @(n === size && raw.bytes.align() >= align) = _;
-                Some((a, n, raw, _))
+        if size > 4096 {
+            None
+        } else {
+            match malloc.alloc(size, align) {
+                None => None,
+                Some((a, n, raw, h)) => {
+                    let from: @(raw.ticket.issuer() === Malloc::id()) = _;
+                    let ours: @(raw.ticket.issuer() === <Counted as Allocator>::id()) =
+                        trans(from, sym(Counted::id_is()));
+                    let _sized: @(n === size && raw.bytes.align() >= align) = _;
+                    Some((a, n, raw, _))
+                }
             }
-        } }
+        }
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
@@ -71,7 +76,6 @@ impl Allocator for Counted {
         malloc.free(raw)
     }
 }
-
 
 fn numbers() needs(&Heap, &Abort, &Globals, &mut Counted) {
     let mut v: Vec<u32, Counted> = Vec::new();
@@ -88,7 +92,7 @@ fn numbers() needs(&Heap, &Abort, &Globals, &mut Counted) {
     }
     assert(v.reserve(2000).is_err());
     assert(v.capacity() == cap && events() == 2 && v.len() == 10);
-    for i in 0usize..10 {
+    for i in 0..v.len() {
         assert(v[i] == u32::truncate(i));
     }
     let Some(last) = v.pop() else { abort() };
@@ -141,6 +145,7 @@ fn growth() needs(&Heap, &Abort, &Globals, &mut Counted) {
         if i == 0 { assert(v.capacity() == 1); }
     }
     assert(v.len() == 1000 && v[999] == 999);
+    // At most eleven allocations and ten old blocks released.
     assert(events().wrapping_sub(start) <= 10011);
     v.clear();
     v.deinit();
