@@ -1,0 +1,11 @@
+[package]
+name = "crates_rust"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+regex = "1"
+serde_json = "1"
+proverb = { path = "../../needs" }

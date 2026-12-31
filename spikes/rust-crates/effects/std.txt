@@ -1,0 +1,56 @@
+# What functions of Rust's std do, for those whose body std doesn't ship, and
+# for those that touch the system. The longest path that fits counts.
+#
+# Written from what these functions are known to do, NOT checked against std's
+# source, which the toolchain here doesn't have. So every line is trusted.
+# A function that isn't here and has no body is "can't tell". `!` before a path:
+# the line counts even if there is a body. `format`: calls formatting functions.
+# `drop-dyn`: drops something behind a `dyn`. `Waits`: may stop the thread for long.
+#
+# `core` has no heap, no threads and no system: it can only compute, end the
+# program, or call what it is given
+core::* Abort
+core::fmt::* Abort format
+core::io::error::* Abort format drop-dyn
+# `alloc` adds the heap
+alloc::* Heap Abort
+alloc::fmt::* Heap Abort format
+alloc::io::* Heap Abort drop-dyn
+alloc::alloc::{extern#0}::__rust_dealloc nothing
+alloc::alloc::{extern#0}::__rust_no_alloc_shim_is_unstable_v2 nothing
+hashbrown::* Heap Abort
+# `std` is the system: one by one
+std::process::abort Abort
+std::thread::local::panic_access_error Abort
+std::panicking::panic_count::is_zero_slow_path Globals
+std::sys::random::hashmap_random_keys Host Abort
+std::sys::pal::unix::sync::mutex::{impl#0}::init Abort
+std::sys::pal::unix::sync::mutex::{impl#0}::try_lock nothing
+std::sys::pal::unix::sync::mutex::{impl#0}::unlock nothing
+std::sys::pal::unix::sync::mutex::{impl#0}::lock Deadlock Waits Abort
+std::sys::pal::unix::sync::mutex::{impl#4}::drop nothing
+!core::io::error::{impl#3}::is_interrupted nothing
+libc::unix::{extern#1}::free nothing
+std::fs::* Host Waits Heap Abort
+std::io::* Host Waits Deadlock Heap Abort
+std::env::* Host Deadlock Waits Heap Abort
+std::time::* Host Abort
+std::time::{impl#5}::sub Abort
+std::sys::env::* Host Deadlock Waits Heap Abort
+std::sys::stdio::* Host Waits
+std::sys::sync::rwlock::queue::{impl#3}::lock_contended Deadlock Waits Heap Abort
+std::sys::sync::rwlock::queue::{impl#3}::read_unlock_contended nothing
+std::sys::sync::thread_parking::darwin::{impl#2}::unpark nothing
+std::sys::sync::thread_parking::darwin::{impl#3}::drop nothing
+std::thread::thread::{impl#1}::park* Deadlock Waits
+std::sync::mpmc::context::{impl#0}::new Heap Abort Globals
+std::thread::functions::sleep Waits
+std::thread::functions::yield_now nothing
+std::sys::thread::unix::{impl#2}::new Spawn Heap Abort
+std::sys::thread::unix::{impl#3}::drop nothing
+std::sys::thread_local::destructors::list::register Globals Heap Abort
+std::thread::id::{impl#0}::new Globals Abort
+std::thread::thread::{impl#1}::new Heap Abort
+std::thread::scoped::* Globals Abort
+std::thread::spawnhook::* Globals Heap Abort drop-dyn
+std::sys::sync::mutex::pthread::{impl#1}::drop nothing

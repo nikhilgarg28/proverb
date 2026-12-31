@@ -1,0 +1,10 @@
+use tokio::{sync::*, io::*, net::*, task::*};
+pub type Give = mpsc::Sender<u32>; pub type Take = mpsc::Receiver<u32>;
+pub type GiveAny = mpsc::UnboundedSender<u32>; pub type TakeAny = mpsc::UnboundedReceiver<u32>;
+pub type Room = mpsc::Permit<'static, u32>;
+pub type One = oneshot::Sender<u32>; pub type OneBack = oneshot::Receiver<u32>;
+pub type Shout = broadcast::Sender<u32>; pub type Hear = broadcast::Receiver<u32>;
+pub type Set = watch::Sender<u32>; pub type Watch = watch::Receiver<u32>;
+pub type Lock = Mutex<u32>; pub type Shared = RwLock<u32>; pub type Once = OnceCell<u32>;
+pub type Join = JoinHandle<u32>; pub type Joins = JoinSet<u32>;
+pub type Reader = BufReader<TcpStream>; pub type Writer = BufWriter<TcpStream>; pub type Rows = Lines<BufReader<TcpStream>>;

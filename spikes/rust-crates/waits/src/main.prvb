@@ -1,0 +1,65 @@
+use rust::{Numbers, channel, same};
+use rust::pages::{Client, FetchError, Server};
+use std::mem::drop;
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Current, Deadlock, Job, Spawn, Suspend, ThreadId, spawn};
+
+fn check(ok: bool) needs(&Abort) {
+    if !ok { abort() }
+}
+
+// Adds up what comes through Tokio's channel until nobody can send any more.
+#[derive(!Discard)]
+struct Sum { from: Numbers, abort: Abort, heap: Heap, globals: Globals, spawn: Spawn, deadlock: Deadlock }
+
+impl Job for Sum {
+    type Output = u32;
+
+    fn run<t: ThreadId>(self) -> u32 needs(&Current<t>, &mut Suspend) {
+        let Sum { from, abort: _abort, heap: _heap, globals: _globals, spawn: _spawn, deadlock: _deadlock } = self;
+        let mut from = from;
+        let mut sum = 0u32;
+        loop {
+            match from.recv() {
+                Some(n) => { sum = sum.wrapping_add(n); }
+                None => break,
+            }
+        }
+        sum
+    }
+}
+
+fn main() -> u32 needs(mut a: Abort, mut h: Heap, mut g: Globals, mut s: Spawn, mut d: Deadlock, &mut Suspend) {
+    let server = match Server::start() { Ok(server) => server, Err(_) => abort() };
+    let mut client = Client::new(server.port(), 5000);
+    match client.fetch("hello") {
+        Ok(text) => check(same(&text.as_str(), "HELLO")),
+        Err(_) => abort(),
+    }
+    check(client.length("four") == 4);
+    check(client.boxed("x"));
+    check(client.older(4999) && !client.older(5000));
+    match client.later(4).wait() { Ok(n) => check(n == 5), Err(_) => abort() }
+    check(client.remember("again").len() == 5);
+    let hasty = Client::new(server.port(), 5);
+    match hasty.fetch("hello") {
+        Err(FetchError::TooSlow(ms)) => check(ms == 5),
+        _ => abort(),
+    }
+    // one thread waits in Rust while the other sends
+    let (give, from) = channel(2);
+    let sum = Sum { from, abort: a.duplicate(), heap: h.duplicate(), globals: g.duplicate(), spawn: s.duplicate(), deadlock: d.duplicate() };
+    let adding = match spawn(sum) {
+        Ok(t) => t,
+        Err(sum) => { let Sum { from, .. } = sum; drop(from); abort() }
+    };
+    let mut i = 0u32;
+    while i < 100 {
+        match give.send(i) { Ok(_) => {}, Err(_) => abort() }
+        i = i.wrapping_add(1);
+    }
+    drop(give);
+    check(adding.join() == 4950);
+    0
+}

@@ -1,0 +1,105 @@
+use rust::{Counts, Rust, Str, is_match, owned, parse, point, same};
+use rust::regex::Regex;
+use rust::serde_json::Value;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+fn check(ok: bool) needs(&Abort) {
+    if !ok { abort() }
+}
+
+fn regex(pattern: &str) -> Regex needs(&Rust) {
+    match Regex::new(&pattern) { Ok(r) => r, Err(_) => abort() }
+}
+
+// The matches borrow from both the pattern and the text.
+fn digits<r: Lifetime, h: Lifetime>(re: Ref<r, Regex>, text: Ref<h, str>) -> usize
+    needs(&Alive<r>, &Alive<h>, &Rust)
+{
+    let mut found = Regex::find_iter(re, text);
+    let mut n = 0usize;
+    loop {
+        match found.next() {
+            None => break,
+            Some(m) => { n = n.wrapping_add(m.as_str().get().len()); }
+        }
+    }
+    n
+}
+
+fn count_words<h: Lifetime>(text: Ref<h, str>, counts: &mut Counts) needs(&Alive<h>, &Rust) {
+    let re = regex("[a-z]+");
+    using re.lend() as r {
+        let mut found = Regex::find_iter(r, text);
+        loop {
+            match found.next() {
+                None => break,
+                Some(m) => {
+                    let word = owned(&m.as_str().get());
+                    let n = match counts.get(&word.as_str()) { Some(n) => n, None => 0 };
+                    let _ = counts.insert(word, n.wrapping_add(1));
+                }
+            }
+        }
+    }
+}
+
+// no `Deadlock` and no `Spawn`
+fn matches(re: &Regex, text: &str) -> bool needs(&Abort, &Heap, &Globals) { is_match(&re, &text) }
+
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    // regex
+    let re = regex("[0-9]+");
+    check(re.is_match("abc 12") && !re.is_match("abc"));
+    check(matches(&re, "abc 12") && !matches(&re, "abc"));
+    match Regex::new("(") {
+        Ok(_) => abort(),
+        Err(e) => check(e.to_string().len() > 10),
+    }
+    using (re.lend(), "a1 b22 c333".lend()) as (r, h) {
+        check(digits(r, h) == 6);
+        match r.*.find(h) {
+            Some(m) => check(m.start() == 1 && m.end() == 2),
+            None => abort(),
+        }
+        let out = r.*.replace_all(h, "#");
+        check(same(&out.text(), "a# b# c#"));
+    }
+
+    // serde_json
+    let value = match parse("{\"name\": \"Ada\", \"born\": 1815, \"tags\": [true, 2.5]}") {
+        Ok(v) => v,
+        Err(_) => abort(),
+    };
+    using value.lend() as v {
+        match serde_name(v) { Some(n) => check(same(&n.get(), "Ada")), None => abort() }
+        match Value::get(v, "born") {
+            Some(born) => check(born.as_i64() == Some(1815)),
+            None => abort(),
+        }
+        match Value::get(v, "tags") {
+            Some(tags) => match tags.get_usize(1) {
+                Some(x) => match x.as_f64() { Some(f) => check(f.to_bits() == 2.5f64.to_bits()), None => abort() },
+                None => abort(),
+            },
+            None => abort(),
+        }
+    }
+    match parse("[1, 2") {
+        Ok(_) => abort(),
+        Err(e) => check(e.line() == 1 && e.is_eof()),
+    }
+    check(same(&point(3, 4).to_string().as_str(), "{\"x\":3,\"y\":4}"));
+
+    // HashMap<String, u32>, from Rust's std
+    let mut counts = Counts::new();
+    using "to be or not to be".lend() as h { count_words(h, &mut counts); }
+    check(counts.len() == 4);
+    0
+}
+
+fn serde_name<k: Lifetime>(v: Ref<k, Value>) -> Option<Str<k>> needs(&Alive<k>, &Rust) {
+    match Value::get(v, "name") { Some(name) => name.as_str(), None => None }
+}

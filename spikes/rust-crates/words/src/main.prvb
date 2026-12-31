@@ -1,0 +1,94 @@
+use rust::{BookEachCall, Rust, same};
+use rust::wordbook::{Book, Filter, LoadError, Span, overlap, shout};
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+fn check(ok: bool) needs(&Abort) {
+    if !ok { abort() }
+}
+
+fn fruit() -> Book needs(&Rust) {
+    let mut book = Book::new();
+    let _ = book.add("pear");
+    let _ = book.add("fig");
+    let _ = book.add("pear");
+    book
+}
+
+// Words of one length.
+struct Length { n: usize }
+impl Filter for Length {
+    fn keep(&self, word: &str) -> bool { word.len() == self.n }
+}
+
+// Adds up what Rust passes to a closure.
+struct Sum { of: u32 }
+impl BookEachCall for Sum {
+    fn call(&mut self, word: &str, n: u32) { if word.len() > 0 { self.of = self.of.wrapping_add(n); } }
+}
+
+// A Rust iterator that borrows from `book`.
+fn total<k: Lifetime>(book: Ref<k, Book>) -> u32 needs(&Alive<k>, &Rust) {
+    let mut words = Book::iter(book);
+    let mut sum = 0u32;
+    loop {
+        match words.next() {
+            None => break,
+            Some((word, n)) => { if word.get().len() > 0 { sum = sum.wrapping_add(n); } }
+        }
+    }
+    sum
+}
+
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    let mut book = fruit();
+    check(book.len() == 2);
+    check(book.count("pear") == Some(2));
+    check(book.count("plum") == None);
+
+    // the errors of `load` are an ordinary enum here
+    match Book::load("apple 3\nbad") {
+        Err(LoadError::BadCount(line)) => check(line == 2),
+        _ => abort(),
+    }
+    match Book::load("apple 3") {
+        Ok(more) => book.merge(more),
+        Err(_) => abort(),
+    }
+    check(book.count("apple") == Some(3));
+
+    // Rust calls Proverb
+    let three = Length { n: 3 };
+    book.add_all("a fig and a plum", &three);
+    check(book.count("fig") == Some(2) && book.count("and") == Some(1) && book.count("plum") == None);
+
+    using book.lend() as b {
+        check(total(b) == 8);
+        let mut sum = Sum { of: 0 };
+        b.*.each(&mut sum);
+        check(sum.of == 8);
+        match Book::longest(b) {
+            Some(word) => check(same(&word.get(), "apple")),
+            None => abort(),
+        }
+    }
+
+    // Rust keeps this text, so it takes a `String` and no `&str`
+    book.note(shout("kept"));
+    check(book.count("KEPT") == Some(1));
+
+    let copy = book.clone();
+    let _ = book.add("new");
+    check(copy.len() == 5 && book.len() == 6);
+
+    let late = Span { start: 3, end: 9 };
+    match overlap(Span { start: 1, end: 5 }, &late) {
+        Some(both) => check(both.start == 3 && both.end == 5),
+        None => abort(),
+    }
+    let loud = shout("hey");
+    check(same(&loud.as_str(), "HEY"));
+    0
+}

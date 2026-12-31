@@ -1,0 +1,11 @@
+[package]
+name = "rust-bridge"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Lets a Proverb program use Rust crates: asks rustc what it uses, and prints both sides of the bridge"
+
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true
