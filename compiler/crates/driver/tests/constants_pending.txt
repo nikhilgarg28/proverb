@@ -62,8 +62,6 @@ parameter-values-differ.reject.json
 parameter-values.accept.json
 projected-constant-elsewhere.accept.json
 proof-as-parameter.reject.json
-proof-false.reject.json
-proof.accept.json
 size-behind-pointer-of-parameter.accept.json
 size-chain.accept.json
 size-circle-hidden-call.reject.json
