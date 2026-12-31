@@ -1,0 +1,2 @@
+struct N { x: u32, y: u32 }
+fn l1(c: bool, n: N) -> N { let mut n = n; loop { n.x = 1; if c { break; } else { } } n }

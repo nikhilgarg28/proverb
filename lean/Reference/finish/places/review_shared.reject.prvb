@@ -1,0 +1,2 @@
+struct N { x: u32, y: u32 }
+fn f(n: &N) { n.x = 3; }

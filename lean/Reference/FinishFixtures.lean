@@ -248,7 +248,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       if ← eat ";" then return .statement a (← block result outer)
       want "}"
       return .ret a
-    let value ← atom result
+    let value ← atom result true
     want ";"
     return .assign x value (← block result outer) path
   | x :: "=" :: _ =>

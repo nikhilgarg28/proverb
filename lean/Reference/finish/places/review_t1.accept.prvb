@@ -1,0 +1,5 @@
+struct G { n: u32 }
+impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
+fn eat(g: G) {}
+fn pass(g: G) -> G { g }
+fn t1(c: bool, g: G) { if c { eat(pass(g)); } else { } }

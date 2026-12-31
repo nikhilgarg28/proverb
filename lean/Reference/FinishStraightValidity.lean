@@ -389,7 +389,7 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
   | prepare : BodyValid K h p (constructionNames steps ++ live) next rest →
-      Build.Checked (constructAt p rest steps) body →
+      Build.Checked (consumeAt p rest steps) body →
       BodyValid K h p live (.prepare steps next) body
   | unpack : BodyValid K h p live next rest →
       BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)

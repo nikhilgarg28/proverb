@@ -380,7 +380,11 @@ def valuesLocal : Rule (SourceInput T L) (SourceAnswer T L) where
     | .place .. => {checks := [("place availability",false)]}
     | .assignLocal x =>
       let b := i.old.binding x
-      {checks := [("assignment permitted", b.mutable || b.assigned == .onNoPath)]}
+      let writable := match i.old.flow.lookup x with
+        | some ⟨_,.lent exclusive,_⟩ => exclusive
+        | some ⟨_,.owned,_⟩ => b.mutable || b.assigned == .onNoPath
+        | _ => false
+      {checks := [("assignment permitted",writable)]}
     | _ => {}
 
 -- spec: values.open.assign
@@ -682,6 +686,8 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
 -- Evaluate children before packing. A saved operand is consumed exactly
 -- once, even when its field occurs out of declaration order.
 inductive Construction (T L : Type) where
+  | clearPart (place : Place T L)
+  | dropSaved (name target : String)
   | openPart (place : Place T L)
   | closePart (place : Place T L)
   | putPart (place : Place T L) (ty : CTy T L) (value : Operand T L)
@@ -698,7 +704,7 @@ inductive Plan (T L : Type) where
   | ret (o : Operand T L) (exits : List (Cleanup T L))
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
-  | store (x : String) (ty : CTy T L) (o : Operand T L) (overwrite : Bool) (dropFn : Option String) (next : Plan T L)
+  | store (steps : List (Construction T L)) (next : Plan T L)
   | bindCall (x : String) (ty : CTy T L) (c : Call T L) (o : Operand T L) (next : Plan T L)
   | call (c : Call T L) (o : Operand T L) (next : Plan T L)
   | result (c : Call T L) (o : Operand T L) (ty : CTy T L) (exits : List (Cleanup T L))
@@ -729,12 +735,14 @@ def Selected.wrap (a : Selected T L) (k : Plan T L) :=
   | some (.inl x) => .unpack x k
   | some (.inr steps) => .prepare steps k
 
-def Selected.save (a : Selected T L) (x : String) : List (Construction T L) :=
-  let before := match a.setup with
+def Selected.steps (a : Selected T L) : List (Construction T L) :=
+  match a.setup with
     | none => []
     | some (.inl root) => [.unpack root]
     | some (.inr steps) => steps
-  before ++ [.save x a.ty a.op]
+
+def Selected.save (a : Selected T L) (x : String) : List (Construction T L) :=
+  a.steps ++ [.save x a.ty a.op]
 
 structure Children (T L : Type) where
   steps : List (Construction T L)
@@ -839,8 +847,6 @@ def focus (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L
       else
         if let .moved := c then
           RuleSite.check .source p ["moved field destination"] ⟨.assignField "$owner" f,w,here⟩ rules
-        else if isPartial c then
-          discard (whole rules w (focused s ⟨ty,owner.access,c⟩) p "$owner")
         pure ({ty,old := c,root := dest.elim .moved Content.whole} : Focus T L)
     | _::_ => do
       if let .moved := c then RuleSite.check .source p ["initialized field"] input rules
@@ -864,6 +870,30 @@ private def dropOnReplace (w : World) (ty : CTy T L) : Option String :=
   match ty with
   | .named t [] [] [] => if w.cleanup ty then some (glue t) else none
   | _ => none
+
+-- Core replace requires a whole destination. For an open destination,
+-- move out just the parts needing cleanup, then clear the discardable
+-- remainder. The saved parts drop only after the new value is installed.
+private def storeSteps (w : World) (p : String) (v : Selected T L) (place : Place T L)
+    (a : Focus T L) : Build (List (Construction T L)) := do
+  let put := fun op old => Construction.putPart place a.ty op old
+  match a.old with
+  | .moved => return v.steps ++ a.before ++ [put v.op none] ++ a.after
+  | .whole _ =>
+    let old := some ("$old." ++ p,dropOnReplace w a.ty)
+    return v.steps ++ a.before ++ [put v.op old] ++ a.after
+  | .opened .. =>
+    let rhs := "$rhs." ++ p
+    let mut steps := v.save rhs ++ a.before
+    let mut drops := []
+    for ((fields,target),i) in (partDrops w a.ty a.old).zipIdx do
+      let some ty := fields.foldlM (fun t f => do (← w.fields t).lookup f) a.ty
+        | return ← RuleSite.modelError .source p "old field type"
+      let name := "$old." ++ p ++ "." ++ toString i
+      steps := steps ++ [.save name ty (.move (fields.foldl Place.field place))]
+      drops := drops ++ [Construction.dropSaved name target]
+    return steps ++ [.clearPart place,put (savedChild w a.ty rhs) none] ++ a.after ++ drops
+  | _ => .blocked (src p "values.open.assign") "assignment to non-record open content"
 
 mutual
 def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L) (p : String)
@@ -1158,36 +1188,27 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     let next := {s with flow := t}
     let (rest,u) ← k (next.setBinding x ⟨m,.onNoPath⟩)
     return (.declare x ty.core rest,u)
-  | .assign x a k fs@(_::_) => do
+  | .assign x rhs k fields => do
     let key := src p "values.open.assign"
-    let v ← select K rules w s p a
+    RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
+    let v ← select K rules w s p rhs
     let some owner := v.after.lookup x | return ← RuleSite.modelError .source p "typed destination"
-    if let .moved := owner.content then
-      return ← .blocked key (if s.uninitialized x then "field assignment on uninitialized local"
-                              else "field assignment under moved-out root")
-    RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
-    let a ← focus K rules w {s with flow := v.after} p (some v.value) (.loc x) owner fs
-    let flow := (v.after.setContent x a.root).forget (fieldPath x fs)
-    let (rest,u) ← k {s with flow, writes := x::s.writes}
-    let old := match a.old with
-      | .whole _ => some ("$old." ++ p,dropOnReplace w a.ty)
-      | _ => none
-    let store := Construction.putPart (projected x fs) a.ty v.op old
-    return (v.wrap (.prepare (a.before ++ [store] ++ a.after) rest),u)
-  | .assign x a k [] => do
-    RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
-    let v ← select K rules w s p a
-    let some ⟨ty,.owned,old⟩ := v.after.lookup x
-      | return ← .blocked step "assignment through a borrow"
-    let overwrite ← match old with
-      | .moved => pure false
-      | .whole _ => pure true
-      | _ => .blocked step "assembly of an open value"
-    let flow := (v.after.setContent x (.whole v.value)).forget (path x)
-    let next := {s with flow,writes := x::s.writes,joined := s.joined.filter (· != x)}
-    let (rest,u) ← k (next.setBinding x {s.binding x with assigned := .onEveryPath})
-    let dropFn := if overwrite then dropOnReplace w ty else none
-    return (v.wrap (.store x ty v.op overwrite dropFn rest),u)
+    if owner.access != .owned then return ← .blocked key "assignment through a borrow"
+    let a ← match fields with
+      | [] => pure ({ty := owner.ty,old := owner.content,root := .whole v.value} : Focus T L)
+      | _::_ => do
+        if let .moved := owner.content then
+          return ← .blocked key (if s.uninitialized x then "field assignment on uninitialized local"
+                                  else "field assignment under moved-out root")
+        focus K rules w {s with flow := v.after} p (some v.value) (.loc x) owner fields
+    let steps ← storeSteps w p v (projected x fields) a
+    let flow := (v.after.setContent x a.root).forget (fieldPath x fields)
+    let next := {s with flow,writes := x::s.writes}
+    let next := if fields.isEmpty then
+        {next with joined := s.joined.filter (· != x)}.setBinding x {s.binding x with assigned := .onEveryPath}
+      else next
+    let (rest,u) ← k next
+    return (.store steps rest,u)
   | .call f x k =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}

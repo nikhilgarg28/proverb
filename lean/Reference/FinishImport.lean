@@ -85,8 +85,7 @@ def parameter (f : File) (cs : Lengths) (n : Nat) : Except String (String × Mod
   let x ← ident f n
   let t ← node f n 0
   if f.kind t != "RefType" then return (x,.val,← ty f cs t)
-  unless f.has t "Mut" do throw "shared parameter"
-  return (x,.mut,← ty f cs (← node f t 0))
+  return (x,if f.has t "Mut" then .mut else .shr,← ty f cs (← node f t 0))
 
 def integer (s : String) (neg : Bool) : Except String Atom := do
   let digits := s.takeWhile (fun c => c.isDigit || c == '_')

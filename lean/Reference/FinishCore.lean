@@ -582,7 +582,7 @@ elab "coreBodyProof" : tactic => withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
+      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.clear | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -666,6 +666,16 @@ elab "coreBodyProof" : tactic => withMainContext do
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
         · exact ⟨by emptyMem, rfl, trivial⟩
+        · ownedWrite))
+    | some ``Stmt.clear => `(tactic| (
+        apply Checks.clear
+        · ownedPlace
+        · rfl
+        · first
+          | (apply Discardable.plain; plainProof)
+          | exact Discardable.opened (by plainProof)
+              (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
+        · exact ⟨by emptyMem,rfl,trivial⟩
         · ownedWrite))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"

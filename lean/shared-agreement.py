@@ -395,6 +395,30 @@ def aggregate(rng, family):
         if rng.randrange(5) == 0:
             arms.pop()
         body = f"match {scrutinee} {{ {', '.join(arms)}, }}"
+    elif family in ("arm_build", "loop_build"):
+        args += ", c: bool"
+        fresh = pick(("R { n: 1 }", "R { n: num(2) }", "pass(R { n: 3 })"))
+        action = pick((f"eat(pass({fresh}));", f"let r = {fresh}; eat(r);",
+                       f"pair(P {{ {path}: {fresh}, {other}: R {{ n: 4 }} }});",
+                       f"let e = E::A({fresh}, R {{ n: 5 }});"))
+        if family == "arm_build":
+            body = f"if c {{ {action} }} else {{ }}"
+        else:
+            body = f"loop {{ {action} if c {{ break; }} else {{ }} }}"
+    elif family in ("partial_local", "partial_field"):
+        local = family == "partial_local"
+        root, dest = ("p", "p") if local else ("q", "q.p")
+        args += (", p: P" if local else ", q: Q") + ", replacement: P"
+        rhs = pick(("replacement", record, f"P {{ {path}: {dest}.{other}, {other}: {arg} }}"))
+        body = (f"let mut {root} = {root}; eat({dest}.{path}); {dest} = {rhs}; "
+                + ("pair(p);" if local else "whole(q);"))
+    elif family == "loop_field":
+        header += "struct N { x: u32, y: u32 }\n"
+        args += ", c: bool, n: N"
+        field = pick(("x", "y"))
+        rhs = pick(("1", "num(2)", "n.x", "n.y"))
+        leave = pick(("break;", "if c { break; } else { }"))
+        body = f"let mut n = n; loop {{ n.{field} = {rhs}; {leave} }} let k = n.{field};"
     elif family == "tuple":
         args += ", t: (R, R)"
         which = rng.randrange(2)
@@ -434,7 +458,8 @@ def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
     families = ("build", "nested", "assign", "pattern", "temporary", "loop", "branch",
-                "linear", "tuple", "deferred", "copy")
+                "linear", "tuple", "deferred", "copy", "arm_build", "loop_build",
+                "partial_local", "partial_field", "loop_field")
     while len(cases) < count:
         # Rotate through every family before sampling further combinations.
         # Small families eventually exhaust their distinct shapes.

@@ -1,0 +1,2 @@
+struct N { x: u32, y: u32 }
+fn t6(c: bool, n: N) -> N { let mut n = n; loop { n = N { x: 1, y: 2 }; if c { break; } else { } } n }

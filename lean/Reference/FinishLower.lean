@@ -279,7 +279,7 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
 
 def constructionNames (steps : List (Construction T L)) : List String :=
   steps.filterMap fun
-    | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
+    | .clearPart .. | .dropSaved .. | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
     | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
 
 private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : Operand T L)
@@ -299,6 +299,8 @@ def constructAt (p : String) (body : Body T L) : List (Construction T L) → Bui
       (Stmt.var x ty (.assign (.loc x) rhs rest))
     match step with
     | .unpack x => Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+    | .clearPart q => Build.act (coreAt p "core.check.clear") (.clear q rest)
+    | .dropSaved x target => call p target [.val (.move (.loc x))] [] [] rest (x ++ ".drop")
     | .openPart q => Build.act (coreAt p "core.check.unpack") (.unpack q rest)
     | .closePart q => Build.act (coreAt p "core.check.pack") (.pack q [] rest)
     | .putPart q ty value old =>
@@ -317,6 +319,18 @@ def constructAt (p : String) (body : Body T L) : List (Construction T L) → Bui
     | .variant x ty tag slots =>
       put x ty (← Build.act (coreAt p "core.check.construct") (.variant ty tag slots []))
 
+def endConstruction (steps : List (Construction T L)) (rest : Body T L) : Body T L :=
+  (constructionNames steps).foldl (fun tail name => .endE name tail) rest
+
+-- A prepared operand is consumed by the initial assignment of a binding,
+-- call or saved return. A direct return already ends the frame.
+def consumeAt (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
+  match body with
+  | .var x ty (.assign q rhs tail) =>
+    constructAt p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
+  | .ret .. => constructAt p body steps
+  | _ => RuleSite.modelError .lower p "expected a construction consumer"
+
 mutual
 def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
@@ -324,7 +338,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
   | .done => .done k
   | .prepare steps next =>
     Build.stage (lowerWith K s h edge p k (constructionNames steps ++ live) next) fun rest =>
-    constructAt p rest steps
+    consumeAt p rest steps
   | .transfer d => edge p d
   | .loop head exit body next => do
     let send := transferAt K p head exit
@@ -359,14 +373,9 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     bindSlot p live x
     let rest ← lowerWith K s h edge (p ++ ".next") k (x::live) next
     Build.act (coreAt p "core.check.assign") (.var x ty rest)
-  | .store x ty o overwrite dropFn next => do
-    let op ← operand p o
+  | .store steps next => do
     let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    if overwrite then
-      let tmp := freshSlot live ("$assign." ++ p)
-      replaceAt p tmp (.loc x) ty op dropFn rest
-    else
-      Build.act (coreAt p "core.check.assign") (.assign (.loc x) (.use op) rest)
+    constructAt p (endConstruction steps rest) steps
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>

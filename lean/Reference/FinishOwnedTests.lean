@@ -100,8 +100,19 @@ witness replaceGuard from fixture% "finish/eighth/assign_drops_old.accept.prvb"
 witness temporaryLet from fixture% "finish/places/let_temporary.accept.prvb"
     expect none
 
+-- The edge following a store uses the next source site. Temporary
+-- construction slots must already be gone on every arriving edge.
+witness armCall from fixture% "finish/places/review_t1.accept.prvb"
+    expect none
+witness loopField from fixture% "finish/places/review_l2.accept.prvb"
+    expect none
+witness partialStore from fixture% "finish/places/review_a1.accept.prvb"
+    expect none
+#guard verdict (fixture% "finish/places/review_r1.accept.prvb") == some (.gap "assignment through a borrow")
+#guard verdict (fixture% "finish/places/review_immutable.reject.prvb") == some (.reject "values.local")
+
 def ownedCases : List Case :=
-  [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
+  [armCall,loopField,partialStore,deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
