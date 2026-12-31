@@ -1,0 +1,3 @@
+// expect: P0310
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn main() -> u32 { let mut x = 1u32; let mut i = 0u32; using x.lend_mut() as a { let mut k = None; while i < 3 { k = Some(a); i = i.wrapping_add(1); } } x }
