@@ -1906,13 +1906,15 @@ impl<'p> Fx<'_, 'p> {
             let value = self.mem_op(op, ins, operands)?;
             // A load or take through a Corp's Share gives the Share back
             // beside the value (`corp.trait`): a tuple whose other parts
-            // erase.
+            // erase. One that gives just the value has the type that the
+            // pointer leads to, which may be a tuple too.
             if let (
                 c::MemOp::Load | c::MemOp::Take,
                 FnResult::Owned {
-                    ty: Ty::Tuple { elems, .. },
+                    ty: ty @ Ty::Tuple { elems, .. },
                 },
             ) = (op, ret)
+                && !matches!(ins.first(), Some(Ty::Ptr { target }) if **target == *ty)
             {
                 let rt = result_rty(self.cx, ret)?;
                 let Some(first) = elems.first() else {

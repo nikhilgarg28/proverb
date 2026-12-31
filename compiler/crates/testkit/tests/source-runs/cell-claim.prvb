@@ -2,6 +2,7 @@
 // Atomic steps with the claim to a cell, and the right again afterwards.
 use std::cell::PrimitiveCell;
 use std::sync::{Acquire, Relaxed, Release};
+
 fn main() -> u32 {
     let (_, c, right) = PrimitiveCell::new(5u32);
     let claim = right.into_atomic();
