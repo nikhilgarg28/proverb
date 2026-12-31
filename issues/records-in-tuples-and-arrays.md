@@ -38,3 +38,17 @@ characters and layouts stay as they are, since those hold numbers.
 
 Found with the fix for structs and enums that hold a struct with a record,
 which is separate: there the level of a declaration's snapshot type was wrong.
+
+### 2026-12-31, both take their elements' level
+
+A tuple's model is pairs at the levels of its components, and the list of an
+array or a slice is at the level of its element, in the Lean model, Core and
+the elaborator. For elements of ordinary types every term is what it was: no
+recorded Lean program changed.
+
+Not part of this:
+
+- `a[i]` at run time on an array of such values is P0336, because they are not
+  `Copy`.
+- A slice pattern on an array whose elements are not `Copy`, and `[n]` in
+  logic, are P0300, with or without a record.

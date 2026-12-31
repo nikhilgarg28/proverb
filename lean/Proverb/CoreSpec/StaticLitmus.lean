@@ -74,7 +74,7 @@ def modelIsSig : KernelLitmus.Sig :=
 
 def is20 (x : KTm) : KTm := eq u8K x (byteK 20)
 def high20 (x : KTm) : KTm := is20 (.field x "high")
-def twoOf (s : KTm) : KTm := natLe (.nat 2) (listLen u8K (seqList u8K (sliceRange 64 u8K) s))
+def twoOf (s : KTm) : KTm := natLe (.nat 2) (listLen 1 u8K (seqList 1 u8K (sliceRange 64 1 u8K) s))
 
 /-- `{ using h.get() as p { let x = <p's part>; r = known(x) } r }` -/
 def knownBody (t : Ty) (A : KTm) (part : Place KTm KTy → Place KTm KTy) (P : KTm → KTm) : S :=
@@ -90,7 +90,7 @@ def readers : List (String × KernelLitmus.Sig × Option S) := [
   ("high_at", readSig limits high20, some (knownBody limits (.shapeTy (.named "Limits" .nil)) (.field · "high") high20)),
   ("second_of", readSig (.slice u8) twoOf, some <|
     read "x" u8 (.copy (loc "h")) (.slice u8)
-      (.elem · (ixc 1) (through (sliceTy 64 u8K) twoOf (v "is"))) <| give "x")]
+      (.elem · (ixc 1) (through (sliceTy 64 1 u8K) twoOf (v "is"))) <| give "x")]
 
 /-- `return f(h)`, with the proof `is` of what `f` needs. -/
 def ask (f : String) (h : Operand KTm KTy) (is : KTm) : S :=

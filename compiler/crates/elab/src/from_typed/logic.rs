@@ -5678,14 +5678,11 @@ impl Types<'_> {
                 let t::Ty::Array { elem, len } = self.d.ty(place.ty) else {
                     return unsupported(e.node, "the snapshot of a non-array");
                 };
-                let elem = self.snapshot_type(e.node, *elem)?;
+                let elem = self.elements(e.node, *elem)?;
                 let n = len_tm(len);
                 let at = self.snapshot(place, s)?;
                 Ok(if name == "array.size" {
-                    t_::apps(
-                        t_::c("PSigma.snd", &[1, 0]),
-                        [t_::list_ty(elem.clone()), t_::array_range(elem, n), at],
-                    )
+                    t_::array_length(elem, n, at)
                 } else {
                     t_::array_list(elem, n, at)
                 })
@@ -6029,7 +6026,7 @@ impl Types<'_> {
             K::ApplyProof { proof, args } => Ok(self.apply_proof(e, proof, args, s)?.0),
             K::SequenceWrite { .. } | K::IndexRange { proof: None, .. } => {
                 let (elem, xs, _) = self.updated_list(e, s)?;
-                let ty = self.snapshot_type(e.node, elem)?;
+                let ty = self.elements(e.node, elem)?;
                 self.element_models(e.node, elem, ty, xs)
             }
             // `p.len()`: the number of elements of an array or a slice, a
@@ -6060,9 +6057,9 @@ impl Types<'_> {
                             None => self.snapshot(place, s)?,
                         };
                         let e_ty = if let t::Ty::Slice(elem) = ty {
-                            self.snapshot_type(e.node, *elem)?
+                            self.elements(e.node, *elem)?
                         } else {
-                            t_::int_ty(8, false)
+                            t_::Elems::ordinary(t_::int_ty(8, false))
                         };
                         Ok(t_::list_len(
                             e_ty.clone(),
@@ -6776,7 +6773,7 @@ impl Types<'_> {
             // of an array's length or that a slice's fits `usize`
             // (`Kernel.shapeOfTy`)
             t::Ty::Array { elem, len } => {
-                Ok(t_::array_ty(self.snapshot_type(node, *elem)?, len_tm(len)))
+                Ok(t_::array_ty(self.elements(node, *elem)?, len_tm(len)))
             }
             // `<a as I<..>>::N`: the snapshot variable Core gives the bound
             // `a: I` for it, at its indices, or the snapshot of the type the
@@ -6802,10 +6799,13 @@ impl Types<'_> {
                 let family = t_::var(&k::assoc_name(a, &slot, name));
                 Ok(t_::apps(family, self.index_tms(node, indices)?))
             }
-            t::Ty::Str => Ok(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            t::Ty::Str => Ok(t_::slice_ty(
+                self.env.pointer_width,
+                t_::Elems::ordinary(t_::int_ty(8, false)),
+            )),
             t::Ty::Slice(elem) => Ok(t_::slice_ty(
                 self.env.pointer_width,
-                self.snapshot_type(node, *elem)?,
+                self.elements(node, *elem)?,
             )),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
@@ -7465,14 +7465,17 @@ impl Types<'_> {
             },
             c::Ty::Const { arg } => Ok(number_shape(number(arg))),
             c::Ty::Char => scalar(t_::char_ty()),
-            c::Ty::Str => scalar(t_::slice_ty(self.env.pointer_width, t_::int_ty(8, false))),
+            c::Ty::Str => scalar(t_::slice_ty(
+                self.env.pointer_width,
+                t_::Elems::ordinary(t_::int_ty(8, false)),
+            )),
             c::Ty::Slice { elem } => {
                 let elem = shape_type(self.core_shape(node, owner, elem, sub, terms)?);
-                scalar(t_::slice_ty(self.env.pointer_width, elem))
+                scalar(t_::slice_ty(self.env.pointer_width, self.elems(elem)))
             }
             c::Ty::Array { elem, len } => {
                 let elem = shape_type(self.core_shape(node, owner, elem, sub, terms)?);
-                scalar(t_::array_ty(elem, number(len)))
+                scalar(t_::array_ty(self.elems(elem), number(len)))
             }
             _ => unsupported(node, "the snapshot type of this type"),
         }
@@ -8073,15 +8076,16 @@ impl Types<'_> {
             // element is not its own model (`Kernel.modelFn`)
             t::Ty::Str => {
                 let e = t_::int_ty(8, false);
-                let xs = t_::slice_list(self.env.pointer_width, e.clone(), at);
+                let bytes = t_::Elems::ordinary(e.clone());
+                let xs = t_::slice_list(self.env.pointer_width, bytes.clone(), at);
                 let model = c::TmTree::Lam {
                     domain: Arc::new(e.clone()),
                     body: Arc::new(t_::int_model_of(8, false, c::TmTree::Bound { i: 0 })),
                 };
-                t_::list_map(e, t_::c("Nat", &[]), model, xs)
+                t_::list_map(bytes, t_::Elems::ordinary(t_::c("Nat", &[])), model, xs)
             }
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
-                let e = self.snapshot_type(node, *elem)?;
+                let e = self.elements(node, *elem)?;
                 let list = match self.d.ty(ty) {
                     t::Ty::Array { len, .. } => t_::array_list(e.clone(), len_tm(len), at),
                     _ => t_::slice_list(self.env.pointer_width, e.clone(), at),
@@ -8106,7 +8110,7 @@ impl Types<'_> {
         } = &e.kind
         {
             let (elem, xs, n) = self.updated_list(base, s)?;
-            let ty = self.snapshot_type(e.node, elem)?;
+            let ty = self.elements(e.node, elem)?;
             // `s[..]` of a slice is `s`, as the run-time place is. That of
             // an array is a slice, whose content Core reads off a range.
             if start.is_none() && end.is_none() && n == t_::list_len(ty.clone(), xs.clone()) {
@@ -8130,8 +8134,8 @@ impl Types<'_> {
                 t_::nat_le(hi.clone(), n),
             );
             let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
-            let taken = t_::apps(t_::c("List.take", &[1]), [ty.clone(), hi, xs]);
-            let sub = t_::apps(t_::c("List.drop", &[1]), [ty.clone(), lo, taken]);
+            let taken = t_::apps(ty.of("List.take"), [ty.ty.clone(), hi, xs]);
+            let sub = t_::apps(ty.of("List.drop"), [ty.ty.clone(), lo, taken]);
             let checked = t_::apps(
                 t_::lam(goal, t_::lam(t_::list_ty(ty.clone()), t_::bound(0))),
                 [proof, sub],
@@ -8154,12 +8158,12 @@ impl Types<'_> {
             let width = self.env.pointer_width;
             return match self.d.ty(ty) {
                 t::Ty::Slice(elem) => {
-                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let ty = self.elements(e.node, *elem)?;
                     let xs = t_::slice_list(width, ty.clone(), at);
                     Ok((*elem, xs.clone(), t_::list_len(ty, xs)))
                 }
                 t::Ty::Array { elem, len } => {
-                    let ty = self.snapshot_type(e.node, *elem)?;
+                    let ty = self.elements(e.node, *elem)?;
                     let n = len_tm(len);
                     Ok((*elem, t_::array_list(ty, n.clone(), at), n))
                 }
@@ -8167,7 +8171,7 @@ impl Types<'_> {
             };
         };
         let (elem, xs, n) = self.updated_list(base, s)?;
-        let ty = self.snapshot_type(e.node, elem)?;
+        let ty = self.elements(e.node, elem)?;
         let lo = self.term(start, s)?;
         let (goal, ys) = if let Some(end) = end {
             let hi = self.term(end, s)?;
@@ -8178,7 +8182,7 @@ impl Types<'_> {
             );
             (
                 goal,
-                t_::apps(t_::c("List.splice", &[1]), [ty.clone(), xs, lo, hi, part]),
+                t_::apps(ty.of("List.splice"), [ty.ty.clone(), xs, lo, hi, part]),
             )
         } else {
             let at = match &value.kind {
@@ -8197,10 +8201,10 @@ impl Types<'_> {
                 }
                 _ => return unsupported(value.node, "an update without an element snapshot"),
             };
-            let f = t_::lam(ty.clone(), super::holes::shift(&at, 1));
+            let f = t_::lam(ty.ty.clone(), super::holes::shift(&at, 1));
             (
                 t_::nat_lt(lo.clone(), n.clone()),
-                t_::apps(t_::c("List.modify", &[1]), [ty.clone(), xs, lo, f]),
+                t_::apps(ty.of("List.modify"), [ty.ty.clone(), xs, lo, f]),
             )
         };
         let proof = self.hole(e.node, goal.clone(), "slice bounds", s)?;
@@ -8215,15 +8219,15 @@ impl Types<'_> {
         &self,
         node: t::NodeId,
         elem: t::TyId,
-        e: c::TmTree,
+        e: t_::Elems,
         list: c::TmTree,
     ) -> R<c::TmTree> {
         let m = self.model_type(node, elem)?;
-        if m == e && !self.models_itself(elem) {
+        if m == e.ty && !self.models_itself(elem) {
             return Ok(list);
         }
-        let f = t_::lam(e.clone(), self.model_of(node, elem, t_::bound(0))?);
-        Ok(t_::list_map(e, m, f, list))
+        let f = t_::lam(e.ty.clone(), self.model_of(node, elem, t_::bound(0))?);
+        Ok(t_::list_map(e, self.elems(m), f, list))
     }
 
     /// A run-time type that has a model of the same type as its snapshot,
@@ -8545,11 +8549,11 @@ impl Types<'_> {
                 }
             }
             K::Array(es) if let t::Ty::Array { elem, .. } = self.d.ty(e.ty) => t_::array_of(
-                self.snapshot_type(e.node, *elem)?,
+                self.elements(e.node, *elem)?,
                 es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             ),
             K::Repeat { value, len } => t_::array_repeated(
-                self.snapshot_type(e.node, value.ty)?,
+                self.elements(e.node, value.ty)?,
                 len_tm(len),
                 part(value, None)?,
             ),
@@ -8567,7 +8571,7 @@ impl Types<'_> {
                         t::Ty::Static(target),
                     ) if matches!(self.d.ty(*target), t::Ty::Slice(_)) => {
                         let width = self.env.pointer_width;
-                        let elem = self.snapshot_type(e.node, *elem)?;
+                        let elem = self.elements(e.node, *elem)?;
                         let n = t_::int_const(u128::from(*n).into(), width, false);
                         t_::whole_range(width, elem, len_tm(len), value, n)
                     }
@@ -9303,6 +9307,18 @@ impl Types<'_> {
         })
     }
 
+    /// The elements of a list, whose type is `ty`, at its level.
+    pub(super) fn elems(&self, ty: c::TmTree) -> t_::Elems {
+        let level = self.env.level_under(&ty, &self.level_binders());
+        t_::Elems { ty, level }
+    }
+
+    /// The elements of an array or a slice of `elem`: its snapshot type, at
+    /// its level.
+    pub(super) fn elements(&self, node: t::NodeId, elem: t::TyId) -> R<t_::Elems> {
+        Ok(self.elems(self.snapshot_type(node, elem)?))
+    }
+
     fn level_binders(&self) -> Vec<(String, proverb_core::proof_kernel::Level)> {
         self.env
             .type_levels
@@ -9448,7 +9464,7 @@ impl Types<'_> {
         s: &mut Scope,
     ) -> R<c::TmTree> {
         let read = super::Element {
-            snapshot: self.snapshot_type(node, elem)?,
+            snapshot: self.elements(node, elem)?,
             len,
             i,
         };
@@ -11176,7 +11192,8 @@ impl Types<'_> {
                 let ([(e, _), (m, _)], [xs, f]) = (binders.as_slice(), domains.as_slice()) else {
                     return unsupported(node, "a list map without its element types and function");
                 };
-                let body = t_::list_map(t_::var(e), t_::var(m), t_::bound(3), t_::bound(1));
+                let [e, m] = [e, m].map(|x| self.elems(t_::var(x)));
+                let body = t_::list_map(e, m, t_::bound(3), t_::bound(1));
                 t_::lam(xs.clone(), t_::lam(f.clone(), body))
             }
             (None, Some(item)) if item == "slice.snapshots" => {
@@ -11184,7 +11201,7 @@ impl Types<'_> {
                 let [(x, _), ..] = binders.as_slice() else {
                     return unsupported(node, "a slice projection without its element type");
                 };
-                let e = t_::var(x);
+                let e = self.elems(t_::var(x));
                 let width = self.env.pointer_width;
                 t_::lam(
                     t_::slice_ty(width, e.clone()),
@@ -12542,10 +12559,7 @@ impl super::Env {
             *levels = new.map(|(j, i)| at_slot(j, i, levels)).collect();
             return;
         }
-        let slots = if matches!(
-            name,
-            "List.length" | "List.get" | "List.modify" | "List.take" | "List.drop" | "List.splice"
-        ) {
+        let slots = if eliminates(name).is_none() && name.starts_with("List.") {
             vec![0]
         } else if name == "funext" {
             vec![0, 1]
@@ -12750,18 +12764,11 @@ impl super::Env {
 
     /// [`Env::large`] under variables of which `carriers` are large types.
     fn large_over(&self, ty: &c::TmTree, carriers: &[&str]) -> bool {
-        match ty {
-            c::TmTree::Const { .. } => matches!(
-                self.level_of(ty),
-                proverb_core::proof_kernel::Level::Num(2..)
-            ),
-            c::TmTree::Var { x } => carriers.contains(&x.as_str()),
-            c::TmTree::App { f, .. } => self.large_over(f, carriers),
-            c::TmTree::Pi { domain, body } => {
-                self.large_over(domain, carriers) || self.large_over(body, carriers)
-            }
-            _ => false,
-        }
+        use proverb_core::proof_kernel::Level;
+        let vars: Vec<_> = (carriers.iter())
+            .map(|x| (x.to_string(), Level::Num(2)))
+            .collect();
+        matches!(self.level_under(ty, &vars), Level::Num(2..))
     }
 
     pub(super) fn classify_records(&mut self, ds: &[&t::TypedDecl]) {
@@ -13023,9 +13030,10 @@ impl Types<'_> {
             // as Core models it (`Kernel::model_of_ty`)
             t::Ty::Tuple(ts) if ts.is_empty() => Ok(t_::unit_ty()),
             // the list of the elements' models (`Kernel::model_of_ty`)
-            t::Ty::Str => Ok(t_::list_ty(t_::c("Nat", &[]))),
+            t::Ty::Str => Ok(t_::list_ty(t_::Elems::ordinary(t_::c("Nat", &[])))),
             t::Ty::Array { elem, .. } | t::Ty::Slice(elem) => {
-                Ok(t_::list_ty(self.model_type(node, *elem)?))
+                let model = self.model_type(node, *elem)?;
+                Ok(t_::list_ty(self.elems(model)))
             }
             // a pointer has no model, so its snapshot type (`Kernel::model_of_ty`)
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
