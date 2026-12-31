@@ -132,7 +132,7 @@ of a type parameter is a use of its lifetimes. A value of a type without a `Drop
 A use of `'b` is also a use of each `'a` whose `Alive` is lent for `'b` ([refs.alive]). So with `v: View<'a>` and `r = v.get()`, where `get` returns a `&u32` with the lifetime of `self`, what `v` borrows stays
 borrowed while `r` is used.
 
-A `Drop` implementation of a collection may name the type parameters whose values it uses only by letting them go: `#[attr(OnlyDrops(T))]`. For the others, as the allocator of a `Vec<T, A>`, it uses more. The `Ends` of its type is then made of the `Ends` of the named ones and the `Live` of the others. This is checked: such an implementation is given just those. A function or method may carry the attribute too. It then borrows `Ends` in place of the `Live` of each named parameter, and is checked in the same way, so such a `drop` may call it.
+A `Drop` implementation of a collection may name the type parameters whose values it uses only by letting them go: `#[attr(OnlyDrops(T))]`. For the others, as the allocator of a `Vec<T, A>`, it uses more. The `Ends` of its type is then made of the `Ends` of the named ones, the `Live` of the others, and the `Alive` of each lifetime that the type names itself. This is checked: such an implementation is given just those. A function or method may carry the attribute too. It then borrows `Ends` in place of the `Live` of each named parameter, and is checked in the same way, so such a `drop` may call it.
 Where a function or a `Drop::drop` borrows only the `Ends` of a type, an `Outlasts` that it takes or lends covers only the lifetimes in that `Ends`. So `&mut self` of such a `drop` needs no `Alive` of what the elements borrowed. `std`'s
 collections have the attribute, and so do the methods that their `drop` calls, as `Vec::clear`.
 
@@ -198,7 +198,7 @@ So with `s: &'b &'a mut u32`, `&**s` can have the lifetime `'b` and not `'a`. Wi
 
 r[refs.final]
 `final!(r)` of an exclusive reference `r` is what its referent holds when the borrow ends. It is written only in a `gives`
-block, for a parameter that is a reference, for a reference in a field of a parameter taken by value, as in `final!(w.buf)`, and for a reference in the result, and in a proof that the function returns. A name that a `match` in the block binds to a reference in the result or in a parameter taken by value may be used too, as in `match r { Some(q) => final!(q) === 1, None => true }`. A reference in a collection has no such name. For a `&mut` permission of a `needs` block, `final!` means what it means today.
+block, for a parameter that is a reference, for a reference in a field of a parameter taken by value, as in `final!(w.buf)`, and for a reference in the result, and in a proof or permission that the function returns. A name that a `match` in the block binds to a reference in the result or in a parameter taken by value may be used too, as in `match r { Some(q) => final!(q) === 1, None => true }`. A reference in a collection has no such name. For a `&mut` permission of a `needs` block, `final!` means what it means today.
 
 `r` itself, or else each part of it that the function borrowed from it, is in one of three cases at the return:
 
