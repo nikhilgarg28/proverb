@@ -1,0 +1,13 @@
+{
+  "question": "May a condition calculate?",
+  "spec": [
+    "fn.closure.function"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::task::Cancelled;\n\npub struct Ring { len: u32, room: u32 }\n\nfn wait(ring: &Mutex<Ring>, extra: u32) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using ring.lock_when([extra] |r| (r.len as u64) + (extra as u64) < (r.room as u64))? as mut _r { Ok(()) }\n}\n"
+  }
+}

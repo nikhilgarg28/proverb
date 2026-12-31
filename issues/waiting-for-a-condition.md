@@ -20,3 +20,7 @@ proofs know of the value, and a closure can be one.
 - 2026-12-31: asked whether a condition that depends on more than the value can be ruled out by a proof. A trial
   shows that a contract over snapshots does it, so the RFC has it as the trait `Condition`.
 - 2026-12-31: asked whether every `Mutex` grows by a pointer for the list. Open.
+- 2026-12-31: a fresh review found the design right and four faults in the text: comparisons that can't be stated on
+  snapshots, an example that was refused as written, sentences that promised too much of what a condition can't do, and
+  a chosen fiber that nobody runs. The contract is now stated on models, a chosen entry keeps its place in the list,
+  and the model and the prototype were changed to what the text says.

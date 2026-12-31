@@ -15,7 +15,7 @@ each woken thread check its own condition. This RFC changes three things:
 3. A closure can be such a condition. The compiler writes the logical side of it from its body.
 
 It changes the rule `std.lock.block`, one sentence of `std.cell.lock`, and adds two rules. Accepting it
-authorizes building them, with one new trusted part of std: the list of those that wait.
+authorizes building them, with one new trusted part of std: the ring of those that wait.
 
 Nothing of this is built in Proverb. What has been run is in "What was run".
 
@@ -45,24 +45,29 @@ is compiled.
 
 ### Who checks
 
-Those that wait form a list, oldest first. Each entry lies on the stack of the thread that waits, and has a
-word to sleep on and a pointer to the condition. The list is guarded by the lock.
+Those that wait form a ring, in the order in which they came. The lock has one pointer, to the last. Each entry
+lies on the stack of the thread that waits, and has a pointer to the condition and a word that says whether it is
+*chosen*. The ring and the words are written to only with the lock held.
 
-- **Waiting.** Take the lock. If the condition holds, go on. Otherwise add an entry, free the lock and sleep on
-  the entry's word. Once woken, take the lock and check again. If it doesn't hold any more, the entry goes back
-  to where it was.
-- **Freeing.** Go through the list from the front and stop at the first condition that holds. Take that entry
-  out, free the lock, mark the entry's word and wake its thread.
-- **Cancelling.** Take the lock. If the entry is still in the list, take it out, free the lock and leave. If
-  not, somebody has chosen it: check the others as when freeing, free the lock, and leave only when the
-  entry's word is marked, since it is written to until then.
+- **Waiting.** Take the lock. If the condition holds, go on. Otherwise add an entry, free the lock and sleep
+  until the entry is chosen. Then take the lock and check again. If the condition holds, take the entry out and
+  go on. If not, unmark it and sleep again.
+- **Freeing.** Go through the ring from the oldest, passing over chosen entries, up to the first whose condition
+  holds. Mark it as chosen, free the lock, and wake its thread.
+- **Cancelling.** Take the lock and take the entry out. If it was chosen, ask the others as when freeing. Free the
+  lock.
 
-Every way of freeing the lock does this: the end of a `lock()`, `lock_when()` or `try_lock()` block, and
-`release()`. An unlock with nobody in the list costs one more load, of the pointer to the first entry.
+Whoever may have changed the value does this when it frees the lock, however it was taken: by `lock`,
+`lock_when`, `lock_in`, `try_lock`, `acquire`, `try_acquire`, or several locks at once. One that only checked its
+own condition need not. With nobody in the ring, it costs one more load.
 
-The lock is not handed over. The woken thread competes for it, and another one may come first and make the
-condition false. The woken one then waits again in its old place. Handing the lock over would avoid that, but
-every unlock would then wait for a thread to wake up (see the numbers below).
+The lock is not handed over. The chosen thread competes for it, and another one may come first and make the
+condition false. Then it waits again, in its old place. Handing the lock over would avoid that, but every unlock
+would then wait for a thread to wake up: in a first prototype an item took 16,000 to 22,000 ns that way.
+
+One case is worse than with `lock`. If the chosen one is a fiber whose `Runtime` nobody runs, the others wait
+until it runs. A `lock` can pass such a wake on, since all sleep at one word. Here each sleeps at its own, and the
+runtime would have to know the ring. The rule says so.
 
 ### What a condition may depend on
 
@@ -71,42 +76,51 @@ C++ libraries with this interface state that in a comment. Here it is a contract
 
 ```proverb
 pub trait Condition<T: ?Discard> {
-    logic fn answer(c: Snap<Self>, v: Snap<T>) -> Snap<bool>;
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
 
     fn holds(&self, v: &T) -> (r: bool)
-        gives(@(snap!(r) === Self::answer(snap!(self), snap!(v))));
+        gives(@(r === true <==> Self::answer(self, v)));
 }
 ```
 
-The answer is a function of two snapshots. The snapshot of a value behind `&` doesn't change, and that of a
-cell is only its id (`cell.id`). So an answer that depends on a load from an atomic can't be proven to be
-`answer(..)`, and the program is refused. A value that has an atomic in it, or an `Arc`, is fine as long as the
-condition's answer doesn't depend on what is in the cell.
+The answer depends on two models only. The model of what is behind `&` doesn't change, and that of a cell is
+only its id (`cell.id`). So an answer that depends on a load from an atomic can't be proven, and the program is
+refused. A value that has an atomic in it, or an `Arc`, is fine as long as the answer doesn't depend on what is in
+the cell. If a type's own model leaves a field out, a condition can't depend on that field either.
 
-The method lists no permission. So a condition can't wait, take a lock, allocate, abort, or read the clock.
-It may run for long. Nothing checks that, as nothing checks how long a lock is held.
+It is the answer that is fixed, and nothing else:
 
-`c` needs `Send`, because other threads run it. It need not be `Closed`: an entry is out of the list before
+- The method lists no permission, and it can't wait by `Suspend`, which has no `Send` and is needed with `&mut`.
+  But a condition can own a permission, such as an `Abort` or a `Heap`, and use it. Then it can abort or allocate.
+- It can write to an atomic, and so count how often it runs. That number is not promised.
+- It can run for long, or for ever if it waits for an atomic in a loop. Whoever frees the lock then hangs. Nothing
+  checks how long a lock is held today either.
+
+`c` needs `Send`, because other threads run it. It need not be `Closed`: its thread takes the entry out before
 `lock_when` returns, so what `c` borrows is still there.
+
+The block knows that the condition held of the value at its entry, by `entered` of the scope (chapter 145). So
+after `lock_when(|n| n > 0)`, `n.* - 1` needs no check.
 
 ### Closures
 
 A program shouldn't have to write `answer` by hand. The new rule `fn.closure.function` lets a closure stand
-for any trait of this form: one method, one logic function, and a contract that says that the method gives what
-the logic function says. The compiler reads the closure's body as a term of the logic:
+for any trait of this form: a method that gives a `bool`, an `open logic fn` that gives a `Prop`, and a contract
+that says that they agree. The compiler reads the closure's body as a term of the logic, where a name means its
+model (RFC 0218):
 
-| Closure | What the compiler writes |
+| Closure | What the compiler writes for `answer(c, v)` |
 |---|---|
-| `\|q\| q.len > 0` | `answer(c, v) = decide!(v.len > 0)` |
-| `[limit] \|n\| n < limit` | `answer(c, v) = decide!(v < c.limit)` |
-| `\|q\| !q.is_empty()` | `is_empty`'s contract says `r === true <==> q.len === 0`, so its negation |
+| `\|q\| q.len > 0` | `v.len > 0` |
+| `[limit] \|n\| n < limit` | `v < c.limit` |
+| `\|q\| !q.is_empty()` | `is_empty`'s contract says `r === true <==> q.len === 0`, so `!(v.len === 0)` |
 | `\|q\| q.stop.load(Acquire {})` | nothing: an error at `load`, whose contract says nothing of its result |
 
 A function that the closure calls has to say in its contract what it returns. If it doesn't, the error is at
 the call and names the function.
 
 The rule is about a form of trait and not about `Condition`, so the language knows no library type, and other
-code can use it: a comparison function for sorting, for example, or a filter whose result is proven.
+code can use it: a filter whose result is proven, for example.
 
 This only writes what a user could write by hand. The usual check of the method's contract follows, so a
 mistake in the reading gives an error and never a false proof.
@@ -126,14 +140,19 @@ would be a type of its own on top of `sleep` and `wake`. It isn't part of this R
 
 ### What is trusted
 
-The list crosses threads and links entries on several stacks, whose conditions have different types. Proverb
-can't express that today. So three functions of std are trusted: one adds an entry, one takes out the first
+The ring crosses threads and links entries on several stacks, whose conditions have different types. Proverb
+can't express that today. So three functions of std are trusted: one adds an entry, one chooses the first
 whose condition holds, and one takes out a given entry. The reason that they are right:
 
-- the list is only touched with the lock held;
-- the thread of an entry doesn't leave `lock_when` before the entry is out of the list and, if someone took it
-  out, before its word is marked. That is the last write to it;
-- the value is only lent to a condition with `&`, by whoever holds the lock.
+- the ring and the words in it are written to only with the lock held, and a condition can't get at them: another
+  try to take the same lock fails, as its word says that it is taken;
+- the thread of an entry takes it out, under the lock, before it leaves `lock_when`. So every entry in the ring is
+  alive, and so is what its condition borrows;
+- the pointer to a condition and the pointer to its code are written together, for one type;
+- the value is only lent to a condition with `&`, by whoever holds the lock;
+- the wake comes after the lock is free, when the entry may be gone. It uses the address only as a number. A thread
+  that sleeps at the same address for another reason may return without a cause, which every wait allows
+  (`suspend.primitive`).
 
 That a sleeper is woken is not a safety property, and the kernel doesn't check it. It rests on the model below,
 on tests, and on the contract of `Condition`.
@@ -150,35 +169,33 @@ on tests, and on the contract of `Condition`.
 | Rule | Examples |
 |---|---|
 | `std.lock.block` | `litmus-packages/threads/lock-block.accept.json`, `litmus-packages/threads/lock-in-a-lock-block.reject.json`, `litmus-packages/threads/lock-in-a-try-lock-block.reject.json`, `litmus-packages/threads/wait-in-a-lock-block.reject.json` |
-| `std.lock.when` | `litmus-packages/lock-when/waits-for-a-value.accept.json`, `litmus-packages/lock-when/condition-with-a-capture.accept.json`, `litmus-packages/lock-when/atomic-beside-what-is-read.accept.json`, `litmus-packages/lock-when/condition-written-out.accept.json`, `litmus-packages/lock-when/condition-loads-an-atomic.reject.json`, `litmus-packages/lock-when/condition-that-waits.reject.json`, `litmus-packages/lock-when/condition-that-stays-on-its-thread.reject.json` |
+| `std.lock.when` | `litmus-packages/lock-when/waits-for-a-value.accept.json`, `litmus-packages/lock-when/condition-with-a-capture.accept.json`, `litmus-packages/lock-when/atomic-beside-what-is-read.accept.json`, `litmus-packages/lock-when/condition-written-out.accept.json`, `litmus-packages/lock-when/condition-loads-an-atomic.reject.json`, `litmus-packages/lock-when/condition-that-waits.reject.json`, `litmus-packages/lock-when/condition-that-stays-on-its-thread.reject.json`, `litmus-packages/lock-when/block-knows-the-condition.accept.json`, `litmus-packages/lock-when/lock-block-knows-nothing.reject.json` |
 | `std.cell.lock` | `litmus-packages/cells/mutex-moved-while-locked.reject.json`, `litmus-packages/cells/mutex-on-the-stack.accept.json` |
-| `fn.closure.function` | `litmus-packages/lock-when/waits-for-a-value.accept.json`, `litmus-packages/lock-when/condition-with-a-capture.accept.json`, `litmus-packages/lock-when/own-function-that-says-its-result.accept.json`, `litmus-packages/lock-when/own-function-that-says-nothing.reject.json`, `litmus-packages/lock-when/condition-loads-an-atomic.reject.json` |
+| `fn.closure.function` | `litmus-packages/lock-when/waits-for-a-value.accept.json`, `litmus-packages/lock-when/condition-with-a-capture.accept.json`, `litmus-packages/lock-when/own-function-that-says-its-result.accept.json`, `litmus-packages/lock-when/condition-with-arithmetic.accept.json`, `litmus-packages/lock-when/block-knows-the-condition.accept.json`, `litmus-packages/lock-when/own-function-that-says-nothing.reject.json`, `litmus-packages/lock-when/condition-loads-an-atomic.reject.json` |
 
 `std.lock.block` loses its text on `lock_when`, which moves to `std.lock.when` with the changes above.
 `std.cell.lock` names the pointer.
 
 ## What was run
 
-- **Prototype in Rust**, 4 cores, time for one item through a queue behind the lock, in ns:
+- **Prototype in Rust** of the ring with one pointer, 4 cores, time for one item through a queue behind the lock,
+  three runs, in ns:
 
-  | Threads and room | Condition variable | This RFC | Handing the lock over |
-  |---|---|---|---|
-  | 1 puts, 1 takes, 64 | 244 to 299 | 320 to 324 | 15,900 to 16,600 |
-  | 2 put, 2 take, 64 | 728 to 811 | 335 to 350 | 20,700 to 21,700 |
-  | 4 put, 1 takes, 1,024 | 6,450 to 6,517 | 2,510 to 2,565 | 21,600 to 21,800 |
-  | 1 puts, 1 takes, 1 | 19,400 to 19,700 | about 20,900 | about 20,600 |
+  | Threads and room | Condition variable | This RFC |
+  |---|---|---|
+  | 1 puts, 1 takes, 64 | 246 to 334 | 290 to 296 |
+  | 2 put, 2 take, 64 | 445 to 728 | 307 to 440 |
+  | 4 put, 1 takes, 1,024 | 6,487 to 6,518 | 2,911 to 3,236 |
+  | 1 puts, 1 takes, 1 | 17,349 to 17,491 | 18,740 to 18,944 |
 
-  With one thread on each side a condition variable is somewhat faster. With more it is this RFC, by a factor
-  of two or more.
 - **A model of the protocol** that goes through every order of steps, with up to five threads: some that wait,
   for one condition or for two different ones, some that may be cancelled, some that change the value, and one
-  that takes the lock for something else. No thread stays asleep although its condition holds and the lock is
-  free, and nobody writes to an entry that is gone. If the cancelled thread leaves at once, or doesn't check the
-  others, the model finds the error. It has no weak memory orders: the steps on the words are those of `Mutex`
-  and of `sleep` and `wake`, whose orders their own contracts check.
-- **The contract of `Condition`**, in a form with a proposition in place of `Snap<bool>` and with `answer`
-  written by hand: today's compiler accepts a condition on a field, and refuses one that loads an atomic and one
-  that does so in one branch.
+  that takes the lock for something else. In every state in which the lock is free and nobody is chosen, nobody
+  sleeps whose condition holds. If a cancelled one that was chosen doesn't ask the others, the model finds the
+  error. It has no fibers that nobody runs, and no weak memory orders: the steps on the lock's word are those of
+  `Mutex`, and the words of the entries are only written with the lock held.
+- **The contract of `Condition`**, written by hand: the compiler accepts `v.len < c.limit`, a condition with `&&`
+  and one with `+`. It refuses one that loads an atomic, also in one branch only.
 
 The examples of this RFC are not run: neither `lock_when` nor `fn.closure.function` is built.
 
@@ -189,17 +206,21 @@ The examples of this RFC are not run: neither `lock_when` nor `fn.closure.functi
 | Types and interfaces | `Condition<T>` is a new trait of std. `Mutex<T>` has one more field, which no program sees. |
 | Contracts, logic and proofs | A closure can be given for a trait with a logic function. The compiler writes that function; the check of the contract is the usual one. |
 | Ownership and permissions | A condition gets the value with `&` and no permission. It is lent to other threads, so it needs `Send`. |
-| Erasure and runtime behavior | The logic function is erased. The list holds pointers to conditions and to the code that runs them. |
+| Erasure and runtime behavior | The logic function is erased. The ring holds pointers to conditions and to the code that runs them. |
 | Modules, compilation and caching | A closure's logic function is part of its body and is not visible in an interface. |
 | C interoperability | None. A `Mutex` had no promised layout. |
-| Fibers | The same rule. `lock_when` waits with `sleep` and `wake` (chapter 150), so a fiber gives its thread to others. |
+| Fibers | The same rule, but for a chosen fiber that nobody runs (see above). `lock_when` waits with `sleep` and `wake` (chapter 150), so a fiber gives its thread to others. |
 
 ## Alternatives
 
 - **As RFC 0134 has it:** each woken thread checks its own condition. No pointer in the lock and no trusted
-  list, but about 700 ns for an unlock with one sleeper whose condition doesn't hold, against 30.
+  ring, but about 700 ns for an unlock with one sleeper whose condition doesn't hold, against 30.
 - **A table for the whole program,** found by the lock's address, as Rust's `parking_lot` has it. `Mutex` stays
   small. The table is more trusted code, and needs locks of its own.
+- **The pointer in the lock's word,** as in Abseil, whose `Mutex` is 8 bytes. `Mutex<u64>` would stay at 16 bytes. But
+  the sleep call of Linux works on 4 bytes, so those that wait in a plain `lock` would have to be in the list too, and
+  the list would need a small lock of its own. That is more trusted code. The layout of a `Mutex` is not promised, so
+  this can come later without a change for any program.
 - **A separate type** for locks with `lock_when`. `Mutex` stays small, but a program has to know beforehand.
 - **Condition variables only.** Forgetting to notify is then a bug that nothing reports, and with several
   kinds of waiters it is slower.

@@ -374,21 +374,33 @@ io.spawn(move |io| { let _ = handle(io, conn); })
 ```
 
 r[fn.closure.function]
-A closure may also stand where a trait is expected that has one method and one `logic fn`, if the method's
-only guarantee is that its result is what the logic fn gives for its receiver and parameters:
-`gives(@(snap!(r) === Self::f(snap!(self), snap!(p), ..)))`. The compiler then writes `f` from the
-closure's body, by reading the body as a term of the logic:
+A closure may stand where a trait is expected that has two members, a method that gives a `bool` and an
+`open logic fn` that gives a `Prop`, if the method's only guarantee is that they agree:
 
-- a parameter, a captured name, a field of one of them and a literal are their snapshots;
-- a comparison, `!`, `&&`, `||`, `if`, `match` and `matches!` are those of the logic, decided as by
-  `decide!`;
-- a call of a function whose `gives` states what its result is, by `snap!(r) === e`, `r === e` for a type
-  whose model determines its snapshot, or `r === true <==> p`, is that `e`, or whether `p` holds;
+```proverb
+open logic fn f(c: ModelOf<Self>, p: ModelOf<P>) -> Prop;
+fn m(&self, p: &P) -> (r: bool) gives(@(r === true <==> Self::f(self, p)));
+```
+
+The method may have more parameters, and `f` then has them too, in the same order. The compiler writes `f`
+from the closure's body, by reading the body as a term of the logic, where a name means its model
+(chapter 218):
+
+- a parameter, a captured name, a field of one of them, a constant and a literal are their models;
+- a comparison, `!`, `&&`, `||`, `if`, `match` and `matches!` are those of the logic, and `b` alone is
+  `b === true`;
+- `+`, `-`, `*`, `/` and `%` are those of the models, where the method's own `needs` for them are proven as in
+  any body, and `a as T` is the model that the conversion gives;
+- a call of a function whose `gives` states its result, as `r === e` or `r === true <==> p`, is that `e` or `p`;
 - a block with `let`s is its last expression, with the names replaced.
 
-The proof that the method keeps its guarantee is checked as any other. If a part of the body has no such
-reading, it is an error at that part. `f` is opaque outside the closure, as the body of a function is. A
-program can implement the trait for a struct of its own and write `f` itself.
+If a part of the body has no such reading, it is an error at that part. The proof that the method keeps its
+guarantee is then checked as any other, so a wrong reading is an error too. `f` is open, as the trait says, so
+the code that has the closure knows what it stands for.
+
+A `move` closure is a value that implements the trait (`fn.closure.move.trait`). A closure without `move` may be
+given to a function that keeps it no longer than the call (`fn.closure.second-class`). A program can also
+implement the trait for a type of its own and write `f` itself.
 
 r[fn.closure.move.needs]
 When the trait's method has `needs(&N)` for an associated type `N`, a

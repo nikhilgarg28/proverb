@@ -134,8 +134,9 @@ r[std.cell.local]
 
 r[std.cell.lock]
 `Mutex<T>` holds a word, a `T` and a pointer to those that wait in `lock_when` in place, and `new(v)`
-cannot fail. The right to the `T` and to the pointer lies at the word exactly while the word says that the lock is free. What `lock` gives keeps the `Mutex` borrowed
-with `&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex`
+cannot fail. The rights to the `T` and to the pointer lie at the word exactly while the word says that the
+lock is free. What `lock` gives keeps the `Mutex` borrowed with `&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex`
 with `&mut` knows that nobody holds the lock, since everyone who does keeps it borrowed. After the step
 that frees the lock, unlocking uses only the word's address as a number, to wake a sleeping thread, and
-touches no byte of the `Mutex`.
+touches no byte of the `Mutex`. The same holds of the entry of one that waits in `lock_when`: it is
+written to only with the lock held, and is woken by its address.

@@ -513,26 +513,31 @@ fn next(queue: &Mutex<Queue>) -> Result<Task, Cancelled> needs(&mut Suspend) {
 
 ```proverb
 pub trait Condition<T: ?Discard> {
-    logic fn answer(c: Snap<Self>, v: Snap<T>) -> Snap<bool>;
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
 
     fn holds(&self, v: &T) -> (r: bool)
-        gives(@(snap!(r) === Self::answer(snap!(self), snap!(v))));
+        gives(@(r === true <==> Self::answer(self, v)));
 }
 ```
 
-`c` has `Send`, and is only borrowed while `lock_when` waits. Its method gets no permission, and it runs
-with the lock held, on the thread that waits or on another one that frees the lock. The program can't tell
-how often it runs. Its answer changes only when the value does, since a snapshot shows no content of a cell
-(`cell.id`).
+In the block it is known that `C::answer(c, v)` held of the value `v` at its entry.
 
-Those that wait have an order, in which the one that came first is first. Whoever frees the lock, in
-whatever way it was taken, asks their conditions in this order until one holds. It wakes that one after it
-has freed the lock. The woken one takes the lock as anyone does, so others may come before it. If its
-condition doesn't hold any more, it waits again, in the place that it had. One that is cancelled leaves the
-order. If it had been woken already, it takes the lock and frees it, and so asks the others.
+`c` has `Send`, and is only borrowed while `lock_when` waits, so a closure without `move` may be given. It
+runs with the lock held, on the thread that waits or on another one that frees the lock. How often it runs
+and on which thread is not promised. Its method lists no permission, so it can't wait by `Suspend`. Its answer
+changes only when the value does, since a model shows no content of a cell (`cell.id`).
+
+Those that wait are in the order in which they came, and stay in it until they enter the block or are
+cancelled. Whoever may have changed the value asks their conditions in this order before it frees the lock,
+in whatever way it was taken, and passes over those that are chosen already. The first one whose condition
+holds is chosen, and is woken after the lock is free. It takes the lock as anyone does, so others may come
+before it. If its condition doesn't hold any more, it waits again, and is not chosen any more. One that is
+cancelled after it was chosen asks the others too.
 
 So nobody stays asleep in a `lock_when` while the lock is free and their condition holds, unless another
-one has been woken that has not had the lock since.
+one has been chosen that has not had the lock since. A fiber that is chosen and cannot run, because nobody
+runs its `Runtime` (`rt.start`, chapter 151), stays chosen: here, unlike in a `lock`, it keeps the others
+asleep until it runs.
 
 r[std.lock.guard]
 `m.acquire()` gives a `Guard<k, T>` for a lock that is lent for `k`. It is linear, leads to the
