@@ -117,3 +117,9 @@ program's target, and `PROVERB_RUST` may name an installed Rust, for a machine w
 
 [RFC 0228 is accepted](../design/decisions/rfc-0228-accepted.md). In the same message Nikhil asked whether the command should be `bridge show` or `bridge status`, and
 suggested commands such as `bridge generate`. The RFC now has all three.
+
+### 2026-12-31 23:26Z, a second review, and 15 changes that Nikhil agreed to
+
+A session without the author's context reviewed the RFC. It found a program that read freed memory through a Rust type with two lifetimes, and it was
+reproduced and fixed in the compiler. [The 15 changes](https://github.com/nikhilgarg28/proverb/pull/1196#issuecomment-8267926565) are in the rules now. Two of them aren't
+built: `rust.threads.stay`, which matters only once there are pools of fibers, and `Host`, which the compiler doesn't have yet.

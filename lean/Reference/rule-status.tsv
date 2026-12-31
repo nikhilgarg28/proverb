@@ -982,11 +982,13 @@ rust.package	outside the fragment
 rust.panic	outside the fragment
 rust.references	outside the fragment
 rust.references.checked	outside the fragment
+rust.references.copied	outside the fragment
 rust.references.mut	outside the fragment
 rust.resolve	outside the fragment
 rust.rights	outside the fragment
 rust.rights.stated	outside the fragment
 rust.threads	outside the fragment
+rust.threads.stay	outside the fragment
 rust.toolchain	outside the fragment
 rust.types	outside the fragment
 rust.types.copied	outside the fragment

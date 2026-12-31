@@ -144,7 +144,8 @@ pub fn is_match(re: &Regex, text: &str) -> bool { re.is_match(text) }
 ```
 
 The attribute comes from a small crate, `proverb`, which that crate's `Cargo.toml` lists. For Rust alone it only adds a line of
-documentation, so cargo and editors work as before. **Checking the claims can come later** without a change to what people
+documentation, so cargo and editors work as before. The attribute counts only in crates that a package lists by `path`. Otherwise any
+crate from crates.io could lower what it needs, and nobody would have looked at the claim. **Checking the claims can come later** without a change to what people
 write. [An experiment](https://github.com/nikhilgarg28/proverb/pull/1194) that follows calls through rustc gave a full answer for 63 of 65 functions.
 
 **Dropping.** A Rust destructor can do anything that a function can. So a function that drops a `Regex` needs
@@ -184,8 +185,8 @@ does. The signature is the same for both. To have two calls run at once, a progr
 Tokio's sockets, timers and tasks work only inside its runtime. Most programs would start one with the usual settings, so the
 bridge does that if a crate uses Tokio. Functions that aren't async are called inside it too, since they may start a task.
 
-**Not settled:** what a call gives when its fiber is cancelled. The bridge can drop the future, which is how Rust cancels, but the
-call then has no result to return. This waits for fibers. Rust code that calls a Proverb function that waits
+If the fiber is cancelled, the future still runs to its end. Dropping it is how Rust cancels, but the call would then have no
+result to return. Rust code that calls a Proverb function that waits
 [comes later](../decisions/rust-calls-waiting-proverb-later.md).
 
 ### Callbacks
@@ -253,16 +254,18 @@ crates of the program. The commands of the bridge are `proverb bridge`, since Ca
 | `rust.types.slices` | `litmus-packages/rust-crates/slices.accept.json`, `litmus-packages/rust-crates/slice-of-handles.reject.json` |
 | `rust.instances` | `litmus-packages/rust-crates/generic-undecided.reject.json`, `litmus-packages/rust-crates/std-type.accept.json` |
 | `rust.references` | `litmus-packages/rust-crates/changed-while-borrowed.reject.json`, `litmus-packages/rust-crates/iterator-borrows.accept.json` |
+| `rust.references.copied` | `litmus-packages/rust-crates/copied-value-kept.reject.json`, `litmus-packages/rust-crates/number-copied.accept.json` |
 | `rust.references.mut` | `litmus-packages/rust-crates/changed-in-place.accept.json`, `litmus-packages/rust-crates/moved-out-of-a-borrow.reject.json` |
-| `rust.references.checked` | `litmus-packages/rust-crates/text-kept-as-borrowed.reject.json`, `litmus-packages/rust-crates/text-kept-as-owned.accept.json` |
+| `rust.references.checked` | `litmus-packages/rust-crates/lifetimes-that-types-imply.reject.json`, `litmus-packages/rust-crates/text-kept-as-borrowed.reject.json`, `litmus-packages/rust-crates/text-kept-as-owned.accept.json` |
 | `rust.drop` | `litmus-packages/rust-crates/drop-with-rights.accept.json`, `litmus-packages/rust-crates/drop-without-rights.reject.json` |
 | `rust.rights` | `litmus-packages/rust-crates/rights-by-name.accept.json`, `litmus-packages/rust-crates/rights-missing.reject.json` |
-| `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
+| `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-in-another-crate.reject.json`, `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
 | `rust.waits` | `litmus-packages/rust-crates/wait-declared.accept.json`, `litmus-packages/rust-crates/wait-without-suspend.reject.json` |
 | `rust.async` | `litmus-packages/rust-crates/async-called.accept.json`, `litmus-packages/rust-crates/async-without-suspend.reject.json` |
-| `rust.callbacks` | `litmus-packages/rust-crates/callback-kept.reject.json`, `litmus-packages/rust-crates/trait-asks-for-a-proof.reject.json`, `litmus-packages/rust-crates/trait-from-proverb.accept.json` |
+| `rust.callbacks` | `litmus-packages/rust-crates/callback-kept.reject.json`, `litmus-packages/rust-crates/trait-asks-for-a-proof.reject.json`, `litmus-packages/rust-crates/trait-from-proverb.accept.json`, `litmus-packages/rust-crates/unsafe-trait.reject.json` |
 | `rust.panic` | `litmus-packages/rust-crates/may-panic.accept.json` |
 | `rust.threads` | `litmus-packages/rust-crates/not-send.reject.json`, `litmus-packages/rust-crates/send.accept.json` |
+| `rust.threads.stay` | `litmus-packages/rust-crates/stays-on-its-thread.reject.json` |
 | `rust.claims` | `litmus-packages/rust-crates/claim-tested.accept.json`, `litmus-packages/rust-crates/claim.reject.json` |
 | `rust.unsupported` | `litmus-packages/rust-crates/unsafe-function.reject.json`, `litmus-packages/rust-crates/unsupported-unused.accept.json` |
 
