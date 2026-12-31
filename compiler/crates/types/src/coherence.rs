@@ -227,7 +227,13 @@ pub(crate) fn candidates(
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
-        _ => true,
+        // an argument that is not known yet leaves the head as it is
+        _ => match (store.kind(head), store.kind(actual)) {
+            (Kind::Adt(a, _), Kind::Adt(b, _)) => a == b,
+            (Kind::Std(a, _), Kind::Std(b, _)) => a == b,
+            (Kind::Adt(..), Kind::Std(..)) | (Kind::Std(..), Kind::Adt(..)) => false,
+            _ => true,
+        },
     }
 }
 

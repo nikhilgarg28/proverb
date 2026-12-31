@@ -1210,6 +1210,7 @@ fn leaves_its_thread(
                 copy: false,
                 discard: false,
                 send: true,
+                literal: false,
             };
             let scope = (f.file, &f.generics[..], &[][..]);
             let missing =

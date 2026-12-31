@@ -2310,13 +2310,8 @@ fn contract_permissions(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagno
                     let ty = show_in(reader, &sigs.interner, &f.generics, entry.ty);
                     out.push((
                         f.file,
-                        Diagnostic::new(
-                            codes::NOT_FUNGIBLE,
-                            format!("`{ty}` is not `Fungible`"),
-                            reader.node(f.file, entry.node).span(),
-                            "values of this type cannot be selected by type alone",
-                        )
-                        .help("pass the value as an ordinary parameter or result"),
+                        not_fungible(&ty, reader.node(f.file, entry.node).span())
+                            .help("pass the value as an ordinary parameter or result"),
                     ));
                 }
                 continue;
@@ -2515,6 +2510,12 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
         Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
+        // the address of a handle is no part of its snapshot, which is that
+        // of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = store.at(l, 0);
+            Some(snap_of(store, logical_adt, model_trait, generics, target))
+        }
         _ => None,
     }
 }
@@ -2718,7 +2719,7 @@ impl<'a> Copies<'a> {
         };
         match self.i.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
+            Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(true),
             Kind::Tuple(l) => every(self.i.list(l)),
             Kind::Array(e, _) => self.at(open, e),
             Kind::Adt(id, l) => {
@@ -2864,6 +2865,7 @@ pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool
     };
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        Kind::Std(Std::Static, _) => Some(true),
         Kind::Tuple(l) => {
             let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
             all(store, parts)
@@ -3688,6 +3690,7 @@ fn associated_classes(
                     copy: declared.copy,
                     discard: declared.discard,
                     send: declared.send,
+                    literal: false,
                 },
             );
             // what the trait solver cannot represent is left to the core
@@ -3702,7 +3705,7 @@ fn associated_classes(
                     "has to stay on one thread",
                     format!("`{name}` is not declared `?Send`"),
                 )),
-                Ok(None) | Err(_) => None,
+                Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
             let span = if let Some(node) = node {
@@ -3947,4 +3950,14 @@ pub(crate) fn show_in(
         }
         _ => "_".to_string(),
     }
+}
+
+/// A value can be found by its type only where that says which it is.
+fn not_fungible(ty: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::NOT_FUNGIBLE,
+        format!("`{ty}` is not `Fungible`"),
+        at,
+        "values of this type cannot be selected by type alone",
+    )
 }

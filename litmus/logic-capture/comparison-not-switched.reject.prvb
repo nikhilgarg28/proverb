@@ -1,0 +1,11 @@
+//~ question: Is a plain name rejected when the other side of `===` is a snapshot?
+//~ spec: logic.capture.written
+//~ rfc: 0218
+
+struct Flag { on: bool }
+
+fn check(f: &Flag, s: Snap<Flag>)
+    needs(@(s === f)) //~ error[P0200]: a name here is the model, and this takes a snapshot
+{}
+
+fn main() {}

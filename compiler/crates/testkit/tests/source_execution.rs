@@ -8,6 +8,23 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn standard_clone_for_a_primitive_is_in_the_prelude() {
+    source::compare(
+        "fn main() -> u32 {
+    let x: u32 = 5;
+    x.clone()
+}",
+        "returns 5",
+        false,
+    );
+}
+
+#[test]
+fn standard_clone_preserves_variants_and_clones_their_payloads() {
+    assert_source_returns_42(include_str!("source-runs/std-clone.prvb"));
+}
+
+#[test]
 fn some_results_and_locals_supply_any_witnesses() {
     assert_source_returns_42(include_str!("source-runs/some-into-any.prvb"));
 }
@@ -967,6 +984,20 @@ fn types_that_contain_each_other_have_facts() {
     ));
 }
 
+/// A struct or enum that holds one with a record of typed memory is on the
+/// record's universe level itself (RFC 0159).
+#[test]
+fn records_inside_other_types_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
+}
+
+/// A `match` in logic gives each arm an equation at the type matched on,
+/// whose universe is not always that of ordinary types (RFC 0159).
+#[test]
+fn a_logic_match_reads_an_enum_that_holds_a_record() {
+    assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
@@ -1601,6 +1632,11 @@ fn a_loop_keeps_the_fact_about_the_elements_it_has_written() {
 #[test]
 fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
     assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
+}
+
+#[test]
+fn elements_written_by_calls_are_known() {
+    assert_source_returns_42(include_str!("source-runs/elements-written-by-calls.prvb"));
 }
 
 #[test]

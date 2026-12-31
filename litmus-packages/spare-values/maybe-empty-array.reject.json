@@ -1,0 +1,18 @@
+{
+  "question": "Is the size of an enum known while it isn't known whether a variant has values?",
+  "spec": [
+    "mach.value",
+    "layout.enum.absent"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Never {}\nenum Either<const N: usize> { A(u32), B([Never; N]) }\n\nlogic fn size<const N: usize>() -> @(layout_size<Either<N>>() === 8) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

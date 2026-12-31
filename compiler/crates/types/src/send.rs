@@ -159,7 +159,7 @@ fn reach<S: Store>(
             each(store, parts, hidden);
         }
         Kind::Array(e, _) | Kind::Slice(e) => each(store, vec![e], hidden),
-        Kind::Std(Std::Ptr, l) => {
+        Kind::Std(Std::Ptr | Std::Static, l) => {
             let parts = types_of(store, l);
             each(store, parts, hidden);
         }
@@ -497,7 +497,7 @@ pub(crate) fn why<S: Store>(
                 next.extend(parts);
             }
             Kind::Array(e, _) | Kind::Slice(e) => next.push((Link::Element, e)),
-            Kind::Std(Std::Ptr, l) => {
+            Kind::Std(Std::Ptr | Std::Static, l) => {
                 next.extend((0..store.len(l)).map(|i| (Link::Target, store.at(l, i))));
             }
             Kind::Any(binders, _) => {
