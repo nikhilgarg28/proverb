@@ -128,6 +128,9 @@ logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
 logic-call-infer/written-form-only.reject.prvb: P0281
+logic-capture/generic-method.accept.prvb: P0203
+logic-capture/model-method-hidden.reject.prvb: P0203
+logic-capture/model-method.accept.prvb: P0230 P0203 P0230
 logic-decide/derived-over-a-field-without-it.reject.prvb: P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
@@ -246,6 +249,26 @@ ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
+partial/array-of-structs.accept.prvb: P0203
+partial/array-of-structs.reject.prvb: P0203
+partial/derive-with-enum-field.accept.prvb: P0203
+partial/drop-array.accept.prvb: P0203
+partial/drop.accept.prvb: P0203
+partial/finish-array.accept.prvb: P0203
+partial/finish-array.reject.prvb: P0203
+partial/finish-borrowed.accept.prvb: P0203 P0202
+partial/finish-box.accept.prvb: P0203 P0230
+partial/finish-empty.accept.prvb: P0203
+partial/finish-slice.accept.prvb: P0203
+partial/finish.accept.prvb: P0203
+partial/finish.reject.prvb: P0203
+partial/generic.reject.prvb: P0203
+partial/nested.accept.prvb: P0203
+partial/nested.reject.prvb: P0203
+partial/spare-left.reject.prvb: P0203
+partial/spare-not-ended.reject.prvb: P0203
+partial/spare.accept.prvb: P0203
+partial/spare.reject.prvb: P0203
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
