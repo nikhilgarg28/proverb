@@ -16,9 +16,9 @@ Readable Rust printed from Proverb and mixed crates ([RFC 0226](https://github.c
 come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
-This draft proposes one answer to each question. **Nikhil has decided what a bundle
-is and the permission `Host`, and agreed to the direction for a function's own permissions and for waiting.** Those that need a decision are marked **open** and listed in
-[the issue](../../issues/rust-crates.md). It would change two accepted things:
+This draft proposes one answer to each question. Nikhil has decided the six choices in
+[the issue](../../issues/rust-crates.md), two of them as a direction whose defaults may change. The RFC as a whole isn't accepted.
+It would change two accepted things:
 
 - Rust code could stop its thread without `&mut Suspend`, where `suspend.foreign` asks
   every imported function that waits for it.
@@ -170,17 +170,21 @@ pass a closure to foreign code. `needs` in the type of a C function pointer work
 A panic ends the program. [Unwinding in a scope](https://github.com/nikhilgarg28/proverb/pull/1194) is a direction that was agreed on, and will have
 an RFC of its own. This one doesn't need it.
 
-### Names (open)
+### Names
 
-`use rust::regex::Regex;` names a module that the compiler makes, as any `use` does. A decision of 2026-12-23 says that `use` is
-for Proverb modules and `import` for foreign code. One can read it either way for a module that is made. `rust` can then be the name of no
-other dependency.
+`use rust::regex::Regex;` names a module that the compiler makes, as any `use` does. [Nikhil decided](../decisions/use-names-modules-that-the-compiler-makes.md)
+that this is the line between the two words: `use` where the compiler makes the module, `import` where a person writes the
+declarations and vouches for them. It narrows a decision of 2026-12-23, by which `use` was for Proverb modules only. `rust` can then be
+the name of no other dependency.
 
 ### Building
 
 Cargo builds the Rust folder, with its own lock file. It runs build scripts and macros, which are code of the crates. Proverb's
 own packages run none. [Nikhil allows it](../decisions/cargo-may-run-the-code-of-crates-while-building.md), since much of crates.io needs it: `serde_json` has a build script.
 A package that uses Rust says so in its manifest, so a user can see it.
+
+The bridge asks rustc through its own library, which changes with each release. So [each release of Proverb fixes one version of
+Rust](../decisions/proverb-fixes-the-rust-version.md). Crates that need a newer one have to wait for the next release.
 
 ## Rules
 
@@ -257,7 +261,7 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 ## Unresolved questions
 
-For Nikhil, in [the issue](../../issues/rust-crates.md), and blocking the build: `use` or `import`.
+None blocks the build. Acceptance of the RFC as a whole is for Nikhil.
 
 Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`
 ([PR 1199](https://github.com/nikhilgarg28/proverb/pull/1199), open), and

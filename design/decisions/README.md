@@ -340,6 +340,7 @@ when it is out of date.
 | [A proof of a declared proposition is used only to prove propositions, never to compute a value](proofs-only-prove-propositions.md) | 2026-12-13 02:41Z | core.decl.prop, logic.prop.match.proof | — |
 | [A proposition refers to itself only as a whole `&&` part of an arm, possibly under `forall` or on the right of `==>`](proposition-self-reference-is-a-whole-part.md) | 2026-12-13 02:46Z | logic.prop.decl.recursive | — |
 | [`prove!(_) by e` proves whatever is due at its place](prove-of-a-hole-asks-for-what-is-due.md) | 2026-12-23 06:17Z | `logic.prove.due` (RFC 0101, S2) | — |
+| [Each release of Proverb works with one fixed version of Rust, which its bridge to Rust crates uses](proverb-fixes-the-rust-version.md) | 2026-12-31 19:35Z | `rust.package` (proposed) | — |
 | [**Proverb works on any hardware where Rust runs**](proverb-runs-wherever-rust-runs.md) | 2026-12-12 09:25Z | all | D64 |
 | [Quality first; no hacks; general patterns, never per-case patches](quality-first-no-hacks.md) | 2026-12-08 | all | D4 |
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
@@ -510,6 +511,7 @@ when it is out of date.
 | [`unfold!(f(x))` is a term (one layer), usable in signatures (RFC 0046)](unfold-is-a-term.md) | 2026-12-10 | ch22 | D43 |
 | [`unfold!` stays usable wherever a term is, in proofs and in signatures, also once strategies can open definitions](unfold-is-usable-anywhere.md) | 2026-12-23 09:02Z | `logic.unfold.application`, `logic.unfold.open`, `logic.unfold.signature` | — |
 | [Decision 4 reading A (uniform); `&T` non-receiver params allowed; by-value `self` like `&self`](uniform-receivers-reading-a.md) | 2026-12-15 17:29Z | ch05 | D81 |
+| [`use` also names a module that the compiler makes from foreign code; `import` is for declarations that a person writes](use-names-modules-that-the-compiler-makes.md) | 2026-12-31 19:35Z | `rust.names` (proposed); ch16 `mod.use.c` | — |
 | [Nikhil: a `using` block may use up the permission it holds, as long as it holds one of the same type again at every exit](using-permission-may-be-used-up.md) | 2026-12-23 07:10Z | `ops.using.deed`; Core `core.check.enter.pinned` | — |
 | [Values may change behind `&` inside a cell, a type known to the compiler whose snapshot is an opaque id and whose content is only used with a right that names it](values-may-change-in-a-cell.md) | 2026-12-31 02:30Z | `types.borrow.still`, `values.modes.meaning`, `Atomic<T>`, `Mutex<T>` | — |
 | [Between Proverb functions, values up to four words travel in registers, as arguments and as results](values-up-to-four-words-in-registers.md) | 2026-12-25 04:16Z | `trust.abi.foreign` | — |

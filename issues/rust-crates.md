@@ -74,3 +74,9 @@ in the same attribute. The defaults may change later. Options 5 and 6 are open.
 agreed to `use`, and in the same message asked what is gained and lost against `import`. The question had not said that `use` departs from
 [the decision of 2026-12-23](../design/decisions/foreign-blocks-name-their-language.md). So it stays open until Nikhil answers with that in view. The proposal
 is now: `import` where a person writes the declarations, `use` where the compiler makes the module.
+
+### 2026-12-31 19:35Z, Nikhil decided option 5 and the version of Rust
+
+[`use` names a module that the compiler makes](../design/decisions/use-names-modules-that-the-compiler-makes.md), and `import` stays for
+declarations that a person writes. [Each release of Proverb fixes one version of Rust](../design/decisions/proverb-fixes-the-rust-version.md).
+None of the six options is open now. The RFC as a whole still needs acceptance.
