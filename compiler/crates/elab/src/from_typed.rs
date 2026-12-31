@@ -11600,8 +11600,9 @@ struct Body<'a> {
     /// `continue`, or the block itself where its body ends.
     leaving: Option<t::NodeId>,
     /// The holds of accessor calls that yield a tuple of places: each is
-    /// a tuple open from the start, never packed (`fn.accessor.one`).
-    tuples: BTreeSet<String>,
+    /// a tuple open from the start, never packed (`fn.accessor.one`), of
+    /// this many components.
+    tuples: BTreeMap<String, usize>,
     /// How many blocks the current statement is inside.
     level: usize,
     /// Names introduced by calls and proofs. Each is visible
@@ -12581,7 +12582,7 @@ impl<'a> Body<'a> {
             opaque_fields: BTreeMap::new(),
             moved_reads: vec![],
             leaving: None,
-            tuples: BTreeSet::new(),
+            tuples: BTreeMap::new(),
             level: 0,
             scoped_facts: vec![],
             join_proofs: BTreeMap::new(),
@@ -13023,7 +13024,10 @@ impl<'a> Body<'a> {
             .tuple_accessors
             .contains(self.tys.path(callee.item).as_str())
         {
-            self.tuples.insert(x.clone());
+            let t::Ty::Tuple(parts) = self.tys.d.ty(e.ty) else {
+                return bug(e.node, "a tuple of places at another type");
+            };
+            self.tuples.insert(x.clone(), parts.len());
         }
         self.hold_entries
             .insert(x.clone(), mem::take(&mut self.lent));
@@ -13137,7 +13141,9 @@ impl<'a> Body<'a> {
         if self.ended() {
             return Ok(());
         }
-        if matches!(p, c::Place::Loc { .. }) && self.plain(&ty) {
+        if let Some(parts) = self.yielded_parts(&p) {
+            self.assign_components(e, place, parts, o)?;
+        } else if matches!(p, c::Place::Loc { .. }) && self.plain(&ty) {
             self.push(Frame::Clear { p: p.clone() });
             self.write_at(e.node, p, c::RVal::Use { o });
         } else {
@@ -13150,6 +13156,95 @@ impl<'a> Body<'a> {
             self.release_hold(h);
         }
         self.unit_into(dest);
+        Ok(())
+    }
+
+    /// The places that `p` is a tuple of, where it is what a call of an
+    /// accessor yields that yields several (`fn.accessor.one`). Core holds
+    /// each by itself and takes no such tuple as one place.
+    fn yielded_parts(&self, p: &c::Place) -> Option<Vec<c::Place>> {
+        let c::Place::Loc { x } = p else {
+            return None;
+        };
+        let part = |i: usize| c::Place::Field {
+            p: Box::new(p.clone()),
+            f: i.to_string(),
+        };
+        Some((0..*self.tuples.get(x)?).map(part).collect())
+    }
+
+    /// The argument that lends the places of `group` in the borrowed mode
+    /// `m`.
+    fn lend(&mut self, mut group: PlaceGroup, m: t::Mode) -> c::Arg {
+        if m == t::Mode::Mut {
+            group.ps.iter().for_each(|p| self.wrote(p));
+        }
+        if group.shape != [c::Join::Place] {
+            return group.arg(m);
+        }
+        let p = group.ps.pop().expect("one place");
+        match m {
+            t::Mode::Mut => c::Arg::Mut { p },
+            _ => c::Arg::Shr { p },
+        }
+    }
+
+    /// The value of the place `p`, of a type that is Copy.
+    fn copy_of(&self, p: c::Place) -> c::RVal {
+        match self.yielded_parts(&p) {
+            Some(parts) => c::RVal::Tuple {
+                elems: (parts.into_iter())
+                    .map(|p| c::Operand::Copy { p })
+                    .collect(),
+                ty: None,
+                logical: vec![],
+            },
+            None => c::RVal::Use {
+                o: c::Operand::Copy { p },
+            },
+        }
+    }
+
+    /// An operand that copies the place `p` of the type `ty`.
+    fn copied(&mut self, p: c::Place, ty: c::Ty) -> c::Operand {
+        if self.yielded_parts(&p).is_none() {
+            return c::Operand::Copy { p };
+        }
+        let read = self.copy_of(p);
+        let x = self.temp(ty);
+        let p = c::Place::Loc { x };
+        self.write(p.clone(), read);
+        c::Operand::Copy { p }
+    }
+
+    /// Write the components of the tuple `o` in the places `parts`, which
+    /// `place` is a tuple of.
+    fn assign_components(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        parts: Vec<c::Place>,
+        o: c::Operand,
+    ) -> R<()> {
+        let ty = self.ty(place)?;
+        let c::Ty::Tuple { elems, .. } = ty.clone() else {
+            return bug(place.node, "a tuple of places at another type");
+        };
+        let whole = c::Place::Loc { x: self.temp(ty) };
+        self.write(whole.clone(), c::RVal::Use { o });
+        for (i, (part, ty)) in parts.into_iter().zip(elems).enumerate() {
+            let p = c::Place::Field {
+                p: Box::new(whole.clone()),
+                f: i.to_string(),
+            };
+            let o = if self.copy(&ty) {
+                c::Operand::Copy { p }
+            } else {
+                self.moved(place.node, &p)?;
+                c::Operand::Move { p }
+            };
+            self.replace_at(e, place, part, ty, o)?;
+        }
         Ok(())
     }
 
@@ -13170,9 +13265,7 @@ impl<'a> Body<'a> {
                 "a read of a place an accessor yields, of a type not copied",
             );
         }
-        let read = c::RVal::Use {
-            o: c::Operand::Copy { p },
-        };
+        let read = self.copy_of(p);
         Ok(self.read_then_release(ty, read, depth))
     }
 
@@ -14881,7 +14974,7 @@ impl<'a> Body<'a> {
                     _ => unreachable!("the path was opened"),
                 }
             }
-            if !open.is_empty() || depth == 0 && self.tuples.contains(&x) {
+            if !open.is_empty() || depth == 0 && self.tuples.contains_key(&x) {
                 break;
             }
             self.push(Frame::Pack { p: q.clone() });
@@ -14937,6 +15030,21 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let ty = self.ty(place)?;
+        self.replace_at(e, place, p, ty, o)?;
+        self.unit_into(dest);
+        Ok(())
+    }
+
+    /// Write `o` in `p`, which is `place` or a part of it and has the type
+    /// `ty`, and then drop the value it had.
+    fn replace_at(
+        &mut self,
+        e: &t::Expr,
+        place: &t::Expr,
+        p: c::Place,
+        ty: c::Ty,
+        o: c::Operand,
+    ) -> R<()> {
         if self
             .source_use(place.node)
             .is_some_and(|u| !u.linear.is_empty())
@@ -14957,9 +15065,7 @@ impl<'a> Body<'a> {
         if let Some(x) = owner {
             self.record_local(&x);
         }
-        self.drop_local(&old)?;
-        self.unit_into(dest);
-        Ok(())
+        self.drop_local(&old)
     }
 
     /// Record a move out of `p` (`values.open.move`). A move of a field
@@ -14967,6 +15073,9 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
+        if self.yielded_parts(p).is_some() {
+            return Err(moved_from_yielded(node, self.tys.d.file));
+        }
         if matches!(p, c::Place::AnyPayload { .. }) {
             return self.any_payload_moved(node, p);
         }
@@ -15576,12 +15685,30 @@ impl<'a> Body<'a> {
         out
     }
 
+    /// Refuse a join point after here where the paths to it, which have
+    /// `written`, wrote a tuple of places that an accessor yields and that is
+    /// held across it: a join lists whole places, and Core takes no such
+    /// tuple as one ([`Self::yielded_parts`]).
+    fn joins_no_tuple(&self, written: &Writes) -> R<()> {
+        let mut held = self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds);
+        if held.any(|h| {
+            self.tuples.contains_key(h) && !written.since(&self.seg.flow.written, h).is_empty()
+        }) {
+            return unsupported(
+                self.at,
+                "writing the places an accessor yields together on only some paths, or in a loop",
+            );
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
+        self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
         let holds = self
@@ -15623,7 +15750,7 @@ impl<'a> Body<'a> {
             // the flow follows what the body does to the places: a tuple's
             // components are its fields
             for h in &named {
-                if self.tuples.contains(h) {
+                if self.tuples.contains_key(h) {
                     self.seg.flow.open.insert(h.clone(), Opened::new());
                 } else {
                     self.seg.flow.whole.insert(h.clone());
@@ -15841,7 +15968,7 @@ impl<'a> Body<'a> {
         // long as the scope is, and let go after it
         let reached: Vec<String> = self.holds.drain(held..).collect();
         for x in reached {
-            if self.tuples.contains(&x) {
+            if self.tuples.contains_key(&x) {
                 self.seg.flow.open.insert(x.clone(), Opened::new());
             } else {
                 self.seg.flow.whole.insert(x.clone());
@@ -16060,7 +16187,7 @@ impl<'a> Body<'a> {
                 let held = self.body_ty(node, head.held)?;
                 self.owned
                     .insert(v.clone(), c::Ty::tuple(vec![inside, held.clone()]));
-                self.tuples.insert(v.clone());
+                self.tuples.insert(v.clone(), 2);
                 self.seg.flow.open.insert(v.clone(), Opened::new());
                 self.push(Frame::Unpack {
                     p: c::Place::Loc { x: v.clone() },
@@ -17393,16 +17520,7 @@ impl<'a> Body<'a> {
             let held = self.holds.len();
             let p = self.place(e)?;
             // a tuple of places another accessor yields: its components
-            let ps = match &p {
-                c::Place::Loc { x } if self.places > 1 && self.tuples.contains(x) => (0..self
-                    .places)
-                    .map(|i| c::Place::Field {
-                        p: Box::new(p.clone()),
-                        f: i.to_string(),
-                    })
-                    .collect(),
-                _ => vec![p],
-            };
+            let ps = self.yielded_parts(&p).unwrap_or_else(|| vec![p]);
             self.yield_places(ps)?;
             // the accessor calls the place is reached through stay held
             self.holds.truncate(held);
@@ -17673,6 +17791,15 @@ impl<'a> Body<'a> {
             }
             K::Assign { place, value } => {
                 let p = self.place(place)?;
+                if let Some(parts) = self.yielded_parts(&p) {
+                    let o = self.operand(value)?;
+                    if self.ended() {
+                        return Ok(());
+                    }
+                    self.assign_components(e, place, parts, o)?;
+                    self.unit_into(dest);
+                    return Ok(());
+                }
                 let initialized = match &p {
                     c::Place::Loc { x } => {
                         if let Some(written) = self.seg.flow.once.get_mut(x) {
@@ -18584,6 +18711,7 @@ impl<'a> Body<'a> {
             .filter(|x| head.whole.contains(*x))
             .cloned()
             .collect();
+        self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
@@ -18738,7 +18866,10 @@ impl<'a> Body<'a> {
                     self.record_opaque(e.node, e.ty, &p);
                 }
                 Ok(match mode {
-                    t::UseMode::Copy => c::Operand::Copy { p },
+                    t::UseMode::Copy => {
+                        let ty = self.ty(e)?;
+                        self.copied(p, ty)
+                    }
                     t::UseMode::Move => {
                         // A dependent field type may read the whole owner.
                         // Capture it before moving the field unpacks that owner.
@@ -21318,25 +21449,17 @@ impl<'a> Body<'a> {
             before(self, i)?;
             args.push(match &e.kind {
                 t::ExprKind::Borrow { mode, place } => {
-                    let p = self.place_before(place, written_after(i))?;
-                    match mode {
-                        t::Mode::Shr => c::Arg::Shr { p },
-                        t::Mode::Mut => {
-                            self.wrote(&p);
-                            c::Arg::Mut { p }
-                        }
-                        t::Mode::Val => return unsupported(e.node, "a borrow by value"),
+                    if *mode == t::Mode::Val {
+                        return unsupported(e.node, "a borrow by value");
                     }
+                    let mut group = PlaceGroup::default();
+                    self.group_written(place, written_after(i), &mut group)?;
+                    self.lend(group, *mode)
                 }
                 t::ExprKind::PlaceTuple { mode, .. } => {
                     let mut group = PlaceGroup::default();
                     self.group_written(e, written_after(i), &mut group)?;
-                    if *mode == t::Mode::Mut {
-                        for p in &group.ps {
-                            self.wrote(p);
-                        }
-                    }
-                    group.arg(*mode)
+                    self.lend(group, *mode)
                 }
                 _ => c::Arg::Val {
                     o: self.operand_before(
@@ -22281,7 +22404,7 @@ impl<'a> Body<'a> {
         // released before each exit from the arms as an alias's is.
         let named: Vec<String> = self.holds.drain(held..).collect();
         for h in &named {
-            if self.tuples.contains(h) {
+            if self.tuples.contains_key(h) {
                 self.seg.flow.open.insert(h.clone(), Opened::new());
             } else {
                 self.seg.flow.whole.insert(h.clone());
@@ -22513,13 +22636,15 @@ impl<'a> Body<'a> {
                 // acquire their own holds. With no bindings the whole place
                 // is immediately available for assignment (values.match.assign).
                 let (p, _) = self.matched(place)?;
-                let x = self.fresh(&HELD[1..]);
-                self.push(Frame::Hold {
-                    x: x.clone(),
-                    exclusive: *mode == t::Mode::Mut,
-                    p: self.covering(&p).map_or_else(|| p.clone(), |c| c.array),
-                });
-                self.release_hold(x);
+                for part in self.yielded_parts(&p).unwrap_or_else(|| vec![p.clone()]) {
+                    let x = self.fresh(&HELD[1..]);
+                    self.push(Frame::Hold {
+                        x: x.clone(),
+                        exclusive: *mode == t::Mode::Mut,
+                        p: self.covering(&part).map_or(part, |c| c.array),
+                    });
+                    self.release_hold(x);
+                }
                 (p, false)
             }
             // An owned `!Discard` struct or enum taken apart by a pattern
@@ -23068,10 +23193,31 @@ impl<'a> Body<'a> {
         (x, place)
     }
 
-    fn hold_path(&mut self, local: t::LocalId, place: c::Place, exclusive: bool) -> String {
-        let (x, place) = self.hold_view(place, exclusive);
+    /// Name the place `place` `local`, with a hold of it, which is returned.
+    /// A name for the tuple of places that an accessor call yields needs no
+    /// other hold than the call's: nothing else reaches them. A second name
+    /// is not supported where one of the two is `&mut`.
+    fn hold_path(
+        &mut self,
+        local: t::LocalId,
+        place: c::Place,
+        exclusive: bool,
+    ) -> R<Option<String>> {
+        if self.yielded_parts(&place).is_none() {
+            let (x, place) = self.hold_view(place, exclusive);
+            self.aliases.insert(local, place);
+            return Ok(Some(x));
+        }
+        let written = |x: t::LocalId| self.locals[x.0 as usize].mutable;
+        let mut others = (self.aliases.iter()).filter(|(x, p)| **x != local && **p == place);
+        if others.any(|(x, _)| exclusive || written(*x)) {
+            return unsupported(
+                self.locals[local.0 as usize].node,
+                "a second name for the places an accessor yields together",
+            );
+        }
         self.aliases.insert(local, place);
-        x
+        Ok(None)
     }
 
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
@@ -23115,8 +23261,8 @@ impl<'a> Body<'a> {
             && name.is_none()
             && els.is_none()
         {
-            let x = self.hold_path(*local, place, *mode == t::BindMode::ByRefMut);
-            self.holds.push(x);
+            let x = self.hold_path(*local, place, *mode == t::BindMode::ByRefMut)?;
+            self.holds.extend(x);
             return Ok(());
         }
         let depth = self.seg.flow.scope.len();
@@ -23229,8 +23375,8 @@ impl<'a> Body<'a> {
                 if self.reached_through(from).iter().any(ended) {
                     return Err(unnamed_value(pat.node, self.tys.d.file));
                 }
-                let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut);
-                self.holds.push(h);
+                let h = self.hold_path(x, place, mode == t::BindMode::ByRefMut)?;
+                self.holds.extend(h);
             }
         }
         Ok(())
@@ -23886,9 +24032,10 @@ impl<'a> Body<'a> {
         for (x, place, how) in &row.binds {
             if let Binding::Alias(exclusive) = how {
                 if scoped {
-                    let h = self.hold_path(*x, place.clone(), *exclusive);
-                    self.seg.flow.whole.insert(h.clone());
-                    self.alias_holds.push((self.level, h));
+                    if let Some(h) = self.hold_path(*x, place.clone(), *exclusive)? {
+                        self.seg.flow.whole.insert(h.clone());
+                        self.alias_holds.push((self.level, h));
+                    }
                     continue;
                 }
                 // the same place on every path to the arm
@@ -23942,7 +24089,7 @@ impl<'a> Body<'a> {
                 }
             }
             let o = if self.copy(&ty) {
-                c::Operand::Copy { p: place.clone() }
+                self.copied(place.clone(), ty.clone())
             } else if *how == Binding::Value {
                 self.moved(node, place)?;
                 c::Operand::Move { p: place.clone() }
