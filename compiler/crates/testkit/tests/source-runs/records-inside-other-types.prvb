@@ -1,0 +1,80 @@
+//~ exit 42
+// Facts about structs and enums that hold a struct with a record of
+// typed memory. The snapshot type of each is on the record's universe level.
+use foundation::typed::{Rec, rec_of};
+use std::logical::{List, Snap};
+
+struct Note {
+    count: u32,
+    seen: Rec,
+}
+
+struct Env {
+    a: u32,
+    note: Note,
+}
+
+// two structs further in
+struct Outer {
+    env: Env,
+    other: Note,
+}
+
+enum May {
+    No,
+    Yes(Note),
+}
+
+struct Pair<T, U> {
+    left: T,
+    right: U,
+}
+
+// at an argument of a type with parameters
+struct Both<T> {
+    pair: Pair<T, Note>,
+    more: Option<T>,
+}
+
+logic fn seen(e: Snap<Env>) -> Rec {
+    e.note.seen
+}
+
+logic fn deep(o: Snap<Outer>) -> Rec {
+    o.env.note.seen
+}
+
+logic fn notes(e: Snap<Env>) -> List<Snap<Env>> {
+    List::Cons(e, List::Nil)
+}
+
+logic fn same(e: Snap<Env>, f: Snap<Env>, h: @(e === f)) -> @(seen(e) === seen(f)) {
+    _
+}
+
+logic fn right(b: Snap<Both<u32>>) -> Rec {
+    b.pair.right.seen
+}
+
+fn keep(e: Env) -> (r: Env) gives(@(r === e)) {
+    e
+}
+
+fn wrap(n: Note) -> (e: Env) gives(@(e.note === n), @(e.a === 3u32)) {
+    Env { a: 3, note: n }
+}
+
+fn may(n: Note) -> (m: May) gives(@(m === May::Yes(n))) {
+    May::Yes(n)
+}
+
+fn nest(e: Env, n: Note) -> (o: Outer) gives(@(o.env.note.seen === e.note.seen)) {
+    Outer { env: e, other: n }
+}
+
+fn main() -> u32 {
+    let n = Note { count: 39, seen: rec_of(snap!(5u32), true) };
+    let e = keep(wrap(n));
+    let sum: @(e.a === 3u32 && e.note.count === 39u32) = _;
+    e.a + e.note.count
+}

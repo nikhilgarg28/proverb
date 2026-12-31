@@ -164,6 +164,13 @@ def level (n : Nat) : Level := (List.range n).foldl (fun l _ => .succ l) .zero
 private def paramName (i : Nat) : Name := .num `u i
 private def parameters (n : Nat) := (List.range n).map paramName
 
+/-- The level where every parameter is that of an ordinary type. -/
+def Univ.atOrdinary : Univ → Nat
+  | .num n => n
+  | .param _ => 1
+  | .succ u => u.atOrdinary + 1
+  | .max a b => Nat.max a.atOrdinary b.atOrdinary
+
 def Univ.toLevel (arity : Nat) : Univ → Except String Level
   | .num n => pure (level n)
   | .param i => do
