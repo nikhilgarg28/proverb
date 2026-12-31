@@ -4,7 +4,7 @@ use super::{Cx, Op};
 use crate::from_typed::search::{CtorValue, case_pattern, lams, prop_of, reduce_head, variants};
 use crate::from_typed::term::{Tm, args_of, beta_head, head_const, konst, rewrite_term};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{Eliminator, checks, eliminates};
+use proverb_core::chapter13::snaps::{CHECK, Eliminator, eliminates};
 use proverb_core::chapter13::terms::{ShapeId, Terms, View, instantiate, is_tm, mk, shift};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
@@ -29,7 +29,7 @@ pub(super) fn decides(head: &str) -> bool {
 /// Which of the `count` arguments of a call of `name`, a recursor or a derived
 /// comparison's check of a value, it is by cases on.
 pub(super) fn scrutinee(k: &c::kernel::Kernel<'_>, name: &str, count: usize) -> Option<usize> {
-    if checks(name) {
+    if name == CHECK {
         return count.checked_sub(1);
     }
     let of = eliminates(name)?;
@@ -188,7 +188,7 @@ impl Computes {
         ];
         match head.split_once('.') {
             Some(("Eq", _)) => Computes::No,
-            _ if eliminates(head).is_some() || checks(head) || head == "List.length" => {
+            _ if eliminates(head).is_some() || head == CHECK || head == "List.length" => {
                 Computes::ByCases
             }
             Some(("PSigma", "fst" | "snd")) | Some(("Bool", "and" | "or" | "not" | "xor")) => {

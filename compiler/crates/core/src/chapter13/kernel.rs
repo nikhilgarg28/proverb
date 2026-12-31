@@ -10316,17 +10316,19 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
 }
 
 /// `w`, a head normal form, with the definitions opened that take a value
-/// apart ([`super::snaps::Eliminator`], [`super::snaps::checks`]), as long as
+/// apart ([`super::snaps::Eliminator`], [`super::snaps::CHECK`]), as long as
 /// the value is a known variant.
 fn at_known_variant(env: &mut CheckedLogicEnv, mut w: Id) -> Result<Id, String> {
     while let Some(head) = env.head_constant(w) {
         // what is left where the value is not known
-        let left = match super::snaps::Eliminator::read(&head) {
-            Some((ty, by)) if by.defined() => format!("{ty}.rec"),
-            None if super::snaps::checks(&head) => "Bool.rec".into(),
+        let (left, with) = match super::snaps::Eliminator::read(&head) {
+            Some((ty, by)) if by.defined() => (format!("{ty}.rec"), &[][..]),
+            None if head == super::snaps::CHECK => {
+                ("Bool.rec".into(), &super::snaps::CHECK_READS[..])
+            }
             _ => break,
         };
-        let arm = env.whnf_unfolding_id_here(w, &head)?;
+        let arm = env.whnf_unfolding_with_id_here(w, &head, with)?;
         if env.head_constant(arm).is_some_and(|h| h == left) {
             break;
         }
