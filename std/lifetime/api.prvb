@@ -113,7 +113,7 @@ fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference
 impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
     #[attr(Lang { item: "ref_mut.deref_mut" })]
     pub trusted "Open gives an exclusive place while the lifetime is alive"
-    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>);
+    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>) gives(@(place === self), @(final!(self) === final!(place)));
 
     #[attr(Lang { item: "ref_mut.freeze" })]
     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
@@ -422,7 +422,12 @@ where
             ),
         );
 
-    fn exit<k: Self::Key>(&mut self) needs(@(<Self::Key as Period>::over(k)));
+    // What leaving the scope says of the scope then.
+    logic fn left<k: Self::Key>(s: ModelOf<Self>) -> Prop;
+
+    fn exit<k: Self::Key>(&mut self)
+        needs(@(<Self::Key as Period>::over(k)))
+        gives(@(Self::left<{ k }>(final!(self))));
 }
 
 // A place seen as something to lend shared (`life.lend`): the same place,
@@ -484,7 +489,27 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
         needs(&Alive<k>)
         gives(@(x === self.value));
 
-    fn exit<k: Lifetime>(&mut self) needs(@Dead(k));
+    logic fn left<k: Lifetime>(s: ModelOf<Self>) -> Prop {
+        ends<T>(s.value)
+    }
+
+    trusted "The place has the value that the reference had when it was given up"
+    fn exit<k: Lifetime>(&mut self)
+        needs(@Dead(k))
+        gives(@(ends<T>(final!(self).value)));
+}
+
+// TRIAL: what the place lent exclusively for `k` holds when `k` ends.
+pub trusted "What the place lent for k ends with, which nothing else says"
+logic fn ends<T: ?Discard + ?Send>(v: ModelOf<T>) -> Prop;
+
+pub trusted "A place ends with one value"
+fn one_end<T: ?Discard + ?Send>(x: &T, v: &T) needs(@(ends<T>(x)), @(ends<T>(v))) gives(@(x === v));
+
+impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
+    // TRIAL: giving the reference up settles what the place ends with
+    pub trusted "The last value through the reference is what the place ends with"
+    fn done(self) gives(@(ends<T>(self)));
 }
 
 // Every type lends shared, one way (`gen.impl.no-blanket`: a derived trait).
@@ -499,12 +524,12 @@ derive impl<T: ?Discard + ?Send> Lend for T {
 
 // Every type lends exclusively, one way (a derived trait).
 pub trait LendMut: ?Send {
-    fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
+    fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self), @(final!(self) === final!(view).value));
 }
 
 derive impl<T: ?Discard + ?Send> LendMut for T {
     trusted "Lend views the held place as a LendingMut of itself, at the same address"
-    fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self));
+    fn lend_mut(&mut self) -> (view: &mut LendingMut<T>) gives(@(view.value === self), @(final!(self) === final!(view).value));
 }
 
 // The charter used to track a lifetime.
@@ -866,3 +891,7 @@ pub fn split_at_ref_mut<k: Lifetime, T: ?Discard + ?Send>(
     mid: usize,
 ) -> Option<(RefMut<k, [T]>, RefMut<k, [T]>)>
     needs(&Alive<k>);
+
+// TRIAL: `w` is `a`'s capability lent for `b`, so `a` cannot end before `b`.
+pub trusted "A reference for a longer lifetime serves for one within it"
+fn shorten<a: Lifetime, b: Lifetime, T: ?Discard + ?Send>(r: Ref<a, T>, w: Ref<b, Alive<a>>) -> (s: Ref<b, T>) gives(@(s === r));

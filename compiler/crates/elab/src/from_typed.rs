@@ -16503,7 +16503,10 @@ impl<'a> Body<'a> {
                 let t = self.id(&c::TmTree::Var { x: x.clone() });
                 largs.push(c::LArg::Term { t });
             }
-            self.call_for_unit(exit.target, args, largs, vec![]);
+            let of = if exit.exclusive { "std::lifetime::DuringMut::exit" } else { "std::lifetime::During::exit" };
+            let gives = self.tys.gives_count(of);
+            let left = (0..gives.immediate).map(|_| self.fresh("left")).collect();
+            self.call_for_unit(exit.target, args, largs, left);
             return Ok(());
         }
         let from = match self.held_at_exit(&exit) {
