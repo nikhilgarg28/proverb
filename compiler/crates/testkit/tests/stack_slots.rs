@@ -151,3 +151,125 @@ fn drops_at_exits_read_their_locals_before_the_next_one() {
     assert_source_returns_42(source);
     assert_shares_slots(source, "stack_f");
 }
+
+/// A shared generic body gets `End` markers but no `Start` markers, so
+/// a local written again in the next round of a loop must not be told
+/// that its lifetime has ended. In the retained release IR, every
+/// `lifetime.end` must therefore have a `lifetime.start` for the same
+/// pointer in the same function.
+#[test]
+fn an_end_without_a_start_emits_no_lifetime_end() {
+    let source = r#"//~ exit 42
+fn work(a: &mut [u8; 2048], n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 2048 {
+        a[i] = a[i].wrapping_add(1);
+        sum = sum.wrapping_add(a[i] as u32);
+        i = i + 1;
+    }
+    if n == 0 {
+        sum
+    } else {
+        sum.wrapping_add(work(&mut a, n - 1))
+    }
+}
+
+fn f<T>(x: T, v: u8) -> u32 {
+    let mut i = 0usize;
+    let mut s = 0u32;
+    while i < 2 {
+        let mut a = [v; 2048];
+        s = s.wrapping_add(work(&mut a, 1));
+        i = i + 1;
+    }
+    let _ = x;
+    s
+}
+
+fn plain(v: u8) -> u32 {
+    let mut a = [v; 2048];
+    let ra = work(&mut a, 1);
+    let mut b = [v.wrapping_add(1); 2048];
+    ra.wrapping_add(work(&mut b, 1))
+}
+
+fn main() -> u32 {
+    if f(1u32, 7) == 69632 && f(true, 7) == 69632 && plain(7) == 73728 {
+        42
+    } else {
+        0
+    }
+}
+"#;
+    let target = Target::host();
+    checked::with_program(source, target, |checked, _main| {
+        let ir = erase_with(&checked, target, Specialization::AlwaysShare, 1).unwrap();
+        // The erased program really has an `End` whose local has no
+        // `Start` anywhere in its function, so the check below is not
+        // vacuous.
+        let orphan = ir.functions.iter().any(|f| {
+            let started: std::collections::HashSet<_> = f
+                .statements
+                .iter()
+                .filter_map(|s| match s {
+                    proverb_erase::Stmt::Start(l) => Some(*l),
+                    _ => None,
+                })
+                .collect();
+            f.statements.iter().any(|s| match s {
+                proverb_erase::Stmt::End(l) => !started.contains(l),
+                _ => false,
+            })
+        });
+        assert!(orphan, "no End without a Start in the erased program");
+        let mut ir = ir;
+        let main = ir
+            .functions
+            .iter()
+            .position(|f| f.name == "main" || f.name.ends_with("::main"))
+            .expect("main");
+        ir.functions[main].linkage = proverb_erase::Linkage::Export("test_entry".into());
+        let out = proverb_backend_llvm::emit(
+            &ir,
+            &proverb_testkit::test_options(),
+            &proverb_backend_llvm::NativeOptions {
+                optimize: true,
+                retain_ir: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let text = out.ir.expect("retained LLVM IR");
+        let mut starts_seen = false;
+        for chunk in text.split("\ndefine ") {
+            let mut started = std::collections::HashSet::new();
+            for line in chunk.lines() {
+                if !line.starts_with("declare") && line.contains("llvm.lifetime.start.p0") {
+                    started.insert(
+                        line.split_whitespace()
+                            .find(|t| t.starts_with('%'))
+                            .unwrap()
+                            .trim_end_matches(','),
+                    );
+                    starts_seen = true;
+                }
+            }
+            for line in chunk.lines() {
+                if !line.starts_with("declare") && line.contains("llvm.lifetime.end.p0") {
+                    let ptr = line
+                        .split_whitespace()
+                        .find(|t| t.starts_with('%'))
+                        .unwrap()
+                        .trim_end_matches(',');
+                    assert!(
+                        started.contains(ptr),
+                        "lifetime.end for {ptr} without a lifetime.start in the same function"
+                    );
+                }
+            }
+        }
+        assert!(starts_seen, "no lifetime.start in the retained IR");
+    })
+    .unwrap();
+}
