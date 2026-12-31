@@ -23516,8 +23516,8 @@ impl<'a> Body<'a> {
         let proof = self.id(&c::TmTree::Hole { id });
         let at = mem::replace(&mut self.at, col.pat.node);
         // A `Copy` union is copied out where no pattern names a part of its
-        // place: `select` by value tells what the value is, `select` of a
-        // place only that its payload can be used.
+        // place. `select` tells what the value is either way, by value and
+        // of a place (`core.check.select`).
         let copied = self.copy(&ty);
         let named =
             |row: &Row<'_>| (row.cols.iter()).any(|c| c.place == col.place && binds_alias(c.pat));
