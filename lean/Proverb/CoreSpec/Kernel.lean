@@ -1861,6 +1861,8 @@ structure Program where
   constants : List ConstDecl := []
   /-- Their values at known arguments (`core.check.const.value`). -/
   constValues : List ConstValue := []
+  /-- The constants whose terms are being worked out, with their arguments. -/
+  unfolding : List (String × List Ty) := []
   /-- A `Merged` is the tuple of its sides, as at run time
   (`core.check.merged`): set where bodies are lowered, never where they are
   checked. -/
@@ -3588,11 +3590,15 @@ partial def exactTerms (P : Program) (v : String) (T : Ty) : List (String × (Un
 /-- The snapshot of the constant `k` (`core.syntax.const.arg`): its
 declaration's term with the logical variables of its parameters replaced as
 its arguments and their evidence give them. Only what the term names is
-worked out. -/
+worked out. A constant that needs itself has no term. -/
 partial def constUnfolded (P : Program) : ConstAt KTm KTy → KTm
   | .mk g ts es => match P.constants.find? (·.name == g) with
     | none => .unrepresented "a constant that is not declared"
     | some d =>
+      -- in generic code no table gives the value, so the way back is cut here
+      if P.unfolding.length ≥ fuel || P.unfolding.any (fun (h, us) => h == g && us.map CTy.stripEv == ts.map CTy.stripEv) then
+        .unrepresented s!"the constant {g}, which needs itself," else
+      let P := { P with unfolding := (g, ts) :: P.unfolding }
       let shape := shapeWithin P fuel
       let model := modelWithin P fuel
       let image (T : Ty) : KTm := imageWith P shape T
