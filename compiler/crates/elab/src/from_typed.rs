@@ -14207,6 +14207,19 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The end of a union that has something to drop: nothing says which
+    /// variant it holds (`values.drop.union`).
+    fn unknown_variant(&self) -> Unsupported {
+        let mut lost = self.unconsumed_linear();
+        if let Some(d) = &mut lost.diagnostic {
+            d.message = SourceMessage::Plain(
+                "a union would be dropped here, without a word on which variant it holds",
+            );
+            d.help = "Take the value out where a fact says which variant it is, with a `match` whose other arms are `unreachable(_)`, or pass the union on.".into();
+        }
+        lost
+    }
+
     fn unconsumed_linear(&self) -> Unsupported {
         Unsupported {
                 node: self.at,
@@ -15328,6 +15341,9 @@ impl<'a> Body<'a> {
     fn consume_enum(&mut self, p: c::Place, name: &str, args: &[c::Ty]) -> R<()> {
         let e = declared(&self.tys.env.adts.1, name).cloned();
         let e = e.expect("the enum is declared");
+        if e.union {
+            return Err(self.unknown_variant());
+        }
         let sigma: Vec<(c::Name, c::Ty)> = e
             .type_params
             .iter()

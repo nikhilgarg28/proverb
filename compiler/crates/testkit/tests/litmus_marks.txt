@@ -185,6 +185,8 @@ fn-contract/unit-empty-contracts-variant-6.reject.prvb:6 P0312: reported
 fn-contract/unit-empty-contracts-variant-7.reject.prvb:4 P0312: reported
 fn-contract/unit-inputs-before-erasure-variant-2.reject.prvb:16 P0307: reported
 fn-contract/unprovable-postcondition.reject.prvb:7 P0312: reported
+fn-erase/drop-of-a-parameter.reject.prvb:4 P0265: reported
+fn-erase/loop.reject.prvb:7 P0265: reported
 fn-pointer/fn-pointer-compare.reject.prvb:6 P0206: reported
 fn-pointer/fn-pointer-contract.reject.prvb:7 P0226: reported
 fn-pointer/fn-pointer-result-fact.reject.prvb:8 P0312: wrong: reports P0224
@@ -1433,6 +1435,8 @@ values-drop/drop-self-overwritten-open.reject.prvb:15 P0304: reported
 values-drop/drop-swapped-parameters.reject.prvb:6 P0259: reported
 values-drop/not-discard-with-drop.reject.prvb:7 P0216: reported
 values-drop/tuple-through-generic-without-need.reject.prvb:11 P0224: reported
+values-drop/union-of-a-type-parameter.reject.prvb:10 P0311: reported
+values-drop/union-with-a-cleanup.reject.prvb:20 P0311: reported
 values-element/assign-linear-element.reject.prvb:8 P0311: reported
 values-element/fact-about-old-version.reject.prvb:10 P0312: reported
 values-element/generic-enum-shared-array.reject.prvb:14 P0312: reported
