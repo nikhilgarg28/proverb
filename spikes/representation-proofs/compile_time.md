@@ -814,3 +814,35 @@ would leave 8,299,561,460 instructions, above the 8,154,248,541 budget.
 Resolution of the generated declarations and checking their proof
 bodies also matter. These measurements cover all derives and do not
 assign the entire regression to byte derives.
+
+### Removing the record step, 2026-12-31
+
+Compare the release driver at `fe0d2e35` to #914 at `5a13be68`.
+Both checkers dropped the record step. Foundation checks both builders
+and images for an implicit record conversion. Scalar wrappers and
+arrays of scalar wrappers in this comparison still use the structural
+contract. The new direct record cases are absent on #914 and have
+no pairwise timing here.
+
+Run `compile_time.py BASE PILOT --cases coerce ordinary fixed varied distinct reader std --std-samples 5 --threads 2 --samples 21 --timings`
+on CPUs 2 and 3 with the concurrent builds and checks restricted to
+CPUs 0 and 1. The drivers alternate order. The item caches are fresh.
+Only the last row includes rebuilding the standard library. The
+[raw timings](compile_time_samples.jsonl) have run name
+`records-fe0d2e35`. The change column uses the median of the paired
+CPU ratios. The individual medians and count of pairs exceeding 5%
+show the noise, particularly for the distinct lengths.
+
+| Input | #914 median ms | #994 median ms | Paired change | Over 5% |
+|---|---:|---:|---:|---:|
+| 1,000 calls, one transparent pair | 407.5 | 389.1 | −9.81% | 7/21 |
+| Ordinary constructors | 282.6 | 283.0 | +1.71% | 7/21 |
+| Fixed array length | 507.1 | 363.9 | −24.62% | 2/21 |
+| Varying array lengths | 519.7 | 538.6 | −0.60% | 9/21 |
+| Distinct wrappers | 671.9 | 655.6 | −2.63% | 8/21 |
+| Reader derive | 412.2 | 423.1 | −2.45% | 7/21 |
+| Cold standard library | 19,894.1 | 19,469.7 | +1.43% | 2/5 |
+
+All seven paired medians were within the target for this comparison.
+The repository instruction counts against the merge base are a
+separate gate, as described above.
