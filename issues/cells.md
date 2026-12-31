@@ -1,7 +1,8 @@
 # May a value change behind `&` inside a cell?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0217, accepted 2026-12-31
 - **Blocks:** `Atomic<T>` and `Mutex<T>` in their final form, LevelDB's skip list, C structs with atomics
 - **Rules:** `cell.primitive`, `cell.id`, `cell.right`, `cell.right.shared`, `cell.right.step`, `cell.right.frozen`,
   `cell.holds`, `cell.bytes`, `std.cell.atomic`, `std.cell.local`, `std.cell.lock`
@@ -35,3 +36,5 @@ No choice inside it is open any more, only whether to accept it.
 - 2026-12-31: a `Relaxed` load of a link is a compile error (`design/decisions/links-are-not-loaded-relaxed.md`).
 - 2026-12-31: spare values were tried with the one that exists, null. Without the rule, an `Option` around a cell kept its
   tag in the cell's bytes. With it, it doesn't. The review has no objections left, and the RFC is proposed.
+- 2026-12-31: RFC 0217 is accepted (`design/decisions/rfc-0217-accepted.md`). What is left is in
+  [cells-build.md](cells-build.md).

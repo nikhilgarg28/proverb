@@ -1,6 +1,6 @@
 # RFC 0217: Cells, values that change behind `&`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/cells.md
 - **Supersedes:** none
 
@@ -341,6 +341,7 @@ are on paper, since nothing of this is built.
 | `cell.bytes` | `litmus-packages/cells/bytes-of-a-cell-behind-mut.reject.json`, `litmus-packages/cells/cell-turned-into-its-bytes.reject.json`, `litmus-packages/cells/constant-with-a-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/static-with-a-cell.accept.json` |
 | `std.cell.atomic` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/insert-behind-a-node.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
 | `std.cell.local` | `litmus-packages/cells/cell-counts.accept.json`, `litmus-packages/cells/cell-in-two-threads.reject.json` |
+| `types.borrow.still` | `litmus-packages/cells/field-beside-a-cell.accept.json`, `litmus-packages/cells/content-from-the-cell-alone.reject.json` |
 | `std.cell.lock` | `litmus-packages/cells/mutex-moved-while-locked.reject.json`, `litmus-packages/cells/mutex-on-the-stack.accept.json` |
 
 ## Interactions

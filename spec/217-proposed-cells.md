@@ -1,7 +1,9 @@
 # 217. Proposed: cells (RFC 0217)
 
-> **Status: proposed.** [RFC 0217](../design/rfcs/0217-cells.md) is a draft.
-> Nothing here binds, and nothing here is implemented.
+> **Status: accepted, not built.** [RFC 0217](../design/rfcs/0217-cells.md)
+> was accepted on 2026-12-31. The RFC lists the rules of other chapters that
+> this one changes. Those still describe what the compiler does today, and
+> where they differ, this chapter is what gets built.
 
 r[cell.primitive]
 `std::cell::PrimitiveCell<T>` is a type known to the compiler. It has one part, a `T`, and the size and
