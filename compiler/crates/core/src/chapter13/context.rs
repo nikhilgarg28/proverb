@@ -362,12 +362,13 @@ pub struct State {
 
 impl State {
     pub fn lookup(&self, x: &str) -> Option<&Local> {
-        lookup(&self.locals, x)
+        // most often one of the last, and no two have one name
+        lookup(self.locals.iter().rev(), x)
     }
 
     /// The entry `lookup` finds, to change.
     pub fn local_mut(&mut self, x: &str) -> Option<&mut Local> {
-        let i = self.locals.iter().position(|e| e.0 == x)?;
+        let i = self.locals.iter().rposition(|e| e.0 == x)?;
         Some(&mut self.locals[i].1)
     }
 

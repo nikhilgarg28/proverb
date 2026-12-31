@@ -1082,8 +1082,13 @@ impl ShapeId {
         ShapeId(TmId(self.0).subst(st, s).0)
     }
 
-    fn fill_values(self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, Tm)]) -> Shape {
-        ShapeId(TmId(self.0).fill_values(st, snaps, fs).0)
+    fn fill_by(
+        self,
+        st: &mut Store,
+        snaps: &LayeredVec<SnapDecl>,
+        of: &dyn Fn(u32) -> Option<Tm>,
+    ) -> Shape {
+        ShapeId(super::terms::fill_by(st, TmId(self.0), snaps, of).0)
     }
 
     fn any_var(self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
@@ -1181,16 +1186,26 @@ impl LogicalTy {
         snaps: &LayeredVec<SnapDecl>,
         fs: &[(u32, Tm)],
     ) -> LogicalTy {
+        self.fill_by(st, snaps, &|i| fs.iter().find(|e| e.0 == i).map(|e| e.1))
+    }
+
+    /// [`Self::fill_values`] with what `of` gives for each number.
+    pub(super) fn fill_by(
+        &self,
+        st: &mut Store,
+        snaps: &LayeredVec<SnapDecl>,
+        of: &dyn Fn(u32) -> Option<Tm>,
+    ) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
-                r#type: r#type.fill_values(st, snaps, fs),
+                r#type: super::terms::fill_by(st, *r#type, snaps, of),
             },
             LogicalTy::Snap { s } => LogicalTy::Snap {
-                s: s.fill_values(st, snaps, fs),
+                s: s.fill_by(st, snaps, of),
             },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(r#type.fill_values(st, snaps, fs)),
-                value: value.fill_values(st, snaps, fs),
+                r#type: std::sync::Arc::new(r#type.fill_by(st, snaps, of)),
+                value: super::terms::fill_by(st, *value, snaps, of),
             },
             t => t.clone(),
         }
@@ -2946,10 +2961,22 @@ impl Classes<'_> {
     }
 }
 
+/// Components whose class is determined structurally, without expanding a declaration.
+fn class_components(t: &Ty) -> Option<&[Ty]> {
+    match t {
+        Ty::Array { elem, .. } => Some(std::slice::from_ref(elem.as_ref())),
+        Ty::Tuple { elems, .. } => Some(elems),
+        _ => None,
+    }
+}
+
 fn copy_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     let Some(n) = fuel.checked_sub(1) else {
         return false;
     };
+    if let Some(parts) = class_components(t) {
+        return parts.iter().all(|part| copy_fuel(c, fuel, part));
+    }
     let copy = |u: &Ty| copy_fuel(c, n, u);
     match (c.norm)(t) {
         Ty::Bool
@@ -3018,6 +3045,9 @@ fn plain_fuel(c: &Classes, fuel: u32, t: &Ty) -> bool {
     let Some(n) = fuel.checked_sub(1) else {
         return false;
     };
+    if let Some(parts) = class_components(t) {
+        return parts.iter().all(|part| plain_fuel(c, fuel, part));
+    }
     let plain = |u: &Ty| plain_fuel(c, n, u);
     match (c.norm)(t) {
         Ty::Bool
@@ -4722,6 +4752,9 @@ impl<'p> Impls<'p, '_> {
         let Some(n) = fuel.checked_sub(1) else {
             return false;
         };
+        if let Some(parts) = class_components(t) {
+            return parts.iter().all(|part| self.discard(st, fuel, part));
+        }
         let t = self.norm_ty(st, t);
         let mut discard = |u: &Ty| self.discard(st, n, u);
         match t {
@@ -6876,6 +6909,11 @@ impl<'p> Kernel<'p> {
             }
         }
         params.reverse();
+        let mut level = 1;
+        for &(_, s) in &variants {
+            let ty = mk::shape_ty(st, s);
+            level = level.max(k.level_at_ordinary(st, ty)?);
+        }
         Some(SnapDecl {
             name: name.to_string(),
             params,
@@ -6883,7 +6921,17 @@ impl<'p> Kernel<'p> {
             variants,
             group: vec![],
             recursive: false,
+            level,
         })
+    }
+
+    /// The universe of the type `t` where every type parameter in scope is an
+    /// ordinary type.
+    fn level_at_ordinary(&self, st: &mut Store, t: Tm) -> Option<u32> {
+        let u = self.type_level(st, t)?;
+        let ordinary = vec![1; 2 * self.level_vars(st).len()];
+        let ordinary = st.list(&ordinary);
+        st.level_at(u, ordinary).ok()
     }
 
     /// The snapshot types the program declares.
@@ -7107,18 +7155,25 @@ impl<'p> Kernel<'p> {
                     }
                     Some(level)
                 }
-                ShapeView::Named { .. } => Some(1),
+                ShapeView::Named { name, args } => {
+                    let Some(d) = declared(&self.program.snaps, st.name(name)) else {
+                        return Some(1);
+                    };
+                    let args = st.tms_items(args).to_vec();
+                    let mut us = vec![];
+                    for (i, _) in d.level_slots(st) {
+                        us.push(self.type_level(st, *args.get(i)?)?);
+                    }
+                    d.level_at(st, us).ok()
+                }
             },
             View::Const { name, levels } => {
                 let name = st.name(name);
                 let ty = declared(&self.program.inductives, name)
                     .map(|i| &i.r#type)
                     .or_else(|| {
-                        self.program
-                            .definitions
-                            .iter()
-                            .find(|d| d.name == name)
-                            .map(|d| &d.r#type)
+                        let defs = &self.program.definitions;
+                        Some(&defs.get(defs.position(name)?)?.r#type)
                     });
                 let Some(ty) = ty else { return Some(1) };
                 let mut ty = &**ty;
@@ -7922,9 +7977,21 @@ impl<'p> Kernel<'p> {
                 }
                 _ => false,
             };
-        parts
-            && (snap.into_iter().chain(model))
-                .all(|a| self.sort_of(st, l, &a).is_some_and(|u| marked || u <= 1))
+        if !parts || (snap.is_none() && model.is_none()) {
+            return parts;
+        }
+        // Check each supplied image in order, lowering the shared context once.
+        self.under(st, l, |scope, ids, env| {
+            for a in snap.into_iter().chain(model) {
+                let lowered = interned(ids, env, scope, a)?;
+                let level = env.sort_id_here(lowered)?;
+                if !marked && level > 1 {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .unwrap_or(false)
     }
 
     // An interface abstracts the model variables, in receiver, argument
@@ -8277,6 +8344,12 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
     ) -> bool {
         self.check(st, l, t, a).is_ok()
+    }
+
+    /// [`Self::has_type`], as a judgement [made in `l`](Self::within).
+    pub(super) fn has_type_in(&self, st: &mut Store, l: &Logic, t: &Tm, a: &LogicalTy) -> bool {
+        let _within = self.within(l);
+        self.has_type(st, l, t, a)
     }
 
     pub fn conv(

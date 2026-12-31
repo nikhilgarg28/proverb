@@ -16,10 +16,40 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1879;
+const CORPUS_SIZE: usize = 1883;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
+}
+
+#[test]
+fn structural_class_depth() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let param: TyParam = from_json(
+        &mut st,
+        serde_json::json!({
+            "name": "T", "bounds": [], "maybeLinear": true
+        }),
+    );
+    let program = Program::default();
+    let kernel = Kernel::new(&mut st, &program).scoped(vec![param]);
+    for (innermost, expected) in [(Ty::Bool, true), (Ty::Param { name: "T".into() }, false)] {
+        let nested = (0..100).fold(innermost, |inner, _| Ty::Tuple {
+            elems: vec![
+                Ty::Bool,
+                Ty::Array {
+                    elem: Box::new(inner),
+                    len: Len::Lit { n: 1 },
+                },
+            ]
+            .into(),
+            proofs: vec![].into(),
+        });
+        assert_eq!(kernel.copy(&mut st, &nested), expected);
+        assert_eq!(kernel.plain(&mut st, &nested), expected);
+        assert_eq!(kernel.discard(&mut st, 64, &nested), expected);
+    }
 }
 
 /// A fixture's JSON, not the prelude and not a fixture's text.
@@ -2505,6 +2535,7 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         group: vec![],
         is_struct: true,
         recursive: false,
+        level: 1,
     };
     let made = d.inductive(&mut st, p.types(), None).unwrap();
     assert_eq!(made.inductive.level_params, 3);
