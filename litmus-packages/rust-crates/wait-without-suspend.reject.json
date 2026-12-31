@@ -1,0 +1,18 @@
+{
+  "question": "May such a function be called without `Suspend`?",
+  "spec": [
+    "rust.waits"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/rust/src/lib.rs": "#[proverb::needs(Rust, Suspend)]\npub fn nap() { std::thread::sleep(std::time::Duration::from_millis(1)); }\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::nap;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn rest() needs(&Rust) { nap(); }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    rest();\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Suspend"
+  }
+}
