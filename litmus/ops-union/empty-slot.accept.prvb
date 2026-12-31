@@ -1,0 +1,6 @@
+//~ question: May a slot known empty go out of scope even when its payload could be linear?
+//~ spec: values.drop.union, ops.union, core.check.select
+
+use std::heap::Slot;
+
+fn end<T: ?Discard>(s: Slot<T>) needs(@(s === Slot::Uninit)) {}

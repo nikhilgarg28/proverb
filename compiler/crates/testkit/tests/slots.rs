@@ -65,3 +65,28 @@ fn main() -> u32 { let xs = [42u32; 4]; let v = first(&xs); v }
     })
     .unwrap();
 }
+
+#[test]
+fn slot_cleanup_sees_the_last_borrow_until_the_scope_ends() {
+    let source = r#"
+use std::heap::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+fn w(s: &mut Slot<Guard>) needs(@(s === Slot::Uninit)) gives(@(final!(s) === Slot::Uninit)) {}
+fn main() {
+    { let mut s: Slot<Guard> = Slot::Uninit; w(&mut s); }
+    loop { let mut s: Slot<Guard> = Slot::Uninit; w(&mut s); break; }
+}
+"#;
+    let target = Target::host();
+    let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
+    checked::finished(source, target, &lib).unwrap();
+    let unknown = source.replace(" gives(@(final!(s) === Slot::Uninit))", "");
+    let error = checked::finished(&unknown, target, &lib).err().unwrap();
+    assert!(error.contains("elab.hole"), "{error}");
+}
