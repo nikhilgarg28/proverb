@@ -1,0 +1,16 @@
+{
+  "question": "May code name the value that a borrow will end with?",
+  "spec": [
+    "refs.final"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Ghost { n: Snap<u32> }\n\nfn f(g: &mut Ghost) { g.* = Ghost { n: snap!(final!(g).n) }; }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`final!`"
+  }
+}

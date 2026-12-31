@@ -3,38 +3,36 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** building references with lifetimes, and moving `std` off `Ref`
-- **Rules:** `refs.type`, `refs.write`, `refs.alive`, `refs.end`, `refs.shorter`, `core.check.join.release`
+- **Rules:** `refs.type`, `refs.value`, `refs.alive.trait`, `refs.fn-pointer`, `refs.end`, `refs.final`, `core.check.join.release`, `core.check.fn-address.lifetime`
 
 ## Question
 
-Should Proverb have references that can be stored, written `&'a T` as in Rust, with
-borrows that end after their last use, by the rules of
-[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md)? The RFC's text follows
-the recommended option of each choice.
+[RFC 0227](../design/rfcs/0227-references-with-lifetimes.md) gives Proverb one kind of reference, `&'a T` and `&'a mut T`, with
+Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Four choices in it are open. The RFC's text follows
+the recommended option of each.
 
 ## Options
 
-1. **The model.** *Recommended:* one `&` in the language, with lifetimes, and no `using`
-   for a borrow. The alternative is today's: `Ref<k, T>` in the library, and
-   `using x.lend() as r { .. }`. Accepting this reverses the decision of 2026-12-20 that
-   [only explicit blocks lend](../design/decisions/explicit-lending.md), and RFC 0145's rule that only `using` makes a
-   lifetime, both for borrows alone. `&T` becomes a type, against `values.modes.syntax`.
-2. **The core's rule for joins.** *Recommended:* a hold that every path to a join
+1. **The core's rule for joins.** *Recommended:* a hold that every path to a join
    released isn't in force after it. Without the rule, a borrow used in one branch lasts
    to the end of the whole `if`, and the usual "look up, insert if missing" is refused. This is
    a change to what is trusted, and the Lean model has to have it first.
-3. **`&Alive`.** *Recommended:* a lifetime in a signature implies it. This changes
-   `life.alive-explicit`, which wants it written, and the rules for closures, which want it in a list or a `needs`
-   block. For a reference in a type that implements a trait it is still written, as `type Needs`.
-4. **Names of places.** *Recommended:* `let s = &mut x;` also ends after its last use. This
-   changes `values.alias.extent` and `values.match.assign`, and at least six decided examples that are refused today would be
-   accepted. [Chapter 227](../spec/227-proposed-references.md#applying-the-patch) lists them. The alternative keeps those to the end of the block, and
-   then two kinds of borrow end by two rules.
-5. **A shorter lifetime.** *Recommended:* only where the program says `&'_ r.*`. The
-   alternative is to let the compiler shorten by itself, as Rust does.
-6. **Writing.** *Recommended:* `r.* = e` through a stored reference, and `x = e` through a
-   direct one as today. The alternative is `x.* = e` for both, which changes nearly every
-   function with an `&mut` parameter.
+2. **The core's rule for function pointers.** *Recommended:* a pointer type may bind lifetimes, and a call lends their `Alive`. Without it, `fn(&Pair) -> &u32`
+   has no pointer, which is so today. This also changes what is trusted. It can come later than the rest.
+3. **`Alive` in traits.** *Recommended:* each trait has a hidden type `Live`, and each method and each bound borrows it. The alternative is `type Needs`, written by the author of each
+   trait. Then a trait whose author didn't think of references can't read through one.
+4. **What a borrow ends with.** *Recommended:* a permission that comes to exist when the reference is given up (`refs.final.rules`), in place of
+   `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
+   term that depends on a final value. Without either, nothing is known of a place after a stored `&mut` to it.
+
+These follow from one kind of reference, and change accepted rules or decided examples:
+
+- A bare name of a reference is the reference. Bodies that use the value write `x.*`.
+- `let s = &mut x;` ends after its last use. At least six decided examples that are refused today would be
+  accepted. [Chapter 227](../spec/227-proposed-references.md#applying-the-patch) lists them.
+- Any `&` lends. This reverses the decision of 2026-12-20 that
+  [only explicit blocks lend](../design/decisions/explicit-lending.md), and RFC 0145's rule that only `using` makes a
+  lifetime, both for borrows alone.
 
 ## Log
 
@@ -42,7 +40,8 @@ the recommended option of each choice.
 
 Raised with the draft of the RFC, after a trial of where borrows end
 ([spikes/borrow-ends](https://github.com/nikhilgarg28/proverb/tree/spike/borrow-ends/spikes/borrow-ends)).
-The owner asked for the trial. The owner has decided none of these.
+The owner asked for the trial. The owner has decided none of these. The options were then others than the ones above: the model, the rule
+for joins, implied `&Alive`, the end of names of places, an explicit `&'_ r.*`, and two ways to write through a reference.
 
 ### 2026-12-31, review of the draft by a fresh session
 
@@ -58,3 +57,14 @@ rewritten for these. No option above was decided.
 It found most of the 16 fixed, and 15 more points in the rewritten rules. The serious ones: the test for which references are
 stored missed lifetimes in bounds and in a trait's parameters, a closure over a reference couldn't be given to an iterator,
 and the draft didn't say that decided examples would change. These are fixed in the text. They haven't been reviewed again.
+
+### 2026-12-31, the owner on the direction
+
+The owner asked how deep the adoption goes, and whether `Ref` should stay for special uses. The proposal was one kind of reference and no public `Ref` for now. The owner answered
+"Yes please do that", and asked whether functions and closures need lifetimes in their types too. The RFC was rewritten for this, with `refs.closure` and `refs.fn-pointer` for the
+question. The explicit `&'_ r.*` and the second way to write are gone.
+
+### 2026-12-31, a mistake found while rewriting
+
+A first design for the final value made "the borrow ended with `v`" a proposition that is known only once the reference is given up. With `logic.choice` that is still
+a contradiction, since logic can define a value from it early. The design with a permission came from this.

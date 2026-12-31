@@ -2,7 +2,6 @@
   "question": "Does a reference in the result come from `self` when nothing says so?",
   "spec": [
     "refs.lifetime",
-    "refs.direct",
     "refs.part"
   ],
   "rfc": "0227",

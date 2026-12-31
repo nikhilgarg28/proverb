@@ -1,5 +1,5 @@
 {
-  "question": "Does a proof about a stored reference count as a use of it?",
+  "question": "Does a proof about a reference count as a use of it?",
   "spec": [
     "refs.use"
   ],

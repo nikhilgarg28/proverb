@@ -1,0 +1,20 @@
+{
+  "question": "May a function for one lifetime be used where one for every lifetime is wanted?",
+  "spec": [
+    "refs.fn-pointer",
+    "core.check.fn-address.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f<'a>(g: fn(&'a u32) -> u32) -> u32 {\n    let h: for<'b> fn(&'b u32) -> u32 = g;\n    let n = 42u32;\n    h(&n)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "for<'b>"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

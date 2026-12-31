@@ -1,0 +1,13 @@
+{
+  "question": "Is a function that only passes references called as before?",
+  "spec": [
+    "refs.value",
+    "refs.lower"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn bump(x: &mut u32, by: &u32)\n    gives(@(final!(x) === x.wrapping_add(by)))\n{\n    x.* = x.*.wrapping_add(by.*);\n}\n\nfn f() -> u32 {\n    let mut n = 40u32;\n    let two = 2u32;\n    bump(&mut n, &two);\n    n\n}\n\n// f() => 42\n"
+  }
+}

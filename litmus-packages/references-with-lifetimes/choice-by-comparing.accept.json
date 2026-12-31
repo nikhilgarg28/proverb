@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn f() -> u32 {\n    let mut p = Pair { a: 1, b: 2 };\n    let mut kept = None;\n    if p.a < p.b { kept = Some(&mut p.a); } else { kept = Some(&mut p.b); }\n    match kept { Some(mut r) => { r.* = 40; } None => {} }\n    p.a.wrapping_add(p.b)\n}\n\n// f() => 42\n"
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn f() -> u32 {\n    let mut p = Pair { a: 1, b: 2 };\n    let mut kept = None;\n    if p.a < p.b { kept = Some(&mut p.a); } else { kept = Some(&mut p.b); }\n    match kept { Some(r) => { r.* = 40; } None => {} }\n    p.a.wrapping_add(p.b)\n}\n\n// f() => 42\n"
   }
 }

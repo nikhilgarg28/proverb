@@ -1,17 +1,18 @@
 {
-  "question": "Does a value whose `Drop` reads its borrow keep it to the end of its scope?",
+  "question": "Does a value with a `Drop` keep its borrow to the end of its scope?",
   "spec": [
-    "refs.use"
+    "refs.use",
+    "refs.alive.trait"
   ],
   "rfc": "0227",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::Alive;\n\nstruct Guard<'a> { n: &'a u32 }\n\nimpl<'a> Drop for Guard<'a> {\n    type Needs = Alive<'a>;\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {\n        let last = self.n.*;\n    }\n}\n\nfn f() -> u32 {\n    let mut n = 41u32;\n    let g = Guard { n: &n };\n    n = 42;\n    n\n}\n"
+    "app/main.prvb": "struct Guard<'a> { n: &'a u32 }\n\nimpl<'a> Drop for Guard<'a> {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {\n        let last = self.n.*;\n    }\n}\n\nfn f() -> u32 {\n    let mut n = 41u32;\n    let g = Guard { n: &n };\n    n = 42;\n    n\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "borrowed"
+    "contains": "the borrow is used"
   },
   "unparsed": {
     "app/main.prvb": "lifetimes with a quote await a parser build"

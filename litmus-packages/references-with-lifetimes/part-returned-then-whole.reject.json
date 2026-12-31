@@ -1,0 +1,16 @@
+{
+  "question": "May it be used while a part that is returned later is kept?",
+  "spec": [
+    "refs.part"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn f(p: &mut Pair) -> Option<&mut u32> {\n    let part = Some(&mut p.a);\n    p.a = 1;\n    part\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the borrow is used"
+  }
+}
