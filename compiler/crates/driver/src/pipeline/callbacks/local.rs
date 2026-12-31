@@ -447,7 +447,7 @@ pub(super) fn lower(
             (Mode::Mut, "PowerMut", "&mut"),
             (Mode::Val, "PowerOwned", ""),
         ] {
-            if mode == Mode::Shr || super::needs::modes(c).any(|(m, _)| m == mode) {
+            if super::needs::modes(c).any(|(m, _)| m == mode) {
                 let power = made(part);
                 powers.splice(&quote!("type" [power] ": ?Discard + ?Send + std::perm::Fungible;"));
                 needs.splice(&quote!([Tokens::literal(takes)] "Self::" [power] ","));
