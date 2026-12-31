@@ -8,7 +8,7 @@ use std::alloc::{Allocator, Arena, ArenaKey, Raw};
 
 fn misplace<k: ArenaKey, a: Loc, n: Nat>(
     slice: Raw<a, n>,
-    lent: @(n > 0 && slice.ticket.issuer() === Arena<k, Malloc>::id()),
+    lent: @(n > 0 && snap!(slice.ticket).issuer() === Arena<k, Malloc>::id()),
     malloc: &mut Malloc,
 ) {
     malloc.free(slice) //~ error[P0312]: cannot prove

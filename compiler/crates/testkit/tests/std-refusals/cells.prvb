@@ -36,7 +36,7 @@ fn a_read_ends_before_a_write() -> u32 {
 }
 
 fn a_lent_right_only_reads<i: CellId>(c: &PrimitiveCell<u32>, right: &Right<i, u32>)
-    needs(@(c.id() === i))
+    needs(@(snap!(c).id() === i))
 {
     c.get_mut(&mut right) = 6; //~ error[P0210]
 }
