@@ -32,7 +32,8 @@ pub fn load(text: &str) -> R<World> {
             crate_.files.push(("lib.prvb".into(), String::new().into()));
         }
     }
-    let configuration = standard_configuration(false);
+    // the tests too, which Rust leaves out of what is not a test build
+    let configuration = standard_configuration(true);
     let parsed = sources
         .iter()
         .flat_map(|p| &p.files)

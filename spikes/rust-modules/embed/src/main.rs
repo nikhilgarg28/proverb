@@ -94,7 +94,7 @@ fn proverb(args: &[String]) -> Result<(), String> {
     let (Some(name), Some(root)) = (after("--crate-name"), root) else { return Ok(()) };
     let src = absolute(Path::new(root)).parent().unwrap().to_path_buf();
     let mut files = Vec::new();
-    find(&src, &mut files);
+    find(&src, Path::new(root), &mut files);
     if files.is_empty() {
         return Ok(());
     }
@@ -185,12 +185,23 @@ fn proverb(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn find(dir: &Path, out: &mut Vec<PathBuf>) {
+/// The Proverb modules of a crate: those that a `mod` line of the module above
+/// names. Another `.prvb` file, such as the input of a test, is not one.
+fn find(dir: &Path, above: &Path, out: &mut Vec<PathBuf>) {
+    let text = std::fs::read_to_string(above).unwrap_or_default();
+    let declared = |p: &Path| {
+        let line = format!("mod {};", p.file_stem().unwrap_or_default().to_string_lossy());
+        text.lines().any(|l| l.trim_start().trim_start_matches("pub(crate) ").trim_start_matches("pub ") == line)
+    };
     let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
+        if !declared(&p) {
+            continue;
+        }
         if p.is_dir() {
-            find(&p, out);
+            let inside = p.join("mod.rs");
+            find(&p, &if inside.exists() { inside } else { p.with_extension("rs") }, out);
         } else if p.extension().is_some_and(|e| e == "prvb") {
             out.push(p);
         }

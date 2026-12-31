@@ -1,5 +1,6 @@
 use borrow::parser::{Names, Parser};
 use std::lifetime::{Alive, Lend, Lifetime, Ref, project_range};
+use std::perm::Abort;
 
 // A Rust type that borrows, and results that borrow from what was given to it.
 pub fn longest<k: Lifetime>(text: Ref<k, [u8]>) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
@@ -55,5 +56,17 @@ pub fn either<k: Lifetime>(names: Ref<k, Names>, i: usize, j: usize) -> Option<R
     match Names::get(names, i) {
         Some(name) => Some(name),
         None => Names::get(names, j),
+    }
+}
+
+// Proverb's own test, which `cargo test` runs.
+#[test]
+fn a_cursor_starts_at_the_beginning() needs(&Abort) {
+    let text = [97u8, 98];
+    using text[0..2].lend() as r {
+        let mut cursor = Cursor::new(r);
+        let two = cursor.take(2);
+        assert(two.is_some());
+        assert(cursor.take(1).is_none());
     }
 }

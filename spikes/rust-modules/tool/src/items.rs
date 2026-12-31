@@ -413,7 +413,8 @@ fn function(
         None => ";".into(),
     };
     Ok(format!(
-        "{docs}{vis}fn {name}{generics}({}){ret} {body}\n",
+        "{docs}{}{vis}fn {name}{generics}({}){ret} {body}\n",
+        if source.is_test() { "#[test]\n" } else { "" },
         params.join(", ")
     ))
 }
@@ -475,6 +476,13 @@ impl Source<'_> {
         }
         lines.reverse();
         lines.iter().map(|l| format!("{l}\n")).collect()
+    }
+
+    /// The attribute itself is gone once the configuration is selected.
+    fn is_test(&self) -> bool {
+        let whole = self.node.text(self.text);
+        let above = &self.text[..self.node.span().start as usize];
+        whole.starts_with("#[test]") || above.trim_end().ends_with("#[test]")
     }
 
     /// The contract, as documentation. Its propositions stay as written.

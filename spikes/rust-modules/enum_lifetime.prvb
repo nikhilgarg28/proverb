@@ -1,0 +1,2 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+pub enum Token<k: Lifetime> { Word(Ref<k, [u8]>), End }

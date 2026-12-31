@@ -122,6 +122,8 @@ fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
             words.join(" ")
         }
         Kind::TraitItem => return Err("an outline of a `trait`".into()),
+        // it would be left out without a word
+        Kind::ModItem => return Err("a module inside another one".into()),
         // the rest is for proofs
         _ => String::new(),
     })
