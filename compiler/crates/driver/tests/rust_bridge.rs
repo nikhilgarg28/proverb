@@ -527,3 +527,43 @@ fn what_rust_may_keep_is_left_out() {
     );
     f.succeeds(&["run"]);
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn stated_permissions_count_in_the_programs_own_crates() {
+    // What the attribute `#[proverb::needs(..)]` leaves behind is this documentation.
+    let own = "#[doc = \"Proverb: needs() because it returns a number\"]
+         pub fn near() -> u32 { 1 }
+         pub use below::far;
+         #[doc = \"Proverb: needs(Rust, Suspend)\"]
+         pub fn sleeps(n: u32) -> u32 { n }
+         #[doc = \"Proverb: needs(Rust, Suspend)\"]
+         pub fn stays(n: &std::cell::Cell<u32>) -> u32 { n.get() }";
+    let f = Fixture::new(
+        own,
+        "use rust::helpers::near;\nfn quiet() -> u32 { near() }",
+        "    check(quiet() == 1);",
+    );
+    let below =
+        "#[doc = \"Proverb: needs() because it returns a number\"]\npub fn far() -> u32 { 2 }";
+    f.rust("below", below);
+    f.write(
+        "helpers/Cargo.toml",
+        "[package]\nname = \"helpers\"\nedition = \"2024\"\n\n[dependencies]\nbelow = { path = \"../below\" }\n",
+    );
+    f.succeeds(&["run"]);
+    // Nobody listed `below`, so nobody has looked at what it says.
+    f.main(
+        "use rust::helpers::far;\nfn quiet() -> u32 { far() }",
+        "    check(quiet() == 2);",
+    );
+    f.fails(&["check"], "Abort");
+    f.main("use rust::helpers::far;", "    check(far() == 2);");
+    f.succeeds(&["run"]);
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("pub fn sleeps"), "{said}");
+    assert!(
+        said.contains("stays: `Suspend`, for which the call may run on another thread"),
+        "{said}"
+    );
+}
