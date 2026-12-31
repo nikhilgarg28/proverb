@@ -148,20 +148,37 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of these topics are packages of one file
-    for topic in ["deref", "projected-bounds"] {
+    // the examples of these topics are packages of one crate
+    for topic in [
+        "bytes-class",
+        "coerce",
+        "deref",
+        "layout-repr",
+        "projected-bounds",
+        "representation-change",
+        "transmute",
+    ] {
         let topic = root.join("litmus-packages").join(topic);
         for path in repo::files(&topic, "json") {
             let case: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                     .unwrap_or_default();
-            let text = ["app/src/lib.prvb", "app/src/main.prvb"]
-                .iter()
-                .find_map(|file| case["files"][file].as_str());
+            // written as one example that names its files
+            let text: String = case["files"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, text)| {
+                    let path = path.strip_prefix("app/")?;
+                    Some((path.strip_prefix("src/").unwrap_or(path), text.as_str()?))
+                })
+                .filter(|(path, _)| path.ends_with(".prvb"))
+                .map(|(path, text)| format!("// file: {path}\n{text}\n"))
+                .collect();
             cases.push(Case {
                 pointer_bits: 64,
                 name: repo::rel(root, &path),
-                packages: PackageSource::from_example(text.unwrap_or_default()),
+                packages: PackageSource::from_example(&text),
             });
         }
     }
