@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn cases_include_their_shape_and_arm_binders() {
         let term = |ty, argument, result, arm| Tm::Cases {
-            u: 1,
+            u: 1.into(),
             s: Arc::new(Shape::Named {
                 name: "E".into(),
                 args: vec![ty],

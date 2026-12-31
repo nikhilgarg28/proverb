@@ -1,0 +1,29 @@
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct Pair {
+    a: Guard,
+    b: Guard,
+}
+
+fn consume(_g: Guard) {}
+
+fn consume_pair(_p: Pair) {}
+
+fn restore(first: Pair, new_value: Guard) {
+    let mut p = first;
+    consume(p.a);
+    p.a = new_value;
+    consume_pair(p);
+}
