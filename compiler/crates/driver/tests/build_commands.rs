@@ -287,6 +287,18 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
     success(w.run(&["check", "main.prvb"]));
 }
 
+/// The contract of `len` states `length(model!(v))` with the element's model
+/// function substituted, and proof search reads it as a goal does.
+#[test]
+fn a_length_of_elements_with_mixed_models_is_one_atom() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("element-model-of-mixed-fields.prvb"),
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
 #[test]
 fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
     let w = Workspace::new();
@@ -6302,6 +6314,163 @@ uint32_t drive(void) {
     }
 }
 
+/// A bad tag that C hands to an `extern enum` aborts, in development and in
+/// release, on every backend: by value, in a struct, behind `&`, in a
+/// slice, and written through `&mut` during a callback. The match that
+/// reads the tag is checked because C can write it, so the abort is the
+/// tag check, not an undefined behaviour.
+#[test]
+fn a_bad_tag_from_c_aborts() {
+    use std::os::unix::process::ExitStatusExt;
+    // `probe` calls one export with a bad tag. Each case is its own
+    // program, since the abort ends the run. The fourth field is the
+    // extra import and header declaration the callback case needs.
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "by value",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { return show((Kind)7); }",
+        ),
+        (
+            "in a struct",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+#[derive(Copy)]
+pub extern struct Holder { k: Kind }
+pub extern fn show_holder(h: Holder) -> u32 {
+    match h.k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Holder h = { .k = (Kind)7 }; return show_holder(h); }",
+        ),
+        (
+            "behind &",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_ref(k: &Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind k = (Kind)7; return show_ref(&k); }",
+        ),
+        (
+            "in a slice",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_slice(ks: &[Kind]) -> u32 {
+    if ks.len() < 1 { 0 } else { match ks[0] { Kind::Deletion => 0, Kind::Value => 1 } }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind ks[1] = { (Kind)7 }; return show_slice(ks, 1); }",
+        ),
+        (
+            "through &mut during a callback",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_mut(k: &mut Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            r#"    trusted "writes a bad tag through ctx, then calls f with ctx"
+    fn poke<C>(ctx: &mut C, f: extern fn(&mut C) -> u32) -> u32;"#,
+            "uint32_t poke(void *ctx, uint32_t (*f)(void *));",
+            r#"
+uint32_t poke(void *ctx, uint32_t (*f)(void *)) {
+    *(uint8_t *)ctx = 7;
+    return f(ctx);
+}
+uint32_t probe(void) { Kind k = Kind_Deletion; poke(&k, (uint32_t (*)(void *))show_mut); return 42; }
+"#,
+        ),
+    ];
+    for (name, exports, import_extra, extra_header, c_body) in cases {
+        let w = Workspace::new();
+        w.write(
+            "probe.h",
+            format!("#include <stdint.h>\nuint32_t probe(void);\n{extra_header}"),
+        );
+        w.write(
+            "main.prvb",
+            format!(
+                r#"import c "probe.h" {{
+    trusted "calls the exports with a bad tag" fn probe() -> u32;
+{import_extra}}}
+
+{exports}
+fn main() -> u32 {{ probe() }}
+"#
+            ),
+        );
+        success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+        w.write(
+            "c.c",
+            format!("#include \"out.h\"\n#include \"probe.h\"\n{c_body}\n"),
+        );
+        success(
+            Command::new("cc")
+                .args(["-c", "c.c", "-o", "c.o"])
+                .current_dir(&w.0)
+                .output()
+                .unwrap(),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let object = w.0.join("c.o");
+        w.write(
+            "cc",
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+                object.display()
+            ),
+        );
+        fs::set_permissions(w.0.join("cc"), PermissionsExt::from_mode(0o755)).unwrap();
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let run = w
+                    .command(&[
+                        "run",
+                        "main.prvb",
+                        "--backend",
+                        backend,
+                        "--profile",
+                        profile,
+                    ])
+                    .env("CC", w.0.join("cc"))
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    run.status.signal(),
+                    Some(6),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+                assert!(
+                    text(&run).contains("proverb: invalid enum tag"),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+            }
+        }
+    }
+}
+
 /// `_` knows that equal structs have equal fields, where a goal or a fact
 /// reads a field of one of them, and follows a chain of such equations.
 #[test]
@@ -7477,6 +7646,43 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
         !wrong.status.success() && text(&wrong).contains("P0312"),
         "{}",
         text(&wrong)
+    );
+}
+
+#[test]
+fn chapter13_logical_parameter_equality_is_reflexive() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn f<T: Logical>(a: &T) -> @(snap!(a) === snap!(a)) { _ }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+#[test]
+fn chapter13_logical_parameter_captures_agree_in_proofs() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    w.write(
+        "main.prvb",
+        "fn captures<T: Logical>(a: &T) -> @(snap!(a) === model!(a)) {
+            prove!(snap!(a) === a);
+            _
+        }
+        fn field<T: Logical>(pair: &(T, T)) -> @(snap!(pair.0) === snap!(pair.0)) { _ }
+        fn value<T: Logical>(a: T) -> @(snap!(a) === a) { _ }",
+    );
+    success(w.run(&args));
+
+    w.write(
+        "main.prvb",
+        "fn distinct<T: Logical>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) { _ }",
+    );
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
     );
 }
 
@@ -9204,6 +9410,99 @@ fn a_test_may_wait_for_a_thread_that_it_started() {
     success(w.run(&["test"]));
 }
 
+/// A thread that waits sleeps until it is woken. A wait may also return at
+/// once, so with a wrong system call programs still end well, but each waiting
+/// thread keeps a core busy.
+#[test]
+fn a_waiting_thread_uses_no_core() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdint.h>\nint32_t usleep(uint32_t microseconds);\nuint64_t clock(void);\n",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::alloc::Malloc;
+use std::sync::{Acquire, Arc, Atomic, Release};
+use std::task::{wait_until_woken, wake_all, wake_one};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+import c "c.h" {
+    trusted "lets this thread sleep" fn usleep(microseconds: u32) -> i32;
+    trusted "the microseconds that this process has run on any core" fn clock() -> u64;
+}
+
+#[derive(!Discard)]
+struct Sleeper { gate: Arc<Atomic<u32>>, deadlock: Deadlock }
+
+impl Job for Sleeper {
+    type Output = Arc<Atomic<u32>>;
+    fn run<t: ThreadId>(self) -> Arc<Atomic<u32>> needs(&Current<t>, &mut Suspend) {
+        let Sleeper { gate, deadlock } = self;
+        let _right = &deadlock;
+        while gate.get().load(Acquire {}) == 0 { wait_until_woken(&gate.get(), 0); }
+        gate
+    }
+}
+
+fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
+    match gate.into_inner() {
+        Some(n) => { let _ = n.into_inner(); }
+        None => {}
+    }
+}
+
+// The time that the process ran while a thread waited for half a second.
+fn waited(all: bool, deadlock: Deadlock) -> u64 needs(&Abort, &Heap, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Atomic::new(0u32) {
+        Err(_n) => std::ops::abort(),
+        Ok(n) => match Arc::new(n) {
+            Err(_n) => std::ops::abort(),
+            Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
+                Err(_job) => std::ops::abort(),
+                Ok(thread) => {
+                    let before = clock();
+                    let _ = usleep(500000);
+                    let ran = clock().wrapping_sub(before);
+                    gate.get().store(1, Release {});
+                    if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
+                    end(thread.join());
+                    end(gate);
+                    ran
+                }
+            }
+        }
+    }
+}
+fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    if waited(true, deadlock.duplicate()) > 20000 { return 1; }
+    if waited(false, deadlock) > 20000 { return 2; }
+    42
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
 #[test]
 fn chapter13_live_eager_requests_check_edits_and_recover() {
     exercise_live_requests(false, true);
@@ -9914,6 +10213,99 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
     }
+}
+
+#[test]
+fn chapter13_live_some_recovers_after_cycle() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for body in ["h4()", "5u32", "6u32"] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Show {{ fn show(&self) -> u32; }}
+             impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
+             fn h0() -> Some<|S: Show| -> S> {{ let x: Some<|S: Show| -> S> = h1(); x }}
+             fn h1() -> Some<|S: Show| -> S> {{ 1u32 }}
+             fn h4() -> Some<|S: Show| -> S> {{ {body} }}
+             #[test] fn report() -> Result<(),u32> {{ Err(h0().show()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if body == "h4()" {
+            assert!(
+                format!("{events:?}{done:?}").contains("P0298"),
+                "{events:?} {done:?}"
+            );
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 1),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_some_result_changes_the_callers_dispatch() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // Re-hide through a second declaration. The unchanged caller must
+    // see the new representation. Unrelated edits must stay sparse too.
+    let padding: String = (0..128)
+        .map(|i| format!("fn pad{i}() -> u32 {{ 0 }}\n"))
+        .collect();
+    for (ty, other, literal, expected) in [
+        ("u32", "u32", 0, 32),
+        ("u32", "u32", 1, 32),
+        ("u32", "u64", 1, 32),
+        ("u64", "u64", 1, 64),
+        ("u32", "u64", 1, 32),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Read {{ fn read(&self) -> u32; }}
+                 impl Read for u32 {{ fn read(&self) -> u32 {{ 32 }} }}
+                 impl Read for u64 {{ fn read(&self) -> u32 {{ 64 }} }}
+                 fn hidden() -> Some<|S: Read| -> S> {{ 1{ty} }}
+                 fn forward() -> Some<|S: Read| -> S> {{ hidden() }}
+                 fn pick() -> u32 {{ forward().read() }}
+                 fn other() -> {other} {{ {literal} }}
+                 {padding}
+                 #[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if literal != 0 {
+            let stages = done["stages"].as_array().unwrap();
+            let mut seen = 0;
+            for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+                assert_eq!(stage["sparse"], true, "{stage}");
+                assert!(stage["visited"].as_u64().unwrap() < 10, "{stage}");
+                seen += 1;
+            }
+            // Without --verify-incremental the live driver checks only the test target.
+            assert_eq!(seen, 1);
+        }
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        assert_eq!(reports.len(), 1, "{events:?}");
+        assert_eq!(reports[0]["code"], expected, "{ty}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
 #[test]

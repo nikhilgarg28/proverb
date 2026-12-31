@@ -69,8 +69,9 @@ pub(super) fn elimination(
     u: u32,
 ) -> Option<(&str, Eliminator, Vec<u32>, TmIds)> {
     let (name, levels, args) = spine(st, t)?;
-    let (ty, by) = eliminator(name, &levels, u)?;
-    Some((ty, by, by.own_levels(&levels)?.to_vec(), args))
+    let (ty, by) = Eliminator::read(name)?;
+    let (own, into) = by.split_levels(name, &levels)?;
+    (into == u).then(|| (ty, by, own.to_vec(), args))
 }
 
 /// Which type the constant `name` at `levels` takes a value of apart into
@@ -87,10 +88,7 @@ pub(super) fn eliminator<'n>(
 /// The `u` of the `Sort u` that the constant `name` at `levels`, which is
 /// `by`, goes into.
 pub(super) fn into(name: &str, by: Eliminator, levels: &[u32]) -> Option<u32> {
-    match by.defined() {
-        true => name.chars().last()?.to_digit(10),
-        false => levels.last().copied(),
-    }
+    by.split_levels(name, levels).map(|(_, u)| u)
 }
 
 /// Whether `t` is case analysis on a value of an inductive type.
@@ -681,6 +679,18 @@ pub(super) fn beta_head(st: &mut Store, t: Tm) -> Tm {
     }
 }
 
+/// `t` with every redex in it reduced, under its binders too.
+pub(super) fn beta_all(st: &mut Store, t: Tm) -> Tm {
+    replace(st, t, &|_, _| false, &mut |st, u, _| {
+        let (f, args) = mk::spine(st, u);
+        if args.is_empty() || !matches!(st.tm_view(f), View::Lam { .. }) {
+            return None;
+        }
+        let reduced = beta_head(st, u);
+        Some(beta_all(st, reduced))
+    })
+}
+
 /// An equation `h : t = v` at the type `ty`, of universe `level`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Along {
@@ -872,7 +882,7 @@ mod tests {
             s: Arc::new(shape),
             t: Arc::new(var("scrutinee")),
             r: Arc::new(lam(c::tree::c("Nat", &[]), c::tree::c("Nat", &[]))),
-            u: 1,
+            u: 1.into(),
             arms: vec![var("arm")],
         };
         let t = id(st, &t);
