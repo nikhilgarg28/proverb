@@ -46,7 +46,7 @@ pub use specs::closure_restatement;
 pub mod ty;
 pub mod typed_out;
 
-pub use check::{Body, BodyCall, BodyLocal, BodyOpened, BuiltinOp};
+pub use check::{Body, BodyCall, BodyConstruction, BodyLocal, BodyOpened, BuiltinOp, CallImpl};
 pub use image::LibrarySignatures;
 pub use items::{
     AdtKind, AdtSig, AssociatedSig, FnId, FnSig, Generic, GenericKind, ImplId, ImplSig, Mode, Sigs,
@@ -408,6 +408,8 @@ impl TypesPrefix {
         derive(&reader, &mut sigs);
         let foreign = foreign::Values::new(reader, &sigs);
         let reports = reports(&reader, &sigs, &foreign, threads);
+        let _ = collect_hidden(resolved, &mut sigs, threads, 0, false, |_| true);
+        sigs.hidden_reads.clear();
         TypesPrefix {
             sources: replay::LibrarySources::new(resolved),
             end: DeclStart {
@@ -577,6 +579,121 @@ pub struct SourceReuse {
     /// With verification: each file whose reused signatures differ from
     /// those collected afresh.
     pub signatures_differ: Vec<FileId>,
+}
+
+/// Export workers can lower a caller before its callee is checked.
+/// Find the representation of opaque results first. These types are
+/// used only for emission and never to resolve a caller's methods.
+// A provider whose body reads no other local opaque result is already
+// checked after discovery. Take it once, even when two jobs race to read
+// the same memo. Rechecking is always safe.
+type Providers = FastMap<FnId, std::sync::Mutex<Option<check::FnResult>>>;
+
+fn collect_hidden(
+    resolved: &Resolved,
+    sigs: &mut Sigs,
+    threads: usize,
+    first: usize,
+    locals: bool,
+    needed: impl Fn(FileId) -> bool,
+) -> Providers {
+    let functions = sigs
+        .fns
+        .indexed_from(first)
+        .filter(|(_, f)| !f.opaques.is_empty() && needed(f.file))
+        .map(|(i, _)| FnId(i as u32))
+        .collect::<Vec<_>>();
+    refresh_hidden(resolved, sigs, threads, &functions, locals)
+}
+
+fn refresh_hidden(
+    resolved: &Resolved,
+    sigs: &mut Sigs,
+    threads: usize,
+    functions: &[FnId],
+    locals: bool,
+) -> Providers {
+    let mut providers = Providers::default();
+    if functions.is_empty() {
+        return providers;
+    }
+    for id in functions {
+        sigs.hidden.remove(id);
+        sigs.hidden_reads.remove(id);
+    }
+    let foreign = foreign::Values::new(Reader::new(resolved), sigs);
+    let cx = body_context(Reader::new(resolved), sigs, &foreign, locals);
+    let results = proverb_resolve::in_parallel(functions.len(), threads, |k| {
+        let id = functions[k];
+        let f = &sigs.fns[id.0 as usize];
+        record::scoped(|| {
+            let decl = cx.reader.node(f.file, f.node);
+            if let Some(body) = decl.child(proverb_syntax::Kind::Block) {
+                record::record(record::Dep::At(f.file, body.index()));
+            }
+            check::check_fn(&cx, id)
+        })
+    });
+    let mut found = Vec::new();
+    let mut reads = FastMap::default();
+    for (&id, (mut result, deps)) in functions.iter().zip(results) {
+        if let Some(hidden) = result.hidden.take() {
+            found.push((id, hidden));
+            // Evidence for an opaque receiver must be selected with
+            // its provider installed. Keep only independent checks.
+            if locals
+                && !result
+                    .callees
+                    .iter()
+                    .any(|&(_, f)| !sigs.fns[f.0 as usize].opaques.is_empty())
+                && !deps.iter().any(|dep| match *dep {
+                    record::Dep::Fn(f) => f != id && !sigs.fns[f.0 as usize].opaques.is_empty(),
+                    record::Dep::Whole => true,
+                    _ => false,
+                })
+            {
+                providers.insert(id, std::sync::Mutex::new(Some(result)));
+            }
+        }
+        reads.insert(id, deps);
+    }
+    install_hidden(sigs, found);
+    // Re-hiding another function's result depends on its representation
+    // even when both visible signatures stay identical.
+    let references = check::opaque_refs(sigs);
+    for &f in reads.keys() {
+        let mut pending = vec![f];
+        let mut seen = std::collections::HashSet::new();
+        let mut deps = Vec::new();
+        while let Some(g) = pending.pop() {
+            if seen.insert(g)
+                && let Some(inputs) = reads.get(&g).or_else(|| sigs.hidden_reads.get(&g))
+            {
+                deps.extend_from_slice(inputs);
+                pending.extend(references.get(&g).into_iter().flatten().copied());
+            }
+        }
+        deps.sort_unstable();
+        deps.dedup();
+        sigs.hidden_reads.insert(f, deps);
+    }
+    for (id, _, _) in check::own_results(sigs) {
+        sigs.hidden.remove(&id);
+        providers.remove(&id);
+    }
+    providers
+}
+
+fn install_hidden(sigs: &mut Sigs, hidden: Vec<(FnId, check::HiddenTypes)>) {
+    for (f, h) in hidden {
+        let mut memo = FastMap::default();
+        let types = h
+            .types
+            .iter()
+            .map(|&t| ty::import_type(&mut sigs.interner, h.view(), t, &mut memo))
+            .collect();
+        sigs.hidden.insert(f, types);
+    }
 }
 
 fn body_context<'r>(
@@ -757,6 +874,7 @@ fn run(
             && std::sync::Arc::ptr_eq(&prefix.identities, &saved.prefix))
         .then_some(saved)
     });
+    let mut providers = Providers::default();
     let found = if let Some(saved) = saved {
         let next = resident.as_mut().unwrap();
         next.signatures = prior.unwrap().signatures.clone();
@@ -774,7 +892,18 @@ fn run(
         }
     } else {
         let cache = cache.map(|cache| (cache, verify));
-        Collected::of(resolved, threads, target, cache, prefix, resident.as_mut())
+        let mut found = Collected::of(resolved, threads, target, cache, prefix, resident.as_mut());
+        if locals || export || (prefix.is_none() && !matches!(plan, Bodies::All)) {
+            providers = collect_hidden(
+                resolved,
+                std::sync::Arc::make_mut(&mut found.sigs),
+                threads,
+                prefix.map_or(0, |p| p.end.fns),
+                locals,
+                |file| locals || export || skipped(file),
+            );
+        }
+        found
     };
     if let (Some(((epoch, prefix), source)), Some(next)) = (scope, &mut resident) {
         next.declarations = match saved {
@@ -1064,8 +1193,14 @@ fn run(
         let mut bodyless = None;
         let mut body = || {
             let id = FnId(i as u32);
+            let check_body = || {
+                providers
+                    .get(&id)
+                    .and_then(|slot| slot.lock().unwrap().take())
+                    .unwrap_or_else(|| check::check_fn(&cx, id))
+            };
             let Some((cache, revisions)) = incremental else {
-                return (check::check_fn(&cx, id), None);
+                return (check_body(), None);
             };
             let signature = &sigs.fns[i];
             let file = resolved.world.file(signature.file);
@@ -1092,7 +1227,18 @@ fn run(
             let check_recorded = || {
                 record::scoped(|| {
                     record::record(record::Dep::Std);
-                    check::check_fn(&cx, id)
+                    // hidden_type(id, ..) below replays the provider's
+                    // full dependency list if discovery did the check.
+                    let body = check_body();
+                    if !sigs.hidden_reads.is_empty() {
+                        // A retained export can skip emission altogether.
+                        // Its validity includes each opaque return type.
+                        for &(_, callee) in &body.callees {
+                            sigs.hidden_type(callee, 0);
+                        }
+                        sigs.hidden_type(id, 0);
+                    }
+                    body
                 })
             };
             let (Some(slot), Some(current)) = (slot, current.as_ref()) else {
@@ -1465,7 +1611,7 @@ fn run(
             };
             functions += 1;
             let at = (sigs.fns[i].file, sigs.fns[i].node);
-            if base.read.contains(&at) {
+            if base.read.contains(&at) && !sigs.hidden_reads.contains_key(&FnId(i as u32)) {
                 return None;
             }
             let prior = old.exports[i].as_ref();
@@ -1676,6 +1822,7 @@ fn run(
         vec![]
     };
     let mut differs = Vec::new();
+    let mut hidden = Vec::new();
     let mut job_reads = if resident.is_some() {
         vec![None; jobs.len()]
     } else {
@@ -1807,6 +1954,11 @@ fn run(
                         bodies[i] = r.body;
                         logical[i] = r.logical;
                     }
+                    if let Some(h) = r.hidden
+                        && !sigs.hidden.contains_key(&FnId(i as u32))
+                    {
+                        hidden.push((FnId(i as u32), h));
+                    }
                     exposures.record(FnId(i as u32), r.exposure);
                     callees[i] = r.callees;
                 }
@@ -1861,6 +2013,23 @@ fn run(
     let read = read.into_inner().unwrap();
     drop(current);
     drop(foreign);
+    // the hidden types of `Some` results, in the declarations' types, and
+    // the results that hold their own (`gen.some.result`)
+    let mut sigs = sigs;
+    if !hidden.is_empty() {
+        let sigs = Arc::make_mut(&mut sigs);
+        install_hidden(sigs, hidden);
+        // such a result's type has no end, so later stages do not see it
+        for (f, file, d) in check::own_results(sigs) {
+            // Discovery deliberately removes cyclic representations.
+            // Never advance a partial set of providers past that error.
+            resident = None;
+            sigs.hidden.remove(&f);
+            let diags = &mut files[file.0 as usize].diags;
+            diags.push(d);
+            diags.sort_by_key(|d| d.primary.span.start);
+        }
+    }
     let checked = Checked {
         files: Arc::new(files),
         export_revision: Default::default(),
@@ -2451,6 +2620,8 @@ pub fn closure_inputs<'a>(
 /// What a declaration says of the classes of the types it names.
 #[derive(Clone, Copy)]
 pub struct Scope<'a> {
+    /// Local opaque parameters and the Copy promises at their binding sites.
+    pub let_hidden: &'a [(u32, Ty, bool, bool)],
     pub generics: &'a [items::Generic],
     /// the associated types its `where` declares `Copy`
     pub projected: &'a [Ty],
@@ -2461,6 +2632,7 @@ pub struct Scope<'a> {
 impl<'a> Scope<'a> {
     pub fn of(f: &'a FnSig) -> Self {
         Scope {
+            let_hidden: &[],
             generics: &f.generics,
             projected: &f.projected_copy,
             equalities: &f.equalities,
@@ -2567,6 +2739,8 @@ impl<'a> Copies<'a> {
                 let unmet = |n: &&Need| met(n) == Some(false);
                 Some(self.needs(id, a).iter().filter(unmet).count() == 0)
             }
+            // An opaque result exposes only the declared promise.
+            Kind::Opaque(f, k, _) => Some(self.sigs.fns[f.0 as usize].opaques[k as usize].copy),
             Kind::Param(p) => self.param(open, p),
             Kind::Associated(tr, member, l, _) => {
                 let declared = self.sigs.traits.get(&tr).is_some_and(|t| {
@@ -2625,7 +2799,13 @@ impl<'a> Copies<'a> {
 
     fn param(&self, open: &Open, p: u32) -> Option<bool> {
         match open {
-            Open::Scope(scope) => scope.generics.get(p as usize).map(|g| g.copy),
+            Open::Scope(scope) => scope.generics.get(p as usize).map(|g| g.copy).or_else(|| {
+                scope
+                    .let_hidden
+                    .iter()
+                    .find(|(id, _, _, _)| *id == p)
+                    .map(|x| x.2)
+            }),
             Open::Best(found) => note(found, Need::Param(p)),
             Open::Args(args, outer) => self.at(outer, *args.get(p as usize)?),
             Open::Any(_, outer) => self.param(outer, p),
@@ -2665,7 +2845,7 @@ impl<'a> Copies<'a> {
                     return self.at(open, e.value);
                 }
                 match self.i.kind(*parts.first()?) {
-                    Kind::Param(_) | Kind::Associated(..) => Some(false),
+                    Kind::Param(_) | Kind::Opaque(..) | Kind::Associated(..) => Some(false),
                     _ => None,
                 }
             }

@@ -141,6 +141,8 @@ jobs:
       - name: Repository checks
         working-directory: compiler
         run: cargo xtask check
+      - name: Check Lean rule inventory
+        run: python3 lean/rule_inventory.py
       - name: Pull request guards
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
         working-directory: compiler

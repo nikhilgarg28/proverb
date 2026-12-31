@@ -62,9 +62,9 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
         }
         Ty::Any { binders, body, .. } => {
             names(body, each);
-            for (name, args) in binders.iter().flat_map(|(bounds, _)| bounds) {
-                each(name);
-                args.iter().for_each(|t| names(t, each));
+            for b in binders.iter().flat_map(|(bounds, _)| bounds) {
+                each(&b.0);
+                b.types().for_each(|t| names(t, each));
             }
         }
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| names(t, each)),
@@ -725,7 +725,7 @@ impl<'p> Cx<'p> {
 
     /// The implementation the evidence names, the types its parameters
     /// take, and the evidence for their bounds.
-    fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
+    pub(super) fn named_impl(&self, e: &c::Ev) -> Option<(Cow<'p, c::Impl>, Subst, EvSubst)> {
         let c::Ev::Impl {
             name, types, reqs, ..
         } = e
@@ -979,6 +979,11 @@ impl<'p> Cx<'p> {
             Ty::Bool => RTyKind::Bool,
             Ty::Char => RTyKind::Char,
             Ty::Float { width } => RTyKind::Float(*width),
+            // A hidden pointee is sized. Only its address travels in
+            // the payload. Its type record travels with the witness.
+            Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => {
+                return Ok(super::body::byte_ptr());
+            }
             // A pointer has a run-time part also where its target has none
             // (`mach.value`: such a value has no bytes); it points at `()`.
             Ty::Ptr { target } => {
@@ -1012,9 +1017,34 @@ impl<'p> Cx<'p> {
                 if phantom {
                     return Ok(RTyKind::Erased.into());
                 }
+                // Core has proved that none of the open arguments is
+                // stored inline. Keep the nominal shape of nested wrappers
+                // while choosing a common pointee for all witnesses.
+                let open = |u: &Ty| matches!(u, Ty::Param { .. });
+                let args = if args.iter().any(open)
+                    && self
+                        .inline
+                        .get_or_init(|| c::any::InlineParameters::new(self.p))
+                        .fixed(t)
+                {
+                    // Use one placeholder at every depth. An inner tag
+                    // built independently must agree with its field type
+                    // after substitution into the enclosing declaration.
+                    args.iter()
+                        .map(|a| {
+                            if open(a) {
+                                Ok(RTy::int(8, false))
+                            } else {
+                                self.rty(a)
+                            }
+                        })
+                        .collect::<Result<Vec<_>>>()?
+                } else {
+                    all(args)?
+                };
                 let r = RTyKind::Named {
                     name: name.as_str().into(),
-                    args: all(args)?,
+                    args,
                 };
                 if let Some(n) = self.align_number(t)
                     && proverb_target::alignment(n).is_none()
@@ -1064,21 +1094,26 @@ impl<'p> Cx<'p> {
                     self.chosen_in(t, &mut chosen)?;
                 }
             }
-            for e in es {
-                if let c::Ev::Impl {
-                    name, types, reqs, ..
-                } = e
-                {
-                    let (types, inner) = self.instance_at(types, reqs)?;
-                    chosen.push(Chosen {
-                        implementation: name.as_str().into(),
-                        types,
-                        chosen: inner,
-                    });
-                }
-            }
+            self.chosen_by(es, &mut chosen)?;
         }
         Ok((types, chosen))
+    }
+
+    fn chosen_by(&self, es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        for e in es {
+            if let c::Ev::Impl {
+                name, types, reqs, ..
+            } = e
+            {
+                let (types, inner) = self.instance_at(types, reqs)?;
+                chosen.push(Chosen {
+                    implementation: name.as_str().into(),
+                    types,
+                    chosen: inner,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The implementations in the evidence that the type `t` carries.
@@ -1088,6 +1123,7 @@ impl<'p> Cx<'p> {
             Ok(())
         };
         match t {
+            Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => Ok(()),
             Ty::Ptr { target: u }
             | Ty::Static { target: u }
             | Ty::Array { elem: u, .. }
@@ -1097,6 +1133,17 @@ impl<'p> Cx<'p> {
             Ty::FnPtr { params, ret, .. } => {
                 at(params, &[])?;
                 at(std::slice::from_ref(ret), &[])
+            }
+            // The enclosing runtime type has already been checked. An
+            // erased tag is supplied by the package, not by this instance.
+            // Still identify concrete evidence carried alongside the tag.
+            Ty::Named { args, evidence, .. }
+                if args.iter().any(|u| matches!(u, Ty::Param { .. })) =>
+            {
+                for u in args {
+                    self.chosen_in(u, out)?;
+                }
+                self.chosen_by(&evidence.0, out)
             }
             Ty::Named { args, evidence, .. } => at(args, &evidence.0),
             _ => Ok(()),

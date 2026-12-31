@@ -1,0 +1,42 @@
+//~ exit 42
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+trait Tag { fn tag(&self) -> u32; }
+struct Large { pad: u64, n: u32 }
+impl Tag for Large { fn tag(&self) -> u32 { self.n } }
+trait Make { type Item: Tag; fn mk(&self) -> Self::Item; }
+impl Make for u32 {
+    type Item = Large;
+    fn mk(&self) -> Large { Large { pad: 0, n: self } }
+}
+type Message = Any<|S: Make| -> Box<S, Malloc>>;
+
+fn message() -> Message needs(Heap, Abort) gives(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    Any(b)
+}
+
+fn peel<T>(b: Box<T, Malloc>) -> T { b.into_inner() }
+
+fn through_option(m: Message) -> u32 {
+    let Any(b) = m;
+    match Some(peel(b)) {
+        Some(x) => x.mk().tag(),
+        None => 0u32,
+    }
+}
+
+fn guarded(m: Message, first: bool) -> u32 {
+    match m {
+        Any::<S>(b) if first => peel<S>(b).mk().tag(),
+        Any::<T>(c) => peel<T>(c).mk().tag(),
+    }
+}
+
+
+fn main() -> u32 needs(Heap, Abort) {
+    if through_option(message()) != 42u32 { return 2u32; }
+    if guarded(message(), true) != 42u32 { return 3u32; }
+    guarded(message(), false)
+}
