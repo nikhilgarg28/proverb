@@ -1,0 +1,10 @@
+//~ question: Is an element far into an array of copies known to be the copy?
+//~ spec: logic.index.list.known, logic.index.list
+//~ rfc: 0214
+
+fn main() {
+    let a = [42u32; 10000];
+    let s = &a[..];
+    let r = s[9999];
+    prove!(r === 42);
+}
