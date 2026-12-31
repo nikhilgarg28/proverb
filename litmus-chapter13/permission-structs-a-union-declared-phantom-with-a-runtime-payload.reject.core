@@ -20,7 +20,7 @@ struct LinTok { _seal: () }
 enum Opt { None, Some(bool) }
 
 #[plain]
-enum One { Only }
+enum One { Here(u8), Away }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
