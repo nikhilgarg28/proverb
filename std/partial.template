@@ -20,6 +20,34 @@ impl<T: ?Discard + ?Send> Slot<T> {
     }
 }
 
+// The derive uses these field proofs both for a scalar and for a
+// field whose type has no Partible implementation.
+pub fn into_value<T: ?Discard + ?Send>(s: Slot<T>) -> (v: T)
+    needs(@(matches!(s, Slot::Init(_))))
+    gives(@(snap!(s) === Slot::Init(snap!(v))))
+{
+    match s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+pub open logic fn slot_value<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> Snap<T> {
+    match s { Slot::Init(v) => v, Slot::Uninit => unreachable(_), }
+}
+pub logic fn recover<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> @(s === Slot::Init(slot_value<T>(s,h))) {
+    match s {
+        Slot::Init(v) => {
+            let full: Snap<Slot<T>> = Slot::Init(v);
+            let known: @(matches!(full, Slot::Init(_)) ==> full === Slot::Init(slot_value<T>(full, _))) = |_k| _;
+            let same: @(full === s) = _;
+            let moved: @(matches!(s, Slot::Init(_)) ==> s === Slot::Init(slot_value<T>(s, _))) = std::logical::subst(same, |q: Snap<Slot<T>>| matches!(q, Slot::Init(_)) ==> q === Slot::Init(slot_value<T>(q, _)), known);
+            moved(h)
+        },
+        Slot::Uninit => unreachable(_),
+    }
+}
+
 // A partial representation and its two inverse maps on full values.
 // Self already permits linear types in trait declarations.
 pub trait Partible {

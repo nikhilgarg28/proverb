@@ -68,7 +68,13 @@ pub(super) fn expand(
     let mut full = Tokens::default();
     let mut opened = Tokens::default();
     let mut value = Tokens::default();
-    let mut pattern = Tokens::default();
+    let mut parts = Vec::new();
+    let mut equations = Tokens::default();
+    let mut close_args = Tokens::default();
+    let mut finish_args = Tokens::default();
+    let mut moves = Tokens::default();
+    let mut guarantees = Tokens::default();
+    let mut needs = Tokens::default();
     let mut finish = Tokens::default();
     for f in decl
         .child(K::FieldList)?
@@ -92,30 +98,92 @@ pub(super) fn expand(
         if !full.is_empty() {
             full.splice(&quote!("&&"));
         }
-        pattern.splice(&quote!([field] ","));
+        let evidence = Tokens::ident(format!("eq{}", parts.len()));
+        let part = Tokens::ident(format!("part{}", parts.len()));
+        let slot;
+        let image;
         if derived(world, id, ty) {
-            fields.splice(&quote!([vis] [field] ": std::partial::Partial<" [t] ">,"));
+            // Name a local companion directly. An unresolved associated
+            // projection can otherwise include this very struct among its
+            // potential representations during the size-cycle check.
+            slot = if ty
+                .text(input)
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_')
+            {
+                Tokens::ident(format!("{}Partial", ty.text(input)))
+            } else {
+                quote!("std::partial::Partial<" [t] ">")
+            };
+            finish_args.splice(&quote!("std::logical::sym(" [evidence] "),"));
+            image = quote!([t] "::opened(v." [field] ")");
+            needs.splice(&quote!("@(" [t] "::full(self." [field] ")),"));
+            close_args.splice(&quote!("std::logical::sym(" [t] "::closes(p." [field] ",_)),"));
+
+            fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ":" [t] "::uninit(),"));
             nothing.splice(&quote!([field] ":" [t] "::nothing(),"));
             full.splice(&quote!([t] "::full(p." [field] ")"));
             opened.splice(&quote!([field] ":" [t] "::opened(v." [field] "),"));
             value.splice(&quote!([field] ":" [t] "::value(p." [field] ", _),"));
-            finish.splice(&quote!([field] ":" [field] ".finish(),"));
+            moves.splice(&quote!("let" [part] "# (" [evidence] ") = self." [field] ".finish();"));
+            guarantees.splice(&quote!("@(snap!(p." [field] ") ===" [t] "::nothing()),"));
         } else {
-            fields.splice(&quote!([vis] [field] ": std::partial::Slot<" [t] ">,"));
+            slot = quote!("std::partial::Slot<" [t] ">");
+            finish_args.splice(&quote!([evidence] ","));
+            image = quote!("std::partial::Slot::Init(v." [field] ")");
+            needs.splice(&quote!("@(matches!(self." [field] ", std::partial::Slot::Init(_))),"));
+            close_args.splice(&quote!("std::partial::recover<" [t] ">(p." [field] ", _),"));
+            fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
             nothing.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
             full.splice(&quote!("matches!(p." [field] ", std::partial::Slot::Init(_))"));
             opened.splice(&quote!([field] ": std::partial::Slot::Init(v." [field] "),"));
-            value.splice(&quote!([field] ": match p." [field] "{ std::partial::Slot::Init(x) => x, std::partial::Slot::Uninit => unreachable(_), },"));
-            finish.splice(&quote!([field] ": match" [field] "{ std::partial::Slot::Init(x) => x, std::partial::Slot::Uninit => unreachable(_), },"));
+            value.splice(&quote!([field] ": std::partial::slot_value<" [t] ">(p." [field] ", _),"));
+            moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::into_value(self." [field] ");"));
+            guarantees.splice(&quote!("@(p." [field] "=== std::partial::Slot::Uninit),"));
         }
+        equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
+        finish.splice(&quote!([field] ":" [part] ","));
+        parts.push((field, slot, image, evidence));
+    }
+    // Rebuild the original one equality at a time. Each substitution
+    // changes one field of the partial snapshot. The first and last
+    // equalities use struct eta and the definition of opened.
+    let mut restore = Tokens::default();
+    let mut last = quote!("_");
+    for (i, (_, slot, _, evidence)) in parts.iter().enumerate() {
+        let mut before = Tokens::default();
+        let mut after = Tokens::default();
+        for (j, (name, _, image, _)) in parts.iter().enumerate() {
+            let old = quote!("p."[name]);
+            let a = if j < i { image } else { &old };
+            let b = if j <= i { image } else { &old };
+            let bound = quote!("k");
+            let a = if j == i { &bound } else { a };
+            before.splice(&quote!([name] ":" [a] ","));
+            after.splice(&quote!([name] ":" [b] ","));
+        }
+        let eq = Tokens::ident(format!("step{i}"));
+        restore.splice(&quote!(
+            "let" [eq] ": @(p ===" [companion] "{" [after] "}) = std::logical::subst("
+            [evidence] ", |k: Snap<" [slot] ">| p ===" [companion] "{" [before] "}," [last] ");"
+        ));
+        last = eq;
+    }
+    if parts.is_empty() {
+        restore = quote!("_");
+    } else {
+        restore.splice(&quote!("std::logical::sym(" [last] ")"));
     }
     if full.is_empty() {
         full = quote!("true");
     }
     Some(quote!(
         [public] "struct" [companion] [written] "{" [fields] "}"
+        "impl" [written] [original] [args] "{"
+        [public] "fn uninit() -> (p:" [companion] [args] ") gives(" [guarantees] "@(snap!(p) === Self::nothing())) {"
+        [companion] "{" [empty] "} } }"
         "impl" [written] [interface] "for" [original] [args] "{"
         "type Partial =" [companion] [args] ";"
         "fn uninit() -> (p:" [companion] [args] ") gives(@(snap!(p) === Self::nothing())) {"
@@ -125,11 +193,16 @@ pub(super) fn expand(
         "open logic fn opened(v: Snap<Self>) -> Snap<" [companion] [args] "> {" [companion] "{" [opened] "} }"
         "open logic fn value(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> Snap<Self> {" [original] "{" [value] "} }"
         "logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) { _ }"
-        "logic fn closes(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) { _ }"
+        "logic fn closes(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) {"
+        [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
         "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }"
         "}"
         "impl" [written] [companion] [args] "{"
-        [public] "fn finish(self) -> (v:" [original] [args] ") needs(@(" [original] [args] "::full(self))) gives(@(" [original] [args] "::opened(v) === self)) {"
-        "let" [companion] "{" [pattern] "} = self;" [original] "{" [finish] "} } }"
+        "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
+        [original] [args] "::opened(v) === p) {" [restore] "}"
+        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))) {"
+        "let p = snap!(self);" [moves] "let out =" [original] "{" [finish] "};"
+        "let eq: @(" [original] [args] "::opened(snap!(out)) === p) = Self::restore(p, snap!(out)," [finish_args] ");"
+        "out # (eq) } }"
     ))
 }

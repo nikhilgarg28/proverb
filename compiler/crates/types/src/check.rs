@@ -10426,7 +10426,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     let selected = match self.kind(receiver) {
                         Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
-                        Kind::Slice(_) | Kind::Array(..) => self
+                        // Self::value inside the trait implementation keeps
+                        // that implementation's receiver even when another
+                        // trait supplies a namesake (gen.member.qualified).
+                        Kind::Slice(_)
+                        | Kind::Array(..)
+                        | Kind::Int(_)
+                        | Kind::Nat
+                        | Kind::LogicInt
+                        | Kind::Bool
+                        | Kind::Char
+                        | Kind::Float(_)
+                        | Kind::Tuple(_) => self
                             .f
                             .owner
                             .and_then(|owner| {
@@ -10438,12 +10449,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             })
                             .unwrap_or_else(|| {
                                 let kind = self.kind(receiver);
-                                if self
-                                    .cx
-                                    .sigs
-                                    .primitive_methods
-                                    .get(&kind.method_key())
-                                    .is_some_and(|ms| ms.contains_key(&name))
+                                if !matches!(kind, Kind::Slice(_) | Kind::Array(..))
+                                    || self
+                                        .cx
+                                        .sigs
+                                        .primitive_methods
+                                        .get(&kind.method_key())
+                                        .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
                                     self.find_primitive_method(kind, &shown, &name, last, true)
@@ -10451,16 +10463,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     Method::Unknown
                                 }
                             }),
-                        kind @ (Kind::Int(_)
-                        | Kind::Nat
-                        | Kind::LogicInt
-                        | Kind::Bool
-                        | Kind::Char
-                        | Kind::Float(_)
-                        | Kind::Tuple(_)) => {
-                            let shown = self.show(receiver);
-                            self.find_primitive_method(kind, &shown, &name, last, true)
-                        }
                         _ => Method::Unknown,
                     };
                     return match selected {
