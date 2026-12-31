@@ -524,7 +524,8 @@ def openedBoundCases : List TraitCase :=
   let ret (proof : KTm) : S := .ret (.const (.bool true)) [.term proof]
   let opened (A : Ty) (names : List String) (proof : KTm) : S :=
     .openAny (loc "d") A names [] <| .pack (loc "d") [] <| ret proof
-  let values (bounds : List (List (String × List Ty))) : Ty := .any (bounds.map (·, false)) [] .bool
+  let values (bounds : List (List (String × List Ty))) : Ty :=
+    .any (bounds.map fun b => (b.map fun (I, args) => (I, args, []), false)) [] .bool
   let B (i : Nat) : Ty := .param (anyBinder 0 i)
   let base : TraitCase :=
     { name := "", traits := [srcTrait, oneTrait, farTrait], sig := callerSig, body := ret star, expect := "ok" }
@@ -2093,7 +2094,62 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := openedBoundCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+/-- An implementation's head may name an associated type nowhere, also not in
+a trait value type or in what a type of the logic says of itself. `Named` gives
+each type a number, and `W<T; i>` holds a proof that `i` is `T`'s. With two
+implementations that both turn out to be for `Any<|S: Flag| -> (Ptr<S>, bool)>`,
+a `W` made by one is read by the other. -/
+def projectedHeadCases : List TraitCase :=
+  let nat := c "Nat"
+  let named : TraitDecl := { name := "Named", interface := .lam (.sort 1) nat }
+  let tr : TraitDecl := { name := "Tr", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"] }
+  let trI : Impl := { name := "tr_u8", ty := u8, trait := "Tr", witness := star, assocTys := [("Out", .bool)] }
+  let tag : StructDecl :=
+    { name := "Tag", typeParams := [{ name := "L", anyLevel := true, phantom := true }], fields := [("b", .bool)], plain := true }
+  let q : TyParam := { name := "T", bounds := ["Named"] }
+  let id := v "T::Named"
+  let is (i : KTm) : KTy := .ty (apps (c "Eq" [1]) [nat, id, i])
+  let w : StructDecl :=
+    { name := "W", typeParams := [q], indices := [("i", .ty nat)]
+      fields := [("b", .bool), ("h", .logical (is (v "i")) .plain)], proofs := ["h"], plain := true }
+  let W (T : Ty) (e : Ev) (i : KTm) : Ty := .named "W" [T] [i] [e]
+  let own : Ty := W (.param "T") (.bound (.param "T") 0 []) id
+  let make : Sig := { typeParams := [q], ret := .owned own }
+  let makeBody : S := .var "r" own <|
+    .assign (loc "r") (.struct own [("b", .const (.bool true))] [("h", apps (c "Eq.refl" [1]) [nat, id])]) <|
+    .ret (.move (loc "r")) []
+  let read : Sig :=
+    { typeParams := [q], generic := [("i", .ty nat)]
+      params := [("p", .shr, W (.param "T") (.bound (.param "T") 0 []) (v "i"))]
+      ret := .owned .bool, gives := [("pf", is (v "i"))] }
+  let readBody : S := .ret (.const (.bool true)) [.term (.field (v "p") "h")]
+  let out : Ty := .assoc "Tr" "Out" [u8] [] [.impl "tr_u8" [] [] []]
+  let hides (T : Ty) : Ty := .any [([("Flag", [], [])], false)] [] (.tuple [.ptr (.param (anyBinder 0 0)), T])
+  let asks (T : Ty) : Ty := .any [([("Into", [T], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let says (T : Ty) : Ty := .named "Tag" [.logical (.ty boolTy) (.snap T)] [] []
+  let impl (name : String) (ty : Ty) (n : Nat) : Impl := { name, ty, trait := "Named", witness := .nat n }
+  let one (name : String) (head X : Ty) (more : List Impl) (made : String) (n : Nat) (expect : String) : TraitCase :=
+    { name, expect, traits := [named, tr], impls := [flagImpl, trI, impl "first" head 1] ++ more, structs := [w, tag]
+      fns := [("pair_get", pairGetSig), ("make", make), ("read", read)]
+      bodies := [("pair_get", pairGetBody), ("make", makeBody), ("read", readBody)]
+      sig := { ret := .owned .bool, gives := [("h", .ty (apps (c "Eq" [1]) [nat, .nat 1, .nat n]))] }
+      body := .var "r" (W X (.impl made [] [] []) (.nat n)) <|
+        .assign (loc "r") (.call { callee := .fn "make", types := [X], evidence := [.impl made [] [] []] } [] [] [] []) <|
+        .var "s" .bool <|
+        .assign (loc "s") (.call { callee := .fn "read", types := [X], evidence := [.impl "first" [] [] []], indices := [.nat n] }
+          [.shr (loc "r")] [] ["pf"] []) <|
+        .ret (.copy (loc "s")) [.term (v "pf")] }
+  let refused := "core.check.impl.founded"
+  [ one "an implementation for a trait value type" (hides .bool) (hides .bool) [] "first" 1 "ok",
+    one "two implementations that are for one trait value type" (hides out) (hides .bool) [impl "second" (hides .bool) 2] "second" 2 refused,
+    one "an implementation for a trait value type whose bound names an associated type" (asks out) (asks out) [] "first" 1 refused,
+    one "two implementations that are for one snapshot type" (says out) (says .bool) [impl "second" (says .bool) 2] "second" 2 refused,
+    one "an implementation for a trait value type that names a hidden type's associated type"
+      (.any [([("Tr", [], [])], false)] [] (.ptr (.assoc "Tr" "Out" [.param (anyBinder 0 0)] [] [.bound (.param (anyBinder 0 0)) 0 []])))
+      (.any [([("Tr", [], [])], false)] [] (.ptr (.assoc "Tr" "Out" [.param (anyBinder 0 0)] [] [.bound (.param (anyBinder 0 0)) 0 []])))
+      [] "first" 1 "ok" ]
+
+def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

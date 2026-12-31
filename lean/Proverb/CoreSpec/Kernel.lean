@@ -6498,20 +6498,30 @@ def goalBelow (vars : List String) (goal head : List Ty) : Bool :=
     sizedBelow vars true [X] [H] || (sizedBelow vars false [X] [H] && sizedBelow vars true goal head)
   | _, _ => false
 
-partial def namesAssoc : Ty → Bool
-  | .assoc .. => true
-  | .ptr T | .static T | .slice T | .array T _ => namesAssoc T
-  | .tuple Ts .. | .named _ Ts _ _ => Ts.any namesAssoc
-  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesAssoc
-  | _ => false
-
-/-- The goals (receiver first) of the projections a type names, outermost. -/
+/-- The goals (receiver first) of the projections a type names, outermost,
+wherever in it they stand. One whose receiver a trait value type hides, such
+as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
+known for it. -/
 partial def assocGoals : Ty → List (List Ty)
-  | .assoc _ _ Ts _ _ => [Ts]
+  | .assoc _ _ Ts _ _ => if Ts.head?.any hidden then Ts.tail.flatMap assocGoals else [Ts]
   | .ptr T | .static T | .slice T | .array T _ => assocGoals T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap assocGoals
-  | _ => []
+  | .any bs _ body =>
+    (bs.flatMap fun b => b.1.flatMap fun e => (e.2.1 ++ e.2.2.map Prod.snd).flatMap assocGoals) ++ assocGoals body
+  | .logical _ f => inForm f
+  | .int .. | .bool | .char | .float _ | .str | .never | .param _ | .const _ => []
+where
+  hidden : Ty → Bool
+    | .param a => (anyBinderDepth? a).isSome
+    | .assoc _ _ Ts _ _ => Ts.head?.any hidden
+    | _ => false
+  inForm : Form KTm KTy → List (List Ty)
+    | .plain => []
+    | .snap T | .model T | .self T => assocGoals T
+    | .parts fs => fs.flatMap inForm
+
+def namesAssoc (T : Ty) : Bool := !(assocGoals T).isEmpty
 
 /-- The type parameters of an implementation that only a binding fixes, `X`
 in `a: Source<Item = X>`: found in rounds, from those its type and arguments

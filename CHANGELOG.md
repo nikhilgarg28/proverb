@@ -14,6 +14,12 @@ only the current rules; the history lives here.
 - `core.any.open` says where those bounds are read, and that a body's opened types have different names. `core.check.trait`
   says that nothing stands in for a model type that the core doesn't have.
 
+### No associated type in an implementation's head, wherever it stands
+
+- The type checker already refused `impl Named for Any<|S: Flag| -> (Ptr<S>, <u8 as Tr>::Out)>`. The core missed an associated type inside a trait value type
+  or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
+  program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
+
 ## 2026-12-30
 
 ### A constant of a type parameter as a length (RFC 0213, accepted)
