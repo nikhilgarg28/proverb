@@ -1,0 +1,9 @@
+//~ question: Must an associated type with a parameter of its own meet its bound?
+//~ spec: gen.assoc
+use foundation::logical::Nat;
+trait Ranked { fn rank(&self) -> u32; }
+struct Mark<n: Nat> { v: u32 }
+trait Family { type At<n: Nat>: Ranked; }
+struct Marks {}
+impl Family for Marks { type At<n: Nat> = Mark<n>; } //~ error[P0225]: needs `Mark<_>: Ranked`
+fn main() -> u32 { 1 }

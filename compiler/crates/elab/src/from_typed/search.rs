@@ -7004,6 +7004,11 @@ fn returned_match(
     });
     let known = facts(k, st, l);
     let wanted = prop(goal);
+    let stated = selector.and_then(|t| stated_part(k, st, l, t, props.iter().chain(&known)));
+    let (selector, goal) = match stated.and_then(|t| Some((t, tag_of(st, goal, t)?))) {
+        Some((t, goal)) => (Some(t), goal),
+        None => (selector, goal),
+    };
     let tags = selector.map_or_else(Vec::new, |t| written_tags(k, st, l, t, &known));
     // a fact in a conjunction, too
     let parts = known.iter().filter(|part| !props.contains(part));
@@ -7053,6 +7058,49 @@ fn returned_match(
     None
 }
 
+/// How a fact writes the part `t` of a value that it is about, where it
+/// writes it in another way: in a fact, the index of `a[0]` is a number, and
+/// in Core it is an integer constant with that model.
+fn stated_part<'f>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    t: Tm,
+    facts: impl Iterator<Item = &'f (Tm, Tm)>,
+) -> Option<Tm> {
+    let (read, ..) = spine(st, t)?;
+    let mut others = vec![];
+    for &(_, fact) in facts {
+        let about = match eq_parts(st, fact) {
+            Some([_, x, y]) => vec![x, y],
+            None => (elimination(st, fact, 1))
+                .and_then(|(.., args)| args.last().copied())
+                .into_iter()
+                .collect(),
+        };
+        for u in about.into_iter().filter_map(|m| modeled(st, m)) {
+            if u == t {
+                return None;
+            }
+            if !others.contains(&u) && spine(st, u).is_some_and(|(f, ..)| f == read) {
+                others.push(u);
+            }
+        }
+    }
+    let i = first_same(k, st, l, t, &others)?;
+    Some(others[i])
+}
+
+/// The test `goal` of a value's tag, as a test of `t`.
+fn tag_of(st: &mut Store, goal: Tm, t: Tm) -> Option<Tm> {
+    let [_, tag, _] = eq_parts(st, goal)?;
+    let View::Cases { s, r, u, arms, .. } = st.tm_view(tag) else {
+        return None;
+    };
+    let tag = st.tm(View::Cases { s, t, r, u, arms });
+    Some(bool_eq(st, tag, true))
+}
+
 /// A source union match selects one variant using a proof of its tag.
 /// Core's tag test `goal` of a snapshot from a `fact` that matches on its
 /// model. No arm is searched: at the variant the test accepts, the test
@@ -7071,9 +7119,6 @@ fn tag_certificate(
     let View::Cases { s, t, arms, .. } = st.tm_view(*args.get(1)?) else {
         return None;
     };
-    if !matches!(st.tm_view(t), View::Var { .. }) {
-        return None;
-    }
     // the fact and the goal about any value of the shape
     let (from, to) = (
         abstract_term(st, fact, t, 0)?,

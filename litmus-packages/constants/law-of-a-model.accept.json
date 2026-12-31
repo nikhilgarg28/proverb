@@ -1,0 +1,13 @@
+{
+  "question": "May a law of a trait speak about the models of `Self` values, and may generic code use it?",
+  "spec": [
+    "core.check.trait",
+    "gen.trait.laws"
+  ],
+  "rfc": "0220",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::logical::sym;\ntrait Faithful {\n    logic fn same(a: Snap<Self>, b: Snap<Self>, h: @(<Self as Model>::model(a) === <Self as Model>::model(b))) -> @(a === b);\n}\nimpl Faithful for bool {\n    logic fn same(a: Snap<bool>, b: Snap<bool>, h: @(<bool as Model>::model(a) === <bool as Model>::model(b))) -> @(a === b) { h }\n}\nlogic fn swapped<T: Faithful>(a: Snap<T>, b: Snap<T>, h: @(<T as Model>::model(a) === <T as Model>::model(b))) -> @(b === a) {\n    T::same(b, a, sym(h))\n}\nfn flipped(a: bool, b: bool) -> (r: u32) needs(@(a === b)) gives(@(b === a)) {\n    let _h = swapped<bool>(a, b, _);\n    0\n}\nfn main() -> u32 { flipped(true, true) }\n"
+  }
+}

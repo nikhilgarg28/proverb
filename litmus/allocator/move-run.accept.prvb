@@ -15,10 +15,10 @@ fn grow<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 ) -> (u: Grants<T, a, n, FULL>, v: Grants<T, b, n, FULL>)
     needs(
         @(p.loc() === a && q.loc() === b && count === n),
-        @(all_init(x.slots())),
-        @(every_is(y.slots(), snap!(Slot::Uninit))),
+        @(all_init(snap!(x).slots())),
+        @(every_is(snap!(y).slots(), snap!(Slot::Uninit))),
     )
-    gives(@(every_is(u.slots(), snap!(Slot::Uninit)) && v.slots() === x.slots()))
+    gives(@(every_is(snap!(u).slots(), snap!(Slot::Uninit)) && snap!(v).slots() === snap!(x).slots()))
 {
     move_cells(p, q, count, x, y)
 }

@@ -1,0 +1,9 @@
+//~ question: Can a slot of a plain type go out of scope when it is not known whether it is filled?
+//~ spec: partial.drop, partial.slot.discard
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+struct Plain { x: u32 }
+
+fn f(s: Slot<Plain>) {}

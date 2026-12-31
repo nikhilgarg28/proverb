@@ -1,0 +1,15 @@
+//~ question: Is a plain name rejected as the receiver of a method that takes a snapshot?
+//~ spec: logic.capture.written, logic.method.lookup
+//~ rfc: 0218
+
+struct Flag { on: bool }
+
+impl Flag {
+    logic fn is_on(self: Snap<Self>) -> Prop { self.on == true }
+}
+
+fn check(f: &Flag)
+    needs(@(f.is_on())) //~ error[P0200]: a name here is the model, and this takes a snapshot
+{}
+
+fn main() {}
