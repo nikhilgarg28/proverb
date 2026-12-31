@@ -2361,10 +2361,7 @@ impl<'a> Emit<'a> {
     /// (`constant_use`). What a proof knows of a handle does not say yet that
     /// it is the one in the constant, so a value with one is left out.
     fn sealed_value(&self, decl: Node<'a>, f: &FnSig) -> Option<ConstValue> {
-        if decl.kind() != K::ConstItem
-            || f.logic
-            || f.trait_owner.is_some()
-            || f.constant.is_some()
+        if decl.kind() != K::ConstItem || f.logic || f.trait_owner.is_some() || f.constant.is_some()
         {
             return None;
         }
@@ -4555,7 +4552,10 @@ impl<'a> Emit<'a> {
     }
 
     /// What evaluates constant expressions of this body.
-    fn within<'e>(&'e self, reader: &'e crate::items::Reader<'a>) -> crate::constants::Within<'e, 'a> {
+    fn within<'e>(
+        &'e self,
+        reader: &'e crate::items::Reader<'a>,
+    ) -> crate::constants::Within<'e, 'a> {
         crate::constants::Within {
             reader,
             sigs: self.sigs,
@@ -9563,11 +9563,10 @@ type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
 /// proofs read that from a function of its own (`const.trait`,
 /// `const.proof`).
 fn valued_constant<'a>(f: &FnSig, decl: Node<'a>) -> Option<Node<'a>> {
-    decl.child(K::Ident)
-        .filter(|name| match f.constant {
-            Some(_) => !f.logic,
-            None => name.index() == f.node || is_default(f, decl),
-        })
+    decl.child(K::Ident).filter(|name| match f.constant {
+        Some(_) => !f.logic,
+        None => name.index() == f.node || is_default(f, decl),
+    })
 }
 
 /// Whether `f` gives the value that a trait has for the constant that
