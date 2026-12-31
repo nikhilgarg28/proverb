@@ -4242,6 +4242,12 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     emit (.assign ⟨r, []⟩ (.use (← ptrArg P T h (.static T))))
     setName x (.dyn r T)
     return true
+  -- a cell has the bytes of its content
+  if sig.intrinsic matches some (.mem .cellGet) | some (.mem .cellGetMut) then
+    let (T :: _, .shr c :: _) := (types, as) | throwE (unsupported "a cell's content without its place")
+    let .dyn l _ ← place P c | throwE (unsupported "a cell of a known type")
+    setName x (.dyn l T)
+    return true
   let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
   holdSharedFn P x g sig types evs as
   pure true
@@ -4291,6 +4297,11 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       match as with
       | .value p :: _ => pure (IValue.use p)
       | _ => throwE (unsupported "via without its pointer")
+    -- the content of a cell: a place with bytes is passed
+    else if i matches some (.mem .cellGet) | some (.mem .cellGetMut) then
+      match as with
+      | .shared p :: _ => pure (.address { p with path := p.path ++ [.field 0] })
+      | _ => pure (.use .unit)
     else
       pure (.call (← liftM (callee P g types evs)) as)
   emit (.assign ⟨tmp, []⟩ v)

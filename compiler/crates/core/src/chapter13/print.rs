@@ -1094,6 +1094,8 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::CellNew => "cell_new",
             MemOp::CellInto => "cell_into",
             MemOp::CellAt => "cell_at",
+            MemOp::CellGet => "cell_get",
+            MemOp::CellGetMut => "cell_get_mut",
             MemOp::Via => "via",
             MemOp::ViaMut => "via_mut",
             MemOp::SizeOf => "size_of",

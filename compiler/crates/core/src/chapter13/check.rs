@@ -6857,6 +6857,12 @@ fn mem_op_ok(
             cell(c).is_some_and(|c| is_param(&c, t))
                 && matches!(&sig.ret, FnResult::Owned { ty } if ptr(ty, t))
         }
+        (M::CellGet, [t, ..], [(Mode::Shr, c), (Mode::Shr, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(false, t)
+        }
+        (M::CellGetMut, [t, ..], [(Mode::Shr, c), (Mode::Mut, right)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t)) && phantom(right) && place(true, t)
+        }
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -8403,7 +8409,6 @@ fn struct_cell_ok(d: &super::StructDecl) -> Chk<()> {
     let classes = d.c_abi || d.linear || d.copy || d.phantom || d.foreign || d.merged;
     let ok = own
         && d.fields.is_empty()
-        && d.indices.is_empty()
         && d.plain
         && !classes
         && d.drop.is_none()

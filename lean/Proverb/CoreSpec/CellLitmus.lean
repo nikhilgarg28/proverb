@@ -54,7 +54,7 @@ def cases : List TraitCase := [
 `MemRunLitmus`, the contracts belong to `foundation`. -/
 
 section
-open Proverb.CoreSpec.Kernel.MemRunLitmus (u64 usize p_ op pairU64)
+open Proverb.CoreSpec.Kernel.MemRunLitmus (u64 usize p_ op pairU64 permission endPermission)
 open Proverb.CoreSpec.Kernel.GenericRunLitmus (gopt)
 
 abbrev Sg := GenericRunLitmus.Sg
@@ -67,10 +67,15 @@ def cellSig (op : MemOp) : Sg :=
   match op with
   | .cellNew => one .val T (content T)
   | .cellInto => one .val (content T) T
+  | .cellGet | .cellGetMut =>
+    let right : Mode := if op == .cellGet then .shr else .mut
+    { one .shr (content T) T with
+      params := [("c", .shr, content T), ("r", right, permission)], ret := .places [(op == .cellGetMut, T)] }
   | _ => one .shr (content T) (.ptr T)
 
 def opFns : List (String × Sg) :=
-  [("cell_new", cellSig .cellNew), ("cell_into", cellSig .cellInto), ("cell_at", cellSig .cellAt)]
+  [("cell_new", cellSig .cellNew), ("cell_into", cellSig .cellInto), ("cell_at", cellSig .cellAt),
+   ("get", cellSig .cellGet), ("get_mut", cellSig .cellGetMut)]
 
 /-- `struct Held { tag: u32, c: Content<u32> }`: a cell beside a plain field. -/
 def beside : Ty := .named "Beside" [] [] []
@@ -101,9 +106,19 @@ def rewrapBody : S :=
   let_ "v" T (call "cell_into" [T] [.val (.move (loc "c"))]) <|
   let_ "d" (content T) (call "cell_new" [T] [.val (.move (loc "v"))]) <| .ret (.move (loc "d")) []
 
+/-- `fn exchange<T>(c: &Content<T>, r: &mut Permission, v: T) -> T { replace(get_mut(c, r), v) }` -/
+def exchangeSig (t : Ty) (ps : List (CoreSpec.TyParam KTm KTy) := []) : Sg :=
+  { typeParams := ps, params := [("c", .shr, content t), ("r", .mut, permission), ("v", .val, t)], ret := .owned t }
+def exchangeBody (t : Ty) (v : Operand KTm KTy) : S :=
+  .holdCall "h" { callee := .fn "get_mut", types := [t] } [.shr (loc "c"), .mut (loc "r")] [] [] [] <|
+  let_ "old" t (.use (match v with | .copy _ => .copy (loc "h") | _ => .move (loc "h"))) <|
+  (match v with | .copy _ => fun s => .clear (loc "h") s | _ => id : S → S) <| .assign (loc "h") (.use v) <| .release "h" [] <| .ret (match v with | .copy _ => .copy (loc "old") | _ => .move (loc "old")) []
+
 def helpers : List (String × Sg × S) :=
   [("put", putSig T [{ name := "T" }], putBody T (.move (loc "v"))), ("put_u32", putSig u32, putBody u32 (.copy (loc "v"))),
-   ("put_in", putInSig, putInBody), ("rewrap", rewrapSig, rewrapBody), ("optional", optionalSig, optionalBody)]
+   ("put_in", putInSig, putInBody), ("rewrap", rewrapSig, rewrapBody), ("optional", optionalSig, optionalBody),
+   ("exchange", exchangeSig T [{ name := "T" }], exchangeBody T (.move (loc "v"))),
+   ("exchange_u32", exchangeSig u32, exchangeBody u32 (.copy (loc "v")))]
 
 def newU32 (c : String) (n : Int) (rest : S) : S :=
   let_ c (content u32) (call "cell_new" [u32] [.val (GenericRunLitmus.int n 32 false)]) rest
@@ -112,6 +127,17 @@ def u32c (n : Int) : Arg KTm KTy := .val (GenericRunLitmus.int n 32 false)
 
 /-- What is in the cell `c`, taken out. -/
 def takeOut (t : Ty) (rest : S) : S := let_ "x" t (call "cell_into" [t] [.val (.move (loc "c"))]) rest
+
+/-- 7 goes out and 9 goes in, and the sum of both is read. -/
+def lent (f : String) (ts : List Ty) : S :=
+  newU32 "c" 7 <|
+  let_ "r" permission (.struct permission [] []) <|
+  let_ "old" u32 (call f ts [.shr (loc "c"), .mut (loc "r"), u32c 9]) <|
+  .holdCall "h" { callee := .fn "get", types := [u32] } [.shr (loc "c"), .shr (loc "r")] [] [] [] <|
+  let_ "now" u32 (.use (.copy (loc "h"))) <| .release "h" [] <|
+  let_ "d" unit (call "drop" [permission] [.val (.move (loc "r"))]) <|
+  let_ "sum" u32 (call "add32" [] [p_ "old", p_ "now"]) <|
+  .ret (.copy (loc "sum")) []
 
 /-- Name, result type, body, and the number it gives. -/
 def runs : List (String × Ty × S × Int) := [
@@ -138,6 +164,8 @@ def runs : List (String × Ty × S × Int) := [
   ("a cell without bytes", u32,
     let_ "c" (content unit) (call "cell_new" [unit] [.val (.const .unit)]) <|
     takeOut unit <| .ret (GenericRunLitmus.int 5 32 false) [], 5),
+  ("a cell's content lent and changed", u32, lent "exchange_u32" [], 16),
+  ("a cell's content lent and changed by generic code", u32, lent "exchange" [u32], 16),
   -- a pointer in a cell gives no spare value: the tag has a word of its own
   ("the size of an optional cell with a pointer", usize,
     let_ "n" usize (call "size_of" [gopt (content (.ptr u32))] []) <| .ret (.copy (loc "n")) [], 16),
@@ -150,7 +178,7 @@ def runProgram (base : Program) (R : Ty) (body : S) : Program :=
   let P := MemRunLitmus.program base u32 R body
   { P with
     structs := P.structs ++ [contentDecl, besideDecl]
-    fns := opFns ++ helpers.map (fun (n, g, _) => (n, g)) ++ P.fns
+    fns := ("add32", { params := [("a", .val, u32), ("b", .val, u32)], ret := .owned u32, intrinsic := some (.arith .add .wrapping) }) :: opFns ++ helpers.map (fun (n, g, _) => (n, g)) ++ P.fns
     bodies := helpers.map (fun (n, _, b) => (n, b)) ++ P.bodies }
 
 /-- A signature that is not the operation's. -/
@@ -158,6 +186,7 @@ def shapes : List (String × Sg) := [
   ("a cell's address from a cell given by value", { cellSig .cellAt with params := [("c", .val, content T)] }),
   ("a cell's address from a type that is no cell", { cellSig .cellAt with params := [("c", .shr, T)] }),
   ("a value taken out at another type", { cellSig .cellInto with ret := .owned u32 }),
+  ("a content lent mutably by a shared right", { cellSig .cellGetMut with params := (cellSig .cellGet).params }),
   ("a value put in that is no cell afterwards", { cellSig .cellNew with ret := .owned T })]
 
 def programs (base : Program) : List (String × Program) :=

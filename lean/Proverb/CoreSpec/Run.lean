@@ -819,6 +819,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   if op matches .cellNew | .cellInto then
     let [v] := args | stuck "a value put into a cell or taken out without it"
     return .ret (← read P v)
+  if op matches .cellGet | .cellGetMut then
+    let .at l _ _ :: _ := args | stuck "a cell's content without its place"
+    return .retPlaces [.at l T none]
   if op == .cellAt then
     let ([.at l _ _], [T]) := (args, types) | stuck "a cell's address without its place"
     modify fun h => if h.cells.contains (l, T) then h else { h with cells := (l, T) :: h.cells }

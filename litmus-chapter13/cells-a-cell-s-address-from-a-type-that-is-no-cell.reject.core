@@ -89,6 +89,9 @@ impl Big for u64 {
 #[intrinsic(cell_at)]
 fn odd<T: ?Discard>(c: &T) -> (result: val Ptr<T>);
 
+#[intrinsic(add wrapping)]
+fn add32(a: u32, b: u32) -> (result: val u32);
+
 #[intrinsic(cell_new)]
 fn cell_new<T: ?Discard>(c: T) -> (result: val Content<T>);
 
@@ -97,6 +100,12 @@ fn cell_into<T: ?Discard>(c: Content<T>) -> (result: val T);
 
 #[intrinsic(cell_at)]
 fn cell_at<T: ?Discard>(c: &Content<T>) -> (result: val Ptr<T>);
+
+#[intrinsic(cell_get)]
+fn get<T: ?Discard>(c: &Content<T>, r: &Permission) -> (result: &T);
+
+#[intrinsic(cell_get_mut)]
+fn get_mut<T: ?Discard>(c: &Content<T>, r: &mut Permission) -> (result: &mut T);
 
 fn put<T>(c: &Content<T>, v: T) -> (result: val ()) {
     var p: Ptr<T>;
@@ -134,6 +143,25 @@ fn optional<T>() -> (result: val usize) {
     var n: usize;
     n := size_of<GOpt<Content<T>>>();
     return (copy n)
+}
+
+fn exchange<T>(c: &Content<T>, r: &mut Permission, v: T) -> (result: val T) {
+    hold h = get_mut<T>(&c, &mut r);
+    var old: T;
+    old := move h;
+    h := move v;
+    release h;
+    return (move old)
+}
+
+fn exchange_u32(c: &Content<u32>, r: &mut Permission, v: u32) -> (result: val u32) {
+    hold h = get_mut<u32>(&c, &mut r);
+    var old: u32;
+    old := copy h;
+    clear h;
+    h := copy v;
+    release h;
+    return (copy old)
 }
 
 #[intrinsic(drop)]

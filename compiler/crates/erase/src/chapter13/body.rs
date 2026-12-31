@@ -2651,6 +2651,17 @@ impl<'p> Fx<'_, 'p> {
                 Some(Arg::Value(p)) => Value::Use(p.clone()),
                 _ => return Err(unsupported("via without its pointer")),
             }
+        } else if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CellGet | c::MemOp::CellGetMut
+            })
+        ) {
+            // the content of a cell: a place with bytes is passed
+            match args.first() {
+                Some(Arg::Shared(p)) => Value::Address(p.clone().field(0)),
+                _ => Value::Use(Operand::Unit),
+            }
         } else {
             Value::Call(self.callee(&g, types, evs)?, args)
         };

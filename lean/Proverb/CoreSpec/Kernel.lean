@@ -7352,7 +7352,7 @@ def Program.check (P : Program) : Chk Unit := do
   -- nothing else of it (`cell.primitive`).
   for d in P.structs do
     if let some content := d.cell then
-      unless d.typeParams.map (fun p => ((.param p.name : Ty), p.const)) == [(content, false)] && d.fields.isEmpty && d.indices.isEmpty
+      unless d.typeParams.map (fun p => ((.param p.name : Ty), p.const)) == [(content, false)] && d.fields.isEmpty
           && d.plain && !(d.cAbi || d.linear || d.copy || d.phantom || d.foreign || d.merged)
           && d.drop.isNone && d.own.isNone && d.align.isNone && d.order.isNone && d.sealed.isSome do
         throw { decl := d.name, rule := "cell.primitive", detail := "the declaration is not that of a cell's content" }

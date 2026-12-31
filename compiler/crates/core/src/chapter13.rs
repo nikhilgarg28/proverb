@@ -1896,10 +1896,14 @@ pub enum MemOp {
     /// A cell's content (`cell.primitive`): a value put into one, taken out
     /// again, and the address of the one that a place lent with `&` holds.
     /// The first two change no byte. What may be done at the address is for
-    /// a right to say (`cell.right`), not for the borrow.
+    /// a right to say (`cell.right`), not for the borrow. The last two lend
+    /// the content as a place, for as long as the cell and the right are both
+    /// lent.
     CellNew,
     CellInto,
     CellAt,
+    CellGet,
+    CellGetMut,
 }
 
 impl MemOp {

@@ -2215,6 +2215,23 @@ impl Fx<'_, '_> {
             self.names.insert(x.to_string(), Bind::Dyn(r, t.clone()));
             return Ok(true);
         }
+        // a cell has the bytes of its content
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CellGet | c::MemOp::CellGetMut
+            })
+        ) {
+            let (Some(t), Some(CArg::Shr { p })) = (types.first(), args.first()) else {
+                return Err(unsupported("a cell's content without its place"));
+            };
+            let PlaceL::Dyn(l, _) = self.place(p)? else {
+                return Err(unsupported("a cell of a known type"));
+            };
+            self.flush(start, out);
+            self.names.insert(x.to_string(), Bind::Dyn(l, t.clone()));
+            return Ok(true);
+        }
         let evs: Vec<c::Ev> = f.evidence.iter().map(|e| self.close_evidence(e)).collect();
         self.hold_shared_fn(x, (g, sig), &types, &evs, args, out)?;
         Ok(true)

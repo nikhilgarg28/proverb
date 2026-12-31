@@ -491,6 +491,10 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     (cell c).any (isParam T) && (match sig.ret with | .owned r => isParam T r | _ => false)
   | .cellAt, [T], [(.shr, c)] =>
     (cell c).any (isParam T) && (match sig.ret with | .owned q => ptr T q | _ => false)
+  | .cellGet, T :: _, [(.shr, c), (.shr, right)] =>
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  | .cellGetMut, T :: _, [(.shr, c), (.mut, right)] =>
+    (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
     isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>

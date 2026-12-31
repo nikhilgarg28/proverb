@@ -3887,10 +3887,7 @@ fn elaborate_with_reads(
                 Some(_) => return unsupported(d.node, "the model type of this struct"),
                 None => None,
             };
-            let cell = d.lang.as_deref() == Some("cell.content");
-            let content = type_params
-                .first()
-                .map(|q: &c::TyParam| c::Ty::Param { name: q.name });
+            let cell = s.cell.map(|t| tys.ty(st, d.node, t)).transpose()?;
             let s = c::StructDecl {
                 c_abi: s.c_abi,
                 merged: s.merged,
@@ -3928,8 +3925,7 @@ fn elaborate_with_reads(
                 sealed: s.sealed.clone().filter(|_| !s.foreign_object),
                 align: s.align.as_ref().map(logic::core_len),
                 order: d.lang.as_deref().and_then(atomic_order),
-                // the content of a cell, which has no field (`cell.primitive`)
-                cell: cell.then_some(content).flatten(),
+                cell,
             };
             Ok(Elaborated::Struct(s))
         }
@@ -9954,6 +9950,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.cell_new" => c::MemOp::CellNew,
         "mem.cell_into" => c::MemOp::CellInto,
         "mem.cell_at" => c::MemOp::CellAt,
+        "mem.cell_get" => c::MemOp::CellGet,
+        "mem.cell_get_mut" => c::MemOp::CellGetMut,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.static_get" => c::MemOp::StaticGet,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
