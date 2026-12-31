@@ -13915,6 +13915,24 @@ impl<'a> Body<'a> {
         true
     }
 
+    fn inconsistent_move(&self) -> Unsupported {
+        Unsupported {
+            node: self.at,
+            construct: "inconsistent partial moves".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::MOVED_ON_ONE_PATH.0,
+                message: SourceMessage::Plain(
+                    "the paths reaching this point disagree about which values have been moved",
+                ),
+                help: "Move the same values on every path, or replace them before the paths meet."
+                    .into(),
+            }),
+            internal: false,
+            file: None,
+        }
+    }
+
     /// Agreement can forget a place that is only initialized on some
     /// paths. Forgetting an outstanding linear obligation would drop it.
     fn agree_linear(&self, scope: &[String], arrivals: &[Flow]) -> R<Flow> {
@@ -13939,18 +13957,7 @@ impl<'a> Body<'a> {
                     .iter()
                     .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
             {
-                return Err(Unsupported {
-                    node: self.at,
-                    construct: "inconsistent partial moves".into(),
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::MOVED_ON_ONE_PATH.0,
-                        message: SourceMessage::Plain("the paths reaching this point disagree about which values have been moved"),
-                        help: "Move the same values on every path, or replace them before the paths meet.".into(),
-                    }),
-                    internal: false,
-                    file: None,
-                });
+                return Err(self.inconsistent_move());
             }
         }
         Ok(flow)
@@ -14672,6 +14679,9 @@ impl<'a> Body<'a> {
                 self.write_at(e.node, p, c::RVal::Use { o });
             }
             None => {
+                // write_at records the displaced value's temporary. The
+                // replacement also changes the field at the next join.
+                self.wrote(&p);
                 let t = self.temp(ty);
                 self.write_at(
                     e.node,
@@ -18397,6 +18407,15 @@ impl<'a> Body<'a> {
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
+        // Unlike a regular join, a loop exit cannot introduce a
+        // partial shape (core.check.join), even with just one break.
+        if flow
+            .open
+            .iter()
+            .any(|(x, fields)| !all_there(fields) && base.open.get(x) != Some(fields))
+        {
+            return Err(self.inconsistent_move());
+        }
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
