@@ -3054,8 +3054,13 @@ pub enum SourceMessage {
     Unfound(Box<Unfound>),
     ArithmeticBound(Box<str>),
     /// No local of this type, written as the source would, is in scope
-    /// for a call's entry (`fn.contract.find`), which borrows it so.
-    MissingEntry(t::Mode, Box<str>),
+    /// for a call's entry of this mode (`fn.contract.find`).
+    MissingEntry {
+        ty: Box<str>,
+        mode: t::Mode,
+        /// Whether it has logical arguments, which `ty` leaves out.
+        indexed: bool,
+    },
     /// The local of this type that would serve a call's entry already serves
     /// another one (`fn.contract.find.choice`).
     TakenEntry(Box<str>),
@@ -3129,7 +3134,7 @@ impl SourceMessage {
             Self::SidesApart(ty) => format!(
                 "this call needs `{ty}` with other permissions, and no one side of the `Merged` has them all"
             ),
-            Self::MissingEntry(_, ty) => {
+            Self::MissingEntry { ty, .. } => {
                 format!("no local of type `{ty}` is in scope for this call")
             }
         }
@@ -10869,7 +10874,11 @@ impl Types<'_> {
             diagnostic: Some(SourceError {
                 file: self.d.file,
                 code: crate::codes::PERMISSION_NOT_IN_SCOPE.0,
-                message: SourceMessage::MissingEntry(mode, self.written(ty).into()),
+                message: SourceMessage::MissingEntry {
+                    ty: self.written(ty).into(),
+                    mode,
+                    indexed: matches!(self.d.ty(ty), t::Ty::Adt { indices, .. } if !indices.is_empty()),
+                },
                 help: "Pass the value with `# (..)`, or add it to this function's `needs`.".into(),
             }),
         }
@@ -10901,7 +10910,9 @@ impl Types<'_> {
     /// borrows is missing (`values.drop.call`), from that of the call.
     fn unmet_drop(&self, mut e: Unsupported, ty: t::TyId) -> Unsupported {
         if let Some(found) = &mut e.diagnostic
-            && let SourceMessage::MissingEntry(mode, needed) = &found.message
+            && let SourceMessage::MissingEntry {
+                ty: needed, mode, ..
+            } = &found.message
         {
             let borrow = if *mode == t::Mode::Mut { "&mut " } else { "&" };
             let text = format!(
