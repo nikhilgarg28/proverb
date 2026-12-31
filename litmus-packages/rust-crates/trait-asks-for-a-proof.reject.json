@@ -1,0 +1,18 @@
+{
+  "question": "May the Proverb method that Rust calls ask for a proof?",
+  "spec": [
+    "rust.callbacks"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Keep { fn keep(&self, n: u32) -> bool; }\n\npub fn count(upto: u32, k: &dyn Keep) -> u32 { (0..upto).filter(|n| k.keep(*n)).count() as u32 }\n",
+    "app/src/main.prvb": "use rust::{Keep, Rust, count};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Small { most: u32 }\n\nimpl Keep for Small {\n    fn keep(&self, n: u32) -> bool needs(&Rust, @(n < 9)) { n < self.most }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let k = Small { most: 9 };\n    let n = count(3, &k);\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "contract"
+  }
+}

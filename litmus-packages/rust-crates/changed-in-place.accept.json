@@ -1,0 +1,14 @@
+{
+  "question": "May a program change a Rust value through a `&mut` that Rust returned?",
+  "spec": [
+    "rust.references.mut"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::collections::BTreeMap;\n\n#[derive(Default)]\npub struct Book { words: BTreeMap<String, u32> }\n\nimpl Book {\n    pub fn new() -> Self { Self::default() }\n    pub fn add(&mut self, word: &str) { *self.words.entry(word.into()).or_default() += 1; }\n    pub fn len(&self) -> usize { self.words.len() }\n    pub fn iter(&self) -> Iter<'_> { Iter { inner: self.words.iter() } }\n}\n\npub struct Iter<'a> { inner: std::collections::btree_map::Iter<'a, String, u32> }\n\nimpl<'a> Iterator for Iter<'a> {\n    type Item = (&'a str, u32);\n    fn next(&mut self) -> Option<Self::Item> { self.inner.next().map(|(w, n)| (w.as_str(), *n)) }\n}\n\npub struct Shelf { first: Book }\n\nimpl Shelf {\n    pub fn new() -> Self { Shelf { first: Book::new() } }\n    pub fn first(&mut self) -> &mut Book { &mut self.first }\n    pub fn len(&self) -> usize { self.first.len() }\n}\n",
+    "app/src/main.prvb": "use rust::Shelf;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut s = Shelf::new();\n    using s.lend_mut() as r {\n        let mut b = Shelf::first(r);\n        b.add(\"a\");\n    }\n   if s.len() == 1 { 0 } else { 1 }\n}\n"
+  }
+}

@@ -1,0 +1,41 @@
+# Rust crates in a Proverb program
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** building the use of Rust crates in the compiler
+- **Rules:** `rust.names`, `rust.rights`, `rust.rights.less`, `rust.waits`, `rust.callbacks`, `rust.package`
+
+## Question
+
+Should a Proverb program be able to use Rust crates by the rules of
+[RFC 0228](../design/rfcs/0228-rust-crates.md)? The choices inside it, each with the
+option that the RFC's text follows:
+
+## Options
+
+1. **What a bundle of permissions is.** *Recommended:* an ordinary type alias for a tuple,
+   as `type Rust = (Abort, Heap, ..)`. That works today and needs nothing new. The
+   alternative is a permission of its own that is made from the others. It would have
+   a name in errors, but would have to be taken apart to call anything else.
+2. **A permission for I/O.** *Recommended:* accept one root, `Host`, for every effect on
+   the operating system that no other root covers, and put it in `Rust`. The alternatives are all eight
+   roots of [RFC 0019](https://github.com/nikhilgarg28/proverb/pull/115) (`Fs`, `Net`, `Clock` and so on), which `Rust`
+   would then hold too, or none, so that no signature shows that Rust code writes a file.
+3. **Fewer permissions for one function.** *Recommended:* the program may claim that a Rust
+   function needs less, with a reason, as a trusted claim. The alternative is that every call needs all of them.
+4. **Waiting.** *Recommended:* a Rust call may stop its thread without saying so, and the
+   program lists the functions that are meant to wait. The alternative is `&mut Suspend` for every call. Rust could then not be
+   called while a lock is held, and in a fiber each call would go to another thread.
+5. **`use` for Rust items.** *Recommended:* `use rust::regex::Regex;`, since `rust` is a Proverb module that the
+   compiler makes. The alternative is `import rust "regex" { .. }`, closer to the decision of 2026-12-23 that
+   foreign code is named by `import`.
+6. **Running code while building.** *Recommended:* cargo may run build scripts and macros of the crates
+   in the Rust folder, since much of crates.io needs them. The alternative is to refuse crates that have them.
+
+## Log
+
+### 2026-12-31, project thread on Rust interop
+
+Raised with the draft of the RFC, after the spike `spikes/rust-crates`
+([PR 1194](https://github.com/nikhilgarg28/proverb/pull/1194)) used `regex` and `serde_json` from Proverb. Nikhil
+has decided the order of the work with Rust and that a call needs a bundle of permissions. None of the choices above is decided.

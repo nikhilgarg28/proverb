@@ -1,0 +1,18 @@
+{
+  "question": "May a function that keeps what it is to call be given a callback that is lent for the call?",
+  "spec": [
+    "rust.callbacks"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub struct Later { f: Box<dyn Fn(u32) -> u32> }\n\npub fn later(f: impl Fn(u32) -> u32 + 'static) -> Later { Later { f: Box::new(f) } }\n\nimpl Later {\n    pub fn run(&self) -> u32 { (self.f)(1) }\n}\n",
+    "app/src/main.prvb": "use rust::later;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let l = later(|n: u32| -> u32 { n });\n    0\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "later"
+  }
+}

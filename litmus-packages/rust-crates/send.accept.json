@@ -1,0 +1,14 @@
+{
+  "question": "Is a Rust type `Send` in Proverb if it is in Rust?",
+  "spec": [
+    "rust.threads"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::rc::Rc;\n\npub struct Here { n: Rc<u32> }\npub struct Anywhere { n: u32 }\n\npub fn here() -> Here { Here { n: Rc::new(1) } }\npub fn anywhere() -> Anywhere { Anywhere { n: 1 } }\nimpl Here { pub fn get(&self) -> u32 { *self.n } }\nimpl Anywhere { pub fn get(&self) -> u32 { self.n } }\n",
+    "app/src/main.prvb": "use rust::anywhere;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn sent<T: Send + ?Discard>(x: T) -> T { x }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let a = sent(anywhere());\n    0\n}\n"
+  }
+}

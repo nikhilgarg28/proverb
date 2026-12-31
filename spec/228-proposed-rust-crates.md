@@ -1,0 +1,109 @@
+# 228. Proposed: Rust crates in a Proverb program (RFC 0228)
+
+**Every rule in this chapter is proposed by
+[RFC 0228](../design/rfcs/0228-rust-crates.md), a draft. None binds until
+Nikhil accepts it.** The questions still open are on
+[rust-crates](../issues/rust-crates.md).
+
+A **Rust item** is an item written in Rust, in the package's Rust folder, in a crate it
+depends on, or in Rust's `std`. The **bridge** is what the compiler makes so that Proverb
+code can use one: C functions written in Rust, and a Proverb module that calls them as
+[RFC 0115](115-proposed-foreign-boundary.md) says.
+
+## The folder and names
+
+r[rust.package]
+The table `[rust]` of a package's manifest names a folder of the package in `path`. It
+holds one cargo package with a library, the package's **Rust folder**. Its `Cargo.toml` and
+`Cargo.lock` alone decide the Rust crates, their versions and their features. A package without the
+table uses no Rust item. Cargo's build scripts and procedural macros run when it is built.
+
+r[rust.names]
+In a package with a Rust folder, `rust` is a module. It has the public items of the folder's
+library, one module for each crate that its `Cargo.toml` lists, and `rust_std` for Rust's
+`std`. Only what is public in Rust can be named. A name
+that is a reserved word of Proverb gets an underscore at its end. A name in it that the bridge leaves out is an
+error that says why (`rust.unsupported`).
+
+## Types
+
+r[rust.types]
+A Rust struct, enum or union is a type of the same name in Proverb, a **handle**: a value
+that has the Rust value, which stays where Rust put it. Its fields and variants are not
+visible. It is moved, lent and given away as any value is. A Rust type that is `Copy` is
+not `Copy` as a handle.
+
+r[rust.types.copied]
+A struct whose fields are all public, or an enum, is instead the same type in Proverb, and is copied
+at each call, if each field is an integer, a float, a `bool` or again such a type, it has
+no lifetime parameter, needs no destructor, and isn't `#[non_exhaustive]`. The fields of an enum's
+variants have no names. Integers, floats, `bool`, `char`, tuples, `Option` and `Result` cross as
+the types of the same name, `&str` and `&[u8]` as text and bytes.
+
+r[rust.instances]
+Each instance of a generic Rust type is a type of its own, named by its arguments, as
+`HashMap_String_u32`, or by a `pub type` in the Rust folder. A generic function has one form
+for each argument that its bounds allow among `&str`, `usize`, `u32`, `i32`, `u64`, `i64`, `f64`,
+`bool` and `String`. The first in this order has the function's name, and the others have the
+argument's name added, as `get_usize`. A type parameter that has no bound but `Sized` and isn't
+given by the type is not decided, and the function is left out.
+
+## Borrows
+
+r[rust.references]
+A lifetime of Rust is a key of Proverb. A reference in a parameter is a borrow for the call,
+`&T`, if its lifetime occurs nowhere else in the signature, bounds included. Otherwise it is `Ref<k, T>` or
+`RefMut<k, T>`, a type `X<'a>` is `X<k>`, and the function needs `&Alive<k>`. A Rust value that
+holds references lives as Rust says: whether its destructor may read them decides whether
+dropping it needs `&Alive<k>`.
+
+r[rust.references.mut]
+A `&mut T` that Rust returns, where `T` is a handle, has the methods of `T`. It never gives
+`&mut T` to the handle, since the handle could then be moved out and outlive the borrow.
+
+r[rust.references.checked]
+For each function the bridge has another one in safe Rust, never called, with the same
+parameters and exactly the lifetimes that Proverb is told, whose body is the call. If rustc
+refuses it, the function is left out. A parameter whose type Rust wants to be `'static` can
+be given only an owned value.
+
+r[rust.drop]
+Dropping a handle runs the Rust destructor. It needs what a call needs (`rust.rights`).
+
+## Calls
+
+r[rust.rights]
+`rust::Rust` is a type alias for the tuple of all roots ([perm.root](18-proposed-fungible-contracts.md)), except `Suspend`.
+Each Rust function needs `&Rust`, which a caller has if it has each root.
+
+r[rust.rights.less]
+The table `[rust.less]` of the manifest names Rust functions that need fewer roots, each with
+a reason in `why`. That a listed function uses no other root is trusted, and is in the trust report. A function
+that takes a callback can't be listed.
+
+r[rust.waits]
+A call into Rust may stop its thread without `&mut Suspend`, as an exception to
+[suspend.foreign](150-proposed-waiting-and-fibers.md). A function that `waits` lists in the table `[rust]`
+needs `&mut Suspend`, and then all that `suspend.foreign` says holds for it.
+
+r[rust.callbacks]
+A Rust trait whose methods have forms here is a trait in Proverb. Each method has
+`needs(&Rust)`, and a Proverb type implements it as any trait. Where a Rust function takes
+`&dyn Trait` or `&mut dyn Trait`, or a parameter bounded by `Fn` or `FnMut`, a program passes a borrow of a value
+that implements the trait, or a closure. Rust can call it during the call only. If Rust asks for `Send`, `Sync` or
+`'static`, the function is left out.
+
+r[rust.threads]
+A handle has `Send` if rustc says that its type is both `Send` and `Sync`, and lacks it otherwise.
+
+r[rust.panic]
+A panic that reaches the bridge ends the program, as `abort` does. Nothing unwinds into Proverb code.
+
+r[rust.claims]
+The bridge's functions have no `gives` about values. Nothing is known of a result but its type.
+
+r[rust.unsupported]
+A Rust item with no form in this chapter is left out, and the rest of its crate can be used. These have none:
+`unsafe` functions, `async` functions, `impl Trait` in a result, constant parameters, `i128` and `u128`, a value that holds
+a `'static` reference, a lifetime that must outlive another, a function with two undecided type parameters, and a callback
+that takes or returns an owned handle.
