@@ -1,0 +1,8 @@
+//~ question: Can a struct with a proof among its fields have a partial form?
+//~ spec: partial.derive.reject
+//~ rfc: 0216
+
+use std::partial::Partible;
+
+#[derive(Partible)] //~ error[P0225]: `small` is a proof
+struct Percent { n: u8, small: @(n <= 100) }

@@ -591,14 +591,18 @@ fn continued(
 /// Core retains the entire telescope for checking. Only the elaborator
 /// restricts automatic search at a hole. A block exit is a generated True
 /// binding, never a source name. Most searches have no exits to apply.
-fn visible(l: &[(String, c::LogicalTy)]) -> std::borrow::Cow<'_, [(String, c::LogicalTy)]> {
+fn visible<'l>(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &'l [(String, c::LogicalTy)],
+) -> std::borrow::Cow<'l, [(String, c::LogicalTy)]> {
+    if !super::readings::has_ends(k, st, l) {
+        return std::borrow::Cow::Borrowed(l);
+    }
     let ended: std::collections::BTreeSet<_> = l
         .iter()
         .filter_map(|(x, _)| x.strip_prefix(END_FACT))
         .collect();
-    if ended.is_empty() {
-        return std::borrow::Cow::Borrowed(l);
-    }
     std::borrow::Cow::Owned(
         l.iter()
             .filter(|(x, _)| {
@@ -1803,7 +1807,7 @@ impl c::check::Search for FactSearch {
             return Err(None);
         };
         let kernel = context.kernel;
-        let l = visible(l);
+        let l = visible(kernel, st, l);
         let prove = |st: &mut Store, scope: &[(String, c::LogicalTy)], goal: &c::LogicalTy| {
             at_hole(kernel, scope, || {
                 if let Some(request) = context.request {
@@ -1891,7 +1895,7 @@ impl c::check::Search for FactSearch {
         t: &c::Tm,
         a: &c::LogicalTy,
     ) -> Result<Vec<(u32, c::Tm)>, Option<Why>> {
-        let l = visible(l);
+        let l = visible(context.kernel, st, l);
         // The outermost proof hole has no preceding substitutions and
         // no binders to cross. Keep the same use-site check as proofs().
         if let Some((id, ty, hole)) = super::holes::hole_at(st, *t)
@@ -1917,7 +1921,7 @@ impl c::check::Search for FactSearch {
         l: &[(String, c::LogicalTy)],
         value: &c::Tm,
     ) -> Option<(c::Tm, Vec<(u32, c::Tm)>)> {
-        let l = visible(l);
+        let l = visible(context.kernel, st, l);
         match st.tm_view(*value) {
             View::Hole { id } if super::holes::is_continued(id) => {
                 let (prop, proof) = continued(context.kernel, st, &l, operand_fact(id, &l)?)?;
@@ -2598,13 +2602,12 @@ pub(super) fn facts_of_entry(
     out
 }
 
-/// `facts` and what the laws of `==` in `l` add to each (`logic.hole.laws`).
+/// `facts` and what `laws` of `==` add to each (`logic.hole.laws`).
 pub(super) fn with_laws(
     st: &mut Store,
-    l: &[(String, c::LogicalTy)],
+    laws: &super::laws::Laws,
     mut facts: Vec<(Tm, Tm)>,
 ) -> Vec<(Tm, Tm)> {
-    let laws = super::laws::Laws::of(st, l);
     if !laws.is_empty() {
         for i in 0..facts.len() {
             laws.facts_of(st, facts[i], &mut facts);
@@ -3181,7 +3184,7 @@ fn solve_reporting(
     }
     // An `==` goal by one law step (`logic.hole.laws`), before the goal is
     // read component by component.
-    let laws = super::laws::Laws::of(st, l);
+    let laws = super::readings::reading(k, st, l, |read, st| read.laws(st));
     if laws.concerns(st, stated) {
         // the known facts only: the full search comes after
         let known = facts(k, st, l);
@@ -4270,7 +4273,7 @@ fn derive_reporting(
         return fact(k, st, l, a);
     };
     // An `==` goal by one law step (`logic.hole.laws`).
-    let laws = super::laws::Laws::of(st, l);
+    let laws = super::readings::reading(k, st, l, |read, st| read.laws(st));
     if laws.concerns(st, goal) {
         let known = facts(k, st, l);
         if let Some(p) = laws.goal(st, goal, &known, &mut |st, eq| derive_t(k, st, l, eq)) {
@@ -7920,7 +7923,8 @@ mod comparison_tests {
         assert!(has_type(&k, st, &l, proof, &goal));
         assert!(order_le(&k, st, &l, z, x).is_none());
         l.push((format!("{END_FACT}h"), prop(st, &konst("True"))));
-        assert!(order_le(&k, st, &visible(&l), x, z).is_none());
+        let visible = visible(&k, st, &l);
+        assert!(order_le(&k, st, &visible, x, z).is_none());
     }
 
     #[test]

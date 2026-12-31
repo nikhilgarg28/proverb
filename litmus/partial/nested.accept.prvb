@@ -1,0 +1,21 @@
+//~ question: Can a struct inside another be filled field by field?
+//~ spec: partial.derive
+//~ rfc: 0216
+
+use std::partial::{Partible, finish};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u32 }
+
+#[derive(Partible)]
+struct Line { from: Point, to: Point, marks: [u8; 2] }
+
+fn f(end: Point) -> Line {
+    let mut l = Line::uninit();
+    l.to = std::partial::open(end);
+    l.marks[1].write(1);
+    l.marks[0].write(0);
+    l.from.y.write(2);
+    l.from.x.write(1);
+    finish(l)
+}

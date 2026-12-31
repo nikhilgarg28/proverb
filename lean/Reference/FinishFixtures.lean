@@ -70,27 +70,39 @@ partial def ty (cs : List (String × Nat)) (enums : List String := []) : Parser 
   let name ← pop
   if enums.contains name then pure (.enumType name) else simpleTy name
 
-def number (s : String) (neg : Bool) (hint : Ty) : Parser Atom := do
+def number (s : String) (neg : Bool) (hint : Ty) (child : Bool) : Parser Atom := do
   let digits := s.takeWhile fun c => c.isDigit || c == '_'
   let n ← nat digits.toString
   let suffix := (s.drop digits.toString.length).toString
+  if child then
+    let explicit ← if suffix == "" then pure none else some <$> simpleTy suffix
+    return .integer n neg explicit
   let t ← if suffix == "" then pure hint else simpleTy suffix
   let .int w signed false := t | throw "expected fixed-width integer context"
   if neg && !signed then return .negativeUnsigned n w
   return .num (if neg then -(Int.ofNat n) else n) w signed
 
-partial def atom (hint : Ty) : Parser Atom := do
+partial def atom (hint : Ty) (child := false) : Parser Atom := do
   let neg ← eat "-"
   let x ← pop
-  if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint
+  if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint child
   if x == "true" || x == "false" then return .bool (x == "true")
-  if ← eat "." then return .field x (← pop)
+  if ← eat ":" then
+    want ":"
+    let tag ← pop
+    let args ← if ← eat "(" then commaList ")" (atom hint true) else pure []
+    return .variant x tag args
+  if ← eat "." then
+    let f ← pop
+    let mut fields := [f]
+    while ← eat "." do fields := fields ++ [← pop]
+    return if fields.length == 1 then .field x f else .nested x fields
   if ← eat "[" then
     let n ← nat (← pop)
     want "]"
     return .element x n
   if ← eat "(" then
-    let arg ← atom hint
+    let arg ← atom hint child
     want ")"
     return match arg with
       | .localVar name => .applied x name
@@ -98,10 +110,9 @@ partial def atom (hint : Ty) : Parser Atom := do
   if ← eat "{" then
     let fields ← commaList "}" do
       let f ← pop
-      want ":"
-      let .num n _ _ ← number (← pop) false .unit | throw "expected integer field"
-      return (f,n)
-    return .construct x fields
+      let value ← if ← eat ":" then atom hint true else pure (.localVar f)
+      return (f,value)
+    return .record x fields
   return .localVar x
 
 def mutArg : Parser (String × String) := do
@@ -205,9 +216,15 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       want "}"; want ";"
       return .valueIf c a b true (← block result outer)
     if let some pat := pat then
-      let root ← pop
-      unless ← eat ";" do throw "pattern on temporary initializer"
-      return .letPlace pat root (← block result outer)
+      let temp := "$temporary." ++ toString (← get).length
+      let init ← atom t
+      want ";"
+      let rest ← block result outer
+      match init with
+      | .localVar root => return .letPlace pat root rest
+      | .field .. | .nested .. => throw "pattern on field place"
+      | _ =>
+        return .bind temp init (.letPlace pat temp rest)
     let a ← atom t
     want ";"
     return .bind x a (← block result outer) mutable
@@ -220,11 +237,20 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     unless x == y do throw "two bases"
     want ")"; want ";"
     return .elements f x i j (← block result outer)
-  | x :: "." :: f :: "=" :: _ =>
-    want x; want "."; want f; want "="
-    let value ← atom result
+  | x :: "." :: _ => do
+    let saved ← get
+    want x
+    let mut path := []
+    while ← eat "." do path := path ++ [← pop]
+    if !(← eat "=") then
+      set saved
+      let a ← atom result
+      if ← eat ";" then return .statement a (← block result outer)
+      want "}"
+      return .ret a
+    let value ← atom result true
     want ";"
-    return .assign x value (← block result outer) [f]
+    return .assign x value (← block result outer) path
   | x :: "=" :: _ =>
     want x; want "="
     let v ← atom result
@@ -277,7 +303,7 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
       let fields ← commaList "}" do
         let x ← pop
         want ":"
-        return (x, ← ty cs)
+        return (x, ← ty cs (w.enums.map Prod.fst))
       w := {w with records := (name,{fields,copy := deriveCopy}) :: w.records}
     | "enum" =>
       let name ← pop

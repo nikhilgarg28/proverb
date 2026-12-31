@@ -1,0 +1,14 @@
+{
+  "question": "Does an enum use the values that a comparison in a proof field rules out?",
+  "spec": [
+    "layout.spare",
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nconst SECOND: u32 = 1_000_000_000;\n\nstruct Nanos { nanos: u32, ok: @(nanos < SECOND) }\nenum Due { At(Nanos), Soon, Never }\n\nlogic fn maybe() -> @(layout_size<Option<Nanos>>() === 4) { _ }\nlogic fn due() -> @(layout_size<Due>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

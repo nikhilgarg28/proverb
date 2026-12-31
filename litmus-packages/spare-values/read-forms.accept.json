@@ -1,0 +1,13 @@
+{
+  "question": "Are `&&`, `!`, either side of a comparison, negative numbers and single values read?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct Digit { d: u8, ok: @(48 <= d && d <= 57) }\nstruct Near { n: i8, ok: @(n >= -5 && n <= 5) }\nstruct Not { n: u8, ok: @(!(n === 7)) }\nstruct Seven { n: u8, ok: @(n === 7) }\n\nlogic fn digit() -> @(layout_size<Option<Digit>>() === 1) { _ }\nlogic fn near() -> @(layout_size<Option<Near>>() === 1) { _ }\nlogic fn not() -> @(layout_size<Option<Not>>() === 1) { _ }\nlogic fn seven() -> @(layout_size<Option<Seven>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}
