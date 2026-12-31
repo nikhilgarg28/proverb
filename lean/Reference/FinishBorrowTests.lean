@@ -4,6 +4,8 @@ namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 8000
 
+#guard !Counter.find [] (.ne .opaque .opaque)
+
 witness param_assign from fixture% "finish/borrows/param_assign.prvb" expect none
 witness param_early from fixture% "finish/borrows/param_early.prvb"
     expect (some (.reject "values.open.borrowed"))
@@ -110,7 +112,11 @@ witness join_temporary from fixture% "finish/borrows/join_temporary.prvb" expect
 witness join_exits from fixture% "finish/borrows/join_exits.prvb" expect none
 witness join_head from fixture% "finish/borrows/join_head.prvb" expect (some (.reject "logic.prove"))
 
-def borrowCases := [join_head,join_exits,join_temporary,join_distinct,join_outer_fact,join_restore,join_outer,
+witness bound_if from fixture% "finish/borrows/bound_if.prvb" expect none
+witness bound_loop from fixture% "finish/borrows/bound_loop.prvb" expect none
+witness bound_outer from fixture% "finish/borrows/bound_outer.prvb" expect none
+witness usize_need from fixture% "finish/borrows/usize_need.prvb" expect none
+def borrowCases := [usize_need,bound_outer,bound_loop,bound_if,join_head,join_exits,join_temporary,join_distinct,join_outer_fact,join_restore,join_outer,
   if_put,if_same,usize_oob_block2,usize_lp_idx,usize_knownbad,usize_known2,usize_known,
   loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
   index_three_literals,index_three,index_mixed,index_nested_write,

@@ -27,6 +27,10 @@ def Term.readField (f : String) : Term → Term
   | .setField base name v => if f == name then v else base.readField f
   | t => .field t f
 
+def Term.index : Term → Term
+  | .value (.int (.ofNat n) _ false _) => .numeral n
+  | t => t
+
 inductive SortOf where
   | equal (x y : Term)
   | definition (rhs : Term)
@@ -51,9 +55,10 @@ def infer (ctx : List (String × SortOf)) : Term → Option SortOf
     | _ => none
   | .trans p q => do
     let .equal a b ← infer ctx p | none
-    let .equal c d ← infer ctx q | none
-    guard (b = c)
-    return .equal a d
+    match ← infer ctx q with
+    | .equal c d => if b = c then some (.equal a d) else none
+    | .lt c d => if b.index = c then some (.lt a.index d) else none
+    | _ => none
   | _ => none
 
 def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
@@ -66,7 +71,6 @@ inductive Key where
   | var (name : String)
   | field (owner : Nat) (name : String)
   | elem (owner index : Nat)
-  | opaque
   deriving DecidableEq
 
 abbrev Env := List (Key × Nat)
@@ -80,7 +84,7 @@ def read (env : Env) (key : Key) : Eval Nat :=
 -- Key projections by the interpreted arguments to enforce congruence.
 def value (env : Env) : Term → Eval Nat
   | .var x => read env (.var x)
-  | .opaque => read env .opaque
+  | .opaque => .error none
   | .numeral n | .value (.int (.ofNat n) ..) => .ok n
   | .value (.bool b) => .ok (if b then 1 else 0)
   | .field t f => do read env (.field (← value env t) f)
@@ -172,8 +176,23 @@ def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := 
     if reached.length == count then break
   return none
 
+-- Transport a bound along a chain of local definitions.
+def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → Option Term
+  | 0, _ => none
+  | fuel+1, .var x => do
+    let .definition rhs ← ctx.lookup x | none
+    let i := rhs.index
+    let prior ← lookup ctx (.lt i n) <|> boundFromDef ctx n fuel i
+    return .trans (.unfoldDef x) prior
+  | _, .numeral i => do
+    let .numeral len := n | none
+    guard (i < len)
+    return .boundProof i len
+  | _, _ => none
+
 def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
+    | .lt (.var x) n => boundFromDef ctx n (ctx.length+1) (.var x)
     | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
@@ -228,9 +247,7 @@ def logic : Logic Term SortOf where
   isVariant _ _ _ := .unavailable
   variantEq _ t v _ := .arm t v
   falseProp := .unavailable
-  indexModel _ i := match i with
-    | .value (.int (.ofNat n) _ false _) => .numeral n
-    | _ => i
+  indexModel _ i := i.index
   primValue _ _ _ _ _ := none
   defined A t := match A with | .snap => .definition t | _ => A
   inBounds := .lt

@@ -477,6 +477,20 @@ def aggregate(rng, family):
     return header + f"fn f({args}) {{ {body} }}\n"
 
 
+def joined_bound(rng, loop, contract):
+    length = rng.randint(2, 9)
+    initial = rng.randrange(2 * length)
+    param = ", k: usize" if contract else ""
+    needs = f" needs(@(k < {length}))" if contract else ""
+    value = "k" if contract else str(rng.randrange(length + 2))
+    assign = f"i = {value};"
+    branch = (f"loop {{ {assign} if c {{ break; }} }}" if loop else
+              f"if c {{ {assign} }} else {{ {assign} }}")
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+            f"fn f(xs: [u32; {length}], c: bool{param}){needs} {{ "
+            f"let mut xs = xs; let mut i = {initial}usize; {branch} set(&mut xs[i], 1); }}\n")
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
@@ -504,6 +518,11 @@ def generate(seed, count):
         if shape not in seen:
             cases.append(source)
             seen.add(shape)
+    # An independent stream preserves the numbering of earlier regressions.
+    bounds = random.Random(seed)
+    for index in (30, 31, 62, 63):
+        if index < count:
+            cases[index] = joined_bound(bounds, loop=index % 2, contract=index >= 62)
     return cases
 
 
