@@ -11,7 +11,11 @@ struct File {
 }
 
 impl Drop for File {
-    fn drop(&mut self) {}
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
 }
 
 fn main() {}

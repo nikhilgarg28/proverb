@@ -13,7 +13,6 @@ use foundation::logical::{
     sym,
     trans,
     congr,
-    False,
     Nat,
     Snap,
     drop_list,
