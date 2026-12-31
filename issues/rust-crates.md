@@ -45,3 +45,14 @@ has decided the order of the work with Rust and that a call needs a bundle of pe
 A bundle is [a type alias for a tuple](../design/decisions/a-bundle-of-permissions-is-a-type-alias.md), and
 [`Host` is accepted](../design/decisions/host-is-the-permission-for-other-effects.md) as one root and is part of `Rust`.
 Option 4, waiting, is being discussed. Options 3, 5 and 6 are open.
+
+### 2026-12-31 18:51Z to 18:54Z, Nikhil raised two ideas for options 3 and 4
+
+- **Every call into Rust requires `Deadlock`.** It is in `Rust` already. A call then needs no `Suspend`, and `waits`
+  is only for programs with fibers that want other fibers to go on.
+- **Annotations on Rust functions decide the permissions, and are checked.** A function without one needs all of `Rust`. This
+  would replace the trusted claim of option 3 with one that the compiler confirms, refuses, or reports as trusted if it can't tell.
+
+A measurement for the second is in `spikes/rust-crates/effects` of PR 1194. Following the calls of the 65 functions that the
+spike's programs use gave a full answer for 63. It rests on a list, trusted and not yet checked, of what functions of Rust's std do.
+Neither idea is decided.
