@@ -77,30 +77,55 @@ impl Filled {
         hints
     }
 
-    fn assign(&mut self, p: &c::Place, full: bool) {
-        if (full || !self.0.is_empty())
+    // Keep paths relative to the value in transit. An empty path
+    // denotes a full slot at the root of the value.
+    fn read(&mut self, p: &c::Place, take: bool) -> Vec<Vec<String>> {
+        if self.0.is_empty() {
+            return vec![];
+        }
+        let Some(key) = path(p) else { return vec![] };
+        let paths = self
+            .0
+            .range(key.clone()..)
+            .take_while(|k| k.starts_with(&key))
+            .map(|k| k[key.len()..].to_vec())
+            .collect();
+        if take {
+            self.0.retain(|k| !k.starts_with(&key));
+        }
+        paths
+    }
+
+    fn assign(&mut self, p: &c::Place, paths: Vec<Vec<String>>) {
+        if (!paths.is_empty() || !self.0.is_empty())
             && let Some(key) = path(p)
         {
-            if full {
-                self.0.insert(key);
-            } else {
-                self.0.remove(&key);
-            }
+            self.0.retain(|k| !k.starts_with(&key));
+            self.0.extend(paths.into_iter().map(|rest| {
+                let mut dest = key.clone();
+                dest.extend(rest);
+                dest
+            }));
         }
     }
 
-    fn operand(&self, o: &c::Operand) -> bool {
-        matches!(o, c::Operand::Move {p} | c::Operand::Copy {p} if self.at(p))
+    fn operand(&mut self, o: &c::Operand) -> Vec<Vec<String>> {
+        match o {
+            c::Operand::Move { p } => self.read(p, true),
+            c::Operand::Copy { p } => self.read(p, false),
+            _ => vec![],
+        }
     }
 
     pub(super) fn write(&mut self, dest: &c::Place, r: &c::RVal, constructed: bool) {
         use c::RVal as R;
-        let full = match r {
-            R::Variant { .. } => constructed,
+        let paths = match r {
+            R::Variant { .. } if constructed => vec![vec![]],
             R::Use { o } => self.operand(o),
             R::Replace { p, o } => {
-                let old = self.at(p);
-                self.assign(p, self.operand(o));
+                let old = self.read(p, true);
+                let new = self.operand(o);
+                self.assign(p, new);
                 old
             }
             R::Call { f, args, .. } => {
@@ -109,28 +134,26 @@ impl Filled {
                     && let Some(method) = g.as_str().strip_prefix("std::heap::Slot::")
                 {
                     match method {
-                        "write" => self.assign(p, true),
-                        "take" => self.assign(p, false),
+                        "write" => self.assign(p, vec![vec![]]),
+                        "take" => self.assign(p, vec![]),
                         _ => {}
                     }
                 }
-                false
+                vec![]
             }
             R::Struct { fields, .. } if !self.0.is_empty() => {
+                let mut paths = vec![];
                 for (name, o) in fields {
-                    self.assign(
-                        &c::Place::Field {
-                            p: Box::new(dest.clone()),
-                            f: name.clone(),
-                        },
-                        self.operand(o),
-                    );
+                    for mut field in self.operand(o) {
+                        field.insert(0, name.clone());
+                        paths.push(field);
+                    }
                 }
-                false
+                paths
             }
-            _ => false,
+            _ => vec![],
         };
-        self.assign(dest, full);
+        self.assign(dest, paths);
     }
 }
 
@@ -142,13 +165,45 @@ fn unused(d: &t::TypedDecl, x: t::LocalId, rest: &[t::Stmt], tail: Option<&t::Ex
         d: &'a t::TypedDecl,
         x: t::LocalId,
         used: bool,
+        seen: BTreeSet<u32>,
     }
     impl<'a> Visit<'a> for Reads<'a> {
         fn tree(&self) -> &'a t::TypedDecl {
             self.d
         }
-        fn ty(&mut self, _: t::TyId) {}
-        fn call(&mut self, _: &'a t::Callee) {}
+        fn ty(&mut self, id: t::TyId) {
+            use t::Ty;
+            if self.used || !self.seen.insert(id.0) {
+                return;
+            }
+            match self.d.ty(id) {
+                Ty::Proof(p) => self.expr(self.d.term(*p)),
+                Ty::Adt { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
+                    self.tys(args);
+                    self.terms(indices);
+                }
+                Ty::Tuple(parts) | Ty::Dependent { parts, .. } => self.tys(parts),
+                Ty::Array { elem, .. }
+                | Ty::Ptr(elem)
+                | Ty::Snap(elem)
+                | Ty::Static(elem)
+                | Ty::Slice(elem) => self.ty(*elem),
+                Ty::Arrow { param, ret } => self.tys(&[*param, *ret]),
+                Ty::FnPtr { .. } | Ty::ExternFn { .. } | Ty::Any { .. } | Ty::Closure(_) => {
+                    self.unread()
+                }
+                _ => {}
+            }
+        }
+        fn call(&mut self, c: &'a t::Callee) {
+            self.tys(&c.types);
+            self.exprs(&c.logical);
+            self.exprs(c.agree.iter().map(|a| &a.term));
+            self.impls(&c.impls);
+            if !c.outputs.is_empty() {
+                self.unread();
+            }
+        }
         fn local(&mut self, x: t::LocalId) {
             self.used |= self.x == x;
         }
@@ -156,7 +211,12 @@ fn unused(d: &t::TypedDecl, x: t::LocalId, rest: &[t::Stmt], tail: Option<&t::Ex
             self.used = true;
         }
     }
-    let mut reads = Reads { d, x, used: false };
+    let mut reads = Reads {
+        d,
+        x,
+        used: false,
+        seen: BTreeSet::new(),
+    };
     reads.statements(rest);
     reads.exprs(tail);
     !reads.used

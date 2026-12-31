@@ -159,3 +159,111 @@ fn main() {
     let error = checked::finished(&unknown, target, &lib).err().unwrap();
     assert!(error.contains("elab.hole"), "{error}");
 }
+
+const PARTIAL_PAIR: &str = r#"
+use std::partial::{Partible, Slot};
+struct Guard { n: u32 }
+fn observe(n: u32) {}
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { observe(self.n); }
+}
+#[derive(Partible)]
+struct Pair { a: Guard, b: Guard, k: u32 }
+"#;
+
+#[test]
+fn a_proof_type_keeps_its_repeated_array_in_scope() {
+    let source = format!(
+        "{PARTIAL_PAIR}{}",
+        r#"
+fn main() {
+    let a = [Pair::uninit(); 2];
+    let p: @(snap!(a) === snap!(a)) = _;
+}
+"#
+    );
+    // An observed array still needs forget_empty. The source rejection
+    // must concern its ownership, never a missing binding in Core.
+    let report = proverb_testkit::litmus::erased(&source);
+    let codes: Vec<_> = report.all().map(|e| e.code.to_string()).collect();
+    assert_eq!(codes, ["P0311"]);
+}
+
+#[test]
+fn cleanup_of_a_known_full_field_requires_its_evidence() {
+    let source = format!(
+        "{PARTIAL_PAIR}{}",
+        r#"
+struct H { s: Slot<Guard> }
+fn full(h: H) needs(@(matches!(h.s, Slot::Init(_)))) {}
+fn main() {}
+"#
+    );
+    let target = Target::host();
+    let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
+    checked::finished(&source, target, &lib).unwrap();
+    let unknown = source.replace("needs(@(matches!(h.s, Slot::Init(_))))", "");
+    let error = checked::finished(&unknown, target, &lib).err().unwrap();
+    assert!(error.contains("elab.hole"), "{error}");
+}
+
+#[test]
+fn derived_partials_keep_each_drop_across_moves_and_replacement() {
+    let source = format!(
+        "{PARTIAL_PAIR}{}",
+        r#"
+fn main() -> u32 {
+    loop { let p = Pair::uninit(); break; }
+    { let mut p = Pair::uninit(); p.a.write(Guard { n: 1 }); let q = p; }
+    { let mut p = Pair::uninit(); p.a.write(Guard { n: 2 }); p = Pair::uninit(); }
+    { let mut p = Pair::uninit(); p.a.write(Guard { n: 3 }); let q = Pair::uninit(); p = q; }
+    { let mut p = Pair::uninit(); p.a.write(Guard { n: 4 });
+      let mut q = Pair::uninit(); q.b.write(Guard { n: 5 }); p = q; }
+    let mut i = 6u32;
+    while i < 8 {
+        let mut p = Pair::uninit();
+        p.a.write(Guard { n: i });
+        i += 1;
+    }
+    42
+}
+"#
+    );
+    let target = Target::host();
+    let (ir, main) = checked::with_program(&source, target, |checked, main| {
+        let roots = checked.roots([main.as_str()]).unwrap();
+        let ir = Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
+            .unwrap()
+            .collect_roots(&roots, 1)
+            .unwrap();
+        (ir, main)
+    })
+    .unwrap();
+    let id = ir.functions.iter().position(|f| f.name == main).unwrap();
+    let observer = ir
+        .functions
+        .iter()
+        .position(|f| f.name.ends_with("::observe"))
+        .unwrap();
+    let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
+    // Instrument the test callback in the C harness. Guard can then
+    // remain Discard without requiring Globals in its destructor.
+    let name = format!(" {}(", proverb_backend_c::c_function(observer));
+    let arg = ir.functions[observer].params[0].local.0;
+    let mut out = String::from("static unsigned drops, count;\n");
+    for line in c.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if line.starts_with("static inline ") && line.contains(&name) && line.ends_with('{') {
+            out.push_str(&format!("++count; drops = drops * 10 + pv_l{arg};\n"));
+        }
+    }
+    let call = proverb_backend_c::c_function(id);
+    out.push_str(&format!(
+        "int main(void) {{ return {call}() != 42 || count != 7 || drops != 1234567; }}\n"
+    ));
+    assert_eq!(run_c(&out, false, true).unwrap(), "");
+}

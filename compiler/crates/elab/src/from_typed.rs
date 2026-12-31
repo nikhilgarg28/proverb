@@ -14500,32 +14500,48 @@ impl<'a> Body<'a> {
         // including when it is the old value taken by replacement.
         if let Some((empty, filled)) = self.slot_variants(ty) {
             let full = self.seg.flow.filled.at(&p);
-            // The tag proof for a model equation is built for a
-            // variable. A field is a projection, so pass its equation to
-            // a checked function whose parameter supplies that variable.
-            if !full
-                && matches!(&p, c::Place::Field { .. })
+            // For a projection, pass the field fact to a checked function
+            // whose parameter supplies a variable for the tag proof.
+            // Keep payload cleanup here so the caller's permissions apply.
+            if matches!(&p, c::Place::Field { .. })
                 && let c::Ty::Named { name, args, .. } = ty
                 && name.as_str() == "std::heap::Slot"
             {
                 let proof = self.hole();
                 let f = c::Target {
                     callee: c::Callee::Fn {
-                        g: "std::partial::internal_end_empty".into(),
+                        g: if full {
+                            "std::partial::internal_into_value"
+                        } else {
+                            "std::partial::internal_end_empty"
+                        }
+                        .into(),
                     },
                     types: args.clone(),
                     indices: List::new(),
                     evidence: List::new(),
                 };
                 let depth = self.seg.flow.scope.len();
-                self.call_for_unit(
-                    f,
-                    vec![c::Arg::Val {
-                        o: c::Operand::Move { p },
-                    }],
-                    vec![c::LArg::Term { t: proof }],
-                    vec![],
-                );
+                let args = vec![c::Arg::Val {
+                    o: c::Operand::Move { p },
+                }];
+                let largs = vec![c::LArg::Term { t: proof }];
+                if full {
+                    let value = self.temp(f.types[0].clone());
+                    let h = self.fresh("h");
+                    self.write(
+                        c::Place::Loc { x: value },
+                        c::RVal::Call {
+                            f,
+                            args,
+                            largs,
+                            binds: vec![h],
+                            apart: vec![],
+                        },
+                    );
+                } else {
+                    self.call_for_unit(f, args, largs, vec![]);
+                }
                 return self.end_block(depth);
             }
             let v = if full { filled } else { empty };
