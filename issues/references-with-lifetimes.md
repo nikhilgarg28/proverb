@@ -80,3 +80,9 @@ references gave a false final value; the rule for a part held only for plain fie
 reads a borrow could run in generic code that had no permission for it. The rest refused ordinary Rust: a supertrait's method, a bound on an associated type, a method that lends what a stored `&mut` leads to, a function that
 returns a reference that a loop chose, and a best-so-far loop with a local reference. The text now has origins, *Split*, *Freeze* and *Return*, Rust's condition for a part, one `Live` for each type, and a compiled form that depends on the body too.
 Nobody has reviewed these changes. No option above was decided.
+
+### 2026-12-31, second look by the same reviewer
+
+Of the 11 problems it found six fixed and five partly, and ten more points in the new rules. The serious ones: a result with a shorter lifetime didn't keep the longer one going, so `r = v.get(); n = 2; *r` was accepted; *Split* was false for a struct
+whose fields depend on each other; letting a plain reference go after its lifetime needed a permission that was gone; and two rules were missing without which a method can't return a part reached through a stored `&mut`. All ten are
+changed in the text, or named there as a limit. Nobody has reviewed these changes. The largest limit that this look named: after a `&mut self` method on a value that holds a `&mut`, nothing is known of the borrowed place.

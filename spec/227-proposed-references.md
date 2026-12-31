@@ -54,8 +54,9 @@ A function, a method of a trait among them, borrows `&Alive<'a>` for each lifeti
 the header of its implementation, and the `Live` of each type parameter ([refs.alive.trait]). Its `needs` block doesn't list them. They are part of the contract, so an interface shows
 them and a caller must have them. In a program's own text `Alive` isn't written for a reference.
 
-A type `&'b X` or `&'b mut X` in a signature says that each lifetime in `X` lasts at least as long as `'b`. The caller lends the `Alive` of
-each for `'b`, and the function may rely on it.
+A type `&'b X` or `&'b mut X` says that each lifetime in `X`, and each in what a type parameter or `Self` in `X` stands for, lasts at least as long as `'b`. This holds for
+such a type in a signature, and in a field of a type that the signature names. The function borrows `Outlasts<'a, 'b>` for each such lifetime `'a`, and for a type parameter one that covers its `Live`.
+`Outlasts` is a hidden permission like `Alive`: with `&Alive<'b>` it lends `&Alive<'a>`. The caller makes it by lending `Alive<'a>` for `'b`, or from nothing if `'a` and `'b` are the same.
 
 r[refs.alive.trait]
 Each type has a hidden companion that no program names: `Live`, a `Fungible` type. It is the tuple of `Alive<'a>` for each lifetime
@@ -64,8 +65,9 @@ that the type names, and of the `Live` of each of its type arguments. It is `()`
 - Each method of a trait borrows the `&Live` of `Self` and of the trait's arguments. That is part of the trait's contract. A bound adds
   nothing, so a supertrait's method and a derived implementation need no more.
 - The type that an implementation gives for an associated type names only lifetimes and type parameters of `Self`, of the trait's arguments and of the associated type itself.
-  So its `Live` can be had from theirs. The compiler writes that step for each implementation, and generic code uses it for `T::Item`.
-- Letting a value go borrows the `Live` of its type. A `Drop` implementation has it without listing it. So [values.drop.discard](49-drop.md) stays as it
+  So each part of its `Live` can be had from theirs. The compiler writes that step for each implementation, one part at a time, and generic code uses it for `T::Item`.
+- Letting a value go borrows less, a second companion `Ends`. It is `()` for a reference and for every type without a `Drop` in any part. It is `Live` for a type with a `Drop` of its own, and for a trait value. For any other type it
+  is made of those of its parts, and that of a type parameter is unknown and can be had from its `Live`. A `Drop` implementation has the `Live` of its type without listing it. So [values.drop.discard](49-drop.md) stays as it
   is: a type with a `Drop` that lists nothing is `Discard`, and generic code may let it go.
 - `T: Closed` says that the `Live` of `T` is `()`.
 - The type of a trait value that holds a reference is `dyn Trait + 'a`, and its `Live` is `Alive<'a>`. A value can become
@@ -82,14 +84,14 @@ and [refs.end] says how long `x` is borrowed. The list is still written in full
 A lifetime in the type of a closure's parameter is chosen by each call and is no part of the closure's type, unless it
 is one that is in scope where the closure is written.
 
-The `Live` of a closure is that of [refs.alive.trait], for the lifetimes and type parameters in the types of its entries and its parameters that are in scope where it is written.
+The `Live` of a closure is that of [refs.alive.trait], for the lifetimes and type parameters in scope that its entries, its parameters or its body mention.
 Its `needs` block doesn't list it. A parameter of a closure type `|A| -> R` may be given any
 closure; the function that receives it borrows the closure's `Live`.
 
 r[refs.fn-pointer]
 A function pointer type may have references in its parameters and its result. A lifetime that is left out, or declared with
 `for<'a>`, is chosen by each call. Any other is one that is in scope. A call borrows `&Alive` for
-each lifetime in the type. A function gives its address for such a type if its signature becomes that of the type once a lifetime of the type is
+each lifetime in the type, and `&Outlasts` where [refs.alive] has it. A function gives its address for such a type if its signature becomes that of the type once a lifetime of the type is
 put for each of its own. Two of its own may get the same one. [fn.pointer.from](04-functions.md) stays as it is otherwise: a `needs` block that
 lists something still rules a pointer out.
 
@@ -111,11 +113,14 @@ place that holds when the borrow ends stays known afterwards.
 r[refs.use]
 A use of a lifetime is a use of a local whose type names it, in runtime code, in a
 proof or in a contract, and a use of a name for a place reached through such a local. The
-end of a local or of a temporary is a use as well if letting the value go runs a `Drop`, and the `Live` of the type that has the `Drop` names the lifetime. In generic code
-that is so for a type parameter that may have a `Drop`. A type without a `Drop` in any part keeps nothing going.
+end of a local or of a temporary is a use as well if the `Ends` of its type names the lifetime ([refs.alive.trait]). In generic code the end of a value
+of a type parameter is a use of its lifetimes. A value of a type without a `Drop` in any part keeps nothing going.
 
-A `Drop` implementation of a collection may say that it uses its elements only by letting them go: `#[attr(OnlyDrops)]`. It is then no use by itself, and its elements count by
-their own types. This is checked: such an implementation isn't given the `Live` of its type parameters, except to let a value of theirs go. `std`'s
+A use of `'b` is also a use of each `'a` whose `Alive` is lent for `'b` ([refs.alive]). So with `v: View<'a>` and `r = v.get()`, where `get` returns a `&u32` with the lifetime of `self`, what `v` borrows stays
+borrowed while `r` is used.
+
+A `Drop` implementation of a collection may say that it uses its elements only by letting them go: `#[attr(OnlyDrops)]`. The `Ends` of its type is then that of its
+type parameters. This is checked: such an implementation is given the `Ends` of its type parameters, and not their `Live`. `std`'s
 collections have the attribute.
 
 r[refs.share]
@@ -154,7 +159,7 @@ The lifetime of a borrow `&p` or `&mut p` is a new one, also where `p` is reache
 such a borrow lasts, `r` is in use, and if `r` is exclusive, only places apart from `p` can be reached through it.
 
 An exclusive reference `r` that is given as an argument, a field, an element or a result is borrowed again: `r` there stands for `&mut *r`. A `let` and an assignment
-move it. Where a `&T` is wanted, an exclusive `r` stands for `&*r`, in each of these places.
+move it. Where a `&T` is wanted, an exclusive `r` stands for `&*r`, in each of these places and in a `let` with a type.
 
 Typing may make one lifetime of a parameter's `'a`, or one that is in scope for the whole body, and another such lifetime or that of a borrow made in the body, because a
 reference `r` with `'a` is used there. Then that use of `r` gets a new lifetime, which ends before `'a` does: a shared one is
@@ -164,13 +169,14 @@ typing has found which lifetimes are equal, so it doesn't depend on the order in
 Only the reference itself is shortened. A value that contains it, such as a `Vec<&'a T>`, keeps its type.
 
 r[refs.part]
-Suppose typing makes the lifetime of `&p` or `&mut p` one with a lifetime `'a` that isn't a new one, as where the borrow is returned. `p` is reached through
+Suppose typing makes the lifetime of `&p` or `&mut p` one with a lifetime `'a` of the function's signature, as where the borrow is returned, or with that of a reference that `p` is reached through, as in
+`cur = &cur.next` for a cursor. This is looked at before [refs.early]. `p` is reached through
 the references `r1`, .., `rn`, with `rn` the last on the way. Go back from `rn` to the first shared one, or to `r1` if there is none. Each reference that this passes, the last one included,
 has to have a lifetime that is `'a` or is known to last as long ([refs.alive]). If one doesn't, it is an error. Otherwise the borrow is a part of the
 outermost of them and no new borrow ([life.project](10-lifetimes.md)). `&mut p` needs all of them to be exclusive, and then `r1` is among them.
 
 If the outermost is exclusive, it has to be owned here, and what was reached through it at `p` is used up, also by a shared part. Other fields can still be reached, and be parts too, where the
-fields' names show that they are apart ([life.split](10-lifetimes.md)).
+fields' names show that they are apart ([life.split](10-lifetimes.md)). A field that the type of another field of the same struct mentions can't be an exclusive part, as in [core.check.call.part](13-core.md).
 
 So with `s: &'b &'a mut u32`, `&**s` can have the lifetime `'b` and not `'a`. With `self: &'b mut Writer<'a>` and a field `buf: &'a mut T`,
 `&mut *self.buf` can have the lifetime `'b`. An accessor call on the way to `p` must borrow only what is reached through these references.
@@ -205,12 +211,13 @@ speaks of models, as that of `swap` does, says nothing of them.
 | Give up | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives `Last<b, v>`, where `v` is what the referent holds then |
 | Give back | The end of the block that holds the place gives `Left<b, w>`, where `w` is what the place holds then |
 | Agree | `Last<b, v>` and `Left<b, w>` give `@(v === w)` |
-| Split | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a reference to each field, each with a new origin `ci`, and a permission that turns all of `Last<ci, ui>` into `Last<b, v>`, where `v` is the struct of the `ui` |
+| Split | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a reference to each field, each with a new origin `ci`, and a permission that turns all of `Last<ci, ui>` into `Last<b, v>`, where `v` is the struct of the `ui`. No field's type may mention another field. For an enum that is known to be a certain variant, it gives one to each field of that variant, and `v` is the variant of the `ui` |
 | Freeze | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a `&'a T` and `Last<b, v>`, where `v` is the model of both |
 | Return | A call whose result has parts of a reference with the origin `b` gives a permission that turns their `Last<ci, ui>` into `Last<b, v>`, for a `v` of which the callee's `gives` block holds |
-| Shorten | A `&'a T`, with `&'a`'s `Alive` lent for `'b`, gives a `&'b T` with the same model |
+| Shorten | With `Outlasts<'a, 'b>`, a `&'a T` gives a `&'b T` with the same model |
+| Through | With `Outlasts<'a, 'b>`, a `&'b mut` to a place that holds a `&'a mut T` of the origin `c` is consumed and gives a `&'b mut T` of a new origin `d`, and a permission that turns `Last<d, u>` into the `Last` of the first, where the place holds the reference of the origin `c` with the model `u` |
 
-*Split* is only for the fields of a struct or a tuple, which the compiler names. A part that an accessor chose, such as `PartMut::get_mut`, goes by *Return*, since its body may write
+*Split* is only for fields, which the compiler names. A part that an accessor chose, such as `PartMut::get_mut`, goes by *Return*, since its body may write
 elsewhere before it returns the place. If its contract says nothing of `final!` of the whole, nothing is known.
 
 `Last` and `Left` are `Phantom` permissions that only these rules make. They aren't propositions, and no proposition says that
@@ -223,7 +230,7 @@ A parameter that is a reference as a whole may be compiled to a place that the c
 [core.check.call](13-core.md), and a result to an accessor's place. Otherwise the reference is a value, as `Ref` is today. The value form is always possible. The compiler takes the other where
 
 - the lifetime occurs only as that of whole parameters, and of the result or of the parts of a tuple that is the result, and in no bound, contract entry other than a proposition, or other type;
-- if a result has it, all references in the parameters have it; and
+- if a result has it, there is only one reference in the parameters, and that has it; and
 - if a result has it, each `return` and the body's last expression write the place itself, or a call whose result is a place.
 
 A result of a trait's method and of a function pointer always has the value form. A function with the other form is made to fit by a wrapper, which takes the place that it returns and makes the reference from
@@ -251,8 +258,7 @@ A loop is unchanged: a hold in force on entry is in force at every `continue` an
 r[core.check.fn-address.lifetime]
 A function pointer type may bind lifetimes: `fn<k1, .., km>(M1 T1, .., Mn Tn) -> R`. `fn g<..>` has such a type
 if `g`'s only open parameters are lifetimes, and there is one of the `ki` or a lifetime in scope for each, so that its signature becomes that of the type and its `needs` block has only `&Alive` of
-those. The type lists the ones in scope. A call through the pointer gives a lifetime for each `ki` and borrows the `&Alive` of each and of those in scope. A result that
-is a place holds everything that the call's arguments borrowed. Everything else is as
+those and `&Outlasts` between two of them. The type lists the ones in scope and the pairs. A call through the pointer gives a lifetime for each `ki` and borrows these permissions. Everything else is as
 [core.check.fn-address](13-core.md) and [core.check.call-pointer](13-core.md) say.
 
 ## Applying the patch
