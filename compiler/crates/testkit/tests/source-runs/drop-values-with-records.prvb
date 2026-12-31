@@ -1,0 +1,50 @@
+//~ exit 42
+// A generic function ends values that hold a type parameter beside a record
+// of typed memory. Such a value is on the record's universe level, and the
+// drop of a whole value takes a type of any level.
+use foundation::typed::{Rec, rec_of};
+
+struct Note {
+    count: u32,
+    seen: Rec,
+}
+
+struct Tagged<T> {
+    value: T,
+    note: Note,
+}
+
+fn note(count: u32) -> Note {
+    Note { count, seen: rec_of(snap!(5u32), true) }
+}
+
+fn tagged<T>(value: T, count: u32) -> Tagged<T> {
+    Tagged { value, note: note(count) }
+}
+
+fn drop_option<T>(_x: Option<Tagged<T>>) {}
+
+fn drop_pair<T>(_x: Option<(T, Note)>) {}
+
+fn drop_result<T, U>(_x: Result<Tagged<T>, U>) {}
+
+// one path returns the value and the other ends it
+fn pick<T>(x: Option<Tagged<T>>, other: T, keep: bool) -> T {
+    if keep {
+        return other;
+    }
+    match x {
+        Some(t) => t.value,
+        None => other,
+    }
+}
+
+fn main() -> u32 {
+    drop_option(Some(tagged(7u32, 1)));
+    drop_option<u32>(None);
+    drop_pair(Some((8u64, note(2))));
+    drop_result<u32, bool>(Ok(tagged(9u32, 3)));
+    let kept = pick(Some(tagged(1u32, 4)), 40, true);
+    let taken = pick(Some(tagged(2u32, 5)), 3, false);
+    kept.wrapping_add(taken)
+}
