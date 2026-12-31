@@ -1,0 +1,36 @@
+trait Dup: ?Send { fn dup(&self) -> Self; }
+trait Same: ?Send { fn same(&self, other: &Self) -> bool; }
+trait Fun<A: ?Send>: ?Send { type Out: ?Send + Discard; fn call(&self, a: A) -> Self::Out; }
+trait Test<A: ?Send>: ?Send { fn test(&self, a: &A) -> bool; }
+trait It: ?Send { type Item: ?Send + Discard; fn next(&mut self) -> Option<Self::Item>; }
+struct View { r: u32 }
+struct Src { r: u32, left: u32 }
+struct Pair<A: ?Send, B: ?Send> { a: A, b: B }
+struct Map<I: ?Send, F: ?Send, B: ?Send> { i: I, f: F, last: Option<B> }
+struct Filter<I: ?Send, P: ?Send> { i: I, p: P }
+struct Take<I: ?Send> { i: I, left: u32 }
+struct AddTo { r: u32 }
+struct Big { r: u32 }
+impl Dup for u32 { fn dup(&self) -> u32 { self } }
+impl Same for u32 { fn same(&self, other: &u32) -> bool { self == other } }
+impl Dup for View { fn dup(&self) -> View { View { r: self.r } } }
+impl Same for View { fn same(&self, other: &View) -> bool { self.r == other.r } }
+impl<T: ?Send + Dup> Dup for Option<T> { fn dup(&self) -> Option<T> { match &self { Some(x) => Some(x.dup()), None => None } } }
+impl<T: ?Send + Same> Same for Option<T> { fn same(&self, other: &Option<T>) -> bool { match &self { Some(x) => match &other { Some(y) => x.same(&y), None => false }, None => match &other { Some(_) => false, None => true } } } }
+impl<A: ?Send + Dup, B: ?Send + Dup> Dup for Pair<A, B> { fn dup(&self) -> Pair<A, B> { Pair { a: self.a.dup(), b: self.b.dup() } } }
+impl<A: ?Send + Same, B: ?Send + Same> Same for Pair<A, B> { fn same(&self, other: &Pair<A, B>) -> bool { self.a.same(&other.a) && self.b.same(&other.b) } }
+impl It for Src { type Item = View; fn next(&mut self) -> Option<View> { if self.left == 0 { None } else { self.left = self.left.wrapping_sub(1); Some(View { r: self.r }) } } }
+impl Fun<View> for AddTo { type Out = u32; fn call(&self, a: View) -> u32 { self.r.wrapping_add(a.r) } }
+impl Test<View> for Big { fn test(&self, a: &View) -> bool { self.r <= a.r } }
+impl<I: ?Send + It, F: ?Send + Fun<I::Item, Out = B>, B: ?Send + Discard> It for Map<I, F, B> { type Item = B; fn next(&mut self) -> Option<B> { match self.i.next() { Some(x) => Some(self.f.call(x)), None => None } } }
+impl<I: ?Send + It, P: ?Send + Test<I::Item>> It for Filter<I, P> { type Item = I::Item; fn next(&mut self) -> Option<I::Item> { match self.i.next() { Some(x) => if self.p.test(&x) { Some(x) } else { None }, None => None } } }
+impl<I: ?Send + It> It for Take<I> { type Item = I::Item; fn next(&mut self) -> Option<I::Item> { if self.left == 0 { None } else { self.left = self.left.wrapping_sub(1); self.i.next() } } }
+fn twice<T: ?Send + Dup + Discard>(x: &T) -> Pair<T, T> { Pair { a: x.dup(), b: x.dup() } }
+fn alike<T: ?Send + Dup + Same + Discard>(x: &T) -> bool { let y = x.dup(); x.same(&y) }
+fn sum<I: ?Send + It<Item = u32> + Discard>(i: I) -> u32 { let mut i = i; let mut s = 0u32; loop { match i.next() { Some(x) => { s = s.wrapping_add(x); } None => { break; } } } s }
+fn chain<J: ?Send + It + Discard, F: ?Send + Fun<J::Item, Out = u32> + Discard>(j: J, f: F) -> u32 { let m: Map<J, F, u32> = Map { i: j, f, last: None }; sum(m) }
+fn all_alike<I: ?Send + It + Discard>(i: I) -> bool where I::Item: Same { let mut i = i; loop { match i.next() { Some(x) => { let ok = x.same(&x); if !ok { return false; } } None => { return true; } } } }
+fn main() -> u32 { let r = 20u32; 
+  let v = View { r }; let ok = alike(&v) && all_alike(Src { r, left: 2 });
+  let m: Map<Src, AddTo, u32> = Map { i: Src { r, left: 1 }, f: AddTo { r }, last: None };
+  let s = sum(m); if ok { s.wrapping_add(2) } else { 0 } }

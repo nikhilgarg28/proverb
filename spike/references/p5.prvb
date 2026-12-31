@@ -1,0 +1,10 @@
+use std::lifetime::{Lifetime, Ref, Alive};
+trait It: ?Send { type Item: ?Send + Discard; }
+struct View<a: Lifetime> { r: Ref<a, u32> }
+struct Src<a: Lifetime> { r: Ref<a, u32> }
+impl<a: Lifetime> It for Src<a> { type Item = View<a>; }
+struct Peek<I: ?Send + It> { i: I, x: I::Item }
+fn take<T: ?Send>(x: &T) -> u32 { 1 }
+struct S2 { n: u32 }
+impl It for S2 { type Item = u32; }
+fn main() -> u32 { let p = Peek { i: S2 { n: 1 }, x: 3u32 }; take(&p) }

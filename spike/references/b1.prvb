@@ -1,0 +1,5 @@
+trait Lives { type Live; }
+struct M<A> { a: A }
+impl<A: Lives> Lives for M<A> { type Live = (A::Live, u32); }
+fn second<A: Lives>(l: &<M<A> as Lives>::Live) -> u32 { l.1 }
+fn main() -> u32 { 0 }

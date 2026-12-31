@@ -1,0 +1,12 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::boxed::Box;
+use std::perm::{Abort, Heap};
+struct Guard<k: Lifetime> { n: Ref<k, u32> }
+fn note(n: u32) {}
+impl<k: Lifetime> Drop for Guard<k> {
+    type Needs = Alive<k>;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { note(self.n.get()); }
+}
+fn main() -> u32 { let n = 42u32; using n.lend() as r { let g = Guard { n: r }; 1 } }

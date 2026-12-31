@@ -1,0 +1,52 @@
+static UNIT: () = ();
+fn fst<X: ?Send + ?Discard, Y: ?Send + ?Discard>(l: &(X, Y)) -> &X { &l.0 }
+fn snd<X: ?Send + ?Discard, Y: ?Send + ?Discard>(l: &(X, Y)) -> &Y { &l.1 }
+use std::lifetime::{Lifetime, Ref, Alive};
+use foundation::perm::Fungible;
+trait Lives: ?Send { type Live: ?Send + ?Discard + Fungible; }
+impl Lives for u32 { type Live = (); }
+impl<T: ?Send + Lives> Lives for Option<T> { type Live = T::Live; }
+impl<A: ?Send + Lives, B: ?Send + Lives> Lives for Pair<A, B> { type Live = (A::Live, B::Live); }
+impl<z: Lifetime> Lives for View<z> { type Live = Alive<z>; }
+impl<z: Lifetime> Lives for Src<z> { type Live = Alive<z>; }
+impl<I: ?Send + Lives, F: ?Send + Lives, B: ?Send> Lives for Map<I, F, B> { type Live = (I::Live, F::Live); }
+impl<I: ?Send + Lives, P: ?Send + Lives> Lives for Filter<I, P> { type Live = (I::Live, P::Live); }
+impl<I: ?Send + Lives> Lives for Take<I> { type Live = I::Live; }
+impl<z: Lifetime> Lives for AddTo<z> { type Live = Alive<z>; }
+impl<z: Lifetime> Lives for Big<z> { type Live = Alive<z>; }
+trait Dup: ?Send + Lives { fn dup(&self) -> Self needs(&<Self as Lives>::Live); }
+trait Same: ?Send + Lives { fn same(&self, other: &Self) -> bool needs(&<Self as Lives>::Live); }
+trait Fun<A: ?Send>: ?Send + Lives { type Out: ?Send + Discard + Lives; fn out(l: &<Self as Lives>::Live) -> &<Self::Out as Lives>::Live; fn call(&self, a: A) -> Self::Out needs(&<Self as Lives>::Live); }
+trait Test<A: ?Send>: ?Send + Lives { fn test(&self, a: &A) -> bool needs(&<Self as Lives>::Live); }
+trait It: ?Send + Lives { type Item: ?Send + Discard + Lives; fn item(l: &<Self as Lives>::Live) -> &<Self::Item as Lives>::Live; fn next(&mut self) -> Option<Self::Item> needs(&<Self as Lives>::Live); }
+struct View<z: Lifetime> { r: Ref<z, u32> }
+struct Src<z: Lifetime> { r: Ref<z, u32>, left: u32 }
+struct Pair<A: ?Send, B: ?Send> { a: A, b: B }
+struct Map<I: ?Send, F: ?Send, B: ?Send> { i: I, f: F, last: Option<B> }
+struct Filter<I: ?Send, P: ?Send> { i: I, p: P }
+struct Take<I: ?Send> { i: I, left: u32 }
+struct AddTo<z: Lifetime> { r: Ref<z, u32> }
+struct Big<z: Lifetime> { r: Ref<z, u32> }
+impl Dup for u32 { fn dup(&self) -> u32 needs(&()) { self } }
+impl Same for u32 { fn same(&self, other: &u32) -> bool needs(&()) { self == other } }
+impl<z: Lifetime> Dup for View<z> { fn dup(&self) -> View<z> needs(&Alive<z>) { View { r: self.r } } }
+impl<z: Lifetime> Same for View<z> { fn same(&self, other: &View<z>) -> bool needs(&Alive<z>) { self.r.get() == other.r.get() } }
+impl<T: ?Send + Dup> Dup for Option<T> { fn dup(&self) -> Option<T> needs(&T::Live) { match &self { Some(x) => Some(x.dup()), None => None } } }
+impl<T: ?Send + Same> Same for Option<T> { fn same(&self, other: &Option<T>) -> bool needs(&T::Live) { match &self { Some(x) => match &other { Some(y) => x.same(&y), None => false }, None => match &other { Some(_) => false, None => true } } } }
+impl<A: ?Send + Dup, B: ?Send + Dup> Dup for Pair<A, B> { fn dup(&self) -> Pair<A, B> needs(l: &(A::Live, B::Live)) { Pair { a: self.a.dup() # (&l.0), b: self.b.dup() # (&l.1) } } }
+impl<A: ?Send + Same, B: ?Send + Same> Same for Pair<A, B> { fn same(&self, other: &Pair<A, B>) -> bool needs(l: &(A::Live, B::Live)) { self.a.same(&other.a) # (&l.0) && self.b.same(&other.b) # (&l.1) } }
+impl<z: Lifetime> It for Src<z> { type Item = View<z>; fn item(l: &<Src<z> as Lives>::Live) -> &<View<z> as Lives>::Live { &l } fn next(&mut self) -> Option<View<z>> needs(&Alive<z>) { if self.left == 0 { None } else { self.left = self.left.wrapping_sub(1); Some(View { r: self.r }) } } }
+impl<z: Lifetime> Fun<View<z>> for AddTo<z> { type Out = u32; fn out(l: &<AddTo<z> as Lives>::Live) -> &<u32 as Lives>::Live { &UNIT } fn call(&self, a: View<z>) -> u32 needs(&Alive<z>) { self.r.get().wrapping_add(a.r.get()) } }
+impl<z: Lifetime> Test<View<z>> for Big<z> { fn test(&self, a: &View<z>) -> bool needs(&Alive<z>) { self.r.get() <= a.r.get() } }
+impl<I: ?Send + It, F: ?Send + Fun<I::Item, Out = B>, B: ?Send + Discard + Lives> It for Map<I, F, B> { type Item = B; fn item(l: &<Map<I, F, B> as Lives>::Live) -> &<B as Lives>::Live { &F::out(&snd(&l)) } fn next(&mut self) -> Option<B> needs(l: &(I::Live, F::Live)) { match self.i.next() # (&l.0) { Some(x) => Some(self.f.call(x) # (&l.1)), None => None } } }
+impl<I: ?Send + It, P: ?Send + Test<I::Item>> It for Filter<I, P> { type Item = I::Item; fn item(l: &<Filter<I, P> as Lives>::Live) -> &<I::Item as Lives>::Live { &I::item(&fst(&l)) } fn next(&mut self) -> Option<I::Item> needs(l: &(I::Live, P::Live)) { match self.i.next() # (&l.0) { Some(x) => if self.p.test(&x) # (&l.1) { Some(x) } else { None }, None => None } } }
+impl<I: ?Send + It> It for Take<I> { type Item = I::Item; fn item(l: &<Take<I> as Lives>::Live) -> &<I::Item as Lives>::Live { &I::item(&l) } fn next(&mut self) -> Option<I::Item> needs(&I::Live) { if self.left == 0 { None } else { self.left = self.left.wrapping_sub(1); self.i.next() } } }
+fn twice<T: ?Send + Dup + Discard>(x: &T) -> Pair<T, T> needs(&T::Live) { Pair { a: x.dup(), b: x.dup() } }
+fn alike<T: ?Send + Dup + Same + Discard>(x: &T) -> bool needs(&T::Live) { let y = x.dup(); x.same(&y) }
+fn sum<I: ?Send + It<Item = u32> + Discard>(i: I) -> u32 needs(&I::Live) { let mut i = i; let mut s = 0u32; loop { match i.next() { Some(x) => { s = s.wrapping_add(x); } None => { break; } } } s }
+fn chain<J: ?Send + It + Discard, F: ?Send + Fun<J::Item, Out = u32> + Discard>(j: J, f: F) -> u32 needs(&J::Live, &F::Live) { let m: Map<J, F, u32> = Map { i: j, f, last: None }; sum(m) }
+fn all_alike<I: ?Send + It + Discard>(i: I) -> bool needs(l: &I::Live) where I::Item: Same { let mut i = i; loop { match i.next() { Some(x) => { let ok = x.same(&x) # (&I::item(&l)); if !ok { return false; } } None => { return true; } } } }
+fn main() -> u32 { let n = 20u32; using<k> n.lend() as r {
+  let v = View { r }; let ok = alike(&v) && all_alike(Src { r, left: 2 });
+  let m: Map<Src<k>, AddTo<k>, u32> = Map { i: Src { r, left: 1 }, f: AddTo { r }, last: None };
+  let s = sum(m); if ok { s.wrapping_add(2) } else { 0 } } }

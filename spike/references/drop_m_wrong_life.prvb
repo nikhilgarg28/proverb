@@ -1,0 +1,15 @@
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::vec::Vec;
+use std::alloc::Malloc;
+use std::perm::{Abort, Heap};
+struct Guard<k: Lifetime> { n: Ref<k, u32> }
+fn note(n: u32) {}
+impl<k: Lifetime> Drop for Guard<k> {
+    type Needs = Alive<k>;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { note(self.n.get()); }
+}
+fn hold<T: ?Discard + Drop<Gives = ()>>(x: T) -> u32 needs(&T::Needs, &mut T::NeedsMut) { 7 }
+fn f<k: Lifetime, j: Lifetime>(g: Guard<k>) -> u32 needs(&Alive<j>) { hold(g) }
+fn main() -> u32 { 0 }
