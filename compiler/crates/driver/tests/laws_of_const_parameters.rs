@@ -6,7 +6,8 @@ mod runs;
 mod workspace;
 use runs::{refused, runs};
 
-const TRAITS: &str = "trait Base { open logic fn top() -> Nat; logic fn pos() -> @(0 < Self::top()); }
+const TRAITS: &str =
+    "trait Base { open logic fn top() -> Nat; logic fn pos() -> @(0 < Self::top()); }
 trait Paged<const N: usize>: Base {
     open logic fn start(i: Nat) -> Nat;
     logic fn inside(i: Nat, h: @(i < N)) -> @(Self::start(i) < N);
