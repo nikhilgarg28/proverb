@@ -1,0 +1,7 @@
+use rust::{Give, Take, GiveAny, TakeAny, One, OneBack, Shout, Hear, Set, Watch, Lock, Shared, Once, Join, Joins, Reader, Writer, Rows};
+use rust::tokio::net::{TcpListener, TcpStream, TcpSocket, UdpSocket, UnixListener, UnixStream, lookup_host};
+use rust::tokio::sync::{Semaphore, Notify, Barrier};
+use rust::tokio::time::{sleep, sleep_until, Interval, interval, timeout};
+use rust::tokio::fs::{File, OpenOptions, read, read_to_string, write, create_dir, create_dir_all, remove_file, remove_dir, remove_dir_all, rename, copy, metadata, read_dir, canonicalize, hard_link, symlink, read_link, set_permissions, try_exists, symlink_metadata, ReadDir, DirEntry};
+use rust::tokio::task::{yield_now, spawn_blocking};
+fn main() -> u32 { 0 }

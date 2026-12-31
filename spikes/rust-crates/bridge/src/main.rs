@@ -53,9 +53,16 @@ impl Callbacks for Ask {
             eprintln!("note: left out {e}");
         }
         if std::env::var_os("RUST_BRIDGE_SURVEY").is_some() {
-            let of = |f: &Vec<facts::Function>| f.len();
-            let crossed = found.functions.len() + found.handles.iter().map(|h| of(&h.functions)).sum::<usize>() + found.mirrors.iter().map(|m| of(&m.1)).sum::<usize>();
+            let of = |f: &Vec<facts::Function>| f.iter().filter(|f| !f.again).count();
+            let crossed = of(&found.functions) + found.handles.iter().map(|h| of(&h.functions)).sum::<usize>() + found.mirrors.iter().map(|m| of(&m.1)).sum::<usize>();
             eprintln!("survey: {crossed} cross, {} don't, {} types", found.left_out.len(), found.handles.len() + found.mirrors.len());
+            let all = found.functions.iter().map(|f| (String::new(), f)).chain(found.handles.iter().flat_map(|h| h.functions.iter().map(|f| (h.name.clone() + "::", f))));
+            for (on, f) in all.filter(|(_, f)| f.waits && !f.again) {
+                eprintln!("survey: async {on}{}", f.name);
+            }
+            for e in &found.left_out_async {
+                eprintln!("survey: not async {e}");
+            }
         }
         let (shim, files) = print::print(&found);
         let krate = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();

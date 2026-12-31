@@ -111,7 +111,8 @@ side; only what the programs call was run.
 | `rayon` | 2 | 20 | 17 | sums in parallel, all of it in Rust |
 | `tokio` | 18 | 54 | 14 | a server and a client, all of it in Rust |
 
-Together 1697 cross and 284 don't, 86%. Eight programs ran the first time. The rest needed:
+Together 1697 cross and 284 don't, 86%. Some of the 1697 are one Rust function for two
+types, such as `&str` and `String`. Counted once, 1488 cross and 284 don't, 84%. Eight programs ran the first time. The rest needed:
 
 - `use rust::rand::Rng;` gives a type the methods of that trait, as in Rust.
 - Type parameters with a default take it, and `impl Into<Arg>` takes an `Arg`.
@@ -158,6 +159,20 @@ pub fn fetch(&self, line: &str) -> Result<String, FetchError>                  /
 socket, a timeout, a borrowing result, a boxed future and a `JoinHandle`. It also
 has one Proverb thread wait on a Tokio channel while another sends. `waits.py`
 checks that a wrong sum and a call without `Suspend` are noticed.
+
+**How much of Tokio crosses.** `tokio-survey` names its types for sockets, files, channels,
+locks and timers (`RUST_BRIDGE_SURVEY=1`). Of all their functions 623 cross and 91 don't, 87%. Of
+those that are async, 106 cross and 23 don't. With 18 methods of the traits
+`AsyncReadExt`, `AsyncWriteExt`, `AsyncBufReadExt` and `AsyncSeekExt` that aren't for
+numbers, 118 cross and 29 don't, 80%. The 29:
+
+- 9 take `&mut [u8]`, such as `read` and `recv`
+- 5 take two paths (`fs::write`, `fs::copy`), and `lookup_host` was refused for its lifetime
+- 5 take a `BufMut` or `Buf`, and one a list of slices
+- 8 take a closure or another future: `timeout`, `spawn_blocking`, `async_io`
+
+The methods of these traits return futures whose types nobody can name. The bridge waits
+for those too.
 
 Not done:
 

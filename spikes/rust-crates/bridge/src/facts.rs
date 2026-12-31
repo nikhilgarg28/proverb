@@ -56,6 +56,8 @@ pub struct Function {
     pub needs: Option<(Vec<String>, String)>,
     /// It returns a future, and the call waits for what that gives.
     pub waits: bool,
+    /// One more instance of a function that crosses already, for another type.
+    pub again: bool,
     /// Its crate uses Tokio, so it may start a task or open a socket.
     pub enters: bool,
 }
@@ -82,6 +84,8 @@ pub struct Facts {
     /// The program's names, by module: `regex` has `Error` for `regex_Error`.
     pub names: BTreeMap<String, Vec<(String, String)>>,
     pub left_out: Vec<String>,
+    /// Those of them that return a future.
+    pub left_out_async: BTreeSet<String>,
     /// Traits that the program names, whose methods its types get.
     pub traits: BTreeSet<String>,
     /// Tokio, if it is among the crates, and each crate that uses it.
@@ -199,7 +203,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }
         };
         let mut here = krate.as_def_id();
-        for part in path.iter().skip(1).map(String::as_str).chain([name]) {
+        let inside = path.len().max(1) - 1;
+        for (i, part) in path.iter().skip(1).map(String::as_str).chain([name]).enumerate() {
             let children = match here.as_local() {
                 Some(local) => self.tcx.module_children_local(local),
                 None => self.tcx.module_children(here),
@@ -209,6 +214,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 .filter(|c| c.ident.as_str() == part)
                 .find_map(|c| match c.res {
                     Res::Def(DefKind::Macro(_), _) => None,
+                    // `tokio::fs::read` is a function, and also the private module that it is in
+                    Res::Def(DefKind::Mod, _) if i == inside => None,
                     Res::Def(_, id) => Some(id),
                     _ => None,
                 })
@@ -236,6 +243,13 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         if self.taken.contains_key(&name) || ["Option", "Result", "Rust", "Str", "Bytes"].contains(&name.as_str()) {
             let krate = t.ty_adt_def().map_or("rust".into(), |d| self.tcx.crate_name(d.did().krate).to_string());
             name = format!("{krate}_{own}");
+            // Tokio's channels have three different `RecvError`
+            for i in 2.. {
+                if !self.taken.contains_key(&name) {
+                    break;
+                }
+                name = format!("{krate}_{own}_{i}");
+            }
         }
         self.taken.insert(name.clone(), t);
         self.named.insert(t, name.clone());
@@ -559,7 +573,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let check = self.check(&[t], out, &path, method, &HashMap::new(), true);
             let args = vec![Arg::Plain(Param { name: "self".into(), form: me, mode: "" })];
             let needs = Some((vec!["Rust".into(), "Suspend".into()], String::new()));
-            return Some(Function { enters: false, waits: true, name: method.into(), rust: path, args, ret, method: true, check, needs });
+            return Some(Function { again: false, enters: false, waits: true, name: method.into(), rust: path, args, ret, method: true, check, needs });
         }
         let (path, ret, out) = match method {
             "clone" => (format!("<{rust} as Clone>::clone"), me.clone(), t),
@@ -592,7 +606,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         };
         let by = if lent { Ty::new_mut_ref(tcx, tcx.lifetimes.re_erased, t) } else { Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, t) };
         let check = self.check(&vec![by; args.len()], out, &path, method, &HashMap::new(), false);
-        Some(Function { enters: false, waits: false, name: method.into(), rust: path, args, ret, method: true, check, needs: None })
+        Some(Function { again: false, enters: false, waits: false, name: method.into(), rust: path, args, ret, method: true, check, needs: None })
     }
 
     /// The one associated type of an implementation, for these lifetimes.
@@ -623,6 +637,9 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             Ok(found) => found,
             Err(e) => {
                 self.keys = before;
+                if self.is_async(id) {
+                    self.facts.left_out_async.insert(format!("{label}: {e}"));
+                }
                 self.facts.left_out.push(format!("{label}: {e}"));
                 vec![]
             }
@@ -727,7 +744,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }
             let args = tcx.mk_args_from_iter(whole.iter().map(|a| if a.as_type().is_some_and(|x| x.is_param(p.index)) { t.into() } else { a }));
             self.keys = before.clone();
-            out.push(self.instance(id, args, &name, on, HashMap::new())?);
+            out.push(Function { again: !out.is_empty(), ..self.instance(id, args, &name, on, HashMap::new())? });
         }
         Ok(out)
     }
@@ -893,7 +910,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }
         }
         let enters = self.in_tokio(tcx.crate_name(id.krate).as_str());
-        Ok(Function { enters, waits: awaited.is_some(), name: clean(name), rust, args: out, ret, method, check, needs })
+        Ok(Function { again: false, enters, waits: awaited.is_some(), name: clean(name), rust, args: out, ret, method, check, needs })
     }
 
     /// What `.await` gives, if a function returns a future: an `async fn`, an
@@ -919,8 +936,25 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                     _ => self.awaited(inside),
                 }
             }
+            // `AsyncReadExt::read_u8` gives a future of a type that nobody can name
+            ty::Adt(def, _) if !def.did().is_local() && !tcx.visible_parent_map(()).contains_key(&def.did()) => {
+                let future = tcx.lang_items().future_trait()?;
+                if self.implements(future, self.plain(t)) { self.associated(future, t) } else { None }
+            }
             _ => None,
         }
+    }
+
+    /// Whether a function returns a future, before anything is known of its type parameters.
+    fn is_async(&self, id: DefId) -> bool {
+        let t = self.tcx.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder().output();
+        let Some(future) = self.tcx.lang_items().future_trait() else { return false };
+        self.awaited(t).is_some()
+            || t.ty_adt_def().is_some_and(|d| {
+                self.tcx.all_impls(future).any(|i| {
+                    self.tcx.impl_trait_header(i).trait_ref.instantiate_identity().skip_norm_wip().self_ty().ty_adt_def() == Some(d)
+                })
+            }) && !t.is_box()
     }
 
     /// What `#[proverb::needs(..)]` left in the function's documentation.
