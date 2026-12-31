@@ -91,7 +91,7 @@ fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, written: bool) -> Opt
 
 /// Concrete dimensions, with the same overflow checks as a runtime
 /// layout query. A type parameter is not a zero-sized field.
-pub(super) fn dimensions<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<(u128, u128)> {
+pub fn dimensions<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<(u128, u128)> {
     let exceeded = Cell::new(false);
     let mut walk = Walk {
         d,

@@ -100,13 +100,26 @@ own layout, decoder and typing rules.
 2. Join proofs of adjacent pieces of visible fixed records. Check equal
    offsets and widths, including intervening gaps and trailing padding.
    Equal layout expressions suffice without evaluating their parameters.
+   Otherwise two field layouts may be equal by proof, as below.
 3. Repeat a proof pointwise at equal count, with fitting element layouts
    and equal strides. Check both count and element layout independently
-   of total size. Regrouping still requires its separate count proof.
+   of total size. The element layouts may be equal by proof, as below.
+   Regrouping still requires its separate count proof.
 4. Add, replace or omit a pure field. Require the actual target witness
    and check its type and proofs. Only a duty-free erased field qualifies.
 5. Forget initialized plain data into target padding of the same width.
    This step has no inverse.
+
+Two layouts that the checker can compute are compared directly, and
+unequal ones are refused whatever the program proves. When a type
+parameter leaves either one open, three proofs establish that `T` and `U`
+have equal layouts:
+
+```text
+layout_size<T>() === layout_size<U>()
+layout_align<T>() === layout_align<U>()
+layout_fits<T>() ==> layout_fits<U>()
+```
 
 An explicit proof may discharge any child premise. Composition uses the
 same intermediate type, arguments and snapshot with a fitting layout.
@@ -138,6 +151,12 @@ Derive target metadata from the runtime source metadata, target layout
 and constants by a proved rule. An erased witness cannot choose the
 runtime length. Reject when that computation is unavailable, ambiguous
 or not representable. A zero byte extent never determines a count.
+A borrowed slice keeps its count of elements under pointwise repetition.
+When both elements have a known size other than zero, the byte extent
+determines the target count. Otherwise the two elements must hold equally
+many parts, counted through arrays and visible transparent fields. A union
+with exactly one variant that has a payload, and a single field in it,
+counts as that payload.
 
 r[reprchange.borrow]
 `view_as<A,B>(&A, Snap<B>) -> &B` requires the same proposition on the borrowed

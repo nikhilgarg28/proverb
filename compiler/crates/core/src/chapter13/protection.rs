@@ -162,10 +162,21 @@ fn exposed(
 
 const MISSING_FIELD: &str = "a target field has no matching initialized source field at its offset";
 
-/// Erasure scales a slice count by the array factors in each payload.
-/// A pointwise proof preserves the original count, including at stride
-/// zero. It must never authorize the separate regrouping operation.
-fn count_factors(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<Vec<u64>> {
+/// The one payload of a union whose other variants are empty. Such a
+/// union has as many parts as its payload, whether or not that is there.
+fn union_payload(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<Ty> {
+    let mut full = k.union(st, t)?.into_iter().filter(|(_, ts)| !ts.is_empty());
+    match (full.next(), full.next()) {
+        (Some((_, mut ts)), None) if ts.len() == 1 => ts.pop(),
+        _ => None,
+    }
+}
+
+/// Elements without bytes are counted by their parts: the lengths of the
+/// arrays around the part that a transparent record or a union of one
+/// payload holds. A type that isn't known yet ends the list and has to be
+/// the same on both sides, so that every instance has the same count.
+fn count_factors(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<(Vec<u64>, Option<Ty>)> {
     let mut ty = t.clone();
     let mut result = vec![];
     for _ in 0..64 {
@@ -173,7 +184,7 @@ fn count_factors(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<Vec<u64>> {
             Ty::Array {
                 len: super::Len::Lit { n: 0 },
                 ..
-            } => return Some(result),
+            } => return Some((result, None)),
             Ty::Array {
                 elem,
                 len: super::Len::Lit { n },
@@ -181,26 +192,93 @@ fn count_factors(k: &Kernel<'_>, st: &mut Store, t: &Ty) -> Option<Vec<u64>> {
                 result.push(n);
                 ty = *elem;
             }
-            Ty::Param { .. } | Ty::Assoc { .. } | Ty::Array { .. } => return None,
+            Ty::Param { .. } | Ty::Assoc { .. } | Ty::Array { .. } => {
+                return Some((result, Some(ty)));
+            }
             Ty::Named { ref name, .. } => {
+                if let Some(payload) = union_payload(k, st, &ty) {
+                    ty = payload;
+                    continue;
+                }
                 let Some(i) = declared(&k.program.structs, name).and_then(|d| d.coerce_field)
                 else {
-                    return Some(result);
+                    return Some((result, None));
                 };
                 ty = k.fields_of_named(st, &ty)?.get(i)?.1.clone();
             }
-            _ => return Some(result),
+            _ => return Some((result, None)),
         }
     }
     None
 }
 
+const LAYOUTS: &str = "the layouts of the two inner types are not known to be equal";
+
+/// What a proof about two types still has to show about their layouts.
+/// Two known layouts are compared here, and two that are written alike are
+/// equal at every instance. Otherwise the sizes and the alignments have to
+/// be proved equal, and that `u` fits where `t` does: a type over the limit
+/// has size zero in a proof. Whether a type is a pointer, which its layout
+/// also says, does not matter to a place that holds it.
+fn equal_layouts(
+    k: &Kernel<'_>,
+    st: &mut Store,
+    t: &Ty,
+    u: &Ty,
+    refused: &'static str,
+) -> Result<Vec<Tm>, &'static str> {
+    let written = {
+        let mut decls = k.layout_declarations(st);
+        let dims = [t, u].map(|t| layout::dimensions(&mut decls, t));
+        if let [Some(left), Some(right)] = dims {
+            return (left == right).then(Vec::new).ok_or(refused);
+        }
+        if [t, u].map(|t| layout::exceeds_limit(&mut decls, t)) != [false; 2] {
+            return Err(LAYOUTS);
+        }
+        [t, u].map(|t| layout::layout_of(&mut decls, t))
+    };
+    let [Some(left), Some(right)] = written else {
+        return Err(LAYOUTS);
+    };
+    if left == right {
+        return Ok(vec![]);
+    }
+    let max = super::tree::nat(layout::max_size(k.usize()));
+    let of = |f: &str, l: &super::TmTree| {
+        super::tree::apps(super::tree::c(f, &[]), [max.clone(), l.clone()])
+    };
+    let mut both = |f: &str| [&left, &right].map(|l| super::tree::id(st, &of(f, l)));
+    let [size, align, fits] = ["Layout.size", "Layout.align", "Layout.in_range"].map(&mut both);
+    let nat = mk::c(st, "Nat", &[]);
+    let after = shift(st, fits[1], 1);
+    Ok(vec![
+        kernel::eq(st, nat, size[0], size[1]),
+        kernel::eq(st, nat, align[0], align[1]),
+        mk::pi(st, fits[0], after),
+    ])
+}
+
+/// A view of a slice keeps the number of its elements. Where they have
+/// bytes, the extent determines it. Where they have none, or may have
+/// none, erasure goes by the parts, so these have to agree.
+fn keeps_count(k: &Kernel<'_>, st: &mut Store, t: &Ty, u: &Ty) -> bool {
+    if layout::dimensions(&mut k.layout_declarations(st), t).is_some_and(|(n, _)| n > 0) {
+        return true;
+    }
+    let parts = count_factors(k, st, t);
+    parts.is_some() && parts == count_factors(k, st, u)
+}
+
+/// What an image of `y` over the bytes of `x` still has to show. It sets
+/// `open` when that includes facts about layouts that are not known here.
 fn leaves(
     k: &Kernel<'_>,
     st: &mut Store,
     module: Option<&str>,
     (a, x): (&Ty, Tm),
     (b, y): (&Ty, Tm),
+    open: &mut bool,
 ) -> Result<Tm, &'static str> {
     let unknown = "the whole layout and its parts must fit the target";
     // Identity requires neither opening the type nor evaluating a
@@ -211,35 +289,17 @@ fn leaves(
         return Ok(kernel::eq(st, image, x, y));
     }
     if let (Ty::Slice { elem: t }, Ty::Slice { elem: u }) = (a, b) {
-        let factors = count_factors(k, st, t).ok_or(unknown)?;
-        if count_factors(k, st, u).as_ref() != Some(&factors) {
-            return Err("a pointwise view must preserve the element layout and slice count");
+        const REFUSED: &str = "a pointwise view must preserve the element layout and slice count";
+        let layouts = equal_layouts(k, st, t, u, REFUSED)?;
+        *open |= !layouts.is_empty();
+        if !keeps_count(k, st, t, u) {
+            return Err(REFUSED);
         }
         let point = super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown)?;
-        let (left, right) = {
-            let mut decls = k.layout_declarations(st);
-            if let (Some(left), Some(right)) = (
-                layout::dimensions(&mut decls, t),
-                layout::dimensions(&mut decls, u),
-            ) {
-                return (left == right)
-                    .then_some(point)
-                    .ok_or("a pointwise view must preserve the element layout and slice count");
-            }
-            // An unknown stride is not zero. Require a proof of the entire
-            // layout, including its fit predicate, before using a symbolic one.
-            if layout::exceeds_limit(&mut decls, t) || layout::exceeds_limit(&mut decls, u) {
-                return Err(unknown);
-            }
-            let left = layout::folded(&mut decls, t).ok_or(unknown)?;
-            let right = layout::folded(&mut decls, u).ok_or(unknown)?;
-            (left, right)
-        };
-        let ty = super::tree::id(st, &layout::layout_type(k.usize()));
-        let l = super::tree::id(st, &left);
-        let r = super::tree::id(st, &right);
-        let stride = kernel::eq(st, ty, l, r);
-        return Ok(super::coerce::rules::all(st, vec![stride, point]));
+        return Ok(super::coerce::rules::all(
+            st,
+            [layouts, vec![point]].concat(),
+        ));
     }
     let (size, other) = {
         let mut decls = k.layout_declarations(st);
@@ -260,12 +320,17 @@ fn leaves(
     // A sequence has its own metadata. Equal total byte sizes alone
     // are insufficient, even when both sequences are empty.
     if let (Ty::Array { elem: t, len: i }, Ty::Array { elem: u, len: j }) = (a, b) {
-        let lt = layout::dimensions(&mut k.layout_declarations(st), t).ok_or(unknown)?;
-        let rt = layout::dimensions(&mut k.layout_declarations(st), u).ok_or(unknown)?;
-        if i != j || size.is_none() || size != other || lt != rt {
-            return Err("the array counts and element layouts must agree");
+        const REFUSED: &str = "the array counts and element layouts must agree";
+        if i != j {
+            return Err(REFUSED);
         }
-        return super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown);
+        let layouts = equal_layouts(k, st, t, u, REFUSED)?;
+        *open |= !layouts.is_empty();
+        let point = super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown)?;
+        return Ok(super::coerce::rules::all(
+            st,
+            [layouts, vec![point]].concat(),
+        ));
     }
     let left = exposed(k, st, module, a, x)?;
     let right = exposed(k, st, module, b, y)?;
@@ -285,13 +350,9 @@ fn leaves(
                 let image = k.image(st, &t);
                 goals.push(kernel::eq(st, image, v, w));
             } else {
-                {
-                    let mut decls = k.layout_declarations(st);
-                    let dims = layout::dimensions(&mut decls, &t).ok_or(unknown)?;
-                    if layout::dimensions(&mut decls, &u) != Some(dims) {
-                        return Err(MISSING_FIELD);
-                    }
-                }
+                let layouts = equal_layouts(k, st, &t, &u, MISSING_FIELD)?;
+                *open |= !layouts.is_empty();
+                goals.extend(layouts);
                 let args = k.type_var_terms(st, &[("A".into(), t), ("B".into(), u)]);
                 let rel = mk::c(st, RELATION, &[]);
                 goals.push(mk::apps(
@@ -573,7 +634,8 @@ pub(super) fn introduction(
             r#type: mk::pi(st, domain, body),
         });
     }
-    let domain = match leaves(k, st, module, (a, args[16]), (b, args[17])) {
+    let mut open = false;
+    let domain = match leaves(k, st, module, (a, args[16]), (b, args[17]), &mut open) {
         Ok(domain) => domain,
         Err(note) => {
             *mismatch = Some(note.into());
@@ -584,7 +646,15 @@ pub(super) fn introduction(
         .into_iter()
         .rev()
         .fold(domain, |result, d| mk::pi(st, d, result));
-    *mismatch = Some("cannot prove the target image from the corresponding source fields".into());
+    *mismatch = Some(
+        if open {
+            "the inner types need proofs that `layout_size` and `layout_align` are equal, that \
+             `layout_fits` carries over, and that each source part represents its target"
+        } else {
+            "cannot prove the target image from the corresponding source fields"
+        }
+        .into(),
+    );
     let body = shift(st, p, 1);
     Some(LogicalTy::Ty {
         r#type: mk::pi(st, domain, body),
@@ -862,10 +932,10 @@ mod tests {
         let number = named("Number");
         let here = (&number, x);
         let there = (&number, y);
-        let opaque = leaves(&k, &mut st, Some("app"), here, there).unwrap();
+        let opaque = leaves(&k, &mut st, Some("app"), here, there, &mut false).unwrap();
         let image = k.image(&mut st, &number);
         assert_eq!(opaque, kernel::eq(&mut st, image, x, y));
-        let projected = leaves(&k, &mut st, Some("vault"), here, there).unwrap();
+        let projected = leaves(&k, &mut st, Some("vault"), here, there, &mut false).unwrap();
         assert_ne!(opaque, projected);
         let original = fact(&mut st, "vault", &args).expect("visible payload");
         args[17] = mk::var(&mut st, "z");

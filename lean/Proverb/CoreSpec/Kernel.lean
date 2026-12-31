@@ -6537,19 +6537,58 @@ def projectFields {α : Type} (ty : α → Ty) (dims : Ty → Option (Nat × Nat
     guard (treatment (ty f) == .data)
     projectFields ty dims fs gs (p+n) j
 
-/-- The erased shared loan scales its count by the ratio of array
-factors under transparent wrappers. A pointwise view retains that
-count. Check the factors even for zero-sized elements. -/
-def countFactors (P : Program) : Nat → Ty → Option (List Nat)
+/-- The one payload of a union whose other variants are empty. Such a
+union has as many parts as its payload, whether or not that is there. -/
+def unionPayload (P : Program) (T : Ty) : Option Ty := do
+  let .named name .. := T | none
+  let d ← P.enums.find? (·.name == name)
+  guard d.union
+  match (← variantsOf P T).filter (!·.2.isEmpty) with
+  | [(_, [t])] => some t
+  | _ => none
+
+/-- Elements without bytes are counted by their parts: the lengths of the
+arrays around the part that a transparent record or a union of one payload
+holds. A type that isn't known yet ends the list and has to be the same on
+both sides, so that every instance has the same count. -/
+def countFactors (P : Program) : Nat → Ty → Option (List Nat × Option Ty)
   | 0, _ => none
-  | _+1, .array _ (.lit 0) => some []
-  | n+1, .array t (.lit k) => do return k :: (← countFactors P n t)
-  | _, .array .. | _, .param .. | _, .assoc .. => none
+  | _+1, .array _ (.lit 0) => some ([], none)
+  | n+1, .array t (.lit k) => do
+    let (fs, last) ← countFactors P n t
+    return (k :: fs, last)
+  | _, t@(.array ..) | _, t@(.param _) | _, t@(.assoc ..) => some ([], some t)
   | n+1, t@(.named name ..) => do
-    let some i := (P.structs.find? (·.name == name)).bind (·.coerceField) | return []
+    if let some u := unionPayload P t then return ← countFactors P n u
+    let some i := (P.structs.find? (·.name == name)).bind (·.coerceField) | return ([], none)
     let (_,u) ← (← fieldsOf P t)[i]?
     countFactors P n u
-  | _, _ => some []
+  | _, _ => some ([], none)
+
+/-- What a proof about two types still has to show about their layouts.
+Two known layouts are compared here, and two that are written alike are
+equal at every instance. Otherwise the sizes and the alignments have to be
+proved equal, and that `u` fits where `t` does: a type over the limit has
+size zero in a proof. Whether a type is a pointer, which its layout also
+says, does not matter to a place that holds it. -/
+def equalLayouts (P : Program) (t u : Ty) : Option (List KTm) := do
+  if fitsAt P 64 t && fitsAt P 64 u then
+    guard ((Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+    return []
+  guard (layoutShape P 64 t && layoutShape P 64 u)
+  let (left, right) := (layoutTerm P t, layoutTerm P u)
+  if left == right then return []
+  let of (f : String) (l : KTm) : KTm := apps (c f) [.nat P.maxSize, l]
+  let same (f : String) : KTm := eq (c "Nat") (of f left) (of f right)
+  return [same "Layout.size", same "Layout.align",
+    .pi (of "Layout.in_range" left) ((of "Layout.in_range" right).lift 1 0)]
+
+/-- A view of a slice keeps the number of its elements. Where they have
+bytes, the extent determines it. Where they have none, or may have none,
+erasure goes by the parts (`Run.regroup`), so these have to agree. -/
+def keepsCount (P : Program) (t u : Ty) : Bool :=
+  (fitsAt P 64 t && (Storage.bytesOf P t).toOption.any (·.1 > 0))
+    || (countFactors P 64 t).any fun fs => countFactors P 64 u == some fs
 
 /-- Rebuild all enclosing quantifiers and implications around the
 field obligations. The body uses the same bound variables throughout.
@@ -6573,15 +6612,10 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   if let some (t,u) := (match A,B with
       | .array t _, .array u _ | .slice t, .slice u => some (t,u)
       | _, _ => none) then
-    let concrete := fitsAt P 64 t && fitsAt P 64 u
-    if concrete then
-      guard ((Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+    let layouts ← equalLayouts P t u
     if let (.array _ n, .array _ k) := (A,B) then
-      guard (concrete && n == k && fitsAt P 64 A && fitsAt P 64 B)
-    else
-      let fs ← countFactors P 64 t
-      guard (countFactors P 64 u == some fs)
-      guard (concrete || (layoutShape P 64 t && layoutShape P 64 u))
+      guard (n == k && layoutShape P 64 A && layoutShape P 64 B)
+    else guard (keepsCount P t u)
     let (_, count) ← K.elems A x
     let (_, limit) ← K.elems B y
     let v := (MatchParts.element K A x).lift 1 0
@@ -6589,11 +6623,7 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
     let child := MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]
     let indexed := MatchParts.eachIndex count (.pi (natLt (.bound 1) (limit.lift 2 0)) child)
     let point := andProp (eq (c "Nat") limit count) indexed
-    if concrete then return point
-    -- The entire layout includes fit. Equal byte sizes would lose
-    -- the distinction between overflow and a valid empty element.
-    let stride := eq (layoutType P.maxSize) (layoutTerm P t) (layoutTerm P u)
-    return andProp stride point
+    return MatchParts.all (layouts ++ [point])
   let left ← exposed K P m A x
   let right ← exposed K P m B y
   if left.length == right.length then
@@ -6606,10 +6636,10 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
     let same := fun t u => t == u || ((dims t).any fun d => dims u == some d)
     guard (align A == align B || same A B)
     let goals ← (left.zip right).mapM fun ((t,v),(u,w)) => do
-      if t == u then return eq (image P t) v w
-      guard (same t u)
-      return MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]
-    return MatchParts.all goals
+      if t == u then return [eq (image P t) v w]
+      return (← equalLayouts P t u) ++
+        [MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]]
+    return MatchParts.all goals.flatten
   guard (fitsAt P 64 A && fitsAt P 64 B)
   let layout ← (Storage.bytesOf P A).toOption
   guard (layout == (← (Storage.bytesOf P B).toOption))

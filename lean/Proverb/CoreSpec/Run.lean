@@ -643,30 +643,38 @@ def payloadLen (P : Kernel.Program) (T : Kernel.Ty) (f : String) (n : Option Nat
   if n.isSome && (payload P T).any (·.1 == f) then n else none
 
 /-- The positive part count of one element after substitution. A
-record has one part, as does the marker for an array of length zero.
-Neither case requires consulting field visibility. -/
+record has one part, as does the marker for an array of length zero. A
+union of one payload counts as that payload (`Protection.countFactors`).
+No case requires consulting field visibility. -/
 partial def partCount (P : Kernel.Program) (T : Kernel.Ty) : Except String Nat := do
   match T with
   | .array _ (.lit 0) => return 1
   | .array t (.lit (n+1)) => return (n+1) * (← partCount P t)
   | .array .. => throw "non-concrete structural array length"
   | _ =>
-    if let some (_,t) := payload P T then partCount P t
+    if let some t := Kernel.Protection.unionPayload P T then partCount P t
+    else if let some (_,t) := payload P T then partCount P t
     else return 1
 
-partial def elementParts (P : Kernel.Program) (T : Kernel.Ty) : Except String Nat := do
+/-- The element type of a descriptor inside its transparent records. -/
+partial def elementOf (P : Kernel.Program) (T : Kernel.Ty) : Except String Kernel.Ty := do
   match T with
-  | .slice t => partCount P t
-  | .str => return 1
+  | .slice t => return t
+  | .str => return .int 8 false false
   | _ =>
-    if let some (_,t) := payload P T then elementParts P t
+    if let some (_,t) := payload P T then elementOf P t
     else throw "expected a structural descriptor"
 
 /-- Use the count consequence of a checked loan (Protection.loan_count).
-No second search or change of visibility takes place during erasure. -/
+The extent of the slice stays the same, so elements with bytes are counted
+by their sizes. Elements without bytes are counted by their parts. No
+second search or change of visibility takes place during erasure. -/
 def regroup (P : Kernel.Program) (T U : Kernel.Ty) : Except String (Option (Bool × Nat)) := do
-  let a ← elementParts P T
-  let b ← elementParts P U
+  let t ← elementOf P T
+  let u ← elementOf P U
+  let (n, _) ← Kernel.Storage.bytesOf P t
+  let (m, _) ← Kernel.Storage.bytesOf P u
+  let (a, b) ← if n > 0 && m > 0 then pure (n, m) else pure (← partCount P t, ← partCount P u)
   if a == b then return none
   let some change := Kernel.Protection.countChange a b
     | throw "incompatible structural part counts"

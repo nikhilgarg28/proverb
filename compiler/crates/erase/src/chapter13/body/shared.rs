@@ -23,7 +23,7 @@ use super::super::{
     trait_decl,
 };
 use super::*;
-use proverb_core::chapter13::List;
+use proverb_core::chapter13::{List, layout};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -90,7 +90,9 @@ pub(super) struct Opened {
 }
 
 // A checked loan establishes equality of the ordered parts. Only
-// the count per element survives in a descriptor (Run.regroup).
+// the count per element survives in a descriptor (Run.regroup). The
+// extent of the slice stays the same, so elements with bytes are counted
+// by their sizes, and elements without bytes by their parts.
 struct Concrete<'a, 'p>(&'a Cx<'p>);
 
 /// Cancel factors before multiplying. A zero-sized nested array can
@@ -159,13 +161,41 @@ impl Concrete<'_, '_> {
                 Ty::Array { .. } => {
                     return Err(unsupported("a non-concrete structural array length"));
                 }
-                _ => match self.payload(&t) {
-                    Some((_, field)) => t = field,
+                _ => match self.union_payload(&t).or_else(|| Some(self.payload(&t)?.1)) {
+                    Some(part) => t = part,
                     None => break,
                 },
             }
         }
         Ok(factors)
+    }
+
+    /// How the count of a slice changes from elements `t` to elements `u`.
+    fn change(&mut self, t: Ty, u: Ty) -> Result<Option<(Op, u64)>> {
+        let sizes = [&t, &u].map(|t| layout::dimensions(self, t).map(|(size, _)| size));
+        if let [Some(a @ 1..), Some(b @ 1..)] = sizes
+            && let (Ok(a), Ok(b)) = (a.try_into(), b.try_into())
+        {
+            return Ok(count_change(vec![a], vec![b]));
+        }
+        Ok(count_change(self.factors(t)?, self.factors(u)?))
+    }
+
+    /// The one payload of a union whose other variants are empty
+    /// (`Protection.unionPayload`).
+    fn union_payload(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Named { name, .. } = t else {
+            return None;
+        };
+        if !declared(&self.0.p.enums, name)?.union {
+            return None;
+        }
+        let variants = self.0.enum_variants(t).ok()?;
+        let mut full = variants.into_iter().filter(|(_, ts)| !ts.is_empty());
+        match (full.next(), full.next()) {
+            (Some((_, mut ts)), None) if ts.len() == 1 => ts.pop(),
+            _ => None,
+        }
     }
 
     fn payload(&self, t: &Ty) -> Option<(String, Ty)> {
@@ -174,6 +204,34 @@ impl Concrete<'_, '_> {
         };
         let i = declared(&self.0.p.structs, name)?.coerce_field?;
         self.0.struct_fields(t).ok()?.into_iter().nth(i)
+    }
+}
+
+impl<'p> layout::Declarations<'p> for Concrete<'_, 'p> {
+    fn width(&self) -> u32 {
+        self.0.target.pointer_width.bits()
+    }
+    fn scalar_align(&self) -> proverb_target::ScalarAlign {
+        self.0.target.scalar_align
+    }
+    fn r#struct(&self, name: &str) -> Option<&'p c::StructDecl> {
+        declared(&self.0.p.structs, name)
+    }
+    fn r#enum(&self, name: &str) -> Option<&'p c::EnumDecl> {
+        declared(&self.0.p.enums, name)
+    }
+    fn normal(&mut self, t: Ty) -> Ty {
+        t
+    }
+    fn phantom(&mut self, t: &Ty) -> bool {
+        self.0.rty(t).is_ok_and(|t| !t.is_runtime())
+    }
+    fn part(&mut self, params: &[c::TyParam], types: &[(c::Name, Ty)], es: &[c::Ev], t: &Ty) -> Ty {
+        let evs = c::kernel::evidence_for(params, es);
+        self.0.close_ev(t, &types.to_vec(), &evs, params, &[])
+    }
+    fn open(&mut self, _: &Ty) -> Option<c::TmTree> {
+        None
     }
 }
 
@@ -1598,12 +1656,8 @@ impl Fx<'_, '_> {
             Place::local(len),
             Value::Len(src.clone(), self.cx.target.pointer_width.bits()),
         ));
-        let concrete = Concrete(self.cx);
-        let (op, n) = count_change(
-            concrete.factors(source_elem)?,
-            concrete.factors(elem.clone())?,
-        )
-        .ok_or_else(|| unsupported("incompatible structural part counts"))?;
+        let change = Concrete(self.cx).change(source_elem, elem.clone())?;
+        let (op, n) = change.ok_or_else(|| unsupported("incompatible structural part counts"))?;
         if n != 1 {
             self.emit(Stmt::Assign(
                 Place::local(len),

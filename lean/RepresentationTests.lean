@@ -36,10 +36,27 @@ private def introductions (base : Program) : Bool := Id.run do
   let P := {base with structs := [sealedRecord], definitions := [relation,related]}
   let wrapper := { header with fields := [("payload",.array word (.lit 3))], coerceField := some 0 }
   let W := {base with structs := [wrapper]}
-  unless countFactors W 64 (named "Header") == some [3] do return false
-  unless countFactors W 64 (.array word (.lit 0)) == some [] do return false
-  unless countFactors W 64 (.array (.tuple [] []) (.lit 3)) == some [3] do return false
+  unless countFactors W 64 (named "Header") == some ([3],none) do return false
+  unless countFactors W 64 (.array word (.lit 0)) == some ([],none) do return false
+  unless countFactors W 64 (.array (.tuple [] []) (.lit 3)) == some ([3],none) do return false
   unless countFactors W 64 (.array word (.lit 1)) != countFactors W 64 (named "Header") do return false
+  -- A union of one payload counts as that payload, at a known type and
+  -- at one that isn't. Two payloads have no common count.
+  let slot := {base with enums := [
+    {name := "Slot",typeParams := [{name := "T"}],union := true,fixedLayout := true,
+     variants := [("Uninit",[]),("Init",[.param "T"])]},
+    {name := "Either",typeParams := [{name := "T"}],union := true,fixedLayout := true,
+     variants := [("L",[.param "T"]),("R",[.param "T"])]}]}
+  let empty : Ty := (.array (.tuple [] []) (.lit 3) : Ty)
+  let of (n : String) (t : Ty) : Ty := .named n [t] [] []
+  for (t,u,ok) in [(of "Slot" empty,empty,true), (of "Slot" (.param "T"),.param "T",true),
+      (of "Slot" (.param "T"),.param "U",false), (of "Either" empty,empty,false),
+      (.array (of "Slot" empty) (.lit 2),.array empty (.lit 2),true),
+      (.array (.param "T") (.param "N"),.array (.param "T") (.param "N"),true),
+      (of "Slot" (.array word (.lit 3)),.array word (.lit 3),true),
+      -- With bytes the extent fixes the count, whatever the parts are.
+      (.tuple [word] [],.array word (.lit 1),true), (.tuple [] [],empty,false)] do
+    unless keepsCount slot t u == ok do return false
   let K := logic P
   let dst := named "Header"
   let σ : Inst KTm KTy := {types := [("A",word),("B",dst)]}

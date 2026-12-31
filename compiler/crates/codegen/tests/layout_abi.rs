@@ -50,13 +50,6 @@ impl<'a> layout::Declarations<'a> for Decls<'a> {
     }
 }
 
-fn number(term: &TmTree) -> u32 {
-    let TmTree::Nat { n } = term else {
-        panic!("expected a closed number")
-    };
-    n.parse().unwrap()
-}
-
 fn integer(width: u32) -> Ty {
     Ty::Int {
         width,
@@ -167,22 +160,6 @@ impl Case {
             _ => ("int", "unsigned int"),
         }
     }
-}
-
-fn closed_layout(term: &TmTree) -> (u32, u32) {
-    let TmTree::App { f, a } = term else {
-        panic!("expected a layout")
-    };
-    let TmTree::App { f, a: b } = f.as_ref() else {
-        panic!("expected a nonempty layout")
-    };
-    // Layout.pointer limit log, or Layout.make limit log count.
-    if matches!(f.as_ref(), TmTree::Const { name, .. } if name == "Layout.pointer") {
-        let word = 1 << number(a);
-        return (word, word);
-    }
-    let align = 1 << number(b);
-    (number(a) * align, align)
 }
 
 #[test]
@@ -421,13 +398,8 @@ fn random_aggregate_layouts() {
                             derived_drop: false,
                         });
                         let e = p.enums.len();
-                        let tag = tag.map(|bits| {
-                            p.types.push(Type::Integer {
-                                bits,
-                                signed: false,
-                            });
-                            TypeId(p.types.len() - 1)
-                        });
+                        // The integers of 8 to 64 bits are the first types.
+                        let tag = tag.map(|bits| TypeId(bits.ilog2() as usize - 3));
                         p.types.push(Type::Enum(e));
                         p.enums.push(proverb_erase::Enum {
                             name: n,
@@ -465,8 +437,11 @@ fn random_aggregate_layouts() {
                 } = case;
                 let n = name(i);
                 let l = &layouts[i];
-                let term = layout::layout_of(&mut decls, &types[i]).unwrap();
-                assert_eq!((l.size, l.align), closed_layout(&term), "{triple} {n}");
+                assert_eq!(
+                    layout::dimensions(&mut decls, &types[i]),
+                    Some((l.size.into(), l.align.into())),
+                    "{triple} {n}"
+                );
                 assert_eq!(
                     l.null,
                     (shape == Nullable).then_some(extra),
