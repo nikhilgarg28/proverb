@@ -998,6 +998,12 @@ fn a_logic_match_reads_an_enum_that_holds_a_record() {
     assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
 }
 
+/// The drop of a whole value takes a type of any level (`core.ctx.drop`).
+#[test]
+fn a_generic_value_that_holds_a_record_is_dropped() {
+    assert_source_returns_42(include_str!("source-runs/drop-values-with-records.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));

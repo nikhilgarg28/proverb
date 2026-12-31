@@ -1139,11 +1139,12 @@ pub const DROP: &str = "$drop";
 const PLACED: &str = "$data$";
 
 /// `drop<T>(x: T)`, the primitive that ends a value of a type parameter by
-/// the drop its class provides.
+/// the drop its class provides. It exists for a type of any level, as a value
+/// that holds a record of typed memory ends too, and it states nothing.
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
-            any_level: false,
+            any_level: true,
             name: "T".into(),
             r#const: false,
             bounds: vec![],
