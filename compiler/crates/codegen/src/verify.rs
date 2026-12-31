@@ -943,6 +943,11 @@ impl Verify<'_> {
             Type::Pointer(_) => {
                 matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
             }
+            // an `Option` of a pointer, stored as one that may be null
+            Type::Enum(e) => {
+                matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
+                    && self.p.nullable(e).is_some()
+            }
             _ => false,
         };
         if !fits {

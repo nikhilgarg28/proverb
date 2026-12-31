@@ -1310,7 +1310,7 @@ impl Lower<'_> {
     }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
-        match self.f.statements[id.0].clone() {
+        match self.p.on_words(self.f, &self.f.statements[id.0]) {
             Stmt::Free(o) => {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));

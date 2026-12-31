@@ -1650,6 +1650,9 @@ impl<'p> Fx<'_, 'p> {
             Ty::Int { width, .. } => *width <= 64,
             Ty::Bool => !matches!(op, A::Add | A::Sub | A::Min | A::Max),
             Ty::Ptr { .. } => matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange),
+            t if self.maybe_pointer(t)? => {
+                matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
+            }
             _ => false,
         };
         if !known {
@@ -1730,7 +1733,9 @@ impl<'p> Fx<'_, 'p> {
     fn word_in(&self, t: &Ty) -> Result<(Ty, Vec<RTy>)> {
         let mut inner = t.clone();
         let mut around = vec![];
-        while let Ty::Named { .. } = &inner {
+        while let Ty::Named { name, .. } = &inner
+            && declared(&self.cx.p.structs, name).is_some()
+        {
             let mut parts = vec![];
             for (_, f) in self.cx.struct_fields(&inner)? {
                 if self.rty(&f)?.is_runtime() {
@@ -1743,6 +1748,35 @@ impl<'p> Fx<'_, 'p> {
             inner = part;
         }
         Ok((inner, around))
+    }
+
+    /// Whether `t` is an enum stored as a pointer that may be null, as an
+    /// `Option` of a pointer or of a `Ref` is (`Erase.maybePointer`,
+    /// [`crate::ir::Program::nullable`]).
+    fn maybe_pointer(&self, t: &Ty) -> Result<bool> {
+        let Ty::Named { name, .. } = t else {
+            return Ok(false);
+        };
+        if !declared(&self.cx.p.enums, name).is_some_and(|d| !d.union && d.tag.is_none()) {
+            return Ok(false);
+        }
+        let mut held = vec![];
+        for (_, fields) in self.cx.enum_variants(t)? {
+            let mut parts = vec![];
+            for f in fields {
+                if self.rty(&f)?.is_runtime() {
+                    parts.push(f);
+                }
+            }
+            held.push(parts);
+        }
+        let (([], [one]) | ([one], [])) = (match held.as_slice() {
+            [a, b] => (a.as_slice(), b.as_slice()),
+            _ => return Ok(false),
+        }) else {
+            return Ok(false);
+        };
+        Ok(matches!(self.word_in(one)?.0, Ty::Ptr { .. }))
     }
 
     /// The value in `p`, back in the structs around it (`Erase.putAround`).

@@ -210,3 +210,18 @@ impl<k: Lifetime, U: ?Discard> Atom for Ref<k, U> {
         false
     }
 }
+
+// What may also be missing: an `Option` of one of these is one pointer.
+trait Leads: Known {}
+
+impl<U: ?Discard> Leads for Ptr<U> {}
+
+impl<k: Lifetime, U: ?Discard> Leads for Ref<k, U> {}
+
+impl<P: Leads> Known for Option<P> {}
+
+impl<P: Leads> Atom for Option<P> {
+    open logic fn is_bits() -> bool {
+        false
+    }
+}

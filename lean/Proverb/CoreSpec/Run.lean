@@ -891,11 +891,14 @@ partial def atomicOp (P : Kernel.Program) (op : AtomicOp) (args : List Binding) 
   if op == .fence then return []
   let p :: rest := args | stuck "an atomic step without its place"
   let some (.ptr T) := ins.head? | stuck "an atomic step without its place"
-  unless T matches .int .. | .bool | .ptr _ do stuck "an atomic step on a value of this type"
+  -- a struct such as a `Ref`, or an `Option` of one, is a pointer at run time
+  let word := T matches .int .. | .bool | .ptr _
+  unless word || (T matches .named .. && op matches .load | .store | .swap) do
+    stuck "an atomic step on a value of this type"
   let [.ptr blk off] ← read P p | stuck "an atomic step on a value that is not a pointer"
   let l : Loc := ⟨blk, off⟩
   let _ ← machineRange P T l 1
-  let old ← readCells l 1
+  let old ← readCells l (← liftM (size P T))
   -- a `store` alone needs no value there
   if op != .store then
     let (ok, _) ← liftM (decodes P T old)

@@ -1302,6 +1302,46 @@ impl Program {
             pointer,
         })
     }
+    /// The statement `s` of `f` on the word that the processor steps on: an
+    /// atomic step on an enum stored as a pointer ([`Self::nullable`]) reads and
+    /// writes that pointer. Any other statement stays as it is.
+    pub fn on_words(&self, f: &Function, s: &Stmt) -> Stmt {
+        let place = |p: &Place| {
+            let mut p = p.clone();
+            if let Type::Enum(e) = self.types[self.place_ty(f, &p).0]
+                && let Some(n) = self.nullable(e)
+            {
+                p.path.extend(n.path);
+            }
+            p
+        };
+        let operand = |o: &Operand| match o {
+            Operand::Read(p) => Operand::Read(place(p)),
+            o => o.clone(),
+        };
+        let mut s = s.clone();
+        match &mut s {
+            Stmt::Atomic { old, at, value, .. } => {
+                *old = old.as_ref().map(place);
+                *at = place(at);
+                *value = value.as_ref().map(operand);
+            }
+            Stmt::CompareExchange {
+                old,
+                at,
+                expected,
+                new,
+                ..
+            } => {
+                *old = place(old);
+                *at = place(at);
+                *expected = operand(expected);
+                *new = operand(new);
+            }
+            _ => {}
+        }
+        s
+    }
     /// The value C sees for a parameter or result of type `ty` of an
     /// imported function, and the path to it (`trust.import.types`): a
     /// tuple with one part that has a runtime form is that part, and an

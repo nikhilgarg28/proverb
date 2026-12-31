@@ -484,7 +484,14 @@ impl Emit<'_> {
         }
     }
     fn stmt(&mut self, id: StmtId) {
-        let s = &self.f.statements[id.0];
+        let on_words;
+        let s = match &self.f.statements[id.0] {
+            s @ (Stmt::Atomic { .. } | Stmt::CompareExchange { .. }) => {
+                on_words = self.p.on_words(self.f, s);
+                &on_words
+            }
+            s => s,
+        };
         match s {
             Stmt::Block(ss) => {
                 for s in ss {
