@@ -67,6 +67,9 @@ impl Client {
         &self.last
     }
 
+    /// A number behind a reference, which the bridge copies.
+    pub async fn older(&self, than: &u64) -> bool { tokio::task::yield_now().await; self.patience > *than }
+
     /// Not an `async fn`, but as good as one.
     pub fn length(&self, line: &str) -> impl Future<Output = usize> {
         let n = line.len();

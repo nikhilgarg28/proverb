@@ -157,7 +157,7 @@ impl{declared} {of} {{
     };
     files.insert("src/raw.prvb".into(), format!("{MADE}{}{RAW}{}}}\n", roots(&out.imports), out.imports));
     files.insert("src/shim.h".into(), out.header);
-    let waits = out.rust.contains("= wait(");
+    let waits = out.rust.contains("enter(); wait(");
     if waits {
         out.rust += WAIT;
     }
@@ -334,9 +334,9 @@ impl Out {
             "{}\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {shim}({}){rust_ret} {{ unsafe {{\n{rust_before}    let r = {}({}){};\n    {}{give}\n}} }}",
             f.check.replacen("fn check_", &format!("fn check{id}_"), 1),
             rust.join(", "),
-            if f.waits { format!("wait(|| {}", f.rust) } else if f.enters { format!("{{ let _in = enter(); {}", f.rust) } else { f.rust.clone() },
+            if f.waits { format!("{{ let _in = enter(); wait({}", f.rust) } else if f.enters { format!("{{ let _in = enter(); {}", f.rust) } else { f.rust.clone() },
             given.join(", "),
-            if f.waits { ")" } else if f.enters { " }" } else { "" },
+            if f.waits { ") }" } else if f.enters { " }" } else { "" },
             bind(&f.ret, Lang::Rust, "r", &names, &mut m),
         );
         let ret = match &f.ret {
@@ -523,9 +523,8 @@ struct Unpark(std::thread::Thread);
 impl std::task::Wake for Unpark {
     fn wake(self: std::sync::Arc<Self>) { self.0.unpark() }
 }
-fn wait<F: std::future::IntoFuture>(f: impl FnOnce() -> F) -> F::Output {
-    let _in = enter();
-    let mut f = std::pin::pin!(f().into_future());
+fn wait<F: std::future::IntoFuture>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f.into_future());
     let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
     let mut with = std::task::Context::from_waker(&waker);
     loop {

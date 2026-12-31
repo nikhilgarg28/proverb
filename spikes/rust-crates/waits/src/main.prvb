@@ -39,6 +39,7 @@ fn main() -> u32 needs(mut a: Abort, mut h: Heap, mut g: Globals, mut s: Spawn, 
     }
     check(client.length("four") == 4);
     check(client.boxed("x"));
+    check(client.older(4999) && !client.older(5000));
     match client.later(4).wait() { Ok(n) => check(n == 5), Err(_) => abort() }
     check(client.remember("again").len() == 5);
     let hasty = Client::new(server.port(), 5);
