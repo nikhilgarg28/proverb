@@ -1078,6 +1078,10 @@ fn representation(
         [t] if tag(t) && position == Kind::StructItem => {
             Err(("a `repr` with the type of a tag is for an enum", forms))
         }
+        [.., t] if matches!(word(t), "i128" | "u128") && position == Kind::EnumItem => Err((
+            "a tag has at most 64 bits",
+            "use a smaller integer type, such as `u8` or `u64`",
+        )),
         _ => Err(("invalid `repr` for this declaration", forms)),
     }
 }

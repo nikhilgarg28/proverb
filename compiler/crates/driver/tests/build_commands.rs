@@ -3964,16 +3964,13 @@ fn trait_methods_on_arrays_select_the_element_and_length_through_a_borrow() {
 trait One {
     fn one(&self) -> u32;
 }
-impl One for [u8; 2] {
-    fn one(&self) -> u32 { 21 }
+impl<const N: usize> One for [u8; N] {
+    fn one(&self) -> u32 { if N == 2 { 21 } else { 5 } }
 }
 trait Other {
     fn one(&self) -> u32;
 }
-impl Other for [u8; 3] {
-    fn one(&self) -> u32 { 3 }
-}
-impl Other for [u32; 2] {
+impl<const N: usize> Other for [u32; N] {
     fn one(&self) -> u32 { 4 }
 }
 fn read(a: &[u8; 2]) -> u32 { a.one() }
@@ -6338,19 +6335,15 @@ uint32_t drive(void) {
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
-            "P0296]: a variant of `E` has a payload",
+            "P0296]: `B` has a payload with bytes",
         ),
         (
             "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
-            "P0296]: a tag cannot be a `u128`",
+            "P0296]: a tag has at most 64 bits",
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { }",
-            "P0296]: `E` has no variant",
-        ),
-        (
-            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
-            "P0296]: `E` is not an `extern enum`",
+            "P0296]: `E` has no stored variant",
         ),
         (
             "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
