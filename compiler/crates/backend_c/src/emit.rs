@@ -731,6 +731,31 @@ fn union_array(p: &Program, t: TypeId) -> bool {
         _ => false,
     }
 }
+/// Clear `unwritten` for each local that is written as a whole on every path
+/// before anything reads it: by a statement that comes before the first branch
+/// or loop. The answer is whether control goes straight on after `id`.
+fn written_first(f: &Function, id: StmtId, unwritten: &mut [bool], read: &mut [bool]) -> bool {
+    let s = &f.statements[id.0];
+    match s {
+        Stmt::Block(ids) => ids.iter().all(|&s| written_first(f, s, unwritten, read)),
+        Stmt::Assign(to, _) => {
+            s.for_each_operand(|o| {
+                if let Operand::Read(q) = o
+                    && let Root::Local(x) = q.root
+                {
+                    read[x.0] = true;
+                }
+            });
+            if let Some(x) = to.as_local()
+                && !read[x.0]
+            {
+                unwritten[x.0] = false;
+            }
+            true
+        }
+        _ => false,
+    }
+}
 pub(super) fn function(p: &Program, id: usize) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
@@ -744,18 +769,12 @@ pub(super) fn function(p: &Program, id: usize) -> String {
             breaks[*id] = true;
         }
     }
-    // arrays of a union that no statement writes as a whole
     let mut unwritten: Vec<bool> = (f.locals.iter())
         .map(|local| union_array(p, local.ty))
         .collect();
     if unwritten.contains(&true) {
-        for s in &f.statements {
-            if let Stmt::Assign(to, _) = s
-                && let Some(x) = to.as_local()
-            {
-                unwritten[x.0] = false;
-            }
-        }
+        let mut read = vec![false; f.locals.len()];
+        written_first(f, f.body.unwrap(), &mut unwritten, &mut read);
     }
     let mut e = Emit {
         p,

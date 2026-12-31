@@ -17,6 +17,17 @@ fn nested() -> [[Slot<Name>; 4]; 1] {
     [[Slot::Uninit; 4]; 1]
 }
 
+// one path writes the whole array, and the other writes nothing
+fn branch(c: bool) -> [Slot<u32>; 2] {
+    if c { [Slot::Uninit; 2] } else { [Slot::Init(1), Slot::Init(2)] }
+}
+
+fn late(c: bool) -> [Slot<u32>; 2] {
+    let mut a: [Slot<u32>; 2] = [Slot::Uninit; 2];
+    if c { a = [Slot::Init(1), Slot::Init(2)]; }
+    a
+}
+
 impl Cell {
     fn row() -> [Cell; 3] {
         [Cell::Empty; 3]
@@ -63,6 +74,7 @@ fn main() -> u32 {
     let some: Option<[Slot<Name>; 3]> = Some([Slot::Uninit; 3]);
     let there = match &some { Some(_) => 0, None => 100 };
     let Row { before, slots: _slots, after } = held();
+    let _paths = (branch(true), branch(false), late(true), late(false));
     let kept = weight(&row[0]).wrapping_add(weight(&row[2])).wrapping_add(weight(&alias[3]));
     let gone = weight(&gone[0]).wrapping_add(weight(&gone[1]));
     kept.wrapping_add(gone).wrapping_add(first).wrapping_add(last)
