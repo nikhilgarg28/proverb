@@ -1,6 +1,7 @@
 # RFC 0223: Linear parts left in place
 
-- **Status:** proposed
+- **Status:** accepted
+- **Accepted:** [31 December 2026, 18:16 UTC](https://github.com/nikhilgarg28/proverb/pull/1154#issuecomment-8261998756)
 - **Issue:** issues/linear-parts-in-place.md
 - **Supersedes:** none
 

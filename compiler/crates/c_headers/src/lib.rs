@@ -654,7 +654,11 @@ impl Writer<'_> {
             .filter(|n| type_node_kind(n.kind()))
             .collect();
         let mut out = Vec::new();
-        let params = interner.global_list(params);
+        // C passes nothing for what the callback needs
+        // (`foreign.callback.pointer`), and `written` has no type of it
+        let params: Vec<Ty> = (interner.global_list(params).iter().copied())
+            .filter(|&p| !matches!(interner.global_kind(p), Kind::Entry(..)))
+            .collect();
         for (i, &ty) in params.iter().chain([&ret]).enumerate() {
             let at = written.get(i).copied();
             let (mode, ty) = match interner.global_kind(ty) {

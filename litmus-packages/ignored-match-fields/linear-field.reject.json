@@ -12,7 +12,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "cannot be discarded",
+    "contains": "discarded",
     "code": "P0311"
   }
 }

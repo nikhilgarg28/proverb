@@ -1033,6 +1033,8 @@ struct Fcx<'c, 'r> {
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
+    /// The last `model!(x)` of a declared model, and the type of `x`.
+    model_operand: Option<(u32, Ty)>,
     mutable_place: Option<u32>,
     /// Each step to the value that another leads to, by the expression that
     /// writes it or leaves it out (`ops.deref`).
@@ -1466,6 +1468,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             contract_call: None,
             named_value: None,
             for_iterator: None,
+            model_operand: None,
             mutable_place: None,
             steps: FastMap::default(),
             reference_fields: Vec::new(),
@@ -3571,6 +3574,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: exp.why.clone(),
                 },
                 found,
+            );
+        }
+        // what is written decides what is captured: a plain name is the
+        // model, also where a snapshot is expected
+        // (`logic.capture.written`)
+        else if let Some(ety) = ety
+            && self.logic
+            && matches!(self.kind(ety), Kind::Std(Std::Snap, _))
+            && !matches!(
+                self.kind(found),
+                Kind::Std(Std::Snap, _) | Kind::Error | Kind::Var(_) | Kind::Unknown
+            )
+            && (matches!(n.kind(), K::ModelExpr | K::FinalExpr) || self.is_place(n))
+            && !by_model
+            && !self.unify(found, ety)
+            && !self.own_model(found, ety)
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    "a name here is the model, and this takes a snapshot",
+                    n.span(),
+                    "read as its model",
+                )
+                .help("write `snap!(..)` around it for the snapshot"),
             );
         }
     }
@@ -9210,6 +9238,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // Ref<k, Ref<j, u32>>. Resolve it before this operand
                 // sets the expected type of the other side of `===`.
                 if matches!(self.kind(ty), Kind::Adt(..)) && self.model_pending(ty) {
+                    self.model_operand = Some((n.index(), ty));
                     self.model_projection(ty).unwrap_or(ty)
                 } else {
                     ty
@@ -14233,7 +14262,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let actual = self.zonk(receiver);
         let mut available = self.f.bounds.clone();
         available.extend(self.opaque_bound(actual).0);
-        if let Kind::Associated(owner, member, args, _) = self.kind(actual) {
+        if let Kind::Associated(owner, member, args, own) = self.kind(actual) {
             let args = self.tys.list(args).to_vec();
             if let Some(assoc) = self
                 .cx
@@ -14243,15 +14272,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
             {
                 for b in &assoc.bounds {
-                    available.push(TraitApplication {
-                        interface: b.interface,
-                        receiver: self.tys.subst(b.receiver, &args),
-                        arguments: b
-                            .arguments
-                            .iter()
-                            .map(|t| self.tys.subst(*t, &args))
-                            .collect(),
-                    });
+                    let bound = crate::founded::bound_at(&mut self.tys, b, &args, own);
+                    available.push(bound);
                 }
             }
         }
@@ -14287,6 +14309,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         candidates
     }
 
+    /// The type of `x` where `recv` is `model!(x)` of a declared model.
+    fn model_operand_of(&self, mut recv: Node<'r>) -> Option<Ty> {
+        while recv.kind() == K::ParenExpr {
+            recv = first_expr(recv)?;
+        }
+        match self.model_operand {
+            Some((at, ty)) if self.logic && at == recv.index() => Some(ty),
+            _ => None,
+        }
+    }
+
     fn method_call(&mut self, n: Node<'r>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
@@ -14303,6 +14336,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(self.tys.kind(root), Kind::Var(_)) && !self.call_defaults.is_empty() {
             self.take_call_defaults(Some(root));
         }
+        // `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`):
+        // on the type of `x`, not on the model that `model!(x)` reads
+        let rty = self.model_operand_of(recv).unwrap_or(rty);
         let rty = self.resolved_type(rty);
         let Some(name_tok) = name_tok else {
             return self.unchecked_args(&args);
@@ -14355,11 +14391,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic
             && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
             && let target = self.tys.at(args_of_snap, 0)
-            && let Kind::Adt(id, _) = self.kind(target)
-            && self.find_method_quiet(id, &name)
+            && let Some(found) = self.method_of_snapshot(target, &name, name_tok)
         {
-            match self.find_method(id, &name, name_tok, false, Some(target)) {
-                Method::Fn(fid, None)
+            match found {
+                Method::Fn(fid, owner)
                     if {
                         let sig = &self.cx.sigs.fns[fid.0 as usize];
                         sig.logic
@@ -14369,11 +14404,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             })
                     } =>
                 {
-                    self.spec_closed_member(name_tok, fid, None);
+                    self.spec_closed_member(name_tok, fid, owner);
                     return self.call_selected_on(
                         n,
                         fid,
-                        None,
+                        owner,
                         name_tok,
                         &args,
                         Some((rty, recv)),
@@ -14387,6 +14422,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 _ => {}
             }
         }
+        // `snap!(x).m()` on a type parameter finds the method of a bound
+        // that takes a snapshot (`logic.method.lookup`)
+        if self.logic
+            && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
+            && let target = self.tys.at(args_of_snap, 0)
+            && matches!(self.kind(target), Kind::Param(_) | Kind::Associated(..))
+        {
+            let candidates = self.bound_methods(target, &name);
+            if let [(fid, bound)] = candidates.as_slice() {
+                let f = &self.cx.sigs.fns[fid.0 as usize];
+                let takes_snapshot = f.logic
+                    && f.receiver.is_some()
+                    && f.written_receiver
+                        .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)));
+                if takes_snapshot && self.visible(f.vis, f.visibility_file) {
+                    let application = std::iter::once(bound.receiver)
+                        .chain(bound.arguments.iter().copied())
+                        .collect::<Vec<_>>();
+                    return self.call_signature(
+                        n,
+                        *fid,
+                        name_tok,
+                        &args,
+                        Some((rty, recv)),
+                        Some(&application),
+                    );
+                }
+            }
+        }
+        // the model's method, where the value's type has no logic method
+        // that takes what is written (`logic.method.lookup`)
+        let rty = self.model_with_method(rty, &name).unwrap_or(rty);
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
         if let Some(fid) = self.cx.sigs.derived_method(&name)
@@ -14929,6 +14996,82 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(&k)
                 .is_some_and(|m| m.contains_key(name)),
         }
+    }
+
+    /// The model of `ty` where a call in logical code finds `name` there
+    /// and not on `ty` itself (`logic.method.lookup`): a logic method that
+    /// takes a plain name. A run-time method is no candidate.
+    fn model_with_method(&mut self, ty: Ty, name: &str) -> Option<Ty> {
+        // what the compiler gives a sequence or a float stays theirs
+        let builtin = match self.kind(ty) {
+            Kind::Array(..) | Kind::Slice(_) | Kind::Str => {
+                matches!(name, "len" | "update" | "splice")
+            }
+            Kind::Float(_) => name == "to_bits",
+            _ => false,
+        };
+        if !self.logic || builtin || self.has_plain_logic_method(ty, name) {
+            return None;
+        }
+        let model = self
+            .model_projection(ty)
+            .or_else(|| self.scalar_model(ty, false))?;
+        (model != ty && self.has_plain_logic_method(model, name)).then_some(model)
+    }
+
+    /// Whether `ty` declares a logic method `name` whose receiver takes a
+    /// plain name: `self` or `self: ModelOf<Self>`.
+    fn has_plain_logic_method(&mut self, ty: Ty, name: &str) -> bool {
+        let sigs = self.cx.sigs;
+        let plain = |f: &FnId| {
+            let f = &sigs.fns[f.0 as usize];
+            f.name == name
+                && f.logic
+                && f.receiver.is_some()
+                && !f
+                    .written_receiver
+                    .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)))
+        };
+        match self.kind(ty) {
+            Kind::Adt(id, _) => sigs
+                .impls_of
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .any(|i| sigs.impls[i.0 as usize].methods.iter().any(plain)),
+            k => sigs
+                .primitive_methods
+                .get(&k)
+                .and_then(|m| m.get(name))
+                .into_iter()
+                .flatten()
+                .any(|(f, _)| plain(f)),
+        }
+    }
+
+    /// The method `name` of `target`, for a call on its snapshot: of a
+    /// nominal or a primitive type that has a method by that name.
+    fn method_of_snapshot(&mut self, target: Ty, name: &str, at: Node<'r>) -> Option<Method> {
+        match self.kind(target) {
+            Kind::Adt(id, _) if self.find_method_quiet(id, name) => {
+                Some(self.find_method(id, name, at, false, Some(target)))
+            }
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Tuple(_)
+                if self.has_plain_or_snapshot_method(target, name) =>
+            {
+                let shown = self.show(target);
+                Some(self.find_primitive_method(target, &shown, name, at, false))
+            }
+            _ => None,
+        }
+    }
+
+    fn has_plain_or_snapshot_method(&self, ty: Ty, name: &str) -> bool {
+        self.cx
+            .sigs
+            .primitive_methods
+            .get(&self.tys.kind(ty).method_key())
+            .is_some_and(|m| m.contains_key(name))
     }
 
     fn find_method_quiet(&self, adt: ItemId, name: &str) -> bool {
@@ -17867,8 +18010,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("is a logic function")
         } else if f.owner.is_some() || f.trait_owner.is_some() {
             Some("is a member, and only a function declared on its own gives an address here")
-        } else if ext && (decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some()) {
-            Some("has a `needs` or a `gives`, and an `extern fn` pointer has none")
+        } else if ext && decl.child(K::Gives).is_some() {
+            Some("has a `gives`, and an `extern fn` pointer has none")
         } else if f.ret_mode != Mode::Val {
             Some("returns a place, not a value")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {

@@ -1,0 +1,18 @@
+{
+  "question": "Can a link to a node be loaded with `Relaxed`?",
+  "spec": [
+    "cell.right.step",
+    "std.cell.atomic"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstruct Node<k: Lifetime> {\n    key: u64,\n    next: Atomic<Option<Ref<k, Node<k>>>>,\n}\n\nfn following<k: Lifetime>(n: Ref<k, Node<k>>) -> Option<Ref<k, Node<k>>> {\n    n.next.load(Relaxed)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Relaxed`"
+  }
+}

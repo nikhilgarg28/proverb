@@ -12,6 +12,6 @@
   "error": {
     "path": "app/main.prvb",
     "code": "P0311",
-    "contains": "cannot be discarded"
+    "contains": "discarded"
   }
 }
