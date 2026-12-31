@@ -914,17 +914,16 @@ def comparisonPrerequisites (w : World) (scope : TyScope) (candidate : TraitInst
 private def applicationRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (calleeScope : TyScope) (traitScope : Bool) (requirements : Array TraitApplication)
     (actual : Array Ty) : Except String (Option RequirementFailure) := do
-  -- a logical argument (`k` of `Alive<k>`) is not a type whose classes
-  -- this check reads, at a call or in a written type
-  if calleeScope.generics.any (·.kind == .logical) then
-    throw "logical parameters are not represented in this source query"
   let validate : Build Unit := do discard <| genericBounds w calleeScope traitScope
   discard <| validate.run (start w)
   let ps ← parameters w calleeScope.file calleeScope.generics
   let ps := match ps, calleeScope.generics[0]? with
     | p :: rest, some g => (if traitScope then {p with discard := selfDiscard w calleeScope.file g} else p) :: rest
     | ps, _ => ps
-  let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
+  -- a logical argument (`k` of `Alive<k>`) is not a type with a class
+  let arguments := (actual.toList.zip ps).zip calleeScope.generics.toList
+    |>.filter (·.2.kind != .logical)
+    |>.map fun ((t,p),_) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
   for (literal,i) in (literalParams w calleeScope).toList.zipIdx do
     if !literal then continue
     match literalType w (literalParams w scope) (actual[i]?.getD .unknown) with
@@ -997,6 +996,9 @@ def callRequirements (w : World) (scope : TyScope) (declared : Array TraitApplic
     selfTy := callee.owner,traitContext := callee.traitContext}
   let traitScope := callee.traitOwner.isSome
   discard <| (whereBounds w {calleeScope with generics := callee.generics} callee.node).run (start w)
+  -- a call of such a function is not compared yet
+  if calleeScope.generics.any (·.kind == .logical) then
+    throw "logical parameters are not represented in this source query"
   applicationRequirements w scope declared calleeScope traitScope callee.bounds (actual.extract 0 arity)
 
 /-- Check the supplied arguments independently of the nominal's field representation.
