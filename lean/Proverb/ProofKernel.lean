@@ -34,7 +34,20 @@ instance (priority := high) : FromJson Univ where
   fromJson? j := match j.getNat? with
     | .ok n => pure (.num n)
     | _ => instFromJsonUniv.fromJson? j
-instance : ToString Univ := ⟨fun u => (toJson u).compress⟩
+/-- As the compiler writes a level. -/
+def Univ.text : Univ → String
+  | .num n => toString n
+  | .param i => s!"u{i}"
+  | .succ u => s!"succ({u.text})"
+  | .max a b => s!"max({a.text}, {b.text})"
+instance : ToString Univ := ⟨Univ.text⟩
+
+/-- Whether the level is `Prop`'s, a level parameter standing for a level
+above it (`core.kernel.level`). -/
+def Univ.isProp : Univ → Bool
+  | .num n => n == 0
+  | .param _ | .succ _ => false
+  | .max a b => a.isProp && b.isProp
 
 inductive Term where
   | sort (level : Univ)
