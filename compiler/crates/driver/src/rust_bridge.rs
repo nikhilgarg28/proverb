@@ -203,7 +203,7 @@ impl Bridge {
 
     /// The lines that the bridge reads.
     fn asked(&self, used: &Used) -> String {
-        let mut text = used.text(&self.crates.tokio, &self.crates.stated);
+        let mut text = used.text(&self.crates.tokio);
         writeln!(text, "runtime {}", self.tokio()).unwrap();
         text
     }
@@ -592,13 +592,12 @@ struct Used {
 
 impl Used {
     /// For the bridge, which describes the lines.
-    fn text(&self, tokio: &BTreeSet<String>, stated: &BTreeSet<String>) -> String {
+    fn text(&self, tokio: &BTreeSet<String>) -> String {
         let mut out = String::new();
         let lines = [
             ("use", self.paths.keys().collect::<Vec<_>>()),
             ("maybe", self.maybe.iter().collect()),
             ("call", self.called.iter().collect()),
-            ("stated", stated.iter().collect()),
             ("tokio", tokio.iter().collect()),
         ];
         for (kind, names) in lines {

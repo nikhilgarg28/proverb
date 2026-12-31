@@ -34,9 +34,6 @@ pub struct Crates {
     pub found: BTreeMap<String, Table>,
     /// The libraries that use Tokio, Tokio among them.
     pub tokio: BTreeSet<String>,
-    /// The libraries whose `#[proverb::needs(..)]` count: a package lists them by
-    /// their path, so their code is the program's own. No other crate has the name.
-    pub stated: BTreeSet<String>,
 }
 
 pub struct Listed {
@@ -283,7 +280,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     let lock = after
         .parse()
         .map_err(|error| Failure::io(&working, format!("unreadable lock file: {error}")))?;
-    let (found, tokio, stated) = libraries(&metadata, &listed);
+    let (found, tokio) = libraries(&metadata, &listed);
     Ok(Some(Crates {
         lock,
         toolchain,
@@ -291,7 +288,6 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
         listed,
         found,
         tokio,
-        stated,
     }))
 }
 
@@ -527,12 +523,11 @@ fn list_one(
 }
 
 /// The libraries below the listed ones, without those that only build
-/// scripts, macros or tests use. Also the libraries that use Tokio, and those
-/// that may state what they need.
+/// scripts, macros or tests use. Also the libraries that use Tokio.
 fn libraries(
     metadata: &Json,
     listed: &BTreeMap<String, Listed>,
-) -> (BTreeMap<String, Table>, BTreeSet<String>, BTreeSet<String>) {
+) -> (BTreeMap<String, Table>, BTreeSet<String>) {
     let nodes: BTreeMap<_, _> = list(&metadata["resolve"]["nodes"])
         .map(|node| (text(&node["id"]), node))
         .collect();
@@ -612,14 +607,7 @@ fn libraries(
     }
     let tokio = tokio.iter().filter_map(|id| names.get(id).cloned());
     let tokio = tokio.collect();
-    let stated = listed
-        .values()
-        .filter(|c| c.value.contains_key("path"))
-        .filter_map(|c| names.get(c.package.as_str()))
-        .filter(|name| names.values().filter(|other| other == name).count() == 1)
-        .cloned()
-        .collect();
-    (found, tokio, stated)
+    (found, tokio)
 }
 
 /// Whether `needs`, such as `1.85`, is a newer version than ours.

@@ -530,11 +530,13 @@ fn what_rust_may_keep_is_left_out() {
 
 #[test]
 #[ignore = "needs rustc-dev"]
-fn stated_permissions_count_in_the_programs_own_crates() {
+fn stated_permissions_count_in_every_crate() {
     // What the attribute `#[proverb::needs(..)]` leaves behind is this documentation.
     let own = "#[doc = \"Proverb: needs() because it returns a number\"]
          pub fn near() -> u32 { 1 }
          pub use below::far;
+         #[doc = \"Proverb: needs()\"]
+         pub fn bare() -> u32 { 3 }
          #[doc = \"Proverb: needs(Rust, Suspend)\"]
          pub fn sleeps(n: u32) -> u32 { n }
          #[doc = \"Proverb: needs(Rust, Suspend)\"]
@@ -552,14 +554,21 @@ fn stated_permissions_count_in_the_programs_own_crates() {
         "[package]\nname = \"helpers\"\nedition = \"2024\"\n\n[dependencies]\nbelow = { path = \"../below\" }\n",
     );
     f.succeeds(&["run"]);
-    // Nobody listed `below`, so nobody has looked at what it says.
     f.main(
         "use rust::helpers::far;\nfn quiet() -> u32 { far() }",
         "    check(quiet() == 2);",
     );
-    f.fails(&["check"], "Abort");
-    f.main("use rust::helpers::far;", "    check(far() == 2);");
     f.succeeds(&["run"]);
+    // The claim is trusted, so the report has it with its reason.
+    let (output, said) = f.proverb(&["build", "--trust-report", "report.txt"]);
+    assert!(output.status.success(), "{said}");
+    let report = fs::read_to_string(f.0.path().join("report.txt")).unwrap();
+    assert!(
+        report.contains("needs no more: it returns a number"),
+        "{report}"
+    );
+    f.main("use rust::helpers::bare;", "    check(bare() == 3);");
+    f.fails(&["check"], "without a reason");
     let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
     assert!(said.contains("pub fn sleeps"), "{said}");
     assert!(

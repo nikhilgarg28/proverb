@@ -101,8 +101,7 @@ pub struct Facts {
 
 /// What the program uses, one to a line: `use regex::Regex`, a path below `rust`;
 /// `maybe a::b`, one that may be no Rust item; `call find`, a name after `.` or
-/// `::`; `stated helpers`, a crate whose `#[proverb::needs(..)]` count; `tokio
-/// reqwest`, a crate that uses Tokio; and `runtime tokio`, the name of
+/// `::`; `tokio reqwest`, a crate that uses Tokio; and `runtime tokio`, the name of
 /// Tokio itself. With `show regex`, the bridge is for a person who asks what the
 /// crate, module or item has: every method counts as called. `count regex` asks how
 /// much of a whole crate crosses.
@@ -110,7 +109,6 @@ pub struct Facts {
 pub struct Used {
     paths: Vec<(Vec<String>, bool)>,
     called: BTreeSet<String>,
-    stated: BTreeSet<String>,
     tokio: BTreeSet<String>,
     runtime: String,
     show: Option<Vec<String>>,
@@ -131,7 +129,6 @@ impl Used {
                 "show" => used.show = Some(name.split("::").map(String::from).collect()),
                 "count" => used.count.push(name.into()),
                 "runtime" => used.runtime = name.into(),
-                "stated" => drop(used.stated.insert(name.into())),
                 "tokio" => drop(used.tokio.insert(name.into())),
                 _ => {}
             }
@@ -1620,6 +1617,12 @@ impl<'tcx> Reader<'tcx> {
         );
         // what waits needs the right to wait, whatever else it says
         let mut needs = self.needs(id);
+        if let Some((roots, why)) = &needs
+            && why.is_empty()
+            && !roots.iter().any(|r| r == "Rust")
+        {
+            return Err("`#[proverb::needs(..)]` without `Rust` and without a reason".into());
+        }
         if awaited.is_none()
             && let Some((roots, _)) = &needs
             && roots.iter().any(|r| r == "Suspend")
@@ -1742,10 +1745,6 @@ impl<'tcx> Reader<'tcx> {
     /// What `#[proverb::needs(..)]` left in the function's documentation.
     #[allow(deprecated)]
     fn needs(&self, id: DefId) -> Option<(Vec<String>, String)> {
-        let krate = self.tcx.crate_name(id.krate);
-        if !self.used.stated.contains(krate.as_str()) {
-            return None;
-        }
         self.tcx
             .get_all_attrs(id)
             .iter()
