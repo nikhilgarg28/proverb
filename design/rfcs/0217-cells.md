@@ -28,7 +28,7 @@ stays the same, and that everything a proof can say about the value stays true.
 **State of this draft.** It is to be read and commented on. A fresh reader has reviewed the first version, found the
 idea sound and eight places where the text was too weak or said too little. A second reading found three more, and a
 third one five, two of which allowed a data race. This version has a repair for each, and the last ones are to be read
-again. It has no `RefCell`, which is left for later. Three small Lean models are proved, and a skip list with stand-ins
+again. It has no `RefCell`, which is left for later. Four small Lean models are proved, and a skip list with stand-ins
 for the trusted parts has run (see *What has been tried*). No `Mutex` with the new type `PrimitiveCell` has been built,
 but a trial of one in place has run.
 
@@ -361,7 +361,9 @@ static holds has `Send`.
 **What has been tried:**
 
 - Lean, `CellRights.lean`: what may be held at the same time never allows a data race, for cells of any size and for cells
-  inside a cell's content. Without ids this fails. `FrozenRight` was added later and isn't in the model yet.
+  inside a cell's content. Without ids this fails.
+- Lean, `CellFrozen.lean`: a `FrozenRight` may be made while others have whatever they may have, may be copied, and can
+  never be there beside a `Right` or a claim. Turning back a whole claim is sound by value and not from a loan.
 - Lean, `CellLock.lean`: `lock` and `unlock` hand the right over soundly, and the right to one cell doesn't free another's
   lock.
 - Lean, `CellCount.lean`: a count as a cell beside its value also works for an `Arc`. With a rule that lets anyone store, it
