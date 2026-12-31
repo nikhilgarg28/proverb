@@ -417,6 +417,9 @@ structure Adt where
   /-- declared in an `import` with no fields or with a field for contracts:
   an object that only foreign code makes (`foreign.object.foreign`) -/
   foreignObject : Bool := false
+  /-- a foreign object with no `trusted` claim, which stays on its thread
+  (`foreign.thread.object`) -/
+  tied : Bool := false
   /-- declared in an `import` -/
   imported : Bool := false
   deriving Inhabited
@@ -2059,7 +2062,9 @@ def collectAdt (w : World) (fi : Nat) (n : Nat) (imported : Bool := false) : Adt
            indices, fields, variants, copy := declaresCopy w fi n,
            tuple := (f.child n "TupleFieldList").isSome, imported,
            foreignObject := imported && f.kind n == "StructItem" &&
-             (fields.isEmpty || fields.any (·.describes)) }
+             (fields.isEmpty || fields.any (·.describes)),
+           tied := imported && f.kind n == "StructItem" &&
+             (fields.isEmpty || fields.any (·.describes)) && (f.child n "TrustedNote").isNone }
 
 /-- Resolve ordinary trait requirements in the declaration's own scope.
 Logical index and associated constraints remain explicitly separate work. -/

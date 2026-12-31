@@ -894,8 +894,10 @@ ops-try/result-not-a-carrier.reject.prvb:5 P0225: reported
 ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-in-an-element-is-forgotten.reject.prvb:12 P0312: reported
+ops-union/union-in-an-element-or-not.reject.prvb:10 P0312: reported
 ops-union/union-in-an-element-then-written.reject.prvb:11 P0307: reported
 ops-union/union-in-another-element.reject.prvb:10 P0312: reported
+ops-union/union-in-another-field-with-more.reject.prvb:11 P0312: reported
 ops-union/union-nested-written.reject.prvb:11 P0312: reported
 ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8

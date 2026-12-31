@@ -37,8 +37,14 @@ impl<'a> Emit<'a> {
         }
         let ret = self.ty_in(at, ret, args)?;
         if ext {
-            if !needs.is_empty() || !gives.is_empty() {
-                return unsupported(at, "a contract of an `extern fn` pointer type");
+            if !gives.is_empty() {
+                return unsupported(at, "a `gives` of an `extern fn` pointer type");
+            }
+            // C passes no right: what a callback borrows is after its
+            // parameters, as in a `fn` pointer
+            for (mode, ty) in needs {
+                modes.push(mode);
+                params.push(ty);
             }
             return Ok(t::Ty::ExternFn { modes, params, ret });
         }

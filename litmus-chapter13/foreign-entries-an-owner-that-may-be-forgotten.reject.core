@@ -30,6 +30,9 @@ struct Abort { _seal: () }
 struct Heap { _seal: () }
 
 #[plain]
+struct Here<; t: Nat> { _seal: () }
+
+#[plain]
 struct Open { _open: () }
 
 #[plain]

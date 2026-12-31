@@ -202,13 +202,26 @@ impl Library {
             },
             &[
                 (kind::FLAGS, &postcard::to_allocvec(&self.target)?),
-                (kind::TERMS, &terms),
+                (kind::TERMS, &sealed(terms)),
                 (kind::CORE_PROGRAM, &program),
                 (kind::ELAB_ENV, &env),
                 (kind::RESOLVED_PREFIX, &prefix(self.target).encode()?),
             ],
         ))
     }
+}
+
+// The terms are followed by their checksum, so that they start where the
+// section does.
+fn sealed(mut data: Vec<u8>) -> Vec<u8> {
+    let digest = blake3::hash(&data);
+    data.extend_from_slice(digest.as_bytes());
+    data
+}
+
+fn unsealed(section: &[u8]) -> Option<&[u8]> {
+    let (data, digest) = section.split_last_chunk::<32>()?;
+    (blake3::hash(data).as_bytes() == digest).then_some(data)
 }
 
 // A single checksum covers both related tables and the boundary between
@@ -683,7 +696,19 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
     let (program, bodies) = trace.measure("validate-program", program.len(), || {
         split_pair(&bytes[program])
     })?;
-    let st = trace.measure("terms", terms.len(), || Store::read_unindexed(terms).ok())?;
+    // Nothing checks the library's terms again, so a damaged one must not
+    // be read. The two take separate threads.
+    let (terms_hold, st) = trace.join(
+        || trace.measure("validate-terms", terms.len(), || unsealed(terms).is_some()),
+        || {
+            let data = terms.get(..terms.len().checked_sub(32)?)?;
+            trace.measure("terms", data.len(), || Store::read_unindexed(data).ok())
+        },
+    )?;
+    let st = st?;
+    if !terms_hold {
+        return None;
+    }
     // Both decoders accept only ids of this checked store, each with a
     // store over it and an id codec of its own. They read terms by id, so
     // the table that admission looks terms up in is made beside them.
@@ -933,7 +958,7 @@ mod tests {
         // Rebuild a valid container with identical sections. A damaged
         // checksum would test corruption instead of stamp invalidation.
         let original = container::open(&bytes).unwrap();
-        for kind in [kind::CORE_PROGRAM, kind::ELAB_ENV] {
+        for kind in [kind::TERMS, kind::CORE_PROGRAM, kind::ELAB_ENV] {
             let mut bad = bytes.clone();
             bad[original.offset(kind).unwrap() + 32] ^= 1;
             assert!(decode(Bytes::from(bad), library.target).is_none());

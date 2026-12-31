@@ -554,8 +554,8 @@ impl Body<'_> {
             let HeldPart::Place(p) = part else {
                 return bug(e.node, "a borrowed contract entry held as a value");
             };
-            let h = self.hold_path(g.local, p.clone(), mode == t::Mode::Mut);
-            self.holds.push(h);
+            let h = self.hold_path(g.local, p.clone(), mode == t::Mode::Mut)?;
+            self.holds.extend(h);
         }
         debug_assert!(self.holds.len() > depth);
         debug_assert!(self.holds.contains(&hold));
