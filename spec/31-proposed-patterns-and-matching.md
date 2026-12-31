@@ -84,13 +84,22 @@ fn first(v: &[u32]) -> u32 { match v { [x, ..] => x, [] => 0 } }    // accept
 ```
 
 r[ops.pat.linear]
-A pattern on a value matched by value may not leave a part of a linear
-type under `_` or `..` (`types.class.discard`). This applies even when
-the ignored part would stay in its original place under
-[ops.pat.let-place](#patterns). Matched by `&` or `&mut`, it may.
+In a by-value pattern, `_` and `..` may not leave a linear part to be
+dropped or lost. This forbids ignoring such a part of a temporary, a
+`for` item, or an enum payload when the arm moves another part out of
+the payload.
+
+A linear part that stays in its original place may be ignored. This
+includes fields left in place by [ops.pat.let-place](#patterns) and
+[values.match.move](03-values-and-places.md), and a match arm that moves
+nothing and leaves the scrutinee in place. The place or its remaining
+linear parts must still be consumed as required by `types.class.discard`.
+The same rule applies to a type parameter marked `?Discard`
+(`types.param.discard`). Matching by `&` or `&mut` may ignore linear parts.
 
 ```
-let Pair { a, .. } = pair;                              // reject: ops.pat.linear (pair.b is linear)
+let (a, _) = p; eat(a); eat(p.1);     // both linear parts are consumed
+let (_, n) = make();                  // reject if the first part is linear
 ```
 
 r[ops.pat.let-place]
