@@ -1,0 +1,18 @@
+//~ exit 42
+use std::heap::Slot;
+
+fn main() -> u32 {
+    let mut i = 0u32;
+    let mut sum = 0u32;
+    while i < 7 {
+        let mut s: Slot<u32> = Slot::Uninit;
+        s = Slot::Init(i.wrapping_mul(2));
+        let v = match s {
+            Slot::Init(x) => x,
+            Slot::Uninit => unreachable(_),
+        };
+        sum = sum.wrapping_add(v);
+        i += 1;
+    }
+    sum
+}

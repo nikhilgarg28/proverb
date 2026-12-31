@@ -486,6 +486,8 @@ impl Emit<'_> {
         // A returned empty aggregate still needs a C value. An empty
         // output constraint gives GCC and Clang arbitrary object bytes
         // without generating a store or reading an uninitialized local.
+        // A C port without GNU output constraints needs an equivalent
+        // definition before it can return an empty aggregate by value.
         if let Some(x) = self.slots.empty_value(id)
             && !self.p.zero_sized(self.f.locals[x.0].ty)
         {
