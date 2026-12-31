@@ -796,6 +796,19 @@ def ownModel (found e : Ty) : B Bool := do
   | .assoc key _ [r] => if (← read).w.lang.get? "model" == some key then unify found r else return false
   | _ => return false
 
+/-- Whether `e` is written as a name: a place, or `model!` or `final!` of
+one. -/
+partial def writtenName (e : Nat) : B Bool := do
+  let f ← file
+  match f.kind e with
+  | "PathExpr" | "ModelExpr" | "FinalExpr" => return true
+  | "FieldExpr" | "IndexExpr" | "DerefExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
+    if (← get).steps.contains e then return true
+    match (f.nodes e)[0]? with
+    | some i => writtenName i
+    | none => return false
+  | _ => return false
+
 /-- What an expression is found to be, against what it is expected to be
 (`P0200`). An expression that does not return agrees with any. -/
 partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
@@ -824,7 +837,15 @@ partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   if logic && (← intAtNat found e) && (← read).w.lang.contains "int.to_nat" then return
   if (← unify found e) then return
   if (← ownModel found e) then return
-  if logic && (← standsFor found e) then return
+  if logic && (← standsFor found e) then
+    -- what is written decides what is captured: a plain name is the model,
+    -- also where a snapshot is expected (`logic.capture.written`)
+    if let .snap _ := ← shallow e then
+      let plain := match ← shallow found with
+        | .snap _ | .var _ | .error | .unknown => false
+        | _ => true
+      if plain && (← writtenName n) then report "P0200" n
+    return
   report "P0200" n
 
 /-- Check logical code. -/
@@ -6020,6 +6041,37 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     return .error
   | _ => methodOn n recv rt name exp
 
+/-- Whether `t` declares a logic method `name` whose receiver takes a plain
+name: `self` or `self: ModelOf<Self>`. -/
+partial def hasPlainLogicMethod (t : Ty) (name : String) : B Bool := do
+  let w := (← read).w
+  let among := match ← shallow t with
+    | .adt key _ => ((w.methods[key]?).getD #[]) ++ ((w.ifaceMethods[key]?).getD #[])
+    | .int integer => ((w.intMethods[integer]?).getD #[]) ++ ((w.intIfaceMethods[integer]?).getD #[])
+    | _ => #[]
+  return among.any fun i =>
+    let sig := w.fns[i]!
+    let takesSnapshot := match sig.writtenReceiver with
+      | some (.snap _) => true
+      | _ => false
+    sig.name == name && sig.logic && sig.receiver.isSome && !takesSnapshot
+
+/-- The model of `t` where a call in logical code finds `name` there and not
+on `t` itself; `t` otherwise. A run-time method is no candidate. -/
+partial def modelWithMethod (t : Ty) (name : String) : B Ty := do
+  -- what the compiler gives a sequence or a float stays theirs
+  let builtin := match ← shallow t with
+    | .array .. | .slice _ | .str => name == "len" || name == "update" || name == "splice"
+    | .float _ => name == "to_bits"
+    | _ => false
+  if builtin || (← hasPlainLogicMethod t name) then return t
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return t
+  let some m := modelMember w model | return t
+  let projected ← resolvedType (.assoc model m [t])
+  if projected != t && (← hasPlainLogicMethod projected name) then return projected
+  return t
+
 /-- `x.m(..)` with `m` a method of the type `rt`, that of `x` or of what it
 leads to. -/
 partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) : B Ty := do
@@ -6029,6 +6081,15 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   -- receiver is itself a snapshot. Never unwrap it as a runtime owner.
   if (← get).logic then
     if let .snap owner := rt then
+      -- on a type parameter, the method of a bound that takes a snapshot
+      if owner matches .param _ | .assoc .. then
+        let candidates ← boundMembers owner name
+        if candidates.size == 1 then
+          let (i,bound) := candidates[0]!
+          let sig := w.fns[i]!
+          if sig.logic && sig.receiver.isSome then
+            if let some (.snap _) := sig.writtenReceiver then
+              return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
       if let .adt key _ := owner then
         let own := (w.methods[key]?).getD #[]
         let choices ← concreteMembers owner name own #[]
@@ -6040,6 +6101,9 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
         unknownArgs n
         report (if choices.size > 1 then "P0219" else "P0203") ((f.child n "Ident").getD n)
         return .error
+  -- the model's method, where the value's type has no logic method that
+  -- takes what is written (`logic.method.lookup`)
+  let rt ← if (← get).logic then modelWithMethod rt name else pure rt
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false
