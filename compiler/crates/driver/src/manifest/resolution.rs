@@ -365,6 +365,8 @@ impl Resolution {
                 before: lock.cargo.as_ref(),
                 lock: &lock.path,
                 cache_root: &cache_root,
+                target: options.platform.triple(),
+                whole_target: options.target == options.platform.target(),
                 locked: options.locked,
                 offline: options.offline,
                 refresh: options.refresh_sources,
@@ -389,7 +391,7 @@ impl Resolution {
         let rust = cargo.map(|crates| {
             let packages = graph.packages.iter();
             let packages = packages.map(|(path, m)| (path.clone(), !m.rust.is_empty()));
-            crate::rust_bridge::Bridge::new(crates, packages.collect())
+            crate::rust_bridge::Bridge::new(crates, packages.collect(), &options)
         });
         for (path, metadata) in graph.packages {
             if let Some(version) = metadata.lock_record.version {

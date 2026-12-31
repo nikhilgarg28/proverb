@@ -14,6 +14,7 @@
 //! - `views`: one package for each set of Rust crates that a crate lists
 //! - `lib`: the built library
 
+use crate::build_options::Options;
 use crate::manifest::{bad, rust_crates};
 use crate::pipeline::{Failure, Result};
 use proverb_syntax::lex::lex;
@@ -33,6 +34,12 @@ const HEAD: &str = "manifest-version = 1\n[package]\nname = \"rust\"\nversion = 
 pub struct Bridge {
     pub folder: PathBuf,
     crates: Crates,
+    /// The platform to build for, if it isn't just this machine, and flags of
+    /// rustc for it.
+    target: Option<&'static str>,
+    /// What rustc calls the static library there.
+    library: &'static str,
+    flags: String,
     /// The manifests of all packages, and whether each lists Rust crates.
     packages: Vec<(PathBuf, bool)>,
     made: OnceCell<Option<Made>>,
@@ -49,9 +56,26 @@ pub struct Made {
 }
 
 impl Bridge {
-    pub fn new(crates: Crates, packages: Vec<(PathBuf, bool)>) -> Self {
+    pub fn new(crates: Crates, packages: Vec<(PathBuf, bool)>, options: &Options) -> Self {
+        let triple = options.platform.triple();
+        let cpu = options.target_cpu.map(|cpu| cpu.name());
+        let ours = triple == proverb_target::Platform::host().triple() && cpu.is_none();
+        let mut folder = crates.folder.join("bridge");
+        if !ours {
+            folder.push(match cpu {
+                Some(cpu) => format!("{triple}-{cpu}"),
+                None => triple.into(),
+            });
+        }
         Self {
-            folder: crates.folder.join("bridge"),
+            folder,
+            target: (!ours).then_some(triple),
+            library: if triple.ends_with("-msvc") {
+                "proverb_rust_shim.lib"
+            } else {
+                "libproverb_rust_shim.a"
+            },
+            flags: cpu.map_or_else(String::new, |cpu| format!("-Ctarget-cpu={cpu}")),
             crates,
             packages,
             made: OnceCell::new(),
@@ -199,6 +223,14 @@ impl Bridge {
             .args(["rustc", "--quiet", "--release", "--offline", "--lib", "-p"])
             .arg(package)
             .current_dir(&self.folder);
+        if let Some(target) = self.target {
+            command.args(["--target", target]);
+            if !self.flags.is_empty() {
+                // Only for this platform, so not for build scripts and macros.
+                let name = target.to_uppercase().replace(['-', '.'], "_");
+                command.env(format!("CARGO_TARGET_{name}_RUSTFLAGS"), &self.flags);
+            }
+        }
         command
     }
 
@@ -294,7 +326,11 @@ impl Bridge {
             return Err(failure);
         }
         // A program is linked again if the name changes, so it has the content.
-        let library = folder.join("target/release/libproverb_rust_shim.a");
+        let library = folder
+            .join("target")
+            .join(self.target.unwrap_or_default())
+            .join("release")
+            .join(self.library);
         let known = folder.join("lib/known.txt");
         let now = stamp(&library);
         let old = fs::read_to_string(&known).unwrap_or_default();

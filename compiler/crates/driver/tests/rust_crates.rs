@@ -309,3 +309,21 @@ fn the_version_of_rust_is_checked() {
     let output = without(&[]);
     assert!(output.status.success(), "{}", said(&output));
 }
+
+#[test]
+fn rust_is_built_for_the_target_of_the_program() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
+    f.rust("app/rust", "helpers", "");
+    for (options, why) in [
+        // an installed Rust seldom has this one
+        (
+            ["--target", "riscv64gc-unknown-linux-musl"],
+            "has no standard library for riscv64gc-unknown-linux-musl",
+        ),
+        (["--pointer-width", "32"], "without --pointer-width"),
+    ] {
+        let output = f.command(&options).output().unwrap();
+        assert!(!output.status.success());
+        assert!(said(&output).contains(why), "{}", said(&output));
+    }
+}

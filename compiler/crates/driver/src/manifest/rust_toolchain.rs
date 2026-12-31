@@ -13,15 +13,15 @@ pub const VERSION: &str = "1.101.0";
 /// The folder of that version on Rust's own server.
 const FROM: &str = "https://static.rust-lang.org/dist/2026-12-24";
 const PARTS: [&str; 3] = ["rustc", "cargo", "rust-std"];
-/// The SHA-256 of the archive of each part, from Rust's
-/// `channel-rust-1.101.0.toml`. They change with `VERSION`.
-const HASHES: [(&str, [&str; 3]); 4] = [
+/// The SHA-256 of the archives of rustc and Cargo, from Rust's
+/// `channel-rust-1.101.0.toml`, for the platforms that Proverb runs on.
+/// They change with `VERSION`.
+const HASHES: [(&str, [&str; 2]); 4] = [
     (
         "aarch64-apple-darwin",
         [
             "0c596470f1666ff106db0f1b62d4b1e5dc7e98d4be8f021fafdbcd7844c1b6b1",
             "2ad3d4c41d9fef6d9624deae449940bfe8a4506e295bac6ede68b630a43235a6",
-            "8a3fc16199a2e813da225c32db97f95b532933fadd78172784fc2fb8fda4d879",
         ],
     ),
     (
@@ -29,7 +29,6 @@ const HASHES: [(&str, [&str; 3]); 4] = [
         [
             "8d91e7adbff6cbdbdbe5e6a6520f1b6ac6296ed39e4bcb3d3372d6058b5111e3",
             "f53800a4532f73440b9371528cdc75131ba66f878b5e085f999d21bab70cb794",
-            "bba247a662899582e62bef41e59aaa21d2d2bac51f23143add845464de280b6c",
         ],
     ),
     (
@@ -37,7 +36,6 @@ const HASHES: [(&str, [&str; 3]); 4] = [
         [
             "497c0839ffd7eefce34383e5f49b4eaed0d5b628f07dbf2d83949973210fae56",
             "ce12b77796b5b23e6acde90bf349c5b60784eafedbcbfbcf49c45de8b8335cdc",
-            "fe004d41e7f51c02ab140c5f1e0ce0fbed7a35d616a5161db7d412411ac8e639",
         ],
     ),
     (
@@ -45,13 +43,22 @@ const HASHES: [(&str, [&str; 3]); 4] = [
         [
             "2a86197efb0e64a15d660a7ac3b0cd9692ce587dde46b312fa382ced6e815a80",
             "c7dba92f269b2f21f8fb0d3448c1eb2dbc09c00e898c4eada52cf97b3fe965db",
-            "d6bdb326c46870974f3fdadc990a6ee6aeba72214a9c640d9a4b1025a5f8d9ee",
         ],
     ),
 ];
+/// The same of `rust-std`, for every platform that it exists for.
+const STD: &str = include_str!("rust_std.txt");
+
+fn std_hash(platform: &str) -> Option<&'static str> {
+    let mut lines = STD.lines().filter_map(|line| line.split_once(' '));
+    lines
+        .find(|(name, _)| *name == platform)
+        .map(|(_, hash)| hash)
+}
 
 /// The folder of the Rust to use, and the platform that it runs on.
-pub fn find(root: &Path, offline: bool) -> Result<(PathBuf, String)> {
+/// It has the standard library for `target` too.
+pub fn find(root: &Path, target: &str, offline: bool) -> Result<(PathBuf, String)> {
     if let Some(folder) = std::env::var_os("PROVERB_RUST") {
         let folder = PathBuf::from(folder);
         let host = check(&folder).map_err(|why| {
@@ -65,6 +72,16 @@ pub fn find(root: &Path, offline: bool) -> Result<(PathBuf, String)> {
             );
             failure
         })?;
+        if !has_std(&folder, target) {
+            let mut failure = bad(
+                root,
+                format!("the Rust in PROVERB_RUST has no standard library for {target}"),
+            );
+            failure.help = format!(
+                "`rustup target add {target}` adds it, or unset PROVERB_RUST and Proverb downloads its own."
+            );
+            return Err(failure);
+        }
         return Ok((folder, host));
     }
     let platform = format!(
@@ -78,26 +95,49 @@ pub fn find(root: &Path, offline: bool) -> Result<(PathBuf, String)> {
     );
     let home = cache_home(root)?.join("rust");
     let folder = home.join(format!("{VERSION}-{platform}"));
-    if !folder.is_dir() {
-        let refused = |why: &str| {
-            let mut failure = bad(
-                root,
-                format!("this program uses Rust crates, which need Rust {VERSION}, and {why}"),
-            );
-            failure.help = "Set PROVERB_RUST to the folder of an installed one, which \
-                            `rustc --print sysroot` prints."
-                .into();
-            failure
-        };
-        let Some((_, hashes)) = HASHES.iter().find(|(name, _)| *name == platform) else {
-            return Err(refused(&format!("Proverb has no download for {platform}")));
-        };
+    let refused = |why: &str| {
+        let mut failure = bad(
+            root,
+            format!("this program uses Rust crates, which need Rust {VERSION}, and {why}"),
+        );
+        failure.help = "Set PROVERB_RUST to the folder of an installed one, which \
+                        `rustc --print sysroot` prints."
+            .into();
+        failure
+    };
+    let no_std = |target: &str| refused(&format!("Rust has no standard library for {target}"));
+    let get = |parts: &[(&str, &str, &str)], add: &dyn Fn(&Path) -> std::io::Result<()>| {
         if offline {
             return Err(refused("--offline forbids its download"));
         }
-        eprintln!("Downloading Rust {VERSION} for the Rust crates of this program");
-        install(&home, &folder, &platform, hashes, download)
-            .map_err(|why| refused(&format!("its download failed: {why}")))?;
+        install(&home, parts, add, download)
+            .map_err(|why| refused(&format!("its download failed: {why}")))
+    };
+    if !folder.is_dir() {
+        let Some((_, [rustc, cargo])) = HASHES.iter().find(|(name, _)| *name == platform) else {
+            return Err(refused(&format!("Proverb has no download for {platform}")));
+        };
+        let std = std_hash(&platform).ok_or_else(|| no_std(&platform))?;
+        let parts = [rustc, cargo, std];
+        let parts: Vec<_> = PARTS.iter().zip(parts).collect();
+        let parts: Vec<_> = parts
+            .iter()
+            .map(|(part, hash)| (**part, &*platform, *hash))
+            .collect();
+        if !offline {
+            eprintln!("Downloading Rust {VERSION} for the Rust crates of this program");
+        }
+        get(&parts, &|made| place(made, &folder))?;
+    }
+    if !has_std(&folder, target) {
+        let hash = std_hash(target).ok_or_else(|| no_std(target))?;
+        if !offline {
+            eprintln!("Downloading Rust's standard library for {target}");
+        }
+        let inside = Path::new("lib/rustlib").join(target);
+        get(&[("rust-std", target, hash)], &|made| {
+            place(&made.join(&inside), &folder.join(&inside))
+        })?;
     }
     check(&folder).map_err(|why| {
         let mut failure = bad(&folder, format!("Proverb's own Rust doesn't run: {why}"));
@@ -124,13 +164,24 @@ fn check(folder: &Path) -> std::result::Result<String, String> {
         .ok_or_else(|| "rustc names no host".into())
 }
 
-/// Put the parts together beside `folder`, and move them there at the end, so
-/// that `folder` is never half made. Another process may do the same.
+fn has_std(folder: &Path, target: &str) -> bool {
+    folder.join("lib/rustlib").join(target).is_dir()
+}
+
+/// Move what is made to where it belongs, unless another process was faster.
+fn place(made: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::rename(made, to) {
+        Err(error) if !to.is_dir() => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Unpack parts, each with its platform and hash, into one new folder below
+/// `home`, and give that to `add`, so that nothing is ever half made.
 fn install(
     home: &Path,
-    folder: &Path,
-    platform: &str,
-    hashes: &[&str; 3],
+    parts: &[(&str, &str, &str)],
+    add: impl Fn(&Path) -> std::io::Result<()>,
     get: impl Fn(&str, &Path) -> std::result::Result<(), String> + Sync,
 ) -> std::result::Result<(), String> {
     let said = |error: std::io::Error| error.to_string();
@@ -141,26 +192,31 @@ fn install(
         .map_err(said)?;
     let made = work.path().join("rust");
     fs::create_dir(&made).map_err(said)?;
-    let name = |part: &str| format!("{part}-{VERSION}-{platform}.tar.gz");
+    let name =
+        |(part, platform, _): &(&str, &str, &str)| format!("{part}-{VERSION}-{platform}.tar.gz");
     std::thread::scope(|scope| {
-        let parts = PARTS.map(|part| {
-            let archive = work.path().join(name(part));
-            let get = &get;
-            scope.spawn(move || get(&name(part), &archive))
-        });
-        parts
+        let threads: Vec<_> = parts
+            .iter()
+            .map(|part| {
+                let (name, get) = (name(part), &get);
+                let archive = work.path().join(&name);
+                scope.spawn(move || get(&name, &archive))
+            })
+            .collect();
+        threads
             .into_iter()
             .try_for_each(|part| part.join().expect("a download doesn't panic"))
     })?;
     // Nothing is unpacked before all of it is known to be right.
-    for (part, hash) in PARTS.iter().zip(hashes) {
+    for part in parts {
+        let hash = part.2;
         let file = File::open(work.path().join(name(part))).map_err(said)?;
         let found = proverb_package::sha256_reader(file).map_err(said)?;
         if found != format!("sha256:{hash}") {
             return Err(format!("{} has {found}, not sha256:{hash}", name(part)));
         }
     }
-    for part in PARTS {
+    for part in parts {
         // An archive has `<name>/<component>/bin/..`, beside an installer.
         let output = Command::new("tar")
             .arg("-xzf")
@@ -175,10 +231,7 @@ fn install(
             return Err(format!("tar can't unpack {}: {}", name(part), why.trim()));
         }
     }
-    match fs::rename(&made, folder) {
-        Err(error) if !folder.is_dir() => Err(error.to_string()),
-        _ => Ok(()),
-    }
+    add(&made).map_err(said)
 }
 
 fn download(name: &str, to: &Path) -> std::result::Result<(), String> {
@@ -234,40 +287,53 @@ mod tests {
     #[test]
     fn the_parts_come_together_only_if_all_are_right() {
         let from = tempfile::tempdir().unwrap();
-        let hashes = archives(from.path());
+        let sums = archives(from.path());
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("made");
         let copy = |name: &str, to: &Path| {
             let copied = fs::copy(from.path().join(name), to);
             copied.map(drop).map_err(|error| error.to_string())
         };
-        let good = [&*hashes[0], &*hashes[1], &*hashes[2]];
-        let bad = [good[0], good[1], good[0]];
-        let why = install(home.path(), &folder, "here", &bad, copy).unwrap_err();
+        let parts = |platform, hashes: [usize; 3]| {
+            let hashes = hashes.map(|i| &*sums[i]);
+            [0, 1, 2].map(|i| (PARTS[i], platform, hashes[i]))
+        };
+        let add = |made: &Path| place(made, &folder);
+        let why = install(home.path(), &parts("here", [0, 1, 0]), add, copy).unwrap_err();
         assert!(
             why.contains("rust-std-") && why.contains("not sha256:"),
             "{why}"
         );
-        let why = install(home.path(), &folder, "there", &good, copy).unwrap_err();
+        let why = install(home.path(), &parts("there", [0, 1, 2]), add, copy).unwrap_err();
         assert!(why.contains("No such file"), "{why}");
         // Nothing stays of what failed.
         assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 
-        install(home.path(), &folder, "here", &good, copy).unwrap();
+        install(home.path(), &parts("here", [0, 1, 2]), add, copy).unwrap();
         for part in PARTS {
             let file = folder.join("bin").join(part);
             assert_eq!(fs::read_to_string(file).unwrap(), part);
         }
         assert!(!folder.join("install.sh").exists());
         // A second process that comes later changes nothing.
-        install(home.path(), &folder, "here", &good, copy).unwrap();
+        install(home.path(), &parts("here", [0, 1, 2]), add, copy).unwrap();
         assert_eq!(fs::read_dir(home.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn every_hash_is_one() {
-        for hash in HASHES.iter().flat_map(|(_, hashes)| hashes) {
+        let own = HASHES.iter().flat_map(|(_, hashes)| hashes.iter().copied());
+        let all: Vec<_> = own
+            .chain(STD.lines().filter_map(|l| Some(l.split_once(' ')?.1)))
+            .collect();
+        assert_eq!(all.len(), 2 * HASHES.len() + STD.lines().count());
+        for hash in all {
             assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
         }
+        assert!(
+            HASHES
+                .iter()
+                .all(|(platform, _)| std_hash(platform).is_some())
+        );
     }
 }

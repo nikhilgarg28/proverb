@@ -192,6 +192,10 @@ pub struct Request<'a> {
     pub lock: &'a Path,
     pub before: Option<&'a Table>,
     pub cache_root: &'a Path,
+    /// The platform to build for, as rustc names it.
+    pub target: &'a str,
+    /// Whether no option changes a fact of that platform.
+    pub whole_target: bool,
     pub locked: bool,
     pub offline: bool,
     pub refresh: bool,
@@ -203,7 +207,14 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     if packages.iter().all(|package| package.entries.is_empty()) {
         return Ok(None);
     }
-    let (toolchain, host) = rust_toolchain::find(request.root, request.offline)?;
+    if !request.whole_target {
+        return Err(bad(
+            request.root,
+            "this program uses Rust crates, which need a target that rustc knows. Use --target \
+             without --pointer-width or --endian",
+        ));
+    }
+    let (toolchain, _) = rust_toolchain::find(request.root, request.target, request.offline)?;
     let cargo = toolchain.join("bin/cargo");
     let folder = request.cache_root.join("rust");
     let members = write_workspace(packages, &folder)?;
@@ -234,7 +245,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
             "--format-version",
             "1",
             "--filter-platform",
-            &host,
+            request.target,
         ])
         .current_dir(&folder);
     for (flag, on) in [("--locked", request.locked), ("--offline", request.offline)] {
