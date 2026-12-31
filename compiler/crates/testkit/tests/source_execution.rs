@@ -2089,3 +2089,33 @@ fn trait_value_patterns_preserve_the_opened_evidence() {
 fn trait_values_with_associated_outputs() {
     assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
 }
+
+#[test]
+fn three_disjoint_large_locals_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-three.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_break_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-break.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_continue_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-continue.prvb"));
+}
+
+#[test]
+fn a_large_local_read_on_an_early_return_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-return.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_question_mark_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-try.prvb"));
+}
+
+#[test]
+fn large_locals_dropped_at_exits_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
+}
