@@ -216,16 +216,28 @@ message for type 129 says "unknown record type 4294967169". The port says 129.
 
 ## Chunk 5: the LRU cache
 
-`util/cache.cc`. The hash table, the two lists and the reference counts are in
-`util/cache.prvb`. C++ keeps the key, value and deleter of each entry, and holds
-each shard's `port::Mutex` around every call. Entries are slots of a vector and
-the lists link slot numbers, checked against the length on each use.
+`util/cache.cc`. The hash table, the two lists, the reference counts and each
+shard's lock are in `util/cache.prvb`. A shard is a struct with a
+`Mutex<LruCache>`, and every call from C++ takes the lock in a `using` block, so
+the data can't be reached without it. C++ keeps the key, value and deleter of
+each entry and has no lock of its own for the shards. Entries are slots of a
+vector and the lists link slot numbers, checked against the length on each use.
 
 LevelDB's tests pass. `compare/cache_trace.cc`, run against LevelDB with and
 without the change, does 1.5 million random inserts, lookups, releases, erases
 and capacity changes and prints the same trace (449,774 deletions, same order).
-With 20,000 keys and one thread it is slower: about 120 ns against 100 ns for a
-lookup and release, and 195 ns against 160 ns for an insert and release.
+
+Times on a 4-core machine, in ns, medians of runs that differ by up to 20%:
+
+| one thread, 20,000 keys | original | C++ holds the lock | Proverb's `Mutex` |
+|---|---|---|---|
+| lookup and release | 107 | 133 | 117 |
+| insert and release | 173 | 213 | 203 |
+
+`compare/cache_threads.cc` has several threads look up, insert and erase at once.
+With 1, 4 and 8 threads an operation takes 166, 892 and 2,080 ns in the original,
+231, 1,143 and 2,550 ns with the C++ lock around Proverb, and 155, 928 and
+1,870 ns with Proverb's `Mutex`.
 
 Not proved: that the lists and counts are right. A wrong slot number stops the
 program instead of reading freed memory. Releasing a handle twice is still C++'s
@@ -255,6 +267,8 @@ and prove little.
 - **`Status`.** Errors go back as a number or a `bool`, and C++ makes the
   `Status` from it.
 - **Threads, locks and atomics.** Six files, with 45% of the code, need them.
+  `Mutex` now exists, and the cache uses it. There are no condition variables
+  yet, and no atomic pointers in place.
 
 ## What Proverb lacked
 
