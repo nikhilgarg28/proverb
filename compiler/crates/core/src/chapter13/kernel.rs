@@ -5507,14 +5507,16 @@ impl<'p> Kernel<'p> {
 
     /// The logical variables a type parameter of that name with those
     /// bounds brings into `L` (`core.check.trait`): what `open` adds for
-    /// each type it binds (`core.any.kernel`).
+    /// each type it binds (`core.any.kernel`). They are read in the scope of
+    /// the body that opens it: a bound may name the function's type
+    /// parameters and the types opened with it.
     pub fn type_var_context(
         &self,
         st: &mut Store,
         v: &str,
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
-        self.scoped(vec![TyParam {
+        let opened = TyParam {
             any_level: false,
             name: Name::new(v),
             r#const: false,
@@ -5524,9 +5526,11 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
             maybe_foreign: false,
-        }])
-        .find_scope_context(st)
-        .0
+        };
+        let others = self.scope.iter().filter(|p| p.name != opened.name);
+        self.scoped(std::iter::once(&opened).chain(others).cloned().collect())
+            .find_scope_context(st, std::slice::from_ref(&opened))
+            .0
     }
 
     /// Whether the static `name` is a `static mut`, whose storage the program
@@ -7224,7 +7228,11 @@ impl<'p> Kernel<'p> {
 
     /// The model type of a type argument, as a term; a type whose
     /// declaration names no model, or that holds one, is seen by its
-    /// snapshot type.
+    /// snapshot type. One that has neither at any arguments, such as a
+    /// function, is seen by a stand-in: no proposition speaks about a value
+    /// of it (`modelOrStandIn`). One that may have them once the type
+    /// parameters it names are known has no model type yet: a stand-in for
+    /// it would let a law about another type count for this one.
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_image_within(st, &Within::TOP, t)
     }
@@ -7234,8 +7242,44 @@ impl<'p> Kernel<'p> {
             Some(m) => m,
             None => match self.shape_within(st, at, t) {
                 Some(s) => s.as_type(st),
+                None if self.may_gain_model(st, at, t) => {
+                    mk::unrepresented(st, "the model type of an associated type")
+                }
                 None => c(st, "Nat", &[]),
             },
+        }
+    }
+
+    /// Whether `t`, which has no model and no snapshot type here, may have
+    /// one at the types its parameters stand for (`mayGainModel`).
+    fn may_gain_model(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> bool {
+        let t = self.norm_ty(st, t);
+        self.has_unnamed_assoc(st, at, &t)
+    }
+
+    /// Whether some part of `t` is an associated type that has no snapshot
+    /// type here: one of a type out of scope, or of another associated type
+    /// (`Ty.hasUnnamedAssoc`).
+    fn has_unnamed_assoc(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> bool {
+        let mut any = |ts: &[Ty]| ts.iter().any(|t| self.has_unnamed_assoc(st, at, t));
+        match t {
+            Ty::Assoc { args, .. } => any(args) || self.shape_within(st, at, t).is_none(),
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Slice { elem: t }
+            | Ty::Array { elem: t, .. } => self.has_unnamed_assoc(st, at, t),
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::Named { args, .. } => any(args),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                any(params) || self.has_unnamed_assoc(st, at, ret)
+            }
+            Ty::Any { binders, body, .. } => {
+                binders
+                    .iter()
+                    .any(|b| b.0.iter().any(|(_, args)| any(args)))
+                    || self.has_unnamed_assoc(st, at, body)
+            }
+            _ => false,
         }
     }
 
@@ -7711,7 +7755,7 @@ impl<'p> Kernel<'p> {
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let (entries, level_params) = self.find_scope_context(st);
+        let (entries, level_params) = self.find_scope_context(st, &self.scope);
         let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
@@ -7863,7 +7907,13 @@ impl<'p> Kernel<'p> {
         super::levels::instantiate(st, t.interface, &us)
     }
 
-    fn find_scope_context(&self, st: &mut Store) -> (Vec<(String, LogicalTy)>, u32) {
+    /// The variables of `params`, which are all in scope. What their bounds
+    /// say is read where the whole scope is known (`scopeContextOf`).
+    fn find_scope_context(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+    ) -> (Vec<(String, LogicalTy)>, u32) {
         let vars = self.level_vars(st);
         let levels = |st: &mut Store, x: &str| {
             let Some(i) = vars.iter().position(|v| v == x) else {
@@ -7875,11 +7925,11 @@ impl<'p> Kernel<'p> {
             })
         };
         let mut out = vec![];
-        for a in self.scope.iter().filter(|a| a.r#const) {
+        for a in params.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
         }
         let mut dicts = vec![];
-        for a in self.scope.iter().filter(|a| !a.r#const) {
+        for a in params.iter().filter(|a| !a.r#const) {
             let us = levels(st, &a.name);
             out.extend(type_var_context(st, self.usize(), &a.name, us));
             let me = Ty::Param { name: a.name };

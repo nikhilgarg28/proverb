@@ -2027,13 +2027,31 @@ def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
 
+/-- Whether some part of `T` is an associated type that `named` gives no
+variable: one of a type out of scope, or of another associated type. -/
+partial def Ty.hasUnnamedAssoc (named : Ty → Bool) (T : Ty) : Bool :=
+  let go := Ty.hasUnnamedAssoc named
+  match T with
+  | .assoc _ _ ts _ _ => !named T || ts.any go
+  | .ptr t | .static t | .slice t | .array t _ => go t
+  | .tuple ts _ | .named _ ts _ _ => ts.any go
+  | .fnPtr _ ps r | .externFn _ ps r => ps.any go || go r
+  | .any bs _ body => bs.any (fun b => b.1.any fun e => e.2.any go) || go body
+  | _ => false
+
 /-- The model type of a type argument: its model, else its snapshot type,
 else a stand-in, for a type that proofs can't describe, such as a function.
-No proposition speaks about a value of it. -/
-def modelOrStandIn (model : Option KTm) (shape : Option Shape) : KTm :=
-  match model with
-  | some m => m
-  | none => (shape.map Shape.asType).getD (.const "Nat" [])
+No proposition speaks about a value of it. The stand-in is for a type that
+has neither at any arguments. One that `mayGain` them, once the type
+parameters it names are known, has no model type yet: a stand-in for it
+would let a law about another type count for this one. -/
+def modelOrStandIn (model : Option KTm) (shape : Option Shape) (mayGain : Unit → Bool) : KTm :=
+  match model, shape with
+  | some m, _ => m
+  | none, some s => s.asType
+  | none, none =>
+    if mayGain () then .unrepresented "the model type of an associated type"
+    else .const "Nat" []
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -2671,6 +2689,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
   let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+    fun _ => mayGainModel P (shapeWithin P fuel) T
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
       (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
@@ -2797,6 +2816,7 @@ partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm 
         let evs := evidenceFor typeParams es
         let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
         let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+          fun _ => mayGainModel P (shapeWithin P fuel) T
         let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
         let σ := typeTerms P image model read types typeParams evs ++
           (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
@@ -3352,6 +3372,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         apps (c "Layout.package") [max, key, go (depth - 1) body]
   go fuel T
 
+/-- Whether `T`, which has no model and no snapshot type here, may have one
+at the types its parameters stand for: some associated type in it has no
+snapshot type (`modelOrStandIn`). -/
+partial def mayGainModel (P : Program) (shape : Ty → Option Shape) (T : Ty) : Bool :=
+  (normTy P T).hasUnnamedAssoc fun U => (shape U).isSome
+
 /-- The snapshot type of `T`, which `shape` finds, as a term. -/
 partial def imageWith (P : Program) (shape : Ty → Option Shape) (T : Ty) : KTm :=
   match shape T with
@@ -3402,6 +3428,7 @@ where
   number (n : KTm) : KTm := value {} (c "Nat") n
   image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
   model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+    fun _ => mayGainModel P (shapeWithin P fuel) T
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3877,6 +3904,7 @@ declaration names no model, or that holds one, is seen by its snapshot
 type, and one that has neither by a stand-in. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
   modelOrStandIn (modelOfTy P fuel T) (shapeOfTy P fuel T)
+    fun _ => mayGainModel P (shapeOfTy P fuel) T
 
 def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 
@@ -3976,14 +4004,16 @@ ones first, since a bound may name one, in a type or an index; then those of
 every type parameter and its bounds' associated types; and then the bounds'
 dictionaries, whose types may name any of them. A bound's interface is at its
 associated types: the variables of each, or, where the bound binds it
-(`N = U`), `U`'s model type. -/
-def scopeContext (P : Program) : List (String × KTy) :=
+(`N = U`), `U`'s model type. `ps` are the parameters whose variables are
+asked for, all of them in scope: what their bounds say is read where the
+whole scope is known, so a bound may name the other parameters. -/
+def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
   let vars := P.levelVars
   let sortOf (x : String) : ProofKernel.Univ :=
     if vars.contains x then .param (vars.idxOf x) else 1
   let context (x : String) := typeVarContext P.maxSize x (sortOf x) (sortOf (modelName x))
-  let consts := (P.scope.filter (·.const)).flatMap (constVarContext P ·.name)
-  let scope := (P.scope.filter (!·.const)).map fun a => (a, boundSlots P a)
+  let consts := (ps.filter (·.const)).flatMap (constVarContext P ·.name)
+  let scope := (ps.filter (!·.const)).map fun a => (a, boundSlots P a)
   let indexTys (a : TyParam) (t : TraitDecl) (b : Bound) (N : String) : List Ty :=
     P.assocIndexTys t N (.param a.name) b.args
       (P.broughtEv a (boundsEv [a]) (Bound.isAt b.trait b.args))
@@ -4020,6 +4050,9 @@ def scopeContext (P : Program) : List (String × KTy) :=
           .ty (P.interfaceAt t (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
       | none => []
   consts ++ types ++ dicts
+
+/-- The logical variables of the whole scope (`scopeContextOf`). -/
+def scopeContext (P : Program) : List (String × KTy) := scopeContextOf P P.scope
 
 /-! ## Lowering to the kernel -/
 
@@ -5098,7 +5131,11 @@ def logic (P : Program) : Logic KTm KTy where
   mentionsFinal A := A.anyVar isFinal
   occurs x A := A.anyVar (· == x)
   occursTm x t := t.anyVar (· == x)
-  typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
+  -- in the scope of the body that opens it: a bound may name the function's
+  -- type parameters and the types opened with it
+  typeVarContext v bounds :=
+    let p : TyParam := { name := v, bounds }
+    scopeContextOf { P with scope := p :: P.scope.filter (·.name != v) } [p]
   conv L _ A B := accepted (convertible P L A B) = true
   same L a b := accepted (sameIn P L a b) = true
   convTy L _ T U := convTyIn P L T U
@@ -6185,9 +6222,13 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
-/-- `FnChecks` for a function of the program, decided. -/
-def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
+/-- `FnChecks` for a function of the program, decided. The types that the
+body opens are in scope in all of it, so each has a name of its own
+(`core.any.open`): two of one name would share their bounds. -/
+def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
   let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  unless (P.scope.map (·.name)).Nodup do
+    throw (err "core.any.open" "two types that a body opens have one name").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle

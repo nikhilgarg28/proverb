@@ -434,6 +434,72 @@ def standInCases : List TraitCase :=
   [ case_ "an implementation for a function pointer type" fnTy,
     case_ "an implementation for a tuple that holds a function pointer" (.tuple [fnTy, .bool]) ]
 
+/-- `trait Src { type Item; }`, and `trait One<M>`, whose law says that `M`
+has one value: `logic fn all(x: ModelOf<M>, y: ModelOf<M>) -> @(x === y);`. -/
+def srcTrait : TraitDecl :=
+  { name := "Src", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Item"] }
+def oneTrait : TraitDecl :=
+  { name := "One", params := ["M"]
+    interface := .lam (.sort 1) (.lam (.sort 1)
+      (.pi (.bound 0) (.pi (.bound 1) (apps (c "Eq" [1]) [.bound 2, .bound 1, .bound 0])))) }
+/-- `trait Far { type Next: Src; }` -/
+def farTrait : TraitDecl :=
+  { name := "Far", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Next"]
+    assocBounds := [("Next", { trait := "Src" })] }
+
+/-- A law of a bound is about the type that the bound names, also where the
+body can't tell which type that is (`core.check.trait`, `core.any.open`).
+Each program has a law of `One<U>` for some type `U` that depends on the
+function's type parameter, or on another opened type. The wrong ones use it
+as a law of all numbers, which would prove `0 === 1`. -/
+def openedBoundCases : List TraitCase :=
+  let T : Ty := .param "T"
+  let item (R : Ty) : Ty := .assoc "Src" "Item" [R] [] [.bound R 0 []]
+  let next : Ty := .assoc "Far" "Next" [T] [] [.bound T 0 []]
+  let one (U : Ty) : Bound := { trait := "One", args := [U] }
+  let numbers : KTy := .ty (apps (c "Eq" [1]) [c "Nat", .nat 0, .nat 1])
+  let wrong (law : String) : KTm := apps (v law) [.nat 0, .nat 1]
+  -- the law itself, about the values of the model type `M`
+  let law (M : KTm) : KTy := .ty (.pi M (.pi (M.lift 1 0) (apps (c "Eq" [1]) [M.lift 2 0, .bound 1, .bound 0])))
+  let ret (proof : KTm) : S := .ret (.const (.bool true)) [.term proof]
+  let opened (A : Ty) (names : List String) (proof : KTm) : S :=
+    .openAny (loc "d") A names [] <| .pack (loc "d") [] <| ret proof
+  let values (bounds : List (List (String × List Ty))) : Ty := .any (bounds.map (·, false)) [] .bool
+  let B (i : Nat) : Ty := .param (anyBinder 0 i)
+  let base : TraitCase :=
+    { name := "", traits := [srcTrait, oneTrait, farTrait], sig := callerSig, body := ret star, expect := "ok" }
+  let opens (A : Ty) (names : List String) (gives : KTy) (proof : KTm) : TraitCase :=
+    { base with
+      sig := { typeParams := [{ name := "T", bounds := ["Src"] }], params := [("d", .val, A)]
+               ret := .owned .bool, gives := [("pf", gives)] }
+      body := opened A names proof }
+  let far (gives : KTy) (proof : KTm) : TraitCase :=
+    { base with
+      sig := { typeParams := [{ name := "T", bounds := ["Far"] }, { name := "C", bounds := [one (item next)] }]
+               params := [], ret := .owned .bool, gives := [("pf", gives)] }
+      body := ret proof }
+  let ofItem : Ty := values [[("One", [item T])]]
+  let both : Ty := values [[("Src", [])], [("One", [item (B 0)])]]
+  [ { opens ofItem ["S"] (law (v (modelName (assocName "T" "Src" "Item")))) (v "S::One") with
+        name := "an opened type's law about an associated type of a parameter" },
+    { opens ofItem ["S"] numbers (wrong "S::One") with
+        name := "an opened type's law about an associated type of a parameter, used for numbers"
+        expect := "core.check.join" },
+    { opens both ["R", "S"] numbers (wrong "S::One") with
+        name := "an opened type's law about an associated type of another opened type, used for numbers"
+        expect := "core.check.join" },
+    { far (.ty (eq boolTy star star)) (refl boolTy star) with
+        name := "a law about an associated type of an associated type, not used" },
+    { far numbers (wrong "C::One") with
+        name := "a law about an associated type of an associated type, used for numbers"
+        expect := "core.check.join" },
+    { base with
+        name := "two types that a body opens, of one name"
+        sig := { params := [("d", .val, values [[("Src", [])]]), ("e", .val, values [[("Flag", [])]])], ret := .owned .bool }
+        body := .openAny (loc "d") (values [[("Src", [])]]) ["S"] [] <| .pack (loc "d") [] <|
+          .openAny (loc "e") (values [[("Flag", [])]]) ["S"] [] <| .pack (loc "e") [] <| retBool true
+        expect := "core.any.open" } ]
+
 /-- A bounded struct's instance (`core.check.instance`, `core.check.evidence`):
 `struct Held<T: Flag> { v: bool }` read at `Held<pair>`, its `Flag`
 evidence carried by the type. Core reads a bounded instance's fields and
@@ -1919,7 +1985,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+def traitCases : List TraitCase := openedBoundCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

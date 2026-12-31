@@ -1228,7 +1228,12 @@ its member's signature with `Self` and the trait's parameters replaced:
 its parameter and result types are the same, and each of its generic
 parameters, `needs` and `gives` entries converts to the member's under the
 entries before it, so an implementation may state its contract with logic
-fns unfolded ([gen.trait.contract](07-generics.md)). A bound
+fns unfolded ([gen.trait.contract](07-generics.md)). An associated type whose
+receiver is another associated type (`<<a as I>::N as J>::M`) has no such
+variables, so nothing is known of its model: a bound or a proof that names
+that model is not in the kernel's logic, and no proof uses it. Only a type
+that has no model at any arguments, such as a function, may stand in an
+interface's arguments without one. A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
 its receiver, arguments and associated types. A generic implementation's
