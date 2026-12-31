@@ -28,7 +28,7 @@ stays the same, and that everything a proof can say about the value stays true.
 
 **State of this draft.** It is a first version to read and comment on, and no fresh reader has reviewed it. Three small
 Lean models are proved, and a skip list with stand-ins for the trusted parts has run (see *What has been tried*). No
-`Mutex` has been built in this form.
+`Mutex` with the new type `PrimitiveCell` has been built, but a trial of one in place has run.
 
 ## Motivation
 
@@ -310,6 +310,16 @@ interrupt it, but reaches a cell only through a static, and what a static holds 
 - A skip list with its links inside an ordinary struct ran correctly on the C, Cranelift and LLVM backends, on one thread.
   With LLVM, lookups and scans took about as long as LevelDB's layout in C, inserts about 10% longer. It uses relaxed
   loads in some places, which this RFC refuses.
+- A `Mutex` with its word and its value inside the struct ran correctly on the three backends: moved between two uses,
+  lent twice at once, and locked by four threads. It reuses the proofs of the present lock, with stand-ins for the
+  cells' id and first rights. With LLVM, 50 million locks took 0.72 s against 0.68 s for the one in a heap block, and four threads with 2
+  million each 0.36 s against 0.30 s. Each is one run on a busy machine, so they show no more than that neither is far off.
+- The same `Mutex` compiled with `readonly` on its `&`, as for other types, gave a wrong result in a release build: a
+  function that read through one `&`, wrote through another and read again got the old value.
+- In that trial, `Copy` for a struct with the `Mutex` in it, `==` on it, and a constant of its type were refused.
+
+Not tried: transmute and byte views, which have no accepted rule yet, spare values, and proofs that may look inside the struct.
+Those still see a value that changes, since the trial has no type whose snapshot is an id.
 
 These are models of the rules, not proofs about the compiler, and they don't cover the C++ memory model's weak orders.
 
@@ -344,8 +354,7 @@ For the owner, with recommendations, in [issues/cells.md](../../issues/cells.md)
 2. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
 3. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
 
-Before this RFC can be accepted: a `Mutex` built this way; tests for copying, `==`, transmute,
-spare values and what LLVM is told; and an independent review.
+Before this RFC can be accepted: tests for transmute and spare values, and an independent review.
 
 Then the build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new
 form, before the present one is merged; statics; `Arc`'s count; the rest.
