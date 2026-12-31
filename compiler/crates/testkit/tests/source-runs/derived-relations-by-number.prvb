@@ -77,6 +77,30 @@ logic fn same_tree(a: Tree, b: Tree, h: @(a == b)) -> @(b === a) {
     _
 }
 
+// `==` isn't a `match` on a value whose variant isn't known, so a law that
+// states it as one takes each such value apart, with one arm
+logic fn as_a_match(a: Mark, h: @(a == Mark::None)) -> @(match a { Mark::None => true, _ => false }) {
+    match a {
+        _ => h,
+    }
+}
+
+logic fn as_two_matches(
+    a: Mark,
+    b: Mark,
+    h: @(a == b)
+) -> @(match a {
+    Mark::Low(x) => match b { Mark::Low(y) => x == y, _ => false },
+    Mark::High(x, m) => match b { Mark::High(y, n) => x == y && m == n, _ => false },
+    Mark::None => match b { Mark::None => true, _ => false },
+}) {
+    match a {
+        _ => match b {
+            _ => h,
+        },
+    }
+}
+
 logic fn itself(a: Tree) -> @(a == a) {
     <Tree as Equiv>::refl(a)
 }
