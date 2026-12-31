@@ -66,9 +66,11 @@ to that of a type the bounds fix them to; a hidden type of a trait value;
 a `Static` of any of these, since the parameter of `Static`'s own members may
 also be a slice or a text; and a trait value itself, whose layout is one for the same payload
 type under the same bounds. A type made of these has a layout computed from
-theirs. *(proposed, RFC 0219)* An enum is an exception where its layout depends on spare
-values that are not known, because a type or a const parameter isn't: its
-layout is not known either, and follows from no fact about their sizes and
+theirs. *(proposed, RFC 0219)* An enum without a `repr` is an exception. Its layout is not
+known if at least two of its variants are not known to be absent
+(`layout.enum.absent`), and it holds inline a part of which it is not known whether it
+has values, or which spare values it has. This is judged by that form alone. Such a layout is equal
+only to that of the same enum at the same arguments, and follows from no fact about sizes and
 alignments. `Option<NonZero<T>>` has 4 bytes for `u32`, and 8 for a struct of one
 `u32` that a program made `Zeroable`. No proof sees the order or the offsets of a type's fields. The
 compiler generates for every type an encoding of its runtime part into

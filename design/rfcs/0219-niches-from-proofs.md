@@ -39,7 +39,7 @@ struct Below<const N: u8> { n: u8, ok: @(n < N) }          // 246 for Below<10>
 ```
 
 A bound is a number, a constant, a const parameter, or arithmetic on these. It has the value that it has in the
-proposition, so nothing overflows. A bound over 2^128 isn't read, so that nobody has to compute `1 << 4_000_000_000`. These are not read:
+proposition, so nothing overflows. A bound over 2^128, or with a shift by more than 128, isn't read, so that nobody has to compute `1 << 4_000_000_000`. These are not read:
 
 | Proof field | Why |
 |---|---|
@@ -161,15 +161,16 @@ code does what RFC 0212 describes.
 
 ### How the kernel learns it
 
-The kernel need not trust the reader (`core.check.spare`). The declaration in the core lists the ranges that are ruled out, each with a
-proof that the struct's facts exclude it, and the kernel checks it. The proof is the proof field itself and a step of arithmetic. Where a range depends on a const parameter, the proof
-is generic. For `T::zero_value()` there is a proof for each integer type. A mistake in the reader can then give a type
-another size than the chapter says, but can't make an enum confuse two variants.
+The kernel need not trust the reader (`core.check.spare`). The declaration in the core lists the comparisons that were read,
+each with a proof that every value of the struct meets it. The proof is the proof field itself and a step of arithmetic. The
+kernel checks the proofs and works out the spare values itself. For a const parameter the proof is generic, and for
+`T::zero_value()` there is one for each integer type that `T` may be. A mistake in the reader can then give a type another
+size than the chapter says, but can't make an enum confuse two variants.
 
 ### Types that aren't known
 
 `Option<NonZero<T>>` takes 4 bytes for `u32`. It takes 8 for a program's own struct of one `u32` that implements `Zeroable`, although that
-struct has the same size and alignment. So the layout of such an enum is not a function of `T`'s size and alignment, and proofs can't treat it as one
+struct has the same size and alignment. The same holds for an enum with a variant `[Never; N]`, which vanishes unless `N` is 0. So the layout of such an enum is not a function of `T`'s size and alignment, and proofs can't treat it as one
 (`mach.value`). Shared code learns from the record of `T` which integer type it is.
 
 ### Review
@@ -182,17 +183,21 @@ The second read the repaired text and tried about 30 ways to a circular size or 
 unsound. It did find that no rule said what the core checks, that `mach.value` contradicted `NonZero<T>`, that a bound could be too large to compute, and
 spellings that the rule left open. All are repaired.
 
+The second reviewer then checked those repairs. Two of them could still have led to an unsound kernel: the core's list held
+ranges without saying what a range is, and `mach.value` forgot variants that may have no values. The core now lists the
+comparisons themselves, and `mach.value` covers both cases. Six smaller points are repaired too.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `layout.spare` | `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json` |
-| `layout.spare.read` | `litmus-packages/spare-values/nonzero-of-parameter.reject.json`, `litmus-packages/spare-values/nonzero.accept.json`, `litmus-packages/spare-values/read-arithmetic.reject.json`, `litmus-packages/spare-values/read-around-the-end.accept.json`, `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-chain.accept.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-const-parameter-in-path.accept.json`, `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json`, `litmus-packages/spare-values/read-forms.accept.json`, `litmus-packages/spare-values/read-hidden-field.accept.json`, `litmus-packages/spare-values/read-huge.reject.json`, `litmus-packages/spare-values/read-logic-fn.reject.json`, `litmus-packages/spare-values/read-logical-parameter.reject.json`, `litmus-packages/spare-values/read-longest-run.reject.json`, `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-nothing-left.reject.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json`, `litmus-packages/spare-values/read-or.reject.json`, `litmus-packages/spare-values/read-other-spellings.accept.json`, `litmus-packages/spare-values/read-own-trait.reject.json`, `litmus-packages/spare-values/read-second-proof.accept.json`, `litmus-packages/spare-values/read-trait-constant.reject.json`, `litmus-packages/spare-values/read-tuple.reject.json`, `litmus-packages/spare-values/read-two-fields.reject.json`, `litmus-packages/spare-values/read-unknown-parameter.reject.json` |
-| `core.check.spare` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
-| `const.eval.order` | `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
-| `core.check.const.order` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
-| `core.check.const.value` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
-| `mach.value` | `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json` |
+| `layout.spare.read` | `litmus-packages/spare-values/nonzero-of-parameter.reject.json`, `litmus-packages/spare-values/nonzero.accept.json`, `litmus-packages/spare-values/read-arithmetic.reject.json`, `litmus-packages/spare-values/read-around-the-end.accept.json`, `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-chain.accept.json`, `litmus-packages/spare-values/read-circle-by-limit.reject.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-const-parameter-in-path.accept.json`, `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json`, `litmus-packages/spare-values/read-forms.accept.json`, `litmus-packages/spare-values/read-hidden-field.accept.json`, `litmus-packages/spare-values/read-huge.reject.json`, `litmus-packages/spare-values/read-known-trait-constant.accept.json`, `litmus-packages/spare-values/read-large.accept.json`, `litmus-packages/spare-values/read-logic-fn.reject.json`, `litmus-packages/spare-values/read-logical-parameter.reject.json`, `litmus-packages/spare-values/read-longest-run.reject.json`, `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-nothing-left.reject.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json`, `litmus-packages/spare-values/read-or.reject.json`, `litmus-packages/spare-values/read-other-spellings.accept.json`, `litmus-packages/spare-values/read-own-trait.reject.json`, `litmus-packages/spare-values/read-second-proof.accept.json`, `litmus-packages/spare-values/read-trait-constant.reject.json`, `litmus-packages/spare-values/read-tuple.reject.json`, `litmus-packages/spare-values/read-two-fields.reject.json`, `litmus-packages/spare-values/read-unknown-parameter.reject.json` |
+| `core.check.spare` | `litmus-packages/spare-values/read-circle-with-parameters.reject.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-huge.reject.json`, `litmus-packages/spare-values/read-known-trait-constant.accept.json`, `litmus-packages/spare-values/read-large.accept.json` |
+| `const.eval.order` | `litmus-packages/spare-values/read-circle-by-limit.reject.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-no-circle.accept.json` |
+| `core.check.const.order` | `litmus-packages/spare-values/read-circle-with-parameters.reject.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json` |
+| `core.check.const.value` | `litmus-packages/spare-values/read-circle-with-parameters.reject.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json` |
+| `mach.value` | `litmus-packages/spare-values/maybe-empty-array.reject.json`, `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json` |
 
 ## Reworded rules
 
@@ -220,7 +225,7 @@ Both lose what RFC 0212 added about `#[spare(..)]`.
 | Modules, compilation and caching | The values that are read are part of a type's interface, for a private field and for a hidden field of a `spec mod` too. A change of them rechecks the users. |
 | C interoperability | None. Types with a fixed layout keep it, and an enum with a `repr` keeps its tag. |
 | Diagnostics | A circle through a bound is the error of RFC 0213. Nothing is reported when a proof field isn't read. |
-| Trust model and Lean model | No new trusted fact: the kernel checks a proof. A struct's declaration in the core gets a list of ranges with proofs, in the kernel and in the Lean model. The core's walk over constants gets one more edge. |
+| Trust model and Lean model | No new trusted fact: the kernel checks a proof. A struct's declaration in the core gets a list of comparisons with proofs, in the kernel and in the Lean model. The core's walk over constants gets one more edge. |
 
 ## Alternatives
 

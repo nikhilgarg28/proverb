@@ -49,8 +49,8 @@ struct's proof fields, also where the struct has a `repr`. A component of a
 tuple or of a variant gets none this way. The declared type of `f` is an
 integer type, or a type parameter whose argument is one. A proof field whose
 type is written `@(P)` is read as it is written, and nothing is unfolded or
-searched for. Parentheses never matter, an alias of a type is that type, and
-a member is meant however its path is written.
+searched for. Parentheses never matter, an alias or a known associated
+type is the type that it stands for, and a member is meant however its path is written.
 
 - `A && B` is read as `A` and as `B`, and a chain of comparisons
   (`ops.compare.chain`) as its comparisons.
@@ -73,15 +73,15 @@ A *bound* is one of these, and nothing else is one:
 A bound has the value that it has in the proposition, where nothing
 overflows and `a / 0` is 0 (`logic.ops.total`). So it may lie outside the type
 of `f`. If its absolute value, or that of a part of it, is over 2^128, the
-comparison is not read. That includes `1 << n` for an `n` over 128, which is not
-computed. While a const parameter
+comparison is not read. Neither is it if a shift in the bound is by more than
+128, whatever is shifted, so no such shift is computed. While a const parameter
 named in a comparison that is read, or the argument for the type of `f`, is
 not known, the spare values of `f` aren't either. The record that shared code
 gets of a type says which integer type it is, if any.
 
 No logical argument and no hidden type of a trait value has a part in this,
-so `gen.any.layout` stays as it is. A struct needs the constants that are
-read here (`const.eval.order`).
+so `gen.any.layout` stays as it is. A struct needs the constants that stand in
+its bounds (`const.eval.order`), also in one that is over the limit.
 
 The spare values of `f` are the longest run of consecutive values that are
 ruled out by some comparison, where the type's smallest value follows its
@@ -96,19 +96,30 @@ struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logi
 ```
 
 r[core.check.spare]
-*(proposed, RFC 0219)* A struct declaration in the core lists, for each field
-with a comparison that `layout.spare.read` reads, the values that each such
-comparison rules out, as one or two ranges. An end of a range is a number, or an expression over const
-parameters and constants with arguments (`core.syntax.const.item`). A constant
-without parameters stands there as its value. With each range comes a proof,
-for every value of the struct, that the field is not in it. For a field whose
-type is a parameter there is such a list for each integer type.
+*(proposed, RFC 0219)* A struct declaration in the core lists *conditions* for
+its fields of an integer type. A condition is one of `<`, `<=`, `>`, `>=`, `=`
+and `!=`, and a bound. The elaborator lists one for each comparison that
+`layout.spare.read` reads, with the opposite sign for `!C`. The bound is the
+expression as it was written. A constant without parameters stands in it as its
+value. Any other constant, also one that a trait has for a known type, stands
+in it by name with its arguments (`core.syntax.const.item`).
 
-The kernel checks these proofs with the declaration, and finds the longest run
-itself. A field without a list has no spare values. So a wrong list can give a
-type another size than `layout.spare.read` says, but no value of the struct is
-ever a spare one. An enum's layout that depends on a constant with arguments is
-not known until the table of `core.check.const.value` has its value.
+With each condition comes a proof that the field meets it in every value of the
+struct, where both sides are compared as integers. The kernel checks these
+proofs with the declaration. For a field whose type is a type parameter, there
+is a list for each integer type that meets the parameter's bounds, and the one
+for the argument counts. With any other argument there is none.
+
+The kernel works out the spare values itself. A value of the field's type is
+ruled out if it fails a condition, and the run is chosen as in
+`layout.spare.read`. At arguments for which a bound is over the limit
+of that rule, its condition is ignored. A field of an integer type without conditions
+has no spare values, and a field of any other type has those of its type.
+
+So a wrong list can give a type another size than `layout.spare.read` says, but
+no value of the struct is ever a spare one. A layout that depends on a constant
+that stands by name is not known until the table of `core.check.const.value`
+has its value.
 
 ## The order of fields
 

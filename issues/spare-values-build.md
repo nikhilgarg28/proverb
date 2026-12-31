@@ -102,11 +102,13 @@ less than 2 percent, and the incremental suite shows that a change to a type reb
 [RFC 0219](../design/rfcs/0219-niches-from-proofs.md) is proposed, and this milestone waits for the owner's decision on it. It
 replaces the attribute `#[spare(..)]` of RFC 0212.
 
-- The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the ranges with a proof for each (`core.check.spare`).
+- The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the comparisons with a proof for each (`core.check.spare`). Core programs in
+  `litmus-chapter13/`, which are made from the Lean model, have to show that it refuses a wrong proof, and that a bound outside the
+  field's type rules out only values of that type.
   This goes into the struct's interface before erasure removes the proof fields, and into the Lean model's declarations.
   The kernel checks the proof: a run without one would make reading a variant wrong.
 - Where a run depends on a const parameter, the proof is generic, and the kernel computes the run once the parameter is known.
-- The core's walk for `core.check.const.order` follows the constants in a struct's ranges, and starts also where only a range has one.
+- The core's walk for `core.check.const.order` follows the constants in a struct's bounds, and starts also where only a bound has one.
   Without that, `read-circle-with-parameters` could prove False.
 - The layout of an `Option<NonZero<T>>` in shared code needs to know which integer type `T` is, if any. A record of a type says so.
 - `T::zero_value()` needs a proof for each integer type that it is 0. `std/num/README.md` says "No niche layout is assumed", which goes.

@@ -1,0 +1,17 @@
+{
+  "question": "Is a trait's constant read when the type is known?",
+  "spec": [
+    "layout.spare.read",
+    "core.check.spare"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\ntrait Limit { type Word; const MOST: Self::Word; }\nstruct Ten {}\nimpl Limit for Ten { type Word = u8; const MOST: u8 = 10; }\nstruct Under { n: <Ten as Limit>::Word, ok: @(n < Ten::MOST) }\n\nlogic fn maybe() -> @(layout_size<Option<Under>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}
