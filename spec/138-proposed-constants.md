@@ -694,7 +694,7 @@ struct Tag<const K: Kind> {}                          // reject: `Kind` needs `T
 ```
 
 r[core.check.const.value]
-A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
+A constant as a const argument, or *(proposed, RFC 0219)* as an end of a range of `core.check.spare`, counts as its value once its arguments name no type parameter and no const parameter. The
 core gets the values in a table, from a constant and its arguments to the value. For each entry the
 kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
 needs is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. This happens after
@@ -704,7 +704,8 @@ type (`types.arg.const.hidden`).
 
 r[core.check.const.order]
 The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument
-or, *(proposed, RFC 0219)* as a bound that `layout.spare.read` reads.
+or, *(proposed, RFC 0219)* as an end of a range of `core.check.spare`. A struct needs the constants in its ranges. One without
+parameters is not among them, since the core has its value: `core.check.const.item` checks it.
 What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
 what stands behind a pointer, but a pointer needs nothing. These points are added:
 

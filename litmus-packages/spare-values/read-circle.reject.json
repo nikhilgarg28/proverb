@@ -2,8 +2,7 @@
   "question": "May a bound be a constant that depends on the size of an enum around the struct?",
   "spec": [
     "layout.spare.read",
-    "const.eval.order",
-    "core.check.const.order"
+    "const.eval.order"
   ],
   "rfc": "0219",
   "issue": "issues/niches-from-proofs.md",

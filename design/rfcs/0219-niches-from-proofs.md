@@ -25,7 +25,7 @@ than needed, although the program already says which values can't occur. In Rust
 
 RFC 0212 gave two reasons against reading proof fields. The first was that sizes would depend on how strong the prover
 is. They don't if the forms that are read are fixed. The second was that rewording a proof would change a size. That
-remains, and is accepted: the compiler already orders fields itself, so an edit to a struct can change its size today.
+remains, and is accepted: an edit to a struct can change its size today too, and RFC 0212 lets the compiler order the fields itself.
 
 ## Design
 
@@ -39,12 +39,12 @@ struct Below<const N: u8> { n: u8, ok: @(n < N) }          // 246 for Below<10>
 ```
 
 A bound is a number, a constant, a const parameter, or arithmetic on these. It has the value that it has in the
-proposition, so nothing overflows. These are not read:
+proposition, so nothing overflows. A bound over 2^128 isn't read, so that nobody has to compute `1 << 4_000_000_000`. These are not read:
 
 | Proof field | Why |
 |---|---|
 | `@(small(n))`, for a logic fn `small` | One would have to follow calls, and a change to `small` would change sizes far away |
-| `@(from < to)`, two fields | Neither field alone has a value that can't occur, or only its largest or smallest |
+| `@(from < to)`, two fields | The bound is not a constant |
 | `@(n % 2 === 0)` | It rules out no run of values |
 | `@(n < 10 \|\| n > 20)` | Rare |
 | `@(n < C::MOST)`, for a type parameter `C` | A trait value can hide `C`, and code that gets one doesn't know the number (`gen.any.layout`) |
@@ -84,7 +84,11 @@ const M: u32 = if size_of<Option<S>>() == 4 { 0 } else { 1 };       // refused
 
 If the `Option` took 4 bytes, `M` would be 0 and nothing would be ruled out, so it would take 8. If it took 8, it would take
 4. So a struct needs the constants that are read in its proof fields, and `const.eval.order` refuses a circle. RFC 0213
-foresaw this. The core checks the order itself, now also where such a constant is the only one that a size depends on.
+foresaw this.
+
+The core checks this again for constants that it knows by name, which are those with parameters, such as `G<u8>::M`. It takes their values from
+a table, and only after its walk has found no circle. Of `M` above it only gets the value, 0 or 1, and refuses
+`M`'s own function, which gives the other one.
 
 ### Keeping a size
 
@@ -139,7 +143,7 @@ What matters is that nobody reads the variant of the `Option` in that time.
 | It returns, breaks or uses `?` in between | The same: the borrow ends there |
 | It passes `s` on, or lends `&mut s.nanos` | `s` must be whole to be passed (`values.open.close`). Lending the field opens `s`, which must be whole again before `o` can be used (`values.open.dependent`) |
 | It aborts | Nothing runs after that (`values.open.sound`) |
-| Another thread reads `o` | `&mut` is exclusive. A type whose own bytes may change behind a `&`, such as an atomic number stored in place, has no spare values at all (`layout.spare`). `std` has none today |
+| Another thread reads `o` | `&mut` is exclusive, and nothing changes the bytes behind a `&` (`types.borrow.still`). A type that is ever exempt from that, such as an atomic number stored in place, has to have no spare values (`layout.spare`) |
 | The payload is moved out | An enum has no open state, so the whole `Option` is gone (`values.open.enum`) |
 | The value is built in parts, as a `Slot` or a partial value (RFC 0216) | A union has no spare values, so an `Option` around it keeps a tag |
 | Assembly writes the field | It writes through a borrow of the place, under the same rules (`asm.mem.right`) |
@@ -157,26 +161,38 @@ code does what RFC 0212 describes.
 
 ### How the kernel learns it
 
-The kernel need not trust the reader. The declaration in the core lists the runs of values with a proof that the struct's facts exclude them,
-and the kernel checks it. The proof is the proof field itself and a step of arithmetic. Where a run depends on a const parameter, the proof
-is generic, and the kernel computes the run once the parameter is known. For `T::zero_value()` there is a proof for each integer
-type. A mistake in the reader can then give a type another size than the chapter says, but can't make an enum confuse two variants.
+The kernel need not trust the reader (`core.check.spare`). The declaration in the core lists the ranges that are ruled out, each with a
+proof that the struct's facts exclude it, and the kernel checks it. The proof is the proof field itself and a step of arithmetic. Where a range depends on a const parameter, the proof
+is generic. For `T::zero_value()` there is a proof for each integer type. A mistake in the reader can then give a type
+another size than the chapter says, but can't make an enum confuse two variants.
+
+### Types that aren't known
+
+`Option<NonZero<T>>` takes 4 bytes for `u32`. It takes 8 for a program's own struct of one `u32` that implements `Zeroable`, although that
+struct has the same size and alignment. So the layout of such an enum is not a function of `T`'s size and alignment, and proofs can't treat it as one
+(`mach.value`). Shared code learns from the record of `T` which integer type it is.
 
 ### Review
 
-A reviewer who didn't write this text found 15 points. Three were unsound: a trait's constant was read for any type parameter, so a hidden
-type or a logical argument could decide a layout, and the circle above was not refused. The bounds are now a closed list
-without either, and the order rule covers the circle. The others were places where the rule could be read in two ways, and wrong reasons.
-All are repaired.
+Two reviewers who didn't write this text read it, one after the other. The first found 15 points. Three were unsound: a
+trait's constant was read for any type parameter, so a hidden type or a logical argument could decide a layout, and the circle above was not refused. The
+bounds are now a closed list without either, and the order rule covers the circle.
+
+The second read the repaired text and tried about 30 ways to a circular size or a hidden type. It found no program that is
+unsound. It did find that no rule said what the core checks, that `mach.value` contradicted `NonZero<T>`, that a bound could be too large to compute, and
+spellings that the rule left open. All are repaired.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `layout.spare` | `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json` |
-| `layout.spare.read` | `litmus-packages/spare-values/nonzero-of-parameter.reject.json`, `litmus-packages/spare-values/nonzero.accept.json`, `litmus-packages/spare-values/read-arithmetic.reject.json`, `litmus-packages/spare-values/read-around-the-end.accept.json`, `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-chain.accept.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-forms.accept.json`, `litmus-packages/spare-values/read-hidden-field.accept.json`, `litmus-packages/spare-values/read-logic-fn.reject.json`, `litmus-packages/spare-values/read-logical-parameter.reject.json`, `litmus-packages/spare-values/read-longest-run.reject.json`, `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-nothing-left.reject.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json`, `litmus-packages/spare-values/read-or.reject.json`, `litmus-packages/spare-values/read-own-trait.reject.json`, `litmus-packages/spare-values/read-second-proof.accept.json`, `litmus-packages/spare-values/read-trait-constant.reject.json`, `litmus-packages/spare-values/read-tuple.reject.json`, `litmus-packages/spare-values/read-two-fields.reject.json`, `litmus-packages/spare-values/read-unknown-parameter.reject.json` |
-| `const.eval.order` | `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-circle.reject.json` |
-| `core.check.const.order` | `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-circle.reject.json` |
+| `layout.spare.read` | `litmus-packages/spare-values/nonzero-of-parameter.reject.json`, `litmus-packages/spare-values/nonzero.accept.json`, `litmus-packages/spare-values/read-arithmetic.reject.json`, `litmus-packages/spare-values/read-around-the-end.accept.json`, `litmus-packages/spare-values/read-bound.accept.json`, `litmus-packages/spare-values/read-chain.accept.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-const-parameter-in-path.accept.json`, `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json`, `litmus-packages/spare-values/read-forms.accept.json`, `litmus-packages/spare-values/read-hidden-field.accept.json`, `litmus-packages/spare-values/read-huge.reject.json`, `litmus-packages/spare-values/read-logic-fn.reject.json`, `litmus-packages/spare-values/read-logical-parameter.reject.json`, `litmus-packages/spare-values/read-longest-run.reject.json`, `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-nothing-left.reject.json`, `litmus-packages/spare-values/read-nothing-ruled-out.reject.json`, `litmus-packages/spare-values/read-or.reject.json`, `litmus-packages/spare-values/read-other-spellings.accept.json`, `litmus-packages/spare-values/read-own-trait.reject.json`, `litmus-packages/spare-values/read-second-proof.accept.json`, `litmus-packages/spare-values/read-trait-constant.reject.json`, `litmus-packages/spare-values/read-tuple.reject.json`, `litmus-packages/spare-values/read-two-fields.reject.json`, `litmus-packages/spare-values/read-unknown-parameter.reject.json` |
+| `core.check.spare` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
+| `const.eval.order` | `litmus-packages/spare-values/read-no-circle.accept.json`, `litmus-packages/spare-values/read-circle.reject.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
+| `core.check.const.order` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
+| `core.check.const.value` | `litmus-packages/spare-values/read-constant-with-parameters.accept.json`, `litmus-packages/spare-values/read-circle-with-parameters.reject.json` |
+| `mach.value` | `litmus-packages/spare-values/read-const-parameter.accept.json`, `litmus-packages/spare-values/read-equal-layouts.reject.json` |
 
 ## Reworded rules
 
@@ -204,7 +220,7 @@ Both lose what RFC 0212 added about `#[spare(..)]`.
 | Modules, compilation and caching | The values that are read are part of a type's interface, for a private field and for a hidden field of a `spec mod` too. A change of them rechecks the users. |
 | C interoperability | None. Types with a fixed layout keep it, and an enum with a `repr` keeps its tag. |
 | Diagnostics | A circle through a bound is the error of RFC 0213. Nothing is reported when a proof field isn't read. |
-| Trust model and Lean model | No new trusted fact: the kernel checks a proof. The Lean model takes the runs from the declaration and checks their proofs. The core's walk over constants gets one more edge. |
+| Trust model and Lean model | No new trusted fact: the kernel checks a proof. A struct's declaration in the core gets a list of ranges with proofs, in the kernel and in the Lean model. The core's walk over constants gets one more edge. |
 
 ## Alternatives
 

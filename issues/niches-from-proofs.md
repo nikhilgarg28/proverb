@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** [milestone 3 of the build](spare-values-build.md)
-- **Rules:** `layout.spare`, `layout.spare.read`, `const.eval.order`, `core.check.const.order`, `syntax.attr`, `mod.spec.fields`
+- **Rules:** `layout.spare`, `layout.spare.read`, `const.eval.order`, `core.check.const.order`, `core.check.const.value`, `core.check.spare`, `mach.value`, `syntax.attr`, `mod.spec.fields`
 
 ## Question
 

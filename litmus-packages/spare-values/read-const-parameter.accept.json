@@ -1,7 +1,8 @@
 {
   "question": "Is a bound by a const parameter read once its value is known?",
   "spec": [
-    "layout.spare.read"
+    "layout.spare.read",
+    "mach.value"
   ],
   "rfc": "0219",
   "issue": "issues/niches-from-proofs.md",

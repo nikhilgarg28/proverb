@@ -158,6 +158,7 @@ core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supp
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
+core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment

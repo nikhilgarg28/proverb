@@ -1,0 +1,20 @@
+{
+  "question": "May such a constant depend on the size of an enum around the struct?",
+  "spec": [
+    "core.check.spare",
+    "core.check.const.value",
+    "core.check.const.order",
+    "const.eval.order"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::{layout_size, size_of};\n\nstruct G<T> { t: T }\nimpl<T> G<T> { const M: u32 = if size_of<T>() + size_of<Option<S>>() == 5 { 0 } else { 1 }; }\nstruct S { n: u32, ok: @(n >= G<u8>::M) }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "needs its own value"
+  }
+}

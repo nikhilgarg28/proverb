@@ -36,11 +36,12 @@ at one offset, with a count of spare values:
 | a struct, a tuple | that of one field, by `layout.order` | those of the field |
 | an enum | `layout.enum`, `layout.enum.spare` | what the enum leaves |
 | a union, a trait value, a `StaticMut<T>`, a type without bytes | | none |
-| *(proposed, RFC 0219)* a type whose own bytes may change while it is lent with `&` | | none, whatever it holds |
 
-No type of the last row exists today: an `Atomic<T>` of `std` holds a pointer to
-its number. One that held the number itself, such as a `bool`, would be of that row.
-Reading the variant around it would otherwise read bytes that another thread writes.
+While a value is lent with `&`, no thread changes its bytes
+(`types.borrow.still`), so reading the variant of an enum never meets a write.
+A rule that exempts a type from this, such as an atomic number stored in place,
+has to give that type no spare values, whatever it holds. A type around it then
+uses its other fields only.
 
 r[layout.spare.read]
 *(proposed, RFC 0219)* A field `f` of a struct gets spare values from the
@@ -48,29 +49,35 @@ struct's proof fields, also where the struct has a `repr`. A component of a
 tuple or of a variant gets none this way. The declared type of `f` is an
 integer type, or a type parameter whose argument is one. A proof field whose
 type is written `@(P)` is read as it is written, and nothing is unfolded or
-searched for:
+searched for. Parentheses never matter, an alias of a type is that type, and
+a member is meant however its path is written.
 
 - `A && B` is read as `A` and as `B`, and a chain of comparisons
   (`ops.compare.chain`) as its comparisons.
 - A comparison of `f` with a bound, on either side, by `<`, `<=`, `>`, `>=`,
   `==`, `===`, `!=` or `!==`, rules out the values of `f`'s type for which it
-  is false. `!(C)`, for one such comparison `C`, rules out those for which
+  is false. `!C`, for one such comparison `C`, rules out those for which
   `C` is true.
 - Anything else rules out nothing.
 
 A *bound* is one of these, and nothing else is one:
 
-- an integer literal;
-- a constant (`const.item`) whose declared type is an integer type, if its path names no type parameter
-  and no logical parameter of the struct;
+- an integer literal, or a byte character such as `b'0'`;
+- a constant (`const.item`) whose declared type is an integer type, if its path
+  neither names nor leaves out a type parameter or a logical parameter of the
+  struct, also not by `Self`;
 - a const parameter of the struct whose type is an integer type;
-- a bound in parentheses, `-` before a bound, and `+`, `-`, `*`, `/`, `%` or `<<` between two bounds;
+- `-` before a bound, and `+`, `-`, `*`, `/`, `%` or `<<` between two bounds;
 - `T::zero_value()` of `std::num::Zeroable`, where `T` is the declared type of `f`. It is 0.
 
 A bound has the value that it has in the proposition, where nothing
-overflows. So it may lie outside the type of `f`. While a const parameter
+overflows and `a / 0` is 0 (`logic.ops.total`). So it may lie outside the type
+of `f`. If its absolute value, or that of a part of it, is over 2^128, the
+comparison is not read. That includes `1 << n` for an `n` over 128, which is not
+computed. While a const parameter
 named in a comparison that is read, or the argument for the type of `f`, is
-not known, the spare values of `f` aren't either.
+not known, the spare values of `f` aren't either. The record that shared code
+gets of a type says which integer type it is, if any.
 
 No logical argument and no hidden type of a trait value has a part in this,
 so `gen.any.layout` stays as it is. A struct needs the constants that are
@@ -87,6 +94,21 @@ struct Digit { d: u8, ok: @(48 <= d <= 57) }                // 246 spare values:
 struct Even { n: u32, even: @(n % 2 === 0), odd: @(n != 1) }    // one, by `odd`
 struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logical
 ```
+
+r[core.check.spare]
+*(proposed, RFC 0219)* A struct declaration in the core lists, for each field
+with a comparison that `layout.spare.read` reads, the values that each such
+comparison rules out, as one or two ranges. An end of a range is a number, or an expression over const
+parameters and constants with arguments (`core.syntax.const.item`). A constant
+without parameters stands there as its value. With each range comes a proof,
+for every value of the struct, that the field is not in it. For a field whose
+type is a parameter there is such a list for each integer type.
+
+The kernel checks these proofs with the declaration, and finds the longest run
+itself. A field without a list has no spare values. So a wrong list can give a
+type another size than `layout.spare.read` says, but no value of the struct is
+ever a spare one. An enum's layout that depends on a constant with arguments is
+not known until the table of `core.check.const.value` has its value.
 
 ## The order of fields
 
