@@ -1,5 +1,6 @@
-//! `util/cache.cc`: one shard of the LRU cache. C++ holds a `LruCache` by its
-//! address and holds the shard's mutex around every call here.
+//! `util/cache.cc`: one shard of the LRU cache. C++ holds a `CacheShard` by its
+//! address. The cache is behind the shard's `Mutex`, so each call here takes
+//! the lock and C++ has none of its own.
 //!
 //! An entry is a slot of a vector, and the two lists and the hash chains link
 //! slots by number, so no link can point at memory that was freed.
@@ -8,6 +9,8 @@ use std::boxed::Box;
 use std::ffi::Foreign;
 use std::ops::abort;
 use std::perm::{Abort, Heap};
+use std::sync::mutex::Mutex;
+use std::thread::Suspend;
 use std::vec::Vec;
 
 import c "cache_entry_c.h" {
@@ -17,7 +20,7 @@ import c "cache_entry_c.h" {
     /// Where a lookup puts what it found.
     pub struct cache_lookup;
 
-    trusted "keeps the address for its caller, which holds the mutex"
+    trusted "keeps the address for its caller"
     fn cache_lookup_found(out: &mut cache_lookup, e: &cache_entry);
 
     trusted "compares the entry's key with these bytes"
@@ -89,7 +92,17 @@ fn slot(c: &LruCache, i: usize) -> (j: usize) gives(@(j === i), @(j < length(mod
     i
 }
 
-pub extern fn lru_new(capacity: usize) -> Box<LruCache, Malloc> needs(&Heap, &Abort) {
+/// What C++ holds.
+#[derive(!Discard)]
+pub struct CacheShard {
+    lock: Mutex<LruCache>,
+}
+
+pub extern fn lru_new(capacity: usize) -> Box<CacheShard, Malloc> needs(&Heap, &Abort) {
+    Box::new(CacheShard { lock: Mutex::new(empty_cache(capacity)) }).or_abort()
+}
+
+fn empty_cache(capacity: usize) -> LruCache needs(&Heap, &Abort) {
     let mut slots: Vec<Slot, Malloc> = Vec::new();
     slots.push(empty_slot(LRU)).or_abort();
     slots.push(empty_slot(IN_USE)).or_abort();
@@ -98,17 +111,14 @@ pub extern fn lru_new(capacity: usize) -> Box<LruCache, Malloc> needs(&Heap, &Ab
     buckets.push(NONE).or_abort();
     buckets.push(NONE).or_abort();
     buckets.push(NONE).or_abort();
-    Box::new(
-        LruCache {
-            slots: slots,
-            buckets: buckets,
-            free: NONE,
-            elems: 0,
-            capacity: capacity,
-            usage: 0,
-        },
-    )
-        .or_abort()
+    LruCache {
+        slots: slots,
+        buckets: buckets,
+        free: NONE,
+        elems: 0,
+        capacity: capacity,
+        usage: 0,
+    }
 }
 
 fn unlink(c: &mut LruCache, i: usize) needs(&Abort) {
@@ -345,7 +355,7 @@ fn evict(c: &mut LruCache) needs(&Heap, &Abort) {
 }
 
 /// Puts an entry in, and leaves its caller with a reference to it.
-pub extern fn lru_insert(c: &mut LruCache, e: Foreign<cache_entry>, hash: u32, charge: usize)
+fn insert(c: &mut LruCache, e: Foreign<cache_entry>, hash: u32, charge: usize)
     needs(&Heap, &Abort)
 {
     let mut e = e;
@@ -397,7 +407,7 @@ pub extern fn lru_insert(c: &mut LruCache, e: Foreign<cache_entry>, hash: u32, c
     evict(&mut c);
 }
 
-pub extern fn lru_lookup(c: &mut LruCache, key: &[u8], hash: u32, out: &mut cache_lookup)
+fn lookup(c: &mut LruCache, key: &[u8], hash: u32, out: &mut cache_lookup)
     needs(&Abort)
 {
     let at = find(&c, &key, hash);
@@ -411,12 +421,7 @@ pub extern fn lru_lookup(c: &mut LruCache, key: &[u8], hash: u32, out: &mut cach
     }
 }
 
-/// Gives back a reference that `lru_insert` or `lru_lookup` left.
-pub extern fn lru_release(c: &mut LruCache, i: usize) needs(&Heap, &Abort) {
-    unref(&mut c, i);
-}
-
-pub extern fn lru_erase(c: &mut LruCache, key: &[u8], hash: u32) needs(&Heap, &Abort) {
+fn erase(c: &mut LruCache, key: &[u8], hash: u32) needs(&Heap, &Abort) {
     let at = find(&c, &key, hash);
     if at.found != NONE {
         take_out(&mut c, hash, at);
@@ -424,7 +429,7 @@ pub extern fn lru_erase(c: &mut LruCache, key: &[u8], hash: u32) needs(&Heap, &A
     }
 }
 
-pub extern fn lru_prune(c: &mut LruCache) needs(&Heap, &Abort) {
+fn prune(c: &mut LruCache) needs(&Heap, &Abort) {
     let head = slot(&c, LRU);
     let mut old = c.slots[head].next;
     while old != LRU {
@@ -435,23 +440,63 @@ pub extern fn lru_prune(c: &mut LruCache) needs(&Heap, &Abort) {
     }
 }
 
-pub extern fn lru_set_capacity(c: &mut LruCache, capacity: usize) needs(&Heap, &Abort) {
-    c.capacity = capacity;
-    evict(&mut c);
+pub extern fn lru_insert(s: &CacheShard, e: Foreign<cache_entry>, hash: u32, charge: usize)
+    needs(&Heap, &Abort, &mut Suspend)
+{
+    using s.lock.lock() as mut c {
+        insert(&mut c.*, e, hash, charge);
+    }
 }
 
-pub extern fn lru_total_charge(c: &LruCache) -> usize {
-    c.usage
+pub extern fn lru_lookup(s: &CacheShard, key: &[u8], hash: u32, out: &mut cache_lookup)
+    needs(&Abort, &mut Suspend)
+{
+    using s.lock.lock() as mut c {
+        lookup(&mut c.*, &key, hash, &mut out);
+    }
+}
+
+/// Gives back a reference that `lru_insert` or `lru_lookup` left.
+pub extern fn lru_release(s: &CacheShard, i: usize) needs(&Heap, &Abort, &mut Suspend) {
+    using s.lock.lock() as mut c {
+        unref(&mut c.*, i);
+    }
+}
+
+pub extern fn lru_erase(s: &CacheShard, key: &[u8], hash: u32) needs(&Heap, &Abort, &mut Suspend) {
+    using s.lock.lock() as mut c {
+        erase(&mut c.*, &key, hash);
+    }
+}
+
+pub extern fn lru_prune(s: &CacheShard) needs(&Heap, &Abort, &mut Suspend) {
+    using s.lock.lock() as mut c {
+        prune(&mut c.*);
+    }
+}
+
+pub extern fn lru_set_capacity(s: &CacheShard, capacity: usize) needs(&Heap, &Abort, &mut Suspend) {
+    using s.lock.lock() as mut c {
+        c.capacity = capacity;
+        evict(&mut c.*);
+    }
+}
+
+pub extern fn lru_total_charge(s: &CacheShard) -> usize needs(&mut Suspend) {
+    using s.lock.lock() as c {
+        c.usage
+    }
 }
 
 /// Deletes what the cache holds. No handle may be left.
-pub extern fn lru_free(c: Box<LruCache, Malloc>) needs(&Heap, &Abort) {
-    let mut c = c.into_inner();
+pub extern fn lru_free(s: Box<CacheShard, Malloc>) needs(&Heap, &Abort) {
+    let CacheShard { lock } = s.into_inner();
+    let mut c = lock.into_inner();
     let head = slot(&c, IN_USE);
     if c.slots[head].next != IN_USE {
         abort();
     }
-    lru_prune(&mut c);
+    prune(&mut c);
     let LruCache { slots, buckets, free: _, elems: _, capacity: _, usage: _ } = c;
     let mut slots = slots;
     loop {

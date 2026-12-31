@@ -22,8 +22,8 @@ Cache::~Cache() {}
 namespace {
 
 // The cache's table and lists are written in Proverb, in cache.prvb. This file
-// keeps what C++ needs: an entry's key, value and deleter, and the mutex of each
-// shard, held around every call into Proverb.
+// keeps what C++ needs: an entry's key, value and deleter. Each shard's lock is
+// in Proverb too.
 
 struct LRUHandle {
   void* value;
@@ -93,38 +93,26 @@ class LRUCache {
   Cache::Handle* Lookup(const Slice& key, uint32_t hash);
   void Release(Cache::Handle* handle);
   void Erase(const Slice& key, uint32_t hash);
-  void Prune() {
-    MutexLock l(&mutex_);
-    lru_prune(rep_);
-  }
-  void SetCapacity(size_t capacity) {
-    MutexLock l(&mutex_);
-    lru_set_capacity(rep_, capacity);
-  }
-  size_t TotalCharge() const {
-    MutexLock l(&mutex_);
-    return lru_total_charge(rep_);
-  }
+  void Prune() { lru_prune(rep_); }
+  void SetCapacity(size_t capacity) { lru_set_capacity(rep_, capacity); }
+  size_t TotalCharge() const { return lru_total_charge(rep_); }
 
  private:
   static const uint8_t* Bytes(const Slice& s) {
     return reinterpret_cast<const uint8_t*>(s.data());
   }
 
-  // mutex_ protects what rep_ points to.
-  mutable port::Mutex mutex_;
-  ::LruCache* const rep_ GUARDED_BY(mutex_);
+  // Its own lock guards what it holds.
+  ::CacheShard* const rep_;
 };
 
 Cache::Handle* LRUCache::Lookup(const Slice& key, uint32_t hash) {
-  MutexLock l(&mutex_);
   cache_lookup out = {nullptr};
   lru_lookup(rep_, Bytes(key), key.size(), hash, &out);
   return reinterpret_cast<Cache::Handle*>(const_cast<cache_entry*>(out.found));
 }
 
 void LRUCache::Release(Cache::Handle* handle) {
-  MutexLock l(&mutex_);
   lru_release(rep_, reinterpret_cast<LRUHandle*>(handle)->slot);
 }
 
@@ -132,8 +120,6 @@ Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
                                 size_t charge,
                                 void (*deleter)(const Slice& key,
                                                 void* value)) {
-  MutexLock l(&mutex_);
-
   LRUHandle* e =
       reinterpret_cast<LRUHandle*>(malloc(sizeof(LRUHandle) - 1 + key.size()));
   e->value = value;
@@ -147,7 +133,6 @@ Cache::Handle* LRUCache::Insert(const Slice& key, uint32_t hash, void* value,
 }
 
 void LRUCache::Erase(const Slice& key, uint32_t hash) {
-  MutexLock l(&mutex_);
   lru_erase(rep_, Bytes(key), key.size(), hash);
 }
 
