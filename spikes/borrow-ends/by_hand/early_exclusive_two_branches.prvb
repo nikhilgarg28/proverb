@@ -1,0 +1,3 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn main() -> u32 { let mut x = 1u32; let c = x == 1; using x.lend_mut() as a { let mut k = None; if c { k = Some(a); } else { k = Some(a); } match k { Some(mut r) => { r.deref_mut() = 42; } None => {} } } x }

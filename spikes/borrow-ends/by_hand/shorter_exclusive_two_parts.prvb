@@ -1,0 +1,5 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+struct Pair { a: u32, b: u32 }
+fn f<k: Lifetime>(mut p: RefMut<k, Pair>) needs(&Alive<k>) { let w = &mut p.deref_mut(); using (w.a.lend_mut(), w.b.lend_mut()) as (mut q, mut s) { q.deref_mut() = 40; s.deref_mut() = 2; } }
+fn main() -> u32 { let mut x = Pair { a: 1, b: 2 }; using x.lend_mut() as r { f(r); } x.a.wrapping_add(x.b) }

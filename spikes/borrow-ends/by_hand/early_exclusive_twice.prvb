@@ -1,0 +1,3 @@
+// expect: P0307
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn main() -> u32 { let mut x = 1u32; let c = x == 1; using (x.lend_mut(), x.lend_mut()) as (a, b) { let mut k = None; if c { k = Some(a); } else { k = Some(b); } } x }

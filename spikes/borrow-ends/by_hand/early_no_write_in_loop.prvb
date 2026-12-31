@@ -1,0 +1,3 @@
+// expect: P0307
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn main() -> u32 { let mut x = 1u32; let mut i = 0u32; let mut s = 0u32; using x.lend() as e { let mut kept = None; while i < 3 { x = 14; kept = Some(e); s = s.wrapping_add(match kept { Some(r) => r.get(), None => 0 }); i = i.wrapping_add(1); } } s }

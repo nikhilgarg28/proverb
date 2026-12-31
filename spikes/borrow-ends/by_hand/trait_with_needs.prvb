@@ -1,0 +1,7 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+use std::perm::Fungible;
+trait Show { type Needs: ?Discard + Fungible; fn show(&self) -> u32 needs(&Self::Needs); }
+struct V<k: Lifetime> { r: Ref<k, u32> }
+impl<k: Lifetime> Show for V<k> { type Needs = Alive<k>; fn show(&self) -> u32 needs(&Self::Needs) { self.r.get() } }
+fn main() -> u32 { let x = 42u32; let e = x.lend(); let v = V { r: e }; v.show() }

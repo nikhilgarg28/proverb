@@ -1,0 +1,5 @@
+// expect: 42
+use std::lifetime::{Lifetime, RefMut, Alive};
+struct Pair { a: u32, b: u32 }
+fn f<k: Lifetime>(mut p: RefMut<k, Pair>) -> u32 needs(&Alive<k>) { let mut seen = 0u32; { using p.deref_mut().a.lend_mut() as q { let part = Some(q); match part { Some(mut r) => { seen = r.deref_mut(); } None => {} } } } p.deref_mut().b = 1; seen }
+fn main() -> u32 { let mut x = Pair { a: 42, b: 2 }; using x.lend_mut() as r { f(r) } }

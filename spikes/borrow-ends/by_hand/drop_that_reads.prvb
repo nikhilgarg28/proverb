@@ -1,0 +1,5 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+struct G<k: Lifetime> { r: Ref<k, u32> }
+impl<k: Lifetime> Drop for G<k> { type Needs = Alive<k>; type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { let _a = self.r.get(); } }
+fn main() -> u32 { let x = 42u32; using x.lend() as e { let _v = G { r: e }; } 42 }
