@@ -994,6 +994,7 @@ fn none<T:Copy>(_o:Option<T>, _h:@(_o === None)) {}
 fn isnt<T:Copy>(_k:K<T>, _h:@(!(_k === K::B))) {}
 fn either<T:Copy>(_o:Option<T>, _y:T, _h:@(_o === None || _o === Some(_y))) {}
 fn second<T:Copy>(_p:[Option<T>;2], _h:@(_p[1] === None)) {}
+fn good<T:Tr>(_a:&T, _n:u32, _h:@(T::good(_n))) {}
 fn place<T:Copy>(_p:&mut Option<T>, _h:@(_p === None)) {}
 fn setp<T:Copy>(p:&mut T, v:T) gives(@(final!(p) === v)) { p=v; }
 fn main() {}
@@ -1036,6 +1037,8 @@ fn main() {}
         "let mut x=a;x.put(c);prove!(x===c);",
         "let mut p=M{v:a,n:1};p.v.put(c);prove!(p.v===c);",
         "let mut o=Some(a);o=None;a.want(&o,_);",
+        "let m=a.num();good(&a,m,_);",
+        "let m=a.num();let k=c.num();if m<k {good(&c,m,_);} else {good(&a,k,_);}",
         "let o=Some(a);let r=o.none();prove!(r===None);",
         "let o=Some(a);let r=o.or(Some(None));prove!(r===None);",
         "let o=Some(a);let r=o.with(c);prove!(r===(None,c));",
@@ -1053,6 +1056,7 @@ fn main() {}
         "let mut x=a;x.put(c);prove!(x===a);",
         // only the hidden type's own implementation says so
         "let m=a.num();prove!(m===3u32);",
+        "good(&a,3u32,_);",
         "let mut p=[(a,1u32),(a,2u32)];setp(&mut p[1].0,c);prove!(p[1].0===a);",
     ];
     for hidden in [

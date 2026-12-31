@@ -117,6 +117,23 @@ pub struct Inst {
     pub evidence: Vec<(Name, Vec<super::Ev>)>,
 }
 
+/// A proposition as a caller states it that knows some types by their bounds
+/// only ([`Kernel::public_tm`]).
+pub struct PublicTm {
+    pub prop: Tm,
+    /// The variables in it that stand for evidence: the name, the evidence
+    /// and the type that the caller knows.
+    pub evidence: Vec<(String, Tm, Tm)>,
+}
+
+/// What the names of [`PublicTm::evidence`] begin with.
+pub const EVIDENCE: &str = "$evidence.";
+
+/// The same evidence known at the same type has one name.
+fn evidence_name(value: Tm, ty: Tm) -> String {
+    format!("{EVIDENCE}{}.{}", value.0.0, ty.0.0)
+}
+
 impl Inst {
     /// This instantiation of a trait's own parameters, followed by that of a
     /// member's.
@@ -8640,24 +8657,59 @@ impl<'p> Kernel<'p> {
         })
     }
 
-    /// `subst` of the proposition `t`, with the terms of `given` for the
-    /// variables they name, at the levels that `s` has.
-    pub fn subst_with(
+    /// The proposition `t` under `s`, as a caller states it that knows the
+    /// variables of `given` only by those terms, at the levels that `s` has.
+    /// Evidence for a bound on one of them is known by its type alone, so a
+    /// variable stands for it ([`PublicTm::evidence`]).
+    pub fn public_tm(
         &self,
         st: &mut Store,
         s: &Inst,
         t: &Tm,
         given: &[(String, Tm)],
-    ) -> Option<Tm> {
-        let mut terms = self.terms_of_tm(st, s, t);
-        let levels = self.argument_levels(st, &s.params, &terms);
+    ) -> Option<PublicTm> {
+        let concrete = self.terms_of_tm(st, s, t);
+        let levels = self.argument_levels(st, &s.params, &concrete);
+        let mut terms = concrete.clone();
         for (x, v) in &mut terms {
             if let Some((_, u)) = given.iter().find(|(n, _)| n == x) {
                 *v = *u;
             }
         }
+        let mut evidence = vec![];
+        let (scope, _) = self.scoped(s.params.clone()).scope_with_levels(st);
+        for (x, ty) in scope.iter() {
+            let LogicalTy::Ty { r#type } = ty else {
+                continue;
+            };
+            let Some(at) = terms.iter().position(|(n, _)| n == x) else {
+                continue;
+            };
+            if given.iter().any(|(n, _)| n == x) {
+                continue;
+            }
+            // `terms` has what `t` mentions, and the type can mention more
+            let mut all = self.terms_of_tm(st, s, r#type);
+            let ty = super::levels::instantiate(st, *r#type, &levels)?;
+            let was = ty.subst(st, &all);
+            for (n, v) in &mut all {
+                if let Some((_, u)) = given.iter().chain(&terms).find(|(m, _)| m == n) {
+                    *v = *u;
+                }
+            }
+            let is = ty.subst(st, &all);
+            if is != was {
+                let value = terms[at].1;
+                let name = evidence_name(value, is);
+                terms[at].1 = super::terms::mk::var(st, &name);
+                evidence.push((name, value, is));
+            }
+        }
         let t = super::levels::instantiate(st, *t, &levels)?;
-        Some(t.subst(st, &terms))
+        Some(PublicTm {
+            prop: t.subst(st, &terms),
+            evidence,
+        })
     }
 
     /// A bound under an instantiation: its arguments and its logical

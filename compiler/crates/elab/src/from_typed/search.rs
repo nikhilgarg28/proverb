@@ -753,6 +753,14 @@ impl AbstractSnapshots {
             });
             out.arguments.insert(args[0], args);
         }
+        // Evidence for the bounds on a hidden type is a variable too.
+        for (n, value, ty) in facts {
+            let known = |x: &str| out.scope.iter().any(|(n, _)| n == x);
+            if n.starts_with(c::kernel::EVIDENCE) && !ty.any_var(st, &|x| !known(x)) {
+                out.scope.push((n.clone(), entry(st, *ty)));
+                out.back.push((st.sym(n), *value));
+            }
+        }
         let mut elements = FxMap::default();
         for (n, t) in l {
             let Some(base) = n
@@ -1745,7 +1753,7 @@ impl c::check::Search for FactSearch {
         name: &str,
         inst: &c::kernel::Inst,
         template: Tm,
-    ) -> Option<Tm> {
+    ) -> Option<c::kernel::PublicTm> {
         let mut args = vec![];
         for (i, (param, _)) in inst.types.iter().enumerate() {
             let key = format!("$opaque.call.{name}.{i}");
@@ -1767,7 +1775,7 @@ impl c::check::Search for FactSearch {
         if args.is_empty() {
             return None;
         }
-        k.subst_with(st, inst, &template, &args)
+        k.public_tm(st, inst, &template, &args)
     }
 
     fn solve(

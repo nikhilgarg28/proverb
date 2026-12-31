@@ -575,7 +575,7 @@ pub trait Search: Sync {
         _name: &str,
         _inst: &Inst,
         _template: Tm,
-    ) -> Option<Tm> {
+    ) -> Option<super::kernel::PublicTm> {
         None
     }
 
@@ -2519,7 +2519,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             && let LogicalTy::Ty { r#type: prop } = concrete
             && let Some(public) = search.public_fact(k, self.st, &s.logic, &name, inst, *template)
         {
-            self.search_facts.push((name, *prop, public));
+            for e in public.evidence {
+                if !self.search_facts.contains(&e) {
+                    self.search_facts.push(e);
+                }
+            }
+            self.search_facts.push((name, *prop, public.prop));
         }
     }
 
