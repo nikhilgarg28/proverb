@@ -376,6 +376,49 @@ def main (args : List String) : IO UInt32 := do
     if got != t.expect then
       IO.println s!"FAIL empty slot with evidence for {want}: {got}"
       bad := bad + 1
+  -- partial.drop: open the owned record, select the proved field and
+  -- consume its payload. The same evidence cannot select the other arm.
+  let elem : Ty := slot (.param "T")
+  let holder : Kernel.StructDecl := { name := "Holder", typeParams := [{ name := "T" }],
+    fields := [("s", elem)], plain := true }
+  for full in [false, true] do
+    for correct in [true, false] do
+      let variant := if full then "Full" else "Empty"
+      let fact := if full == correct then "Full" else "Empty"
+      let sig : Sig := { typeParams := [{ name := "T" }]
+                         params := [("r", .val, .named "Holder" [.param "T"] [] [])]
+                         needs := [{ name := "h", ty := slotIs (.var "T") (.field (v "r") "s") fact }]
+                         ret := .owned (.tuple []) }
+      let body : S := .unpack (loc "r") (.selectVal (.move (.field (loc "r") "s")) variant
+        (v "h") "g" (if full then ["x"] else [])
+        (if full then ignoreBody else .ret (.const .unit) []))
+      let t : TraitCase := { name := variant, enums := [slotDecl true], structs := [holder]
+                             fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)]
+                             sig, body, expect := if correct then "ok" else "core.check.select" }
+      let got := match (traitProgram P t).check with
+        | .ok _ => "ok"
+        | .error e => e.rule
+      if got != t.expect then
+        IO.println s!"FAIL field cleanup {variant} with {fact}: {got}"
+        bad := bad + 1
+  -- partial.slot.repeat: a fresh call and move for each element,
+  -- including no call for zero. Never duplicate a non-Copy result.
+  let E := slot .bool
+  let make : Sig := { params := [], ret := .owned E }
+  let makeBody : S := .var "s" E (.assign (loc "s") (.variant E "Empty" [] []) (.ret (.move (loc "s")) []))
+  for n in [0, 1, 2, 5] do
+    let A : Ty := .array E (.lit n)
+    let xs := (List.range n).map fun i => s!"x{i}"
+    let done : S := .var "a" A (.assign (loc "a")
+      (.array E (xs.map fun x => .move (loc x))) (.ret (.move (loc "a")) []))
+    let body := xs.foldr (fun x rest => Stmt.var x E (.assign (loc x)
+      (.call { callee := .fn "make", types := [] } [] [] [] []) rest)) done
+    let t : TraitCase := { name := "fresh", enums := [slotDecl true], sig := { params := [], ret := .owned A }
+                           fns := [("pair_get", pairGetSig), ("make", make)]
+                           bodies := [("pair_get", pairGetBody), ("make", makeBody)], body, expect := "ok" }
+    if let .error e := (traitProgram P t).check then
+      IO.println s!"FAIL fresh repeat {n}: {e}"
+      bad := bad + 1
   unless structuralClassDepth base do
     IO.println "FAIL structural Copy, plain or Discard classification"
     bad := bad + 1
