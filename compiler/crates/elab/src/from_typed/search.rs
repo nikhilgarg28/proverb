@@ -412,7 +412,8 @@ pub(super) fn check(
         return Some(p);
     }
     if let Some(goal) = prop_of(a)
-        && let Some(p) = super::table::prove(k, st, l, goal)
+        && let Some(p) = super::arrays::repeated_read(k, st, l, goal)
+            .or_else(|| super::table::prove(k, st, l, goal))
     {
         return Some(p);
     }

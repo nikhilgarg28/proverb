@@ -107,6 +107,16 @@ theorem length_replicate (T : Type u) (n : Nat) (v : T) : length (replicate n v)
   | zero => exact Eq.refl _
   | succ k ih => exact congrArg (fun n => Nat.add n 1) ih
 
+/-- A read of a repeat at any in-bounds index, including a variable. -/
+theorem get_replicate (T : Type u) (n : Nat) (v : T) (i : Nat)
+    (h : i < length (replicate n v)) : get (replicate n v) i h = v := by
+  induction n generalizing i with
+  | zero => exact False.elim (not_succ_le_zero' i h)
+  | succ n ih =>
+    cases i with
+    | zero => rfl
+    | succ j => exact ih j (le_of_succ_le_succ' (Nat.succ j) (length (replicate n v)) h)
+
 theorem take_le {T : Type u} (l : PList T) : (n : Nat) → Nat.le (length (take n l)) n := by
   induction l with
   | Nil => intro n; exact zero_le' n
@@ -174,6 +184,7 @@ theorem index_lt (T : Type u) (l : PList T) (i n : Nat) (h : Nat.le (Nat.succ i)
 #export_definitions exported [
   "List.length", length; "List.get", get; "List.modify", modify; "List.take", take; "List.drop", drop; "List.replicate", replicate;
   "List.length_modify", length_modify; "List.modify_keeps", modify_keeps; "List.length_replicate", length_replicate;
+  "List.get_replicate", get_replicate;
   "List.overwrite", overwrite; "List.length_overwrite", length_overwrite;
   "List.splice", splice; "List.splice_keeps", splice_keeps;
   "List.take_le", take_le; "List.drop_le", drop_le; "List.range_le", range_le;

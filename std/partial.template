@@ -1,6 +1,12 @@
 // Slots have a logical variant. Every read needs evidence for Init.
 pub use std::heap::Slot;
 
+// Uninit has no payload. The proof covers every index of this owned
+// array, so ending it loses no value (Machine.forget_empty).
+pub trusted "an array of slots that are all `Uninit` owns nothing"
+fn forget_empty<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit));
+
 impl<T: ?Discard + ?Send> Slot<T> {
     pub fn write(&mut self, x: T)
         needs(@(self === Slot::Uninit))

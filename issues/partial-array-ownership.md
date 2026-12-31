@@ -1,8 +1,8 @@
 # May the standard library consume an array proved to contain only empty slots?
 
 - **Kind:** decision
-- **Status:** open
-- **Blocks:** cleanup of owned arrays of non-Discard slots after the last payload is taken
+- **Status:** closed
+- **Closed by:** Nikhil’s [approval of G0](https://github.com/nikhilgarg28/proverb/blob/6695028daa/design/decisions/forget-empty-is-trusted.md)
 - **Rules:** `partial.slot.repeat`, `partial.drop`, `partial.finish`, `partial.slot.convert`, `mem.inline.forget`, `mod.std.trusted`
 
 ## Question
@@ -54,3 +54,12 @@ authority to consume the empty array remains with Nikhil. A
 proved fill and drain on a borrowed slice using snapshot facts and
 `modified_at` on #1156. It used a local slot and a concrete payload.
 It did not exercise the conversions or consume the array.
+
+### 2026-12-31, G0
+
+Nikhil chose option 1 for arrays of `std::partial::Slot` only. The
+bodyless declaration records the assumption in the trust report.
+`Proverb.Machine.forget_empty` proves that the join of the payload
+stakes contributes nothing when every slot is `Uninit`. The link from
+the source snapshot to those payloads remains trusted. Scope exit
+uses the same call and proof obligation as an explicit end.
