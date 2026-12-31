@@ -463,6 +463,8 @@ struct Kernel {
     /// How many elements [`Kernel::length_up_to`] found a list to have, and
     /// whether looking further finds no more.
     lengths: Memo<Id, (Id, bool)>,
+    /// What [`Kernel::picked`] found.
+    picks: Memo<Id, (u32, Option<u32>)>,
     /// The writes that made each list that [`Kernel::writes`] was asked about.
     writes: Memo<Id, writes::Writes>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
@@ -556,6 +558,7 @@ impl Kernel {
         self.known_types.mark();
         self.normalized.mark();
         self.lengths.mark();
+        self.picks.mark();
         self.writes.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
@@ -587,6 +590,7 @@ impl Kernel {
         self.known_types.back();
         self.normalized.back();
         self.lengths.back();
+        self.picks.back();
         self.writes.back();
         self.comparison_normalized.back();
         self.compared.back();
@@ -637,6 +641,7 @@ impl Kernel {
         self.known_types.forget_past(kept);
         self.normalized.forget_past(kept);
         self.lengths.forget_past(kept);
+        self.picks.forget_past(kept);
         self.writes.forget_past(kept);
         self.comparison_normalized.forget_past(kept);
         self.compared.forget_past(kept);
@@ -1421,6 +1426,27 @@ impl Kernel {
             .iter()
             .fold(Values::NONE, |list, &v| self.values.push(list, v));
         self.put_values(e, values, list, 0)
+    }
+    /// Which of `count` arguments `e` returns as it is, where it is a function
+    /// that takes that many and does only this, as one that reads a field of
+    /// a struct does.
+    fn picked(&mut self, e: Id, count: usize) -> Option<usize> {
+        let (takes, bound) = match self.picks.get(&e) {
+            Some(&known) => known,
+            None => {
+                let (mut body, mut takes) = (e, 0);
+                while let Node::Lam(_, b) = self.node(body) {
+                    body = b;
+                    takes += 1;
+                }
+                let found = (takes, body.bound());
+                self.picks.insert(e, found);
+                found
+            }
+        };
+        // the last argument is bound innermost
+        let from_last = bound.filter(|b| *b < takes)? as usize;
+        (takes as usize == count).then(|| count - 1 - from_last)
     }
     /// `e`, under the bodies of a chain of lets binding `values` (outermost
     /// first, each under the ones before it), with every bound name

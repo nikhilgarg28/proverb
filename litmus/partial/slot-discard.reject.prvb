@@ -1,0 +1,19 @@
+//~ question: Can a slot of a type with a destructor be given to code that lets go of it?
+//~ spec: partial.slot.discard
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+struct Name { id: u32 }
+impl Drop for Name {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn lose<T>(x: T) {}
+
+fn f(s: Slot<Name>) {
+    lose(s); //~ error[P0225]: `Slot<Name>` is not `Discard`
+}

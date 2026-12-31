@@ -92,13 +92,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Var(i) if self.vars[i as usize].kind == super::VarKind::Any => {
                 return Lead::Undetermined;
             }
-            Kind::Adt(..) | Kind::Param(_) | Kind::Associated(..) => {}
+            Kind::Adt(..) | Kind::Std(Std::Static, _) | Kind::Param(_) | Kind::Associated(..) => {}
             _ => return Lead::None,
         }
         let Some(id) = self.cx.reader.std().std_item("ops", interface) else {
             return Lead::None;
         };
-        let Kind::Adt(adt, _) = self.kind(ty) else {
+        let sigs = self.cx.sigs;
+        let kind = self.kind(ty);
+        if matches!(kind, Kind::Param(_) | Kind::Associated(..)) {
             let bound = self
                 .bound_methods(ty, member)
                 .into_iter()
@@ -110,14 +112,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     target: None,
                 })
             });
-        };
-        let sigs = self.cx.sigs;
+        }
         let mut found = None;
-        for imp in sigs.impls_of.get(&adt).into_iter().flatten() {
+        let declared = sigs.impls_of_trait.get(&id).into_iter();
+        for imp in declared.flat_map(|all| all.for_receiver(kind)) {
             let imp = &sigs.impls[imp.0 as usize];
-            if !matches!(&imp.interface, Some((Def::Item(t), _)) if *t == id) {
-                continue;
-            }
             let mut arguments = vec![None; imp.generics.len()];
             if crate::founded::matches(&self.tys, imp.self_ty, ty, &mut arguments) {
                 found = Some((imp, arguments));
@@ -389,7 +388,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let adt = &self.cx.sigs.adts[&id];
                 (adt.fields.iter()).any(|f| f.name == name && self.visible(f.vis, adt.file))
             }
-            Kind::Param(_) | Kind::Associated(..) | Kind::Var(_) => false,
+            Kind::Std(Std::Static, _) | Kind::Param(_) | Kind::Associated(..) | Kind::Var(_) => {
+                false
+            }
             _ => true,
         }
     }
@@ -458,9 +459,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return true;
         }
         let ty = self.zonk(ty);
-        let Kind::Adt(adt, _) = self.kind(ty) else {
-            return (self.bound_methods(ty, name).iter())
-                .any(|(f, _)| sigs.fns[f.0 as usize].receiver.is_some());
+        let adt = match self.kind(ty) {
+            Kind::Adt(adt, _) => adt,
+            Kind::Param(_) | Kind::Associated(..) => {
+                return (self.bound_methods(ty, name).iter())
+                    .any(|(f, _)| sigs.fns[f.0 as usize].receiver.is_some());
+            }
+            kind => {
+                let methods = sigs.primitive_methods.get(&kind.method_key());
+                let methods = methods.and_then(|m| m.get(name)).into_iter().flatten();
+                return methods.copied().any(|(fid, owner)| {
+                    let f = &sigs.fns[fid.0 as usize];
+                    let head = (owner.or(f.owner)).map(|imp| sigs.impls[imp.0 as usize].self_ty);
+                    f.receiver.is_some()
+                        && self.visible(f.vis, f.visibility_file)
+                        && head.is_none_or(|head| {
+                            crate::coherence::receiver_may_match(sigs, &self.tys, head, ty)
+                        })
+                });
+            }
         };
         let applies = |s: &Self, imp: ImplId| {
             let head = sigs.impls[imp.0 as usize].self_ty;
@@ -672,7 +689,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Param(_) | Kind::Associated(..) => {
                 (self.bound_methods(ty, "index").iter()).any(|(_, b)| Some(b.interface) == index)
             }
-            Kind::Var(_) => false,
+            Kind::Std(Std::Static, _) | Kind::Var(_) => false,
             _ => true,
         }
     }
@@ -753,6 +770,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Lead::None => {
                     let shown = self.show(from);
                     let at = n.child(K::DotStar).unwrap_or(site);
+                    if let Kind::Std(Std::Static, _) = self.kind(from) {
+                        self.report(
+                            Diagnostic::new(
+                                codes::STATIC_WRITTEN,
+                                format!("a value that `{shown}` leads to cannot be {doing}"),
+                                at.span(),
+                                "it is part of the compiled program, and is never written",
+                            )
+                            .help("copy it into a local first, or keep it in a `static mut`"),
+                        );
+                        return false;
+                    }
                     self.report(
                         Diagnostic::new(
                             codes::GENERIC_REQUIREMENT,
