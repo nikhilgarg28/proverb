@@ -30,4 +30,6 @@ Heads are normalized before they are compared. A pair of types of the logic is a
 The same review found that a head could name `<S::Item::Item as Tr>::Out` for a type `S` that a trait value hides, which evidence can compute. Only what no evidence computes may stand
 there now (`Kernel.isAbstract`).
 
+One core program was recorded with the wrong result, two generic implementations that are both for `List<bool>` when their parameter is `bool`, and is refused now.
+
 Left: the type checker doesn't compare heads that are trait value types (`Any<..>`). Two for one type are refused by the core, with its less helpful message.

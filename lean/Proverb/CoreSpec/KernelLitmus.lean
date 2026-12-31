@@ -5893,8 +5893,9 @@ def logicFormCases (P : Program) : List TraitCase :=
   let modelOf (X : Ty) : Ty := as (modelImage P X) (.model X)
   [ heads "an implementation for the model of a generic struct" [modelOf (wrapOf T)],
     heads "two implementations for the model of a generic struct" [modelOf (wrapOf T), modelOf (wrapOf T)] "core.check.trait",
+    -- for `bool` both are for `List<bool>`
     heads "implementations for the model and the snapshot type of a parameter in lists"
-      [list (.var (modelName "T")) (.model T), list (.var "T") (.snap T)],
+      [list (.var (modelName "T")) (.model T), list (.var "T") (.snap T)] "core.check.trait",
     same "one model twice" (as nat (.model (wrapOf usize))) (as nat (.model (wrapOf usize))),
     same "models of two types" (as nat (.model (wrapOf usize))) (as nat (.model (wrapOf u64))) other,
     same "a type's model and its snapshot type" (as nat (.model (wrapOf u8))) (as nat (.snap (wrapOf u8))) other,
