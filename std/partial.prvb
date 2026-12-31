@@ -18,31 +18,11 @@ impl<T: ?Discard + ?Send> Slot<T> {
             Slot::Uninit => unreachable(_),
         }
     }
-
-    pub fn get(&self) -> (x: &T)
-        needs(@(matches!(self, Slot::Init(_))))
-        gives(@(self === Slot::Init(x)))
-    {
-        match &self {
-            Slot::Init(v) => v,
-            Slot::Uninit => unreachable(_),
-        }
-    }
-
-    pub fn get_mut(&mut self) -> (x: &mut T)
-        needs(@(matches!(self, Slot::Init(_))))
-        gives(@(self === Slot::Init(x)), @(final!(self) === Slot::Init(final!(x))),
-              @(matches!(final!(self), Slot::Init(_))))
-    {
-        match &mut self {
-            Slot::Init(v) => v,
-            Slot::Uninit => unreachable(_),
-        }
-    }
 }
 
 // A partial representation and its two inverse maps on full values.
-pub trait Partible: ?Discard {
+// Self already permits linear types in trait declarations.
+pub trait Partible {
     type Partial: ?Discard;
 
     fn uninit() -> (p: Self::Partial) gives(@(snap!(p) === Self::nothing()));
@@ -104,7 +84,7 @@ impl Partible for u32 {
                 let q: Snap<Slot<u32>> = Slot::Init(x);
                 let known: @(Self::full(q) ==> Self::opened(Self::value(q, _)) === q) = |_k| _;
                 let same: @(q === p) = _;
-                let moved = std::logical::subst(
+                let moved: @(Self::full(p) ==> Self::opened(Self::value(p, _)) === p) = std::logical::subst(
                     same,
                     |s: Snap<Slot<u32>>| Self::full(s) ==> Self::opened(Self::value(s, _)) === s,
                     known,
