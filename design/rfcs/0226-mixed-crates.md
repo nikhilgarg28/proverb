@@ -84,7 +84,7 @@ privacy can't say this, since the Proverb modules of the crate need these items 
 have no module in common that the Rust ones are outside of. So
 
 - each such item and field is printed as `pub(crate)` at most, which stops other crates;
-- its printed name starts with `prvb_`, and Proverb refuses a crate in which Rust
+- its printed name starts with `prvb_`, as do the names of a trait's methods, and Proverb refuses a crate in which Rust
   code, after macros are expanded, contains such a name;
 - a struct with hidden fields has one more field, which has no bytes and isn't `Copy`
   unless the struct is, so that `Small { ..*x }` can't copy it without naming a field;
@@ -201,8 +201,8 @@ one type in Rust. It can write `None` over a value that must be given back. With
 
 So one rule says which types may meet Rust code at all, `mixed.cross`. Ordinary
 data crosses, and so does a struct that keeps a proof about itself. These don't: a bare
-proof or permission, a tuple with one in it, a type with a logical parameter, and a
-value that must be given back. The others build on it:
+proof or permission, a tuple with one in it, a type with a logical parameter, a
+value that must be given back, and whatever has one of these as a type argument. The others build on it:
 
 - **Functions.** Rust can call a function if its types cross and it asks for no proof
   (`mixed.needs`). The author can allow more in two ways: `#[rust(check)]` tests the
@@ -215,7 +215,9 @@ value that must be given back. The others build on it:
 
 What this costs: `Vec<NodeId<g>>` with Rust's `Vec` is refused, and Proverb's `Vec` can't
 be used in a mixed crate yet. A Proverb function that is generic and passes its `T` to
-Rust has to say so with a Rust bound (`mixed.bounds`).
+Rust has to say so with a Rust bound (`mixed.bounds`). So does one that Rust is to call:
+Rust can't use `pub fn id<T>(x: T) -> T`, nor the fields of a `Pair<T>`, until `T` has such
+a bound.
 
 ### Panics (open)
 
@@ -231,7 +233,8 @@ The same guard is needed in three more places:
 
 - **Open places.** `r.len = 200; log(); r.len = 3; r.inv = _;` is allowed, since the
   proof is only due when `r` is used as a whole. If `log` panics and a Rust caller
-  catches it, that caller has an `r` whose proof is false. `values.open.sound` counts on
+  catches it, that caller has an `r` whose proof is false. The same goes for a closure
+  that captures `r`. `values.open.sound` counts on
   there being no unwinding.
 - **`using` blocks** with something to do at their end, which `ops.using` promises
   on every way out.
@@ -247,17 +250,17 @@ The same guard is needed in three more places:
 | `mixed.names` | `litmus-packages/mixed-crates/module.accept.json`, `litmus-packages/mixed-crates/private-rust-item.reject.json` |
 | `mixed.std` | `litmus-packages/mixed-crates/proverb-std-vec.reject.json`, `litmus-packages/mixed-crates/rust-std.accept.json` |
 | `mixed.types` | `litmus-packages/mixed-crates/types-differ.reject.json`, `litmus-packages/mixed-crates/types.accept.json` |
-| `mixed.cross` | `litmus-packages/mixed-crates/indexed-inside.accept.json`, `litmus-packages/mixed-crates/indexed-to-rust.reject.json`, `litmus-packages/mixed-crates/linear-held.accept.json`, `litmus-packages/mixed-crates/plain-to-rust.accept.json`, `litmus-packages/mixed-crates/proof-in-a-tuple-to-rust.reject.json` |
+| `mixed.cross` | `litmus-packages/mixed-crates/indexed-inside.accept.json`, `litmus-packages/mixed-crates/indexed-to-rust.reject.json`, `litmus-packages/mixed-crates/linear-held.accept.json`, `litmus-packages/mixed-crates/linear-inside-to-rust.reject.json`, `litmus-packages/mixed-crates/plain-to-rust.accept.json`, `litmus-packages/mixed-crates/proof-in-a-tuple-to-rust.reject.json`, `litmus-packages/mixed-crates/wrapped-index-to-rust.reject.json` |
 | `mixed.unsupported` | `litmus-packages/mixed-crates/unsafe-function.reject.json`, `litmus-packages/mixed-crates/unsupported-unused.accept.json` |
 | `mixed.references` | `litmus-packages/mixed-crates/reference-kept.reject.json`, `litmus-packages/mixed-crates/reference-tied.accept.json`, `litmus-packages/mixed-crates/references.accept.json` |
 | `mixed.references.drop` | `litmus-packages/mixed-crates/borrower-with-drop.reject.json`, `litmus-packages/mixed-crates/borrower-without-drop.accept.json`, `litmus-packages/mixed-crates/generic-drop-of-a-reference.reject.json` |
 | `mixed.bounds` | `litmus-packages/mixed-crates/bounds-missing.reject.json`, `litmus-packages/mixed-crates/bounds.accept.json` |
 | `mixed.impl` | `litmus-packages/mixed-crates/impl-for-a-type-that-stays.reject.json`, `litmus-packages/mixed-crates/impl-rust-trait.accept.json` |
-| `mixed.traits` | `litmus-packages/mixed-crates/proverb-trait-from-rust.reject.json`, `litmus-packages/mixed-crates/proverb-trait-inside.accept.json` |
+| `mixed.traits` | `litmus-packages/mixed-crates/proverb-trait-from-rust.reject.json`, `litmus-packages/mixed-crates/proverb-trait-inside.accept.json`, `litmus-packages/mixed-crates/trait-method-from-rust.reject.json` |
 | `mixed.derive` | `litmus-packages/mixed-crates/derive-default-with-a-proof.reject.json`, `litmus-packages/mixed-crates/derive-missing.reject.json`, `litmus-packages/mixed-crates/derive.accept.json` |
 | `mixed.claims` | `litmus-packages/mixed-crates/claim-tested.accept.json`, `litmus-packages/mixed-crates/claim.reject.json` |
 | `mixed.abort` | `litmus-packages/mixed-crates/abort-not-declared.reject.json`, `litmus-packages/mixed-crates/module.accept.json` |
-| `mixed.needs` | `litmus-packages/mixed-crates/linear-overwritten.reject.json`, `litmus-packages/mixed-crates/needs-from-rust.reject.json`, `litmus-packages/mixed-crates/needs-inside.accept.json` |
+| `mixed.needs` | `litmus-packages/mixed-crates/gives-from-rust.accept.json`, `litmus-packages/mixed-crates/linear-overwritten.reject.json`, `litmus-packages/mixed-crates/needs-from-rust.reject.json`, `litmus-packages/mixed-crates/needs-inside.accept.json` |
 | `mixed.needs.check` | `litmus-packages/mixed-crates/needs-check-undecidable.reject.json`, `litmus-packages/mixed-crates/needs-checked.accept.json` |
 | `mixed.needs.unsafe` | `litmus-packages/mixed-crates/needs-unsafe-without-block.reject.json`, `litmus-packages/mixed-crates/needs-unsafe.accept.json` |
 | `mixed.hidden` | `litmus-packages/mixed-crates/indexed-from-rust.reject.json`, `litmus-packages/mixed-crates/invariant-from-rust.reject.json`, `litmus-packages/mixed-crates/invariant.accept.json` |
@@ -271,22 +274,22 @@ about running too.
 
 ## What has been run
 
-The 46 examples were tried on the spike on 2026-12-31. Its spelling differs in two
+The 50 examples were tried on the spike on 2026-12-31. Its spelling differs in two
 places, which were changed for the trial: it wants the crate's name where these rules
 have `crate::`, and a comment in place of `#[rust(derive(..))]`.
 
-- **22 behave as proposed**, for the reason given: calls and types in both directions,
+- **23 behave as proposed**, for the reason given: calls and types in both directions,
   references, bounds, claims, privacy, tests, and holding a value that must be given
   back.
-- **7 are accepted and should be refused.** The spike has no rule yet for `&Abort`,
+- **8 are accepted and should be refused.** The spike has no rule yet for `&Abort`,
   proofs that a Rust caller or another crate's Proverb code owes, fields beside a proof,
-  `&mut` to a value that must be given back, a second file for a module, or a second
+  `&mut` to a value that must be given back, such a value inside another type, a second file for a module, or a second
   manifest.
 - **7 are refused and should be accepted.** The spike hides the fields of Rust structs,
   declares only those methods of a Rust trait that Proverb code calls, forgets derived
   traits, and can't print logical parameters or traits. It doesn't know the
   attributes `#[rust(check)]` and `#[rust(unsafe)]`.
-- **10 are refused for another reason** than the one proposed, mostly because of those
+- **12 are refused for another reason** than the one proposed, mostly because of those
   same gaps.
 
 The spike has besides: two modules of `proverb-fmt` and one of `proverb-unify` in

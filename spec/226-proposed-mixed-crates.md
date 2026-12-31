@@ -60,15 +60,19 @@ matched and built only as Rust allows.
 r[mixed.cross]
 A type **crosses** if Rust code can be trusted with its values. A Rust type crosses if
 its type arguments do, and a type of `mixed.types` or a reference if the types in it
-do. A struct or enum of a Proverb module crosses unless
+do. A struct or enum of a Proverb module crosses if its type arguments do, unless
 
-- it isn't `Discard`, or has a field whose type isn't;
+- it isn't `Discard`, or reaches a type that isn't;
 - it has a logical parameter other than a lifetime;
-- it reaches `OneThread` ([types.class.send](134-proposed-threads.md)).
+- it reaches `OneThread`.
+
+A type reaches another as in [types.class.send](134-proposed-threads.md), through its
+parts and theirs. A proof or permission in a field is no obstacle by itself.
 
 The type of a proof, a permission or another value that is erased doesn't cross, nor
-does a tuple with one in it. A closure type crosses if its parameters, its result and
-what it captures do, and it needs only what `mixed.needs` lets Rust code give.
+does a tuple with one in it. A closure or function pointer type crosses if its
+parameters, its result and what it captures do, it needs only what `mixed.needs` lets
+Rust code give, and it gives nothing.
 What Proverb code passes to a Rust function or to a closure from Rust, or stores in a
 Rust type, has a type that crosses, and so has each type argument of a Rust item.
 
@@ -83,8 +87,9 @@ signature, a reference inside another type is `Ref<k, T>` or `RefMut<k, T>`, for
 lifetime `k` that Rust gives it. A parameter that is itself a reference is `Ref<k, T>`
 or `RefMut<k, T>` if its lifetime occurs elsewhere in the signature, and `&T` or
 `&mut T` otherwise. As an exception, a result `&T` or `&mut T` that borrows from one
-such parameter is written as in Rust, and so is the parameter. A Rust function needs
-`&Alive<k>` for each such `k`.
+such parameter is written as in Rust, and so is the parameter. A call of a Rust function, or of a
+Rust trait's method, needs `&Alive<k>` for each such `k`, and for each lifetime in its
+type arguments.
 
 r[mixed.references.drop]
 A Proverb module can't have a value of a type if Rust's drop check requires a lifetime
@@ -107,14 +112,14 @@ the trait's methods need by `mixed.abort` and `mixed.references`. This is an exc
 to [gen.trait.contract](07-generics.md).
 
 r[mixed.traits]
-Rust code can't name a trait that a Proverb module declares.
+Rust code can't name a trait that a Proverb module declares, nor call its methods.
 
 r[mixed.derive]
 `#[rust(derive(..))]` on a struct or enum in a Proverb module puts Rust's
 `#[derive(..)]` on the printed type. It takes the traits that Rust's `std` can derive.
-On a type with a field that `mixed.hidden` hides, it takes only `Debug`, `Hash`,
+On a type that doesn't cross, or has a field that `mixed.hidden` hides, it takes only `Debug`, `Hash`,
 `PartialEq`, `Eq`, `PartialOrd` and `Ord`, which make no new value of the type. The
-type then implements those Rust traits, on Rust's conditions. The attribute is an
+printed type then implements those Rust traits, on Rust's conditions. The attribute is an
 error outside a mixed crate.
 
 ## What Proverb believes about Rust
@@ -125,8 +130,8 @@ call of a Rust function gives no fact about its result, and none about what
 an `&mut` argument holds afterwards.
 
 r[mixed.abort]
-A call of a Rust function, of a method of a Rust trait, or of a closure that Rust code
-passed needs `&Abort`. Dropping a value doesn't, even if a Rust destructor runs.
+A call of a Rust function, of a method of a Rust trait, or of a closure or
+function pointer that Rust code passed needs `&Abort`. Dropping a value doesn't, even if a Rust destructor runs.
 
 ## What Rust can do with Proverb
 
@@ -137,10 +142,11 @@ Rust code can name a Proverb function if each type in its signature crosses, and
 needs nothing but `&Abort` and `&Alive<k>` for lifetimes `k` of its signature. Any
 other function can't be named by Rust code, whatever its visibility, except by
 `mixed.needs.check` and `mixed.needs.unsafe`. A proof that is an ordinary parameter
-counts as a need here.
+counts as a need here. A proof in `gives` doesn't count at all, since Rust code can
+only ignore it. A permission in `gives` counts as part of the signature.
 
 r[mixed.needs.check]
-`#[rust(check)]` lets Rust code call a function whose remaining needs are propositions
+`#[rust(check)]` lets Rust code call a function whose types cross and whose remaining needs are propositions
 that a program can test: comparisons, `&&`, `||` and `!` over integers, `bool` and
 `char`, built from its parameters, their visible fields and the lengths of slices with
 `+`, `-` and `*`. Each call from Rust tests them first, without overflow, and ends the
@@ -158,10 +164,10 @@ variants. It can neither read nor write them, nor build the value. Rust code can
 name a Proverb type that doesn't cross.
 
 r[mixed.panic]
-If a Rust panic would leave a Proverb function, the program ends there if the function
+If a Rust panic would leave a Proverb function or closure, the program ends there if it
 
 - holds a value whose type isn't `Discard`;
-- has an open place, owned or borrowed ([values.open](03-values-and-places.md));
+- has an open place, owned, borrowed or captured ([values.open](03-values-and-places.md));
 - is inside a `using` block that does more than lend a reference; or
 - is the `drop` of a type with a field that isn't `Discard`.
 

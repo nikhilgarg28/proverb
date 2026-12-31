@@ -50,3 +50,7 @@ place is open, derives that make new values, proofs passed as type arguments, lo
 parameters mixed up by generic code, no word on how the rules are enforced, and
 `RefMut` to a value that must be given back. The rules were rewritten around one that
 says which types may meet Rust code, `mixed.cross`. No choice above was decided.
+
+The same session then read the rewritten rules and found ten more problems, five of
+them about soundness, such as a generic struct that carried anything across. They are
+fixed in the text. Those last fixes have not been reviewed again.
