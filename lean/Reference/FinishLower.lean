@@ -327,7 +327,7 @@ def lowerArguments (K : Logic T L) (s : Search T L) (h : Header) (entry : Flow T
     (p : String) (args : List (CallOperand T L)) : Build (List (Arg T L) × List T) := do
   let mut operands := []
   let mut proofs := []
-  let mut prior : List (Mode × String × T) := []
+  let mut elements : List (String × Mode × String × T) := []
   for arg in args do
     match arg with
     | .ready a => operands := a :: operands
@@ -339,12 +339,18 @@ def lowerArguments (K : Logic T L) (s : Search T L) (h : Header) (entry : Flow T
       let op ← operand site (.copy (.loc slot))
       let place ← Build.act (coreAt site "core.check.element") (Place.elem (.loc x) op bound)
       operands := (if mode == .mut then .mut place else .shr place) :: operands
-      for (m,y,i) in prior do
-        if x == y && (mode == .mut || m == .mut) then
-          if i = index then return ← .reject (lowerAt site "values.exclusive.elements")
-          let proof ← fill K s h entry (site ++ ".apart") (.apart i index)
-          proofs := (← Build.act (coreAt site "core.check.apart") proof) :: proofs
-      prior := (mode,x,index)::prior
+      elements := (site,mode,x,index) :: elements
+  -- Core asks for the proofs in this order: the first element against every
+  -- later one, then the second, and so on.
+  let mut rest := elements.reverse
+  for _ in elements do
+    let (_,m,y,i)::later := rest | break
+    for (site,mode,x,index) in later do
+      if x == y && (mode == .mut || m == .mut) then
+        if i = index then return ← .reject (lowerAt site "values.exclusive.elements")
+        let proof ← fill K s h entry (site ++ ".apart") (.apart i index)
+        proofs := (← Build.act (coreAt site "core.check.apart") proof) :: proofs
+    rest := later
   return (operands.reverse,proofs.reverse)
 
 def constructAt (K : Logic T L) (s : Search T L) (h : Header) (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)

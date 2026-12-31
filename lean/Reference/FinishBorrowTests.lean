@@ -73,7 +73,13 @@ witness index_late from fixture% "finish/borrows/index_late.prvb" expect none
 witness index_oob from fixture% "finish/borrows/index_oob.prvb" expect (some (.reject "elab.hole"))
 witness index_two_literals from fixture% "finish/borrows/index_two_literals.prvb" expect none
 
-def borrowCases := [return_write,nested_write,loop_sibling,join_sibling,keep_twice,
+witness index_three_literals from fixture% "finish/borrows/index_three_literals.prvb" expect none
+witness index_three from fixture% "finish/borrows/index_three.prvb" expect none
+witness index_mixed from fixture% "finish/borrows/index_mixed.prvb" expect none
+witness index_nested_write from fixture% "finish/borrows/index_nested_write.prvb" expect none
+
+def borrowCases := [index_three_literals,index_three,index_mixed,index_nested_write,
+  return_write,nested_write,loop_sibling,join_sibling,keep_twice,
   index_late,index_oob,index_two_literals,
   index_frozen,index_mut,index_shared,index_missing,index_literal,index_pair,
   index_alias,index_shared_twice,index_apart,index_root,index_reverse,

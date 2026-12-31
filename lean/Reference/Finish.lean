@@ -113,9 +113,7 @@ def Atom.placePath : Atom → Option (String × List String)
 
 def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
   (ms.zip args).filterMap fun (m,a) =>
-    match a with
-    | .writeIndex x .. => some x
-    | _ => if m == .mut then a.placePath.map Prod.fst else none
+    if m == .mut then a.placePath.map Prod.fst else none
 
 mutual
 -- Every place that evaluating an expression lends by `&mut`, however deep
@@ -123,6 +121,7 @@ mutual
 def Atom.written : Atom → List String
   | .passing _ ms args => writtenArguments ms args ++ Atom.writtenArgs args
   | .callValue _ a | .annotated a _ => a.written
+  | .writeIndex x _ a => x :: a.written
   | .record _ fs => Atom.writtenFields fs
   | .variant _ _ args => Atom.writtenArgs args
   | _ => []
