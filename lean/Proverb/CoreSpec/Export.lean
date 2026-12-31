@@ -471,7 +471,8 @@ instance : ToJson EnumDecl where
     (if d.fixedLayout then [("fixedLayout", toJson true)] else []) ++
     (if d.union then [("union", toJson true)] else []) ++
     (d.storage.elim [] fun t => [("storage", toJson t)]) ++
-    (d.tag.elim [] fun t => [("tag", toJson t), ("tagValues", toJson d.tagValues)]) ++
+    (d.tag.elim [] fun t => [("tag", toJson t)]) ++
+    (if d.tagValues.isEmpty then [] else [("tagValues", toJson d.tagValues)]) ++
     (if d.phantom then [("phantom", toJson true)] else []))
 
 instance : FromJson EnumDecl where

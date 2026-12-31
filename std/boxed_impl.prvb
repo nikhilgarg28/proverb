@@ -591,7 +591,8 @@ impl<T: ?Send + IntoBytes, A: ?Discard + ?Send + Allocator> Box<T, A> {
         gives(@(U::reads(T::bytes(Self::value(snap!(self))), Box::value(snap!(b)))))
     {
         let x = Self::value(snap!(self));
-        let Opened { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } = self.opened();
+        let Opened { ptr, a, at, cell, n, sized, rest, carved, aligned, ticket, from } =
+            self.opened();
         let grant = unseal(cell, x);
         let cut: @(layout_align<U>() <= rest.align()) = _;
         let (q, d, next, y) = std::heap::recast_cell<T, U, a, n>(ptr, grant, rest, x)

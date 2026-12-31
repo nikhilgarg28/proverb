@@ -1170,7 +1170,10 @@ pub fn whole<T: ?Discard + ?Send, a: Loc>(l: Grant<T, a, HALF>, r: Grant<T, a, H
 // RFC 0111. Empty cells impose no condition and stay empty.
 pub logic fn slot_takes<T: ?Discard + ?Send, U: ?Discard + ?Send>(s: Snap<Slot<T>>) -> Prop;
 
-pub logic fn slot_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop;
+pub logic fn slot_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    r: Snap<Slot<U>>,
+) -> Prop;
 
 // The entire permission changes hands. No cell is read or copied.
 pub fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
@@ -1191,9 +1194,10 @@ pub fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
         ),
     );
 
-pub logic fn slot_takes_init<T: ?Discard + ?Send, U: ?Discard + ?Send>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
-    slot_takes<T, U>(Slot::Init(v))
-);
+pub logic fn slot_takes_init<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    h: @(takes_parts<T, U>(v)),
+) -> @(slot_takes<T, U>(Slot::Init(v)));
 
 pub logic fn slot_same_init<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     v: Snap<T>,
@@ -1218,7 +1222,9 @@ pub fn coerce_cell<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc>(
     )
     gives(@(q.loc() === a), @(d.slot() === Slot::Init(w)), @(same_parts<T, U>(v, w)));
 
-pub logic fn slot_takes_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>() -> @(slot_takes<T, U>(Slot::Uninit));
+pub logic fn slot_takes_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>() -> @(
+    slot_takes<T, U>(Slot::Uninit)
+);
 
 pub logic fn slot_same_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     r: Snap<Slot<U>>,
@@ -1337,6 +1343,7 @@ pub fn recast_cell<T: ?Send + IntoBytes, U: ?Send + TryFromBytes, a: Loc, z: Nat
         @(next.align() === rest.align() && next.block_align() === rest.block_align()),
         @(U::reads(T::bytes(x), y)),
     );
+
 // ---------------------------------------------------------------------
 // Cells for atomic steps (`mach.atomic`)
 // ---------------------------------------------------------------------

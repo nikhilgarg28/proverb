@@ -552,14 +552,15 @@ fn the_logical_length_agrees_with_the_live_vector() {
         r#"
 use std::alloc::Malloc;
 use std::vec::Vec;
+use std::logical::len;
 use std::perm::{Heap, Abort};
 
 fn main() -> u32 needs(Heap, Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
-    prove!(v.len() === 0);
+    prove!(len(Vec::elems(snap!(v))) === 0);
     v.push(42).or_abort();
     let length = v.len();
-    prove!(v.len() === length);
+    prove!(len(Vec::elems(snap!(v))) === length);
     let n = match v.pop() { Some(n) => n, None => 1 };
     v.clear();
     v.deinit();
@@ -1067,7 +1068,7 @@ fn wrong<A: ?Discard, B: ?Discard, C: ?Discard>(x: A, m: Snap<B>, n: Snap<B>, en
 fn main() {}
 "#,
         "P0312",
-        "the whole layout and its parts must fit the target",
+        "nothing in scope proves `reinterprets",
     );
 }
 
@@ -2111,7 +2112,12 @@ fn rebuilding_cannot_bypass_a_destructor() {
         r#"
 use foundation::mem::Coerce;
 #[repr(C)] struct Handle { fd: u32 }
-impl Drop for Handle { fn drop(&mut self) {} }
+impl Drop for Handle {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) {}
+}
 #[derive(!Discard)] #[repr(C)] struct Alias { fd: u32 }
 fn open(x: Handle) -> Alias { x.coerce() }
 fn main() {}

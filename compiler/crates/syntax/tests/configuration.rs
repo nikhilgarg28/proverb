@@ -348,7 +348,7 @@ fn proof_field_checks_survive_selection_as_expressions() {
         let selected = select(parse(source), source, &configuration(&[]));
         assert_eq!(selected.diags.len(), 1, "{source}: {:?}", selected.diags);
         let d = &selected.diags[0];
-        assert_eq!(d.code.0, 297);
+        assert_eq!(d.code, proverb_syntax::codes::BYTE_DERIVE);
         assert_eq!(d.primary.text, reason);
     }
 }

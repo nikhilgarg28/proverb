@@ -1016,7 +1016,12 @@ fn representation(
     position: Kind,
 ) -> Result<(), (&'static str, &'static str)> {
     let word = |t: &Tok| &text[t.start as usize..t.end as usize];
-    let forms = "use `#[repr(C)]`, `#[repr(transparent)]` or `#[repr(align(n))]` on a struct";
+    let forms = match position {
+        Kind::EnumItem => {
+            "use `#[repr(u8)]` or `#[repr(C, u8)]` on an enum, with the integer type of its tag"
+        }
+        _ => "use `#[repr(C)]`, `#[repr(transparent)]` or `#[repr(align(n))]` on a struct",
+    };
     let [open, args @ .., end] = payload else {
         return Err(("`repr` needs a layout", forms));
     };
@@ -1070,6 +1075,9 @@ fn representation(
             Ok(())
         }
         _ if align_argument(text, args) && position == Kind::StructItem => Ok(()),
+        [t] if tag(t) && position == Kind::StructItem => {
+            Err(("a `repr` with the type of a tag is for an enum", forms))
+        }
         _ => Err(("invalid `repr` for this declaration", forms)),
     }
 }

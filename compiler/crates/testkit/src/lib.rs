@@ -212,6 +212,12 @@ pub fn run_c_with_objects(
             // constant, which is right and harmless.
             "-Wno-tautological-compare",
             "-Wno-type-limits",
+            // The body that a dev build shares between the types of a
+            // generic function has the reads of each layout, behind a test
+            // of the type's descriptor. GCC warns about the ones that a
+            // caller's constant descriptor rules out. The sanitizers check
+            // the reads that do run.
+            "-Wno-array-bounds",
             if optimized { "-O2" } else { "-O0" },
         ]);
         if cfg!(target_os = "macos") {

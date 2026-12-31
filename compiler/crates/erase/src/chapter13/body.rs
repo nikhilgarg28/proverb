@@ -1191,6 +1191,11 @@ impl<'p> Fx<'_, 'p> {
         let Some(f) = self.resolve(f)? else {
             return Ok(None);
         };
+        // A library call that only moves its argument is the copy itself,
+        // with no shared body to call.
+        if f.types.len() == 2 && args.len() == 1 && self.forwards_move(&f.g) {
+            return self.representation(&f.types, args, None).map(Some);
+        }
         if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self
@@ -1212,8 +1217,7 @@ impl<'p> Fx<'_, 'p> {
             Some(c::Intrinsic::Mem {
                 op: c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
             })
-        ) || (types.len() == 2 && args.len() == 1 && self.forwards_move(&g))
-        {
+        ) {
             return self.representation(&types, args, None).map(Some);
         }
         if sig.intrinsic

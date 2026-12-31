@@ -14200,7 +14200,10 @@ logic fn slot_takes<T: ?Discard + ?Send, U: ?Discard + ?Send>(s: Snap<Slot<T>>) 
     }
 }
 
-logic fn slot_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(s: Snap<Slot<T>>, r: Snap<Slot<U>>) -> Prop {
+logic fn slot_same<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    r: Snap<Slot<U>>,
+) -> Prop {
     match s {
         Slot::Init(x) => matches!(r, Slot::Init(_))
             && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(x, y)),
@@ -14244,10 +14247,10 @@ logic fn select_slots<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     prove!(_) by |g: Goal| g.open(names!(selected_slots)).check()
 }
 
-fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FULL>) -> (
-    q: Ptr<U>,
-    g2: Grants<U, a, n, FULL>,
-)
+fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
+    p: Ptr<T>,
+    g: Grants<T, a, n, FULL>,
+) -> (q: Ptr<U>, g2: Grants<U, a, n, FULL>)
     needs(
         @(coerces<T, U>()),
         @(p.loc() === a),
@@ -14282,9 +14285,9 @@ fn grant_alignment<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac>(g: &Grants<T, a
 // record while preserving its parts, including the erased holdings.
 #[attr(Erase)]
 #[attr(Lang { item: "mem.coerce_cells" })]
-fn change_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(g: Grants<T, a, n, FULL>) -> (
-    g2: Grants<U, a, n, FULL>,
-)
+fn change_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
+    g: Grants<T, a, n, FULL>,
+) -> (g2: Grants<U, a, n, FULL>)
     needs(
         @(coerces<T, U>()),
         @(forall |k: Nat| k <= n ==> foundation::mem::partition_fits<T, U>(k, n, k, n)),
@@ -14300,9 +14303,10 @@ fn change_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(g: Gra
 
 // Introduction and elimination for a full cell. A container can use
 // these without opening the definition of a slot conversion.
-logic fn slot_takes_init<T: ?Discard + ?Send, U: ?Discard + ?Send>(v: Snap<T>, h: @(takes_parts<T, U>(v))) -> @(
-    slot_takes<T, U>(Slot::Init(v))
-) {
+logic fn slot_takes_init<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    v: Snap<T>,
+    h: @(takes_parts<T, U>(v)),
+) -> @(slot_takes<T, U>(Slot::Init(v))) {
     let step: @(slot_takes<T, U>(Slot::Init(v)) === unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
     let now: @(unfold!(slot_takes<T, U>(Slot::Init(v)))) = _;
     prove!(_) by |g: Goal| g.substitute().check()
@@ -14366,11 +14370,11 @@ logic fn single_after<T: ?Discard + ?Send, U: ?Discard + ?Send>(
     logical::subst(before, |x: Snap<Slot<T>>| slot_same<T, U>(x, r), middle)
 }
 
-fn coerce_cell<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc>(p: Ptr<T>, c: Grant<T, a, FULL>, v: Snap<T>) -> (
-    q: Ptr<U>,
-    w: Snap<U>,
-    d: Grant<U, a, FULL>,
-)
+fn coerce_cell<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc>(
+    p: Ptr<T>,
+    c: Grant<T, a, FULL>,
+    v: Snap<T>,
+) -> (q: Ptr<U>, w: Snap<U>, d: Grant<U, a, FULL>)
     needs(
         @(p.loc() === a),
         @(c.slot() === Slot::Init(v)),
@@ -14406,7 +14410,9 @@ fn coerce_cell<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc>(p: Ptr<T>, c: G
     (q, w, d)
 }
 
-logic fn slot_takes_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>() -> @(slot_takes<T, U>(Slot::Uninit)) {
+logic fn slot_takes_empty<T: ?Discard + ?Send, U: ?Discard + ?Send>() -> @(
+    slot_takes<T, U>(Slot::Uninit)
+) {
     let step: @(slot_takes<T, U>(Slot::Uninit) === unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
     let now: @(unfold!(slot_takes<T, U>(Slot::Uninit))) = _;
     prove!(_) by |g: Goal| g.substitute().check()
@@ -14504,15 +14510,19 @@ logic fn prefix_bound<T: ?Discard + ?Send>(
     _
 }
 
-logic fn values<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> Snap<
-    [T],
-> {
+logic fn values<T: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> Snap<[T]> {
     slice_of<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h))
 }
 
-logic fn values_are<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, k: Nat, h: @(filled_prefix(xs, k))) -> @(
-    snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k))
-) {
+logic fn values_are<T: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(filled_prefix(xs, k)),
+) -> @(snapshots<T>(values<T>(xs, k, h)) === live_values(logical::take(xs, k))) {
     let eq = slice_of_list<T>(live_values(logical::take(xs, k)), prefix_bound(xs, k, h));
     prove!(_) by |g: Goal| g.open(names!(values)).check()
 }

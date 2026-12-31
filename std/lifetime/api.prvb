@@ -912,9 +912,10 @@ fn accepted<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>
 
 #[attr(Lang { item: "mem.checked_view_mut" })]
 trusted "View reborrows the exclusive bytes whose alignment and validity were tested"
-fn accepted_mut<A: ?Discard + ?Send + IntoBytes + FromBytes, B: ?Discard + ?Send + IntoBytes + TryFromBytes>(
-    a: &mut A,
-) -> (b: &mut B)
+fn accepted_mut<
+    A: ?Discard + ?Send + IntoBytes + FromBytes,
+    B: ?Discard + ?Send + IntoBytes + TryFromBytes,
+>(a: &mut A) -> (b: &mut B)
     needs(
         @(fits<B>(len(A::bytes(snap!(a)))) ==> readable<B>(A::bytes(snap!(a)))),
         @(forall |y: Snap<B>| fits<A>(len(B::bytes(y))) ==> readable<A>(B::bytes(y))),
@@ -1050,7 +1051,11 @@ pub logic fn cut_model<A: ?Send + IntoBytes, B: ?Send + FromBytes>(
 impl<k: Lifetime, A: ?Send + IntoBytes> Ref<k, [A]> {
     #[attr(Lang { item: "lifetime.cut_shared" })]
     pub trusted "View: two splits and a whole aligned run keep the original lifetime"
-    fn align_to<B: ?Send + FromBytes>(self) -> (front: Ref<k, [A]>, mid: Ref<k, [B]>, back: Ref<k, [A]>)
+    fn align_to<B: ?Send + FromBytes>(self) -> (
+        front: Ref<k, [A]>,
+        mid: Ref<k, [B]>,
+        back: Ref<k, [A]>,
+    )
         needs(&Alive<k>, @(0 < layout_size<B>()))
         gives(@(cut_model<A, B>(self, front, mid, back)))
     {
@@ -1167,7 +1172,11 @@ impl<k: Lifetime, A: ?Send + IntoBytes> Ref<k, [A]> {
 impl<k: Lifetime, A: ?Send + IntoBytes + FromBytes> RefMut<k, [A]> {
     #[attr(Lang { item: "lifetime.cut_exclusive" })]
     pub trusted "View: split an exclusive run into disjoint references of its lifetime"
-    fn align_to<B: ?Send + IntoBytes + FromBytes>(self) -> (RefMut<k, [A]>, RefMut<k, [B]>, RefMut<k, [A]>)
+    fn align_to<B: ?Send + IntoBytes + FromBytes>(self) -> (
+        RefMut<k, [A]>,
+        RefMut<k, [B]>,
+        RefMut<k, [A]>,
+    )
         needs(&Alive<k>, @(0 < layout_size<B>()))
     {
         let mut whole = self;

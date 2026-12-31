@@ -2526,6 +2526,11 @@ fn marked_parameters_bind_independent_snapshot_and_model_levels() {
     use super::terms::mk;
     let mut json: serde_json::Value =
         serde_json::from_str(include_str!("ghost-argument.json")).unwrap();
+    // the storage relation of a parameter mentions lists of bytes
+    let prelude = read(&corpus().join("prelude.json"));
+    let list = prelude["inductives"].as_array().unwrap().iter();
+    let list = list.clone().find(|d| d["name"] == "List").unwrap();
+    (json["inductives"].as_array_mut().unwrap()).push(list.clone());
     json["definitions"] = serde_json::json!([{
         "name":"Layout",
         "type":{"pi":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"sort":{"level":1}}}},

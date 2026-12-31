@@ -8,7 +8,16 @@ use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::State;
 use foundation::logical;
-use foundation::logical::{every_is, len_cons, len_nil, len_take, project_length, read_at, skip, pred};
+use foundation::logical::{
+    every_is,
+    len_cons,
+    len_nil,
+    len_take,
+    project_length,
+    read_at,
+    skip,
+    pred,
+};
 use foundation::typed::copyable;
 use foundation::mem::{USIZE_MAX, FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
@@ -4763,9 +4772,11 @@ logic fn rest_occupied<T: ?Discard + ?Send>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn classified<T: ?Discard + ?Send>(x: Snap<Slot<T>>, k: Nat, h: @(occupancy<T>(x, 0, k))) -> @(
-    (0 < k ==> matches!(x, Slot::Init(_))) && (k <= 0 ==> x === Slot::Uninit)
-) {
+logic fn classified<T: ?Discard + ?Send>(
+    x: Snap<Slot<T>>,
+    k: Nat,
+    h: @(occupancy<T>(x, 0, k)),
+) -> @((0 < k ==> matches!(x, Slot::Init(_))) && (k <= 0 ==> x === Slot::Uninit)) {
     let at: @(unfold!(occupancy<T>(x, 0, k))) = h;
     _
 }

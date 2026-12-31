@@ -5,7 +5,7 @@
 use foundation::logical::{List, Snap};
 use foundation::mem::TryFromBytes;
 
-pub struct File {
+struct File {
     fd: i32,
 }
 
