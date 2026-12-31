@@ -14,16 +14,23 @@
 //! | `{LOW}` | its least value without the sign |
 //! | `{WIDE}` | `u128` for a 128-bit type, else `u64` |
 //! | `{M}` | its model: `Nat` if unsigned, `Int` if signed |
+//! | `{COUNT}` | what counts its values in a block: `{U}` if `#narrow`, else `usize` |
+//! | `{DOUBLE}` | the unsigned type twice as wide |
 //!
 //! A line `#signed` or `#unsigned` starts lines for one kind of type only,
-//! `#wide` starts lines for `u64` and `u128` only, and `#end` ends them. A
-//! line `#truncate` stands for the impls of `Truncate<S>` for the type from
+//! `#wide` starts lines for `u64` and `u128` only, `#narrow` for the types
+//! of at most 32 bits on every target, `#broad` for the others, `#summed`
+//! for `u8` and `u16` only, `#counter` for the values of `{COUNT}`, and
+//! `#end` ends them. A line `#counter #narrow` starts lines for the types
+//! that are both. A line `#truncate` stands for the impls of `Truncate<S>` for the type from
 //! every integer type `S`, which differ by the widths of both. A line that
 //! starts with `//#` is a note in the template and is not copied.
 //!
 //! `std/range.template` makes the one file `std/range.prvb`: its
 //! lines before `//#each` once, then the lines after it once for each
-//! integer type, with the same placeholders.
+//! integer type, with the same placeholders. `std/integers/api.template`
+//! and `std/integers/body.template` make the two files of `std::integers`
+//! the same way.
 //!
 //! `std/tuple.prvb` holds the comparison traits for `()` and for tuples
 //! of 1 to [`TUPLE_ARITY`] components (`gen.std.tuple-impl`, RFC 0064). Its
@@ -57,7 +64,9 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let template = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let combined = proverb_std::combined_primitives(&template, true, 64);
     let mut generated = vec![(root.join("std/prim.prvb"), combined)];
-    generated.push(each_integer(root, "std/range")?);
+    for stem in ["std/range", "std/integers/api", "std/integers/body"] {
+        generated.push(each_integer(root, stem)?);
+    }
     generated.push((root.join("std/tuple.prvb"), tuples(root)?));
     generated.push((
         root.join("foundation/logical/tuple.prvb"),
@@ -728,14 +737,26 @@ fn prelude_row(row: &str) -> Option<(Names, bool)> {
 }
 
 /// The rows that `chapter`, which states the rules of an RFC until they are
-/// built, says the table of `mod.prelude` gains, each in quotes.
+/// built, says the table of `mod.prelude` gains, each in quotes, and the
+/// names that its table of revised rules says are declared in a module,
+/// "`Static` is declared in `std::mem`".
 fn prelude_gains(chapter: &str) -> Names {
+    let revised = chapter
+        .lines()
+        .filter(|l| l.starts_with("| `mod.prelude`"))
+        .flat_map(|l| l.split([';', '|']))
+        .filter_map(|part| {
+            let (name, rest) = part.trim().split_once("` is declared in `std::")?;
+            let (module, _) = rest.split_once('`')?;
+            Some((name.strip_prefix('`')?.to_string(), module.to_string()))
+        });
     chapter
         .split("\n\n")
         .filter(|p| p.starts_with("`mod.prelude`"))
         .flat_map(|p| p.split('"').skip(1).step_by(2))
         .filter_map(prelude_row)
         .flat_map(|(names, _)| names)
+        .chain(revised)
         .collect()
 }
 
@@ -909,6 +930,9 @@ fn a_chapter_says_what_the_prelude_gains() {
         prelude_gains(chapter),
         Names::from([name("check"), name("compute")])
     );
+    let chapter = "# 9. Proposed: x (RFC 0009)\n\n| `mod.prelude`, `mod.x` | The prelude gains \
+        `check` and `other`; `check` is declared in `std::proof` and is known |\n";
+    assert_eq!(prelude_gains(chapter), Names::from([name("check")]));
 }
 
 #[test]

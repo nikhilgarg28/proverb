@@ -1721,6 +1721,11 @@ structure SnapDecl where
   group : List String := []
   /-- Whether a field's type mentions the type itself or one of its group. -/
   recursive : Bool := false
+  /-- The universe that the fields need at ordinary type arguments: 2 where
+  one holds a record of typed memory, itself or through other declarations,
+  and else 1. At other arguments the type is in the largest universe among
+  this one and theirs. -/
+  level : Nat := 1
   deriving DecidableEq, Inhabited
 
 /-- The kernel's name of the type. No name a program declares has a dot or
@@ -2607,7 +2612,15 @@ def Program.shapeLevel (P : Program) : Shape → ProofKernel.Univ
   | .scalar t => P.typeLevel t
   | .proof _ => 0
   | .record _ fs => P.fieldsLevel fs
-  | .named .. => 1
+  | .named n args => match P.snaps.find? (·.name == n) with
+    | some d =>
+      let us := P.argLevels args
+      d.levelSlots.foldl (fun u (i, _) => .max u (us[i]?.getD 1)) d.level
+    | none => 1
+
+def Program.argLevels (P : Program) : KTms → List ProofKernel.Univ
+  | .nil => []
+  | .cons t ts => P.typeLevel t :: P.argLevels ts
 
 def Program.fieldsLevel (P : Program) : Fields → ProofKernel.Univ
   | .nil => 1
@@ -2633,6 +2646,13 @@ private def substLogical (P : Program) (params : List TyParam) (σ : List (Strin
 after a 1. -/
 def modesNumber (ms : List Mode) : Nat :=
   ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
+
+/-- Arrays and tuples inherit an ownership class from every component.
+Their finite syntax can be traversed independently of declaration expansion. -/
+def structuralClass (leaf : Ty → Bool) : Ty → Bool
+  | .array t _ => structuralClass leaf t
+  | .tuple ts _ => ts.all (structuralClass leaf)
+  | t => leaf t
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2867,8 +2887,8 @@ abstract associated type only when its trait declares it `Copy`
 type does not contain itself, so `fuel` only bounds a malformed program. -/
 partial def isPlainF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
+  | n + 1, t => structuralClass (fun u =>
+    match normTy P u with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .static _ | .fnPtr .. | .externFn .. | .never => true
     | .tuple ts .. => ts.all (isPlainF P n)
     | .array e _ => isPlainF P n e
@@ -2883,7 +2903,7 @@ partial def isPlainF (P : Program) : Nat → Ty → Bool
       | none, some d =>
         d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
-    | _ => false
+    | _ => false ) t
 
 /-- Such an entry asks for nothing (`perm.tuple.parts`): its type is `()`, or a
 tuple or a `Merged` of types that ask for nothing, or it is what the `drop`
@@ -2916,8 +2936,8 @@ parameter marked `?Discard`, or has a `drop` that asks for a permission or
 gives one. A type's own `drop` consumes its fields, whatever they are. -/
 partial def isDiscardF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
+  | n + 1, t => structuralClass (fun u =>
+    match normTy P u with
     | .assoc I N _ _ _ =>
       (P.traits.find? (·.name == I)).any fun tr =>
         tr.assocs.contains N && !tr.maybeLinearAssocs.contains N
@@ -2940,7 +2960,7 @@ partial def isDiscardF (P : Program) : Nat → Ty → Bool
           | some f => isDiscardByDrop P n d.typeParams args es f
           | none => d.variants.all fun v => v.2.all fun u => isDiscardF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
-    | _ => true
+    | _ => true ) t
 
 /-- A type with a `drop` in the program: its own, or a derived one. -/
 partial def declaredDrop (P : Program) (t : Ty) : Option String :=
@@ -3261,8 +3281,7 @@ logical type or a proof, `!`, a tuple or array of Phantom types, a type
 parameter bounded `Phantom`, or a struct or enum declared `Phantom` whose
 fields or payloads, at its arguments, are Phantom (an enum with at most one
 variant, and no union). Its values have no runtime representation
-(`erase.phantom`). `fuel` only bounds a malformed program, as in
-`isPlainF`. -/
+(`erase.phantom`). The budget bounds recursive declaration and projection expansion. -/
 partial def isPhantomF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
   | n + 1, t =>
@@ -4165,8 +4184,9 @@ private def TypeDecls.fieldLevel (D : TypeDecls) : KTerm → ProofKernel.Univ
   | .constant "PSigma" [u, v] => .max 1 (.max u v)
   | .constant n us =>
     if let some i := D.inductives.find? (·.name == n) then putLevel us (resultSort i.type)
-    else if D.snaps.any (·.type == n) then us.foldl ProofKernel.Univ.max 1
-    else 1
+    else match D.snaps.find? (·.type == n) with
+      | some d => us.foldl ProofKernel.Univ.max d.level
+      | none => 1
   | _ => 1
 
 /-- Keep a type binder's sort as well as the shapes of value binders.
@@ -4507,6 +4527,8 @@ def Program.snapTemplate (P : Program) (n : String) : Option SnapDecl := do
   let decl (params : List TyParam) (indices : List (String × KTy)) (isStruct : Bool)
       (variants : List (String × Fields)) : SnapDecl :=
     { name := n, isStruct, variants
+      level := (variants.map fun (_, fs) =>
+        ({ P with scope := params }.fieldsLevel fs).atOrdinary).foldl max 1
       params := neededVars (declContext P params indices) (variants.flatMap (·.2.vars)) }
   let known : Shape → Option Shape
     | .scalar (.unrepresented _) => none
@@ -4534,8 +4556,8 @@ def Program.snapTemplate (P : Program) (n : String) : Option SnapDecl := do
 
 /-- Every declaration's snapshot type but those of `banned`. A declaration's
 parameters are what its fields mention, which are arguments for the
-parameters of the fields' own declarations: so the parameters start as none
-and grow until nothing changes. -/
+parameters of the fields' own declarations: so the parameters start as none,
+and its level as an ordinary type's, and they grow until nothing changes. -/
 partial def Program.snapDecls (P : Program) (banned : List String) : List SnapDecl :=
   let names := (P.structs.map (·.name) ++ P.enums.map (·.name)).filter (!banned.contains ·)
   let rec go (snaps : List SnapDecl) : List SnapDecl :=
@@ -5342,12 +5364,11 @@ pointer or a function pointer; a tuple or array of Copy types; a type
 parameter bounded `Copy` (`core.check.generic`); or a struct or enum
 declared `Copy` whose fields or payloads, at its arguments, are Copy
 (`types.class.copy`); a proof or logical value, which holds nothing. A
-permission is not. `fuel` only bounds a malformed program, as in
-`isPlainF`. -/
+permission is not. The budget bounds recursive declaration and projection expansion. -/
 def isCopyF (P : Program) : Nat → Ty → Bool
   | 0, _ => false
-  | n + 1, t =>
-    match normTy P t with
+  | n + 1, t => structuralClass (fun u =>
+    match normTy P u with
     | .bool | .int _ _ _ | .char | .float _ | .ptr _ | .static _ | .fnPtr .. | .externFn .. => true
     | .tuple ts .. => ts.all (isCopyF P n)
     | .array e _ => isCopyF P n e
@@ -5363,7 +5384,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
       | none, some d =>
         d.copy && d.variants.all fun v => v.2.all fun u => isCopyF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
-    | _ => false
+    | _ => false) t
 
 def isCopy (P : Program) (t : Ty) : Bool := isCopyF P 64 t
 

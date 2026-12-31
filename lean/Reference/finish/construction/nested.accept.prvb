@@ -1,0 +1,26 @@
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct Holder {
+    value: Guard,
+    n: u32,
+}
+
+enum E {
+    A(Holder),
+}
+
+fn f() -> E {
+    E::A(Holder { n: 1, value: Guard { n: 2 } })
+}

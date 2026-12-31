@@ -1,0 +1,20 @@
+//~ question: Can an array of partial structs with a destructor go out of scope while all are empty?
+//~ spec: partial.drop, partial.slot.repeat
+//~ rfc: 0216
+
+use std::partial::{Partible, Partial};
+
+struct Name { id: u32 }
+impl Drop for Name {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+#[derive(Partible)]
+struct Trip { days: u32, name: Name }
+
+fn f() {
+    let _a: [Partial<Trip>; 8] = [Trip::uninit(); 8];
+}

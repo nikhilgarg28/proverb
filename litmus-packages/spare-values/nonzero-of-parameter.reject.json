@@ -1,9 +1,9 @@
 {
   "question": "Is the size of an `Option<NonZero<T>>` known for a type parameter `T`?",
   "spec": [
-    "layout.spare.param"
+    "layout.spare.read"
   ],
-  "rfc": "0212",
+  "rfc": "0219",
   "issue": "issues/spare-values.md",
   "entry": "app",
   "files": {

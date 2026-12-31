@@ -1,0 +1,8 @@
+//~ question: Can a type with a private field have a partial form that others could finish?
+//~ spec: partial.derive.reject
+//~ rfc: 0216
+
+use std::partial::Partible;
+
+#[derive(Partible)] //~ error[P0225]: `secret` can be named in fewer places than `Token`
+pub struct Token { secret: () }

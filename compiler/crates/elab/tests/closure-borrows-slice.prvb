@@ -23,6 +23,37 @@ fn one<T: ?Discard>(x: &T) -> usize { 1 }
 fn count<T: Count + ?Discard>(x: &T) -> usize { if x.count() == 2 { one(&x) } else { 0 } }
 fn inside<T>(p: &Pair<T>) -> usize { count(&p.both[..]) }
 
+// A slice inside the tuples that wrappers build: `((), ([u32], ()))`.
+trait Run {
+    type Shared: ?Discard;
+    fn run(&self, s: &Self::Shared) -> usize;
+}
+struct Length {}
+impl Run for Length {
+    type Shared = [u32];
+    fn run(&self, s: &[u32]) -> usize { s.len() }
+}
+struct First<F> { inner: F }
+impl<F: Run> Run for First<F> {
+    type Shared = (F::Shared, ());
+    fn run(&self, s: &(F::Shared, ())) -> usize { self.inner.run(&s.0) }
+}
+struct Second<F> { inner: F }
+impl<F: Run> Run for Second<F> {
+    type Shared = ((), F::Shared);
+    fn run(&self, s: &((), F::Shared)) -> usize { self.inner.run(&s.1) }
+}
+fn go<F: Run>(f: &F, s: &F::Shared) -> usize { f.run(&s) }
+fn second<F: Run>(f: F, s: &F::Shared) -> usize {
+    let u = ();
+    let f = Second { inner: f };
+    go(&f, (&u, &s))
+}
+fn first<F: Run>(f: F, s: &F::Shared) -> usize {
+    let u = ();
+    second(First { inner: f }, (&s, &u))
+}
+
 fn main() -> u32 {
     let mut a = [1u32, 2, 30];
     if below(&a[..], 2) { return 1; }
@@ -33,5 +64,6 @@ fn main() -> u32 {
     if local(&a[..]) != 3 { return 6; }
     let p = Pair { both: [1u32, 2] };
     if inside(&p) != 1 { return 7; }
+    if first(Length {}, &a[..]) != 3 { return 8; }
     42
 }

@@ -1,7 +1,6 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::HOST;
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
@@ -55,6 +54,9 @@ struct Lower<'a> {
     f: &'a Function,
     /// Whether to tell LLVM that borrowed slices can be read in full.
     readable: bool,
+    /// A release build: only then may a match trust a tag that checked
+    /// code alone can have written.
+    release: bool,
     abi: Abi,
     allocas: String,
     body: String,
@@ -181,12 +183,7 @@ impl Lower<'_> {
         }
     }
     fn abort(&mut self, message: usize) {
-        let stderr = HOST.as_ref().expect("a known platform").stderr;
-        let err = self.expr(format!("load ptr, ptr @{stderr}"));
-        self.ins(format!(
-            "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
-        ));
-        self.ins("call void @abort()");
+        self.ins(format!("call void @pv_abort(ptr @pv_message{message})"));
         self.ins("unreachable");
     }
     fn require(&mut self, condition: &str, message: usize) {
@@ -251,6 +248,31 @@ impl Lower<'_> {
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
         )
+    }
+    /// Whether a match on the enum of type `ty` may trust its tag, so that
+    /// the arm for no variant is LLVM's `unreachable` with no range check
+    /// in front. Only a release build trusts a tag, and only when checked
+    /// code alone can have written it:
+    ///
+    /// | Enum | Who can write its tag | In a `match` |
+    /// |---|---|---|
+    /// | An `extern enum` (`Enum::tag` is set, or its linkage is not internal) | C, in an argument, a result, a field, or memory that it was lent | Checked, as today |
+    /// | Any other | Only checked code | Trusted |
+    ///
+    /// An enum stored as a pointer, or without a tag, is read as today and
+    /// stays checked. In doubt an enum is checked.
+    fn trusted_tag(&self, ty: TypeId) -> bool {
+        if !self.release {
+            return false;
+        }
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            return false;
+        };
+        let e = &self.p.enums[e];
+        e.tag.is_none()
+            && e.linkage.is_internal()
+            && !e.untagged
+            && self.layouts[ty.0].null.is_none()
     }
     /// The type of the tag that the enum of type `ty` stores, and its
     /// alignment.
@@ -1333,15 +1355,22 @@ impl Lower<'_> {
                 // The tag is checked apart from the choice of an arm, so an
                 // arm proved impossible leaves no test behind.
                 let (dispatch, never) = (self.id(), self.id());
-                // a `u8` holds 256 variants, and `i8` has no such constant
-                let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
-                self.ins(format!(
-                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
-                ));
-                self.label(&invalid);
-                self.abort(6);
-                self.label(&dispatch);
-                self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                if self.trusted_tag(ty) {
+                    // Checked code alone wrote the tag, so it names a
+                    // variant: no range check, and no variant is
+                    // `unreachable` without a branch in front.
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                } else {
+                    // a `u8` holds 256 variants, and `i8` has no such constant
+                    let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
+                    self.ins(format!(
+                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                    ));
+                    self.label(&invalid);
+                    self.abort(6);
+                    self.label(&dispatch);
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                }
                 self.label(&never);
                 self.ins("unreachable");
                 let mut falls = false;
@@ -1579,6 +1608,7 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     readable: bool,
+    release: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1593,6 +1623,7 @@ pub(crate) fn function(
         layouts,
         f,
         readable,
+        release,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

@@ -287,6 +287,18 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
     success(w.run(&["check", "main.prvb"]));
 }
 
+/// The contract of `len` states `length(model!(v))` with the element's model
+/// function substituted, and proof search reads it as a goal does.
+#[test]
+fn a_length_of_elements_with_mixed_models_is_one_atom() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("element-model-of-mixed-fields.prvb"),
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
 #[test]
 fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
     let w = Workspace::new();
@@ -937,6 +949,47 @@ Checked main.prvb
         "{}",
         text(&out)
     );
+}
+
+#[test]
+fn unused_struct_pattern_name_fixes_preserve_field_labels() {
+    let w = Workspace::new();
+    let source = "\
+struct P { a: u32, b: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 1, b: 2 };
+    let P { a, b } = p;
+    a
+}
+";
+    let shorthand = "let P { a, b } = p;";
+    for (statement, expected) in [
+        (shorthand, "let P { a, b: _b } = p;"),
+        (
+            "let (P { a, b }, _) = (p, 0u32);",
+            "let (P { a, b: _b }, _) = (p, 0u32);",
+        ),
+        ("let P { a, b: spare } = p;", "let P { a, b: _spare } = p;"),
+    ] {
+        let program = source.replace(shorthand, statement);
+        w.write("main.prvb", &program);
+
+        let out = success(w.run(&["check", "main.prvb", "--json"]));
+        let warning: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(warning["code"], "W0003");
+        let edit = &warning["help"][0]["edits"][0];
+        let start = edit["start"].as_u64().unwrap() as usize;
+        let end = edit["end"].as_u64().unwrap() as usize;
+        let mut fixed = program.clone();
+        fixed.replace_range(start..end, edit["replacement"].as_str().unwrap());
+        assert_eq!(fixed, source.replace(shorthand, expected));
+
+        let rendered = text(&success(w.run(&["check", "main.prvb"])));
+        assert!(rendered.contains(expected), "{rendered}");
+        w.write("main.prvb", fixed);
+        success(w.run(&["check", "main.prvb", "--deny-warnings"]));
+    }
 }
 
 /// A proposition of a type uses the trait its method call goes through,
@@ -6299,6 +6352,163 @@ uint32_t drive(void) {
             "{code}\n{}",
             text(&check)
         );
+    }
+}
+
+/// A bad tag that C hands to an `extern enum` aborts, in development and in
+/// release, on every backend: by value, in a struct, behind `&`, in a
+/// slice, and written through `&mut` during a callback. The match that
+/// reads the tag is checked because C can write it, so the abort is the
+/// tag check, not an undefined behaviour.
+#[test]
+fn a_bad_tag_from_c_aborts() {
+    use std::os::unix::process::ExitStatusExt;
+    // `probe` calls one export with a bad tag. Each case is its own
+    // program, since the abort ends the run. The fourth field is the
+    // extra import and header declaration the callback case needs.
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "by value",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { return show((Kind)7); }",
+        ),
+        (
+            "in a struct",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+#[derive(Copy)]
+pub extern struct Holder { k: Kind }
+pub extern fn show_holder(h: Holder) -> u32 {
+    match h.k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Holder h = { .k = (Kind)7 }; return show_holder(h); }",
+        ),
+        (
+            "behind &",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_ref(k: &Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind k = (Kind)7; return show_ref(&k); }",
+        ),
+        (
+            "in a slice",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_slice(ks: &[Kind]) -> u32 {
+    if ks.len() < 1 { 0 } else { match ks[0] { Kind::Deletion => 0, Kind::Value => 1 } }
+}
+"#,
+            "",
+            "",
+            "uint32_t probe(void) { Kind ks[1] = { (Kind)7 }; return show_slice(ks, 1); }",
+        ),
+        (
+            "through &mut during a callback",
+            r#"
+#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub extern fn show_mut(k: &mut Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+"#,
+            r#"    trusted "writes a bad tag through ctx, then calls f with ctx"
+    fn poke<C>(ctx: &mut C, f: extern fn(&mut C) -> u32) -> u32;"#,
+            "uint32_t poke(void *ctx, uint32_t (*f)(void *));",
+            r#"
+uint32_t poke(void *ctx, uint32_t (*f)(void *)) {
+    *(uint8_t *)ctx = 7;
+    return f(ctx);
+}
+uint32_t probe(void) { Kind k = Kind_Deletion; poke(&k, (uint32_t (*)(void *))show_mut); return 42; }
+"#,
+        ),
+    ];
+    for (name, exports, import_extra, extra_header, c_body) in cases {
+        let w = Workspace::new();
+        w.write(
+            "probe.h",
+            format!("#include <stdint.h>\nuint32_t probe(void);\n{extra_header}"),
+        );
+        w.write(
+            "main.prvb",
+            format!(
+                r#"import c "probe.h" {{
+    trusted "calls the exports with a bad tag" fn probe() -> u32;
+{import_extra}}}
+
+{exports}
+fn main() -> u32 {{ probe() }}
+"#
+            ),
+        );
+        success(w.run(&["build", "--emit", "header", "-o", "out.h", "main.prvb"]));
+        w.write(
+            "c.c",
+            format!("#include \"out.h\"\n#include \"probe.h\"\n{c_body}\n"),
+        );
+        success(
+            Command::new("cc")
+                .args(["-c", "c.c", "-o", "c.o"])
+                .current_dir(&w.0)
+                .output()
+                .unwrap(),
+        );
+        use std::os::unix::fs::PermissionsExt;
+        let object = w.0.join("c.o");
+        w.write(
+            "cc",
+            format!(
+                "#!/bin/sh\nfor a; do case \"$a\" in -c|-fsyntax-only) exec cc \"$@\";; esac; done\nexec cc \"$@\" '{}'\n",
+                object.display()
+            ),
+        );
+        fs::set_permissions(w.0.join("cc"), PermissionsExt::from_mode(0o755)).unwrap();
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let run = w
+                    .command(&[
+                        "run",
+                        "main.prvb",
+                        "--backend",
+                        backend,
+                        "--profile",
+                        profile,
+                    ])
+                    .env("CC", w.0.join("cc"))
+                    .output()
+                    .unwrap();
+                assert_eq!(
+                    run.status.signal(),
+                    Some(6),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+                assert!(
+                    text(&run).contains("proverb: invalid enum tag"),
+                    "{name} {backend} {profile}: {}",
+                    text(&run)
+                );
+            }
+        }
     }
 }
 
@@ -13523,24 +13733,58 @@ fn direct_scope_calls_are_reserved_for_using() {
     check_package_case("ops-using/enter-called.reject", false, Some("P0229"));
 }
 
-/// `needs` begins a closure's list only where a body in braces follows
-/// (`syntax.closure.needs`). Expansion refuses the list: it must not
-/// compile the closure as if nothing were written.
+/// The entries of a closure's `needs` go where the one that calls it can
+/// supply them (`fn.closure.needs.type`, `fn.closure.needs.lent`).
 #[test]
-fn needs_on_a_closure_is_refused_until_it_is_compiled() {
-    check_package_case("closure-needs/needs-is-a-name.accept", false, None);
-    let w = Workspace::new();
-    let source = "fn both(f: |u32| -> bool) -> bool { f(1) && f(2) }
-fn main() needs(&Abort) { let _ok = both(|x| needs(&Abort) { assert!(x < 9); true }); }";
-    w.write("main.prvb", source);
-    let out = w.run(&["check", "main.prvb", "--json"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    let d: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(d["code"], "P0300", "{d}");
-    assert_eq!(
-        d["primary"]["start"],
-        source.rfind("needs(&Abort)").unwrap()
-    );
+fn entries_that_no_call_supplies_are_refused() {
+    let call = "fn call(f: |u32| -> u32) -> u32 { f(7) }\n";
+    let pointer = "fn call(f: fn(u32) -> u32) -> u32 { f(7) }\n";
+    let task = "use std::perm::Fungible;
+trait Task {
+    type N: ?Discard + Fungible;
+    type M: ?Discard + Fungible;
+    fn run(&self, x: u32) -> u32 needs(&Self::N, &Self::M);
+}
+fn call<F: Task + Discard>(f: F) -> u32 needs(&F::N, &F::M) { f.run(1) }
+";
+    let cases = [
+        (
+            call,
+            "Abort",
+            "P0202",
+            "`call` can call this closure many times",
+        ),
+        (pointer, "&Abort", "P0226", "a function pointer cannot say"),
+        (
+            task,
+            "&Abort",
+            "P0202",
+            "`Task::run` takes more than one type by `&`",
+        ),
+        (
+            task,
+            "&mut Abort",
+            "P0202",
+            "`Task::run` takes nothing by `&mut`",
+        ),
+    ];
+    for (declared, entry, code, message) in cases {
+        let w = Workspace::new();
+        let main =
+            format!("fn main() needs(Abort) {{ let _n = call(|x| needs({entry}) {{ x }}); }}");
+        w.write("main.prvb", format!("{declared}{main}"));
+        let out = w.run(&["check", "main.prvb", "--json"]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        let d: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(d["code"], code, "{d}");
+        assert!(d["message"].as_str().unwrap().contains(message), "{d}");
+        // a pointer supplies no entry at all
+        let at = if code == "P0226" { "needs(" } else { entry };
+        assert_eq!(
+            d["primary"]["start"],
+            declared.len() + main.rfind(at).unwrap()
+        );
+    }
 }
 
 fn check_package_case(name: &str, executable: bool, code: Option<&str>) {
@@ -14160,6 +14404,38 @@ fn derived_laws_are_proved_for_each_shape() {
     }
 }
 
+/// RFC 0136.
+#[test]
+fn place_tuple_packages_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("place-tuples", &[]), 9);
+}
+
+/// RFC 0123. Closures that keep what they borrow are not built.
+#[test]
+fn closure_list_packages_reach_their_verdicts() {
+    // refused, with the older wording of today's rule for stored closures
+    let pending = ["stored-exclusive.reject.json"];
+    assert_eq!(packages_reach_their_verdicts("closure-lists", &pending), 25);
+}
+
+/// RFC 0133.
+#[test]
+fn closure_needs_packages_reach_their_verdicts() {
+    let pending = [
+        // refused, with messages that don't name the condition or the type
+        "fact-not-of-the-method.reject.json",
+        "lent-while-used.reject.json",
+        // a closure as the subject of a `match`, or in an `Option`
+        "match-on-a-closure.accept.json",
+        "key-leaves.reject.json",
+        // one local closure as a closure type and as a trait's implementation
+        "one-closure-two-ways.accept.json",
+        // what a stored closure uses is still inferred where it has no list
+        "stored-unlisted.reject.json",
+    ];
+    assert_eq!(packages_reach_their_verdicts("closure-needs", &pending), 18);
+}
+
 /// RFC 0145.
 #[test]
 fn using_period_packages_reach_their_verdicts() {
@@ -14168,7 +14444,7 @@ fn using_period_packages_reach_their_verdicts() {
         // functions, not those of its key (`gen.trait.contract.restate`)
         "a-period-of-its-own.accept.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 12);
+    assert_eq!(packages_reach_their_verdicts("using-period", &pending), 13);
 }
 
 /// The examples of arrays lent whole (RFC 0106), each checked the same way.
@@ -16641,6 +16917,89 @@ fn closures_borrow_slices_and_text() {
     }
 }
 
+/// Runs a program that returns 42 on every backend, in both profiles.
+#[track_caller]
+fn returns_42_everywhere(name: &str, source: &str) {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", format!("[package]\nname = \"{name}\"\n"));
+    w.write("src/main.prvb", source);
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            let code = out.status.code();
+            assert_eq!(code, Some(42), "{backend} {profile}: {}", text(&out));
+        }
+    }
+}
+
+/// RFC 0136, with proofs in nested tuples, in the middle and about a unit.
+#[test]
+fn tuples_of_places_carry_proofs() {
+    returns_42_everywhere(
+        "place_proofs",
+        include_str!("../../elab/tests/places-with-proofs.prvb"),
+    );
+}
+
+/// RFC 0123, with facts about borrowed and owned captures, in closures that
+/// are passed, kept in a `let` and nested.
+#[test]
+fn closures_list_facts() {
+    returns_42_everywhere(
+        "closure_facts",
+        include_str!("../../elab/tests/closure-facts.prvb"),
+    );
+}
+
+/// What is wrong with a listed fact is said at the entry or at the proof.
+#[test]
+fn wrong_facts_in_a_closures_list_are_explained() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"wrong_facts\"\n");
+    for (body, said) in [
+        (
+            "let h: @(1 < 2) = _; apply([&h] |x| x)",
+            "a closure lists a proof by itself, without a mode",
+        ),
+        (
+            "let n = 1u32; apply([@(n < 9), n] |x| x)",
+            "the closure lists `n` after a fact about it",
+        ),
+        (
+            "let n = 1u32; let h = lemma(n); apply([n, h] |x| x)",
+            "cannot yet tell what `h` proves in a closure's list",
+        ),
+        (
+            "let mut n = 1u32; let h: @(n < 9) = _; n = 20; apply([n, h] |x| x)",
+            "`n` has changed since `h` was proved",
+        ),
+        (
+            "let mut n = 1u32; let h: @(n < 9) = _; n = 20; need(n, h)",
+            "`n` has changed since `h` was proved",
+        ),
+        // the function's own `n` did not change
+        (
+            "let n = 1u32; let h: @(n < 9) = _; let mut n = 20u32; n = 21; need(n, h)",
+            "the term does not have the expected logical type",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "fn apply(f: |u32| -> u32) -> u32 {{ f(1) }}\n\
+                 fn need(n: u32, h: @(n < 9)) -> u32 {{ n }}\n\
+                 fn lemma(n: u32) -> @(n <= n) {{ _ }}\n\
+                 fn main() -> u32 {{ {body} }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
 /// A proof by cases in a closure of a run-time function, of a goal that
 /// holds a proof itself, as `s[j]` does.
 #[test]
@@ -16654,6 +17013,58 @@ fn a_closure_proves_a_goal_about_an_element_by_cases() {
     );
     let out = w.run(&["run"]);
     assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// An entry of a closure's list may be a type: `[&Abort]` holds a value of
+/// that type from around the closure (`fn.capture.by-type`).
+#[test]
+fn closures_list_values_by_type() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"entries\"\n");
+    w.write(
+        "src/main.prvb",
+        include_str!("../../elab/tests/closure-entries-by-type.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&["run", "--backend", backend, "--profile", profile]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
+}
+
+/// A closure's `needs` in each mode, stored and lent (`fn.closure.needs`).
+#[test]
+fn closures_have_what_they_need_from_each_call() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("../../elab/tests/closure-needs.prvb"),
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+        }
+    }
 }
 
 /// The key of a `using` block, a number and a logical parameter in the type
