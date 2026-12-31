@@ -207,6 +207,16 @@ get(put(x, y))     = y
 put(put(x, y), z)  = put(x, z)
 ```
 
+Foundation offers three forms. `view_mut_from(&mut a, start, write)` takes
+`write = put(a, _)` fixed at entry. It asks that `write(start)` is the
+owner, that `write` never maps two targets to one owner, that both
+alignments are equal, and for images in both directions at every
+replacement. `view_mut_with(&mut a, read, write)` takes a getter and
+`read(write(y)) === y` in place of `start` and the uniqueness.
+`view_mut_as` with `field_lens` is the structural case. For a value whose
+proof excludes some numbers no `write` covers them all, so a loan of its
+plain integer is refused by every form.
+
 The owner after a write of `y` is `put(x,y)`. This specifies entry and final
 snapshots for the accessor. Materialize no callback. Compose nested getters in
 loan order and setters in reverse order. A subfield update requires the proved
@@ -244,7 +254,7 @@ The library handles `needs` ending in these predicates under `forall`
 and implication as in `coerce.match`. Use the exact fact first. Otherwise
 try identity, a literal type-ID equality in either direction, element
 comparison, visible transparent chains in source-major order, then one
-join or cut, then the record rule below, then a literal `coerces` fact
+join or cut, then a literal `coerces` fact
 in either direction. Retry the later steps on a failed comparison.
 A suggested step cannot introduce its own premises. Check its proof
 and the result postcondition independently. A mismatch still reports
@@ -269,34 +279,29 @@ matches the existence proof only to build another proof
 consumes its argument once. It cannot compute bytes or metadata from a
 proof or synthesize a value based on existence alone.
 
-A fixed-layout record eligible for the following rule has one structural
-part. Its key consists of ordered field layouts and structural parts,
-including offsets, total size and alignment. Its value is the ordered tuple
-of the fields’ structural values. Eligibility and the key are independent
-of who asks. Start
-with ordinary non-foreign `repr(C)` records with no outer protection
-barrier or dependent fields. Leave records with proofs, dependent indices
-or a separate access protocol nominal. Field names and gap bytes are
-absent from this key. Keep one part even when its size is zero. Retain
-the empty-array part marker.
+Two different records are never `coerces` of each other because their
+field lists match. At a call of `coerce`, `coerce_ref` or `coerce_mut`
+the elaborator instead proposes a library call with two logical maps,
+one for each direction, built from the fields in declaration order.
+Every field of both records must be visible to the caller. A field of the same
+type passes whole. A field of a different type needs its own pair of
+maps, through a record, a transparent wrapper or an array of known
+length. The call owes both round trips and an image proof in both
+directions, for the value at hand or, under an exclusive loan, for every
+replacement. Its result is known through the maps: `b.id === a.id` for a
+field that passes whole. The checker trusts none of the proposed terms.
 
-Just before the fallback to a known fact in step 6 of `coerce.match`, the
-library may establish a structural proof for two eligible records with
-equal keys and the same protected occurrences. The introduction requires
-authority to construct and decompose both types. Each field requires either
-identity at its exact type or the canonical structural correspondence
-through a visible transparent wrapper with only unit companions.
-Both directions must be total. An arbitrary bijection does not qualify.
-Keep the exact type of an opaque field. No erased history may be lost or
-invented by this rule. This establishes `coerces`, `takes` for every
-source, and `returns` for every replacement. The library proves `same_parts` pointwise
-at the corresponding field types. For identical typed leaves this gives
-snapshot equality. For `a.id: u32` and `b.id: Id` with visible payload
-`value: u32`, it gives `a.id === b.id.value`. Project these equalities only
-at an authorized call. The element rule lifts this proof to slices.
-An exported `coerces` fact still authorizes both directions through step
-6 without granting access to private projections. The record rule grants
-no blanket byte class.
+Over a borrowed slice the maps apply at every index, and the count stays.
+The proposal does not cover an exclusive slice, an array of arrays outside
+a slice, or the contents of a `Box` or `Vec`. Those calls are refused with
+P0312 at the differing pair. An explicit image proof is still accepted
+wherever `reinterpret`, `view_as` or `view_mut_with` applies.
+
+A caller whose contract names `coerces`, `takes` or `same_parts` at the
+pair of types keeps the structural rule and its postcondition. A record
+declared `!Discard` converts by value only, as the ordinary pattern and
+constructor that take its fields out and put them back. This needs every
+kept field at its exact type and position.
 
 For bytes, an output witness requires a complete initialized data image and
 an empty protected sequence. An input witness must accept the actual data

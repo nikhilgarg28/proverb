@@ -30,7 +30,7 @@ It preserves the [separate conveniences](../design/decisions/coerce-apart-from-t
 and [one checked transmute](../design/decisions/one-transmute-that-always-needs-the-proof.md).
 The additional explicit operation always requires proof.
 
-The owner decision covers the eight proposed rules together, including the
+The decision covers the eight proposed rules together, including the
 restriction to lawful mutable projections. It would authorize a subsequent
 model-first build, subject to the RFC's verification gates. It would leave
 changes to current syntax, shared ownership, pinning, lifetime recovery,
@@ -52,8 +52,8 @@ remains a draft for review. No decision has been recorded.
 ### 2026-12-29, direction after review
 
 The [review](https://github.com/nikhilgarg28/proverb/pull/994#pullrequestreview-6544767438)
-suggested option 4. The [owner follow-up](https://github.com/nikhilgarg28/proverb/pull/994#issuecomment-8192459417)
-prefers the library approach. The owner asked to use the existing build as
+suggested option 4. Nikhil's [follow-up](https://github.com/nikhilgarg28/proverb/pull/994#issuecomment-8192459417)
+prefers the library approach. Nikhil asked to use the existing build as
 the base of #994 and to evaluate the gates before the full migration.
 The two gates are compile time on identical inputs and production evidence
 for protected parts. The common proof does not promote a shared view to
@@ -61,7 +61,7 @@ an authoritative observation.
 
 ### 2026-12-29, build probes on #994
 
-The owner requested landing the combined work through #994, leaving
+Nikhil requested landing the combined work through #994, leaving
 #914 unmerged. Its last implementation commit remains the control for
 the measurements. This does not record an RFC decision.
 
@@ -124,7 +124,7 @@ protected-parts gate remains open.
 
 ### 2026-12-29, field accounting for the admitted record fragment
 
-The owner kept the 5% budget and requested both gates before expansion.
+Nikhil kept the 5% budget and requested both gates before expansion.
 [RecordTranslation](../lean/Proverb/CoreSpec/RecordTranslation.lean)
 now builds the machine record from every field of the substituted
 declaration. The constructor does not consult the selected positions.
@@ -161,7 +161,7 @@ still checks each result against the original comparison.
 
 ### 2026-12-29, release and protected-part gates
 
-The owner retained the 5% budget. The [repeat on 8908b9c9](../spikes/representation-proofs/compile_time.md)
+Nikhil retained the 5% budget. The [repeat on 8908b9c9](../spikes/representation-proofs/compile_time.md)
 covers one and two workers. Forwarding a checked move during erasure
 removed the repeated specialization. Varied lengths now take 5.56%
 less CPU with one worker and 6.68% less with two. The largest Core
@@ -212,8 +212,8 @@ goes the other way. No new trusted declaration fills that gap.
 A merge preview of the combined branch with main at `d136334a` reported
 136 paths in conflict. Of those, 61 are exported Chapter 13 examples
 and 39 are typed snapshots. Reconcile the compiler and model before
-regenerating or comparing these fixtures. Keep the owner-approved
-expectations from the RFC 0111 build. The owner plans to rebase or
+regenerating or comparing these fixtures. Keep the approved
+expectations from the RFC 0111 build. Nikhil plans to rebase or
 squash before landing through #994 and keep #914 unmerged.
 
 Main has added thread and atomic operations since the control commit.
@@ -710,7 +710,7 @@ This is a conditional result. The supplying codecs and the translation
 of raw and pure fields still have to meet `WellFormed`. Revisit shared
 claims, thread markers, atomics and owners when integrating main.
 
-**Decision for the owner.** Should `&[Log]` project to `&[u32]` by
+**Decision for Nikhil.** Should `&[Log]` project to `&[u32]` by
 `coerce_ref` when `Log` also holds an arbitrary logical history?
 The recommendation is to keep the reversible API unchanged and add a
 directional element projection for slices. Two one-element slices with
@@ -810,14 +810,14 @@ programs under all three policies.
 
 ### 2026-12-30, owner decision on the slice projection
 
-The owner [confirmed](../design/decisions/coerce-ref-stays-reversible.md)
+Nikhil [confirmed](../design/decisions/coerce-ref-stays-reversible.md)
 that `coerce_ref` stays reversible. A shared projection from `&[Log]`
 to `&[u32]` that discards the visible history is directional. The loan
 keeps its source and count. Each element needs an image proof. The
 result gives neither an inverse nor permission to change the owner's
 history. The rest of RFC 0187 remains under review.
 
-The owner retained the 5% compile-time budget. The architectural goal
+Nikhil retained the 5% compile-time budget. The architectural goal
 is to move structural proof construction out of Core into Foundation.
 The earlier line count is useful for comparison but does not decide
 whether the migration can proceed.
@@ -1177,3 +1177,28 @@ trip. This keeps both indexing directions available even when the
 two bounds use different proof terms. The caller test requires the
 inverse direction and checks the exported proof call. Fixed arrays
 of transparent elements still use the structural contract.
+
+### 2026-12-31, joined with main, and what other work needs
+
+Claude took the branch over at Nikhil's request and joined main at
+`6537054edd`.
+
+- **Unknown layouts.** The kernel compared the whole layout terms of two
+  elements, so a caller could not state what was missing. It now asks for
+  equal `layout_size`, equal `layout_align` and that `layout_fits` carries
+  over. Equality of the whole term would refuse a slot of a pointer, whose
+  layout says that it is no pointer.
+- **Counts.** A view of a slice was refused when the array factors of the
+  two elements differed, although their sizes settle the count. The byte
+  extent decides now wherever both sizes are known and not zero. Without
+  bytes the parts decide, and a union with one payload counts as it, so
+  `&[Slot<T>]` can be lent as `&[T]`. Erasure and the Lean interpreter
+  compute the same count.
+- **Nanos.** Four examples hold the rule that a value whose proof excludes
+  some numbers is never lent as its plain integer, neither with the
+  caller's own setter nor as a field of a larger struct.
+- **Owners.** A struct with a field that has a destructor already moves
+  and lends. It has examples now.
+
+Refused still, for a following change: an exclusive slice of records, an
+array of arrays of records, and records inside a `Box` or `Vec`.

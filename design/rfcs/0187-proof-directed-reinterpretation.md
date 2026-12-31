@@ -1,6 +1,6 @@
 # RFC 0187: Proof-directed reinterpretation
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/proof-directed-reinterpretation.md
 - **Supersedes:** none
 
@@ -15,9 +15,10 @@ choice and composition of their proof rules into the library too.
 This extends [RFC 0111](0111-repr-and-transmute.md). It would change
 [the derive decision](../decisions/transmute-needs-a-derive.md) by admitting
 an additional, explicit route. A type author still controls access.
-Acceptance would authorize the [proposed rules](../../spec/187-proposed-proof-directed-reinterpretation.md)
-and the migration below. The new example outcomes are proposals until
-the owner decides. No additional trusted declaration is requested.
+Acceptance adopts the [proposed rules](../../spec/187-proposed-proof-directed-reinterpretation.md)
+and the examples below. PR 994 builds them. The shapes under
+[What comes later](#what-comes-later) stay refused until a following
+change, which needs no new rule.
 
 ## Motivation
 
@@ -83,6 +84,24 @@ fn convert<A: ?Discard, B: ?Discard>(
     reinterpret(x, y)
 }
 ```
+
+The other operations follow the same pattern. `x` keeps its place, and the
+result is known through the snapshot or the maps that the caller gave.
+
+| Operation | Use |
+|---|---|
+| `reinterpret(x, y)` | Move `x` to the value `y` of another type. |
+| `view_as(&x, y)` | Borrow `x` as `y`. |
+| `view_mut_with(&mut x, read, write)` | Borrow `x` exclusively. `write` says which owner each replacement leaves behind. |
+| `view_mut_from(&mut x, start, write)` | The same without a `read` for every owner, such as for a slot known to be full. |
+| `coerce_with`, `coerce_ref_with` | Move or borrow by a pair of maps that undo each other. |
+| `map_slice`, `slice_image` | Give the target of a borrowed slice, one element at a time. |
+| `map_array`, `array_images` | The same for an array. |
+
+`coerce`, `coerce_ref` and `coerce_mut` stay the everyday calls. For two
+visible records the compiler writes the maps itself, one field at a time,
+and calls these library functions. For a transparent newtype, a regrouped
+array or generic code they keep the rules of RFC 0111.
 
 In `percent` the target literal itself requires the bound. A caller can get
 it from a branch or a theorem. In `convert` the programmer supplies the
@@ -171,6 +190,34 @@ address with another slot. Keep thread and effect markers such as
 The implementation must reject any constructor for which it cannot establish these facts. Keep the
 existing [large record discipline](../decisions/ghost-records-hold-dyn.md).
 
+### Layouts that hold a type parameter
+
+Two layouts that the compiler can compute are compared directly. Generic
+code can state the rest, with the names that RFC 0111 gives:
+
+```proverb
+fn send<A, B>(x: Local<A>, body: Snap<B>) -> Wire<B>
+    needs(
+        @(layout_size<A>() === layout_size<B>()),
+        @(layout_align<A>() === layout_align<B>()),
+        @(layout_fits<A>() ==> layout_fits<B>()),
+        @(reinterprets<A, B>(snap!(x).body, body)),
+    )
+{
+    let y: Snap<Wire<B>> = Wire { kind: snap!(x).kind, body: body, id: snap!(x).id };
+    reinterpret(x, y)
+}
+```
+
+The third line is needed because a type over the size limit has size zero
+in a proof. The same three facts serve an array and a borrowed slice, such
+as `&[Slot<T>]` as `&[T]` once every slot is known to be full.
+
+A view of a slice keeps its number of elements. When the elements have
+bytes, the length in bytes decides it. When they have none, or the size is
+unknown, both element types must hold equally many parts. A union with one
+payload of one field, such as `Slot<T>`, counts as that payload.
+
 ### Loans and restoration
 
 A shared `view_as(x, y)` proves the same relation for the borrowed value
@@ -217,7 +264,8 @@ Suspend the parent, account for each field and check dependencies on close.
 Apply the setter only to whole values. Before lending an ordinary `&mut B`,
 prove the full open-place protocol for `B` whenever applicable. Likewise,
 a typed reborrow or a call to `with_cell` must preserve the original
-identity and restore the parent's record. These are production proof gates.
+identity and restore the parent's record. The Lean model proves these for
+whole values. An open value stays suspended until it is whole again.
 A split additionally needs disjoint protected occurrences,
 including for zero-size fields. Types with unstable shared access or
 address-sensitive invariants stay opaque without a separate access rule.
@@ -259,33 +307,38 @@ give an outsider access to a private field. Deriving a byte class continues
 to opt into its universal contract. The Rust survey measures coverage of
 the combined API. None of its direct cases requires this proposal.
 
-### Migration and verification gates
+### What was built
 
-1. Move the by-value `coerce` body and matching strategy first. Compare
-   release compilers on identical inputs from the RFC 0111 build at
-   `5a13be68c7`. Use a thousand coercions, a fresh check of the embedded
-   standard library, and a thousand ordinary functions without casts.
-   Measure CPU time on fresh item caches in alternating order. Report the
-   samples, driver flags and what was actually moved. Investigate a median
-   increase beyond the repository's 5% budget. If a repeatable slowdown
-   remains, bring the measurements to the owner before expanding the build.
-2. In production Lean, connect the classifier to actual Core constructors,
-   including erased fields, active variants and zero-size occurrences.
-   Prove that the emitted sequence accounts for every protected obligation.
-   Unknown types must stay intact or be refused. Test missed `Drop`,
-   `!Discard`, grant, claim, loan, thread, pinned, atomic and foreign
-   boundaries. The parameterized experiment alone cannot satisfy this gate.
-3. Use the verified facts to prove the structural and byte lemmas in
-   Foundation. Migrate consuming operations, then shared loans, then
-   mutable loans after proving restoration and the open-place cases.
-   Migrate `coerce_inner` and `recast` last, after proving the multi-cell
-   transition. At each step replay the old calls and errors, check exported
-   Core and inspect erased code before removing the superseded path.
-4. Delete the compiler's structural search and the dedicated rewrites for
-   `coerces`, `takes`, `returns` and `same_parts`. The same library strategy
-   handles `reinterprets`. The library supplies ordinary proofs for results
-   as well as premises. Erasure consumes verified layout and count evidence
-   without repeating a visibility-dependent search.
+The branch of PR 994 holds the build, so the text above describes working
+code. It went in this order:
+
+1. The compiler has five local rules for an image in place of one rule for
+   whole flat records. The library combines them.
+2. The rule that matched two records field by field is gone from both
+   checkers. The compiler proposes the two maps, the library supplies
+   the lemmas, and the checker replays every step.
+3. One table says for each kind of type whether it is plain data, erased,
+   kept whole or refused. Both checkers have it, and a new kind of type
+   doesn't compile until it has an entry.
+
+COMPILE_TIME
+
+### What comes later
+
+These programs have a sound conversion and are still refused with P0312.
+Each needs more library lemmas and no new rule.
+
+| Shape | Today |
+|---|---|
+| `&mut [Local]` as `&mut [Wire]` | Convert one element at a time. |
+| `[[Local; 2]; 3]` as `[[Wire; 2]; 3]`, by value or borrowed | Convert one row at a time, or borrow it as a slice of rows. |
+| The contents of `Box<Local, A>` or `Vec<Local, A>` | Newtypes work through `coerce_inner`. Records with the same fields do not. |
+
+These stay refused, since each needs a protocol of its own: longer
+lifetimes, shared owners such as `Arc`, atomics and pinned values, and a
+borrow of a struct declared `!Discard`.
+
+### How the pieces fit together
 
 The `coerce` strategy preserves the exact-fact shortcut and ordered
 fallback of `coerce.match`, including under binders and implications.
@@ -319,22 +372,13 @@ cannot perform them. The compiler also retains target lowering and the
 enforcement of ordinary linear, lifetime and access rules. No library
 strategy can turn a failed visibility check into a premise.
 
-The signatures above specify checked Core operations. They cannot be
-implemented by assuming bodyless declarations. The existing
-`trusted.transmute` entry covers chapter 111. Adoption requires recording
-the actual Core and backend obligations and proving the new rules,
-including erasure, before implementation. It grants no new library trust.
-
-On adoption, replace the structural part of the `trusted.transmute`
-row in [the trust ledger](../TRUST.md). Charge the primitive operations
-`move_image`, `project_image` and `edit_image` for the contract at **any**
-permitted result predicate, the caller-scoped introduction of
-`reinterprets`, and the existence, transport and replacement laws
-(`structural_move` and `structural_returns`) used to introduce a structural
-certificate. Require independent replay of the actual arguments, permissions,
-layout and metadata and of the emitted move or loan. The three `coerce`
-methods are checked clients. Counting declarations alone misses this change
-of responsibility. The old trust entry remains authoritative for RFC 0111.
+The signatures above are checked functions of Foundation over three
+trusted ones: `move_image`, `project_image` and `edit_image`, for a move, a
+shared loan and an exclusive loan. The `trusted.transmute` row of
+[the trust ledger](../TRUST.md) lists them, together with the rule that
+introduces `reinterprets` in the caller's scope and the laws
+`structural_move` and `structural_returns`. The three `coerce` methods are
+ordinary checked code over them.
 
 The machine proof is conditional. Each endpoint needs a correct decoder
 and a faithful translation of its holdings. In particular `WellFormed`
@@ -342,9 +386,9 @@ requires that raw data and pure fields have no extra duties. The record
 translation constructs such fields with a trivial duty payload. This does
 not prove the classification for every future type. Recheck `?Send`,
 `Current<t>`, atomics, shared owners and every claim-producing shared
-accessor against the integration base before treating that gate as closed.
+accessor whenever one of them changes.
 
-Retain the byte classes, derives and existing `check` forms during migration.
+Retain the byte classes, derives and existing `check` forms as they are.
 No new field annotation is required. A user may write an ordinary checked
 function, branch on `n <= 100` and call `percent` on success. The runtime
 test need only prove what its contract claims. Logical data may come from
@@ -403,14 +447,14 @@ unjustified lifetime extension, permission synthesis and destructor loss.
 
 | Rule | Examples |
 |---|---|
-| `reprchange.authority` | `litmus-packages/representation-change/seal.accept.json`, `litmus-packages/representation-change/seal.reject.json` |
+| `reprchange.authority` | `litmus-packages/representation-change/seal.accept.json`, `litmus-packages/representation-change/seal.reject.json`, `litmus-packages/representation-change/open-field.accept.json`, `litmus-packages/representation-change/open-field.reject.json`, `litmus-packages/representation-change/slot-slice.accept.json`, `litmus-packages/representation-change/slot-slice.reject.json` |
 | `reprchange.borrow` | `litmus-packages/representation-change/alignment.accept.json`, `litmus-packages/representation-change/alignment.reject.json` |
-| `reprchange.derived` | `litmus-packages/representation-change/percent.accept.json`, `litmus-packages/representation-change/percent.reject.json`, `litmus-packages/representation-change/regroup.accept.json`, `litmus-packages/representation-change/regroup.reject.json`, `litmus-packages/representation-change/headers.accept.json`, `litmus-packages/representation-change/headers.reject.json` |
+| `reprchange.derived` | `litmus-packages/representation-change/percent.accept.json`, `litmus-packages/representation-change/percent.reject.json`, `litmus-packages/representation-change/regroup.accept.json`, `litmus-packages/representation-change/regroup.reject.json`, `litmus-packages/representation-change/headers.accept.json`, `litmus-packages/representation-change/headers.reject.json`, `litmus-packages/representation-change/nested-nanos.accept.json`, `litmus-packages/representation-change/nested-nanos.reject.json` |
 | `reprchange.image` | `litmus-packages/representation-change/padded.accept.json`, `litmus-packages/representation-change/padded.reject.json` |
 | `reprchange.owner` | `litmus-packages/representation-change/spare.accept.json`, `litmus-packages/representation-change/spare.reject.json` |
-| `reprchange.parts` | `litmus-packages/representation-change/history.accept.json`, `litmus-packages/representation-change/history.reject.json`, `litmus-packages/representation-change/ticket.accept.json`, `litmus-packages/representation-change/ticket.reject.json` |
+| `reprchange.parts` | `litmus-packages/representation-change/history.accept.json`, `litmus-packages/representation-change/history.reject.json`, `litmus-packages/representation-change/ticket.accept.json`, `litmus-packages/representation-change/ticket.reject.json`, `litmus-packages/representation-change/owner-field.accept.json`, `litmus-packages/representation-change/owner-field.reject.json` |
 | `reprchange.shared` | `litmus-packages/representation-change/agreement.accept.json`, `litmus-packages/representation-change/agreement.reject.json` |
-| `reprchange.write` | `litmus-packages/representation-change/mutable.accept.json`, `litmus-packages/representation-change/mutable.reject.json` |
+| `reprchange.write` | `litmus-packages/representation-change/mutable.accept.json`, `litmus-packages/representation-change/mutable.reject.json`, `litmus-packages/representation-change/own-setter.accept.json`, `litmus-packages/representation-change/own-setter.reject.json` |
 
 ## Interactions
 
@@ -454,13 +498,6 @@ occurrence and the actual set of storage images.
 
 ## Unresolved questions
 
-The [owner decision](../../issues/proof-directed-reinterpretation.md)
-blocks adoption. I recommend the explicit route with retained conveniences.
-A fresh review found that empty destructors, `!Discard`, logical slots,
-temporary open states and proof synthesis needed explicit treatment. The
-draft now covers those obligations. Further review should focus on source
-`Copy` versus protected occurrences, typed reborrows, arbitrary setter
-certificates and the multi-cell boundary.
-
-Use the migration and verification gates above. Removal of existing APIs
-and extensions for the Rust gaps would need further decisions.
+None. Nikhil decides on the [issue](../../issues/proof-directed-reinterpretation.md),
+where option 2 is this RFC. Removing an operation of RFC 0111, or adding a
+protocol for one of the shapes that stay refused, needs a decision of its own.
