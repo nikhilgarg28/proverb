@@ -160,7 +160,7 @@ on tests, and on the contract of `Condition`.
 ### Cost
 
 - `Mutex<T>` grows by one pointer: `Mutex<u32>` from 8 to 16 bytes, `Mutex<u64>` from 16 to 24 on a 64-bit
-  machine. This is an open question.
+  machine. The owner chose this over the alternatives below.
 - Freeing the lock is a loop over those that wait, in the worst case all of them, with the lock held.
 - A `Mutex` that nobody waits at with a condition pays one load and one branch when it is freed.
 
@@ -236,4 +236,4 @@ a change of the rules. Per Brinch Hansen's conditional critical regions (1972) a
 
 ## Unresolved questions
 
-- Whether every `Mutex` has the pointer (recommended), or one of the alternatives above.
+None.

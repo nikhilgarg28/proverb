@@ -24,3 +24,4 @@ proofs know of the value, and a closure can be one.
   snapshots, an example that was refused as written, sentences that promised too much of what a condition can't do, and
   a chosen fiber that nobody runs. The contract is now stated on models, a chosen entry keeps its place in the list,
   and the model and the prototype were changed to what the text says.
+- 2026-12-31: every `Mutex` gets the pointer (`design/decisions/mutex-has-a-pointer-to-those-that-wait.md`).
