@@ -227,3 +227,7 @@ root = "PropCasesTests"
 [[lean_exe]]
 name = "test-type-levels"
 root = "TypeLevelTests"
+
+[[lean_exe]]
+name = "drop-lifetimes"
+root = "DropLifetimeMain"
