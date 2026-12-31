@@ -309,10 +309,16 @@ where
             return .statement a (← next ())
           let (name,args) ← callParts f e
           if let #[a,b] := args then
-            let (x,i) ← elemArg f a
-            let (y,j) ← elemArg f b
-            unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
-            return .elements name x i j (← next ())
+            if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
+              unless x == y && f.has st "Semi" do throw "element pair outside statement fragment"
+              return .elements name x i j (← next ())
+          if args.any (fun a => f.kind a == "RefExpr") then
+            unless f.has st "Semi" do throw "borrowed call outside statement fragment"
+            let actuals ← args.toList.mapM fun a => do
+              if f.kind a == "RefExpr" then
+                return (if f.has a "Mut" then Mode.mut else Mode.shr,← atom f (← node f a 0))
+              return (Mode.val,← atom f a)
+            return .statement (.passing name (actuals.map Prod.fst) (actuals.map Prod.snd)) (← next ())
           let #[arg] := args | throw "call arity outside fragment"
           let arg ← atom f arg
           if rest.isEmpty && !f.has st "Semi" then

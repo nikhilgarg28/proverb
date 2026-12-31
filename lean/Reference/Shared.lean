@@ -66,6 +66,7 @@ inductive Atom where
   | nested (root : String) (fields : List String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
+  | passing (fn : String) (modes : List Mode) (args : List Atom)
   | callValue (fn : String) (arg : Atom)
   | element (x : String) (index : Nat)
   | record (name : String) (fields : List (String × Atom))

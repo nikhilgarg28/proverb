@@ -1218,10 +1218,10 @@ values.drop.param	outside the fragment
 values.drop.trait	partly	Reference.Shared.JsonInput.convert	Recognizes the single drop method and mutable receiver. Trait resolution and other signature diagnostics are deferred.
 values.drop.union	outside the fragment
 values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
-values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultaneous mutable accesses to the same array. General conflicts between modes and places are deferred.
+values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks ordinary local and field argument conflicts and the existing mutable element pair. Aliases remain outside.
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
-values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
-values.exclusive.fields	outside the fragment
+values.exclusive.extent	partly	Reference.Shared.lower	Ordinary argument loans last through the call. Timing against overlapping value arguments remains open.
+values.exclusive.fields	partly	Reference.Shared.overlappingArguments	Ordinary call arguments rooted at locals with field-only paths.
 values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initialization, and assignment histories at branches and loops.
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
@@ -1231,7 +1231,7 @@ values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
 values.modes.call-site	partly	Reference.Shared.valuesModesCallSite	One value argument or two mutable elements. Generic and permission arguments are deferred.
-values.modes.meaning	partly	Reference.Shared.logicVersion	Threads updated contents back to the parent place after a mutable element call.
+values.modes.meaning	partly	Reference.Shared.logicVersion	Shared reads preserve the input. Mutable local and field calls install fresh output versions. General postconditions remain outside.
 values.modes.operators	outside the fragment
 values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and mutable-borrow parameters from the CST. Other positions are deferred.
 values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.

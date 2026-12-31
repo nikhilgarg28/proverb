@@ -48,7 +48,7 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
   | .integer .. | .annotated .. => none
   | .unit => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
-  | .applied f _ | .callValue f _ => (w.functions.lookup f).map Header.result
+  | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s => some (.int n s)
   | .bool _ => some .bool
   | .localVar x => env.lookup x
@@ -103,7 +103,17 @@ inductive Layer (α : Type u) where
   | assign (x : String) (a : Atom) (k : α) (fields : List String := [])
   | valueIf (c : String) (a b : Atom) (discard : Bool) (k : α)
 
--- Only element calls mutate existing bindings in the fragment.
+-- Keep field paths rooted at binding IDs when collecting loop writes.
+def Atom.placePath : Atom → Option (String × List String)
+  | .localVar x => some (x,[])
+  | .field x f => some (x,[f])
+  | .nested x fs => some (x,fs)
+  | _ => none
+
+def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
+  (ms.zip args).filterMap fun (m,a) =>
+    if m == .mut then a.placePath.map Prod.fst else none
+
 mutual
 def Tree.written : Tree → List String
   | .elements _ x _ _ k => x :: k.written
@@ -111,6 +121,7 @@ def Tree.written : Tree → List String
   | .loop a b | .tailIf _ a b | .matchPlace _ _ a b => a.written ++ b.written
   | .matchEnum _ arms k => Tree.writtenArms arms ++ k.written
   | .assign x _ k _ => x :: k.written
+  | .statement (.passing _ ms args) k => writtenArguments ms args ++ k.written
   | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
@@ -158,6 +169,7 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .nested x fs => .nested (name x) fs
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
+  | .passing f ms xs => .passing f ms (renameArgs name xs)
   | .callValue f a => .callValue f (a.rename name)
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
@@ -530,6 +542,15 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)
+  | .passing f ms xs =>
+    let some h := w.functions.lookup f
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    unless ms.length == xs.length do return ← RuleSite.modelError .typing p "argument count"
+    typeArgs w env p (h.params.map (·.2.2)) xs
+    let result ← typeCall w p f (ms.zip (xs.map (atomType w env)))
+    unless h.finalEquals.isEmpty && result == .unit do
+      return ← .blocked (atType p "fn.contract.final") "borrowed call with result or postconditions"
+    return result
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
   | .record t fs =>
     let some decl := w.records.lookup t
@@ -746,6 +767,7 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
 mutual
 def childUses (w : World) (env : Env) (p : String) : Atom → List Use
   | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
+  | .passing f _ xs => argUses w env p (((w.functions.lookup f).map Header.params).getD [] |>.map (·.2.2)) xs
   | .variant t tag xs =>
     argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
   | .applied f x => match (w.functions.lookup f).map Header.params with
@@ -890,6 +912,7 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
   | .record t fs => .record t <$> resolveFields choose edges p fs
+  | .passing f ms xs => .passing f ms <$> resolveArgs choose edges p xs
   | .variant t tag xs => .variant t tag <$> resolveArgs choose edges p xs
   | a => pure a
 termination_by structural a => a
@@ -1051,6 +1074,10 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     let .record u gs := candidate | return ← requireShape site false
     requireShape site (t == u)
     fields w edges env bindings site gs fs
+  | .passing f ms xs => do
+    let .passing g ns ys := candidate | return ← requireShape site false
+    requireShape site (f == g && ms == ns)
+    args w edges env bindings site ys xs
   | .variant t v xs => do
     let .variant u z ys := candidate | return ← requireShape site false
     requireShape site (t == u && v == z)

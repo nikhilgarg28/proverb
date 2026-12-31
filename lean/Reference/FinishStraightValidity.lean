@@ -118,6 +118,7 @@ private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
+  · rw [renameArgsIdentity h]
   · rw [renameIdentity h]
   · rw [renameFieldsIdentity h]
   · rw [renameArgsIdentity h]

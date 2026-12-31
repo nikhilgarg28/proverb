@@ -12,10 +12,15 @@ inductive Term where
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
+  | setField (base : Term) (f : String) (value : Term)
   | elem (base i : Term)
   | write (base i newValue : Term)
   | opaque
   deriving DecidableEq
+
+def Term.readField (f : String) : Term → Term
+  | .setField base name v => if f == name then v else base.readField f
+  | t => .field t f
 
 inductive SortOf where
   | equal (x y : Term)
@@ -58,10 +63,11 @@ def logic : Logic Term SortOf where
   const := .value
   fnAddr _ := .opaque
   part
-    | t, .field f => .field t f
+    | t, .field f => t.readField f
     | t, .elem i => .elem t i
     | _, _ => .opaque
   withPart
+    | _, t, .field f, g => .setField t f (g (t.readField f))
     | _, t, .elem i, g => .write t i (g (.elem t i))
     | _, _, _, _ => .opaque
   len _ _ := .opaque

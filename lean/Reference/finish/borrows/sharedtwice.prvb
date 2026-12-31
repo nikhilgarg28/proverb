@@ -1,0 +1,3 @@
+struct N { x: u32, y: u32 }
+fn rd(x: &u32, y: &u32) {}
+fn f(n: N) { let n = n; rd(&n.x, &n.x); }

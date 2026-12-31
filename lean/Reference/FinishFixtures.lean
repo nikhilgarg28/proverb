@@ -229,7 +229,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     want ";"
     return .bind x a (← block result outer) mutable
   match ← get with
-  | f :: "(" :: "&" :: _ =>
+  | f :: "(" :: "&" :: "mut" :: _ :: "[" :: _ =>
     want f; want "("
     let (x,i) ← mutArg
     want ","
@@ -237,6 +237,15 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     unless x == y do throw "two bases"
     want ")"; want ";"
     return .elements f x i j (← block result outer)
+  | f :: "(" :: "&" :: _ =>
+    want f; want "("
+    let actuals ← commaList ")" do
+      let m ← if ← eat "&" then do
+        pure (if ← eat "mut" then Mode.mut else Mode.shr)
+      else pure Mode.val
+      return (m,← atom result true)
+    want ";"
+    return .statement (.passing f (actuals.map Prod.fst) (actuals.map Prod.snd)) (← block result outer)
   | x :: "." :: _ => do
     let saved ← get
     want x

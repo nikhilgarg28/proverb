@@ -1,0 +1,3 @@
+struct N { x: u32, y: u32 }
+fn mix(x: &mut u32, y: &u32) {}
+fn f(n: N) { let mut n = n; mix(&mut n.x, &n.x); }

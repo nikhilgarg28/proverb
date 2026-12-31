@@ -368,7 +368,30 @@ def aggregate(rng, family):
     second = pick(("h", "pass(h)", "R { n: 2 }", "g"))
     record = f"P {{ {path}: {arg}, {other}: {second} }}"
     args = "g: R, h: R"
-    if family == "build":
+    if family == "borrow_pair":
+        left, right = pick(("x", "y")), pick(("x", "y"))
+        first, second = pick(("&", "&mut ")), pick(("&", "&mut "))
+        return ("struct N { x: u32, y: u32 }\n"
+                f"fn call(a: {first}u32, b: {second}u32) {{}}\n"
+                f"fn f(n: &mut N) {{ call({first}n.{left}, {second}n.{right}); }}\n")
+    if family in ("borrow_refill", "borrow_early"):
+        args = "p: &mut P, g: R"
+        body = f"eat(p.{path}); "
+        if family == "borrow_early":
+            args += ", c: bool"
+            body += pick(("if c { return; } ", f"if c {{ p.{path} = g; return; }} "))
+        body += f"p.{path} = {arg};"
+    elif family in ("arm_sibling_overwrite", "loop_sibling_overwrite"):
+        args = "p: P, c: bool"
+        replace = pick(("R { n: 1 }", "pass(R { n: 2 })"))
+        refill = pick(("R { n: 3 }", "R { n: num(4) }"))
+        action = f"eat(p.{path}); p.{other} = {replace}; p.{path} = {refill};"
+        if family == "arm_sibling_overwrite":
+            control = f"if c {{ {action} }} else {{}}"
+        else:
+            control = f"loop {{ {action} if c {{ break; }} else {{ continue; }} }}"
+        body = f"let mut p = p; {control} pair(p);"
+    elif family == "build":
         value = pick((record, f"P {{ {path}: {arg} }}", f"P {{ a: {arg}, a: h }}",
                       f"P {{ a: {arg}, extra: h }}"))
         variant = pick((f"E::B({value})", f"E::A({arg}, {second})", f"E::A({arg})"))
@@ -459,7 +482,9 @@ def generate(seed, count):
     cases, seen = [], set()
     families = ("build", "nested", "assign", "pattern", "temporary", "loop", "branch",
                 "linear", "tuple", "deferred", "copy", "arm_build", "loop_build",
-                "partial_local", "partial_field", "loop_field")
+                "partial_local", "partial_field", "loop_field", "borrow_pair",
+                "borrow_refill", "borrow_early", "arm_sibling_overwrite",
+                "loop_sibling_overwrite")
     while len(cases) < count:
         # Rotate through every family before sampling further combinations.
         # Small families eventually exhaust their distinct shapes.

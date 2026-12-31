@@ -13,6 +13,39 @@ witness param_refill from fixture% "finish/borrows/param_refill.prvb" expect non
 witness shared_assign from fixture% "finish/borrows/shared_assign.prvb"
     expect (some (.reject "values.local"))
 
-def borrowCases := [param_assign,param_early,param_move,param_refill,shared_assign]
+witness mutfields from fixture% "finish/borrows/mutfields.prvb"
+    expect none
+witness mutsame from fixture% "finish/borrows/mutsame.prvb"
+    expect (some (.reject "values.exclusive"))
+witness mixsame from fixture% "finish/borrows/mixsame.prvb"
+    expect (some (.reject "values.exclusive"))
+witness sharedtwice from fixture% "finish/borrows/sharedtwice.prvb"
+    expect none
+witness immut from fixture% "finish/borrows/immut.prvb"
+    expect (some (.reject "values.local"))
+witness uninit from fixture% "finish/borrows/uninit.prvb"
+    expect (some (.reject "values.local"))
+witness copyafter from fixture% "finish/borrows/copyafter.prvb"
+    expect (some (.gap "start of argument access"))
+
+def borrowCases := [mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
+  param_assign,param_early,param_move,param_refill,shared_assign]
 #guard borrowCases.all fun c => verdict c.inputs == c.status
+
+-- An old fact is usable at a place only while that place still names its
+-- old value. A call may leave the same fact usable at a disjoint field.
+open Proverb.CoreSpec in
+private def preservedFields (mode : Mode) : Option (Bool × Bool) := do
+  let w : World := {records := [("N",{fields := [("x",.int 32 false),("y",.int 32 false)]})]}
+  let h : Header := {params := [("n",.mut,.record "N")]}
+  let old := initial logic h
+  let fact := fun base f => SortOf.equal (logic.part base (.field f)) (.numeral 3)
+  let flow := old.addLogic [("hx",fact (.var "n") "x"),("hy",fact (.var "n") "y")]
+  let pass := passArguments logic (sourceRules logic) w {flow} "site" [(mode,.field "n" "x")]
+  let .accept (_,out) := (pass.run allRules Work.done).result | none
+  let some ⟨_,_,.whole v⟩ := out.lookup "n" | none
+  return ((lookup out.logic (fact v "x")).isSome,(lookup out.logic (fact v "y")).isSome)
+
+#guard preservedFields .shr == some (true,true)
+#guard preservedFields .mut == some (false,true)
 end Reference.Shared.Sample

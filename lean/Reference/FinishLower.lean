@@ -390,6 +390,9 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
   | .unpack x body =>
     Build.stage (lowerWith K s h edge p k live body) fun rest =>
     Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+  | .passing c args next =>
+    Build.stage (lowerWith K s h edge (p ++ ".next") k live next) fun rest =>
+    call p c.target args [] [] rest (freshSlot (live ++ c.before.names) "$tmp")
   | .call c o next =>
     Build.stage (operand p o) fun op =>
     Build.stage (lowerWith K s h edge (p ++ ".next") k live next) fun rest =>

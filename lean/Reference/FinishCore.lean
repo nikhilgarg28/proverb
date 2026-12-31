@@ -258,6 +258,27 @@ theorem freshCall {S2 S3 S3' S4 f args largs us fs σ σ1 σ' ws used R} {binds 
       (S4.close (closedBinds fs.closed binds fs.gives)) :=
   .call pass a b ret written results fresh post
 
+macro "borrowPlace" : tactic => `(tactic| first
+  | exact PlaceOk.loc rfl
+  | exact PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl
+  | exact PlaceOk.openField (PlaceOk.loc rfl) rfl)
+
+macro "borrowArg" : tactic => `(tactic| first
+  | (apply freshElement
+     · borrowPlace
+     · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
+     · rfl
+     · exact .part fun _ _ _ h => nomatch h
+     · freshId)
+  | (apply ArgsOk.shr
+     · borrowPlace
+     · emptyMem
+     · rfl)
+  | (apply ArgsOk.val
+     · opProof
+     · exact OperandUses.const
+     · rfl))
+
 macro "callProof" : tactic => `(tactic| (
   apply freshCall
   · apply Passes.intro
@@ -278,9 +299,17 @@ macro "callProof" : tactic => `(tactic| (
          · rfl
          · exact ArgsOk.nil)
       | (oneElement; oneElement; exact ArgsOk.nil)
+      | (borrowArg; exact ArgsOk.nil)
+      | (borrowArg; borrowArg; exact ArgsOk.nil)
     · exact LArgsOk.nil
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
+      | exact ApartAll.nil
+      | exact ApartAll.cons (ApartFrom.shared rfl rfl ApartFrom.nil) (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.paths rfl (.fields (by decide) (by decide))) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.roots (by decide)) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
       | (apply ApartAll.cons
          · apply ApartFrom.proved
            · exact fun h => nomatch h.1
@@ -296,6 +325,9 @@ macro "callProof" : tactic => `(tactic| (
   · rfl
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.part arrayThrough,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
+                      Replace.part (.field rfl rfl (fun h => nomatch h) .nil),rfl⟩)
+                  | (apply WritesAll.cons; ownedWrite)
   · exact GivesOk.nil
   · freshId
   · repeat' first | exact GivesOk.nil | (apply GivesOk.cons; freshId)))
