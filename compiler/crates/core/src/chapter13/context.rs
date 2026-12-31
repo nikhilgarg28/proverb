@@ -422,15 +422,21 @@ impl State {
         self
     }
 
-    pub fn remove_local(mut self, x: &str) -> State {
-        self.locals.retain(|e| e.0 != x);
-        self
+    /// Without the local `x`. What was known of its variant goes with it, as
+    /// a later binding may take the name.
+    pub fn remove_local(self, x: &str) -> State {
+        let mut s = self.forget(&RPlace {
+            root: Root::Loc(x.to_owned()),
+            path: vec![],
+        });
+        s.locals.retain(|e| e.0 != x);
+        s
     }
 
-    pub fn drop_hold(mut self, x: &str) -> State {
-        self.locals.retain(|e| e.0 != x);
-        self.holds.retain(|h| h.name != x);
-        self
+    pub fn drop_hold(self, x: &str) -> State {
+        let mut s = self.remove_local(x);
+        s.holds.retain(|h| h.name != x);
+        s
     }
 
     /// Some hold in force keeps the local `x` or a part of it held.

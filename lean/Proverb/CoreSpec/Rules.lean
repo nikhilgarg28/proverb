@@ -638,7 +638,7 @@ def Free (S : State Tm LT) (x : String) (h : Hold Tm LT) : Prop :=
   (∀ e ∈ S.held, e.1.root ≠ .loc x) ∧ (h.entered = true → h.exited = true)
 
 def State.dropHold (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x), holds := S.holds.filter (·.name ≠ x) }
+  { S.removeLocal x with holds := S.holds.filter (·.name ≠ x) }
 
 /-- `core.check.release`: `release x -> (zs)` ends the hold `x` and leaves
 the state given. A hold of a path by `&mut` gives the held content back to

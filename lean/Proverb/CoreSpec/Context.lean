@@ -1015,9 +1015,6 @@ def rewritten (S : State Tm LT) (snap : CTy Tm LT → LT) (var : String → Tm) 
     (T : CTy Tm LT) (w : String) : State Tm LT :=
   (S.addLogic [(w, snap T)]).setContent x (.whole (var w))
 
-def removeLocal (S : State Tm LT) (x : String) : State Tm LT :=
-  { S with locals := S.locals.filter (·.1 ≠ x) }
-
 /-- Every place a hold in force keeps held, with its mode; an exclusive
 scope's own place is held by `&mut` (`core.check.enter.exclusive`). -/
 def held (S : State Tm LT) : List (RPlace Tm × Mode) :=
@@ -1064,6 +1061,11 @@ def forget [DecidableEq Tm] (S : State Tm LT) (p : RPlace Tm) : State Tm LT :=
   { S with
     known := S.known.filter fun e => !p.mayLead e.1
     payloads := S.payloads.filter fun e => !p.mayLead e.1 }
+
+/-- `S` without the local `x`. What was known of its variant goes with it, as
+a later binding may take the name. -/
+def removeLocal [DecidableEq Tm] (S : State Tm LT) (x : String) : State Tm LT :=
+  { S.forget ⟨.loc x, []⟩ with locals := S.locals.filter (·.1 ≠ x) }
 
 /-- The content of `p@V`, for `p` of content `t`: the arm's payload names
 while a `case` on `p` has not changed it (`core.check.case`). -/
