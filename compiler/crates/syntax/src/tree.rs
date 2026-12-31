@@ -284,6 +284,10 @@ pub(crate) struct Shared {
 
 struct Directory {
     functions: Vec<(u32, Option<[u32; 2]>)>,
+    /// Where each declaration of the file starts, and each one inside an
+    /// implementation, a trait or an import, in order, with the node
+    /// directly around it.
+    around: Vec<(u32, u32)>,
     slots: Option<Arc<Slots>>,
 }
 
@@ -935,22 +939,30 @@ impl Tree {
                 None => self.elems.clone(),
             });
             let mut starts = Vec::new();
+            let mut around = Vec::new();
             let mut functions = Vec::new();
             for item in base.root().children() {
                 starts.push(item.index);
+                around.push((item.index, 0));
                 if item.kind() == Kind::FnItem {
                     functions.push((item.index, None));
                 } else if let Some(list) = item.members() {
                     for n in list.children() {
                         starts.push(n.index);
+                        around.push((n.index, list.index));
                         if n.kind() == Kind::FnItem {
                             functions.push((n.index, Some([item.index, list.index])));
                         }
                     }
+                } else if item.kind() == Kind::ForeignBlock
+                    && let Some(list) = item.child(Kind::ItemList)
+                {
+                    around.extend(list.children().map(|n| (n.index, list.index)));
                 }
             }
             Directory {
                 functions,
+                around,
                 slots: Slots::new(starts, base.len() as u32).map(Arc::new),
             }
         })
@@ -1542,6 +1554,18 @@ impl<'t> Node<'t> {
     /// The node directly around this one.
     pub fn parent(self) -> Option<Node<'t>> {
         let tree = self.tree;
+        if self.index == 0 {
+            return None;
+        }
+        // A declaration may have a whole file before it, so what is around
+        // it is looked up. Any other node is near the one around it.
+        let base = (tree.elems.edited()).map_or(self.index, |m| m.base_index(self.index));
+        let declared = &tree.directory().around;
+        if let Ok(i) = declared.binary_search_by_key(&base, |&(start, _)| start)
+            && tree.packed(base) == self.index
+        {
+            return Some(tree.node(tree.address(tree.packed(declared[i].1))));
+        }
         let around = |i: &u32| tree.read(*i, |e| e.next) > self.index;
         let parent = (0..self.index).rev().find(around)?;
         Some(tree.node(tree.address(parent)))
@@ -1659,6 +1683,7 @@ mod tests {
              trait T {{ type A; fn a(&self) -> u32 {{ 1u32 }} fn b(&self) -> u32; }}
              fn huge() -> u32 {{ {long} x }} type U = u32;
              impl T for u32 {{ type A = u32; fn b(&self) -> u32 {{ 2u32 }} }}
+             import \"C\" {{ struct S; fn c(x: u32) -> u32; }}
              struct D {{ x: u32 }} enum E {{ F(u32), G }} fn last() -> u32 {{ N }}"
         );
         let old = parse_direct_captures(&text);
@@ -1689,10 +1714,10 @@ mod tests {
             }
             assert_eq!(tree.len(), fresh.len());
             assert!(tree.root().parent().is_none());
-            // the nodes around names, which are few and stand everywhere
-            for n in tree.all().filter(|n| n.kind() == crate::Kind::Ident) {
-                let around = n.parent().unwrap();
-                assert!(around.children().any(|c| c.index() == n.index()));
+            for around in tree.all() {
+                for n in around.children() {
+                    assert_eq!(n.parent().map(|p| p.index()), Some(around.index()));
+                }
             }
             let at = text.find(body).unwrap() as u32;
             let inside = |len: usize| crate::Span::new(at, at + len as u32);
