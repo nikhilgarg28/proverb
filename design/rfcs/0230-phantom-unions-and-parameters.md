@@ -138,8 +138,9 @@ so it gets the bound too. Nothing else of the two rules changes.
 
 ### What was run
 
-With the unmerged compiler, eight of the nine new examples give the verdict in their name for the reason that they name.
-`dropped-when-one-has-cleanup`, `dropped-at-a-type-parameter` and `erased-drop-of-a-parameter` are refused, but with the internal message. `Lies` takes no bytes in a struct on the C, LLVM
+With the unmerged compiler, 13 of the 16 new examples give the verdict in their name for the reason that they name.
+`dropped-when-one-has-cleanup`, `dropped-at-a-type-parameter` and `erased-drop-of-a-parameter` are refused, but with an
+internal message (P0907), which the build has to replace. `Lies` takes no bytes in a struct on the C, LLVM
 and Cranelift backends. A `Mutex` built on it runs right on all three, also with several threads. The examples of
 `cell.right.shared` are from RFC 0217 and stay as they were.
 
