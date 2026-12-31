@@ -3765,8 +3765,24 @@ impl<'w> R<'w> {
                         _ => false,
                     };
                     let implemented = iface.filter(|_| !closure);
-                    self.member_visibility =
-                        inherited.or_else(|| implemented.map(|id| self.w.item(id).vis));
+                    self.member_visibility = inherited.or_else(|| {
+                        let tr = implemented?;
+                        let mut audience = self.w.item(tr).vis;
+                        // A derived companion has exactly the visibility of
+                        // its receiver (partial.derive). The signature that
+                        // identifies it is usable only through that type.
+                        if self
+                            .f
+                            .expansion
+                            .as_ref()
+                            .is_some_and(|e| n.span().start >= e.written)
+                            && Some(tr) == self.w.std_item("partial", "Partible")
+                            && let Some((_, Def::Item(receiver))) = types.get(1)
+                        {
+                            audience = audience.min(self.w.item(*receiver).vis);
+                        }
+                        Some(audience)
+                    });
                     let declared: Vec<_> = iface
                         .into_iter()
                         .flat_map(|id| {
