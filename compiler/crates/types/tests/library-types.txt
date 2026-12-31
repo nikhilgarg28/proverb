@@ -824,108 +824,108 @@ foundation/corp/atomic.prvb:
   776:41 n: Nat
   784:34 v: Nat
   784:42 n: Nat
-  994:19 v: Snap<u8>
-  1000:19 v: Snap<u16>
-  1006:19 v: Snap<u32>
-  1012:19 v: Snap<u64>
-  1018:19 v: Snap<usize>
-  1024:19 v: Snap<i8>
-  1030:19 v: Snap<i16>
-  1036:19 v: Snap<i32>
-  1042:19 v: Snap<i64>
-  1048:19 v: Snap<isize>
-  1054:19 v: bool
-  1066:5 x: <K as Corp>::Stake
-  1067:5 a: Loc
-  1068:5 w: Word
-  1069:5 d: <K as Corp>::Stake
-  1070:5 y: <K as Corp>::Stake
-  1074:21 m: Mem
-  1075:25 rest: <K as Corp>::Stake
-  1092:5 x: <K as Corp>::Stake
-  1093:5 a: Loc
-  1094:5 w: Word
-  1095:5 d: <K as Corp>::Stake
-  1096:5 y: <K as Corp>::Stake
-  1097:5 use_: @(..)
-  1098:5 lies: @(..)
-  1099:5 owns: @(..)
-  1100:5 h: @(..)
-  1101:17 m: Mem
-  1102:21 rest: <K as Corp>::Stake
-  1117:9 opened: @(..)
-  1124:5 x: <K as Corp>::Stake
-  1125:5 a: Loc
-  1126:5 y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1130:21 v: Snap<T>
-  1131:25 d: <K as Corp>::Stake
-  1132:29 m: Mem
-  1133:33 rest: <K as Corp>::Stake
-  1157:5 x: <K as Corp>::Stake
-  1158:5 a: Loc
-  1159:5 y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1160:5 use_: @(..)
-  1161:5 h: @(..)
-  1162:17 v: Snap<T>
-  1163:21 d: <K as Corp>::Stake
-  1164:25 m: Mem
-  1165:29 rest: <K as Corp>::Stake
-  1187:9 opened: @(..)
-  1220:5 a: Loc
-  1221:5 x: <K as Corp>::Stake
-  1222:5 s: <K as Corp>::Stake
-  1223:5 free: <K as Corp>::Stake
-  1224:5 late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1225:5 left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1226:5 e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1227:5 u: Word
-  1228:5 w: Word
-  1230:13 d: <K as Corp>::Stake
-  1231:17 m: View
-  1232:21 rest: <K as Corp>::Stake
-  1248:5 a: Loc
-  1249:5 x: <K as Corp>::Stake
-  1250:5 s: <K as Corp>::Stake
-  1251:5 free: <K as Corp>::Stake
-  1252:5 late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1253:5 left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1254:5 e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1255:5 u: Word
-  1256:5 w: Word
-  1257:5 h: @(..)
-  1258:17 d: <K as Corp>::Stake
-  1259:21 m: View
-  1260:25 rest: <K as Corp>::Stake
-  1282:5 a: Loc
-  1283:5 x: <K as Corp>::Stake
-  1284:5 copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1285:5 u: Word
-  1287:13 d: <K as Corp>::Stake
-  1288:17 m: View
-  1289:21 rest: <K as Corp>::Stake
-  1306:5 a: Loc
-  1307:5 x: <K as Corp>::Stake
-  1308:5 copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
-  1309:5 u: Word
-  1310:5 h: @(..)
-  1311:17 d: <K as Corp>::Stake
-  1312:21 m: View
-  1313:25 rest: <K as Corp>::Stake
-  1338:5 a: Loc
-  1339:5 s: <K as Corp>::Stake
-  1340:5 free: <K as Corp>::Stake
-  1341:5 left: <K as Corp>::Stake
-  1342:5 w: Word
-  1349:5 a: Loc
-  1350:5 s: <K as Corp>::Stake
-  1351:5 free: <K as Corp>::Stake
-  1352:5 left: <K as Corp>::Stake
-  1353:5 w: Word
-  1354:5 may: @(..)
-  1355:5 there: @(..)
-  1356:5 owns: @(..)
-  1357:5 all: @(..)
-  1359:9 opened: @(..)
+  993:19 v: Snap<u8>
+  999:19 v: Snap<u16>
+  1005:19 v: Snap<u32>
+  1011:19 v: Snap<u64>
+  1017:19 v: Snap<usize>
+  1023:19 v: Snap<i8>
+  1029:19 v: Snap<i16>
+  1035:19 v: Snap<i32>
+  1041:19 v: Snap<i64>
+  1047:19 v: Snap<isize>
+  1053:19 v: bool
+  1065:5 x: <K as Corp>::Stake
+  1066:5 a: Loc
+  1067:5 w: Word
+  1068:5 d: <K as Corp>::Stake
+  1069:5 y: <K as Corp>::Stake
+  1073:21 m: Mem
+  1074:25 rest: <K as Corp>::Stake
+  1091:5 x: <K as Corp>::Stake
+  1092:5 a: Loc
+  1093:5 w: Word
+  1094:5 d: <K as Corp>::Stake
+  1095:5 y: <K as Corp>::Stake
+  1096:5 use_: @(..)
+  1097:5 lies: @(..)
+  1098:5 owns: @(..)
+  1099:5 h: @(..)
+  1100:17 m: Mem
+  1101:21 rest: <K as Corp>::Stake
+  1116:9 opened: @(..)
+  1123:5 x: <K as Corp>::Stake
+  1124:5 a: Loc
+  1125:5 y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1129:21 v: Snap<T>
+  1130:25 d: <K as Corp>::Stake
+  1131:29 m: Mem
+  1132:33 rest: <K as Corp>::Stake
+  1156:5 x: <K as Corp>::Stake
+  1157:5 a: Loc
+  1158:5 y: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1159:5 use_: @(..)
+  1160:5 h: @(..)
+  1161:17 v: Snap<T>
+  1162:21 d: <K as Corp>::Stake
+  1163:25 m: Mem
+  1164:29 rest: <K as Corp>::Stake
+  1186:9 opened: @(..)
+  1219:5 a: Loc
+  1220:5 x: <K as Corp>::Stake
+  1221:5 s: <K as Corp>::Stake
+  1222:5 free: <K as Corp>::Stake
+  1223:5 late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1224:5 left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1225:5 e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1226:5 u: Word
+  1227:5 w: Word
+  1229:13 d: <K as Corp>::Stake
+  1230:17 m: View
+  1231:21 rest: <K as Corp>::Stake
+  1247:5 a: Loc
+  1248:5 x: <K as Corp>::Stake
+  1249:5 s: <K as Corp>::Stake
+  1250:5 free: <K as Corp>::Stake
+  1251:5 late: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1252:5 left: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1253:5 e: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1254:5 u: Word
+  1255:5 w: Word
+  1256:5 h: @(..)
+  1257:17 d: <K as Corp>::Stake
+  1258:21 m: View
+  1259:25 rest: <K as Corp>::Stake
+  1281:5 a: Loc
+  1282:5 x: <K as Corp>::Stake
+  1283:5 copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1284:5 u: Word
+  1286:13 d: <K as Corp>::Stake
+  1287:17 m: View
+  1288:21 rest: <K as Corp>::Stake
+  1305:5 a: Loc
+  1306:5 x: <K as Corp>::Stake
+  1307:5 copied: Word -> <K as Corp>::Stake -> <K as Corp>::Stake
+  1308:5 u: Word
+  1309:5 h: @(..)
+  1310:17 d: <K as Corp>::Stake
+  1311:21 m: View
+  1312:25 rest: <K as Corp>::Stake
+  1337:5 a: Loc
+  1338:5 s: <K as Corp>::Stake
+  1339:5 free: <K as Corp>::Stake
+  1340:5 left: <K as Corp>::Stake
+  1341:5 w: Word
+  1348:5 a: Loc
+  1349:5 s: <K as Corp>::Stake
+  1350:5 free: <K as Corp>::Stake
+  1351:5 left: <K as Corp>::Stake
+  1352:5 w: Word
+  1353:5 may: @(..)
+  1354:5 there: @(..)
+  1355:5 owns: @(..)
+  1356:5 all: @(..)
+  1358:9 opened: @(..)
 foundation/corp/seen.prvb:
   66:22 v: View
   66:31 a: Loc
@@ -8609,7 +8609,7 @@ std/boxed.prvb:
   79:20 p: Snap<Box<T, A>>
   79:35 v: Snap<T>
 std/cell.prvb:
-  128:37 d: Lies<D>
+  152:37 d: Lies<D>
 std/clone.prvb:
   13:15 self: i8, held by `&`
   13:25 r: i8
@@ -11303,6 +11303,31 @@ std/sync/lock.prvb:
   94:5 right: Right<v, T>
   98:9 p: Ptr<u32>
   99:9 old: u32
+std/sync/atom.prvb:
+  66:26 a: Snap<u8>
+  66:39 b: Snap<u8>
+  78:26 a: Snap<u16>
+  78:40 b: Snap<u16>
+  90:26 a: Snap<u32>
+  90:40 b: Snap<u32>
+  102:26 a: Snap<u64>
+  102:40 b: Snap<u64>
+  114:26 a: Snap<usize>
+  114:42 b: Snap<usize>
+  126:26 a: Snap<i8>
+  126:39 b: Snap<i8>
+  138:26 a: Snap<i16>
+  138:40 b: Snap<i16>
+  150:26 a: Snap<i32>
+  150:40 b: Snap<i32>
+  162:26 a: Snap<i64>
+  162:40 b: Snap<i64>
+  174:26 a: Snap<isize>
+  174:42 b: Snap<isize>
+  186:26 a: bool
+  186:41 b: bool
+  200:26 a: Snap<Ptr<U>>
+  200:43 b: Snap<Ptr<U>>
 std/sync/handles.prvb:
   58:18 a: Lying
   58:28 b: Lying
@@ -17214,57 +17239,59 @@ std/sync/blocks.prvb:
   97:21 apart: @(..)
   106:21 apart: @(..)
 std/sync/atomic_impl.prvb:
-  14:12 v: T
-  15:14 i: CellId
-  15:17 cell: PrimitiveCell<T>
-  15:23 right: Right<i, T>
-  19:19 self: Atomic<T>
-  20:22 cell: PrimitiveCell<T>
-  20:31 _i: CellId
-  20:49 _right: AtomicRight<_i, Free>
-  24:21 self: Atomic<T>, held by `&mut`
-  25:13 out: T, held by `&mut`
-  29:28 self: Atomic<T>, held by `&`
-  29:34 order: O
-  33:30 self: Atomic<T>, held by `&`
-  33:36 v: T
-  33:42 order: O
-  37:28 self: Atomic<T>, held by `&`
-  37:34 v: T
-  37:40 order: O
-  42:10 self: Atomic<T>, held by `&`
-  43:9 expected: T
-  44:9 v: T
-  45:9 order: O
-  46:9 failed: F
-  47:11 r: Result<T, T>
-  51:32 x: Snap<T>
-  52:33 x: Snap<T>
-  62:33 self: Atomic<T>, held by `&`
-  62:39 n: T
-  62:45 order: O
-  66:33 self: Atomic<T>, held by `&`
-  66:39 n: T
-  66:45 order: O
-  70:33 self: Atomic<T>, held by `&`
-  70:39 n: T
-  70:45 order: O
-  74:32 self: Atomic<T>, held by `&`
-  74:38 n: T
-  74:44 order: O
-  78:33 self: Atomic<T>, held by `&`
-  78:39 n: T
-  78:45 order: O
-  82:33 self: Atomic<T>, held by `&`
-  82:39 n: T
-  82:45 order: O
-  86:33 self: Atomic<T>, held by `&`
-  86:39 n: T
-  86:45 order: O
-  92:20 self: Atomic<u32>, held by `&`
-  92:26 old: u32
-  96:14 self: Atomic<u32>, held by `&`
-  96:20 all: bool
+  34:12 v: T
+  35:14 i: CellId
+  35:17 right: Right<i, T>
+  35:24 _is: @(..)
+  45:19 self: Atomic<T>
+  46:25 _i: CellId
+  46:29 held: Content<_i, T>
+  46:42 _right: AtomicRight<_i, Free>
+  50:21 self: Atomic<T>, held by `&mut`
+  51:13 out: T, held by `&mut`
+  55:55 self: Atomic<T>, held by `&`
+  55:61 order: O
+  59:58 self: Atomic<T>, held by `&`
+  59:64 v: T
+  59:70 order: O
+  64:10 self: Atomic<T>, held by `&`
+  65:9 v: T
+  66:9 order: O
+  76:8 self: Atomic<T>, held by `&`
+  76:14 expected: T
+  76:27 v: T
+  76:33 order: O
+  76:43 failed: F
+  76:58 r: Result<T, T>
+  80:32 x: Snap<T>
+  81:33 x: Snap<T>
+  86:14 done: bool
+  86:20 old: T
+  96:33 self: Atomic<T>, held by `&`
+  96:39 n: T
+  96:45 order: O
+  100:33 self: Atomic<T>, held by `&`
+  100:39 n: T
+  100:45 order: O
+  104:33 self: Atomic<T>, held by `&`
+  104:39 n: T
+  104:45 order: O
+  108:32 self: Atomic<T>, held by `&`
+  108:38 n: T
+  108:44 order: O
+  112:33 self: Atomic<T>, held by `&`
+  112:39 n: T
+  112:45 order: O
+  116:33 self: Atomic<T>, held by `&`
+  116:39 n: T
+  116:45 order: O
+  120:33 self: Atomic<T>, held by `&`
+  120:39 n: T
+  120:45 order: O
+  126:20 self: Atomic<u32>, held by `&`
+  126:26 old: u32
+  130:14 self: Atomic<u32>, held by `&`
+  130:20 all: bool
 std/sync/arc_impl.prvb:
   210:25 y: Nat
   210:33 x: Nat
@@ -22080,153 +22107,153 @@ std/boxed_impl.prvb:
   504:23 self: Box<T, A>, held by `&mut`
   504:33 r: T
 std/cell_impl.prvb:
-  35:17 self: Snap<PrimitiveCell<T>>
-  39:12 v: T
-  39:22 i: CellId
-  39:33 c: PrimitiveCell<T>
-  39:54 r: Right<a tuple component, T>
-  42:14 id: CellId
-  42:18 right: Right<id, T>
-  42:25 is: @(..)
-  49:13 c: PrimitiveCell<T>
-  53:19 self: PrimitiveCell<T>
-  54:33 _i: CellId
-  54:37 held: Content<_i, T>
-  58:24 self: PrimitiveCell<T>, held by `&`
-  58:30 r: Right<i, T>, held by `&`
-  58:51 place: T
-  62:13 out: T, held by `&`
-  66:28 self: PrimitiveCell<T>, held by `&`
-  66:34 r: Right<i, T>, held by `&mut`
-  66:59 place: T
-  70:13 out: T, held by `&mut`
-  74:34 self: PrimitiveCell<T>, held by `&`
-  74:40 r: LocalRight<i, Free>, held by `&`
-  74:65 v: T
-  77:17 right: Right<i, T>
-  82:10 self: PrimitiveCell<T>, held by `&`
-  83:9 _r: LocalRight<i, Free>, held by `&`
-  84:9 other: PrimitiveCell<T>, held by `&`
-  85:9 _s: LocalRight<j, Free>, held by `&`
-  89:13 a: Ptr<T>
-  90:13 b: Ptr<T>
-  91:13 mine: T
-  92:13 theirs: T
-  97:35 self: PrimitiveCell<T>, held by `&`
-  97:41 r: AtomicRight<i, Free>, held by `&mut`
-  97:75 place: T
-  100:13 out: T, held by `&mut`
-  104:34 self: PrimitiveCell<T>, held by `&`
-  104:40 r: LocalRight<i, Free>, held by `&mut`
-  104:73 place: T
-  107:13 out: T, held by `&mut`
-  111:46 self: PrimitiveCell<T>, held by `&`
-  111:52 claim: AtomicRight<w, Guards<v, T>>, held by `&mut`
-  112:9 place: T
-  116:13 out: T, held by `&mut`
-  144:15 self: Lies<D>
-  146:24 d: D
-  157:35 self: AtomicRight<i, Free>
-  157:41 _c: PrimitiveCell<T>, held by `&`
-  165:52 self: PrimitiveCell<T>, held by `&`
-  165:58 r: AtomicRight<i, P>, held by `&`
-  165:81 v: T
-  165:87 order: O
-  166:9 old: T
-  167:9 d: <P as Protocol<T>>::Deposit
-  180:10 self: PrimitiveCell<T>, held by `&`
-  181:9 r: AtomicRight<i, P>, held by `&`
-  182:9 expected: T
-  183:9 v: T
-  184:9 order: O
-  185:9 failed: F
-  186:11 done: bool
-  186:23 old: T
-  186:31 d: <P as Protocol<T>>::Deposit
-  201:10 self: PrimitiveCell<T>, held by `&`
-  202:9 r: AtomicRight<i, P>, held by `&`
-  203:9 v: T
-  204:9 order: O
-  205:9 d: <P as Protocol<T>>::Deposit
-  217:10 self: PrimitiveCell<T>, held by `&`
-  218:9 r: AtomicRight<i, P>, held by `&`
-  219:9 v: T
-  220:9 order: O
-  221:9 d: <P as Protocol<T>>::Deposit
-  232:39 self: PrimitiveCell<T>, held by `&`
-  232:45 r: AtomicRight<i, Free>, held by `&`
-  232:71 order: O
-  238:41 self: PrimitiveCell<T>, held by `&`
-  238:47 r: AtomicRight<i, Free>, held by `&`
-  238:73 v: T
-  238:79 order: O
-  244:39 self: PrimitiveCell<T>, held by `&`
-  244:45 r: AtomicRight<i, Free>, held by `&`
-  244:71 v: T
-  244:77 order: O
-  251:10 self: PrimitiveCell<T>, held by `&`
-  252:9 r: AtomicRight<i, Free>, held by `&`
-  253:9 expected: T
-  254:9 v: T
-  255:9 order: O
-  256:9 failed: F
-  257:11 r2: Result<T, T>
-  262:32 x: Snap<T>
-  263:33 x: Snap<T>
-  268:14 done: bool
-  268:20 old: T
-  278:44 self: PrimitiveCell<T>, held by `&`
-  278:50 r: AtomicRight<i, Free>, held by `&`
-  278:76 n: T
-  278:82 order: O
-  284:44 self: PrimitiveCell<T>, held by `&`
-  284:50 r: AtomicRight<i, Free>, held by `&`
-  284:76 n: T
-  284:82 order: O
-  290:44 self: PrimitiveCell<T>, held by `&`
-  290:50 r: AtomicRight<i, Free>, held by `&`
-  290:76 n: T
-  290:82 order: O
-  296:43 self: PrimitiveCell<T>, held by `&`
-  296:49 r: AtomicRight<i, Free>, held by `&`
-  296:75 n: T
-  296:81 order: O
-  302:44 self: PrimitiveCell<T>, held by `&`
-  302:50 r: AtomicRight<i, Free>, held by `&`
-  302:76 n: T
-  302:82 order: O
-  308:44 self: PrimitiveCell<T>, held by `&`
-  308:50 r: AtomicRight<i, Free>, held by `&`
-  308:76 n: T
-  308:82 order: O
-  314:44 self: PrimitiveCell<T>, held by `&`
-  314:50 r: AtomicRight<i, Free>, held by `&`
-  314:76 n: T
-  314:82 order: O
-  322:17 self: PrimitiveCell<u32>, held by `&`
-  332:30 self: PrimitiveCell<T>, held by `&`
-  332:36 r: LocalRight<i, Free>, held by `&`
-  335:13 right: Right<i, T>
-  375:12 v: T
-  376:14 i: CellId
-  376:17 cell: PrimitiveCell<T>
-  376:23 right: Right<i, T>
-  380:19 self: Cell<T>
-  381:20 cell: PrimitiveCell<T>
-  381:29 _i: CellId
-  381:37 _is: @(..)
-  381:49 _right: LocalRight<_i, Free>
-  385:21 self: Cell<T>, held by `&mut`
-  386:13 out: T, held by `&mut`
-  390:17 self: Cell<T>, held by `&`
-  390:23 v: T
-  394:14 self: Cell<T>, held by `&`
-  394:20 other: Cell<T>, held by `&`
-  400:13 self: Cell<T>, held by `&`
-  400:19 v: T
-  401:13 _old: T
-  406:13 self: Cell<T>, held by `&`
-  412:14 self: Cell<Option<T>>, held by `&`
+  34:17 self: Snap<PrimitiveCell<T>>
+  38:12 v: T
+  38:22 i: CellId
+  38:33 c: PrimitiveCell<T>
+  38:54 r: Right<a tuple component, T>
+  41:14 id: CellId
+  41:18 right: Right<id, T>
+  41:25 is: @(..)
+  48:13 c: PrimitiveCell<T>
+  52:19 self: PrimitiveCell<T>
+  53:33 _i: CellId
+  53:37 held: Content<_i, T>
+  57:24 self: PrimitiveCell<T>, held by `&`
+  57:30 r: Right<i, T>, held by `&`
+  57:51 place: T
+  61:13 out: T, held by `&`
+  65:28 self: PrimitiveCell<T>, held by `&`
+  65:34 r: Right<i, T>, held by `&mut`
+  65:59 place: T
+  69:13 out: T, held by `&mut`
+  73:34 self: PrimitiveCell<T>, held by `&`
+  73:40 r: LocalRight<i, Free>, held by `&`
+  73:65 v: T
+  76:17 right: Right<i, T>
+  81:10 self: PrimitiveCell<T>, held by `&`
+  82:9 _r: LocalRight<i, Free>, held by `&`
+  83:9 other: PrimitiveCell<T>, held by `&`
+  84:9 _s: LocalRight<j, Free>, held by `&`
+  88:13 a: Ptr<T>
+  89:13 b: Ptr<T>
+  90:13 mine: T
+  91:13 theirs: T
+  96:35 self: PrimitiveCell<T>, held by `&`
+  96:41 r: AtomicRight<i, Free>, held by `&mut`
+  96:75 place: T
+  99:13 out: T, held by `&mut`
+  103:34 self: PrimitiveCell<T>, held by `&`
+  103:40 r: LocalRight<i, Free>, held by `&mut`
+  103:73 place: T
+  106:13 out: T, held by `&mut`
+  110:46 self: PrimitiveCell<T>, held by `&`
+  110:52 claim: AtomicRight<w, Guards<v, T>>, held by `&mut`
+  111:9 place: T
+  115:13 out: T, held by `&mut`
+  143:15 self: Lies<D>
+  145:24 d: D
+  156:35 self: AtomicRight<i, Free>
+  156:41 _c: PrimitiveCell<T>, held by `&`
+  164:52 self: PrimitiveCell<T>, held by `&`
+  164:58 r: AtomicRight<i, P>, held by `&`
+  164:81 v: T
+  164:87 order: O
+  165:9 old: T
+  166:9 d: <P as Protocol<T>>::Deposit
+  179:10 self: PrimitiveCell<T>, held by `&`
+  180:9 r: AtomicRight<i, P>, held by `&`
+  181:9 v: T
+  182:9 order: O
+  183:9 d: <P as Protocol<T>>::Deposit
+  195:10 self: PrimitiveCell<T>, held by `&`
+  196:9 r: AtomicRight<i, P>, held by `&`
+  197:9 v: T
+  198:9 order: O
+  199:9 d: <P as Protocol<T>>::Deposit
+  211:10 self: PrimitiveCell<T>, held by `&`
+  212:9 r: AtomicRight<i, Free>, held by `&`
+  213:9 order: O
+  221:10 self: PrimitiveCell<T>, held by `&`
+  222:9 r: AtomicRight<i, Free>, held by `&`
+  223:9 v: T
+  224:9 order: O
+  232:10 self: PrimitiveCell<T>, held by `&`
+  233:9 r: AtomicRight<i, Free>, held by `&`
+  234:9 v: T
+  235:9 order: O
+  245:10 self: PrimitiveCell<T>, held by `&`
+  246:9 r: AtomicRight<i, P>, held by `&`
+  247:9 expected: T
+  248:9 v: T
+  249:9 order: O
+  250:9 failed: F
+  251:11 done: bool
+  251:23 old: T
+  251:31 d: <P as Protocol<T>>::Deposit
+  271:8 self: PrimitiveCell<T>, held by `&`
+  271:14 r: AtomicRight<i, Free>, held by `&`
+  271:40 expected: T
+  271:53 v: T
+  271:59 order: O
+  271:69 failed: F
+  271:84 r2: Result<T, T>
+  276:32 x: Snap<T>
+  277:33 x: Snap<T>
+  282:14 done: bool
+  282:20 old: T
+  292:44 self: PrimitiveCell<T>, held by `&`
+  292:50 r: AtomicRight<i, Free>, held by `&`
+  292:76 n: T
+  292:82 order: O
+  298:44 self: PrimitiveCell<T>, held by `&`
+  298:50 r: AtomicRight<i, Free>, held by `&`
+  298:76 n: T
+  298:82 order: O
+  304:44 self: PrimitiveCell<T>, held by `&`
+  304:50 r: AtomicRight<i, Free>, held by `&`
+  304:76 n: T
+  304:82 order: O
+  310:43 self: PrimitiveCell<T>, held by `&`
+  310:49 r: AtomicRight<i, Free>, held by `&`
+  310:75 n: T
+  310:81 order: O
+  316:44 self: PrimitiveCell<T>, held by `&`
+  316:50 r: AtomicRight<i, Free>, held by `&`
+  316:76 n: T
+  316:82 order: O
+  322:44 self: PrimitiveCell<T>, held by `&`
+  322:50 r: AtomicRight<i, Free>, held by `&`
+  322:76 n: T
+  322:82 order: O
+  328:44 self: PrimitiveCell<T>, held by `&`
+  328:50 r: AtomicRight<i, Free>, held by `&`
+  328:76 n: T
+  328:82 order: O
+  336:17 self: PrimitiveCell<u32>, held by `&`
+  346:30 self: PrimitiveCell<T>, held by `&`
+  346:36 r: LocalRight<i, Free>, held by `&`
+  349:13 right: Right<i, T>
+  389:12 v: T
+  390:14 i: CellId
+  390:17 cell: PrimitiveCell<T>
+  390:23 right: Right<i, T>
+  394:19 self: Cell<T>
+  395:20 cell: PrimitiveCell<T>
+  395:29 _i: CellId
+  395:37 _is: @(..)
+  395:49 _right: LocalRight<_i, Free>
+  399:21 self: Cell<T>, held by `&mut`
+  400:13 out: T, held by `&mut`
+  404:17 self: Cell<T>, held by `&`
+  404:23 v: T
+  408:14 self: Cell<T>, held by `&`
+  408:20 other: Cell<T>, held by `&`
+  414:13 self: Cell<T>, held by `&`
+  414:19 v: T
+  415:13 _old: T
+  420:13 self: Cell<T>, held by `&`
+  426:14 self: Cell<Option<T>>, held by `&`
 std/heap/heap_impl.prvb:
   3:47 e: @(..)
   16:20 self: Snap<Cell<T>>

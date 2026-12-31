@@ -1782,7 +1782,7 @@ impl<'p> Fx<'_, 'p> {
     /// The value in `p`, back in the structs around it (`Erase.putAround`).
     fn put_around(&mut self, p: Place, around: Vec<RTy>) -> Place {
         around.into_iter().rev().fold(p, |p, t| {
-            let whole = Place::local(self.temp(t.clone()));
+            let whole = Place::local(self.temp(t));
             let value = Value::Struct(self.type_id(t).0, vec![Operand::Read(p)]);
             self.emit(Stmt::Assign(whole.clone(), value));
             whole
