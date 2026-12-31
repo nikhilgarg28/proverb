@@ -2,7 +2,8 @@
 //! folder of the test, so Cargo needs no network.
 
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const LOCK: &str = "app/Proverb.lock";
@@ -314,16 +315,36 @@ fn the_version_of_rust_is_checked() {
 fn rust_is_built_for_the_target_of_the_program() {
     let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
     f.rust("app/rust", "helpers", "");
+    // The installed Rust, with the standard library for this machine only.
+    let ours = tempfile::tempdir().unwrap();
+    let from = PathBuf::from(sysroot());
+    let host = Command::new(from.join("bin/rustc"))
+        .arg("-vV")
+        .output()
+        .unwrap();
+    let host = String::from_utf8(host.stdout).unwrap();
+    let host = host.lines().find_map(|line| line.strip_prefix("host: "));
+    let std = Path::new("lib/rustlib").join(host.unwrap());
+    fs::create_dir_all(ours.path().join("lib/rustlib")).unwrap();
+    for part in [Path::new("bin"), &std] {
+        symlink(from.join(part), ours.path().join(part)).unwrap();
+    }
+    let run = |options: &[&str]| {
+        let mut command = f.command(options);
+        command.env("PROVERB_RUST", ours.path()).output().unwrap()
+    };
+    let output = run(&[]);
+    assert!(output.status.success(), "{}", said(&output));
     for (options, why) in [
-        // an installed Rust seldom has this one
         (
-            ["--target", "riscv64gc-unknown-linux-musl"],
-            "has no standard library for riscv64gc-unknown-linux-musl",
+            ["--target", "riscv64gc-unknown-linux-gnu"],
+            "has no standard library for riscv64gc-unknown-linux-gnu",
         ),
         (["--pointer-width", "32"], "without --pointer-width"),
     ] {
-        let output = f.command(&options).output().unwrap();
-        assert!(!output.status.success());
-        assert!(said(&output).contains(why), "{}", said(&output));
+        let output = run(&options);
+        let said = said(&output);
+        assert!(!output.status.success(), "{options:?} was accepted: {said}");
+        assert!(said.contains(why), "{said}");
     }
 }
