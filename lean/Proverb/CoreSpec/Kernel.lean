@@ -3685,7 +3685,7 @@ partial def composedModel (P : Program) (shape : Ty → Option Shape) (model : T
         let body := apps (ctorOf v (M.lift (k + 1) 0)) fields
         (us.mapIdx fun i u => imageWith P shape (under (i + 1) u)).foldr .lam body
       let r := KTm.lam (dom.lift 1 0) (M.lift 2 0)
-      return .lam dom (.cases (s.lift 1 0) (.bound 0) r 1 (.ofList arms))
+      return .lam dom (.cases (s.lift 1 0) (.bound 0) r (P.typeLevel M) (.ofList arms))
     let d ← P.structs.find? (·.name == n)
     let M ← modelAtArgs P shape model d.typeParams (← d.model) ts
     let fields ← d.fieldsBound.fieldsAt P (imageWith P shape) (modelWith P shape model) convert ts is es
@@ -5071,8 +5071,8 @@ def partOf (D : TypeDecls) : KTm → RProj KTm → KTm
 from the components of `g` of the payload its binders make, and whose
 other arms rebuild their variant unchanged, as `List.modify` replaces an
 element in its list (`core.check.call.part`). -/
-def withPayload (D : TypeDecls) (s : Shape) (t : KTm) (v : String) (g : KTm → KTm) : KTm :=
-  match D.variantsOf s "" with
+def withPayload (P : Program) (s : Shape) (t : KTm) (v : String) (g : KTm → KTm) : KTm :=
+  match P.types.variantsOf s "" with
   | .ok (_, variants) =>
     let arm := fun (w : String) (ps : Fields) =>
       let fs := ps.toList
@@ -5081,10 +5081,10 @@ def withPayload (D : TypeDecls) (s : Shape) (t : KTm) (v : String) (g : KTm → 
       let body :=
         if w == v then
           let x := g (.record (.record w ps) (.ofList ys))
-          KTm.variant (s.lift n 0) w (.ofList (fs.map fun f => partOf D x (.field f.1)))
+          KTm.variant (s.lift n 0) w (.ofList (fs.map fun f => partOf P.types x (.field f.1)))
         else .variant (s.lift n 0) w (.ofList ys)
       fs.foldr (fun f b => .lam (.shapeTy f.2) b) body
-    .cases s t (.lam (.shapeTy s) (.shapeTy (s.lift 1 0))) 1 (.ofList (variants.map fun e => arm e.1 e.2))
+    .cases s t (.lam (.shapeTy s) (.shapeTy (s.lift 1 0))) (P.shapeLevel s) (.ofList (variants.map fun e => arm e.1 e.2))
   | .error _ => .unrepresented "a payload of a value that is not an enum"
 
 /-- The content of a const argument as a value (`core.check.const`): the
@@ -5148,7 +5148,7 @@ def logic (P : Program) : Logic KTm KTy where
     -- a payload: a case on the value (`withPayload`)
     | T, t, .payload v, g =>
       match shapeOfTy P fuel T with
-      | some s => withPayload P.types s t v g
+      | some s => withPayload P s t v g
       | none => .unrepresented "a payload of a value that is not an enum"
     | T, t, .range lo hi, g =>
       match seqParts P T with
@@ -5267,7 +5267,7 @@ def logic (P : Program) : Logic KTm KTy where
     match T, shapeOfTy P fuel T with
     | .bool, _ => .ty (.isBool t (v == "true"))
     | _, some s@(.named ..) =>
-      .ty (apps (.const "Eq" [1]) [.shapeTy s, t, .variant s v (.ofList ys)])
+      .ty (apps (.const "Eq" [P.shapeLevel s]) [.shapeTy s, t, .variant s v (.ofList ys)])
     | _, _ => .none
   falseProp := .ty (c "False")
   primValue := primValue

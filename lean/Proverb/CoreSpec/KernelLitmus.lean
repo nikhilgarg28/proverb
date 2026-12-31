@@ -1979,13 +1979,97 @@ def ownModelCases : List TraitCase :=
   (at_ (.named "Hold" [] [] []) (c "HoldM") "a struct that holds one" (structs := [hold])).map withHold ++
   (at_ (.named "Some1" [] [] []) (c "HoldM") "an enum with a struct" (enums := [some_])).map withHold
 
+/-- `struct Note { seen: Big }`, where `Big` holds a type, one level above
+ordinary types. So is all that holds a `Note`. -/
+def noteDecl : StructDecl :=
+  { name := "Note", plain := true, model := some (c "NoteM"), fields := [("seen", .logical (.ty (c "Big")) .plain)] }
+def bigInductives : List ProofKernel.Inductive :=
+  [{ name := "Big", params := 0, type := .sort 2
+     ctors := [{ name := "Big.mk", type := .pi (.sort 1) (.constant "Big" []) }] },
+   { modelInductive "NoteM" [.constant "Big" []] with type := .sort 2 }]
+
+/-- The model of `enum Mixed { Swap(Flip), Seen(Note) }`, a case analysis on
+its snapshot as `Flip` has its own model, is at the level of its type, that
+of `Note` (`types.logical.model.structural`): a call to `seen` states a fact
+about it. The other way round, `value` is not the model of `Swap`'s payload
+with its fields in order. -/
+def modelAtItsLevelCases : List TraitCase :=
+  let base := flipCase [] [] "ok" "" (own := true)
+  let mixed : EnumDecl :=
+    { name := "Mixed", plain := true, model := some (c "MixedM")
+      variants := [("Swap", [.named "Flip" [] [] []]), ("Seen", [.named "Note" [] [] []])] }
+  let mixedM : ProofKernel.Inductive :=
+    { name := "MixedM", params := 0, type := .sort 2
+      ctors := [{ name := "MixedM.Swap", type := .pi (.constant "Pair" []) (.constant "MixedM" []) },
+                { name := "MixedM.Seen", type := .pi (.constant "NoteM" []) (.constant "MixedM" []) }] }
+  let at2 (A t : KTm) : KTm := apps (.const "Eq" [2]) [A, t, t]
+  let shape := Shape.named "Mixed" .nil
+  let flip := Shape.named "Flip" .nil
+  let note := Shape.named "Note" .nil
+  -- the model of `p`, by cases into a type said to be of `Sort u`
+  let model (u : ProofKernel.Univ) (x y : String) : KTm :=
+    .cases shape (v "p") (.lam (.shapeTy shape) (c "MixedM")) u (.ofList
+      [.lam (.shapeTy flip) (.app (c "MixedM.Swap") (apps (c "Pair.mk") [.field (.bound 0) x, .field (.bound 0) y])),
+       .lam (.shapeTy note) (.app (c "MixedM.Seen") (.app (c "NoteM.mk") (.field (.bound 0) "seen")))])
+  let case (value : KTm) (expect name : String) : TraitCase :=
+    let m := KTm.app (.var (modelFnName "T")) (v "x")
+    let M := KTm.var (modelName "T")
+    let level := ProofKernel.Univ.param 1
+    { base with
+        name, expect, structs := base.structs ++ [noteDecl], enums := [mixed]
+        inductives := base.inductives ++ bigInductives ++ [mixedM]
+        fns := [("pair_get", pairGetSig),
+          ("seen", { typeParams := [{ name := "T", anyLevel := true }], params := [("x", .shr, .param "T")], ret := .owned .bool
+                     gives := [("pf", .ty (apps (.const "Eq" [level]) [M, m, m]))] })]
+        bodies := [("pair_get", pairGetBody),
+          ("seen", .ret (.const (.bool true)) [.term (apps (.const "Eq.refl" [level]) [M, m])])]
+        sig := { params := [("p", .shr, .named "Mixed" [] [] [])], ret := .owned .bool
+                 gives := [("pf", .ty (at2 (c "MixedM") value))] }
+        body := .var "r" .bool
+          (.assign (loc "r") (.call { callee := .fn "seen", types := [.named "Mixed" [] [] []] } [.shr (loc "p")] [] ["h"] [])
+            (.ret (.copy (loc "r")) [.term (v "h")])) }
+  [case (model 2 "b" "a") "ok" "the model of an enum that holds a record and a struct with its own model",
+   case (model 2 "a" "b") "core.check.join"
+     "the model of an enum that holds a record and a struct with its own model, not its fields in order",
+   case (model 1 "b" "a") "core.check.join"
+     "the model of an enum that holds a record, at the level of ordinary types"]
+
+/-- `fn main(e: &mut Entry) -> (bool; pf: @(final e === final e))`, for
+`enum Entry { Empty, Full(Note, u8) }`: writes `byte` to the byte of a `Full`.
+What `e` holds then is a case analysis on what it held, `Full(h.0, h.1)`, at
+the level of the enum's snapshot type, that of `Note` (`core.check.call.part`),
+and the proof names it so. An arm's equation is at that level too
+(`core.check.case`). -/
+def payloadAtItsLevelCases : List TraitCase :=
+  let entry : EnumDecl :=
+    { name := "Entry", plain := true, variants := [("Empty", []), ("Full", [.named "Note" [] [] [], u8])] }
+  let place : Place KTm KTy := .field (.payload (loc "e") "Full") "1"
+  let shape := Shape.named "Entry" .nil
+  let A := KTm.shapeTy shape
+  let N := KTm.shapeTy (.named "Note" .nil)
+  let case (u : ProofKernel.Univ) (byte : Nat) (expect name : String) : TraitCase :=
+    let same (t : KTm) := KTm.app (.app (.const "Eq.refl" [2]) A) t
+    let written : KTm := .cases shape (.variant shape "Full" (.ofList [v "h.0", v "h.1"])) (.lam A (.shapeTy shape)) u
+      (.ofList [.variant shape "Empty" .nil,
+        .lam N (.lam (intTy 8 false) (.variant shape "Full" (.ofList [.bound 1, intConst 9 8 false])))])
+    { name, expect, structs := [{ noteDecl with model := none }], enums := [entry], inductives := bigInductives.take 1
+      sig := { params := [("e", .mut, .named "Entry" [] [] [])], ret := .owned .bool
+               gives := [("pf", .ty (apps (.const "Eq" [2]) [A, v (finalName "e"), v (finalName "e")]))] }
+      body := .casePlace true (loc "e") "h"
+        [("Empty", .ret (.const (.bool false)) [.term (same (v "e"))]),
+         ("Full", .var "o" u8 (.assign (loc "o") (.replace place (.const (.int byte 8 false false)))
+           (.ret (.const (.bool true)) [.term (same written)])))] }
+  [case 2 9 "ok" "a fact about an enum with a record, after a write to its payload",
+   case 2 8 "core.check.join" "a fact about an enum with a record, after a write of another value to its payload",
+   case 1 9 "core.check.join" "a fact about an enum with a record, after a write said to be at the level of ordinary types"]
+
 def tupleModel (a : KTm) : KTm :=
   .record (positional "()" [.scalar (c "Nat"), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ modelAtItsLevelCases ++ payloadAtItsLevelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

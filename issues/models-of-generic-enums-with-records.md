@@ -1,7 +1,7 @@
 # Write the model of an enum at its own universe
 
 - **Kind:** task
-- **Status:** open
+- **Status:** closed
 - **Blocks:** facts about a generic enum that holds a typed record
 - **Rules:** `logic.level.param`, `types.logical.model.structural`
 
@@ -45,3 +45,12 @@ after that.
 
 Found by the review of PR 1128. The `match` in logic on such an enum failed for
 another reason, the universe of an arm's equation, and is fixed separately.
+
+### 2026-12-31, later
+
+Fixed in both kernels: a model and an enum whose payload is replaced are case
+analyses at the level of the type that they give. What an arm of a run-time
+`match` knows had the same fault, `x = V(..)` stated at `Sort 1`, and so had the
+search and the facts that the arms of a `match` share. Each now takes the
+universe of the equation that it follows. The `u: 1` in the elaborator's
+`from_typed/term.rs` and `binding.rs` are in tests, and right there.

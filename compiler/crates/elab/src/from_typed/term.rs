@@ -713,6 +713,12 @@ impl Along {
         }
     }
 
+    /// The equation that `h` proves, where `t` is one, in any universe.
+    pub(super) fn of(st: &Store, h: Tm, t: Tm) -> Option<Along> {
+        let (level, [ty, t, v]) = eq_at(st, t)?;
+        Some(Along { level, ty, t, v, h })
+    }
+
     /// A proof of `body` at `v` from `p`, a proof of it at `t`: `Eq.rec`
     /// along `h`. `body` is the motive's body, under the binders of the
     /// value (index 1) and of its equation.
