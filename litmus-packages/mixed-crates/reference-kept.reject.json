@@ -1,0 +1,18 @@
+{
+  "question": "May a word that Rust lent be used after the text's loan has ended?",
+  "spec": [
+    "mixed.references"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod first;\nmod words;\n",
+    "app/src/words.rs": "pub struct Words<'a> { text: &'a [u8] }\n\nimpl<'a> Words<'a> {\n    pub fn new(text: &'a [u8]) -> Self { Words { text } }\n\n    pub fn next(&mut self) -> Option<&'a [u8]> {\n        let text = self.text;\n        let end = text.iter().position(|b| *b == b' ')?;\n        self.text = &text[end + 1..];\n        Some(&text[..end])\n    }\n}\n",
+    "app/src/first.prvb": "use crate::words::Words;\nuse std::lifetime::{Alive, Lend, Lifetime, Ref};\nuse std::perm::Abort;\n\npub fn first(text: &[u8]) -> usize needs(&Abort) {\n    let mut kept = None;\n    using text.lend() as r {\n        let mut words = Words::new(r);\n        kept = words.next();\n    }\n    match kept { None => 0, Some(word) => word.*.len() }\n}\n"
+  },
+  "error": {
+    "path": "app/src/first.prvb",
+    "contains": "lifetime"
+  }
+}

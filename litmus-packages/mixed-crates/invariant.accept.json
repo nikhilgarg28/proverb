@@ -1,0 +1,13 @@
+{
+  "question": "May Rust code make a value with a proof in it through a Proverb function?",
+  "spec": [
+    "mixed.invariant"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod small;\n\npub fn five() -> Option<u32> { Some(small::Small::new(5)?.get()) }\n",
+    "app/src/small.prvb": "pub struct Small { pub n: u32, ok: @(n < 100) }\n\nimpl Small {\n    pub fn new(n: u32) -> Option<Small> {\n        if n < 100 { Some(Small { n, ok: _ }) } else { None }\n    }\n\n    pub fn get(&self) -> u32 { self.n }\n}\n"
+  }
+}

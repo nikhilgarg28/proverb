@@ -1,0 +1,17 @@
+{
+  "question": "May one module of a Rust crate be Proverb, and use a Rust function of the crate?",
+  "spec": [
+    "mixed.module",
+    "mixed.package",
+    "mixed.names",
+    "mixed.abort"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod count;\nmod size;\n\npub fn both(n: u32) -> u32 { count::count(n) }\n",
+    "app/src/size.rs": "pub fn size(n: u32) -> u32 { n / 2 }\n",
+    "app/src/count.prvb": "use crate::size::size;\nuse std::perm::Abort;\n\npub fn count(n: u32) -> u32 needs(&Abort) { size(n) }\n"
+  }
+}

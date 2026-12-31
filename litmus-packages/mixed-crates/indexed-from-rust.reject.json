@@ -1,0 +1,17 @@
+{
+  "question": "May Rust code name a Proverb type that has a logical parameter?",
+  "spec": [
+    "mixed.invariant.index"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod graph;\n\npub fn swap(a: &mut graph::NodeId, b: &mut graph::NodeId) { std::mem::swap(a, b) }\n",
+    "app/src/graph.prvb": "use std::logical::Int;\n\n#[derive(Logical)]\npub struct GraphId { n: Int }\n\n#[derive(Copy)]\npub struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }\n\nfn number<g: GraphId>(node: NodeId<g>) -> u32 { node.v }\n\npub fn double<g: GraphId>(node: NodeId<g>) -> u32 { number(node).saturating_mul(2) }\n\npub fn limit() -> u32 { 100 }\n"
+  },
+  "error": {
+    "path": "app/src/lib.rs",
+    "contains": "NodeId"
+  }
+}

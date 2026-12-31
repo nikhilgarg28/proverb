@@ -1,0 +1,15 @@
+{
+  "question": "May a Proverb function hold a value that must be given back while it calls Rust?",
+  "spec": [
+    "mixed.linear",
+    "mixed.panic"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod count;\nmod size;\n",
+    "app/src/size.rs": "pub fn size(n: u32) -> u32 { n / 2 }\n",
+    "app/src/count.prvb": "use crate::size::size;\nuse std::perm::Abort;\n\n#[derive(!Discard)]\npub struct Key { number: u32 }\n\nfn take(n: u32) -> Key { Key { number: n } }\n\nfn back(key: Key) -> u32 { let Key { number } = key; number }\n\npub fn count(n: u32) -> u32 needs(&Abort) {\n    let key = take(n);\n    let half = size(n);\n    let _number = back(key);\n    half\n}\n"
+  }
+}

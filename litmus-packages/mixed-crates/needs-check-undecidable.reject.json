@@ -1,0 +1,17 @@
+{
+  "question": "May a test on entry be asked for a proof that no program can test?",
+  "spec": [
+    "mixed.needs.check"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod gap;\n",
+    "app/src/gap.prvb": "use std::logical::Int;\n\n#[rust(check)]\npub fn all(n: u32) -> u32 needs(@(forall |i: Int| i * 0 == 0)) { n }\n"
+  },
+  "error": {
+    "path": "app/src/gap.prvb",
+    "contains": "can't be tested"
+  }
+}

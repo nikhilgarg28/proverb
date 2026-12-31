@@ -1,0 +1,17 @@
+{
+  "question": "May it be called with a type that does not implement them?",
+  "spec": [
+    "mixed.bounds"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod seen;\n",
+    "app/src/seen.prvb": "use rust_std::cmp::Eq;\nuse rust_std::collections::HashSet;\nuse rust_std::hash::Hash;\nuse std::perm::Abort;\n\npub fn fresh<T: Hash + Eq>(x: T) -> bool needs(&Abort) {\n    let mut seen: HashSet<T> = HashSet::new();\n    seen.insert(x)\n}\n\npub struct Plain { n: u32 }\n\npub fn one() -> bool needs(&Abort) { fresh(Plain { n: 1 }) }\n"
+  },
+  "error": {
+    "path": "app/src/seen.prvb",
+    "contains": "Hash"
+  }
+}

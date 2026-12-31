@@ -1,0 +1,13 @@
+{
+  "question": "May Rust code call it in an `unsafe` block when the function is marked for that?",
+  "spec": [
+    "mixed.needs.unsafe"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod gap;\n\npub fn two() -> u32 {\n    // SAFETY: 1 <= 3\n    unsafe { gap::less(3, 1) }\n}\n",
+    "app/src/gap.prvb": "#[rust(unsafe)]\npub fn less(a: u32, b: u32) -> u32 needs(@(b <= a)) { a - b }\n"
+  }
+}

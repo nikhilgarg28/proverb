@@ -1,0 +1,14 @@
+{
+  "question": "Is a Rust struct or enum the same type in Proverb, with its fields and variants?",
+  "spec": [
+    "mixed.types"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod read;\nmod token;\n\npub fn at(t: &token::Token) -> u32 { read::word(t) }\n",
+    "app/src/token.rs": "pub struct Token { pub kind: Kind, pub at: u32 }\n\npub enum Kind { Word(u32), End }\n",
+    "app/src/read.prvb": "use crate::token::{Kind, Token};\n\npub fn word(t: &Token) -> u32 {\n    match &t.kind {\n        Kind::Word(n) => n,\n        Kind::End => t.at,\n    }\n}\n"
+  }
+}

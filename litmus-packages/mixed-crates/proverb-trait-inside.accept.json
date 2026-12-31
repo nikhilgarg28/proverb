@@ -1,0 +1,13 @@
+{
+  "question": "May Proverb code declare and use a trait in a Rust crate?",
+  "spec": [
+    "mixed.traits"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod area;\n\npub fn two() -> u32 { area::two() }\n",
+    "app/src/area.prvb": "pub trait Area {\n    fn area(&self) -> u32;\n}\n\nstruct Square { side: u32 }\n\nimpl Area for Square {\n    fn area(&self) -> u32 { self.side.saturating_mul(self.side) }\n}\n\nfn double<T: Area>(x: &T) -> u32 { x.area().saturating_mul(2) }\n\npub fn two() -> u32 {\n    let square = Square { side: 2 };\n    double(&square)\n}\n"
+  }
+}

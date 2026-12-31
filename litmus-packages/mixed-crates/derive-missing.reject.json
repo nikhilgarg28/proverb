@@ -1,0 +1,18 @@
+{
+  "question": "May it, when a field's type does not implement the trait?",
+  "spec": [
+    "mixed.derive"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod id;\nmod plain;\n",
+    "app/src/plain.rs": "pub struct Plain { pub n: u32 }\n",
+    "app/src/id.prvb": "use rust_std::cmp::Eq;\nuse rust_std::collections::HashSet;\nuse rust_std::hash::Hash;\nuse crate::plain::Plain;\nuse std::perm::Abort;\n\n#[rust(derive(Hash, PartialEq, Eq))]\npub struct Id { n: Plain }\n\npub fn fresh(x: Id) -> bool needs(&Abort) {\n    let mut seen: HashSet<Id> = HashSet::new();\n    seen.insert(x)\n}\n"
+  },
+  "error": {
+    "path": "app/src/id.prvb",
+    "contains": "Hash"
+  }
+}

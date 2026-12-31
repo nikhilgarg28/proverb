@@ -1,0 +1,18 @@
+{
+  "question": "May a Proverb function call a Rust function without the right to stop the program?",
+  "spec": [
+    "mixed.abort"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod count;\nmod size;\n",
+    "app/src/size.rs": "pub fn size(n: u32) -> u32 { n / 2 }\n",
+    "app/src/count.prvb": "use crate::size::size;\n\npub fn count(n: u32) -> u32 { size(n) }\n"
+  },
+  "error": {
+    "path": "app/src/count.prvb",
+    "contains": "Abort"
+  }
+}
