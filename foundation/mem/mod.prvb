@@ -1141,6 +1141,21 @@ pub fn coerce_ref_with<A: ?Discard, B: ?Discard>(
 }
 
 #[attr(Erase)]
+fn replacement_images<X: ?Discard, A: ?Discard, B: ?Discard>(
+    get: Snap<X> -> Snap<A>,
+    put: Snap<X> -> Snap<B>,
+)
+    needs(
+        @(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))),
+        @(forall |x: Snap<X>| reinterprets<B, A>(put(x), get(x))),
+    )
+    gives(
+        @(forall |x: Snap<X>| reinterprets<A, B>(get(x), put(x))),
+        @(forall |x: Snap<X>| reinterprets<B, A>(put(x), get(x))),
+    )
+{}
+
+#[attr(Erase)]
 fn certify_image<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>)
     needs(@(reinterprets<A, B>(x, y)))
     gives(@(reinterprets<A, B>(x, y)))

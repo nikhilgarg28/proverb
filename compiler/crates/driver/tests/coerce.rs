@@ -2136,3 +2136,11 @@ fn main() {}
         "cannot prove",
     );
 }
+
+#[test]
+fn a_nested_record_lens_checks_every_replacement_and_restores_on_release() {
+    let src = include_str!("coerce/write-fields.prvb");
+    runs::runs(src);
+    let wrong = src.replace("snap!(final!(y)).value.bits", "snap!(y).value.bits");
+    runs::refused(&wrong, "P0312", "cannot prove");
+}

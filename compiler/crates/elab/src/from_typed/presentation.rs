@@ -195,6 +195,29 @@ impl Pair {
         Ok(())
     }
 
+    /// Both facts range over the entire replacement, including fields
+    /// not involved in this child projection.
+    fn replacements(&self, body: &mut Body<'_>, root: &End, ty: &c::Ty, x: &Term) -> R<()> {
+        for (i, child) in self.children.iter().enumerate() {
+            let Some(pair) = child else { continue };
+            let v = self.right.get(i, x);
+            pair.replacements(body, root, ty, &v)?;
+            let y = pair.build(&v, true);
+            body.prove_fields(
+                "replacement_images",
+                vec![
+                    ty.clone(),
+                    self.right.fields[i].1.clone(),
+                    self.left.fields[i].1.clone(),
+                ],
+                &[lambda(root, v), lambda(root, y)],
+                2,
+                2,
+            )?;
+        }
+        Ok(())
+    }
+
     fn images(&self, body: &mut Body<'_>, x: &Term, a: &c::Ty, b: &c::Ty) -> R<()> {
         if let Some(arr) = &self.array {
             return body.prove_fields(
@@ -407,6 +430,7 @@ impl Body<'_> {
         }
         let (op, count) = match method {
             "coerce" => ("foundation::mem::coerce_with", 4),
+            "coerce_mut" => ("foundation::mem::view_mut_with", 5),
             "coerce_ref" => ("foundation::mem::coerce_ref_with", 5),
             _ => return Ok(()),
         };
@@ -423,7 +447,7 @@ impl Body<'_> {
                     o: c::Operand::Move { p } | c::Operand::Copy { p },
                 },
             ]
-            | [c::Arg::Shr { p }] => p,
+            | [c::Arg::Shr { p } | c::Arg::Mut { p }] => p,
             _ => return Ok(()),
         };
         let Some(pair) = self.presentations(a, b, &mut 128, Some((src, dst))) else {
@@ -432,31 +456,29 @@ impl Body<'_> {
         if pair.left.scalar || pair.right.scalar || pair.left.wrapper || pair.right.wrapper {
             return Ok(());
         }
-        // Direct transparent children are covered by the existing
-        // canonical relation. Keep its postcondition for those calls.
-        if pair.children.iter().flatten().all(|p| {
-            (p.left.wrapper || p.left.scalar)
-                && (p.right.wrapper || p.right.scalar)
-                && p.children.iter().all(Option::is_none)
-        }) && !matches!(a,c::Ty::Named{indices,..} if !indices.is_empty())
-            && !matches!(b,c::Ty::Named{indices,..} if !indices.is_empty())
-        {
-            return Ok(());
-        }
         if structural_contract(self.tys.d, src, dst) {
             return Ok(());
         }
-        let Some(x) = self.place_snapshot(p) else {
-            return Ok(());
-        };
-        let x = self.capture_now(&x, self.at)?;
-        pair.images(self, &x, a, b)?;
+        if method == "coerce_mut" {
+            if pair.needs_lift() {
+                return Ok(());
+            }
+            pair.replacements(self, &pair.right, b, &Term::Bound { i: 0 })?;
+        } else {
+            let Some(x) = self.place_snapshot(p) else {
+                return Ok(());
+            };
+            let x = self.capture_now(&x, self.at)?;
+            pair.images(self, &x, a, b)?;
+        }
         f.callee = c::Callee::Fn { g: op.into() };
         f.indices = vec![self.id(&pair.map(false)), self.id(&pair.map(true))];
         *largs = (0..count)
             .map(|_| c::LArg::Term { t: self.hole() })
             .collect();
-        binds.push(self.fresh("given"));
+        if op != "foundation::mem::view_mut_with" {
+            binds.push(self.fresh("given"));
+        }
         Ok(())
     }
 }

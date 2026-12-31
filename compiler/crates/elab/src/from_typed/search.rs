@@ -307,6 +307,32 @@ impl FactSearch {
     }
 }
 
+/// A record premise under a binder may combine field facts proved
+/// separately under that same binder. Preserve the quantifier when
+/// looking up each conjunct. Build ordinary pointwise conjunction.
+fn quantified_fields(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let (domain, body) = pi(st, goal)?;
+    let [p, q] = args_of(st, body, "And")?;
+    let part = |st: &mut Store, t| {
+        let all = mk::pi(st, domain, t);
+        let proof = fact(k, st, l, &prop(all))
+            .or_else(|| quantified_fields(k, st, l, all))
+            .or_else(|| check_aside(k, st, l, &prop(all), &mut None))?;
+        let f = shift(st, proof, 1);
+        let x = mk::bound(st, 0);
+        Some(mk::app(st, f, x))
+    };
+    let left = part(st, p)?;
+    let right = part(st, q)?;
+    let proof = tm!(st, ["And.intro" p q left right]);
+    Some(mk::lam(st, domain, proof))
+}
+
 fn check(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -336,7 +362,8 @@ fn check(
         if let Some(proof) = fact(k, st, caller, a) {
             return Some(proof);
         }
-        let proof = check(k, st, caller, &prop(premise), failure)?;
+        let proof = check(k, st, caller, &prop(premise), failure)
+            .or_else(|| quantified_fields(k, st, caller, premise))?;
         let f = mk::var(st, name);
         return Some(mk::app(st, f, proof));
     }

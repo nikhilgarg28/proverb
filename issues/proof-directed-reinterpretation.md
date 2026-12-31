@@ -994,7 +994,8 @@ The check column measures elapsed time for chapter13-check alone.
 | fixed | −20.60% | −50.86% |
 | reader | +0.22% | −19.82% |
 
-Distinct lengths still exceed the target in 12 of 21 CPU pairs.
+The 1,000 distinct transparent wrappers still exceed the target in 12
+of 21 CPU pairs. The varied case changes the array length.
 These are interim numbers. The later workloads overlapped with some
 local testing and the results do not measure array field synthesis.
 
@@ -1078,3 +1079,25 @@ Core checked. A wrong initial value and a constant setter are both
 rejected with P0312. The conversion suite passed all 76 cases, the
 policy suite passed all six, and the repository check reported no
 errors and three existing warnings.
+
+### 2026-12-31, rebuilding every replacement
+
+For an exclusive record loan, the proposed inverse must rebuild the
+owner for every possible destination value. In particular, a child
+proof at entry cannot justify a write. The elaborator supplies the
+child projections of an arbitrary replacement to Foundation's erased
+`replacement_images` helper. Search can assemble a pointwise conjunction
+from proofs for that same binder. Core checks the resulting term and
+the call to `view_mut_with`. The move, read and write in
+[write-fields](../compiler/crates/driver/tests/coerce/write-fields.prvb)
+use the same two builders. Array maps under an exclusive loan still
+need a universally quantified lifting proof.
+
+The write followed by the move and read returned 42 in dev and
+release on C, Cranelift and LLVM. The exported Core replayed.
+At the preceding setter commit the library comparison accepted
+5,039 definitions, 353 inductives and 12,648 judgements with 13
+unfinished declarations and rejected two wrong definitions. The
+program comparison accepted 1,019 programs (18,381 judgements).
+Instances agreed on 894 Core and 260 source programs, and erasure
+agreed on 854 programs under all three policies.
