@@ -194,7 +194,8 @@ convert, by value and borrowed. A viewed slice keeps its count.
 | D. `finish` for structs | A, B, C, PR 1132 | E, F |
 | E. `finish` for arrays and slices, and `[T::uninit(); N]` | A, B | C, D, F |
 | F. `finish_box` | B, and the change of PR 994's "What comes later" for `Box` | D, E |
-| G. `Filling<T, N>` | E, and the answer on `forget_empty` | F, H1 |
+| G0. `forget_empty` | nothing: start now | all |
+| G. `Filling<T, N>` | E, G0 | F, H1 |
 | H1. `Vec::reserve` | nothing: start now | all |
 | H2. `Vec::spare` | B, E, H1, and a decision below | F, G |
 
@@ -227,6 +228,7 @@ Built in PR 1178 on the branch of PR 994, which changes the definitions of
 that two layouts have one extent, and the search uses its lemmas where a goal or
 a fact measures a layout that is not known. The generic conversion of an array of
 slots then needs no layout condition from its caller.
+Nikhil agreed on 2026-12-31 that `_` proves these facts by itself.
 
 #### B. `slot_image`
 
@@ -282,6 +284,32 @@ the proof of `reinterprets` for each full cell. PR 994 lists the same for a `Box
 
 Test: `finish-box.accept`, `open-box`; a box of an `Uninit` slot is refused; the
 address stays the same; the allocation is freed once, with the right size.
+
+#### G0. `forget_empty`
+
+[Decided on 2026-12-31](../design/decisions/forget-empty-is-trusted.md): a trusted
+function of `std::partial` that ends an owned array whose slots are all proved
+`Uninit`. It does what `mem.inline.forget` says, for `Slot` only. The shape:
+
+```proverb-loose
+pub trusted "an array of slots that are all `Uninit` owns nothing"
+fn forget_empty<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a)[i] === Slot::Uninit));
+```
+
+- Core checks the call and the proof like any other. No core rule, and nothing else
+  becomes trusted. The proof is about the snapshot, as in the drain loop of
+  [the comment on PR 1168](https://github.com/nikhilgarg28/proverb/pull/1168#issuecomment-8253002822).
+- Record it in the trust report and in the Lean model as `slot_image` is recorded,
+  with the argument: `Uninit` has no payload, so no value is lost.
+- It compiles to nothing: no loop and no call, in the debug profile too.
+- With it, let go of an array that something has read (`partial.drop`), and drain an
+  owned array and then end it.
+
+Test: an array of slots with a destructor, read and then let go; one filled, drained
+and ended, with the destructors counted; `N` as a parameter, and 0. Refused: no proof,
+a proof for all slots but one, and a slot that is `Init`. Read the assembly for a call
+or a loop.
 
 #### G. `Filling<T, N>`
 
