@@ -1,6 +1,6 @@
 # RFC 0220: laws about a value's model and about const parameters
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 

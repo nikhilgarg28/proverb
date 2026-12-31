@@ -732,7 +732,7 @@ impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }          /
 struct Block<C: Int> { next: Ptr<Block<C>>, b: [u8; C::LEN] }                  // accept: behind the pointer it needs nothing
 ```
 
-`core.check.trait`, revised in one point (RFC 0220, proposed): a trait's interface is a family over more than the model
+`core.check.trait`, revised in one point (RFC 0220): a trait's interface is a family over more than the model
 types named there. The trait lists the types whose snapshots or models its laws name, each `Self`, a type parameter of the
 trait, or an associated type without parameters of its own. The interface takes, in this order: the model types; the snapshot
 type and the model function of each listed type; each const parameter of the trait, as its value and for a `usize` the
