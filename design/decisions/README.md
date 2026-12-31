@@ -252,6 +252,7 @@ when it is out of date.
 | [Move Lifetime to foundation](lifetime-in-foundation.md) | 2026-12-26 | foundation and standard library layout, `life.rules`, `mod.prelude` | — |
 | [`linear` considers at most 64 facts and 64 atoms, twice as many as before](linear-considers-64-facts-and-atoms.md) | 2026-12-24 12:02Z | `logic.hole.linear.facts` | — |
 | [`linear` counts only the facts that can help towards its limit of 64](linear-counts-facts-that-can-help.md) | 2026-12-26 10:53Z | `logic.hole.linear.facts` | — |
+| [A pattern may ignore a linear part that stays in the original value, and the value still has to be used](linear-parts-in-place.md) | 2026-12-31 | `ops.pat.linear`, `values.match.move`, `ops.pat.let-place` | — |
 | [RFC 0090's example of a fact about a struct that holds itself through `Box` becomes an accepted one, since RFC 0108 gives the struct a snapshot type](list-value-example-is-accepted.md) | 2026-12-26 00:27Z | `mem.containers`, `types.snapshot.recursive` | — |
 | [Agent, on Nikhil's deferral: only `enter` of `Lending` and `LendingMut` may return the key that `begin_shared` or `begin_mutable` gives; both stay private to `std::lifetime` and std is reviewed for it](loan-key-returned-only-by-enter.md) | 2026-12-23 | `std::lifetime`, ch10 `life.lend` (no change of text) | — |
 | [Two locks are held without `Deadlock` by taking both at once, by taking an inner lock of the outer type, or by a field `MayLock<B>`; ranks may be added later](lock-order-follows-types.md) | 2026-12-26 01:39Z | `std.lock.order` (proposed) | — |

@@ -16,5 +16,6 @@ and 0209 would also forbid the tag-only matches used in generic code.
 
 ### 2026-12-30 (US Pacific)
 
-[Claude reported the owner's decision](https://github.com/nikhilgarg28/proverb/pull/1149#issuecomment-8248183542)
-to retain the obligation in the original place. The text awaits review.
+Nikhil decided on 30 December (US Pacific) that a pattern may ignore a linear part that stays in the original value, and that the value still has to be used.
+
+[Decision](https://github.com/nikhilgarg28/proverb/pull/1149#issuecomment-8248183542)

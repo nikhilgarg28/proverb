@@ -1,0 +1,17 @@
+{
+  "question": "May a consuming match lose a linear part in a catch-all arm?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\n#[derive(!Discard)]\nenum E { A(Ticket), B(Ticket), C }\n\nfn eat(t: Ticket) { let Ticket { n: _ } = t; }\n\nfn f(e: E) {\n    match e { E::A(t) => eat(t), _ => {} }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0311",
+    "contains": "cannot be discarded"
+  }
+}

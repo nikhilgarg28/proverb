@@ -1,6 +1,6 @@
 # RFC 0223: Linear parts left in place
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/linear-parts-in-place.md
 - **Supersedes:** none
 
@@ -34,21 +34,23 @@ can also leave an enum intact. In either case ordinary ownership rules
 require consumption of the remaining linear value on every exit.
 
 For a temporary or a loop item there is no surviving place for the
-ignored part. Taking an enum payload apart also loses the remaining
-payload at arm exit. In each case an ignored linear part is an error at
-the pattern. Matches by shared or exclusive borrow keep their current
+ignored part. A move out of one variant consumes a nonplain enum
+in every arm. Even `E::B(_)` and `_ => {}` lose their payloads in that
+match. A pattern that moves nothing and leaves the scrutinee in place,
+including a tag test in `if let`, `let ... else` or `matches!`, preserves
+the obligation. Losing a linear part is an error. Matches by shared or exclusive borrow keep their current
 meaning.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.pat.linear` | `litmus-packages/linear-parts-in-place/tag-and-return.accept.json`, `litmus-packages/linear-parts-in-place/tag-and-forget.reject.json`, `litmus-packages/linear-parts-in-place/payload-move.reject.json`, `litmus-packages/linear-parts-in-place/temporary.reject.json`, `litmus-packages/linear-parts-in-place/nested-rest.accept.json` |
+| `ops.pat.linear` | `litmus-packages/linear-parts-in-place/tag-and-return.accept.json`, `litmus-packages/linear-parts-in-place/tag-and-forget.reject.json`, `litmus-packages/linear-parts-in-place/payload-move.reject.json`, `litmus-packages/linear-parts-in-place/temporary.reject.json`, `litmus-packages/linear-parts-in-place/nested-rest.accept.json`, `litmus-packages/ignored-let-fields/ignored-linear.accept.json`, `litmus-packages/ignored-match-fields/linear-field.reject.json`, `litmus-packages/linear-parts-in-place/unused-variant.reject.json`, `litmus-packages/linear-parts-in-place/catch-all.reject.json`, `litmus-packages/linear-parts-in-place/if-let.accept.json` |
 
-Two existing cases need revised expectations. The tuple in
-`ignored-let-fields/ignored-linear` should pass because both parts are
+Two existing cases change. The tuple in
+`ignored-let-fields/ignored-linear` passes because both parts are
 consumed. In `ignored-match-fields/linear-field`, the remaining ticket
-is never consumed. That program should fail at exit with P0311.
+is never consumed. That program fails at exit with P0311.
 
 ## Interactions
 
@@ -74,10 +76,12 @@ Allowing every wildcard would lose a ticket in `let (_, n) = make();`.
 Proverb already distinguishes places and temporaries in RFCs 0207 and
 0209. This change uses that distinction for linearity too.
 
+## Implementation
+
+A separate implementation PR should compare the compiler and Lean on the
+full types suite and run the driver pattern tests, including the case
+where a copied field leaves its owner whole.
+
 ## Unresolved questions
 
-[The decision issue](../../issues/linear-parts-in-place.md) tracks review
-of the wording and the two expectation changes. These examples specify
-the intended results. A separate implementation PR should compare the
-compiler and Lean on the full types suite and run the driver pattern
-tests, including the case where a copied field leaves its owner whole.
+None.
