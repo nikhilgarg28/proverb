@@ -176,10 +176,10 @@ an RFC of its own. This one doesn't need it.
 for Proverb modules and `import` for foreign code. One can read it either way for a module that is made. `rust` can then be the name of no
 other dependency.
 
-### Building (open)
+### Building
 
 Cargo builds the Rust folder, with its own lock file. It runs build scripts and macros, which are code of the crates. Proverb's
-own packages run none. I propose to allow it, since much of crates.io needs it: `serde_json` has a build script.
+own packages run none. [Nikhil allows it](../decisions/cargo-may-run-the-code-of-crates-while-building.md), since much of crates.io needs it: `serde_json` has a build script.
 A package that uses Rust says so in its manifest, so a user can see it.
 
 ## Rules
@@ -257,7 +257,7 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 ## Unresolved questions
 
-All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: `use`, and running code while building.
+For Nikhil, in [the issue](../../issues/rust-crates.md), and blocking the build: `use` or `import`.
 
 Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`
 ([PR 1199](https://github.com/nikhilgarg28/proverb/pull/1199), open), and

@@ -67,3 +67,10 @@ and proposes which element types may cross.
 [A Rust function states its permissions in its source](../design/decisions/a-rust-function-states-its-permissions-in-source.md),
 with `#[proverb::needs(..)]`. The claim is trusted. There is no list of waiting functions: a function asks for `Suspend`
 in the same attribute. The defaults may change later. Options 5 and 6 are open.
+
+### 2026-12-31 19:30Z, Nikhil decided option 6, and asked about option 5
+
+[Cargo may run build scripts and macros](../design/decisions/cargo-may-run-the-code-of-crates-while-building.md). On option 5 Nikhil first
+agreed to `use`, and in the same message asked what is gained and lost against `import`. The question had not said that `use` departs from
+[the decision of 2026-12-23](../design/decisions/foreign-blocks-name-their-language.md). So it stays open until Nikhil answers with that in view. The proposal
+is now: `import` where a person writes the declarations, `use` where the compiler makes the module.
