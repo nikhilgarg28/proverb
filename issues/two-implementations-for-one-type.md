@@ -25,3 +25,6 @@ head (P0236), so the program has to be written by hand in the core's form.
 
 Found in the second review of a draft about constants (RFC 0223, dropped). The search for associated types now goes into every part of a type (`Kernel.assocGoals`), for heads, for bounds and for
 the associated types that an implementation gives.
+
+The review of the fix found the same fault once more: heads were still compared as they are written, so `Snap<usize>` and `Snap<u64>`, one type to the logic, counted as two. That one can be
+reached from Proverb source and has a record of its own (`heads-compared-as-written.md`), with a fix that builds on this one.
