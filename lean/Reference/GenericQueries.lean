@@ -13,6 +13,7 @@ private def tupleName (n : Nat) := s!"source tuple {n}"
 /-- Marks an entry in the parameters of a function pointer type. -/
 private def entryName (gives : Bool) := s!"source entry {gives}"
 private def arrayName := "source array"
+private def staticName := "source static"
 private def numberName (n : Nat) := s!"source number {n}"
 private def parameter (traitScope : Bool) (i : Nat) : String :=
   if traitScope && i == 0 then "Self" else s!"p{if traitScope then i-1 else i}"
@@ -24,6 +25,7 @@ inductive Dependency where
   | entry (gives : Bool)
   | atom (name : String)
   | array
+  | static
   | number (n : Nat)
   | arrow
   deriving BEq, Inhabited
@@ -84,6 +86,9 @@ partial def encode (traitScope : Bool) (t : Ty) : Build Proverb.Ty := do
   | .array t n =>
     require .array
     return .apply arrayName [← encode traitScope t, ← encode traitScope n] []
+  | .static t =>
+    require .static
+    return .apply staticName [← encode traitScope t] []
   | .number n => require (.number n); return .named (numberName n)
   | .slice t => return .slice (← encode traitScope t)
   | .ptr t => return .ptr (← encode traitScope t)
@@ -155,7 +160,7 @@ private def bounds (w : World) (sc : TyScope) (receiver : Ty) (nodes : Array Nat
     let some path := f.child b "PathType" | throw "unrepresented bound"
     let some tok := (segments f path).1.back? | throw "unnamed bound"
     let isClass := match tf.names[tok]? with
-      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send"].contains name ||
+      | some (.builtin _ name) | some (.planned _ name) => ["Copy","Discard","Send","Literal"].contains name ||
         (logical && name == "Logical" && !f.has b "Question" && !f.has b "Bang")
       | _ => false
     if isClass then
@@ -291,7 +296,7 @@ private def readTrait (w : World) (key : String) : Build Unit := do
   let f := tf.src
   if f.kind n != "TraitItem" then throw "unrepresented trait declaration"
   let gs := genericsOf w fi n
-  if gs.any (·.kind matches .const | .other) then throw "unrepresented const parameter of a trait"
+  if gs.any (·.kind matches .const | .value) then throw "unrepresented const parameter of a trait"
   let ps ← parameters w fi gs
   let selfParam : Generic := {decl := f.elems.size,name := "Self",kind := .type, maybeLocal := traitLocal w key}
   let selfApp : TraitApplication := {
@@ -475,6 +480,11 @@ private partial def finish (w : World) : Build Unit := do
       modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [
         {parameters := ps,definition := {
           name := arrayName,fields := [("0",.param (parameter false 0))],copy := true,plain := true}}]}}
+    | .static =>
+      -- a handle is `Copy`, whatever it leads to (`types.static`)
+      modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
+        parameters := [{name := parameter false 0,discard := false}],
+        definition := {name := staticName,fields := [],copy := true}}]}}
     | .arrow =>
       -- Logical functions retain the domain and codomain for matching.
       -- Their representation has no runtime fields or class requirements.
@@ -578,6 +588,9 @@ partial def decode (traitScope : Bool) (t : Proverb.Ty) : Except String Ty := do
     if n == arrayName then
       let [a,b] := args | throw "wrong source array arity"
       return .array a b
+    if n == staticName then
+      let [a] := args | throw "wrong source static arity"
+      return .static a
     if n.startsWith "source data " then return .adt (n.drop "source data ".length).toString args
     if n.startsWith "source tuple " then
       let some arity := (n.drop "source tuple ".length).toString.toNat? | throw "unknown source tuple"
@@ -748,6 +761,36 @@ inductive RequirementFailure where
   | bound (index : Nat)
   deriving BEq, Inhabited, Repr
 
+/-- Whether the values of a type can be written out in full
+(`types.class.literal`), where `params` says it of the type parameters in
+scope; `none` where that is not known here. -/
+partial def literalType (w : World) (params : Array Bool) : Ty → Option Bool
+  | .int _ | .float _ | .bool | .char | .str | .static _ => some true
+  -- the proof is written in the initializer (`const.proof`)
+  | .proof => some true
+  | .tuple parts => all parts
+  | .array elem _ | .slice elem => literalType w params elem
+  | .adt key args => do
+    let a ← w.adts[key]?
+    if !hasClass w a.file a.node "Literal" then return false
+    all ((a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)).map
+      (·.subst args.toArray))
+  | .param i => params[i]?
+  | .assoc .. | .unknown | .error | .var _ => none
+  | _ => some false
+where
+  all (parts : List Ty) : Option Bool :=
+    parts.foldlM (fun ok t => (literalType w params t).map (ok && ·)) true
+
+/-- Which of a declaration's parameters are bounded by `Literal`. -/
+def literalParams (w : World) (sc : TyScope) : Array Bool :=
+  let tf := w.files[sc.file]!
+  sc.generics.map fun g => g.boundNodes.any fun b =>
+    (((tf.src.child b "PathType").bind fun p => (segments tf.src p).1.back?).bind
+      (tf.names[·]?)).any fun
+      | .builtin _ "Literal" | .planned _ "Literal" => true
+      | _ => false
+
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
 def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
@@ -821,6 +864,12 @@ private def applicationRequirements (w : World) (scope : TyScope) (declared : Ar
     | p :: rest, some g => (if traitScope then {p with discard := selfDiscard w calleeScope.file g} else p) :: rest
     | ps, _ => ps
   let arguments := actual.toList.zip ps |>.map fun (t,p) => (t,({copy := p.copy,discard := p.discard,send := p.send} : Asked))
+  for (literal,i) in (literalParams w calleeScope).toList.zipIdx do
+    if !literal then continue
+    match literalType w (literalParams w scope) (actual[i]?.getD .unknown) with
+    | some true => pure ()
+    | some false => return some (.bound i)
+    | none => throw "whether a type is Literal is not known"
   -- every type meets `Model` (`types.logical.model`): it asks nothing
   let required := (requirements.filter fun b => !metByEvery w b.key).map fun b => {b with
     receiver := b.receiver.subst actual,arguments := b.arguments.map (·.subst actual)}

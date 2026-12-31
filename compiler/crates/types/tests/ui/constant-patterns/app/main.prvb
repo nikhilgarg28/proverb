@@ -1,0 +1,13 @@
+trait Cipher { const BLOCK: usize; fn default(n: usize) -> bool { match n { Self::BLOCK => true, _ => false } } }
+fn of_parameter<C: Cipher>(n: usize) -> bool { match n { C::BLOCK => true, _ => false } }
+struct Ring<const N: usize> { at: [u8; N] }
+impl<const N: usize> Ring<N> { const HALF: usize = 3; fn own(n: usize) -> bool { match n { Self::HALF => true, _ => false } } }
+struct Aes {}
+impl Cipher for Aes { const BLOCK: usize = 16; }
+impl Aes { const KEY: u32 = 7; }
+const LIMIT: u32 = 5;
+fn other_type(n: usize) -> u32 { match n { Aes::KEY => 1, LIMIT => 2, _ => 0 } }
+fn no_constant(n: u32) -> u32 { match n { Aes::NONE => 2, _ => 0 } }
+fn covered(n: u32) -> u32 { match n { Aes::KEY => 1, 7 => 2, _ => 3 } }
+fn not_all(n: u32) -> u32 { match n { Aes::KEY => 1 } }
+fn trait_constant(n: usize) -> u32 { match n { Aes::BLOCK => 1, 16 => 2, _ => 3 } }

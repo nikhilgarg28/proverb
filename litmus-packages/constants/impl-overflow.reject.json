@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "cannot prove that `N * 8` does not overflow"
+    "contains": "cannot prove `a * b < pow2(usize::BITS)`"
   }
 }

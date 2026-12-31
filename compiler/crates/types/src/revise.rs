@@ -6,8 +6,8 @@
 
 use crate::associated::Root;
 use crate::items::{
-    AdtSig, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig, collect_declaration,
-    inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
+    AdtSig, ConstantFns, FnId, FnSig, ImplId, ImplSig, PropSig, Reader, Sigs, TraitSig,
+    collect_declaration, inherit_bounds, inherit_values, joined, runtime_parameters_in_logic,
 };
 use crate::record::{Dep, Recording};
 use crate::ty::{FastMap, Kind, Store, Ty};
@@ -255,7 +255,7 @@ impl ImplSig {
             const_trait_arguments: Box::default(),
             interface_indices: Vec::new(),
             generics: Vec::new(),
-            logical_tys: Vec::new(),
+            generic_tys: Vec::new(),
             bounds: Vec::new(),
             equalities: Vec::new(),
             methods: Vec::new(),
@@ -263,6 +263,7 @@ impl ImplSig {
             inherited: Vec::new(),
             derived: false,
             consts: Vec::new(),
+            constants: Vec::new(),
         }
     }
 
@@ -353,12 +354,53 @@ impl Sigs {
                 _ => &[],
             };
             let constants = constants.iter().filter_map(|c| c.function.as_ref());
-            for &id in members.iter().chain(constants) {
+            // a trait's default for a constant is no member of it
+            let functions = match d.kind {
+                K::ImplItem => {
+                    let id = rows.impls[&at];
+                    &self.impls.unrecorded()[id.0 as usize].constants[..]
+                }
+                K::TraitItem => &self.traits.unrecorded().get(&d.item?)?.constants,
+                _ => &[],
+            };
+            let functions: Vec<_> = functions.iter().flat_map(|c| c.iter()).collect();
+            for &id in members.iter().chain(constants).chain(&functions) {
                 let f = self.fns.original(id.0 as usize)?;
                 rows.fns.insert((f.file, f.node), id);
             }
         }
         Some(rows)
+    }
+
+    /// Whether a function is one of two that a constant is, or the types of
+    /// one that is not a trait's could make it so.
+    fn has_model(&self, id: FnId) -> bool {
+        (self.fns.original(id.0 as usize)).is_some_and(|f| f.constant.is_some())
+    }
+
+    /// Whether a value of a type holds a proof or another logical value, as
+    /// `holds_proof` finds it in what is written. `seen` has the data types
+    /// that were looked into.
+    fn holds_logical(&self, ty: Ty, seen: &mut FastSet<ItemId>) -> bool {
+        let kind = self.interner.global_kind(ty);
+        let mut any = |parts: &[Ty]| parts.iter().any(|&t| self.holds_logical(t, seen));
+        match kind {
+            Kind::Array(element, _) => any(&[element]),
+            Kind::Tuple(parts) => any(self.interner.global_list(parts)),
+            Kind::Adt(id, arguments) => {
+                any(self.interner.global_list(arguments)) || self.data_holds_logical(id, seen)
+            }
+            _ => self.logical_value(kind),
+        }
+    }
+
+    fn data_holds_logical(&self, id: ItemId, seen: &mut FastSet<ItemId>) -> bool {
+        let Some(data) = self.adts.unrecorded().get(&id).filter(|_| seen.insert(id)) else {
+            return false;
+        };
+        let fields = data.fields.iter().map(|f| f.ty);
+        let payloads = data.variants.iter().flat_map(|v| v.payload.iter().copied());
+        data.logical || fields.chain(payloads).any(|t| self.holds_logical(t, seen))
     }
 
     /// The sets that hold an implementation.
@@ -411,6 +453,14 @@ impl Sigs {
             revised.reaches(self.sets_of(i), generated(self, i));
             self.unindex_impl(i);
         }
+        // a constant whose value holds a proof is two functions, which only
+        // the types it is made of show (`const.proof`)
+        let declared = known.iter().chain(&changes.gone).filter_map(|d| d.item);
+        if old.fns.values().any(|&id| self.has_model(id))
+            || (declared.into_iter()).any(|id| self.data_holds_logical(id, &mut Default::default()))
+        {
+            return None;
+        }
         let heads = Arc::make_mut(&mut self.short_heads);
         for (&(file, node), id) in &old.impls {
             let receiver = self.impls.unrecorded()[id.0 as usize].self_ty;
@@ -446,8 +496,15 @@ impl Sigs {
         if !part.diags.is_empty() || part.impls.unrecorded().iter().any(|imp| imp.derived) {
             return None;
         }
+        if part.pending_functions().any(|f| f.constant.is_some()) {
+            return None;
+        }
         let known_values = self.interner.written.len();
         let mut pending = self.take_in(part, &old, &mut revised);
+        let mut data = pending.adts.iter();
+        if data.any(|&id| self.data_holds_logical(id, &mut Default::default())) {
+            return None;
+        }
         for id in &pending.adts {
             positions.add_data(self, *id);
         }
@@ -696,7 +753,9 @@ impl Sigs {
         let number = |m: &mut FnId| m.0 = now[m.0 as usize] as u32;
         for (mut imp, &id) in impls.into_iter().zip(&impl_numbers) {
             let constants = imp.consts.iter_mut().filter_map(|c| c.function.as_mut());
-            imp.methods.iter_mut().chain(constants).for_each(number);
+            let functions = imp.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+            let members = imp.methods.iter_mut().chain(constants).chain(functions);
+            members.for_each(number);
             let at = (imp.file, imp.node);
             if id.0 as usize >= first {
                 revised.added_impls.push((at, id));
@@ -718,7 +777,8 @@ impl Sigs {
             self.insert_adt(id, adt);
         }
         for (id, mut tr) in traits {
-            tr.methods.iter_mut().for_each(number);
+            let functions = tr.constants.iter_mut().flat_map(ConstantFns::iter_mut);
+            tr.methods.iter_mut().chain(functions).for_each(number);
             self.traits.insert(id, tr);
         }
         self.values.extend(values);

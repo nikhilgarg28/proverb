@@ -1,0 +1,160 @@
+error[P0200]: expected `Small<2>`, found `Small<1>`
+  --> app/main.prvb:22:37
+   |
+22 | fn other(x: Small<1>) -> Small<2> { x }
+   |                          -------- the function returns `Small<2>`
+   |                                     ^ this is `Small<1>`
+
+error[P0200]: expected `Flag<B>`, found `Flag<A>`
+  --> app/main.prvb:23:67
+   |
+23 | fn unknown<const A: bool, const B: bool>(x: Flag<A>) -> Flag<B> { x }
+   |                                                         ------- the function returns `Flag<B>`
+   |                                                                   ^ this is `Flag<A>`
+
+error[P0294]: cannot compute with the const parameter `N` in a type
+  --> app/main.prvb:26:35
+   |
+26 | fn grown<const N: u8>(_x: Small<{ N + 1 }>) {}
+   |                                   ^ `N` has no value here
+   |
+   = a const argument is `N` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
+help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `N` in `needs`
+
+error[P0294]: cannot compute with the const parameter `ON` in a type
+  --> app/main.prvb:27:42
+   |
+27 | fn turned<const ON: bool>(_x: Two<{ (1, !ON) }>) {}
+   |                                          ^^ `ON` has no value here
+   |
+   = a const argument is `ON` alone or an expression without const parameters, so that whether two types are equal never depends on arithmetic
+help: declare another const parameter for the result, as in `const M: usize`, and state how it depends on `ON` in `needs`
+
+error[P0209]: `[u8; 2]` is a type, where a value is needed
+  --> app/main.prvb:30:21
+   |
+30 | fn a_type(_x: Small<[u8; 2]>) {}
+   |                     ^^^^^^^ not a value
+help: write a value, a constant or the name of a const parameter
+
+error[P0200]: expected `u8`, found `usize`
+  --> app/main.prvb:31:38
+   |
+31 | fn another<const N: usize>(_x: Small<N>) {}
+   |                                      ^ this is `usize`
+
+error[P0330]: a constant cannot call a function
+  --> app/main.prvb:32:21
+   |
+32 | fn runs(_x: Small<{ one() }>) {}
+   |                     ^^^^^ this happens only while the program runs
+   |
+   = its value is worked out when the program is compiled, from literals, other constants, operators, `if` with `else`, `size_of` and `align_of`, fields, elements and `len()` of constants, and tuples, arrays, structs and enums of them
+
+error[P0200]: expected `u8`, found `u16`
+  --> app/main.prvb:33:20
+   |
+33 | fn wider(_x: Small<BIG>) {}
+   |                    ^^^ this is `u16`
+
+error[P0207]: `1 / 0` divides by 0
+  --> app/main.prvb:34:26
+   |
+34 | fn no_result(_x: Small<{ 1 / 0 }>) {}
+   |                          ^^^^^ this has no result
+
+error[P0207]: `300` is not a value of `u8`
+  --> app/main.prvb:35:22
+   |
+35 | fn too_big(_x: Small<300>) {}
+   |                      ^^^ out of the range of `u8`
+   |
+   = the values of `u8` are 0 to 255
+
+error[P0207]: `-1` is not a value of `u8`
+  --> app/main.prvb:36:20
+   |
+36 | fn below(_x: Small<-1>) {}
+   |                    ^^ less than 0
+   |
+   = the values of `u8` are 0 to 255
+
+error[P0207]: `300` is not a value of `u8`
+  --> app/main.prvb:37:27
+   |
+37 | fn part_too_big(_x: Two<{ (300, true) }>) {}
+   |                           ^^^^^^^^^^^ out of the range of `u8`
+   |
+   = the values of `u8` are 0 to 255
+
+error[P0200]: expected `bool`, found an integer
+  --> app/main.prvb:38:19
+   |
+38 | fn part(_x: Two<{ (3, 4) }>) {}
+   |                   ^^^^^^ this holds an integer where a `bool` is needed
+
+error[P0200]: expected `(u8, bool)`, found a tuple of 3 values
+  --> app/main.prvb:39:19
+   |
+39 | fn more(_x: Two<{ (3, true, 4) }>) {}
+   |                   ^^^^^^^^^^^^ this is a tuple of 3 values
+
+error[P0200]: expected `[u8; 2]`, found an array of 3 elements
+  --> app/main.prvb:40:23
+   |
+40 | fn longer(_x: Bytes<{ [1, 2, 3] }>) {}
+   |                       ^^^^^^^^^ this is an array of 3 elements
+
+error[P0200]: expected `[u8; 2]`, found an array of 3 elements
+  --> app/main.prvb:41:30
+   |
+41 | fn repeated_more(_x: Bytes<{ [1; 3] }>) {}
+   |                              ^^^^^^ this is an array of 3 elements
+
+error[P0200]: expected `str`, found an integer
+  --> app/main.prvb:42:23
+   |
+42 | fn a_number(_x: Named<1>) {}
+   |                       ^ this holds an integer where a `str` is needed
+
+error[P0338]: `f32` is not `Structural`, so `f32` cannot be the type of a const parameter
+  --> app/main.prvb:45:23
+   |
+45 | struct Scale<const F: f32> {}
+   |                       ^^^ this holds `f32`
+   |
+   = two types with const arguments are the same when the arguments are equal, and equal floats may differ: `0.0 == -0.0`
+
+error[P0338]: `[u8; N]` cannot be the type of a const parameter
+  --> app/main.prvb:46:39
+   |
+46 | struct Table<const N: usize, const A: [u8; N]> {}
+   |                                       ^^^^^^^ this names the parameter `N`
+   |
+   = the type of a const parameter is the same at every use of the declaration
+
+error[P0338]: `f64` is not `Structural`, so `Static<[(u8, f64); 2]>` cannot be the type of a const parameter
+  --> app/main.prvb:47:22
+   |
+47 | struct Deep<const A: Static<[(u8, f64); 2]>> {}
+   |                      ^^^^^^^^^^^^^^^^^^^^^^ this holds `f64`
+   |
+   = two types with const arguments are the same when the arguments are equal, and equal floats may differ: `0.0 == -0.0`
+
+error[P0338]: `str` cannot be the type of a const parameter
+  --> app/main.prvb:48:22
+   |
+48 | struct Text<const A: str> {}
+   |                      ^^^ `str` has no fixed size
+   |
+   = a const parameter is a value, whose size its type says
+help: take its address in the program, `Static<str>`
+
+error[P0338]: `Ptr<u8>` cannot be the type of a const parameter
+  --> app/main.prvb:49:21
+   |
+49 | struct Raw<const A: Ptr<u8>> {}
+   |                     ^^^^^^^ `Ptr<u8>` is not plain data
+   |
+   = a const argument is written in a type, so it is made of numbers, `bool`s, `char`s, texts, tuples, arrays and `Static`s of these
+

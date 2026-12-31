@@ -10,8 +10,8 @@
 use crate::ty::FastMap;
 use blake3::Hasher;
 use proverb_resolve::{FileId, ItemId, World};
-use proverb_syntax::Node;
 use proverb_syntax::identity::{head, ordinal, ordinals};
+use proverb_syntax::{Kind, Node};
 use std::sync::Arc;
 
 pub type Identity = [u8; 32];
@@ -454,6 +454,23 @@ impl<'a> FileIndex<'a> {
                 self.found.tops.push((by_module, child.index()));
             }
             self.found.map.insert(child.index(), identity);
+            // a trait's constant is more functions than one: that of its
+            // value stands at the constant's name, and that of its default
+            // at the word `const` (`const.trait`)
+            if child.kind() == Kind::ConstItem
+                && matches!(parent.kind(), Kind::TraitItem | Kind::ImplItem)
+            {
+                for (token, part) in [(Kind::Ident, "value"), (Kind::Const, "default")] {
+                    let Some(token) = child.child(token) else {
+                        continue;
+                    };
+                    bytes.clear();
+                    bytes.extend_from_slice(&identity);
+                    bytes.extend_from_slice(part.as_bytes());
+                    let part = *blake3::hash(bytes).as_bytes();
+                    self.found.map.insert(token.index(), part);
+                }
+            }
             self.walk(child, &identity, false);
         }
     }

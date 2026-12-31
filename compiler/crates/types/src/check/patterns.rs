@@ -166,9 +166,21 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// The value of a constant, when it is known here.
-    pub(crate) fn const_value(&self, id: ItemId) -> Option<ConstValue> {
-        crate::constants::const_value(&self.cx.reader, self.cx.sigs, id).ok()
+    /// The value of the constant that a pattern names, when it is known.
+    fn pattern_value(&self, p: Node<'_>) -> Option<ConstValue> {
+        crate::constants::pattern_value(&self.cx.reader, self.cx.sigs, self.file, p)?.ok()
+    }
+
+    /// A constant as a pattern of values of type `ty`.
+    fn constant_pat(&self, p: Node<'_>, ty: Ty, opaque: &mut bool) -> Pat {
+        let value = self.pattern_value(p);
+        match value.and_then(|v| self.value_ctor(ty, v)) {
+            Some(c) => Pat::Ctor(c, Vec::new()),
+            None => {
+                *opaque = true;
+                Pat::Ctor(Ctor::Lit(u32::MAX), Vec::new())
+            }
+        }
     }
 
     /// A single value of type `ty` as a constructor.
@@ -201,13 +213,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn end_value(&self, end: Node<'_>) -> Option<ConstValue> {
         match end.kind() {
             K::LitPat => self.literal_value(end),
-            K::IdentPat | K::PathPat => {
-                let name = end.children().filter(|c| c.kind() == K::Ident).last()?;
-                match self.cx.reader.def(self.file, name.index())? {
-                    Def::Item(id) => self.const_value(id),
-                    _ => None,
-                }
-            }
+            K::IdentPat | K::PathPat => self.pattern_value(end),
             _ => None,
         }
     }
@@ -263,15 +269,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 };
                 match self.cx.reader.def(self.file, name.index()) {
                     Some(Def::Variant(..)) => self.lower_variant(p, ty, &subs, opaque),
-                    Some(Def::Item(id)) => {
-                        match self.const_value(id).and_then(|v| self.value_ctor(ty, v)) {
-                            Some(c) => Pat::Ctor(c, Vec::new()),
-                            None => {
-                                *opaque = true;
-                                Pat::Ctor(Ctor::Lit(u32::MAX), Vec::new())
-                            }
-                        }
-                    }
+                    Some(Def::Item(_)) => self.constant_pat(p, ty, opaque),
                     // a const generic parameter, reported
                     Some(Def::Local(l)) if l.kind == LocalKind::Generic => reported(opaque),
                     _ => Pat::Wild,
@@ -307,6 +305,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             K::PathPat | K::TupleStructPat => {
                 if self.variant_of(p).is_some() {
                     self.lower_variant(p, ty, &subs, opaque)
+                } else if p.kind() == K::PathPat {
+                    self.constant_pat(p, ty, opaque)
                 } else {
                     match self.shape(ty) {
                         Shape::Single(parts) => {

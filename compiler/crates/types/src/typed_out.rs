@@ -130,6 +130,16 @@ enum Operand<'a> {
     },
 }
 
+/// `e` without the parentheses around it.
+fn through_parens(mut e: Node<'_>) -> Node<'_> {
+    while e.kind() == K::ParenExpr
+        && let Some(inner) = e.children().find(|c| !c.is_token())
+    {
+        e = inner;
+    }
+    e
+}
+
 fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
     Err(Unsupported::new(node.index(), what))
 }
@@ -137,7 +147,8 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
 /// Module and name identify visible items. Private declarations in
 /// sibling files may share a spelling. Mark each colliding private item
 /// by its source identity so declarations and references agree regardless
-/// of the order in which the files were read.
+/// of the order in which the files were read. So is each constant and static
+/// of a block, whose name another block may use again.
 pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
@@ -145,12 +156,9 @@ pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
-    if item.vis == proverb_resolve::Vis::File
-        && module
-            .names
-            .get(&item.name)
-            .is_some_and(|ids| ids.iter().any(|&other| other != id))
-    {
+    let names = || module.names.get(&item.name);
+    let clashes = || names().is_some_and(|ids| ids.iter().any(|&other| other != id));
+    if item.local || item.vis == proverb_resolve::Vis::File && clashes() {
         path.push('#');
         path.push_str(&sigs.identities.mark(item.file, item.node));
     }
@@ -164,6 +172,13 @@ pub fn fn_path(resolved: &Resolved, sigs: &Sigs, id: FnId) -> String {
     let f = &sigs.fns[id.0 as usize];
     // Use the revision's node index. Iterating fn_of_item for each
     // function and call also records a dependency on the entire program.
+    // what proofs read of a constant is named after its function
+    if let Some(constant) = f.constant
+        && f.logic
+        && let Some(value) = constant.value
+    {
+        return format!("{}$model", fn_path(resolved, sigs, value));
+    }
     if f.owner.is_none()
         && f.trait_owner.is_none()
         && let Some(item) = sigs.identities.item_at(f.file, f.node)
@@ -274,8 +289,10 @@ fn emit_function(
 ) -> R<(t::TypedDecl, SignatureEnd)> {
     let f = &sigs.fns[id.0 as usize];
     let decl = resolved.world.file(f.file).parsed.tree.node(f.node);
+    let decl = decl.constant_named().unwrap_or(decl);
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, body, &f.generics, f.file);
+    e.generic_tys = &f.generic_tys;
     e.extra = Some(&extra);
     e.owner = f.owner;
     e.equalities = &f.equalities;
@@ -334,11 +351,13 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         maybe_local: tr.local,
         copy: false,
         logical: false,
+        literal: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
         closed: false,
         counts: false,
+        of: None,
     }];
     scope.extend(tr.generics.iter().cloned());
     if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
@@ -357,7 +376,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             _ => own.push(b.clone()),
         }
     }
-    let (mut type_params, wheres) = e.type_params(decl, &scope, &own, None, false)?;
+    let (mut type_params, wheres) = e.type_params(decl, (&scope, &[]), &own, None, false)?;
     type_params.remove(0);
     let mut assoc_decls = Vec::new();
     for a in &tr.associated {
@@ -457,6 +476,7 @@ pub fn emit_impl(
     let supers = crate::founded::super_evidence(sigs, &mut store, id);
     let arguments = crate::founded::argument_evidence(sigs, &mut store, id);
     let mut assoc_met = crate::founded::assoc_evidence(sigs, &mut store, id);
+    let inherited = crate::founded::inherited_constants(sigs, &mut store, id);
     let mut member_met = Vec::new();
     if let Some((Def::Item(interface), _)) = &imp.interface
         && let Some(tr) = sigs.traits.get(interface)
@@ -481,15 +501,21 @@ pub fn emit_impl(
     };
     let extra = Extra::default();
     let mut e = Emit::new(resolved, sigs, &empty, &imp.generics, imp.file);
+    e.generic_tys = &imp.generic_tys;
     e.extra = Some(&extra);
     e.owner = Some(id);
     e.equalities = &imp.equalities;
     e.assumed = &imp.bounds;
     let path = e.path(impl_path(resolved, sigs, id));
     // its logical parameters: locals, which its types name
-    let indices = e.logical_indices(decl, &imp.generics, &imp.logical_tys)?;
-    let (mut type_params, mut wheres) =
-        e.type_params(decl, &imp.generics, &imp.bounds, Some(imp.self_ty), true)?;
+    let indices = e.logical_indices(decl, &imp.generics, &imp.generic_tys)?;
+    let (mut type_params, mut wheres) = e.type_params(
+        decl,
+        (&imp.generics, &imp.generic_tys),
+        &imp.bounds,
+        Some(imp.self_ty),
+        true,
+    )?;
     let projections = crate::items::impl_projected(sigs, imp);
     let aliases = e.hide_projections(decl, &projections, &[], &mut type_params, &mut wheres)?;
     // a derived trait's one implementation: its functions are called
@@ -646,9 +672,20 @@ pub fn emit_impl(
             .collect::<R<Vec<_>>>()?;
         member_impls.push((name.clone(), refs));
     }
+    let mut constants = Vec::new();
+    for constant in &inherited {
+        if !indices.is_empty() || !aliases.is_empty() {
+            return unsupported(decl, "a constant's default in this implementation");
+        }
+        let (name, f) = e.inherited_constant(decl, constant, &type_params, &wheres)?;
+        let at = e.path(format!("{}::{name}", impl_path(resolved, sigs, id)));
+        members.push((name, at));
+        constants.push((at, f));
+    }
     e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
+        constants,
         type_params,
         indices,
         locals,
@@ -688,6 +725,8 @@ struct Emit<'a> {
     body: &'a Body,
     /// the generic parameters in scope
     generics: &'a [crate::items::Generic],
+    /// the types of those that are values, `const B: bool`
+    generic_tys: &'a [Option<Ty>],
     /// the declarations of the function's parameters, for the
     /// `ValueParam` indices of its signature (`types.param.index`)
     value_params: Vec<u32>,
@@ -774,6 +813,9 @@ struct Emit<'a> {
     return_tails: Vec<u32>,
     /// Each last expression of a branch that returns by itself.
     returns: Vec<u32>,
+    /// Whether this is the value of a constant, whose parts are computed
+    /// where they hold no proof (`computed_part`).
+    computed: bool,
     /// the bindings `Tr<N = U>` of the declaration's bounds
     equalities: &'a [crate::items::Equality],
     /// the declaration's bounds, under which what meets a bounded type
@@ -885,6 +927,7 @@ impl<'a> Emit<'a> {
             sigs,
             body,
             generics,
+            generic_tys: &[],
             value_params: Vec::new(),
             field_params: Vec::new(),
             components: Vec::new(),
@@ -927,6 +970,7 @@ impl<'a> Emit<'a> {
             returning: None,
             return_tails: Vec::new(),
             returns: Vec::new(),
+            computed: false,
             equalities: &[],
             assumed: &[],
             projected: Vec::new(),
@@ -1420,7 +1464,7 @@ impl<'a> Emit<'a> {
     /// earlier arguments `full`.
     fn index_ty(&mut self, at: Node<'_>, item: ItemId, i: usize, full: &[t::TyId]) -> R<t::TyId> {
         let adt = self.sigs.adts.get(&item);
-        let lty = adt.and_then(|a| a.logical_tys.get(i).copied().flatten());
+        let lty = adt.and_then(|a| a.generic_tys.get(i).copied().flatten());
         // an opaque index (`a: Loc`) has its type by its declaration
         let opaque = adt
             .and_then(|a| a.generics.get(i))
@@ -1500,6 +1544,10 @@ impl<'a> Emit<'a> {
             Kind::LogicInt => t::Ty::IntLogic,
             Kind::Prop => t::Ty::Prop,
             Kind::Numeral(n) => t::Ty::Const(t::LenKey::Lit(n)),
+            Kind::Value(of, form, parts) => t::Ty::Value {
+                ty: self.ty_in(at, of, args)?,
+                arg: t::ValueKey::Data(crate::values::data(self.view, of, form, parts)),
+            },
             Kind::Constant(_) | Kind::ValueParam(_) | Kind::FieldParam(_) | Kind::LocalTerm(_) => {
                 return unsupported(at, "a logical value where a type is expected");
             }
@@ -1600,6 +1648,10 @@ impl<'a> Emit<'a> {
                 let target = self.view.list(l)[0];
                 t::Ty::Ptr(self.ty_in(at, target, args)?)
             }
+            Kind::Std(Std::Static, l) => {
+                let target = self.view.list(l)[0];
+                t::Ty::Static(self.ty_in(at, target, args)?)
+            }
             Kind::Std(Std::Snap, l) => {
                 let of = self.view.list(l)[0];
                 t::Ty::Snap(self.ty_in(at, of, args)?)
@@ -1618,7 +1670,16 @@ impl<'a> Emit<'a> {
                 let name = param_name(self.generics, i as usize);
                 match g.kind {
                     GenericKind::Type => t::Ty::Param(name),
-                    GenericKind::Const => t::Ty::Const(t::LenKey::Param(name)),
+                    GenericKind::Const if g.counts => t::Ty::Const(t::LenKey::Param(name)),
+                    GenericKind::Const => {
+                        let Some(of) = self.generic_tys.get(i as usize).copied().flatten() else {
+                            return unsupported(at, "a const parameter out of place");
+                        };
+                        t::Ty::Value {
+                            ty: self.ty(at, of)?,
+                            arg: t::ValueKey::Param(name),
+                        }
+                    }
                     GenericKind::Logical => {
                         return unsupported(at, "a type that depends on a logical parameter");
                     }
@@ -1948,7 +2009,7 @@ impl<'a> Emit<'a> {
             return unsupported(decl, "a trait's function with a const parameter");
         }
         let free = self.free_generics(f);
-        for (i, (g, lt)) in f.generics.iter().zip(&f.logical_tys).enumerate() {
+        for (i, (g, lt)) in f.generics.iter().zip(&f.generic_tys).enumerate() {
             if free.contains(&i) {
                 continue;
             }
@@ -1968,8 +2029,13 @@ impl<'a> Emit<'a> {
             let local = self.declare(tree.node(g.decl), &g.name, ty, false);
             generic.push((local, None));
         }
-        let (mut type_params, mut wheres) =
-            self.type_params(decl, &f.generics, &f.bounds, f.self_ty, true)?;
+        let (mut type_params, mut wheres) = self.type_params(
+            decl,
+            (&f.generics, &f.generic_tys),
+            &f.bounds,
+            f.self_ty,
+            true,
+        )?;
         // the implementation's come first, after its own parameters: each
         // of its functions takes the parameters it has
         let of_impl = f.owner.map_or(0, |id| {
@@ -2018,6 +2084,7 @@ impl<'a> Emit<'a> {
                     logical: false,
                     maybe_foreign: false,
                     r#const: false,
+                    of: None,
                 });
             }
         }
@@ -2077,6 +2144,7 @@ impl<'a> Emit<'a> {
         // a written result type: a proof type takes its proposition from it
         let written_ret = decl
             .child(K::Ret)
+            .or(Some(decl).filter(|d| d.kind() == K::ConstItem && f.logic))
             .and_then(|r| r.children().find(|c| crate::items::is_type_node(c.kind())));
         // the result, each named part as written and in scope in the parts
         // after it (`-> (at: Asset<C>, share: Share<C>(at, s))`)
@@ -2088,7 +2156,26 @@ impl<'a> Emit<'a> {
         } = self.result(decl, f, written_ret)?;
         let needs = self.needs(decl, f)?;
         // Written contract slots retain their original numbering.
-        let gives = self.gives(decl, f)?;
+        let mut gives = self.gives(decl, f)?;
+        let result = match valued_constant(f, decl) {
+            Some(name) => {
+                let default = is_default(f, decl);
+                let (result, promise) = self.promised_value(name, ret, default)?;
+                gives.push(promise);
+                Some(result)
+            }
+            None => match self.sealed_value(decl, f) {
+                // other modules know its value from this alone (`const.use`)
+                Some(value) => {
+                    let constant = self.constant_expr(decl, &value, f.ret, None)?;
+                    let constant = self.snapshot(ret, constant);
+                    let (result, promise) = self.promise(decl, ret, constant);
+                    gives.push(promise);
+                    Some(result)
+                }
+                None => result,
+            },
+        };
         self.given_tys = gives.iter().map(|g| g.ty).collect();
         // `#[decreases(e)]`: the measure, logical code over the parameters
         // (`logic.fn.total`)
@@ -2155,23 +2242,38 @@ impl<'a> Emit<'a> {
         };
         // a constant's body is its initializer (`const.logical`)
         let body = if decl.kind() == K::ConstItem {
-            let Some(init) = decl
-                .children()
-                .skip_while(|c| c.kind() != K::Eq)
-                .find(|c| crate::check::is_expr(c.kind()))
-            else {
+            // a trait's may have none (`const.trait`)
+            let init = crate::constants::initializer(decl)
+                .filter(|_| f.logic || f.trait_owner.is_none() || is_default(f, decl));
+            if init.is_none() && f.trait_owner.is_none() {
                 return unsupported(decl, "a constant without an initializer");
-            };
+            }
             let was = std::mem::replace(&mut self.logic, f.logic);
-            let value = self.value(init);
+            let value = init.map(|init| {
+                let value = match self.sealed_value(decl, f) {
+                    Some(value) => self.constant_expr(init, &value, f.ret, None),
+                    None => {
+                        self.computed = f.constant.is_some() && !f.logic;
+                        let value = self.value(init);
+                        self.computed = false;
+                        value
+                    }
+                };
+                (init, value)
+            });
             self.logic = was;
-            let value = value?;
-            Some(t::Block {
-                node: t::NodeId(init.index()),
-                ty: value.ty,
-                stmts: Vec::new(),
-                tail: Some(Box::new(value)),
-            })
+            match value {
+                Some((init, value)) => {
+                    let value = value?;
+                    Some(t::Block {
+                        node: t::NodeId(init.index()),
+                        ty: value.ty,
+                        stmts: Vec::new(),
+                        tail: Some(Box::new(value)),
+                    })
+                }
+                None => None,
+            }
         } else {
             match decl.child(K::Block).filter(|b| !crate::check::elided(*b)) {
                 // in a run-time body, a value's proof parts take their
@@ -2265,6 +2367,189 @@ impl<'a> Emit<'a> {
             });
         }
         Ok(out)
+    }
+
+    /// What the function that gives the value of a trait's constant promises
+    /// (`const.trait`): its result is the constant that proofs read, whose
+    /// use stands at the constant's `name`. A trait's default is not known
+    /// to be the constant, and is the definition the trait has for proofs.
+    /// With the local of the result.
+    fn promised_value(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        default: bool,
+    ) -> R<(t::LocalId, t::Give)> {
+        let callee = self.any_callee(name)?.1;
+        let constant = self.promised_constant(name, ret, callee, default);
+        Ok(self.promise(name, ret, constant))
+    }
+
+    /// The value of the constant that `decl` declares, if it has a struct
+    /// that some module which can name the constant may not build
+    /// (`perm.struct`): there a use of the constant calls its function
+    /// (`constant_use`). What a proof knows of a handle does not say yet that
+    /// it is the one in the constant, so a value with one is left out.
+    fn sealed_value(&self, decl: Node<'a>, f: &FnSig) -> Option<ConstValue> {
+        if decl.kind() != K::ConstItem || f.logic || f.trait_owner.is_some() || f.constant.is_some()
+        {
+            return None;
+        }
+        let item = self.sigs.identities.item_at(f.file, f.node)?;
+        let reader = crate::items::Reader::new(self.resolved);
+        let value = crate::constants::const_value(&reader, self.sigs, item).ok()?;
+        let path = module_path(self.resolved, f.file);
+        let vis = self.resolved.world.item(item).vis;
+        let reach = &path[..depth(vis, path).unwrap_or(0)];
+        (!value.holds_handle() && !self.seen_from(reach, &value, f.ret)).then_some(value)
+    }
+
+    /// The function that gives the value of a constant that an implementation
+    /// takes from its trait (`const.trait`), with its name: it calls the
+    /// function of the default.
+    fn inherited_constant(
+        &mut self,
+        decl: Node<'a>,
+        constant: &crate::founded::InheritedConstant,
+        type_params: &[t::TyParam],
+        wheres: &[t::WhereBound],
+    ) -> R<(String, t::FnDecl)> {
+        let model = self.sigs.constant_of(constant.member);
+        let (Some(model), Some(evidence)) = (model, &constant.evidence) else {
+            return unsupported(decl, "a constant's default in this implementation");
+        };
+        let ret = self.ty(decl, constant.ty)?;
+        let types = (constant.head.iter())
+            .map(|t| self.ty(decl, *t))
+            .collect::<R<Vec<_>>>()?;
+        let evidence = self.impl_ref(decl, evidence)?;
+        let mut callee = |f| t::Callee {
+            item: self.path(fn_path(self.resolved, self.sigs, f)),
+            outputs: Vec::new(),
+            types: types.clone(),
+            logical: Vec::new(),
+            impls: vec![evidence.clone()],
+            agree: Vec::new(),
+        };
+        let (model, default) = (callee(model.model), callee(constant.default));
+        let outer = std::mem::take(&mut self.locals);
+        let model = self.promised_constant(decl, ret, model, false);
+        let (result, promise) = self.promise(decl, ret, model);
+        let locals = std::mem::replace(&mut self.locals, outer);
+        let node = t::NodeId(decl.index());
+        let value = t::Expr {
+            node,
+            ty: ret,
+            role: t::Role::Runtime,
+            kind: t::ExprKind::Call {
+                callee: default,
+                args: Vec::new(),
+                needs: Vec::new(),
+            },
+        };
+        let f = t::FnDecl {
+            type_params: type_params.to_vec(),
+            wheres: wheres.to_vec(),
+            generic: Vec::new(),
+            params: Vec::new(),
+            needs: Vec::new(),
+            ret,
+            ret_mode: t::Mode::Val,
+            ret_places: Vec::new(),
+            result: Some(result),
+            result_parts: Vec::new(),
+            logical_results: Vec::new(),
+            gives: vec![promise],
+            passed_on: Vec::new(),
+            decreases: None,
+            decidable: None,
+            attrs: t::FnAttrs::default(),
+            locals,
+            unwritten: Vec::new(),
+            body: Some(t::Block {
+                node,
+                ty: ret,
+                stmts: Vec::new(),
+                tail: Some(Box::new(value)),
+            }),
+        };
+        let name = self.sigs.fns[constant.member.0 as usize].name.clone();
+        Ok((name, f))
+    }
+
+    /// The constant that proofs read, whose logic function is `callee`.
+    fn promised_constant(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        callee: t::Callee,
+        default: bool,
+    ) -> t::Expr {
+        let term = |kind| t::Expr {
+            node: t::NodeId(name.index()),
+            ty: ret,
+            role: t::Role::Term,
+            kind,
+        };
+        let mut constant = term(t::ExprKind::Call {
+            callee,
+            args: Vec::new(),
+            needs: Vec::new(),
+        });
+        if default {
+            constant = term(t::ExprKind::Unfold {
+                call: Box::new(constant),
+            });
+        }
+        constant
+    }
+
+    /// `snap!(value)`, for a value of type `ty`.
+    fn snapshot(&mut self, ty: t::TyId, value: t::Expr) -> t::Expr {
+        t::Expr {
+            node: value.node,
+            ty: self.intern(t::Ty::Snap(ty)),
+            role: t::Role::Term,
+            kind: t::ExprKind::Snap(Box::new(value)),
+        }
+    }
+
+    /// A local for the result of a function that gives a constant's value,
+    /// and its promise, given the constant for proofs or its snapshot.
+    fn promise(
+        &mut self,
+        name: Node<'a>,
+        ret: t::TyId,
+        constant: t::Expr,
+    ) -> (t::LocalId, t::Give) {
+        let result = self.declare(name, "value", ret, false);
+        let mut value = t::Expr {
+            node: t::NodeId(name.index()),
+            ty: ret,
+            role: t::Role::Term,
+            kind: t::ExprKind::Local(result),
+        };
+        if matches!(constant.kind, t::ExprKind::Snap(_)) {
+            value = self.snapshot(ret, value);
+        }
+        let equation = t::Expr {
+            node: t::NodeId(name.index()),
+            ty: self.intern(t::Ty::Prop),
+            role: t::Role::Prop,
+            kind: t::ExprKind::LogicOp {
+                op: t::LogicOp::StrictEq,
+                args: vec![value, constant],
+            },
+        };
+        let id = t::TermId(self.terms.len() as u32);
+        self.terms.push(equation);
+        let ty = self.intern(t::Ty::Proof(id));
+        let promise = t::Give {
+            local: self.declare(name, "_", ty, false),
+            ty,
+            at_release: false,
+        };
+        (result, promise)
     }
 
     fn gives(&mut self, decl: Node<'a>, f: &'a FnSig) -> R<Vec<t::Give>> {
@@ -2611,23 +2896,23 @@ impl<'a> Emit<'a> {
 
     /// The logical parameters among `generics`, in order, each declared a
     /// local at its type: an opaque one (`k: Lifetime`) at its index type,
-    /// another (`prior: Asset<C>`) at its type in `logical_tys`, where
+    /// another (`prior: Asset<C>`) at its type in `generic_tys`, where
     /// they are given.
     fn logical_indices(
         &mut self,
         decl: Node<'_>,
         generics: &[crate::items::Generic],
-        logical_tys: &[Option<crate::ty::Ty>],
+        generic_tys: &[Option<crate::ty::Ty>],
     ) -> R<Vec<t::LogicalParam>> {
         let mut out = Vec::new();
         for (i, g) in generics.iter().enumerate() {
             if g.kind != GenericKind::Logical {
                 continue;
             }
-            let (ty, opaque) = match (g.opaque_index, logical_tys.get(i).copied().flatten()) {
+            let (ty, opaque) = match (g.opaque_index, generic_tys.get(i).copied().flatten()) {
                 (Some(item), _) => (self.opaque_ty(decl, item)?, true),
                 (None, Some(ty)) => (self.ty(decl, ty)?, false),
-                (None, None) if logical_tys.is_empty() => continue,
+                (None, None) if generic_tys.is_empty() => continue,
                 (None, None) => {
                     return unsupported(decl, "a declaration with a logical index parameter");
                 }
@@ -2733,6 +3018,7 @@ impl<'a> Emit<'a> {
                 logical: false,
                 maybe_foreign: false,
                 r#const: false,
+                of: None,
             });
             aliases.push((id, param));
         }
@@ -2745,7 +3031,7 @@ impl<'a> Emit<'a> {
     fn type_params(
         &mut self,
         decl: Node<'_>,
-        generics: &[crate::items::Generic],
+        (generics, generic_tys): (&[crate::items::Generic], &[Option<Ty>]),
         bounds: &[crate::items::TraitApplication],
         self_ty: Option<crate::ty::Ty>,
         logical_ok: bool,
@@ -2766,9 +3052,13 @@ impl<'a> Emit<'a> {
             if g.kind == GenericKind::Logical {
                 return unsupported(decl, "a declaration with a logical parameter");
             }
-            if g.kind == GenericKind::Const && !g.counts {
-                return unsupported(decl, "a const parameter of another type than `usize`");
-            }
+            let of = match generic_tys.get(i).copied().flatten() {
+                Some(of) if g.kind == GenericKind::Const => Some(self.ty(decl, of)?),
+                None if g.kind == GenericKind::Const && !g.counts => {
+                    return unsupported(decl, "a const parameter of another type than `usize`");
+                }
+                _ => None,
+            };
             let default = match self.sigs.default_of(self.file, g) {
                 Some(ty) => Some(self.ty(decl, ty)?),
                 None => None,
@@ -2784,6 +3074,7 @@ impl<'a> Emit<'a> {
                 maybe_foreign: self_ty
                     .is_some_and(|t| crate::objects::may_stand_for(self.sigs, t, i as u32)),
                 r#const: g.kind == GenericKind::Const,
+                of,
             });
         }
         for b in bounds {
@@ -3085,7 +3376,7 @@ impl<'a> Emit<'a> {
                 }));
                 continue;
             }
-            let Some(Some(lt)) = sig.logical_tys.get(i) else {
+            let Some(Some(lt)) = sig.generic_tys.get(i) else {
                 return unsupported(n, "a call of a function with a logical index parameter");
             };
             let ty = self.ty_with(n, *lt, &all)?;
@@ -3426,10 +3717,88 @@ impl<'a> Emit<'a> {
         } else {
             a
         };
-        if self.place_expr(inner) {
-            self.expr(inner)
-        } else {
-            self.value(inner)
+        match self.read_place(inner)? {
+            Some(place) => Ok(place),
+            None => self.value(inner),
+        }
+    }
+
+    /// The place that an index, a range, a length or a shared borrow reads:
+    /// `n`, or, where `n` is a constant or a part of one, its place in the
+    /// compiled program, so that reading one element of a table does not
+    /// copy the table (`const.use`). `None` where `n` is another value.
+    fn read_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        if self.place_expr(n) {
+            return self.expr(n).map(Some);
+        }
+        self.constant_place(n)
+    }
+
+    fn constant_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let kind = match n.kind() {
+            K::ParenExpr => {
+                return match n.children().find(|c| !c.is_token()) {
+                    Some(inner) => self.constant_place(inner),
+                    None => Ok(None),
+                };
+            }
+            // elaboration keeps the value of a const parameter in a temporary
+            K::PathExpr
+                if let Some(Def::Local(l)) = self.def_of_path(n)
+                    && self.const_name(l.decl).is_some() =>
+            {
+                return self.expr(n).map(Some);
+            }
+            K::PathExpr if self.names_constant(n) => {
+                let value = self.expr(n)?;
+                // a number is no table, and a constant with parts that this
+                // module does not see is made by a call
+                if matches!(value.kind, t::ExprKind::Lit(_) | t::ExprKind::Call { .. }) {
+                    return Ok(None);
+                }
+                t::ExprKind::Constant(Box::new(value))
+            }
+            K::FieldExpr => {
+                let (base, field) = self.field_step(n)?;
+                let Some(base) = self.constant_place(base)? else {
+                    return Ok(None);
+                };
+                t::ExprKind::Field {
+                    base: Box::new(base),
+                    field,
+                }
+            }
+            _ => return Ok(None),
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(Some(self.node_expr(n, ty, kind)))
+    }
+
+    /// Whether `n` is a constant or a const parameter, or a field of one.
+    fn part_of_constant(&self, n: Node<'_>) -> bool {
+        match n.kind() {
+            K::PathExpr => {
+                self.names_constant(n)
+                    || matches!(self.def_of_path(n), Some(Def::Local(l)) if self.const_name(l.decl).is_some())
+            }
+            K::FieldExpr | K::ParenExpr => {
+                self.base(n).is_some_and(|base| self.part_of_constant(base))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the path `n` names a constant: an item, or an
+    /// implementation's.
+    fn names_constant(&self, n: Node<'_>) -> bool {
+        match self.variant_def(n) {
+            Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
+            Some(Def::Member) => {
+                let reader = crate::items::Reader::new(self.resolved);
+                let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                cx.member(self.file, n).is_some()
+            }
+            _ => false,
         }
     }
 
@@ -3520,6 +3889,8 @@ impl<'a> Emit<'a> {
                 | K::TraitItem
                 | K::ImplItem
                 | K::TypeItem
+                | K::ConstItem
+                | K::StaticItem
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}
@@ -3846,7 +4217,7 @@ impl<'a> Emit<'a> {
                         variant: self.variant_of(p, ty)?.0,
                         fields: Vec::new(),
                     },
-                    Some(Def::Item(id)) => t::PatKind::Lit(self.constant(p, id)?),
+                    Some(Def::Item(_)) => t::PatKind::Lit(self.constant(p)?),
                     _ => self.binding(name, pat_ty)?,
                 }
             }
@@ -3927,6 +4298,9 @@ impl<'a> Emit<'a> {
                         .collect(),
                     rest: false,
                 }
+            }
+            K::PathPat if !matches!(self.variant_def(p), Some(Def::Variant(..))) => {
+                t::PatKind::Lit(self.constant(p)?)
             }
             K::TupleStructPat | K::PathPat => {
                 let (name, arity) = self.variant_of(p, ty)?;
@@ -4065,10 +4439,10 @@ impl<'a> Emit<'a> {
     }
 
     /// The value of a constant a pattern names (`ops.pat.const`).
-    fn constant(&mut self, at: Node<'a>, id: ItemId) -> R<t::Lit> {
+    fn constant(&mut self, at: Node<'a>) -> R<t::Lit> {
         let reader = crate::items::Reader::new(self.resolved);
-        crate::constants::const_value(&reader, self.sigs, id)
-            .ok()
+        crate::constants::pattern_value(&reader, self.sigs, self.file, at)
+            .and_then(Result::ok)
             .and_then(|value| literal(&value))
             .ok_or_else(|| Unsupported::new(at.index(), "a constant whose value is not a literal"))
     }
@@ -4108,7 +4482,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(values), Kind::Array(elem, _)) => {
                 t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
             }
-            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+            (ConstValue::Repeat(value, _), Kind::Array(elem, _)) => {
                 let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4150,9 +4524,105 @@ impl<'a> Emit<'a> {
                     _ => return Err(wrong()),
                 }
             }
+            (ConstValue::Text(text), Kind::Str) => t::ExprKind::Lit(t::Lit::Str(text.clone())),
+            (
+                ConstValue::Placed(_, len) | ConstValue::Static(_, len),
+                Kind::Std(Std::Static, target),
+            ) => {
+                let target = self.view.list(target)[0];
+                let to = self.handle_to(at, value, (target, *len), scope)?;
+                t::ExprKind::Handle(Box::new(to))
+            }
             _ => t::ExprKind::Lit(literal(value).ok_or_else(wrong)?),
         };
         Ok(self.node_expr(at, id, kind))
+    }
+
+    /// What the handle `value` leads to, a value of the type `target`, or
+    /// an array of `len` elements where that is a slice
+    /// (`types.static.form`).
+    fn handle_to(
+        &mut self,
+        at: Node<'_>,
+        value: &ConstValue,
+        (target, len): (Ty, Option<u64>),
+        scope: Option<&Application<'_>>,
+    ) -> R<t::Expr> {
+        let wrong = || Unsupported::new(at.index(), "a handle to this value");
+        // a type parameter of the declaration that the handle is a part of
+        if let (Kind::Param(i), Some(applied)) = (self.view.kind(target), scope) {
+            let target = applied.args[i as usize];
+            return self.handle_to(at, value, (target, len), applied.outer);
+        }
+        let known = scope.map(|applied| applied.known.as_slice());
+        let (ty, elem) = match (self.view.kind(target), len) {
+            (Kind::Slice(elem), Some(len)) => {
+                let of = self.ty_in(at, elem, known)?;
+                let array = t::Ty::Array {
+                    elem: of,
+                    len: t::LenKey::Lit(len),
+                };
+                (self.intern(array), Some(elem))
+            }
+            _ => (self.ty_in(at, target, known)?, None),
+        };
+        let value = match value {
+            ConstValue::Static(id, _) => {
+                let path = self.path(item_path(self.resolved, self.sigs, *id));
+                return Ok(self.node_expr(at, ty, t::ExprKind::Static(path)));
+            }
+            ConstValue::Placed(value, _) => value,
+            _ => return Err(wrong()),
+        };
+        let Some(elem) = elem else {
+            return self.constant_expr(at, value, target, scope);
+        };
+        let kind = match &**value {
+            ConstValue::Array(values) => t::ExprKind::Array(
+                (values.iter())
+                    .map(|v| self.constant_expr(at, v, elem, scope))
+                    .collect::<R<_>>()?,
+            ),
+            ConstValue::Repeat(value, _) => {
+                let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
+                    return Err(wrong());
+                };
+                t::ExprKind::Repeat {
+                    value: Box::new(self.constant_expr(at, value, elem, scope)?),
+                    len,
+                }
+            }
+            _ => return Err(wrong()),
+        };
+        Ok(self.node_expr(at, ty, kind))
+    }
+
+    /// What evaluates constant expressions of this body.
+    fn within<'e>(
+        &'e self,
+        reader: &'e crate::items::Reader<'a>,
+    ) -> crate::constants::Within<'e, 'a> {
+        crate::constants::Within {
+            reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        }
+    }
+
+    /// The handle that the expression `n` forms (`types.static.form`).
+    fn handle(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let ty = self.body.exprs.get(&n.index()).copied();
+        let ty = ty.ok_or_else(|| Unsupported::new(n.index(), "a handle of an unknown type"))?;
+        let Kind::Std(Std::Static, target) = self.view.kind(ty) else {
+            return unsupported(n, "a handle of another type");
+        };
+        let target = self.view.list(target)[0];
+        let reader = crate::items::Reader::new(self.resolved);
+        match self.within(&reader).handle(self.file, n, target) {
+            Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
+            _ => unsupported(n, "a handle to this value"),
+        }
     }
 
     /// The use of a constant as the expression `n` (`const.use`): its
@@ -4170,8 +4640,9 @@ impl<'a> Emit<'a> {
             if let Some(value) = literal(value) {
                 return Ok(t::ExprKind::Lit(value));
             }
+            // no call is recorded for a constant's name in logical code
             if let Some(&ty) = self.body.exprs.get(&n.index())
-                && self.sees(value, ty)
+                && (self.sees(value, ty) || !self.body.calls.contains_key(&n.index()))
             {
                 return Ok(self.constant_expr(n, value, ty, None)?.kind);
             }
@@ -4179,6 +4650,11 @@ impl<'a> Emit<'a> {
         if !self.body.calls.contains_key(&n.index()) {
             return unsupported(n, "a constant whose value is not known");
         }
+        self.constant_call(n)
+    }
+
+    /// The call of a constant's function that the name `n` is.
+    fn constant_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         let (_, callee) = self.any_callee(n)?;
         Ok(t::ExprKind::Call {
             callee,
@@ -4190,6 +4666,11 @@ impl<'a> Emit<'a> {
     /// Whether this module sees every struct a constant of type `ty`
     /// builds (`perm.struct`).
     fn sees(&self, value: &ConstValue, ty: Ty) -> bool {
+        self.seen_from(module_path(self.resolved, self.file), value, ty)
+    }
+
+    /// `sees`, for the module `here`.
+    fn seen_from(&self, here: &[String], value: &ConstValue, ty: Ty) -> bool {
         let (values, types): (Vec<&ConstValue>, Vec<Ty>) = match (value, self.view.kind(ty)) {
             (ConstValue::Tuple(vs), Kind::Tuple(l)) => {
                 (vs.iter().collect(), self.view.list(l).to_vec())
@@ -4197,15 +4678,13 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(vs), Kind::Array(elem, _)) => {
                 (vs.iter().collect(), vec![elem; vs.len()])
             }
-            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Repeat(v, _), Kind::Array(elem, _)) => (vec![v], vec![elem]),
             (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
                 vs.iter().collect(),
                 self.sigs.adts[&item].variants[*i as usize].payload.clone(),
             ),
             (ConstValue::Struct(fs), Kind::Adt(item, _)) => {
                 let adt = &self.sigs.adts[&item];
-                let world = &self.resolved.world;
-                let here = &world.module(world.file(self.file).module).path;
                 if sealed_scope(self.resolved, adt).is_some_and(|scope| !here.starts_with(scope)) {
                     return false;
                 }
@@ -4214,10 +4693,15 @@ impl<'a> Emit<'a> {
                     .filter_map(|(name, v)| Some((v, ty(name)?)))
                     .unzip()
             }
+            // what a handle leads to is not built here
+            (ConstValue::Placed(..) | ConstValue::Static(..), _) => return true,
             // a type parameter's value is not looked into
             _ => return literal(value).is_some(),
         };
-        values.iter().zip(types).all(|(v, t)| self.sees(v, t))
+        values
+            .iter()
+            .zip(types)
+            .all(|(v, t)| self.seen_from(here, v, t))
     }
 
     /// An end of a range pattern: a literal or a constant.
@@ -4230,22 +4714,7 @@ impl<'a> Emit<'a> {
                 };
                 self.lit_token(e, tok, negated)
             }
-            K::IdentPat | K::PathPat => {
-                let name = e
-                    .children()
-                    .filter(|c| matches!(c.kind(), K::Ident | K::PathSeg))
-                    .last();
-                let tok = match name {
-                    Some(n) if n.kind() == K::PathSeg => {
-                        n.children().filter(|c| c.kind() == K::Ident).last()
-                    }
-                    other => other,
-                };
-                match tok.and_then(|t| self.def_at(t)) {
-                    Some(Def::Item(id)) => self.constant(e, id),
-                    _ => unsupported(e, "a range end that is not a constant"),
-                }
-            }
+            K::IdentPat | K::PathPat => self.constant(e),
             _ => unsupported(e, "a range end that is not a literal or a constant"),
         }
     }
@@ -4545,6 +5014,16 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// A part of a constant that holds a proof (`const.proof`), as its
+    /// value. None if a proof is in that too: it is written there, or in
+    /// another constant, whose function gives it.
+    fn computed_part(&mut self, n: Node<'a>) -> Option<R<t::Expr>> {
+        let ty = *self.body.exprs.get(&n.index())?;
+        let reader = crate::items::Reader::new(self.resolved);
+        let value = self.within(&reader).value(self.file, n, ty).ok()?;
+        (!value.holds_proof()).then(|| self.constant_expr(n, &value, ty, None))
+    }
+
     /// An expression read for its value: a place is read by a move or a
     /// copy.
     fn value(&mut self, n: Node<'a>) -> R<t::Expr> {
@@ -4567,6 +5046,11 @@ impl<'a> Emit<'a> {
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
             return self.value(inner);
+        }
+        if self.computed
+            && let Some(value) = self.computed_part(n)
+        {
+            return value;
         }
         if [&self.body.models, &self.body.to_int]
             .iter()
@@ -4663,6 +5147,9 @@ impl<'a> Emit<'a> {
 
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return false;
+        }
         match n.kind() {
             K::Lit => n
                 .child(K::Str)
@@ -4674,7 +5161,12 @@ impl<'a> Emit<'a> {
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
             K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => {
+            // an element of a constant is read in place, and a whole
+            // constant or a field of one is a value
+            K::IndexExpr => self
+                .base(n)
+                .is_some_and(|base| self.place_expr(base) || self.part_of_constant(base)),
+            K::FieldExpr | K::ParenExpr | K::ByExpr => {
                 self.base(n).is_some_and(|base| self.place_expr(base))
             }
             // an accessor's result is a place (`fn.accessor`)
@@ -4913,6 +5405,9 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return self.handle(n);
+        }
         if (n.kind() == K::ClosureExpr && self.is_proof(n))
             || n.kind() == K::WitnessExpr
             || self.matches_proof(n)
@@ -5037,14 +5532,18 @@ impl<'a> Emit<'a> {
                     // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let sigs = self.sigs;
-                        let named =
-                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
-                        let Some((imp, k)) = named else {
-                            return unsupported(n, "this name as a value");
-                        };
-                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
-                        self.constant_use(n, value)?
+                        let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                        match cx.member(self.file, n) {
+                            Some(constant) => {
+                                let value = crate::constants::associated_value(cx, &constant);
+                                self.constant_use(n, value)?
+                            }
+                            // a trait's, of a type that only a use fixes
+                            None if self.body.calls.contains_key(&n.index()) => {
+                                self.constant_call(n)?
+                            }
+                            None => return unsupported(n, "this name as a value"),
+                        }
                     }
                     Some(Def::Variant(id, v)) => {
                         let variant = self.enum_variant(n, id, v)?;
@@ -5087,6 +5586,10 @@ impl<'a> Emit<'a> {
                 }
             }
             K::DerefExpr | K::Dot | K::LBracket => self.step(n)?,
+            // `<S as Tr>::NAME` (`const.trait`)
+            K::QualifiedExpr if self.body.calls.contains_key(&n.index()) => {
+                self.constant_call(n)?
+            }
             K::MatchExpr => {
                 let kind = self.match_expr(n)?;
                 self.branches_pass_on(n.index(), &kind);
@@ -5461,15 +5964,7 @@ impl<'a> Emit<'a> {
         };
         // a value that is no operation is moved to a type with equal
         // logical arguments (`logic.transport`)
-        let through = {
-            let mut t = e;
-            while t.kind() == K::ParenExpr
-                && let Some(inner) = t.children().find(|c| !c.is_token())
-            {
-                t = inner;
-            }
-            t
-        };
+        let through = through_parens(e);
         if !crate::check::operation(through) {
             let value = self.value(e)?;
             let written = if p.kind() == K::TupleExpr {
@@ -7904,11 +8399,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "an index of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
+        let Some(base) = self.read_place(base)? else {
             return unsupported(n, "an index of a value that is not a place");
-        }
+        };
         Ok(t::ExprKind::Index {
-            base: Box::new(self.expr(base)?),
+            base: Box::new(base),
             index: Box::new(self.value(index)?),
             via,
             proof: None,
@@ -7923,11 +8418,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "a range of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
-            return unsupported(n, "a range of a value that is not a place");
-        }
         let (start, end) = range_ends(range)?;
-        let base = Box::new(self.expr(base)?);
+        let Some(base) = self.read_place(base)? else {
+            return unsupported(n, "a range of a value that is not a place");
+        };
+        let base = Box::new(base);
         let start = start.map(|e| self.value(e).map(Box::new)).transpose()?;
         let mut end = end.map(|e| self.value(e)).transpose()?;
         if range.child(K::DotDotEq).is_some() {
@@ -7963,11 +8458,11 @@ impl<'a> Emit<'a> {
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(recv) = self.builtin_len(n) {
-            if !self.place_expr(recv) {
+            let Some(base) = self.read_place(recv)? else {
                 return unsupported(n, "the length of a value that is not a place");
-            }
+            };
             return Ok(t::ExprKind::Len {
-                base: Box::new(self.expr(recv)?),
+                base: Box::new(base),
             });
         }
         let recv = n
@@ -8283,7 +8778,8 @@ pub fn emit_prop(
     if sig.generics.iter().any(|g| g.kind != GenericKind::Type) {
         return unsupported(decl, "a proposition with a logical parameter in `<..>`");
     }
-    let (type_params, wheres) = e.type_params(decl, &sig.generics, &sig.bounds, None, true)?;
+    let (type_params, wheres) =
+        e.type_params(decl, (&sig.generics, &[]), &sig.bounds, None, true)?;
     if !wheres.is_empty() {
         return unsupported(
             decl,
@@ -8423,13 +8919,14 @@ pub fn emit_adt(
         &adt.generics,
         adt.file,
     );
+    e.generic_tys = &adt.generic_tys;
     e.extra = Some(&extra);
     e.assumed = &adt.bounds;
     let path = e.path(item_path(resolved, sigs, item));
     // its logical parameters, opaque keys (`types.logical.opaque`) and
     // others (`types.param.index`): locals first, which the field types
     // may name
-    let mut indices = e.logical_indices(decl, &adt.generics, &adt.logical_tys)?;
+    let mut indices = e.logical_indices(decl, &adt.generics, &adt.generic_tys)?;
     for index in &adt.indices {
         let token = file.parsed.tree.node(index.decl);
         let ty = e.ty(token, index.ty)?;
@@ -8443,7 +8940,13 @@ pub fn emit_adt(
     }
     // each parameter with the bounds whose receiver it is (`Asset<C:
     // Charter>`); a bound on another type has no place in a type's tree
-    let (mut type_params, wheres) = e.type_params(decl, &adt.generics, &adt.bounds, None, true)?;
+    let (mut type_params, wheres) = e.type_params(
+        decl,
+        (&adt.generics, &adt.generic_tys),
+        &adt.bounds,
+        None,
+        true,
+    )?;
     if Some(adt.item) == sigs.foreign_adt {
         type_params.iter_mut().for_each(|p| p.maybe_foreign = true);
     }
@@ -8582,22 +9085,33 @@ pub(crate) fn sealed_scope<'r>(
     resolved: &'r Resolved,
     adt: &crate::items::AdtSig,
 ) -> Option<&'r [String]> {
-    use proverb_resolve::Vis;
-    let world = &resolved.world;
-    let path = &world.module(world.file(adt.file).module).path;
+    let path = module_path(resolved, adt.file);
     let depth = adt
         .fields
         .iter()
         .map(|f| f.vis)
-        .chain(std::iter::once(world.item(adt.item).vis))
-        .filter_map(|vis| match vis {
-            Vis::Public => None,
-            Vis::File | Vis::Module => Some(path.len()),
-            Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
-            Vis::Package => Some(path.len().min(1)),
-        })
+        .chain(std::iter::once(resolved.world.item(adt.item).vis))
+        .filter_map(|vis| depth(vis, path))
         .max()?;
     Some(&path[..depth.min(path.len())])
+}
+
+/// The path of the module that `file` belongs to.
+fn module_path(resolved: &Resolved, file: FileId) -> &[String] {
+    let world = &resolved.world;
+    &world.module(world.file(file).module).path
+}
+
+/// How much of the module path `path` names the module that sees what is
+/// declared there with the visibility `vis`, or nothing if every module does.
+fn depth(vis: proverb_resolve::Vis, path: &[String]) -> Option<usize> {
+    use proverb_resolve::Vis;
+    match vis {
+        Vis::Public => None,
+        Vis::File | Vis::Module => Some(path.len()),
+        Vis::Ancestor(up) => Some(path.len().saturating_sub(up)),
+        Vis::Package => Some(path.len().min(1)),
+    }
 }
 
 /// Whether a declaration implements `Drop`.
@@ -9098,6 +9612,22 @@ fn mentions_component(view: &View<'_>, t: Ty, depth: u32, r: u32) -> bool {
 
 /// A part of a written result list: the part, its name and its type.
 type ResultPart<'a> = (Node<'a>, Option<Node<'a>>, Option<Node<'a>>);
+
+/// The name of the constant whose value `f`, declared at `decl`, gives, if
+/// proofs read that from a function of its own (`const.trait`,
+/// `const.proof`).
+fn valued_constant<'a>(f: &FnSig, decl: Node<'a>) -> Option<Node<'a>> {
+    decl.child(K::Ident).filter(|name| match f.constant {
+        Some(_) => !f.logic,
+        None => name.index() == f.node || is_default(f, decl),
+    })
+}
+
+/// Whether `f` gives the value that a trait has for the constant that
+/// `decl` declares (`const.trait`).
+fn is_default(f: &FnSig, decl: Node<'_>) -> bool {
+    (decl.child(K::Const)).is_some_and(|word| word.index() == f.node)
+}
 
 struct Results {
     logical: Vec<t::LocalId>,

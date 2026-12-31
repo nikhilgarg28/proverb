@@ -43,6 +43,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Box", "boxed"),
     ("Malloc", "alloc"),
     ("Ptr", "mem"),
+    ("Static", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),
     ("Copy", "marker"),
@@ -112,6 +113,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("char", "prim", Standing::Type),
     ("str", "prim", Standing::Type),
     ("Ptr", "mem", Standing::Type),
+    // a handle to a value in the compiled program (`types.static`)
+    ("Static", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
     // the class of types whose values may be used on every thread (`types.class.send`)

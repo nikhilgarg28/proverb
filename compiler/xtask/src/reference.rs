@@ -148,10 +148,20 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of these topics are packages of one file
-    for topic in ["deref", "projected-bounds"] {
+    // The examples of these topics are packages of one file. Left out are
+    // those about constants that wait for a later step of RFC 0138, and one
+    // whose error the compiler finds after the stage compared here.
+    let pending = root.join("compiler/crates/driver/tests/constants_pending.txt");
+    let pending = fs::read_to_string(pending).unwrap_or_default();
+    for topic in ["constants", "deref", "projected-bounds"] {
         let topic = root.join("litmus-packages").join(topic);
         for path in repo::files(&topic, "json") {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            if topic.ends_with("constants")
+                && (pending.lines().any(|l| l == file) || file.starts_with("cycle-size-of-itself."))
+            {
+                continue;
+            }
             let case: serde_json::Value =
                 serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
                     .unwrap_or_default();
@@ -507,6 +517,23 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
     out
 }
 
+/// A const argument in the written form both sides use.
+fn value_text(value: &proverb_typed::Data) -> String {
+    use proverb_typed::Data;
+    let all = |parts: &[Data]| parts.iter().map(value_text).collect::<Vec<_>>().join(", ");
+    match value {
+        Data::Int(n) => n.clone(),
+        Data::Bool(b) => b.to_string(),
+        Data::Char(c) => format!("char {c}"),
+        Data::Str(text) => format!("{text:?}"),
+        Data::Tuple(parts) => format!("({})", all(parts)),
+        Data::Array(parts) => format!("[{}]", all(parts)),
+        Data::Repeated(part) => format!("[{}; _]", value_text(part)),
+        Data::Handle(to) => format!("&{}", value_text(to)),
+        Data::Slice { len, data } => format!("&{len} {}", value_text(data)),
+    }
+}
+
 /// A type in the written form both sides use.
 fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
     let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
@@ -589,6 +616,10 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             format!("{word} {}", ty_text(v, w, t))
         }
         Kind::Numeral(n) => n.to_string(),
+        Kind::Value(of, form, parts) => {
+            let value = value_text(&proverb_types::const_data(v, of, form, parts));
+            format!("{} {value}", ty_text(v, w, of))
+        }
         Kind::ValueParam(i) => format!("param{i}"),
         Kind::FieldParam(i) => format!("field{i}"),
         Kind::Component(d, i) => format!("component{d}.{i}"),
@@ -631,7 +662,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
         // the reference reads no run-time constant's initializer, nor the
         // function the compiler makes of one with parts
         let made_of_constant =
-            !f.logic && w.file(f.file).parsed.tree.node(f.node).kind().name() == "ConstItem";
+            !f.logic && (w.file(f.file).parsed.tree.node(f.node).constant_named()).is_some();
         if made_of_constant {
             continue;
         }

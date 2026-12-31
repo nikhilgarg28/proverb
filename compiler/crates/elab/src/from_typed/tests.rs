@@ -1185,6 +1185,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
     f.type_params = vec![t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1225,6 +1226,7 @@ fn generic_opt() -> t::TypedDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
+                of: None,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
@@ -1280,6 +1282,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
     f.type_params = vec![t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1314,6 +1317,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     let param = t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1409,6 +1413,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
     f.type_params = vec![t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1429,6 +1434,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
     f.type_params = vec![t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1543,6 +1549,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let param = t::TyParam {
         name: "T".into(),
         r#const: false,
+        of: None,
         bounds: vec![],
         default: None,
         maybe_linear: false,
@@ -1651,6 +1658,7 @@ fn generic_choice() -> t::TypedDecl {
             type_params: vec![t::TyParam {
                 name: "T".into(),
                 r#const: false,
+                of: None,
                 bounds: vec![],
                 default: None,
                 maybe_linear: false,
@@ -1972,6 +1980,7 @@ fn a_trait_and_its_implementation_reach_core() {
             type_params: vec![t::TyParam {
                 name: "Self".into(),
                 r#const: false,
+                of: None,
                 bounds: vec![t::TraitRef {
                     indices: vec![],
                     r#trait: size_trait,
@@ -2030,6 +2039,7 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            constants: vec![],
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -2567,6 +2577,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Impl(t::ImplDecl {
+            constants: vec![],
             indices: vec![],
             locals: vec![],
             type_params: vec![],
@@ -3181,6 +3192,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 type_params: vec![t::TyParam {
                     name: "A".into(),
                     r#const: false,
+                    of: None,
                     bounds: vec![],
                     default: None,
                     maybe_linear: false,
@@ -4289,6 +4301,7 @@ fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
         maybe_local: false,
         name: "T".into(),
         r#const: false,
+        of: None,
         logical: true,
         maybe_linear: false,
         copy: true,
@@ -4443,6 +4456,7 @@ fn a_parametric_logical_function_binds_its_level() {
         maybe_local: false,
         name: "A".into(),
         r#const: false,
+        of: None,
         logical: true,
         maybe_linear: false,
         copy: true,
@@ -4488,6 +4502,7 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         maybe_local: false,
         name: "A".into(),
         r#const: false,
+        of: None,
         logical: true,
         maybe_linear: false,
         copy: true,
@@ -4519,7 +4534,7 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
     let model = LogicalAdt {
         name: format!("{path}.model"),
         params: ["S", "K"].map(c::kernel::model_name).to_vec(),
-        numbers: Default::default(),
+        consts: Default::default(),
         snapshots: Default::default(),
         nested: false,
         ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],

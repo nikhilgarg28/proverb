@@ -12,6 +12,7 @@ use crate::items::{
 };
 use crate::ty::{Kind, Std, Store, Ty};
 use environment::{Environment, Evidence, Scope};
+pub(crate) use model::{Asked, Class};
 use proverb_resolve::{Def, FileId, ItemId, ItemKind};
 use proverb_syntax::hash::FastHasher;
 use proverb_syntax::{Kind as K, Node};
@@ -79,9 +80,11 @@ fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParame
         let counts = p.kind == GenericKind::Const;
         parameters.push(model::TypeParameter {
             name: parameter(trait_scope, index as u32),
-            copy: p.copy || counts,
-            discard: !p.maybe_linear,
-            send: !p.maybe_local,
+            asked: Asked {
+                copy: p.copy || counts,
+                literal: p.literal || counts,
+                ..asked(p)
+            },
         });
     }
     Ok(parameters)
@@ -189,6 +192,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 List::new(),
             ),
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
+            Kind::Value(ty, form, l) => {
+                let parts = (0..self.store.read_len(l)).map(|i| self.store.read_at(l, i));
+                let parts = std::iter::once(ty).chain(parts);
+                let parts = parts
+                    .map(|t| self.encode(t, trait_scope))
+                    .collect::<Result<_>>()?;
+                model::Ty::Apply(model::Data::Value(form), parts, List::new())
+            }
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
                     .map(|i| self.encode(self.store.read_at(l, i), trait_scope))
@@ -258,9 +269,13 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                     indices,
                 )
             }
-            Kind::Std(Std::Ptr, l) if self.store.read_len(l) == 1 => model::Ty::Ptr(Arc::new(
-                self.encode(self.store.read_at(l, 0), trait_scope)?,
-            )),
+            Kind::Std(s @ (Std::Ptr | Std::Static), l) if self.store.read_len(l) == 1 => {
+                let target = Arc::new(self.encode(self.store.read_at(l, 0), trait_scope)?);
+                match s {
+                    Std::Static => model::Ty::Static(target),
+                    _ => model::Ty::Ptr(target),
+                }
+            }
             Kind::Array(t, n) => model::Ty::Array(
                 Arc::new(self.encode(t, trait_scope)?),
                 Arc::new(self.encode(n, trait_scope)?),
@@ -391,7 +406,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
-        if logical || matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
+        if logical
+            || matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            )
+        {
             if path
                 .children()
                 .filter(|n| n.kind() == K::PathSeg)
@@ -600,9 +620,12 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 token: a.token,
                 indices,
                 // a logical value is copied and dropped freely
-                copy: a.copy || a.logical,
-                discard: a.discard || a.logical,
-                send: a.send,
+                asked: Asked {
+                    copy: a.copy || a.logical,
+                    discard: a.discard || a.logical,
+                    send: a.send,
+                    literal: false,
+                },
                 bounds,
             });
         }
@@ -801,7 +824,10 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             {
                 continue;
             }
-            if !matches!(std_name(def), Some(("Copy" | "Discard" | "Send", _, _))) {
+            if !matches!(
+                std_name(def),
+                Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
+            ) {
                 return Err("unrepresented data class requirement".into());
             }
         }
@@ -848,6 +874,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             fields,
             copy: a.copy,
             discard: !a.not_discard,
+            literal: a.literal,
             drops: self.own_drop(id)?,
             merged: a.merged,
             union: a.kind == AdtKind::Union,
@@ -945,6 +972,10 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
             match (data, &ts[..]) {
                 (model::Data::Arrow, &[a, b]) => Kind::Arrow(a, b),
                 (model::Data::Arrow, _) => return Err("wrong source arrow arity".into()),
+                (model::Data::Value(form), [ty, parts @ ..]) => {
+                    Kind::Value(*ty, *form, store.mk_list(parts))
+                }
+                (model::Data::Value(_), []) => return Err("a source value without a type".into()),
                 (model::Data::Item(id), _) => Kind::Adt(*id, store.mk_list(&ts)),
                 (model::Data::Tuple, _) => Kind::Tuple(store.mk_list(&ts)),
             }
@@ -1360,9 +1391,7 @@ pub(crate) fn scope_entry(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RequirementFailure {
     TypeArgument(usize),
-    Copy(usize),
-    Discard(usize),
-    Send(usize),
+    Class(usize, Class),
     Bound(usize),
     /// finding what meets the bound goes on too long
     Endless(usize),
@@ -1758,17 +1787,8 @@ pub(crate) fn parameter_requirements(
             if env.well_formed(t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));
             }
-            if p.copy || !p.maybe_linear {
-                let c = env.classes(t)?;
-                if p.copy && !c.copy {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Copy(*i)));
-                }
-                if !p.maybe_linear && !c.discard {
-                    return Ok(CallEvidence::Missing(RequirementFailure::Discard(*i)));
-                }
-            }
-            if !p.maybe_local && !env.send(t)? {
-                return Ok(CallEvidence::Missing(RequirementFailure::Send(*i)));
+            if let Some(class) = env.missing_class(asked(p), t)? {
+                return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
             }
         }
         if direct {
@@ -1849,34 +1869,14 @@ pub(crate) fn parameter_requirements(
     verdict
 }
 
-/// A class a type is asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Class {
-    Copy,
-    Discard,
-    Send,
-}
-
-/// Which of them it is asked for.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Asked {
-    pub copy: bool,
-    pub discard: bool,
-    pub send: bool,
-}
-
-/// The first of the asked classes that `t` is not known to have.
-fn missing_class(env: &mut Environment<'_>, t: &model::Ty, asked: Asked) -> Result<Option<Class>> {
-    if asked.copy || asked.discard {
-        let c = env.classes(t)?;
-        if asked.copy && !c.copy {
-            return Ok(Some(Class::Copy));
-        }
-        if asked.discard && !c.discard {
-            return Ok(Some(Class::Discard));
-        }
+/// The classes that a declaration's parameter asks of its argument.
+fn asked(p: &Generic) -> Asked {
+    Asked {
+        copy: p.copy,
+        discard: !p.maybe_linear,
+        send: !p.maybe_local,
+        literal: p.literal,
     }
-    Ok((asked.send && !env.send(t)?).then_some(Class::Send))
 }
 
 /// The class an implementation's associated value `ty` lacks of those its
@@ -1899,13 +1899,13 @@ pub(crate) fn associated_value_classes(
     let t = b.encode(ty, false)?;
     let checked = b
         .finish()
-        .and_then(|catalog| missing_class(&mut Environment::new(catalog, &context), &t, asked));
+        .and_then(|catalog| Environment::new(catalog, &context).missing_class(asked, &t));
     // The value may lead back to this implementation (`struct Node { next:
     // Option<Box<<Tree as Syntax>::Child, A>> }` as its `Child`), which is
     // valid only if the value has its classes.
     checked.or_else(|_| {
         let mut env = Environment::new(b.finish_unchecked()?, &context);
-        let missing = missing_class(&mut env, &t, asked)?;
+        let missing = env.missing_class(asked, &t)?;
         // that it leads back at ever larger types is an error of its own
         // (`gen.recursion`), and says nothing of its classes
         if env.too_large() {
@@ -1943,16 +1943,8 @@ pub(crate) fn default_requirements(
     if env.well_formed(&t).is_err() {
         return Ok(Some(RequirementFailure::TypeArgument(index)));
     }
-    let asked = Asked {
-        copy: p.copy,
-        discard: !p.maybe_linear,
-        send: !p.maybe_local,
-    };
-    match missing_class(&mut env, &t, asked)? {
-        Some(Class::Copy) => return Ok(Some(RequirementFailure::Copy(index))),
-        Some(Class::Discard) => return Ok(Some(RequirementFailure::Discard(index))),
-        Some(Class::Send) => return Ok(Some(RequirementFailure::Send(index))),
-        None => {}
+    if let Some(class) = env.missing_class(asked(p), &t)? {
+        return Ok(Some(RequirementFailure::Class(index, class)));
     }
     for (i, goal) in goals.iter().enumerate() {
         if env.evidence(goal).is_err() {

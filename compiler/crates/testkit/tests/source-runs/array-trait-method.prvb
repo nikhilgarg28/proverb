@@ -1,0 +1,27 @@
+//~ exit 42
+// An array and a slice have the methods of the traits that their types
+// implement. One implementation serves every length (`gen.impl.const`).
+trait Width {
+    fn width(&self) -> u32;
+}
+
+impl<const N: usize> Width for [u8; N] {
+    fn width(&self) -> u32 { if N == 4 { 10 } else { 1 } }
+}
+
+impl<const N: usize> Width for [u16; N] {
+    fn width(&self) -> u32 { 20 }
+}
+
+impl Width for [u32] {
+    fn width(&self) -> u32 { if self.len() == 2 { 12 } else { 2 } }
+}
+
+fn of_slice(xs: &[u32]) -> u32 { xs.width() }
+
+fn main() -> u32 {
+    let bytes = [0u8; 4];
+    let words = [0u16; 7];
+    let longs = [0u32; 2];
+    if bytes.width() == 10 && words.width() == 20 && of_slice(&longs.as_slice()) == 12 { 42 } else { 1 }
+}

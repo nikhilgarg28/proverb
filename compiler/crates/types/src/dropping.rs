@@ -53,7 +53,7 @@ fn walk<S: Store>(
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char | Kind::Str | Kind::Never => {
             Some(Ending::Free)
         }
-        Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(Ending::Free),
+        Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(Ending::Free),
         // logical values are copied and dropped freely
         k if k.logical() => Some(Ending::Free),
         Kind::Nat | Kind::LogicInt | Kind::Prop | Kind::Proof | Kind::Arrow(..) => {

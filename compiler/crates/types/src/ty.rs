@@ -144,6 +144,9 @@ pub enum Std {
     /// `Ptr<T>`: non-null, `Copy`, grants nothing (`types.ptr`), declared
     /// by rule in `std::mem` (`mod.std.builtin`)
     Ptr,
+    /// `Static<T>`: the address of a value in the compiled program
+    /// (`types.static`), `Copy`, declared by rule in `std::mem`
+    Static,
     /// `Snap<T>`: a snapshot of a `T` value (`logic.capture`), logical,
     /// distinct from its model `ModelOf<T>`.
     Snap,
@@ -153,13 +156,14 @@ impl Std {
     pub fn name(self) -> &'static str {
         match self {
             Std::Ptr => "Ptr",
+            Std::Static => "Static",
             Std::Snap => "Snap",
         }
     }
 
     pub fn params(self) -> usize {
         match self {
-            Std::Ptr | Std::Snap => 1,
+            Std::Ptr | Std::Static | Std::Snap => 1,
         }
     }
 }
@@ -217,6 +221,10 @@ pub enum Kind {
     /// (`types.arg.const`), an array's length included. Two are the same
     /// argument when they are the same number.
     Numeral(u64),
+    /// The value that an argument for a const parameter of another type than
+    /// `usize` is (`types.param.const.value`): its type, how it is made, and
+    /// its parts. Equal values are one argument (`types.arg.const.same`).
+    Value(Ty, Form, List),
     /// A logical constant named as a logical type argument
     /// (`const.logical`, `types.param.index`): `Grant<T, a, FULL>`. Two
     /// are the same argument when they name the same constant.
@@ -300,6 +308,22 @@ pub enum Kind {
     Entry(Ty, bool),
 }
 
+/// How the value of a const argument is made of its parts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Form {
+    /// an integer, `bool` or `char`: two numerals, the halves of its 128
+    /// bits, the low one first
+    Scalar,
+    /// a tuple, or an array whose elements are not all the same
+    Parts,
+    /// an array with one value at every index: that value
+    Repeated,
+    /// a text: a numeral for each byte
+    Text,
+    /// a handle: the value it leads to, an array where that is a slice
+    Handle,
+}
+
 /// A type binder's bound includes `?Discard`.
 pub const HIDDEN_LINEAR: u8 = 1;
 /// A type binder's bound includes `Copy`.
@@ -348,7 +372,7 @@ impl Kind {
 
     /// Whether every type this one is made of passes: `list` for a list of
     /// them, `one` for a single one.
-    fn parts_all(self, list: impl Fn(List) -> bool, one: impl Fn(Ty) -> bool) -> bool {
+    pub(crate) fn parts_all(self, list: impl Fn(List) -> bool, one: impl Fn(Ty) -> bool) -> bool {
         match self {
             Kind::Tuple(l)
             | Kind::Adt(_, l)
@@ -356,7 +380,7 @@ impl Kind {
             | Kind::Hidden(l, _)
             | Kind::Trait(_, l) => list(l),
             Kind::Associated(_, _, l, own) => list(l) && list(own),
-            Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) => list(l) && one(ty),
+            Kind::Any(l, ty) | Kind::FnPtr(l, ty, _) | Kind::Value(ty, _, l) => list(l) && one(ty),
             Kind::FieldOf(_, _, ty)
             | Kind::KeyPart(ty, _)
             | Kind::Slice(ty)
@@ -571,6 +595,7 @@ impl Interner {
                 | Kind::Unknown
                 | Kind::Error
                 | Kind::Numeral(_)
+                | Kind::Value(..)
                 | Kind::ValueParam(_)
                 | Kind::FieldParam(_)
                 | Kind::Component(..)
@@ -632,6 +657,10 @@ impl<'g> Types<'g> {
     /// Types over `global`, adding to the local types of a body.
     pub fn with_local(global: &'g Interner, local: Interner) -> Types<'g> {
         Types { global, local }
+    }
+
+    pub fn local(&self) -> &Interner {
+        &self.local
     }
 
     pub fn into_local(self) -> Interner {
@@ -758,6 +787,11 @@ pub(crate) fn import_type(
         ),
         Kind::Hidden(l, flags) => Kind::Hidden(list(into, from, l, memo), flags),
         Kind::HiddenValue(t) => Kind::HiddenValue(import_type(into, from, t, memo)),
+        Kind::Value(t, form, l) => Kind::Value(
+            import_type(into, from, t, memo),
+            form,
+            list(into, from, l, memo),
+        ),
         Kind::FnPtr(l, r, ext) => Kind::FnPtr(
             list(into, from, l, memo),
             import_type(into, from, r, memo),
@@ -824,6 +858,8 @@ pub(crate) fn pointer_text(
 
 /// Where types are made: the declarations' interner, or a body's.
 pub trait Store {
+    /// These types as they are now, to read.
+    fn view(&self) -> View<'_>;
     fn mk(&mut self, kind: Kind) -> Ty;
     fn mk_list(&mut self, tys: &[Ty]) -> List;
     fn kind(&self, t: Ty) -> Kind;
@@ -1104,6 +1140,12 @@ pub trait Store {
 }
 
 impl Store for Interner {
+    fn view(&self) -> View<'_> {
+        View {
+            global: self,
+            local: self,
+        }
+    }
     fn mk(&mut self, kind: Kind) -> Ty {
         Interner::mk(self, kind)
     }
@@ -1127,6 +1169,9 @@ impl Store for Interner {
 }
 
 impl Store for Types<'_> {
+    fn view(&self) -> View<'_> {
+        Types::view(self)
+    }
     fn mk(&mut self, kind: Kind) -> Ty {
         Types::mk(self, kind)
     }

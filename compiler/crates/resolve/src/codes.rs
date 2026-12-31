@@ -32,6 +32,9 @@ pub const HIDDEN_NAMES: Code = Code(130);
 /// `const` on a type other than `Ptr`, or outside a C import block
 /// (`trust.import.types`).
 pub const CONST_MARK: Code = Code(131);
+/// A constant or a static in a block that names what the function around it
+/// decides, or a `static mut` there (`const.local`).
+pub const LOCAL_CONSTANT: Code = Code(132);
 /// An `import` of a language the compiler has no provider for
 /// (`mod.import.language`).
 pub const NO_PROVIDER: Code = Code(133);
@@ -87,6 +90,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_FORM,
     HIDDEN_NAMES,
     CONST_MARK,
+    LOCAL_CONSTANT,
     NO_PROVIDER,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,

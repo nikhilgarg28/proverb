@@ -1117,9 +1117,10 @@ impl Revisions {
                 );
                 named.push(header.named);
             }
-            // a local function's header is part of its enclosing function's
-            // text (`Place::Body`); these keep the older keys sound
-            for &index in &names.local_functions {
+            // the header of a function or a constant in a block is part of its
+            // enclosing function's text (`Place::Body`); these keep the older
+            // keys sound
+            for &index in names.local_functions.iter().chain(&names.local_constants) {
                 let decl = file.parsed.tree.node(index);
                 let mut header = Hasher::new();
                 project(
@@ -1423,10 +1424,8 @@ impl Revisions {
         let file = resolved.world.file(file_id);
         let root = file.parsed.tree.root();
         let full = || self.content(resolved, file_id, root);
-        if !resolved.files[file_id.0 as usize]
-            .local_functions
-            .is_empty()
-        {
+        let names = &resolved.files[file_id.0 as usize];
+        if !names.local_functions.is_empty() || !names.local_constants.is_empty() {
             return full();
         }
         let mut hash = Hasher::new();
@@ -1584,8 +1583,10 @@ pub(crate) struct CheckedBody {
     strategy_names: Vec<(u32, FnId)>,
     props: Vec<u32>,
     to_nat: Vec<u32>,
+    decides: Vec<u32>,
     models: Vec<u32>,
     to_int: Vec<u32>,
+    handles: Vec<u32>,
     prop_types: Vec<(u32, Vec<Ty>)>,
     unwritten: Vec<u32>,
     opened: Vec<crate::check::BodyOpened>,
@@ -1681,6 +1682,9 @@ pub(crate) fn encode_body(
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let decides = (body.decides.iter())
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
     let to_nat = body
         .to_nat
         .iter()
@@ -1693,6 +1697,11 @@ pub(crate) fn encode_body(
         .collect::<Option<Vec<_>>>()?;
     let to_int = body
         .to_int
+        .iter()
+        .map(|&index| node(index))
+        .collect::<Option<Vec<_>>>()?;
+    let handles = body
+        .handles
         .iter()
         .map(|&index| node(index))
         .collect::<Option<Vec<_>>>()?;
@@ -1869,8 +1878,10 @@ pub(crate) fn encode_body(
         strategy_names,
         props,
         to_nat,
+        decides,
         models,
         to_int,
+        handles,
         prop_types,
         unwritten,
         opened,
@@ -1909,8 +1920,10 @@ pub(crate) fn decode_body(
         strategy_names,
         props,
         to_nat,
+        decides,
         models,
         to_int,
+        handles,
         prop_types,
         unwritten,
         opened,
@@ -1959,9 +1972,11 @@ pub(crate) fn decode_body(
         .map(|(index, value)| Some((node(index)?, ty(value)?)))
         .collect::<Option<_>>()?;
     let props = props.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let decides = decides.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_nat = to_nat.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let models = models.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let to_int = to_int.into_iter().map(node).collect::<Option<Vec<_>>>()?;
+    let handles = handles.into_iter().map(node).collect::<Option<Vec<_>>>()?;
     let unwritten = unwritten
         .into_iter()
         .map(node)
@@ -2106,8 +2121,10 @@ pub(crate) fn decode_body(
         names: strategy_names,
         props,
         to_nat,
+        decides,
         models,
         to_int,
+        handles,
         prop_types,
         unwritten,
         opened,

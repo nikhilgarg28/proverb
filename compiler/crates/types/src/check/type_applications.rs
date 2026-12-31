@@ -19,6 +19,7 @@ impl Fcx<'_, '_> {
             | Kind::Nat
             | Kind::LogicInt
             | Kind::Numeral(_)
+            | Kind::Value(..)
             | Kind::Prop => return true,
             Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
             Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => return self.ground(t),
@@ -88,10 +89,16 @@ impl Fcx<'_, '_> {
         for i in 0..self.tys.len(list) {
             self.type_application(self.tys.at(list, i), span, visited);
         }
-        let Kind::Adt(id, _) = kind else { return };
         if self.diags.len() != before {
             return;
         }
+        let id = match kind {
+            Kind::Adt(id, _) => id,
+            Kind::Std(Std::Static, _) => {
+                return self.static_target(ty, self.tys.at(list, 0), span);
+            }
+            _ => return,
+        };
         crate::record::record(crate::record::Dep::Item(id));
         let Some(data) = self.cx.sigs.adts.get(&id) else {
             return;
@@ -138,9 +145,7 @@ impl Fcx<'_, '_> {
             return;
         };
         let (argument, requirement) = match failure {
-            Failure::Copy(i) => (actual[i], "Copy".to_owned()),
-            Failure::Discard(i) => (actual[i], "Discard".to_owned()),
-            Failure::Send(i) => (actual[i], "Send".to_owned()),
+            Failure::Class(i, class) => (actual[i], class.name().to_owned()),
             Failure::Bound(i) => (
                 goals[i].receiver,
                 self.cx.reader.item(goals[i].interface).name.clone(),
@@ -161,7 +166,7 @@ impl Fcx<'_, '_> {
             }
         };
         let lacks = match failure {
-            Failure::Send(_) => self.why_local(argument),
+            Failure::Class(_, crate::queries::Class::Send) => self.why_local(argument),
             _ => None,
         };
         let shown = self.show(argument);
@@ -178,6 +183,42 @@ impl Fcx<'_, '_> {
         self.report(d.noted(lacks));
     }
 
+    /// The value that a `Static<T>` leads to is written out when the program
+    /// is compiled: `T` is `Literal` (`types.static`).
+    fn static_target(&mut self, ty: Ty, target: Ty, span: Span) {
+        let Ok(Some(_)) = crate::queries::associated_value_classes(
+            &self.cx.reader,
+            self.cx.sigs,
+            &self.tys,
+            (self.f.file, &self.f.generics, &self.f.bounds),
+            target,
+            crate::queries::Asked {
+                literal: true,
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        let (shown, applied) = (self.show(target), self.show(ty));
+        let mut d = Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("`{shown}` is not `Literal`"),
+            span,
+            format!("`{applied}` requires `{shown}: Literal`"),
+        )
+        .note("a `Static` leads to a value that is written out when the program is compiled");
+        match self.tys.kind(target) {
+            Kind::Param(_) => d = d.help(format!("write the bound `{shown}: Literal`")),
+            Kind::Adt(id, _) if self.cx.sigs.adts.get(&id).is_some_and(|a| !a.literal) => {
+                d = d.help(format!(
+                    "write `#[derive(Literal)]` on the declaration of `{shown}`, if each of its parts can be written out"
+                ));
+            }
+            _ => {}
+        }
+        self.report(d);
+    }
+
     /// Each logical argument of a struct or enum type has the type its
     /// parameter declares, at the type's other arguments
     /// (`types.param.index`): a parameter or local named, or a numeral.
@@ -192,7 +233,7 @@ impl Fcx<'_, '_> {
             if g.kind != GenericKind::Logical {
                 continue;
             }
-            let Some(Some(declared)) = data.logical_tys.get(i) else {
+            let Some(Some(declared)) = data.generic_tys.get(i) else {
                 continue;
             };
             let expected = self.tys.subst(*declared, &actual);
@@ -205,7 +246,7 @@ impl Fcx<'_, '_> {
                     }
                     self.mk(Kind::Nat)
                 }
-                Kind::Param(j) => match self.f.logical_tys.get(j as usize) {
+                Kind::Param(j) => match self.f.generic_tys.get(j as usize) {
                     Some(Some(t)) => *t,
                     _ => continue,
                 },

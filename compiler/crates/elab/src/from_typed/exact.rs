@@ -134,7 +134,11 @@ impl Types<'_> {
     ) -> R<()> {
         let inside: Vec<t::TyId> = match self.d.ty(a) {
             t::Ty::Tuple(ts) | t::Ty::Dependent { parts: ts, .. } => ts.clone(),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Ptr(u) | t::Ty::Snap(u) => {
+            t::Ty::Array { elem: u, .. }
+            | t::Ty::Slice(u)
+            | t::Ty::Ptr(u)
+            | t::Ty::Static(u)
+            | t::Ty::Snap(u) => {
                 vec![*u]
             }
             t::Ty::Arrow { param, ret } => vec![*param, *ret],
@@ -218,6 +222,9 @@ impl Declared<'_, '_> {
                         c::terms::mk::var(st, &type_vars(name)[i])
                     }
                     c::Ty::Const { arg } if *x == q.name => k::len_term(st, arg),
+                    c::Ty::Value { r#type, arg } if *x == q.name => {
+                        c::values::value_term(st, r#type, arg)
+                    }
                     _ if *x == q.name => self.snapshot(st, u)?,
                     _ => return None,
                 };

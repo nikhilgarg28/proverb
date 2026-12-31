@@ -202,6 +202,9 @@ pub struct TyParam {
     /// (`types.param.const`). It has no bounds and no class of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub r#const: bool,
+    /// The type of a const parameter that is not a `usize`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<TyId>,
 }
 
 /// `Trait<T..>` as a bound or an implemented trait.
@@ -300,8 +303,9 @@ pub struct FnAttrs {
     pub c_abi: bool,
     /// The language item it is (`#[attr(Lang { item: .. })]`, std only).
     pub lang: Option<String>,
-    /// A logical constant (`const.logical`): a logic fn with no
-    /// parameters whose value logical code sees through, as a constant's.
+    /// A logical constant (`const.logical`), or what proofs see of a
+    /// constant: a logic fn with no parameters of its own whose value
+    /// logical code sees through.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub constant: bool,
     /// `open logic fn` (`logic.fn.open`): proof search sees its body.
@@ -642,6 +646,11 @@ pub struct ImplDecl {
     /// The values of the associated types with indices.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
+    /// The functions of the constants that it takes from its trait
+    /// (`const.trait`), each at its path, which `members` names: a call of
+    /// the function of the trait's default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<(PathId, FnDecl)>,
 }
 
 /// What an expression is in the logic's eyes.
@@ -668,7 +677,7 @@ impl Expr {
     /// call or aggregate. Even a place can invoke an indexer or accessor.
     pub fn may_emit(&self) -> bool {
         match &self.kind {
-            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Lit(_) | ExprKind::FnItem(_) | ExprKind::Handle(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
                 !matches!(place.kind, ExprKind::Local(_))
             }
@@ -932,6 +941,14 @@ pub enum ExprKind {
     Lit(Lit),
     Local(LocalId),
     Static(PathId),
+    /// A handle to a value of the compiled program (`types.static.form`):
+    /// to the static this names, or to the constant that it writes out. The
+    /// value of a handle to a slice is an array.
+    Handle(Box<Expr>),
+    /// The place in the compiled program of the constant that this writes
+    /// out, where a part of it is read or it is lent (`const.use`). It is
+    /// never written.
+    Constant(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..
@@ -1636,6 +1653,8 @@ pub enum Ty {
     },
     Slice(TyId),
     Ptr(TyId),
+    /// The address of a value in the compiled program (`types.static`).
+    Static(TyId),
     /// A struct, enum, union or `perm` (its declaration says which): its
     /// indices are terms, outside type identity.
     Adt {
@@ -1648,6 +1667,12 @@ pub enum Ty {
     /// arguments of a declaration where it has a const parameter. It is the
     /// type of nothing.
     Const(LenKey),
+    /// An argument for a const parameter of another type than `usize`, the
+    /// type `ty`. It is the type of nothing either.
+    Value {
+        ty: TyId,
+        arg: ValueKey,
+    },
     /// `<args[0] as Trait<args[1..]>>::Name`. An associated type with
     /// logical parameters (`A::Bound<{P}>`) has its index terms, outside
     /// type identity; at a call they are the callee's, read from its
@@ -1725,6 +1750,38 @@ pub enum IntTy {
 pub enum LenKey {
     Lit(u64),
     Param(String),
+}
+
+/// A const argument that is not a `usize`, as part of a type's identity: a
+/// value, or a const parameter by the name its `TyParam` has.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ValueKey {
+    Data(Data),
+    Param(String),
+}
+
+/// A value that stands in a type, of the type it is given with. Equal values
+/// are written alike (`types.arg.const.same`): an array of elements that are
+/// all the same is `Repeated`, and a handle has the value that it leads to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Data {
+    /// Decimal digits, as in [`Lit`].
+    Int(String),
+    Bool(bool),
+    Char(u32),
+    /// what a handle to a `str` leads to
+    Str(String),
+    Tuple(Vec<Data>),
+    Array(Vec<Data>),
+    Repeated(Box<Data>),
+    Handle(Box<Data>),
+    /// A handle to a slice, with the length of the array it leads to.
+    Slice {
+        len: u64,
+        data: Box<Data>,
+    },
 }
 
 /// A proof or a nonempty tuple consisting entirely of proofs has no

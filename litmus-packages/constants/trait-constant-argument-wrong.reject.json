@@ -10,9 +10,6 @@
     "path": "app/src/main.prvb",
     "contains": "expected `[u8; 16]`"
   },
-  "unparsed": {
-    "app/src/main.prvb": "a trait constant without a value awaits its grammar"
-  },
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
     "app/src/main.prvb": "trait Cipher { const BLOCK: usize; }\nstruct Aes {}\nimpl Cipher for Aes { const BLOCK: usize = 16; }\nfn pad<C: Cipher>(b: [u8; C::BLOCK]) -> [u8; C::BLOCK] { b }\nfn f(b: [u8; 32]) -> [u8; 32] { pad<Aes>(b) }\nfn main() {}\n"

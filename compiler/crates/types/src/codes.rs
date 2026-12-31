@@ -111,6 +111,15 @@ pub const NOT_LITERAL: Code = Code(262);
 pub const UNSIZED: Code = Code(263);
 /// `const.expr`: an initializer that is not a constant expression
 pub const NOT_CONSTANT: Code = Code(330);
+/// RFC 0138 `const.eval.order`: a constant or a static that needs its own
+/// value
+pub const CONSTANT_CIRCLE: Code = Code(337);
+/// RFC 0211 `types.param.const`: a const parameter of a type whose values
+/// can't tell two types apart
+pub const CONST_PARAMETER_TYPE: Code = Code(338);
+/// RFC 0138 `const.eval`: a value that takes too many bytes, in a program
+/// that is not built
+pub const NOT_BUILT: Code = Code(901);
 /// RFC 0080 `types.class.phantom`: `Phantom` derived for a type with a
 /// runtime part
 pub const PHANTOM_FIELD: Code = Code(264);
@@ -262,4 +271,6 @@ pub const ALL: &[Code] = &[
     OPEN_NAMES_HIDDEN,
     OPEN_DIFFERS,
     OPEN_MISPLACED,
+    CONSTANT_CIRCLE,
+    CONST_PARAMETER_TYPE,
 ];

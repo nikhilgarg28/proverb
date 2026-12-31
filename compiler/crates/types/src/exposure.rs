@@ -101,11 +101,19 @@ impl Index {
         exposing
     }
 
+    /// Whether an `open` fn is held to what its callers can name. A constant
+    /// isn't: its value is known wherever the constant is, as that of one
+    /// outside an implementation (`const.use`).
+    fn held(sigs: &Sigs, id: FnId) -> bool {
+        sigs.fns[id.0 as usize].open && sigs.constant_of(id).is_none()
+    }
+
     /// The report of an `open` fn whose body names what some of its callers
     /// cannot.
     fn open_body(&self, resolved: &Resolved, sigs: &Sigs, id: FnId) -> Option<Diagnostic> {
         let f = &sigs.fns[id.0 as usize];
-        let (kind, private) = f.open.then(|| self.exposed(resolved, sigs, id, id))??;
+        let (kind, private) =
+            Self::held(sigs, id).then(|| self.exposed(resolved, sigs, id, id))??;
         let name = &f.name;
         let message = format!("the open body of `{name}` names the private {kind} `{private}`");
         let label = format!("some callers of `{name}` cannot name `{private}`");
@@ -126,7 +134,7 @@ impl Index {
             let uses = self.uses.get(&id).map_or(&[][..], |uses| uses);
             let openers = self.openers.get(&id).map_or(&[][..], |openers| openers);
             opened(uses).all(|(_, target)| allowed(id, target))
-                && (!sigs.fns[id.0 as usize].open || allowed(id, id))
+                && (!Self::held(sigs, id) || allowed(id, id))
                 && openers.iter().all(|&opener| allowed(opener, id))
         })
     }

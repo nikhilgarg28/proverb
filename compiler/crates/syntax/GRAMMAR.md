@@ -101,7 +101,7 @@ enum        = (`enum` | `union`) name generics? where?
 trait       = `trait` name generics? (`:` bounds)? where? `{` (item | `..`)* `}`
 impl        = `derive`? `impl` generics? type (`for` type)? where? `{` (item | `..`)* `}`
 type-item   = `type` name generics? (`:` bounds)? (`=` type)? `;`
-const       = `const` name `:` type `=` expr `;`
+const       = `const` name `:` type (`=` expr)? `;`    -- only one in a trait may leave out its value
 static      = `static` `mut`? name `:` type `=` expr `;`
 prop        = `prop` name generics? (`(` list(param) `)`)?
               ( `{` ( name (`(` list(param) `)`)? `=>` block `,`? )* `}` | `;` )
@@ -404,11 +404,17 @@ union Bits {
 trait Read: Base {
     type Item;
 
+    const BLOCK: usize;
+
+    const LIMIT: usize = 4096;
+
     fn read(&self) -> Self::Item;
 }
 
 impl Read for Input {
     type Item = u8;
+
+    const BLOCK: usize = 512;
 
     fn read(&self) -> u8 {
         self.next()

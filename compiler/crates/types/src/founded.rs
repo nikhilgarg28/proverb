@@ -7,7 +7,7 @@
 
 use crate::codes;
 use crate::dropping::{Ending, ending};
-use crate::items::{Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
+use crate::items::{FnId, Generic, GenericKind, ImplSig, Reader, Sigs, TraitApplication};
 use crate::revise::Row;
 use crate::ty::{Kind, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
@@ -78,7 +78,7 @@ fn measure(store: &impl Store, generics: &[Generic], t: Ty) -> Measure {
                 m.occurs[i as usize] = 1;
             }
         }
-        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) => {}
+        Kind::ScopedIndex(..) | Kind::LocalIndex(..) | Kind::Numeral(_) | Kind::Value(..) => {}
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => {
             m.size = 1;
             list(&mut m, l);
@@ -1893,6 +1893,58 @@ pub(crate) fn super_evidence(
             interface: g.interface,
             evidence,
             types,
+        });
+    }
+    out
+}
+
+/// A constant that an implementation takes from its trait (`const.trait`).
+pub(crate) struct InheritedConstant {
+    /// the trait's member for its value
+    pub member: FnId,
+    /// the function of the trait's default
+    pub default: FnId,
+    pub ty: Ty,
+    /// the arguments at which the implementation has the trait's members
+    pub head: Vec<Ty>,
+    /// `None` where the implementation is not one of its own trait
+    pub evidence: Option<crate::check::CallImpl>,
+}
+
+/// The constants with a value at run time that the implementation `id`
+/// leaves to its trait.
+pub(crate) fn inherited_constants(
+    sigs: &Sigs,
+    store: &mut crate::ty::Types<'_>,
+    id: crate::items::ImplId,
+) -> Vec<InheritedConstant> {
+    let imp = &sigs.impls[id.0 as usize];
+    let Some(app) = imp.application() else {
+        return Vec::new();
+    };
+    let Some(tr) = sigs.traits.get(&app.interface) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for constant in &tr.constants {
+        let (Some(member), Some(default)) = (constant.value, constant.default) else {
+            continue;
+        };
+        let f = &sigs.fns[member.0 as usize];
+        if (imp.methods.iter()).any(|m| sigs.fns[m.0 as usize].name == f.name) {
+            continue;
+        }
+        let head = trait_head(store, tr, app.receiver, &app.arguments);
+        let ty = store.subst(f.ret, &head);
+        let ty = crate::projection::direct(sigs, store, Some(id), ty);
+        let mut solver = Solver::new(sigs, Some(id));
+        solver.assume(store, &imp.bounds);
+        out.push(InheritedConstant {
+            member,
+            default,
+            ty,
+            head,
+            evidence: solver.evidence(store, &app),
         });
     }
     out

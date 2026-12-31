@@ -13,6 +13,7 @@ mod births;
 mod check;
 pub mod codes;
 mod coherence;
+mod const_parameters;
 mod constants;
 mod count;
 mod defaults;
@@ -28,6 +29,7 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
+mod values;
 pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
@@ -41,6 +43,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
@@ -57,6 +60,7 @@ pub use select::{Selected, check_selected, provisional_body};
 pub use ty::{
     HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, IntTy, Kind, List, Std, Ty, View,
 };
+pub use values::data as const_data;
 
 use crate::ty::{FastMap, Store};
 use items::Reader;
@@ -2203,13 +2207,14 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 18] = [
+    const PASSES: [Pass; 19] = [
         erased_signatures,
         growth::check,
         own_clashes,
         coherence::check,
         drop_heads,
         const_heads,
+        const_parameters::check,
         members::check,
         members::open_marks,
         founded::requirements,
@@ -2345,6 +2350,12 @@ pub(crate) fn snap_reduce<S: ty::Store>(
         Kind::Param(i) if generics.get(i as usize).is_some_and(|g| g.logical) => Some(arg),
         // a model, `ModelOf<T>`, is logical (`types.logical.model`)
         Kind::Associated(tr, ..) if Some(tr) == model_trait => Some(arg),
+        // the address of a handle is no part of its snapshot, which is that
+        // of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = store.at(l, 0);
+            Some(snap_of(store, logical_adt, model_trait, generics, target))
+        }
         _ => None,
     }
 }
@@ -2545,7 +2556,7 @@ impl<'a> Copies<'a> {
         };
         match self.i.kind(t) {
             Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
-            Kind::Std(Std::Ptr, _) | Kind::FnPtr(..) => Some(true),
+            Kind::Std(Std::Ptr | Std::Static, _) | Kind::FnPtr(..) => Some(true),
             Kind::Tuple(l) => every(self.i.list(l)),
             Kind::Array(e, _) => self.at(open, e),
             Kind::Adt(id, l) => {
@@ -2683,6 +2694,9 @@ pub(crate) fn literal(store: &mut impl Store, sigs: &Sigs, t: Ty) -> Option<bool
     };
     match store.kind(t) {
         Kind::Int(_) | Kind::Float(_) | Kind::Bool | Kind::Char => Some(true),
+        // the proof is written in the initializer (`const.proof`)
+        Kind::Proof => Some(true),
+        Kind::Std(Std::Static, _) => Some(true),
         Kind::Tuple(l) => {
             let parts = (0..store.len(l)).map(|k| store.at(l, k)).collect();
             all(store, parts)
@@ -2750,7 +2764,8 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
         v.payload.iter().map(part)
     });
     for (what, name, span, ty, logical) in fields.chain(payloads) {
-        if logical || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
+        let proof = sigs.interner.global_kind(ty) == Kind::Proof;
+        if logical && !proof || literal(&mut sigs.interner.clone(), sigs, ty) == Some(false) {
             let shown = show(reader, sigs, &adt.generics, ty);
             refuse(
                 format!(
@@ -3192,7 +3207,7 @@ fn const_arguments(store: &impl Store, sigs: &Sigs, ty: Ty, out: &mut Vec<Ty>) {
             let generics = sigs.adts.get(&id).map_or(&[][..], |a| &a.generics);
             for i in 0..store.len(l) {
                 match generics.get(i) {
-                    Some(g) if g.counts => out.push(store.at(l, i)),
+                    Some(g) if g.kind == GenericKind::Const => out.push(store.at(l, i)),
                     _ => const_arguments(store, sigs, store.at(l, i), out),
                 }
             }
@@ -3253,6 +3268,14 @@ fn const_heads(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         "an implementation cannot be for one value of a const parameter"
                             .to_string(),
                         format!("this names the number {n}"),
+                    ),
+                    Kind::Value(of, form, parts) => (
+                        "an implementation cannot be for one value of a const parameter"
+                            .to_string(),
+                        format!(
+                            "this names the value {}",
+                            values::show(sigs.interner.view(), of, form, parts)
+                        ),
                     ),
                     Kind::Param(i) if seen.contains(&a) => {
                         let name = imp.generics.get(i as usize).map_or("_", |g| &g.name);
@@ -3507,6 +3530,7 @@ fn associated_classes(
                     copy: declared.copy,
                     discard: declared.discard,
                     send: declared.send,
+                    literal: false,
                 },
             );
             // what the trait solver cannot represent is left to the core
@@ -3521,7 +3545,7 @@ fn associated_classes(
                     "has to stay on one thread",
                     format!("`{name}` is not declared `?Send`"),
                 )),
-                Ok(None) | Err(_) => None,
+                Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };
             let Some((what, why)) = failure else { continue };
             let span = if let Some(node) = node {
@@ -3599,6 +3623,27 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
+                // a variant is named as the constant is, `Level::Low`
+                if what == "constant"
+                    && let Some(a) = sigs.adts.get(adt)
+                    && a.kind == AdtKind::Enum
+                    && let Some(variant) = a.variants.iter().find(|v| v.name == name)
+                {
+                    let item = world.item(*adt);
+                    let d = Diagnostic::new(
+                        codes::METHOD_CLASH,
+                        format!("`{}` already has a variant `{name}`", item.name),
+                        span,
+                        "a constant of the same name",
+                    );
+                    let d = if item.file == file {
+                        d.also(variant.span, "the variant")
+                    } else {
+                        d.related(&world.file(item.file).source(), variant.span, "the variant")
+                    };
+                    out.push((file, d.help("rename the constant")));
+                    continue;
+                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {
@@ -3608,10 +3653,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a {first} named `{name}`",
-                                world.item(*adt).name
-                            ),
+                            format!("`{}` already has a {first} `{name}`", world.item(*adt).name),
                             span,
                             second,
                         );
@@ -3741,6 +3783,7 @@ pub(crate) fn show_in(
             .get(p as usize)
             .map_or_else(|| "_".to_string(), |g| g.name.clone()),
         Kind::Numeral(n) => n.to_string(),
+        Kind::Value(of, form, parts) => values::show(i.view(), of, form, parts),
         Kind::Constant(id) => reader.item(id).name.clone(),
         // `<X as Tr<B..>>::N`
         Kind::Associated(tr, member, l, own) => {

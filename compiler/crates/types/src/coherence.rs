@@ -38,6 +38,8 @@ enum Head {
     Lent(bool),
     Std(Std),
     StructuralModel,
+    /// the value of a const argument
+    Value(crate::ty::Form),
     Adt(ItemId),
     /// a type parameter of the actual receiver, which is no other type
     Abstract(usize),
@@ -55,6 +57,12 @@ fn pattern(sigs: &Sigs, i: &impl Store, t: Ty) -> Option<Pattern> {
         Kind::Tuple(l) => (Head::Tuple, (0..i.len(l)).map(|n| i.at(l, n)).collect()),
         Kind::Array(t, n) => (Head::Array, vec![t, n]),
         Kind::Numeral(n) => (Head::Number(n), vec![]),
+        Kind::Value(ty, form, l) => (
+            Head::Value(form),
+            std::iter::once(ty)
+                .chain((0..i.len(l)).map(|n| i.at(l, n)))
+                .collect(),
+        ),
         Kind::Slice(t) => (Head::Slice, vec![t]),
         Kind::Nat => (Head::Nat, vec![]),
         Kind::LogicInt => (Head::LogicInt, vec![]),
@@ -227,7 +235,13 @@ pub(crate) fn candidates(
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
-        _ => true,
+        // an argument that is not known yet leaves the head as it is
+        _ => match (store.kind(head), store.kind(actual)) {
+            (Kind::Adt(a, _), Kind::Adt(b, _)) => a == b,
+            (Kind::Std(a, _), Kind::Std(b, _)) => a == b,
+            (Kind::Adt(..), Kind::Std(..)) | (Kind::Std(..), Kind::Adt(..)) => false,
+            _ => true,
+        },
     }
 }
 

@@ -45,6 +45,7 @@ mod by_form;
 mod common;
 mod computes;
 mod conditions;
+mod const_args;
 mod deciders;
 mod deciding;
 mod decision;
@@ -769,7 +770,7 @@ fn logical_args_in(u: &c::Ty, f: &mut dyn FnMut(c::Tm)) {
             indices.iter().for_each(|t| f(*t));
         }
         c::Ty::Tuple { elems, .. } => elems.iter().for_each(|e| logical_args_in(e, f)),
-        c::Ty::Ptr { target } => logical_args_in(target, f),
+        c::Ty::Ptr { target } | c::Ty::Static { target } => logical_args_in(target, f),
         c::Ty::Array { elem, .. } | c::Ty::Slice { elem } => logical_args_in(elem, f),
         _ => {}
     }
@@ -854,8 +855,10 @@ pub(crate) fn is_reserved(name: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LogicGeneric {
     pub name: String,
-    /// `const name: usize`
+    /// `const name: usize`, or of another type
     pub r#const: bool,
+    /// a const parameter of another type than `usize`
+    pub value: bool,
     /// Each bound's trait with the associated types that bound fixes.
     pub bounds: Vec<(String, Vec<String>)>,
 }
@@ -1057,9 +1060,9 @@ pub struct LogicalAdt {
     /// (`logic.model`).
     pub name: String,
     pub params: Vec<String>,
-    /// Those of `params` that are const parameters, each a `Nat`; any other
-    /// is a type.
-    pub numbers: BTreeSet<String>,
+    /// Those of `params` that are const parameters, each with its type; any
+    /// other is a type.
+    pub consts: BTreeMap<String, c::TmTree>,
     /// The positions of the type arguments whose snapshot types the model
     /// of a runtime struct or enum takes, each before the argument's model
     /// type. Empty for a logical one.
@@ -1144,6 +1147,10 @@ pub const MODEL: &str = "foundation::logical::Model";
 /// The name of the drop primitive in an elaborated program
 /// (`core.ctx.drop`); `$` keeps it apart from every source name.
 pub const DROP: &str = "$drop";
+
+/// The names of the constants that handles lead to start with this
+/// ([`Types::placed`]).
+const PLACED: &str = "$data$";
 
 /// `drop<T>(x: T)`, the primitive that ends a value of a type parameter by
 /// the drop its class provides.
@@ -1410,12 +1417,6 @@ fn runtime_type_params(params: &[t::TyParam]) -> Vec<String> {
         .collect()
 }
 
-/// The names of the const parameters among `params`.
-fn numbers(params: &[t::TyParam]) -> BTreeSet<String> {
-    let consts = params.iter().filter(|q| q.r#const);
-    consts.map(|q| q.name.clone()).collect()
-}
-
 fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> {
     params
         .iter()
@@ -1432,6 +1433,7 @@ fn logic_generics(d: &t::TypedDecl, params: &[t::TyParam]) -> Vec<LogicGeneric> 
             LogicGeneric {
                 name: q.name.clone(),
                 r#const: q.r#const,
+                value: q.of.is_some(),
                 bounds: bounds.collect(),
             }
         })
@@ -1943,9 +1945,12 @@ impl Env {
                         env.one_thread = Some(path.to_string());
                     }
                     aggregates.push(d);
+                    let consts = Types::new(&env, d).const_types(&s.type_params);
                     if s.logical {
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(path, &s.type_params));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(path, &s.type_params, consts),
+                        );
                     } else {
                         inputs.structs.insert(path, &s.type_params);
                         // a struct's indices key its type, outside its
@@ -1957,17 +1962,21 @@ impl Env {
                                 &format!("{path}.model"),
                                 &s.type_params,
                                 &snapshots[path],
+                                consts,
                             ),
                         );
                     }
                 }
                 t::DeclKind::Enum(e) => {
                     aggregates.push(d);
+                    let consts = Types::new(&env, d).const_types(&e.type_params);
                     if e.logical {
                         // A type bound to Core's own is Core's inductive.
                         let name = env.bound.get(path).map_or(path, String::as_str);
-                        env.logical_adts
-                            .insert(path.to_string(), LogicalAdt::of(name, &e.type_params));
+                        env.logical_adts.insert(
+                            path.to_string(),
+                            LogicalAdt::of(name, &e.type_params, consts),
+                        );
                     } else {
                         env.models.insert(
                             path.to_string(),
@@ -1975,6 +1984,7 @@ impl Env {
                                 &format!("{path}.model"),
                                 &e.type_params,
                                 &snapshots[path],
+                                consts,
                             ),
                         );
                     }
@@ -2524,6 +2534,16 @@ impl Env {
         // What a static is and what a call's result is, for the bodies that
         // name them. Their types name logical constants, which stand for
         // their values from here on.
+        // A handle to a static has the value of that one.
+        in_order(
+            &mut statics,
+            |&(path, ..)| path,
+            |&(_, d, _, _, init)| {
+                let mut found = Vec::new();
+                handles(d, init, &mut found);
+                found
+            },
+        );
         for (path, d, ty, mutable, init) in statics {
             let tys = Types::new(&env, d);
             let value = if mutable {
@@ -2918,8 +2938,9 @@ pub struct LogicDef {
     /// fn still to be written (`mod.std.pending`). Nothing to open.
     pub elided: bool,
     pub opaque: bool,
-    /// A logical constant (`const.logical`): its calls are its value,
-    /// which logical code sees through as a constant's (`const.use`).
+    /// A logical constant (`const.logical`). Where it has no parameters its
+    /// calls are its value, which logical code sees through as a constant's
+    /// (`const.use`).
     #[serde(default)]
     pub constant: bool,
     /// The names of its parameters, including generic binders and proof
@@ -3226,7 +3247,9 @@ fn bug<T>(node: t::NodeId, invariant: &'static str) -> R<T> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Elaborated {
     Fn(Box<ElabFn>),
-    Static(c::StaticDecl),
+    /// A static, and the constants that the handles in its initializer lead
+    /// to ([`Types::placed`]).
+    Static(c::StaticDecl, Vec<c::StaticDecl>),
     Struct(c::StructDecl),
     Enum(c::EnumDecl),
     /// A trait, its members' signatures still to be filled from their
@@ -3238,8 +3261,9 @@ pub enum Elaborated {
         Option<Box<proverb_core::proof_kernel::Inductive>>,
         Vec<proverb_core::proof_kernel::Definition>,
     ),
-    /// An implementation of a trait.
-    Impl(c::Impl),
+    /// An implementation of a trait, with the functions of the constants
+    /// that it takes from the trait (`const.trait`).
+    Impl(c::Impl, Vec<ElabFn>),
     /// A logical definition with its checked equation when requested, and
     /// what of it leaves proofs to the search: definitions once they are
     /// found, after the definitions they use.
@@ -3263,22 +3287,18 @@ impl Elaborated {
     /// definitions, inductives and pending definitions are trees.
     pub fn ids(&mut self, m: &mut dyn c::ids::Ids) {
         match self {
-            Elaborated::Fn(f) => {
-                f.sig.ids(m);
-                if let Some(pair) = &mut f.adapter {
-                    pair.sig.ids(m);
-                    pair.body.ids(m);
-                }
-                if let Some(b) = &mut f.body {
-                    b.ids(m);
-                }
-                (f.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
+            Elaborated::Fn(f) => f.ids(m),
+            Elaborated::Static(s, placed) => {
+                s.ids(m);
+                placed.iter_mut().for_each(|s| s.ids(m));
             }
-            Elaborated::Static(s) => s.ids(m),
             Elaborated::Struct(s) => s.ids(m),
             Elaborated::Enum(e) => e.ids(m),
             Elaborated::Trait(t, ..) => t.ids(m),
-            Elaborated::Impl(i) => i.ids(m),
+            Elaborated::Impl(i, constants) => {
+                i.ids(m);
+                constants.iter_mut().for_each(|f| f.ids(m));
+            }
             Elaborated::Bound(bs) => {
                 for (_, b) in bs {
                     match b {
@@ -3426,6 +3446,22 @@ impl PendingDecider {
     }
 }
 
+impl ElabFn {
+    /// As [`Elaborated::ids`].
+    fn ids(&mut self, m: &mut dyn c::ids::Ids) {
+        self.sig.ids(m);
+        if let Some(pair) = &mut self.adapter {
+            pair.sig.ids(m);
+            pair.body.ids(m);
+        }
+        if let Some(b) = &mut self.body {
+            b.ids(m);
+        }
+        (self.prims.values_mut()).for_each(|sig| Arc::make_mut(sig).ids(m));
+        self.placed.iter_mut().for_each(|s| s.ids(m));
+    }
+}
+
 /// An elaborated function: its Core signature and body, and where each
 /// statement of the body comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -3444,6 +3480,9 @@ pub struct ElabFn {
     pointers: BTreeMap<String, pointers::Wanted>,
     /// Keep text places with their body so replay restores their initializers.
     pub strings: BTreeMap<String, String>,
+    /// The constants that the body's handles lead to
+    /// ([`Types::placed`]).
+    pub placed: Vec<c::StaticDecl>,
     /// The proofs its contract leaves to the search (`elab.hole`), found
     /// once the logic fns it may unfold are admitted.
     pub sig_holes: Vec<holes::Hole>,
@@ -3616,12 +3655,14 @@ fn elaborate_with_reads(
             // taking `self` by value (`core.check.drop-def`).
             sig.drop_def = env.drop_fns.contains(&name);
             let mut strings = BTreeMap::new();
+            let mut placed = Vec::new();
             let mut pointers = BTreeMap::new();
             let (body, origins, prims) = match &f.body {
                 Some(b) => {
                     let mut body = Body::new(st, tys, f, names, contract, &sig)?;
                     let (s, chain) = body.run(b)?;
                     strings = body.strings;
+                    placed = body.constants;
                     pointers = body.pointers;
                     let prims = body.prims;
                     (
@@ -3667,6 +3708,7 @@ fn elaborate_with_reads(
                 prims,
                 pointers,
                 strings,
+                placed,
                 sig_holes,
                 unwritten,
             })))
@@ -3741,12 +3783,16 @@ fn elaborate_with_reads(
             }
             Ok(Elaborated::Definitions(vec![definition], pending))
         }
-        t::DeclKind::Static { ty, mutable, init } => Ok(Elaborated::Static(c::StaticDecl {
-            name,
-            ty: tys.ty(st, d.node, *ty)?,
-            mutable: *mutable,
-            init: tys.datum(st, init)?,
-        })),
+        t::DeclKind::Static { ty, mutable, init } => {
+            let mut placed = Vec::new();
+            let decl = c::StaticDecl {
+                name,
+                ty: tys.ty(st, d.node, *ty)?,
+                mutable: *mutable,
+                init: tys.datum(st, init, &mut placed)?,
+            };
+            Ok(Elaborated::Static(decl, placed))
+        }
         // a logical type bound to a prelude inductive by language item
         // (`List`, the twin of array and slice contents, RFC 0031; `Asset`):
         // its declaration as written, for Core to check
@@ -4358,7 +4404,21 @@ fn elaborate_with_reads(
                     )?);
                 }
             }
-            Ok(Elaborated::Impl(c::Impl {
+            // the functions of the constants it takes from its trait, as
+            // functions of their own (`const.trait`)
+            let mut constants = vec![];
+            for (path, f) in &i.constants {
+                let own = t::TypedDecl {
+                    path: *path,
+                    kind: t::DeclKind::Fn(f.clone()),
+                    ..d.clone()
+                };
+                let Elaborated::Fn(f) = elaborate_with_reads(st, env, &own, reads, None)? else {
+                    unreachable!("a function elaborates to one");
+                };
+                constants.push(*f);
+            }
+            let implementation = c::Impl {
                 argument_evidence,
                 // evidence names it by its path (`core.check.evidence`)
                 name: name.clone(),
@@ -4406,7 +4466,8 @@ fn elaborate_with_reads(
                         }
                     })
                     .collect(),
-            }))
+            };
+            Ok(Elaborated::Impl(implementation, constants))
         }
         // An opaque proposition, `prop Dead(k: Lifetime);`
         // (`logic.prop.opaque`, RFC 0063): a definition of type
@@ -5618,6 +5679,8 @@ struct Parts<'d> {
     /// with the place of the declaration that each comes from
     origins: Vec<(usize, FnOrigins)>,
     prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// the constants that handles lead to, equal ones once
+    placed: BTreeMap<String, c::StaticDecl>,
     /// the functions whose address is taken at a pointer type with proofs
     pointers: BTreeMap<String, pointers::Wanted>,
     pending: Vec<Pending>,
@@ -5663,6 +5726,7 @@ impl<'d> Parts<'d> {
         self.origins
             .extend(rows.origins.into_iter().map(|o| (i, o)));
         self.prims.extend(rows.prims);
+        self.placed.extend(rows.placed);
         self.pointers.extend(rows.pointers);
         self.pending.extend(rows.unfilled.definitions);
         self.deciders.extend(rows.unfilled.decider);
@@ -5724,13 +5788,18 @@ fn assemble<'d>(
         bound,
         mut origins,
         mut prims,
+        mut placed,
         pointers: mut wanted,
         pending,
         deciders,
         propositions,
         ..
     } = mem::take(parts);
+    // The library's stand in its own rows.
+    let own = |name: &str| base.statics.iter().all(|d| d.name != name);
+    placed.retain(|name, _| own(name));
     p.statics.extend(statics.iter().map(|(_, s)| s.clone()));
+    p.statics.extend(placed.values().cloned());
     p.structs.extend(structs);
     p.enums.extend(enums);
     p.traits.extend(traits);
@@ -5829,11 +5898,13 @@ fn assemble<'d>(
     prims.extend(late.prims);
     origins.extend(late.origins);
     origins.sort_by_key(|(i, _)| *i);
-    if !late.statics.is_empty() {
+    if !late.statics.is_empty() || !late.placed.is_empty() {
         let mut statics = statics;
         statics.extend(late.statics);
         statics.sort_by_key(|(i, _)| *i);
-        *p.statics.make_mut() = statics.into_iter().map(|(_, s)| s).collect();
+        placed.extend(late.placed.into_iter().filter(|(name, _)| own(name)));
+        let statics = statics.into_iter().map(|(_, s)| s);
+        *p.statics.make_mut() = statics.chain(placed.into_values()).collect();
     }
     // Each published trait has one source, in the same order. Language
     // items bound to the prelude never enter this list. Member signatures
@@ -6021,6 +6092,68 @@ fn late_inductives(p: &c::Program, open: &Open<'_>, library: &c::Program) -> BTr
         }
     }
     late.into_iter().map(str::to_owned).collect()
+}
+
+/// The statics that the handles in the constant expression `e` lead to.
+fn handles<'a>(d: &'a t::TypedDecl, e: &'a t::Expr, into: &mut Vec<&'a str>) {
+    use t::ExprKind as K;
+    match &e.kind {
+        K::Handle(to) => match &to.kind {
+            K::Static(p) => into.push(d.path_of(*p)),
+            _ => handles(d, to, into),
+        },
+        K::Tuple(es) | K::Array(es) | K::Variant { fields: es, .. } => {
+            es.iter().for_each(|e| handles(d, e, into));
+        }
+        K::Struct { fields, .. } => fields.iter().for_each(|(_, e)| handles(d, e, into)),
+        K::Repeat { value, .. } => handles(d, value, into),
+        _ => {}
+    }
+}
+
+/// Put each item after those it `uses`, by their names, and otherwise keep
+/// their order. No item leads back to itself: type checking has reported
+/// the statics that would (`types.static`).
+fn in_order<T>(items: &mut Vec<T>, name: impl Fn(&T) -> &str, uses: impl Fn(&T) -> Vec<&str>) {
+    let position: BTreeMap<&str, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (name(x), i))
+        .collect();
+    let before: Vec<Vec<usize>> = (items.iter())
+        .map(|x| {
+            uses(x)
+                .iter()
+                .filter_map(|u| position.get(u).copied())
+                .collect()
+        })
+        .collect();
+    if before
+        .iter()
+        .enumerate()
+        .all(|(i, js)| js.iter().all(|&j| j < i))
+    {
+        return;
+    }
+    let mut order = Vec::with_capacity(items.len());
+    let mut seen = vec![false; items.len()];
+    for start in 0..items.len() {
+        // an item, and how many of those it uses have been put before it
+        let mut path = vec![(start, 0)];
+        while let Some((i, next)) = path.last_mut() {
+            if *next == 0 && mem::replace(&mut seen[*i], true) {
+                path.pop();
+            } else if let Some(&j) = before[*i].get(*next) {
+                *next += 1;
+                path.push((j, 0));
+            } else {
+                order.push(*i);
+                path.pop();
+            }
+        }
+    }
+    let mut left: Vec<Option<T>> = mem::take(items).into_iter().map(Some).collect();
+    items.extend(order.iter().filter_map(|&i| left[i].take()));
 }
 
 /// Whether definitions follow the logical type `i`: case analysis on it
@@ -7363,6 +7496,17 @@ fn logical_cycles(
             }),
         });
     }
+    let constant = |i: &usize| {
+        let of = env.logic_fns.get(holes::signature_of(defs[*i].0));
+        let member = (i.checked_sub(p.definitions.len())).and_then(|i| pending.get(i));
+        of.or(member.map(|d| &d.def)).is_some_and(|d| d.constant)
+    };
+    if path.iter().all(constant) {
+        let through: String = (names.iter().skip(1))
+            .map(|n| format!("`{n}`, which needs "))
+            .collect();
+        return Err(constant_circle(file, node, &names[0], &through));
+    }
     let chain = names
         .iter()
         .skip(2)
@@ -7415,6 +7559,25 @@ fn logical_cycles(
             help,
         }),
     })
+}
+
+/// The error for the constant `name`, which needs its own value `through`
+/// others (`const.eval.order`).
+fn constant_circle(file: u32, node: t::NodeId, name: &str, through: &str) -> Unsupported {
+    Unsupported {
+        node,
+        construct: "a constant that needs its own value".into(),
+        internal: false,
+        file: Some(file),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::CONSTANT_CIRCLE.0,
+            message: SourceMessage::Text(format!("`{name}` needs its own value").into()),
+            help: format!(
+                "`{name}` needs {through}`{name}`. Write the value of one of them without the others."
+            ),
+        }),
+    }
 }
 
 /// A logical definition's name as written: a trait member's
@@ -7771,6 +7934,9 @@ fn map_ty_terms(
     let mut one = |st: &mut Store, t: Box<c::Ty>| Box::new(map_ty_terms(st, *t, d, f));
     match ty {
         c::Ty::Ptr { target } => c::Ty::Ptr {
+            target: one(st, target),
+        },
+        c::Ty::Static { target } => c::Ty::Static {
             target: one(st, target),
         },
         c::Ty::Array { elem, len } => c::Ty::Array {
@@ -8203,12 +8369,18 @@ impl<'a> Types<'a> {
 impl Types<'_> {
     /// What a static starts with: the constant expression `e`, evaluated
     /// (`const.expr`).
-    fn datum(&self, st: &mut Store, e: &t::Expr) -> R<c::Datum> {
+    fn datum(&self, st: &mut Store, e: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<c::Datum> {
         use t::ExprKind as K;
-        let all = |st: &mut Store, es: &[t::Expr]| {
-            es.iter().map(|e| self.datum(st, e)).collect::<R<Vec<_>>>()
+        let mut all = |st: &mut Store, es: &[t::Expr]| {
+            es.iter()
+                .map(|e| self.datum(st, e, placed))
+                .collect::<R<Vec<_>>>()
         };
         Ok(match &e.kind {
+            K::Handle(to) => c::Datum::Address {
+                x: self.placed(st, to, placed)?,
+            },
+            K::Lit(t::Lit::Str(text)) => c::Datum::str(text),
             K::Lit(lit) => c::Datum::Const {
                 c: self.literal(st, e, lit)?,
             },
@@ -8226,7 +8398,7 @@ impl Types<'_> {
                     .fields
                     .iter()
                     .map(|(f, _)| match fields.iter().find(|(g, _)| g == f) {
-                        Some((_, x)) => self.datum(st, x),
+                        Some((_, x)) => self.datum(st, x, placed),
                         None => unsupported(e.node, "a struct with a field left out"),
                     })
                     .collect::<R<_>>()?;
@@ -8247,10 +8419,36 @@ impl Types<'_> {
             },
             K::Array(es) => c::Datum::Array { xs: all(st, es)? },
             K::Repeat { value, .. } => c::Datum::Repeated {
-                x: Box::new(self.datum(st, value)?),
+                x: Box::new(self.datum(st, value, placed)?),
             },
             _ => return unsupported(e.node, "this static initializer"),
         })
+    }
+
+    /// The static that a handle to `to` leads to (`types.static.form`): the
+    /// one `to` names, or one of its own for the constant that `to` writes
+    /// out. That is named by its type and its value, so equal constants are
+    /// placed once, and is added to `placed`.
+    fn placed(&self, st: &mut Store, to: &t::Expr, placed: &mut Vec<c::StaticDecl>) -> R<String> {
+        if let t::ExprKind::Static(p) = &to.kind {
+            return Ok(self.path(*p).to_string());
+        }
+        let ty = self.ty(st, to.node, to.ty)?;
+        let init = self.datum(st, to, placed)?;
+        let mut value = blake3::Hasher::new();
+        value.update(c::print::ty(st, &ty).as_bytes());
+        value.update(b"\n");
+        value.update(c::print::datum(&init).as_bytes());
+        let name = format!("{PLACED}{}", value.finalize());
+        if placed.iter().all(|d| d.name != name) {
+            placed.push(c::StaticDecl {
+                name: name.clone(),
+                ty,
+                mutable: false,
+                init,
+            });
+        }
+        Ok(name)
     }
 
     fn literal(&self, st: &mut Store, e: &t::Expr, lit: &t::Lit) -> R<c::Const> {
@@ -8311,7 +8509,12 @@ impl Types<'_> {
                 .zip(*params)
                 .zip(&model.type_params)
                 .all(|((&arg, p), q)| {
-                    let (t::Ty::Param(n) | t::Ty::Const(t::LenKey::Param(n))) = self.d.ty(arg)
+                    let (t::Ty::Param(n)
+                    | t::Ty::Const(t::LenKey::Param(n))
+                    | t::Ty::Value {
+                        arg: t::ValueKey::Param(n),
+                        ..
+                    }) = self.d.ty(arg)
                     else {
                         return false;
                     };
@@ -8676,10 +8879,14 @@ impl Types<'_> {
             t::Ty::Const(n) => c::Ty::Const {
                 arg: logic::core_len(n),
             },
+            t::Ty::Value { ty, arg } => self.value_ty(node, *ty, arg)?,
             t::Ty::Slice(e) => c::Ty::Slice {
                 elem: Box::new(self.ty_in(st, node, *e, s)?),
             },
             t::Ty::Ptr(e) => c::Ty::Ptr {
+                target: Box::new(self.ty_in(st, node, *e, s)?),
+            },
+            t::Ty::Static(e) => c::Ty::Static {
                 target: Box::new(self.ty_in(st, node, *e, s)?),
             },
             // A share's Core type comes from the binding that introduced it:
@@ -8885,7 +9092,8 @@ impl Types<'_> {
             t::Ty::Arrow { param, ret } => parts(st, &[*param, *ret])?,
             t::Ty::Adt { args, .. } => {
                 let types = args.iter().copied();
-                let types = types.filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_)));
+                let types = types
+                    .filter(|u| !matches!(self.d.ty(*u), t::Ty::Const(_) | t::Ty::Value { .. }));
                 match types.collect::<Vec<_>>() {
                     types if types.is_empty() => c::Form::Plain,
                     types => parts(st, &types)?,
@@ -9117,8 +9325,12 @@ impl Types<'_> {
                     .filter(|b| self.path(b.r#trait) != MODEL)
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
+                let ty = match p.of {
+                    Some(of) => Some(Box::new(self.ty(st, node, of)?)),
+                    None => None,
+                };
                 Ok(c::TyParam {
-                    ty: None,
+                    ty,
                     any_level: p.bounds.iter().all(|b| {
                         let path = self.d.path_of(b.r#trait);
                         path == MODEL
@@ -9743,6 +9955,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
+        "mem.static_get" => c::MemOp::StaticGet,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
         "mem.take" | "mem.finish" => c::MemOp::Take,
@@ -11193,6 +11406,8 @@ struct Body<'a> {
     /// The functions whose address is taken at a pointer type with proofs.
     pointers: BTreeMap<String, pointers::Wanted>,
     strings: BTreeMap<String, String>,
+    /// The constants that the handles formed lead to ([`Types::placed`]).
+    constants: Vec<c::StaticDecl>,
     /// The locals of the function's logic (`contract_locals`), then the
     /// proofs its body names.
     contract: Vec<t::LocalId>,
@@ -12226,6 +12441,7 @@ impl<'a> Body<'a> {
             prims: BTreeMap::new(),
             pointers: BTreeMap::new(),
             strings: BTreeMap::new(),
+            constants: Vec::new(),
             contract,
             stated: vec![],
             drop_self,
@@ -17919,7 +18135,14 @@ impl<'a> Body<'a> {
             K::Lit(lit) => Ok(c::Operand::Const {
                 c: self.lit(e, lit)?,
             }),
-            K::ConstParam(n) => Ok(c::Operand::Param { n: n.clone() }),
+            K::ConstParam(n) if self.tys.is_number(e.ty) => Ok(c::Operand::Param { n: n.clone() }),
+            K::ConstParam(n) => {
+                let arg = c::ValueArg::Param {
+                    name: n.clone().into(),
+                };
+                let ty = self.ty(e)?;
+                Ok(c::Operand::Value(c::ValueOperand::new(ty, arg.into())))
+            }
             // A read of never coerces by elimination, including a
             // function's tail operand. Core checks the place and empty
             // arm list. As for a diverging call, no one reads the unit.
@@ -17957,6 +18180,9 @@ impl<'a> Body<'a> {
                     }
                 }
             }
+            K::Handle(to) => Ok(c::Operand::StaticAddr {
+                p: self.static_place(e, to)?,
+            }),
             // a call whose result has proof parts: its value, at the
             // callee's result type with the arguments for its parameters
             K::Call { .. } if self.dependent_call(e) => {
@@ -18444,6 +18670,9 @@ impl<'a> Body<'a> {
             }
             K::Static(p) => Ok(c::Place::Stat {
                 x: self.tys.path(*p).to_string(),
+            }),
+            K::Constant(value) => Ok(c::Place::Stat {
+                x: self.tys.placed(self.st, value, &mut self.constants)?,
             }),
             K::Field { base, field } => Ok(c::Place::Field {
                 p: Box::new(self.place_from(base)?),
@@ -20620,6 +20849,11 @@ impl<'a> Body<'a> {
                 }
                 continue;
             }
+            if let c::Ty::Value { r#type, arg } = t {
+                let term = const_args::value_term(r#type, arg);
+                values.push((a.to_string(), self.id(&term)));
+                continue;
+            }
             let c::Ty::Param { name: q } = t else {
                 continue;
             };
@@ -20719,6 +20953,44 @@ impl<'a> Body<'a> {
         })
     }
 
+    /// The place that the handle `e` to `to` leads to: a static, or the
+    /// slice that covers it where the handle is one to a slice
+    /// (`types.static.form`).
+    fn static_place(&mut self, e: &t::Expr, to: &t::Expr) -> R<c::Place> {
+        use c::tree as tr;
+        let x = self.tys.placed(self.st, to, &mut self.constants)?;
+        let whole = c::Place::Stat { x };
+        let (t::Ty::Static(target), t::Ty::Array { len, .. }) =
+            (self.tys.d.ty(e.ty), self.tys.d.ty(to.ty))
+        else {
+            return Ok(whole);
+        };
+        let (t::Ty::Slice(_), t::LenKey::Lit(n)) = (self.tys.d.ty(*target), len) else {
+            return Ok(whole);
+        };
+        let hi = self.index_constant(*n);
+        let Some(at) = self.integer_snapshot(&hi) else {
+            return unsupported(e.node, "a static of this length");
+        };
+        let n = tr::int_model_of(self.tys.env.pointer_width, false, at);
+        // `0 <= n <= n`
+        let proof = tr::apps(
+            tr::c("And.intro", &[]),
+            [
+                tr::nat_le(tr::nat(0), n.clone()),
+                tr::nat_le(n.clone(), n.clone()),
+                tr::app(tr::c("Nat.zero_le", &[]), n.clone()),
+                tr::app(tr::c("Nat.le.refl", &[]), n),
+            ],
+        );
+        Ok(c::Place::Range {
+            p: Box::new(whole),
+            lo: Box::new(self.index_constant(0)),
+            hi: Box::new(hi),
+            proof: self.id(&proof),
+        })
+    }
+
     /// The right-hand side that computes `e`.
     fn rval(&mut self, e: &t::Expr) -> R<c::RVal> {
         self.rval_with_result(e, None)
@@ -20727,11 +20999,14 @@ impl<'a> Body<'a> {
     fn rval_with_result(&mut self, e: &t::Expr, result: Option<results::Output>) -> R<c::RVal> {
         use t::ExprKind as K;
         Ok(match &e.kind {
-            K::Lit(_) | K::ConstParam(_) | K::Use { .. } | K::FreshField { .. } | K::FnItem(_) => {
-                c::RVal::Use {
-                    o: self.operand(e)?,
-                }
-            }
+            K::Lit(_)
+            | K::ConstParam(_)
+            | K::Use { .. }
+            | K::FreshField { .. }
+            | K::FnItem(_)
+            | K::Handle(_) => c::RVal::Use {
+                o: self.operand(e)?,
+            },
             K::Tuple(es) => c::RVal::Tuple {
                 elems: self.operands(es)?,
                 ty: None,
@@ -21027,7 +21302,7 @@ impl<'a> Body<'a> {
                     self.pointer_outputs(e, f, call, &values)?
                 }
             }
-            K::Local(_) | K::Field { .. } | K::Static(_) => {
+            K::Local(_) | K::Field { .. } | K::Static(_) | K::Constant(_) => {
                 return unsupported(e.node, "a place read without a move or a copy");
             }
             K::Closure(_) => return unsupported(e.node, "a closure"),
@@ -21493,9 +21768,12 @@ impl<'a> Body<'a> {
             {
                 (self.place(scrutinee)?, true)
             }
-            K::Local(_) | K::Field { .. } | K::Deref(_) | K::Static(_) | K::Lit(t::Lit::Str(_)) => {
-                (self.place(scrutinee)?, false)
-            }
+            K::Local(_)
+            | K::Field { .. }
+            | K::Deref(_)
+            | K::Static(_)
+            | K::Constant(_)
+            | K::Lit(t::Lit::Str(_)) => (self.place(scrutinee)?, false),
             // A slice borrow is a place. Hold evaluates both endpoints
             // when it creates the slice, before either local can change.
             K::IndexRange { .. } => (self.place(scrutinee)?, false),
