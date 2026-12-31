@@ -56,3 +56,8 @@ Option 4, waiting, is being discussed. Options 3, 5 and 6 are open.
 A measurement for the second is in `spikes/rust-crates/effects` of PR 1194. Following the calls of the 65 functions that the
 spike's programs use gave a full answer for 63. It rests on a list, trusted and not yet checked, of what functions of Rust's std do.
 Neither idea is decided.
+
+### 2026-12-31 19:11Z, Nikhil decided which imports may return text and slices
+
+[Only those from Rust](../design/decisions/foreign-text-and-slices-are-returned-only-from-rust.md). `rust.types.slices` says so,
+and proposes which element types may cross.
