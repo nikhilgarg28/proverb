@@ -1,7 +1,7 @@
 # 222. Proposed: arrays of one variant (RFC 0222)
 
 **The rules in this chapter are from
-[RFC 0222](../design/rfcs/0222-repeated-variants.md), which is a draft.** They
+[RFC 0222](../design/rfcs/0222-repeated-variants.md), which is proposed and not accepted.** They
 revise how [chapter 13](13-core.md) reads `[o; n]`, and say what `[e; N]` means in
 source. For slots, `partial.slot.repeat` (RFC 0216) follows from them.
 
@@ -9,7 +9,7 @@ r[types.array.repeat]
 `[e; N]` is an array of `N` elements that all have the value of `e`. The type of
 `e` must be `Copy`, with two exceptions:
 
-- where `N` is the number 1, `e` can have any type, and is moved into the one element;
+- where `N` is written as a number or a constant whose value is 1, `e` can have any type, and is moved into the one element;
 - where `e` is written as a variant that has no fields, such as `None` or
   `Slot::Uninit`, its type can be any type.
 

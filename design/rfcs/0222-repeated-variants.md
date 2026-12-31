@@ -1,6 +1,6 @@
 # RFC 0222: An array of one variant, for types that are not `Copy`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/repeated-variants.md
 - **Supersedes:** none
 
@@ -62,7 +62,7 @@ after names are resolved: `Self::Empty`, a type alias, parentheses around it, an
 | `[None; N]`, `[Slot::Uninit; N]`, for any type and any `N` | accepted |
 | `static mut TABLE: [Cell; 1024] = [Cell::Empty; 1024];` | accepted |
 | `[Some(3u32); N]`, whose type is `Copy` | accepted, as today |
-| `[x; 1]`, for any type | accepted, as today: `x` is moved into the one element |
+| `[x; 1]`, for any type, also with a constant whose value is 1 | accepted, as today: `x` is moved into the one element |
 | `[Some(name); 2]`, where `name` is not `Copy` | refused: `Option<Name>` is not `Copy` |
 | `let x: Option<Name> = None; [x; 2]` | refused: `x` is a value that exists, and it would be copied |
 | `[Gate::Open(p); 2]`, where `p` is a permission | refused: a permission that is erased is still one permission |

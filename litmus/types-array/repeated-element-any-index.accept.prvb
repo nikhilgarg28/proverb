@@ -9,5 +9,5 @@ fn at<const N: usize>(i: usize, h: @(i < N)) {
 
 fn all<const N: usize>() {
     let a: [Option<u32>; N] = [None; N];
-    let _h: @(forall |i: usize| i < N ==> a[i] === None) = |i| |h| _;
+    let _h: @(forall |i: usize| i < N ==> a[i] === None) = |_i| |_h| _;
 }
