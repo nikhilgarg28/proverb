@@ -7,10 +7,10 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f(b: Box<u32>) -> bool { b == 3 }\n"
+    "app/main.prvb": "use std::boxed::Box;\n\nfn f(b: &Box<u32, Malloc>) -> bool { b == 3 }\n"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`*b`"
+    "contains": "`**b`"
   }
 }

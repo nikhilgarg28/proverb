@@ -14,12 +14,15 @@ No point in keeping separate spelling." It reverses
 [the decision of 2026-12-25](../decisions/deref-as-in-zig.md) to do what Zig does. If accepted, it would supersede [RFC 0148](0148-deref.md), which is accepted and partly built.
 
 That "broader deref trait" also means following at an argument is a reading of those words, and the RFC marks it as
-[a choice](#unresolved-questions). Nothing here has run.
+[a choice](#unresolved-questions). The new rules haven't run.
+
+It goes with [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192), and should be accepted and built with it. Today a parameter `n: &u32` is a name for the place and not a reference, so `*n` would be an error, and for a
+`b: &Box<Point, Malloc>` the meaning of `*b` would change when RFC 0227 comes.
 
 ## Motivation
 
 ```proverb-loose
-width(&b.*)         // today, for b: Box<Point>
+width(&b.*)         // today, for b: Box<Point, Malloc>
 width(&b)           // Rust, and this RFC
 n.* += 1            // today
 *n += 1             // Rust, and this RFC
@@ -41,8 +44,7 @@ What is unlike Rust stays unlike it: a value that isn't `Copy` can't be moved ou
 
 ### The dot and the index
 
-They look at each type on the way and take the first that has the member. A private member is passed over, as in Rust. A
-type that leads to itself ends the search with an error, where Rust has a limit on the number of steps.
+They look at each type on the way and take the first that has the member. A private member is passed over. For a method, each type is tried by value, then as `&U`, then as `&mut U`. All this is as in Rust. A search ends with an error after 128 steps, or when a type comes up again.
 
 ### Arguments
 
@@ -50,8 +52,8 @@ type that leads to itself ends the search with an error, where Rust has a limit 
 the box has to implement `Kind`, as in Rust. An operand isn't followed: `b == 3` is an error that names `*b`.
 
 RFC 0148 had two arguments against this. The reader of a call doesn't see whether the box or its value is lent. And the order of arguments can matter: for
-`fn same<T>(x: &T, y: &T)`, `same(&p, &b)` is accepted and `same(&b, &p)` isn't. Both are true, and both are so in Rust. The second gives an error
-and never another meaning.
+`fn same<T>(x: &T, y: &T)`, `same(&p, &b)` is accepted and `same(&b, &p)` isn't. Both are true, and both are so in Rust. What decides is first the type that the result
+is wanted with, and then the arguments from the left. So `let q: Both<'_, Point> = both(&b)` lends the point, where a call without that type would lend the box.
 
 ### The trait
 
@@ -62,20 +64,23 @@ impl Deref for Named {
 }
 ```
 
-Rust's implementation would be enough. `shows`, the logic fn that says what is known of the value, gets a default that says nothing. A type whose value matters to
+Rust's implementation would be enough, without a contract. That needs two exceptions to accepted rules, for this trait alone: the contract may be left out, and the implementation may open the default of `shows`. Generic code can't open it. `shows`, the logic fn that says what is known of the value, gets a default that says nothing. A type whose value matters to
 proofs writes it, as `Box` does. A step that isn't written still gives its fact, so `b.x` is known to be the `x` of what the box holds.
 
-`type Needs = ();` is still written until RFC 0227 is built, which passes the permission of a reference by itself.
+`type Needs = ();` is left out of this sketch. The examples write it, since RFC 0227 takes away the need for it only for references.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `ops.deref.coerce` | `litmus-packages/deref-as-in-rust/any-type-stops-it.reject.json`, `litmus-packages/deref-as-in-rust/argument-follows.accept.json`, `litmus-packages/deref-as-in-rust/by-value.reject.json`, `litmus-packages/deref-as-in-rust/exclusive-follows.accept.json`, `litmus-packages/deref-as-in-rust/let-and-field-follow.accept.json`, `litmus-packages/deref-as-in-rust/operand.reject.json` |
-| `ops.deref.auto` | `litmus-packages/deref-as-in-rust/dot-through-two.accept.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/index-through-two.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json`, `litmus-packages/deref-as-in-rust/nearest-member-first.accept.json`, `litmus-packages/deref-as-in-rust/no-such-member.reject.json` |
-| `ops.deref.trait.shows` | `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/implemented-as-in-rust.accept.json`, `litmus-packages/deref-as-in-rust/nothing-known-without-shows.reject.json` |
+| `ops.deref.coerce` | `litmus-packages/deref-as-in-rust/any-type-stops-it.reject.json`, `litmus-packages/deref-as-in-rust/argument-follows.accept.json`, `litmus-packages/deref-as-in-rust/by-value.reject.json`, `litmus-packages/deref-as-in-rust/computed-in-a-let.reject.json`, `litmus-packages/deref-as-in-rust/exclusive-as-shared-follows.accept.json`, `litmus-packages/deref-as-in-rust/exclusive-follows.accept.json`, `litmus-packages/deref-as-in-rust/expected-result-decides.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/let-follows.accept.json`, `litmus-packages/deref-as-in-rust/operand.reject.json` |
+| `ops.deref.trait.shows` | `litmus-packages/deref-as-in-rust/default-not-opened-generically.reject.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/implemented-as-in-rust.accept.json`, `litmus-packages/deref-as-in-rust/nothing-known-without-shows.reject.json` |
+| `ops.deref.auto` | `litmus-packages/deref-as-in-rust/dot-through-two.accept.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/index-through-two.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json`, `litmus-packages/deref-as-in-rust/nearest-member-first.accept.json`, `litmus-packages/deref-as-in-rust/no-such-member.reject.json`, `litmus-packages/deref-as-in-rust/reference-implements-too.accept.json` |
+| `ops.deref.limit` | `litmus-packages/deref-as-in-rust/ever-larger-types.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json` |
 | `ops.deref.star` | `litmus-packages/deref-as-in-rust/moved-out.reject.json`, `litmus-packages/deref-as-in-rust/star-reads-and-writes.accept.json` |
 | `ops.deref.written` | `litmus-packages/deref-as-in-rust/postfix.reject.json`, `litmus-packages/deref-as-in-rust/star-binds-after-the-dot.accept.json`, `litmus-packages/deref-as-in-rust/star-reads-and-writes.accept.json` |
+
+`ops.deref.limit` has only refused examples, because all it does is refuse. The examples are paper examples.
 
 ## Interactions
 
@@ -107,7 +112,7 @@ Rust's [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html), its
 
 ## Unresolved questions
 
-For the owner, in [the issue](../../issues/deref-as-in-rust.md): whether an argument is followed as in Rust. Recommended: yes. The rest of the RFC doesn't depend on it.
+For the owner, in [the issue](../../issues/deref-as-in-rust.md): whether an argument is followed as in Rust. Recommended: yes. The rest of the RFC doesn't depend on it. Whether to accept the RFC at all goes with RFC 0227.
 
 The build goes in this order: the Lean model of the type checker, the parser with both spellings, the rewriting of existing code, the removal of `.*`, then the dot, the index and the
 argument.

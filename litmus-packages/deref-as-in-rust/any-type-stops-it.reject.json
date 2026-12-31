@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct Point { x: u32, y: u32 }\n\ntrait Kind { fn kind(&self) -> u32; }\nimpl Kind for Point { fn kind(&self) -> u32 { 1 } }\n\nfn kind<T: Kind>(x: &T) -> u32 { x.kind() }\n\nfn f(b: Box<Point>) -> u32 { kind(&b) }\n"
+    "app/main.prvb": "use std::boxed::Box;\n\npub struct Point { pub x: u32, pub y: u32 }\n\ntrait Kind { fn kind(&self) -> u32; }\nimpl Kind for Point { fn kind(&self) -> u32 { 1 } }\n\nfn kind<T: Kind + ?Discard>(x: &T) -> u32 { x.kind() }\n\nfn f(b: &Box<Point, Malloc>) -> u32 { kind(b) }\n"
   },
   "error": {
     "path": "app/main.prvb",

@@ -1,13 +1,14 @@
 {
   "question": "Does a type that leads to itself stop the search?",
   "spec": [
-    "ops.deref.auto"
+    "ops.deref.auto",
+    "ops.deref.limit"
   ],
   "rfc": "0229",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::ops::Deref;\n\nstruct Loop { n: u32 }\n\nimpl Deref for Loop {\n    type Target = Loop;\n    type Needs = ();\n    fn deref(&self) -> &Loop { self }\n}\n\nfn f(l: &Loop) -> u32 { l.missing }\n"
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Loop { pub n: u32 }\n\nimpl Deref for Loop {\n    type Target = Loop;\n    type Needs = ();\n    fn deref(&self) -> &Loop { self }\n}\n\nfn f(l: &Loop) -> u32 { l.missing }\n"
   },
   "error": {
     "path": "app/main.prvb",

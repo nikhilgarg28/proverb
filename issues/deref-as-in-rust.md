@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** writing `*x`, and the spelling of [RFC 0227](https://github.com/nikhilgarg28/proverb/pull/1192)
-- **Rules:** `ops.deref.star`, `ops.deref.written`, `ops.deref.auto`, `ops.deref.coerce`, `ops.deref.trait.shows`
+- **Rules:** `ops.deref.star`, `ops.deref.written`, `ops.deref.auto`, `ops.deref.coerce`, `ops.deref.limit`, `ops.deref.trait.shows`
 
 ## Question
 
@@ -21,3 +21,9 @@ the way of Zig that [RFC 0148](../design/rfcs/0148-deref.md) has.
 
 The owner, on the draft of RFC 0227: "First of all, we should move over to rust syntax for pointer dereference and broader deref trait - so it reads more like
 rust. No point in keeping separate spelling."
+
+### 2026-12-31, review by a fresh session
+
+It found no way to prove something false, and eight points. An implementation without a contract couldn't be built under the accepted rules. A reference's own method hid that of its value, unlike in Rust. What an argument is followed to
+had no order. The search might not end. The list of decided examples that change was incomplete. The dependency on RFC 0227 was understated, and most examples wrote `Box` in a way that `std` doesn't have. All are changed in the
+text. Nobody has reviewed these changes.
