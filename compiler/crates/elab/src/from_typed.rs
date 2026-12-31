@@ -41,6 +41,7 @@ use proverb_typed as t;
 mod apart;
 mod arrays;
 mod binding;
+mod borrows;
 mod by_form;
 mod common;
 mod computes;
@@ -3071,6 +3072,13 @@ pub enum SourceMessage {
     /// A `using` block is left without the permission its scope takes back
     /// (`ops.using.deed`): the call that used up the block's own, if known.
     NoHeldAtExit(Option<t::NodeId>),
+    /// A place is used while a borrow of it that is used later lasts.
+    StillLent {
+        name: Box<str>,
+        does: &'static str,
+        lent: t::NodeId,
+        later: Option<t::NodeId>,
+    },
 }
 
 /// The arithmetic proposition shown for both source-level and Core
@@ -3124,6 +3132,9 @@ impl SourceMessage {
             }
             Self::NoHeldAtExit(_) => {
                 "the `using` block is left here without the permission its scope takes back".into()
+            }
+            Self::StillLent { name, does, .. } => {
+                format!("`{name}` cannot be {does} while it is borrowed")
             }
             Self::TakenEntry(ty) => format!("this call needs two permissions of type `{ty}`"),
             Self::SidesApart(ty) => format!(
@@ -3207,6 +3218,14 @@ impl fmt::Display for Unsupported {
 }
 
 type R<T> = Result<T, Unsupported>;
+
+/// Spike S2's switch: end each borrow after its last use.
+static BORROW_ENDS: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| std::env::var_os("PVX_ENDS").is_some());
+static REPEAT: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+    let n = std::env::var("PVX_REPEAT").ok();
+    n.and_then(|n| n.parse().ok()).unwrap_or(0)
+});
 
 /// Whether the proof `e` is read against the proposition it is to prove: a
 /// function, one built with a constructor, or a `match`.
@@ -10992,6 +11011,8 @@ struct Flow {
     /// What the paths to here wrote. The difference to another point on the
     /// way is what they wrote since (`elab.loop.writes`, `elab.join`).
     written: Writes,
+    /// The holds of borrows that ended before their block (spike S2).
+    ended: BTreeSet<String>,
 }
 
 /// The fields of an open place that are not whole; the others are.
@@ -11309,6 +11330,8 @@ enum Exit {
 
 #[derive(Clone)]
 struct ScopeExit {
+    /// Its key's name.
+    key: String,
     exclusive: bool,
     target: c::Target,
     /// The block's own place for the permission `enter` gave, which has no
@@ -11336,6 +11359,8 @@ struct Met {
 /// How a `Period` that a `using` block began ends.
 #[derive(Clone)]
 struct PeriodEnd {
+    /// Its key's name.
+    key: String,
     target: c::Target,
     /// The block's place for the permission `begin` gave, and its type.
     place: String,
@@ -11572,6 +11597,13 @@ struct Body<'a> {
     /// it is bound in: held to the end of that block and released before
     /// each earlier exit from it (`elab.accessor-extent`), innermost last.
     alias_holds: Vec<(usize, String)>,
+    /// The holds of each `using`, by its first head's place.
+    loan_holds: BTreeMap<t::NodeId, Vec<String>>,
+    /// What holding each `using` head's place counted as written, which
+    /// its release writes back.
+    loan_writes: BTreeMap<t::NodeId, Vec<(String, Vec<Vec<String>>)>>,
+    /// The keys of the borrows that are ending before their blocks do.
+    ending: Option<BTreeSet<String>>,
     /// What the path here found of the values that the `match`es around it
     /// take apart, outermost first.
     found: Vec<Found>,
@@ -11682,6 +11714,10 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         open,
         dirty,
         written,
+        ended: arrivals
+            .first()
+            .map(|a| a.ended.clone())
+            .unwrap_or_default(),
     }
 }
 
@@ -12466,6 +12502,7 @@ impl<'a> Body<'a> {
             open: BTreeMap::new(),
             dirty: BTreeMap::new(),
             written: Writes::default(),
+            ended: BTreeSet::new(),
         };
         Ok(Body {
             split_result: tys.split_result(f),
@@ -12566,6 +12603,9 @@ impl<'a> Body<'a> {
             holds: vec![],
             ahead: Ahead::default(),
             alias_holds: vec![],
+            loan_holds: BTreeMap::new(),
+            loan_writes: BTreeMap::new(),
+            ending: None,
             found: vec![],
             held_from: BTreeMap::new(),
             in_head: false,
@@ -12642,6 +12682,12 @@ impl<'a> Body<'a> {
         result: bool,
     ) -> R<Option<std::borrow::Cow<'b, t::Expr>>> {
         for (i, stmt) in b.stmts.iter().enumerate() {
+            if let Some((after, loans)) = borrows::marker(stmt) {
+                if !after {
+                    self.end_loans(&loans)?;
+                }
+                continue;
+            }
             if let t::Stmt::Let {
                 pat,
                 init: Some(init),
@@ -12717,7 +12763,77 @@ impl<'a> Body<'a> {
         Ok(b.tail.as_deref().map(std::borrow::Cow::Borrowed))
     }
 
+    /// Whether a value of the type has a drop that may use what it holds.
+    fn guard(&self, ty: t::TyId) -> bool {
+        fn skeleton(d: &t::TypedDecl, ty: t::TyId) -> c::Ty {
+            let all = |ts: &[t::TyId]| ts.iter().map(|t| skeleton(d, *t)).collect::<Vec<_>>();
+            match d.ty(ty) {
+                t::Ty::Tuple(ts) => c::Ty::tuple(all(ts)),
+                t::Ty::Adt { path, args, .. } => c::Ty::Named {
+                    name: d.path_of(*path).into(),
+                    args: all(args).into(),
+                    indices: List::new(),
+                    evidence: Default::default(),
+                },
+                t::Ty::Param(name) => c::Ty::Param {
+                    name: name.as_str().into(),
+                },
+                _ => c::Ty::unit(),
+            }
+        }
+        fn unknown(d: &t::TypedDecl, ty: t::TyId) -> bool {
+            match d.ty(ty) {
+                t::Ty::Assoc { .. } | t::Ty::Any { .. } => true,
+                t::Ty::Tuple(ts) | t::Ty::Adt { args: ts, .. } => ts.iter().any(|t| unknown(d, *t)),
+                _ => false,
+            }
+        }
+        if unknown(self.tys.d, ty) {
+            return true;
+        }
+        let ty = skeleton(self.tys.d, ty);
+        !self.plain(&ty) && !container(&ty)
+    }
+
     fn run(&mut self, b: &t::Block) -> R<Closed> {
+        let t::DeclKind::Fn(f) = &self.tys.d.kind else {
+            return self.run_marked(b);
+        };
+        if !*BORROW_ENDS {
+            return self.run_marked(b);
+        }
+        // to measure the pass: run it this many more times
+        for _ in 0..*REPEAT {
+            std::hint::black_box(borrows::find(self.tys.d, f, b, |ty| self.guard(ty)));
+        }
+        match borrows::find(self.tys.d, f, b, |ty| self.guard(ty)) {
+            borrows::Found::Nothing => self.run_marked(b),
+            borrows::Found::Ends(b) => self.run_marked(&b),
+            borrows::Found::Conflict(e) => Err(self.conflict(&e)),
+        }
+    }
+
+    fn conflict(&self, e: &borrows::Conflict) -> Unsupported {
+        Unsupported {
+            node: e.at,
+            construct: "conflicting borrows".into(),
+            internal: false,
+            file: None,
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::OVERLAPS_ALIAS.0,
+                message: SourceMessage::StillLent {
+                    name: e.name.as_str().into(),
+                    does: e.does,
+                    lent: e.lent,
+                    later: e.later,
+                },
+                help: "Move this after the last use of the borrow, or that use before this.".into(),
+            }),
+        }
+    }
+
+    fn run_marked(&mut self, b: &t::Block) -> R<Closed> {
         // a logical parameter that is `mut` is a kept binding
         // (`logic.kept`)
         for h in self.contract.clone() {
@@ -15368,7 +15484,7 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         // a name bound by this statement may hold a part of such a value
-        let holds = self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds);
+        let holds = self.aliases_held().chain(&self.holds);
         let named = self.reached_through(holds.cloned());
         if xs.iter().any(|x| named.contains(x)) {
             return Err(unnamed_value(self.at, self.tys.d.file));
@@ -15654,7 +15770,24 @@ impl<'a> Body<'a> {
         // every place is held before the first scope is entered
         let mut places = Vec::with_capacity(heads.len());
         for head in heads {
+            let first = self.alias_holds.len();
+            let before = self.seg.flow.written.clone();
             places.push(self.hold_scope(head, level)?);
+            let written = &self.seg.flow.written;
+            let mut writes: Vec<_> = (self.seg.flow.scope.iter())
+                .map(|x| (x.clone(), written.since(&before, x)))
+                .filter(|(_, paths)| !paths.is_empty())
+                .collect();
+            self.loan_writes
+                .entry(heads[0].place.node)
+                .or_default()
+                .append(&mut writes);
+            let new = self.alias_holds[first..].iter().map(|(_, h)| h.clone());
+            let mut new: Vec<String> = new.collect();
+            self.loan_holds
+                .entry(heads[0].place.node)
+                .or_default()
+                .append(&mut new);
             if self.ended() {
                 return Ok(());
             }
@@ -15962,10 +16095,12 @@ impl<'a> Body<'a> {
         );
         let place = self.local(period.pin);
         self.pin(period.node, &v, place.clone(), &held)?;
+        let name = key.clone();
         let key = self.id(&c::TmTree::Var { x: key });
         let target = self.scope_member(&met, "end", vec![key]);
         self.at = at;
         Ok(PeriodEnd {
+            key: name,
             target,
             place,
             held,
@@ -16073,6 +16208,7 @@ impl<'a> Body<'a> {
         self.exits.insert(
             x,
             ScopeExit {
+                key,
                 exclusive: head.exclusive,
                 target: exit,
                 place,
@@ -16451,6 +16587,20 @@ impl<'a> Body<'a> {
                 && !self.exits.values().any(|e| e.place == y)
                 && !returned.iter().any(|r| self.holds_type(&y, r))
             {
+                // A borrow that ends before its block drops only what holds
+                // it, which no later code names.
+                if let Some(keys) = &self.ending {
+                    let (ty, names) = named_in(self.st, ty);
+                    if keys.is_disjoint(&names) {
+                        continue;
+                    }
+                    if self.seg.flow.whole.contains(&y) && !container(&ty) {
+                        return unsupported(
+                            self.at,
+                            "a value with a drop that holds a borrow and is moved on some paths only",
+                        );
+                    }
+                }
                 self.drop_local(&y)?;
             }
         }
@@ -16544,6 +16694,89 @@ impl<'a> Body<'a> {
         self.release_aliases(level)
     }
 
+    /// The holds that aliases name and that are in force here, outermost
+    /// first.
+    fn aliases_held(&self) -> impl Iterator<Item = &String> {
+        let ended = &self.seg.flow.ended;
+        (self.alias_holds.iter().map(|(_, h)| h)).filter(move |h| !ended.contains(*h))
+    }
+
+    /// End the borrows of these `using` blocks here, before the blocks do.
+    fn end_loans(&mut self, loans: &[t::NodeId]) -> R<()> {
+        if self.ended() {
+            return Ok(());
+        }
+        let mut holds: BTreeSet<String> = (loans.iter())
+            .filter_map(|n| self.loan_holds.get(n))
+            .flatten()
+            .filter(|h| !self.seg.flow.ended.contains(*h))
+            .cloned()
+            .collect();
+        if holds.is_empty() {
+            return Ok(());
+        }
+        let keys: BTreeSet<String> = (holds.iter())
+            .filter_map(|h| self.exits.get(h))
+            .flat_map(|e| {
+                let keys = e.periods.iter().map(|p| p.key.clone());
+                keys.chain([e.key.clone()])
+            })
+            .collect();
+        // A name for a place reached through the borrow holds what holds
+        // the borrow, to the end of its block: it ends here too.
+        let named: Vec<String> = self.aliases_held().cloned().collect();
+        for h in named {
+            let through = self.reached_through([h.clone()]);
+            let types = through.iter().filter_map(|x| self.owned.get(x).cloned());
+            for ty in types.collect::<Vec<_>>() {
+                if !keys.is_disjoint(&named_in(self.st, ty).1) {
+                    holds.insert(h.clone());
+                }
+            }
+        }
+        // What a release says holds as long as if the block ended here.
+        let outer = (self.alias_holds.iter())
+            .filter(|(_, h)| holds.contains(h))
+            .map(|(l, _)| l - 1)
+            .max()
+            .unwrap_or(0);
+        let facts = self.scoped_facts.len();
+        self.ending = Some(keys);
+        let r = self.release_holds(|_, h| holds.contains(h), &[]);
+        self.ending = None;
+        for (_, level) in &mut self.scoped_facts[facts..] {
+            *level = outer.min(*level);
+        }
+        // Releasing an exclusive hold writes its place back, which a join
+        // after a branch that does so has to list.
+        let writes = (loans.iter()).filter_map(|n| self.loan_writes.get(n).cloned());
+        for (x, paths) in writes.flatten().collect::<Vec<_>>() {
+            for path in paths {
+                let time = self.write_time();
+                self.seg.flow.written.write(x.clone(), path, time);
+            }
+        }
+        let inner: Vec<String> = (holds.iter())
+            .filter_map(|h| self.exclusive.get(h))
+            .flatten()
+            .filter(|x| self.seg.flow.scope.contains(x) && !self.loan_wrote(loans, x))
+            .cloned()
+            .collect();
+        for x in inner {
+            let time = self.write_time();
+            self.seg.flow.written.write(x, vec![], time);
+        }
+        self.seg.flow.ended.extend(holds);
+        r
+    }
+
+    fn loan_wrote(&self, loans: &[t::NodeId], x: &str) -> bool {
+        (loans.iter())
+            .filter_map(|n| self.loan_writes.get(n))
+            .flatten()
+            .any(|(y, _)| y == x)
+    }
+
     fn release_aliases(&mut self, level: usize) -> R<()> {
         self.release_holds(|l, _| l >= level, &[])
     }
@@ -16559,7 +16792,7 @@ impl<'a> Body<'a> {
         let xs: Vec<String> = self
             .alias_holds
             .iter()
-            .filter(|(l, h)| ends(*l, h))
+            .filter(|(l, h)| ends(*l, h) && !self.seg.flow.ended.contains(h))
             .map(|(_, h)| h.clone())
             .collect();
         // the periods ended here, by the place of what each one held, and
@@ -16931,7 +17164,11 @@ impl<'a> Body<'a> {
             tail_first = self.scoped_facts.len();
             let held = self.holds.len();
             finish(self, tail.as_deref())?;
-            self.released(held)
+            self.released(held)?;
+            if let Some((true, loans)) = b.stmts.last().and_then(borrows::marker) {
+                self.end_loans(&loans)?;
+            }
+            Ok(())
         })();
         self.level -= 1;
         r?;
@@ -16970,9 +17207,18 @@ impl<'a> Body<'a> {
             self.scoped_facts.truncate(first);
             return;
         }
+        let mut on = vec![];
         while self.scoped_facts.len() > first {
-            let (x, _) = self.scoped_facts.pop().unwrap();
-            self.end_fact(&x);
+            let (x, level) = self.scoped_facts.pop().unwrap();
+            // one of a borrow around this block that ended inside it
+            if level <= self.level {
+                on.push((x, level));
+            } else {
+                self.end_fact(&x);
+            }
+        }
+        if self.level > 0 {
+            self.scoped_facts.extend(on.into_iter().rev());
         }
     }
 
@@ -19683,9 +19929,7 @@ impl<'a> Body<'a> {
     fn readable(&self, x: &str) -> bool {
         (self.seg.flow.whole.contains(x) || self.holds.iter().any(|h| h == x))
             && self
-                .alias_holds
-                .iter()
-                .map(|(_, h)| h)
+                .aliases_held()
                 .chain(&self.holds)
                 .filter_map(|h| self.exclusive.get(h))
                 .all(|kept| kept.iter().all(|y| y != x))
@@ -20245,7 +20489,7 @@ impl<'a> Body<'a> {
     /// `args` of the call being made: each one's root, and how it is lent.
     fn lent_places(&self, args: &[c::Arg]) -> Vec<(String, t::Mode)> {
         let mut lent = vec![];
-        for h in self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds) {
+        for h in self.aliases_held().chain(&self.holds) {
             let kept = self.exclusive.get(h);
             for root in self.held_from.get(h).into_iter().flatten() {
                 let mode = if kept.is_some_and(|kept| kept.contains(root)) {
@@ -25413,6 +25657,14 @@ fn collect_now(t: &c::TmTree, out: &mut Vec<(u32, String)>) {
         out.push((id, x.to_string()));
         None
     });
+}
+
+/// A type of std's that owns values and whose drop only drops them and frees
+/// memory, so that when it runs does not matter (Rust's `may_dangle`).
+fn container(ty: &c::Ty) -> bool {
+    matches!(ty, c::Ty::Named { name, indices, .. }
+        if indices.is_empty() && (name.starts_with("std::") || name.starts_with("alloc::")))
+        || matches!(ty, c::Ty::Tuple { .. })
 }
 
 /// `ty`, and the variables its terms name.

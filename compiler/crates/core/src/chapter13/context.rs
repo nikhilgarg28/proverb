@@ -492,6 +492,23 @@ pub struct JoinSig {
     pub listed: Vec<super::Listed>,
     pub params: Vec<(String, LogicalTy)>,
     pub base: State,
+    /// Whether a hold in force at the statement may be released on the way
+    /// (spike S2): at a join point, where every path does, but not in a loop.
+    pub releases: bool,
+}
+
+impl JoinSig {
+    /// The holds in force at the statement that `s`, which arrives, has not.
+    pub fn released_at(&self, s: &State) -> Vec<String> {
+        if !self.releases || s.holds == self.base.holds {
+            return vec![];
+        }
+        let kept = |x: &str| s.holds.iter().any(|h| h.name == x);
+        (self.base.holds.iter())
+            .filter(|h| !kept(&h.name))
+            .map(|h| h.name.clone())
+            .collect()
+    }
 }
 
 /// `J`, innermost first. A loop contributes its head under its name and its

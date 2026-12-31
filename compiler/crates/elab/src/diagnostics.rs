@@ -79,6 +79,12 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
         }
     }
     let mut d = Diagnostic::new(Code(error.code), error.message.render(), span, "here");
+    if let SourceMessage::StillLent { lent, later, .. } = &error.message {
+        d = d.also(tree.node(lent.0).span(), "borrowed here");
+        if let Some(later) = later {
+            d = d.also(tree.node(later.0).span(), "the borrow is used here, later");
+        }
+    }
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
