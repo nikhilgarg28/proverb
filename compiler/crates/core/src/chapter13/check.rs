@@ -2700,7 +2700,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         super::protection::parts_need(k, self.st, &inst, want, condition);
                     // This call owns the state. Extend only its logical
                     // context, for this argument alone.
-                    let before = s.logic.len();
+                    let mut caller = None;
                     if let Some(intro) = intro.or_else(|| {
                         super::protection::introduction(
                             k,
@@ -2713,10 +2713,11 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         )
                     }) && !s.logic.iter().any(|(x, _)| x == super::protection::INTRO)
                     {
+                        caller = Some(s.logic.clone());
                         s.logic.push((super::protection::INTRO.into(), intro));
                     }
                     let t = self.term_here(&s, t, &want).map_err(|mut err| {
-                        if (err.why.is_none() || s.logic.len() != before)
+                        if (err.why.is_none() || caller.is_some())
                             && let Some(note) = mismatch
                         {
                             err.why = Some(Box::new(Why::Note(note.into_boxed_str())));
@@ -2739,7 +2740,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     // different side condition. Use no generated facts
                     // when checking this alternative.
                     let checked = k.has_type_in(self.st, &s.logic, &t, &want);
-                    s.logic.truncate(before);
+                    if let Some(caller) = caller {
+                        s.logic = caller;
+                    }
                     let checked = checked || {
                         let declared = k.subst(self.st, &inst, &q.ty);
                         declared != want && k.has_type_in(self.st, &s.logic, &t, &declared)
