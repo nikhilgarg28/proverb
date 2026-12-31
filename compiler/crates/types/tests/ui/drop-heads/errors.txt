@@ -8,12 +8,12 @@ error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0200]: expected `<Vec<T, A> as Index<usize>>::Output`, found `<[T] as Index<usize>>::Output`
-    --> std/vec_impl.prvb:4568:9
+    --> std/vec_impl.prvb:4570:9
      |
-4466 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
-     |                                                                ---------------------------------------- the function returns `<Vec<T, A> as Index<usize>>::Output`
+4466 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
+     |                                                                - the function returns `<Vec<T, A> as Index<usize>>::Output`
 ...
-4568 |         r
+4570 |         r
      |         ^ this is `<[T] as Index<usize>>::Output`
 
 error[P0259]: this `Drop` implementation adds the bound `Show`

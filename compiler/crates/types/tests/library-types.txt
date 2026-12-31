@@ -18985,8 +18985,8 @@ std/vec.prvb:
   179:9 v: <Vec<T, A> as Model>::M
   180:9 i: <usize as Model>::M
   181:9 valid: @(..)
-  266:20 p: Snap<Vec<T, A>>
-  266:35 v: Snap<[T]>
+  268:20 p: Snap<Vec<T, A>>
+  268:35 v: Snap<[T]>
 std/alloc_impl.prvb:
   7:38 p: Ptr<u8>
   7:54 raw: Raw<a, n>
@@ -39489,48 +39489,48 @@ std/vec_impl.prvb:
   4459:18 _h: _
   4466:45 self: Vec<T, A>, held by `&mut`
   4466:51 i: usize
-  4466:65 r: <Vec<T, A> as Index<usize>>::Output
-  4470:13 bound: @(..)
-  4473:13 valid: @(..)
-  4475:13 end: @(..)
-  4478:25 j: <usize as Model>::M
-  4483:25 j: <usize as Model>::M
-  4485:37 before: @(..)
-  4486:37 after: @(..)
-  4492:13 me: Snap<Vec<T, A>>
-  4493:13 s: [T], held by `&mut`
-  4494:13 t: Snap<[T]>
-  4495:13 at: @(..)
-  4496:13 same: @(..)
-  4497:13 held: @(..)
-  4500:18 l: List<<T as Model>::M>
-  4503:13 r: T, held by `&mut`
-  4504:13 here: @(..)
-  4506:43 x: Snap<T>
-  4510:13 read: @(..)
-  4513:47 x: Snap<T>
-  4518:13 valid: @(..)
-  4519:13 seen: @(..)
-  4524:13 written: @(..)
-  4525:21 w: Snap<Vec<T, A>>
-  4526:25 u: Snap<[T]>
-  4527:29 e: Snap<T>
-  4530:33 h: @(..)
-  4534:46 x: Snap<T>
-  4544:46 x: Snap<T>
-  4550:41 there: @(..)
-  4564:14 w: Snap<Vec<T, A>>
-  4564:17 u: Snap<[T]>
-  4564:20 _e: _
-  4564:24 at: @(..)
-  4564:28 h: @(..)
-  4564:31 read: @(..)
-  4564:37 there: @(..)
-  4572:31 g: Goal
-  4573:31 g: Goal
+  4467:9 r: <Vec<T, A> as Index<usize>>::Output
+  4472:13 bound: @(..)
+  4475:13 valid: @(..)
+  4477:13 end: @(..)
+  4480:25 j: <usize as Model>::M
+  4485:25 j: <usize as Model>::M
+  4487:37 before: @(..)
+  4488:37 after: @(..)
+  4494:13 me: Snap<Vec<T, A>>
+  4495:13 s: [T], held by `&mut`
+  4496:13 t: Snap<[T]>
+  4497:13 at: @(..)
+  4498:13 same: @(..)
+  4499:13 held: @(..)
+  4502:18 l: List<<T as Model>::M>
+  4505:13 r: T, held by `&mut`
+  4506:13 here: @(..)
+  4508:43 x: Snap<T>
+  4512:13 read: @(..)
+  4515:47 x: Snap<T>
+  4520:13 valid: @(..)
+  4521:13 seen: @(..)
+  4526:13 written: @(..)
+  4527:21 w: Snap<Vec<T, A>>
+  4528:25 u: Snap<[T]>
+  4529:29 e: Snap<T>
+  4532:33 h: @(..)
+  4536:46 x: Snap<T>
+  4546:46 x: Snap<T>
+  4552:41 there: @(..)
+  4566:14 w: Snap<Vec<T, A>>
+  4566:17 u: Snap<[T]>
+  4566:20 _e: _
+  4566:24 at: @(..)
+  4566:28 h: @(..)
+  4566:31 read: @(..)
+  4566:37 there: @(..)
   4574:31 g: Goal
   4575:31 g: Goal
-  4581:15 self: Vec<T, A>, held by `&`
-  4581:25 r: [T]
-  4590:23 self: Vec<T, A>, held by `&mut`
-  4590:33 r: [T]
+  4576:31 g: Goal
+  4577:31 g: Goal
+  4583:15 self: Vec<T, A>, held by `&`
+  4583:25 r: [T]
+  4592:23 self: Vec<T, A>, held by `&mut`
+  4592:33 r: [T]
