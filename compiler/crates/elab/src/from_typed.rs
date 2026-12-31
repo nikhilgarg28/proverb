@@ -21039,6 +21039,35 @@ impl<'a> Body<'a> {
         self.args_with(es, &mut |_, _| Ok(()))
     }
 
+    /// A plain local move emits no statement, but Core would keep a
+    /// preceding field read alive into the call, or read it after the
+    /// move in declaration order. End that read now (values.exclusive.extent).
+    /// Projected moves already trigger the ordinary may_emit check.
+    fn copied_before_move<'e>(e: &t::Expr, mut later: impl Iterator<Item = &'e t::Expr>) -> bool {
+        use t::ExprKind as K;
+        let K::Use {
+            mode: t::UseMode::Copy,
+            place,
+        } = &e.kind
+        else {
+            return false;
+        };
+        let K::Field { base, .. } = &place.kind else {
+            return false;
+        };
+        let mut owner = base.as_ref();
+        while let K::Field { base, .. } = &owner.kind {
+            owner = base;
+        }
+        let K::Local(x) = owner.kind else {
+            return false;
+        };
+        later.any(|arg| {
+            matches!(&arg.kind, K::Use { mode: t::UseMode::Move, place }
+            if matches!(place.kind, K::Local(y) if y == x))
+        })
+    }
+
     fn moved_field_root(e: &t::Expr) -> Option<t::LocalId> {
         if let t::ExprKind::Use {
             mode: t::UseMode::Move,
@@ -21104,7 +21133,11 @@ impl<'a> Body<'a> {
                     group.arg(*mode)
                 }
                 _ => c::Arg::Val {
-                    o: self.operand_before(e, i < last && !direct)?,
+                    o: self.operand_before(
+                        e,
+                        (i < last && !direct)
+                            || Self::copied_before_move(e, es[i + 1..].iter().map(|e| e.borrow())),
+                    )?,
                 },
             });
         }
@@ -21462,7 +21495,9 @@ impl<'a> Body<'a> {
                     if *is_logical {
                         logical.push((index, (f.clone(), self.logic_part(v)?)));
                     } else {
-                        runtime.push((index, (f.clone(), self.operand_before(v, i < last)?)));
+                        let early = i < last
+                            || Self::copied_before_move(v, fields[i + 1..].iter().map(|(_, v)| v));
+                        runtime.push((index, (f.clone(), self.operand_before(v, early)?)));
                     }
                 }
                 runtime.sort_unstable_by_key(|(index, _)| *index);
