@@ -8313,16 +8313,6 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let (mode, ty) := modeTy w sc written
         let l : Local := { ty, mode, mutable := f.has item "Mut" || mode == .mut, origin := .exempt }
         modify fun st => { st with locals := st.locals.insert name l }
-    -- Output names are in scope in later guarantees.
-    if let some gives := f.child s.node "Gives" then
-      for item in f.nodes gives do
-        if f.kind item != "ContractItem" then continue
-        let some name := f.child item "Ident" | continue
-        let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
-        let (mode, ty) := modeTy w sc written
-        -- an owned entry's name is not a name of the body
-        if mode == .val && (proofAnnotation f item).isNone then continue
-        modify fun st => { st with locals := st.locals.insert name { ty, mode, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
       -- the written type of `self` leads to that of the methods
       -- (`fn.method.receiver`)
@@ -8335,6 +8325,14 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
       modify fun st => { st with locals := st.locals.insert tok l }
     -- the signature's propositions, with the named results in scope
     if !props.isEmpty then
+      -- output names are in scope in later guarantees
+      if let some gives := f.child s.node "Gives" then
+        for item in f.nodes gives do
+          if f.kind item != "ContractItem" then continue
+          let some name := f.child item "Ident" | continue
+          let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
+          let (mode, ty) := modeTy w sc written
+          modify fun st => { st with locals := st.locals.insert name { ty, mode, mutable := false, origin := .exempt } }
       if let some named := (f.child s.node "Ret").bind (f.child · "NamedRet") then
         -- each part, named or not, keeps its position (`types.tuple.dependent`)
         let names := ((f.nodes named).filter (f.kind · == "Param")).map (f.child · "Ident")
