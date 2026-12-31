@@ -43,3 +43,25 @@ fn main() -> ([Slot<u32>; 100], [Slot<Guard>; 100], [Slot<Ticket>; 100], usize) 
     let harness = format!("\nint main(void) {{ return {call}().f3 != 300; }}\n");
     assert_eq!(run_c(&(c + &harness), false, true).unwrap(), "");
 }
+
+#[test]
+fn borrowing_an_array_keeps_the_shared_body() {
+    let source = "
+fn first<T>(a: &[T; 4]) -> &T { &a[0] }
+fn main() -> u32 { let xs = [42u32; 4]; let v = first(&xs); v }
+";
+    let target = Target::host();
+    checked::with_program(source, target, |checked, main| {
+        let roots = checked.roots([main.as_str()]).unwrap();
+        let ir = Erasure::new(&checked, target, Specialization::AlwaysShare)
+            .unwrap()
+            .collect_roots(&roots, 1)
+            .unwrap();
+        assert!(
+            ir.functions
+                .iter()
+                .any(|f| f.name.ends_with("first<shared>"))
+        );
+    })
+    .unwrap();
+}
