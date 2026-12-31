@@ -1,10 +1,8 @@
 //~ exit 42
 // A large result assigned to a field that the call moves its argument
 // from. The callee builds a fresh result and then reads its
-// parameter, so writing the result straight to the field while the
-// parameter is lent at the field would read the fresh value back.
-// The result goes straight to its place only when that place is a
-// whole local: a field keeps a temporary.
+// parameter, so the result must be computed from the caller's value,
+// not from the field after it has been overwritten.
 pub struct Big { pub a: [u64; 64], pub n: u64 }
 
 struct Holder { n: u64, big: Big }

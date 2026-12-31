@@ -1,9 +1,8 @@
 //~ exit 42
 // A large result assigned to a local that a `&mut` argument points at.
 // The callee builds a fresh result and then reads through the borrow,
-// so writing the result straight to the destination would read the
-// fresh value back. An argument lying in the destination, through a
-// borrow as through a place, keeps the temporary.
+// so the result must be computed from the caller's value, not from
+// the destination after it has been overwritten.
 pub struct Big { pub a: [u64; 64], pub n: u64 }
 
 fn fresh_through(p: &mut Big, k: u32) -> Big {
