@@ -29,14 +29,14 @@ type isn't known yet, it is an error.
 
 r[ops.deref.coerce]
 Where a value of type `&U` or `&mut U` is wanted and a reference to a `T` other than `U` is given, the reference is followed until it leads
-to a `U`: `&*x`, `&**x` and so on, or the same with `&mut`. Where a `&U` is wanted, a `&mut T` is followed too, and the result is shared. This is so for an argument, the value of a `let` with a type, a field, an
-element and a result.
+to a `U`: `&*x`, `&**x` and so on, or the same with `&mut`. Where a `&U` is wanted, a `&mut T` is followed too, and the result is shared. This is so for an argument, the value of a `let` with a type, the right side of an assignment, a field, an
+element and a result. So `cur = &cur.next;` works for a `cur: &Node` whose `next` is a `Box<Node>`.
 
 The outermost constructor of `U` has to be known at that point. For an argument, it is known from the parameter's type, the written type arguments, then the type that the call's result
 is wanted with, then the arguments to the left, in this order. If `U` is a type parameter that none of these has determined, it becomes `T`, and nothing is
 followed. If `U` is known only in part, as `Box<_>`, the first type on the way that fits is taken. If `T` isn't known, nothing is followed. If no number of steps leads to a `U`, the error is the one for the value as it was written.
 
-An operand and a value that isn't a reference are never followed. In `let p: &Point = &make();`, where `make` returns a box, the step is one from a computed value, which `ops.deref` doesn't let a `let` keep.
+An operand and a value that isn't a reference are never followed. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). Arithmetic on references is **open**. In `let p: &Point = &make();`, where `make` returns a box, the step is one from a computed value, which `ops.deref` doesn't let a `let` keep.
 
 r[ops.deref.limit]
 `ops.deref.auto` and `ops.deref.coerce` stop with an error when they meet a type a second time, or after 128 steps.

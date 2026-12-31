@@ -55,6 +55,8 @@ RFC 0148 had two arguments against this. The reader of a call doesn't see whethe
 `fn same<T>(x: &T, y: &T)`, `same(&p, &b)` is accepted and `same(&b, &p)` isn't. Both are true, and both are so in Rust. What decides is first the type that the result
 is wanted with, and then the arguments from the left. So `let q: Both<'_, Point> = both(&b)` lends the point, where a call without that type would lend the box.
 
+`r + 1` for an `r: &u32` works in Rust, because the number types implement `Add` for references too. Here that is [a choice](#unresolved-questions). `a == b` and `a < b` for two references come with RFC 0227.
+
 ### The trait
 
 ```proverb-loose
@@ -73,7 +75,7 @@ proofs writes it, as `Box` does. A step that isn't written still gives its fact,
 
 | Rule | Examples |
 |---|---|
-| `ops.deref.coerce` | `litmus-packages/deref-as-in-rust/any-type-stops-it.reject.json`, `litmus-packages/deref-as-in-rust/argument-follows.accept.json`, `litmus-packages/deref-as-in-rust/by-value.reject.json`, `litmus-packages/deref-as-in-rust/computed-in-a-let.reject.json`, `litmus-packages/deref-as-in-rust/exclusive-as-shared-follows.accept.json`, `litmus-packages/deref-as-in-rust/exclusive-follows.accept.json`, `litmus-packages/deref-as-in-rust/expected-result-decides.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/let-follows.accept.json`, `litmus-packages/deref-as-in-rust/operand.reject.json` |
+| `ops.deref.coerce` | `litmus-packages/deref-as-in-rust/any-type-stops-it.reject.json`, `litmus-packages/deref-as-in-rust/argument-follows.accept.json`, `litmus-packages/deref-as-in-rust/assignment-follows.accept.json`, `litmus-packages/deref-as-in-rust/by-value.reject.json`, `litmus-packages/deref-as-in-rust/computed-in-a-let.reject.json`, `litmus-packages/deref-as-in-rust/exclusive-as-shared-follows.accept.json`, `litmus-packages/deref-as-in-rust/exclusive-follows.accept.json`, `litmus-packages/deref-as-in-rust/expected-result-decides.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/let-follows.accept.json`, `litmus-packages/deref-as-in-rust/operand.reject.json` |
 | `ops.deref.trait.shows` | `litmus-packages/deref-as-in-rust/default-not-opened-generically.reject.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/implemented-as-in-rust.accept.json`, `litmus-packages/deref-as-in-rust/nothing-known-without-shows.reject.json` |
 | `ops.deref.auto` | `litmus-packages/deref-as-in-rust/dot-through-two.accept.json`, `litmus-packages/deref-as-in-rust/fact-through-a-dot.accept.json`, `litmus-packages/deref-as-in-rust/index-through-two.accept.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json`, `litmus-packages/deref-as-in-rust/nearest-member-first.accept.json`, `litmus-packages/deref-as-in-rust/no-such-member.reject.json`, `litmus-packages/deref-as-in-rust/reference-implements-too.accept.json` |
 | `ops.deref.limit` | `litmus-packages/deref-as-in-rust/ever-larger-types.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself-at-an-argument.reject.json`, `litmus-packages/deref-as-in-rust/leads-to-itself.reject.json` |
@@ -112,7 +114,7 @@ Rust's [`Deref`](https://doc.rust-lang.org/std/ops/trait.Deref.html), its
 
 ## Unresolved questions
 
-For the owner, in [the issue](../../issues/deref-as-in-rust.md): whether an argument is followed as in Rust. Recommended: yes. The rest of the RFC doesn't depend on it. Whether to accept the RFC at all goes with RFC 0227.
+For the owner, in [the issue](../../issues/deref-as-in-rust.md): whether an argument is followed as in Rust, and whether `r + 1` works for a reference to a number. Recommended: yes to both. The rest of the RFC doesn't depend on them. Whether to accept the RFC at all goes with RFC 0227.
 
 The build goes in this order: the Lean model of the type checker, the parser with both spellings, the rewriting of existing code, the removal of `.*`, then the dot, the index and the
 argument.
