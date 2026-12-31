@@ -189,7 +189,9 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for Vec<T, A> {
-    fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+    fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (
+        r: &mut <Self as Index<usize>>::Output,
+    )
         needs(
             &<Self as Index<usize>>::Needs,
             &S::Token,
