@@ -1,0 +1,23 @@
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#define DECLARE(side)                                                        \
+  namespace side {                                                           \
+  void Numbers(const std::string& in, std::string* out);                     \
+  void Keys(const std::string& a, const std::string& b, std::string* out);   \
+  void Filters(const std::string& a, const std::string& b, uint64_t n,       \
+               std::string* out);                                            \
+  void Handles(const std::string& in, std::string* out);                     \
+  void Blocks(const std::string& in, const std::string& target,              \
+              std::string* out);                                             \
+  std::string MakeBlock(const std::vector<std::string>& keys, int interval); \
+  uint32_t TimeHash(const std::string& s);                                   \
+  uint32_t TimeCrc(const std::string& s);                                    \
+  uint32_t TimeVarints(const std::string& s);                                \
+  uint32_t TimeWalk(const std::string& s);                                   \
+  uint32_t TimeSeek(const std::string& s, const std::string& target);        \
+  uint32_t TimeCompare(const std::string& a, const std::string& b);          \
+  }
+DECLARE(before)
+DECLARE(after)

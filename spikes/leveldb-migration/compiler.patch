@@ -1,0 +1,252 @@
+diff --git a/compiler/crates/backend_c/src/emit.rs b/compiler/crates/backend_c/src/emit.rs
+index 9852f14a9..ccad36374 100644
+--- a/compiler/crates/backend_c/src/emit.rs
++++ b/compiler/crates/backend_c/src/emit.rs
+@@ -263,7 +263,7 @@ impl Emit<'_> {
+                     // Initialize storage without naming an absent member.
+                     format!("(pv_e{id}){{0}}")
+                 } else {
+-                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
++                    format!("(pv_e{id}){{.payload = {{.v{v} = {{{fs}}}}}}}")
+                 }
+             }
+             Value::Enum(id, v, fields) => {
+@@ -283,7 +283,7 @@ impl Emit<'_> {
+                         .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
+                         .collect::<Vec<_>>()
+                         .join(", ");
+-                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
++                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload = {{.v{v} = {{{fs}}}}}}}")
+                 }
+             }
+             Value::Address(p) => {
+@@ -637,6 +637,6 @@ pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) ->
+     } else if size {
+         format!("((uint{bits}_t)sizeof({}))", c_type(t))
+     } else {
+-        format!("((uint{bits}_t)_Alignof({}))", c_type(t))
++        format!("((uint{bits}_t)PV_ALIGNOF({}))", c_type(t))
+     }
+ }
+diff --git a/compiler/crates/backend_c/src/foreign.rs b/compiler/crates/backend_c/src/foreign.rs
+index e4d8d352a..3b505a398 100644
+--- a/compiler/crates/backend_c/src/foreign.rs
++++ b/compiler/crates/backend_c/src/foreign.rs
+@@ -5,6 +5,7 @@ fn abi_type(p: &Program, t: TypeId) -> String {
+     match p.types[t.0] {
+         Type::U32 => "uint32_t".into(),
+         Type::Bool => "bool".into(),
++        Type::Integer { .. } => representation(p, t),
+         Type::Unit => "void".into(),
+         Type::Struct(s) => {
+             if let Linkage::Export(n) = &p.structs[s].linkage {
+@@ -20,7 +21,18 @@ fn signature(p: &Program, f: &Function, name: &str) -> String {
+     let args = f
+         .params
+         .iter()
+-        .map(|a| format!("{} pv_l{}", abi_type(p, f.locals[a.local.0].ty), a.local.0))
++        .map(|a| {
++            let (ty, l) = (f.locals[a.local.0].ty, a.local.0);
++            match p.types[ty.0] {
++                // Spike: a slice crosses as a pointer and a length.
++                Type::Slice(e) => format!(
++                    "{}{} *pv_l{l}_data, size_t pv_l{l}_len",
++                    if a.mode == Mode::Shared { "const " } else { "" },
++                    abi_type(p, e)
++                ),
++                _ => format!("{} pv_l{l}", abi_type(p, ty)),
++            }
++        })
+         .collect::<Vec<_>>();
+     format!(
+         "{} {name}({})",
+@@ -56,14 +68,31 @@ pub(super) fn definitions(prepared: &proverb_codegen::Prepared<'_>, out: &mut St
+             continue;
+         }
+         let (prefix, name) = match &f.linkage {
+-            Linkage::Export(n) => ("", n.clone()),
++            Linkage::Export(n) => ("PV_EXPORT ", n.clone()),
+             _ => ("static inline ", format!("pv_c{id}")),
+         };
+         writeln!(out, "{prefix}{} {{", signature(p, f, &name)).unwrap();
++        for a in &f.params {
++            let (ty, l) = (f.locals[a.local.0].ty, a.local.0);
++            if let Type::Slice(e) = p.types[ty.0] {
++                // `issues/target-width-slice-lengths.md`: a slice stores a
++                // 32-bit length, so a longer buffer cannot be handed over.
++                writeln!(
++                    out,
++                    "  if (pv_l{l}_len > UINT32_MAX) pv_abort(\"slice longer than 4 GiB\");\n  {} pv_l{l} = {{({} *)pv_l{l}_data, (uint32_t)pv_l{l}_len}};",
++                    c_type(ty),
++                    c_type(e)
++                )
++                .unwrap();
++            }
++        }
+         let args = f
+             .params
+             .iter()
+-            .map(|a| format!("pv_l{}", a.local.0))
++            .map(|a| {
++                let slice = matches!(p.types[f.locals[a.local.0].ty.0], Type::Slice(_));
++                format!("{}pv_l{}", if slice { "&" } else { "" }, a.local.0)
++            })
+             .collect::<Vec<_>>()
+             .join(", ");
+         if p.types[f.result.0] == Type::Unit {
+@@ -164,7 +193,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
+     }
+     for f in &p.functions {
+         if matches!(f.linkage, Linkage::Export(_)) {
+-            for a in &f.params {
++            for a in f.params.iter().filter(|a| a.mode == Mode::Value) {
+                 mark(p, f.locals[a.local.0].ty, &mut used);
+             }
+             if p.types[f.result.0] != Type::Unit {
+@@ -177,7 +206,7 @@ pub fn header_prepared(interface: proverb_codegen::Interface<'_>) -> Result<Stri
+     }
+     let guard = format!("PROVERB_{:X}_H", tag(p).unwrap_or(0));
+     let mut out =
+-        format!("#ifndef {guard}\n#define {guard}\n#include <stdint.h>\n#include <stdbool.h>\n");
++        format!("#ifndef {guard}\n#define {guard}\n#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n");
+     crate::target_assertions(p, &mut out);
+     for (i, t) in p.types.iter().enumerate() {
+         if used[i]
+diff --git a/compiler/crates/backend_c/src/lib.rs b/compiler/crates/backend_c/src/lib.rs
+index ade88b441..afdea77f7 100644
+--- a/compiler/crates/backend_c/src/lib.rs
++++ b/compiler/crates/backend_c/src/lib.rs
+@@ -416,6 +416,23 @@ const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 re
+ #include <stdio.h>
+ #include <string.h>
+ typedef void pv_unit;
++#ifdef __cplusplus
++# define PV_NORETURN [[noreturn]]
++# define PV_ALIGNOF alignof
++# define PV_ASSERT_LAYOUT static_assert
++#else
++# define PV_NORETURN _Noreturn
++# define PV_ALIGNOF _Alignof
++# define PV_ASSERT_LAYOUT _Static_assert
++#endif
++/* A C++ file that includes this one may ask for `static inline`. */
++#ifndef PV_EXPORT
++# ifdef __cplusplus
++#  define PV_EXPORT extern "C"
++# else
++#  define PV_EXPORT
++# endif
++#endif
+ #if defined(__clang__) || defined(__GNUC__)
+ # define PV_UNREACHABLE() __builtin_unreachable()
+ #elif defined(_MSC_VER)
+@@ -423,7 +440,7 @@ typedef void pv_unit;
+ #else
+ # define PV_UNREACHABLE() do {} while (1)
+ #endif
+-_Noreturn static inline void pv_abort(const char *reason) {
++PV_NORETURN static inline void pv_abort(const char *reason) {
+   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
+   abort();
+ }
+@@ -994,7 +1011,7 @@ pub(crate) fn target_assertions(p: &Program, out: &mut String) {
+     if let Some(t) = p.target {
+         writeln!(
+             out,
+-            "#include <limits.h>\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");",
++            "#include <limits.h>\n#ifndef __cplusplus\n_Static_assert(CHAR_BIT == 8, \"Proverb requires 8-bit bytes\");\n_Static_assert(sizeof(void *) * CHAR_BIT == {}, \"Proverb target pointer width mismatch\");\n#endif",
+             t.pointer_width.bits()
+         )
+         .unwrap();
+@@ -1030,7 +1047,7 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
+             let t = c_type(TypeId(i));
+             writeln!(
+                 out,
+-                "_Static_assert(sizeof({t}) == {} && _Alignof({t}) == {}, \"Proverb layout rule mismatch\");",
++                "PV_ASSERT_LAYOUT(sizeof({t}) == {} && PV_ALIGNOF({t}) == {}, \"Proverb layout rule mismatch\");",
+                 l.size, l.align
+             )
+             .unwrap();
+diff --git a/compiler/crates/codegen/src/foreign.rs b/compiler/crates/codegen/src/foreign.rs
+index cc571b8bf..62e08da4c 100644
+--- a/compiler/crates/codegen/src/foreign.rs
++++ b/compiler/crates/codegen/src/foreign.rs
+@@ -79,6 +79,7 @@ fn admitted(p: &Program, ty: TypeId, seen: &mut [Option<bool>]) -> bool {
+     seen[ty.0] = Some(false);
+     let result = match p.types[ty.0] {
+         Type::U32 | Type::Bool => true,
++        Type::Integer { bits, .. } => bits <= 64,
+         Type::Struct(s) => {
+             let d = &p.structs[s];
+             !d.linkage.is_internal()
+@@ -120,7 +121,14 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
+         if f.body.is_some()
+             && !f.linkage.is_internal()
+             && (f.params.iter().any(|a| {
+-                a.mode != Mode::Value || !admitted(p, f.locals[a.local.0].ty, &mut values)
++                let ty = f.locals[a.local.0].ty;
++                match (a.mode, &p.types[ty.0]) {
++                    (Mode::Value, _) => !admitted(p, ty, &mut values),
++                    (_, Type::Slice(e)) => {
++                        !matches!(p.types[e.0], Type::U32 | Type::Integer { .. })
++                    }
++                    _ => true,
++                }
+             }) || (p.types[f.result.0] != Type::Unit && !admitted(p, f.result, &mut values)))
+         {
+             return Err(format!(
+diff --git a/compiler/crates/core/src/chapter13/check.rs b/compiler/crates/core/src/chapter13/check.rs
+index 6f212721c..55d52c8b2 100644
+--- a/compiler/crates/core/src/chapter13/check.rs
++++ b/compiler/crates/core/src/chapter13/check.rs
+@@ -7611,7 +7611,11 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
+     need!(
+         sig.params
+             .iter()
+-            .all(|(_, (m, t))| *m == Mode::Val && foreign_value(k.program, t, &mut known)),
++            .all(|(_, (m, t))| match (m, t) {
++                (Mode::Val, t) => foreign_value(k.program, t, &mut known),
++                (_, Ty::Slice { elem }) => matches!(**elem, Ty::Int { .. }),
++                _ => false,
++            }),
+         Rule::CheckForeign,
+         "an extern parameter is not a conservative by-value type"
+     );
+diff --git a/compiler/crates/types/src/foreign.rs b/compiler/crates/types/src/foreign.rs
+index 427e14980..ad83e38cc 100644
+--- a/compiler/crates/types/src/foreign.rs
++++ b/compiler/crates/types/src/foreign.rs
+@@ -71,6 +71,17 @@ impl<'a> Values<'a> {
+             _ => Err("this type has no admitted extern value representation".into()),
+         }
+     }
++    /// Spike: a slice of plain integers crosses as a pointer and a length.
++    fn cached_param(&self, mode: Mode, t: Ty) -> Result<(), String> {
++        if mode == Mode::Val {
++            return self.cached_value(t);
++        }
++        let interner = &self.sigs.interner;
++        match interner.global_kind(t) {
++            Kind::Slice(e) if matches!(interner.global_kind(e), Kind::Int(_)) => Ok(()),
++            _ => Err("only slices of integers may be passed by reference".into()),
++        }
++    }
+     fn value(&mut self, t: Ty) -> Result<(), String> {
+         match self.sigs.interner.global_kind(t) {
+             Kind::Int(_) | Kind::Float(_) | Kind::Bool => Ok(()),
+@@ -192,14 +203,8 @@ pub(crate) fn function(reader: &Reader<'_>, values: &Values<'_>, f: &FnSig) -> O
+                 .map_err(|why| (keyword.span(), format!("receiver: {why}")))?;
+         }
+         for a in &f.params {
+-            if a.mode != Mode::Val {
+-                return Err((
+-                    a.span,
+-                    format!("parameter `{}` must be passed by value", a.name),
+-                ));
+-            }
+             values
+-                .cached_value(a.ty)
++                .cached_param(a.mode, a.ty)
+                 .map_err(|why| (a.span, format!("parameter `{}`: {why}", a.name)))?;
+         }
+         let unit = matches!(sigs.interner.global_kind(f.ret), Kind::Tuple(l) if sigs.interner.global_list(l).is_empty());
