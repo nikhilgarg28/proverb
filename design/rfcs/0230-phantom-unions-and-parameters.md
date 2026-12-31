@@ -1,6 +1,6 @@
 # RFC 0230: Unions, type parameters and associated types without bytes
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/phantom-unions-and-parameters.md
 - **Supersedes:** none
 

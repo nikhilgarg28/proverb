@@ -1,7 +1,8 @@
 # May a union, a type parameter and an associated type be declared `Phantom`?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0230, accepted 2026-12-31
 - **Blocks:** `Mutex<T>` stored in place, and every type whose protocol keeps a permission at a cell
 - **Rules:** `types.class.phantom`, `fn.erase`, `ops.union`, `values.drop.union`, `cell.right.shared`, `cell.right.step`
 
@@ -19,3 +20,4 @@ be able to say in a trait that it takes none.
   has no tag.
 - 2026-12-31: a fresh review found nothing wrong with the unions. It found two ways past the bound, by a trait's
   argument and by a `where` clause, and some sentences that said too little. The text and the unmerged build have them.
+- 2026-12-31: accepted (`design/decisions/rfc-0230-accepted.md`).
