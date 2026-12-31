@@ -75,8 +75,8 @@ fn pair_get(x: &Pair) -> (result: val bool) {
     return (copy x.a)
 }
 
-fn main<T>(a: &T, b: &T) -> (result: val bool; p: Eq.{{"param":{"index":0}}} T cases @5b3f441d : (fun _: Snap(Bush) => T) {fun _: PSigma.{1, 0} Nat u8.fits => a, fun _: Snap(Held<Snap(Bush)>) => fun _: Snap(Held<Snap(Bush)>) => b} a) {
-    return (true; Eq.refl.{{"param":{"index":0}}} T cases @5b3f441d : (fun _: Snap(Bush) => T) {fun _: PSigma.{1, 0} Nat u8.fits => a, fun _: Snap(Held<Snap(Bush)>) => fun _: Snap(Held<Snap(Bush)>) => b})
+fn main<T, U>(a: &T, b: &T, d: &U, e: &U) -> (result: val bool; p: Eq.{u0} T cases @5b3f441d : (fun _: Snap(Bush) => T) {fun _: PSigma.{1, 0} Nat u8.fits => a, fun _: Snap(Held<Snap(Bush)>) => fun _: Snap(Held<Snap(Bush)>) => b} a) {
+    return (true; Eq.refl.{u0} T cases @5b3f441d : (fun _: Snap(Bush) => T) {fun _: PSigma.{1, 0} Nat u8.fits => a, fun _: Snap(Held<Snap(Bush)>) => fun _: Snap(Held<Snap(Bush)>) => b})
 }
 
 @afdbebbc := PSigma.mk.{1, 0} Nat u8.fits 7 (Nat.ble.sound 7 255 (Eq.refl.{1} Bool Bool.true))

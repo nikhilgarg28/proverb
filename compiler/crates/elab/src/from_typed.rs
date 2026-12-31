@@ -1111,13 +1111,7 @@ impl LogicalAdt {
     /// Case analysis `by` this into `Sort u`. The type is named `path`, which
     /// is not `name` for a model of a higher universe, and is at the levels
     /// `us`.
-    fn eliminator(
-        &self,
-        by: Eliminator,
-        path: &str,
-        mut us: Vec<Level>,
-        u: Level,
-    ) -> c::TmTree {
+    fn eliminator(&self, by: Eliminator, path: &str, mut us: Vec<Level>, u: Level) -> c::TmTree {
         let name = by.name(path, u == 0.into());
         if by.has_level(&name) {
             us.push(u);
@@ -4131,7 +4125,11 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive.map(Box::new), deciders))
+            Ok(Elaborated::Trait(
+                trait_decl,
+                inductive.map(Box::new),
+                deciders,
+            ))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {

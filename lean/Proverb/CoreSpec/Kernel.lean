@@ -1747,7 +1747,7 @@ every level above, which takes that level last. `us` are the type's own
 levels. -/
 def SnapDecl.casesFn (d : SnapDecl) (u : ProofKernel.Univ) (us : List ProofKernel.Univ) : KTerm :=
   if !d.recursive then .constant (d.type ++ ".rec") (us ++ [u])
-  else if u == 0 then .constant s!"{d.type}.cases#0" us
+  else if u.isProp then .constant s!"{d.type}.cases#0" us
   else .constant s!"{d.type}.cases#1" (us ++ [u])
 
 /-- The fields of each variant at arguments for the parameters. -/
@@ -4562,7 +4562,7 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
   let close (mk : KTerm → KTerm → KTerm) (b : KTerm) : KTerm :=
     mk motive (armTys.foldr mk (mk (self (arms + 1)) b))
   let depth := arms + 2
-  let (triv, star) : KTerm × KTerm := if u == 0 then (kc "True", kc "True.intro")
+  let (triv, star) : KTerm × KTerm := if u.isProp then (kc "True", kc "True.intro")
     else (kc "PUnit" [u], kc "PUnit.unit" [u])
   let mut ty := recTy
   -- how many of the type's own cases have come

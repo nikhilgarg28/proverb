@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1871;
+const CORPUS_SIZE: usize = 1879;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -597,7 +597,7 @@ fn enum_cases_reduce_on_a_variant() {
             }),
             body: Arc::new(nat.clone()),
         }),
-        u: 1,
+        u: 1.into(),
         arms: vec![
             num("0"),
             Tm::Lam {
@@ -637,14 +637,14 @@ fn enum_cases_reduce_on_a_variant() {
     let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
     let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
     let o = Tm::Var { x: "o".into() };
-    let proof = |u, some| Tm::Cases {
+    let proof = |u: u32, some| Tm::Cases {
         s: Arc::new(shape.clone()),
         t: Arc::new(o.clone()),
         r: Arc::new(Tm::Lam {
             domain: Arc::new(ty.clone()),
             body: Arc::new(at(Tm::Bound { i: 0 })),
         }),
-        u,
+        u: u.into(),
         arms: vec![
             witness(variant("None", vec![])),
             Tm::Lam {
