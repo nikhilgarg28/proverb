@@ -1,0 +1,11 @@
+use std::lifetime::{Lifetime, Ref, Alive};
+use foundation::perm::Fungible;
+trait Lives: ?Send { type Live: ?Send + ?Discard + Fungible; }
+trait A: ?Send + Lives { fn a(&self) -> u32 needs(&<Self as Lives>::Live); }
+trait B: ?Send + A { fn b(&self) -> u32 needs(&<Self as Lives>::Live); }
+struct View<a: Lifetime> { r: Ref<a, u32> }
+impl<a: Lifetime> Lives for View<a> { type Live = Alive<a>; }
+impl<a: Lifetime> A for View<a> { fn a(&self) -> u32 needs(&Alive<a>) { self.r.get() } }
+impl<a: Lifetime> B for View<a> { fn b(&self) -> u32 needs(&Alive<a>) { self.r.get() } }
+fn f<T: ?Send + B>(x: &T) -> u32 needs(&<T as Lives>::Live) { x.a().wrapping_add(x.b()) }
+fn main() -> u32 { let n = 21u32; using<k> n.lend() as r { let v = View { r }; f(&v) } }

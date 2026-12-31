@@ -1,0 +1,17 @@
+use std::lifetime::{Lifetime, Ref, Alive};
+use foundation::perm::Fungible;
+trait Lives: ?Send { type Live: ?Send + ?Discard + Fungible; }
+trait Show: ?Send + Lives { fn show(&self) -> u32 needs(&<Self as Lives>::Live); }
+trait It: ?Send + Lives { type Item: ?Send + Discard + Lives; fn item(l: &<Self as Lives>::Live) -> &<Self::Item as Lives>::Live; fn next(&mut self) -> Self::Item needs(&<Self as Lives>::Live); }
+struct View<a: Lifetime> { r: Ref<a, u32> }
+impl<a: Lifetime> Lives for View<a> { type Live = Alive<a>; }
+impl<a: Lifetime> Show for View<a> { fn show(&self) -> u32 needs(&Alive<a>) { self.r.get() } }
+struct Src<a: Lifetime> { r: Ref<a, u32> }
+impl<a: Lifetime> Lives for Src<a> { type Live = Alive<a>; }
+impl<a: Lifetime> It for Src<a> { type Item = View<a>; fn item(l: &<Src<a> as Lives>::Live) -> &<View<a> as Lives>::Live { &l } fn next(&mut self) -> View<a> needs(&Alive<a>) { View { r: self.r } } }
+struct Peek<I: ?Send + It> { i: I, x: I::Item }
+impl<I: ?Send + It> Lives for Peek<I> { type Live = I::Live; }
+impl<I: ?Send + It> Show for Peek<I> where I::Item: Show { fn show(&self) -> u32 needs(l: &I::Live) { let m = &I::item(&l); self.x.show() # (&m) } }
+fn twice<T: ?Send + Show>(x: &T) -> u32 needs(&T::Live) { x.show().wrapping_add(x.show()) }
+
+fn main() {}
