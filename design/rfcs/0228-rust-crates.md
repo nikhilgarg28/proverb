@@ -191,9 +191,8 @@ call then has no result to return. This waits for fibers. Rust code that calls a
 ### Callbacks
 
 A closure or a Proverb type can be lent to Rust for a call. Its code may use `Rust`, which the caller has lent
-for the call, so it can abort, allocate and call Rust again. The spike can't do either of these two things yet. Proverb has no way to
-pass a closure to foreign code. `needs` in the type of a C function pointer works since
-[PR 805](https://github.com/nikhilgarg28/proverb/pull/805), which is newer than the compiler that the spike uses.
+for the call, so it can abort, allocate and call Rust again. A Proverb type works. Proverb has no way yet to
+pass a closure to foreign code.
 
 ### Panics
 
@@ -269,12 +268,13 @@ shows that a panic ends the program.
 
 ## What has been run
 
-36 of the 43 examples were tried on the spike on 2026-12-31, with their Rust crate as the folder that the spike asks for. The table in the
-manifest came later, with the seven examples for tests, for versions and for the bridge, which weren't tried.
+All 43 examples behave as written on the compiler with the bridge, tried on a Mac on 2026-12-31. Building it changed two of
+them, and with them the rules: `&mut [T]` crosses as a parameter, and a method that returns `&str` or `&[T]` from `self`
+borrows as a Proverb method does. A package that uses Rust crates also needs the approval `trusted` in the packages that depend on it, as any
+package with trusted code does.
 
-- **33 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
-  program's author didn't write: `private-item` and `callback-kept`.
-- **3 don't, since something is missing:** the table in the manifest, callbacks that need `&Rust`, and slices of anything but `u8`.
+A small program for each of 15 popular crates, such as `url`, `chrono`, `clap` and `tokio`, builds and runs too. One Rust crate under one name can't have two versions
+in a program yet.
 
 Async functions also ran in a larger program on Tokio, with a client, a server, a timeout and two threads that wait for each other.
 They ran on threads only, since the compiler has no fibers yet.

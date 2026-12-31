@@ -99,3 +99,9 @@ table `[rust]` with a folder. The RFC spells it `[dependencies.rust]` and `[dev-
 ### 2026-12-31 21:49Z, Nikhil decided where Cargo's lock is kept
 
 [Inside `Proverb.lock`](../design/decisions/cargo-lock-is-kept-in-proverb-lock.md). An earlier draft of the RFC had a file `Proverb.rust.lock`.
+
+### 2026-12-31, the bridge is in the compiler, and two rules changed
+
+The build showed that `&mut [T]` can cross as a parameter for the call, which reading into a buffer needs, and that a method that
+returns `&str` or `&[T]` from `self` can be an ordinary borrowing method. `rust.types.slices` and `rust.references` say so now. A package that uses
+Rust crates needs `trusted` in the packages that depend on it, by the rule for all trusted code.

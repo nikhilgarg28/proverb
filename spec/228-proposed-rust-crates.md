@@ -58,10 +58,10 @@ the types of the same name, and `&str` as text.
 
 r[rust.types.slices]
 A shared slice `&[T]` crosses in both directions without a copy, if `T` is an integer that crosses, `f32`,
-`f64`, `bool` or `char`. Only a header that the compiler makes for a Rust crate may have
+`f64`, `bool` or `char`. So does `&mut [T]` as a parameter that is borrowed for the call, whose elements Rust can then change. Only a header that the compiler makes for a Rust crate may have
 a function that returns `&str` or `&[T]`: Rust's own types guarantee that the text or the elements are
-valid. An `import c` that a person writes may not. A slice of any other type, and `&mut [T]`,
-doesn't cross.
+valid. An `import c` that a person writes may not. A slice of any other type, and a `&mut [T]`
+that Rust returns, doesn't cross.
 
 r[rust.instances]
 Each instance of a generic Rust type is a type of its own, named by its arguments, as
@@ -75,7 +75,7 @@ given by the type is not decided, and the function is left out.
 
 r[rust.references]
 A lifetime of Rust is a key of Proverb. A reference in a parameter is a borrow for the call,
-`&T`, if its lifetime occurs nowhere else in the signature, bounds included. Otherwise it is `Ref<k, T>` or
+`&T`, if its lifetime occurs nowhere else in the signature, bounds included, or if it is that of `self` and otherwise only that of a whole result `&str` or `&[T]`. Otherwise it is `Ref<k, T>` or
 `RefMut<k, T>`, a type `X<'a>` is `X<k>`, and the function needs `&Alive<k>`. A Rust value that
 holds references lives as Rust says: whether its destructor may read them decides whether
 dropping it needs `&Alive<k>`.
