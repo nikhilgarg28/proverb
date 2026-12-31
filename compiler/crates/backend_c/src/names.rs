@@ -27,15 +27,42 @@ pub(super) fn tag(p: &Program, id: usize, v: usize) -> String {
 /// index keep arbitrary source spellings from colliding with runtime helpers
 /// or with each other, including overloaded and specialized declarations.
 pub fn function(p: &Program, id: usize) -> String {
-    let path = &p.functions[id].name;
+    let f = &p.functions[id];
+    let path = &f.name;
     let short = leaf(path);
-    let owner = path[..path.len() - short.len()].trim_end_matches("::");
-    let owner = leaf(owner);
+    let owner = leaf(path[..path.len() - short.len()].trim_end_matches("::"));
+    let receiver;
+    let owner = if owner.starts_with("impl#") {
+        receiver = receiver_name(p, f);
+        receiver.as_deref().unwrap_or("")
+    } else {
+        owner
+    };
     if owner.is_empty() {
         format!("pv_fn{id}_{}", stem(short))
     } else {
         format!("pv_fn{id}_{}_{}", stem(owner), stem(short))
     }
+}
+
+fn receiver_name(p: &Program, f: &Function) -> Option<String> {
+    let local = &f.locals[f.params.first()?.local.0];
+    if local.name.split('\'').next() != Some("self") {
+        return None;
+    }
+    let ty = &p.types[local.ty.0];
+    if let Some((bits, signed)) = integer_tag(ty) {
+        let prefix = if signed { 'i' } else { 'u' };
+        return Some(format!("{prefix}{bits}"));
+    }
+    Some(match *ty {
+        Type::Bool => "bool".into(),
+        Type::Char => "char".into(),
+        Type::Float(bits) => format!("f{bits}"),
+        Type::Struct(id) => leaf(&p.structs[id].name).into(),
+        Type::Enum(id) => leaf(&p.enums[id].name).into(),
+        _ => return None,
+    })
 }
 
 pub(super) fn data(p: &Program, id: usize) -> String {

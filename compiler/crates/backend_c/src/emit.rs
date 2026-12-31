@@ -16,6 +16,7 @@ struct Emit<'p> {
 struct Loop {
     id: usize,
     switches: usize,
+    tail: Option<StmtId>,
     break_label: bool,
     continue_label: bool,
 }
@@ -584,6 +585,8 @@ impl<'p> Emit<'p> {
                         c_type(self.p, t),
                         self.operand(o)
                     ));
+                    // This array has storage, so its length is bounded by
+                    // the native layout's i32::MAX byte limit.
                     self.line(format!(
                         "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
                     ));
@@ -682,25 +685,19 @@ impl<'p> Emit<'p> {
                 self.line("}");
             }
             Stmt::Loop(id, body) => {
-                let test = self.loop_test(*body, *id);
-                if let Some((condition, ..)) = &test {
-                    self.line(format!("while ({condition}) {{"));
-                } else {
-                    self.line("while (true) {");
-                }
+                // C11 6.8.5p6 permits assuming a side-effect-free loop
+                // with a nonconstant controlling expression terminates.
+                // Keep the IR's tests inside a constant-condition loop.
+                self.line("while (true) {");
                 self.depth += 1;
                 self.loops.push(Loop {
                     id: *id,
                     switches: self.switches,
+                    tail: last_statement(self.f, *body),
                     break_label: false,
                     continue_label: false,
                 });
-                if let Some((_, pass, tail)) = test {
-                    self.stmt(pass);
-                    self.block(tail);
-                } else {
-                    self.stmt(*body);
-                }
+                self.stmt(*body);
                 let frame = self.loops.pop().unwrap();
                 if frame.continue_label {
                     self.line(format!("pv_continue{id}:;"));
@@ -712,7 +709,12 @@ impl<'p> Emit<'p> {
                 }
             }
             Stmt::Break(id) => self.jump(*id, true),
-            Stmt::Continue(id) => self.jump(*id, false),
+            Stmt::Continue(target) => {
+                let frame = self.loops.last().unwrap();
+                if frame.id != *target || frame.tail != Some(id) {
+                    self.jump(*target, false);
+                }
+            }
             Stmt::Return(o) => {
                 if self.p.zero_sized(self.f.result) {
                     self.line("return;")
@@ -816,6 +818,8 @@ impl<'p> Emit<'p> {
         let ty = self.f.locals[id.0].ty;
         let value = self.value(v);
         let expression = match self.p.types[ty.0] {
+            // A C comparison has type int but already produces 0 or 1.
+            Type::Bool if matches!(v, Value::Prim(op, ..) if op.is_comparison()) => value,
             Type::Array(..) | Type::Slice(_) if matches!(v, Value::Array(_) | Value::Range(..)) => {
                 format!("(({}){value})", c_type(self.p, ty))
             }
@@ -838,47 +842,6 @@ impl<'p> Emit<'p> {
                 self.folded = None;
             }
         }
-    }
-
-    /// A loop whose first test has a branch that only exits can put that
-    /// condition in its C header. A folded assignment belongs to the test
-    /// and is evaluated on every trip through the header.
-    fn loop_test(&mut self, body: StmtId, id: usize) -> Option<(String, StmtId, &'p [StmtId])> {
-        let f = self.f;
-        let (test, tail) = match &f.statements[body.0] {
-            Stmt::Block(ss) => {
-                let (first, tail) = ss.split_first()?;
-                (*first, tail)
-            }
-            _ => (body, &[][..]),
-        };
-        let (assignment, test, tail) = if self.folds.next[test.0] {
-            let (next, tail) = tail.split_first()?;
-            (Some(test), *next, tail)
-        } else {
-            (None, test, tail)
-        };
-        let Stmt::If(o, yes, no) = &f.statements[test.0] else {
-            return None;
-        };
-        let exits = |branch| matches!(self.branch(branch), Stmt::Break(to) if *to == id);
-        let (negate, pass) = match (exits(*yes), exits(*no)) {
-            (true, false) => (true, *no),
-            (false, true) => (false, *yes),
-            _ => return None,
-        };
-        let saved = self.folded.take();
-        if let Some(assignment) = assignment {
-            self.fold_assignment(assignment);
-        }
-        let condition = self.operand(o);
-        self.folded = saved;
-        let condition = if negate {
-            format!("!({condition})")
-        } else {
-            condition
-        };
-        Some((condition, pass, tail))
     }
 
     fn jump(&mut self, id: usize, breaks: bool) {
@@ -937,6 +900,30 @@ impl<'p> Emit<'p> {
                 stmt => return stmt,
             }
         }
+    }
+}
+
+/// The final statement of a straight-line block, ignoring erased lifetimes.
+fn last_statement(f: &Function, id: StmtId) -> Option<StmtId> {
+    match &f.statements[id.0] {
+        Stmt::Block(ss) => ss.iter().rev().find_map(|&s| last_statement(f, s)),
+        Stmt::Start(_) | Stmt::End(_) => None,
+        _ => Some(id),
+    }
+}
+
+fn exits_function(f: &Function, id: StmtId) -> bool {
+    let Some(id) = last_statement(f, id) else {
+        return false;
+    };
+    match &f.statements[id.0] {
+        Stmt::Return(_) | Stmt::Abort | Stmt::Unreachable => true,
+        Stmt::If(_, yes, no) => exits_function(f, *yes) && exits_function(f, *no),
+        Stmt::Case(_, arms)
+        | Stmt::CasePlace(_, arms)
+        | Stmt::CaseMove(_, arms)
+        | Stmt::CaseShared(_, arms) => arms.iter().all(|arm| exits_function(f, arm.body)),
+        _ => false,
     }
 }
 
@@ -1002,8 +989,11 @@ pub(super) fn function(p: &Program, id: usize, prefix: &str) -> String {
             e.line(format!("{} {name} PV_UNUSED;", c_type(p, local.ty)));
         }
     }
-    e.stmt(f.body.unwrap());
-    e.line("pv_abort(\"core function reached its end\");");
+    let body = f.body.unwrap();
+    e.stmt(body);
+    if !exits_function(f, body) {
+        e.line("pv_abort(\"core function reached its end\");");
+    }
     e.depth = 0;
     e.line("}");
     e.out

@@ -519,3 +519,65 @@ fn readable_c_keeps_nested_loop_targets() {
         assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 2");
     }
 }
+
+#[test]
+fn readable_c_omits_redundant_loop_and_function_tails() {
+    let state = Place::local(LocalId(0));
+    let test = Place::local(LocalId(1));
+    let read = || Operand::Read(state.clone());
+    let mut p = Program {
+        types: vec![Type::U32, Type::Bool, Type::Unit],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: TypeId(0),
+            locals: vec![
+                Local {
+                    name: "state".into(),
+                    ty: TypeId(0),
+                },
+                Local {
+                    name: "$t1".into(),
+                    ty: TypeId(1),
+                },
+            ],
+            body: Some(StmtId(11)),
+            statements: vec![
+                Stmt::Assign(state.clone(), Value::Use(Operand::U32(0))),
+                Stmt::Assign(
+                    test.clone(),
+                    Value::Prim(Op::Eq, Overflow::Checked, read(), Operand::U32(2)),
+                ),
+                Stmt::Break(0),
+                Stmt::Block(vec![]),
+                Stmt::If(Operand::Read(test), StmtId(2), StmtId(3)),
+                Stmt::Assign(
+                    state.clone(),
+                    Value::Prim(Op::Add, Overflow::Wrapping, read(), Operand::U32(1)),
+                ),
+                Stmt::Continue(0),
+                Stmt::Block(vec![StmtId(6)]),
+                Stmt::Block(vec![StmtId(1), StmtId(4), StmtId(5), StmtId(7)]),
+                Stmt::Loop(0, StmtId(8)),
+                Stmt::Return(read()),
+                Stmt::Block(vec![StmtId(0), StmtId(9), StmtId(10)]),
+            ],
+        }]
+        .into(),
+        ..Program::default()
+    };
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(c.contains("if ((state == UINT32_C(2)))"), "{c}");
+    assert!(!c.contains("continue;"), "{c}");
+    assert!(!c.contains("core function reached its end"), "{c}");
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 2");
+    }
+    p.functions[0].statements[10] = Stmt::Block(vec![]);
+    let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    assert!(
+        c.contains("pv_abort(\"core function reached its end\");"),
+        "{c}"
+    );
+}

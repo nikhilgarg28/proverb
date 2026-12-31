@@ -18124,3 +18124,90 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
     );
     assert_eq!(fs::read_to_string(&module).unwrap(), source);
 }
+
+#[test]
+fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn b(n: u32) -> bool {
+    let mut i = n;
+    let mut go = true;
+    while go { i = i.wrapping_mul(3u32); go = i != 0u32; }
+    true
+}
+
+fn main() -> u32 { if b(1u32) { 7 } else { 8 } }
+",
+    );
+    let mut build = w.command(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "-o",
+        "app",
+    ]);
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|v| v.status.success())
+    {
+        build.env("CC", "clang");
+    }
+    success(build.output().unwrap());
+
+    let mut child = Command::new(w.0.join("app")).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(500) {
+        assert_eq!(child.try_wait().unwrap(), None, "the loop returned");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // Check the portable C contract even on a compiler that happens to
+    // leave the loop alone when its condition is not constant.
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let source = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(
+        source.contains("while (true) {"),
+        "missing constant loop condition"
+    );
+    assert!(!source.contains("while (go) {"), "variable loop condition");
+}
+
+#[test]
+fn c_uses_the_receiver_name_for_primitive_impl_methods() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { 7u32.wrapping_mul(3u32) }\n",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(c.contains("_u32_wrapping_mul("), "{c}");
+    assert!(!c.contains("_impl_"), "{c}");
+}
