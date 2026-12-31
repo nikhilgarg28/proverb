@@ -1337,6 +1337,26 @@ impl<'p> Cx<'p> {
             .collect()
     }
 
+    /// Whether a value of type `t` has a cell in it (`cell.holds`), not
+    /// behind a pointer. A static's place counts as one.
+    pub(crate) fn holds_cell(&self, t: &Ty) -> bool {
+        let any = |ts: &[Ty]| ts.iter().any(|t| self.holds_cell(t));
+        match t {
+            Ty::Tuple { elems, .. } => any(elems),
+            Ty::Array { elem, .. } => self.holds_cell(elem),
+            Ty::Named { name, .. } if declared(&self.p.structs, name).is_some() => {
+                declared(&self.p.structs, name).is_some_and(|d| d.cell.is_some())
+                    || self.static_mut_of(t).is_some()
+                    || (self.struct_fields(t))
+                        .is_ok_and(|fs| fs.iter().any(|(_, t)| self.holds_cell(t)))
+            }
+            Ty::Named { .. } => {
+                (self.enum_variants(t)).is_ok_and(|vs| vs.iter().any(|(_, ts)| any(ts)))
+            }
+            _ => false,
+        }
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`), by its shape:
     /// a key, a `Slot<T>` and a `Slot<bool>` (`Kernel::static_mut_of`).
     pub(crate) fn static_mut_of(&self, t: &Ty) -> Option<Ty> {
