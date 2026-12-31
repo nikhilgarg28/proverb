@@ -39408,149 +39408,149 @@ std/vec_impl.prvb:
   4254:13 before: Snap<Vec<T, A>>
   4255:13 count: usize
   4256:13 counted: @(..)
-  4258:13 ready: Snap<Vec<T, A>>
-  4259:13 kept: @(..)
-  4260:13 size: @(..)
-  4260:42 xs: List<Snap<T>>
-  4261:13 measured: @(..)
-  4262:13 split: @(..)
-  4263:13 capped: @(..)
-  4264:13 fits: @(..)
-  4265:13 end: usize
-  4266:13 sum: @(..)
-  4267:13 room: @(..)
-  4268:13 parts: Parts<T>
-  4269:13 bare: Snap<Parts<T>>
-  4270:13 same: @(..)
-  4271:13 same: @(..)
-  4272:13 cells: @(..)
-  4273:13 room: @(..)
-  4273:57 c: Nat
-  4274:13 from: @(..)
-  4275:13 total: @(..)
-  4281:61 l: List<Snap<T>>
-  4283:22 n: Nat
-  4286:13 longer: Parts<T>
-  4287:13 long: Snap<Parts<T>>
-  4288:13 appended: @(..)
-  4291:13 from: @(..)
-  4292:13 next: Vec<T, A>
-  4293:13 whole: @(..)
-  4294:13 done: @(..)
-  4299:39 l: List<Snap<T>>
-  4302:13 shown: @(..)
-  4309:44 l: List<Snap<T>>
-  4309:62 n: Nat
-  4309:70 counted: @(..)
-  4310:30 x: Snap<T>
-  4316:45 x: Snap<T>
-  4322:20 s: Snap<Vec<T, A>>
-  4323:41 x: Snap<T>
-  4329:22 self: Snap<Vec<T, A>>
-  4332:13 n: Nat
-  4333:13 same: @(..)
-  4334:13 seen: @(..)
-  4336:64 l: List<<T as Model>::M>
-  4341:20 v: Snap<Vec<T, A>>
-  4341:35 s: Snap<[T]>
-  4341:49 at: @(..)
-  4342:35 x: Snap<T>
-  4348:9 v: Snap<Vec<T, A>>
-  4349:9 s: Snap<[T]>
-  4350:9 i: Nat
-  4351:9 at: @(..)
-  4352:9 bound: @(..)
-  4354:43 x: Snap<T>
-  4361:14 l: List<<T as Model>::M>
-  4367:9 v: Snap<Vec<T, A>>
-  4368:9 s: Snap<[T]>
-  4369:9 i: Nat
-  4370:9 at: @(..)
-  4371:9 here: @(..)
-  4373:43 x: Snap<T>
-  4377:9 there: @(..)
-  4381:43 x: Snap<T>
-  4386:13 itself: @(..)
-  4388:43 x: Snap<T>
-  4393:47 x: Snap<T>
-  4398:13 every: @(..)
-  4399:21 h: @(..)
-  4402:51 x: Snap<T>
-  4409:18 l: List<<T as Model>::M>
-  4409:47 h: @(..)
-  4412:55 x: Snap<T>
-  4416:18 _h: _
-  4422:9 v: Snap<Vec<T, A>>
-  4423:9 s: Snap<[T]>
-  4424:9 i: Nat
-  4425:9 at: @(..)
-  4426:9 bound: @(..)
-  4429:39 x: Snap<T>
-  4435:14 l: List<<T as Model>::M>
-  4442:29 self: Vec<T, A>, held by `&`
-  4442:35 i: usize
-  4442:49 r: <Vec<T, A> as Index<usize>>::Output
-  4443:40 bound: @(..)
-  4444:15 valid: @(..)
-  4446:13 s: [T], held by `&`
-  4447:13 at: @(..)
-  4448:13 same: @(..)
-  4450:13 held: @(..)
-  4453:18 l: List<<T as Model>::M>
-  4456:13 r: T, held by `&`
-  4457:13 here: @(..)
-  4458:13 is: @(..)
-  4459:13 valid: @(..)
-  4462:18 l: List<<T as Model>::M>
-  4465:13 read: @(..)
-  4466:21 h: @(..)
-  4471:18 l: List<<T as Model>::M>
-  4471:47 h: @(..)
-  4473:18 _h: _
-  4480:37 self: Vec<T, A>, held by `&mut`
-  4480:43 i: usize
-  4480:57 r: <Vec<T, A> as Index<usize>>::Output
-  4484:13 bound: @(..)
-  4487:13 valid: @(..)
-  4489:13 end: @(..)
-  4492:25 j: <usize as Model>::M
-  4497:25 j: <usize as Model>::M
-  4499:37 before: @(..)
-  4500:37 after: @(..)
-  4506:13 me: Snap<Vec<T, A>>
-  4507:13 s: [T], held by `&mut`
-  4508:13 t: Snap<[T]>
-  4509:13 at: @(..)
-  4510:13 same: @(..)
-  4511:13 held: @(..)
-  4514:18 l: List<<T as Model>::M>
-  4517:13 r: T, held by `&mut`
-  4518:13 here: @(..)
-  4520:43 x: Snap<T>
-  4524:13 read: @(..)
-  4527:47 x: Snap<T>
-  4532:13 valid: @(..)
-  4533:13 seen: @(..)
-  4538:13 written: @(..)
-  4539:21 w: Snap<Vec<T, A>>
-  4540:25 u: Snap<[T]>
-  4541:29 e: Snap<T>
-  4544:33 h: @(..)
-  4548:46 x: Snap<T>
-  4558:46 x: Snap<T>
-  4564:41 there: @(..)
-  4578:14 w: Snap<Vec<T, A>>
-  4578:17 u: Snap<[T]>
-  4578:20 _e: _
-  4578:24 at: @(..)
-  4578:28 h: @(..)
-  4578:31 read: @(..)
-  4578:37 there: @(..)
-  4586:31 g: Goal
-  4587:31 g: Goal
-  4588:31 g: Goal
+  4261:13 ready: Snap<Vec<T, A>>
+  4262:13 kept: @(..)
+  4263:13 size: @(..)
+  4263:42 xs: List<Snap<T>>
+  4264:13 measured: @(..)
+  4265:13 split: @(..)
+  4266:13 capped: @(..)
+  4267:13 fits: @(..)
+  4268:13 end: usize
+  4269:13 sum: @(..)
+  4270:13 room: @(..)
+  4271:13 parts: Parts<T>
+  4272:13 bare: Snap<Parts<T>>
+  4273:13 same: @(..)
+  4274:13 same: @(..)
+  4275:13 cells: @(..)
+  4276:13 room: @(..)
+  4276:57 c: Nat
+  4277:13 from: @(..)
+  4278:13 total: @(..)
+  4284:61 l: List<Snap<T>>
+  4286:22 n: Nat
+  4289:13 longer: Parts<T>
+  4290:13 long: Snap<Parts<T>>
+  4291:13 appended: @(..)
+  4294:13 from: @(..)
+  4295:13 next: Vec<T, A>
+  4296:13 whole: @(..)
+  4297:13 done: @(..)
+  4302:39 l: List<Snap<T>>
+  4305:13 shown: @(..)
+  4312:44 l: List<Snap<T>>
+  4312:62 n: Nat
+  4312:70 counted: @(..)
+  4313:30 x: Snap<T>
+  4319:45 x: Snap<T>
+  4325:20 s: Snap<Vec<T, A>>
+  4326:41 x: Snap<T>
+  4332:22 self: Snap<Vec<T, A>>
+  4335:13 n: Nat
+  4336:13 same: @(..)
+  4337:13 seen: @(..)
+  4339:64 l: List<<T as Model>::M>
+  4344:20 v: Snap<Vec<T, A>>
+  4344:35 s: Snap<[T]>
+  4344:49 at: @(..)
+  4345:35 x: Snap<T>
+  4351:9 v: Snap<Vec<T, A>>
+  4352:9 s: Snap<[T]>
+  4353:9 i: Nat
+  4354:9 at: @(..)
+  4355:9 bound: @(..)
+  4357:43 x: Snap<T>
+  4364:14 l: List<<T as Model>::M>
+  4370:9 v: Snap<Vec<T, A>>
+  4371:9 s: Snap<[T]>
+  4372:9 i: Nat
+  4373:9 at: @(..)
+  4374:9 here: @(..)
+  4376:43 x: Snap<T>
+  4380:9 there: @(..)
+  4384:43 x: Snap<T>
+  4389:13 itself: @(..)
+  4391:43 x: Snap<T>
+  4396:47 x: Snap<T>
+  4401:13 every: @(..)
+  4402:21 h: @(..)
+  4405:51 x: Snap<T>
+  4412:18 l: List<<T as Model>::M>
+  4412:47 h: @(..)
+  4415:55 x: Snap<T>
+  4419:18 _h: _
+  4425:9 v: Snap<Vec<T, A>>
+  4426:9 s: Snap<[T]>
+  4427:9 i: Nat
+  4428:9 at: @(..)
+  4429:9 bound: @(..)
+  4432:39 x: Snap<T>
+  4438:14 l: List<<T as Model>::M>
+  4445:29 self: Vec<T, A>, held by `&`
+  4445:35 i: usize
+  4445:49 r: <Vec<T, A> as Index<usize>>::Output
+  4446:40 bound: @(..)
+  4447:15 valid: @(..)
+  4449:13 s: [T], held by `&`
+  4450:13 at: @(..)
+  4451:13 same: @(..)
+  4453:13 held: @(..)
+  4456:18 l: List<<T as Model>::M>
+  4459:13 r: T, held by `&`
+  4460:13 here: @(..)
+  4461:13 is: @(..)
+  4462:13 valid: @(..)
+  4465:18 l: List<<T as Model>::M>
+  4468:13 read: @(..)
+  4469:21 h: @(..)
+  4474:18 l: List<<T as Model>::M>
+  4474:47 h: @(..)
+  4476:18 _h: _
+  4483:37 self: Vec<T, A>, held by `&mut`
+  4483:43 i: usize
+  4483:57 r: <Vec<T, A> as Index<usize>>::Output
+  4487:13 bound: @(..)
+  4490:13 valid: @(..)
+  4492:13 end: @(..)
+  4495:25 j: <usize as Model>::M
+  4500:25 j: <usize as Model>::M
+  4502:37 before: @(..)
+  4503:37 after: @(..)
+  4509:13 me: Snap<Vec<T, A>>
+  4510:13 s: [T], held by `&mut`
+  4511:13 t: Snap<[T]>
+  4512:13 at: @(..)
+  4513:13 same: @(..)
+  4514:13 held: @(..)
+  4517:18 l: List<<T as Model>::M>
+  4520:13 r: T, held by `&mut`
+  4521:13 here: @(..)
+  4523:43 x: Snap<T>
+  4527:13 read: @(..)
+  4530:47 x: Snap<T>
+  4535:13 valid: @(..)
+  4536:13 seen: @(..)
+  4541:13 written: @(..)
+  4542:21 w: Snap<Vec<T, A>>
+  4543:25 u: Snap<[T]>
+  4544:29 e: Snap<T>
+  4547:33 h: @(..)
+  4551:46 x: Snap<T>
+  4561:46 x: Snap<T>
+  4567:41 there: @(..)
+  4581:14 w: Snap<Vec<T, A>>
+  4581:17 u: Snap<[T]>
+  4581:20 _e: _
+  4581:24 at: @(..)
+  4581:28 h: @(..)
+  4581:31 read: @(..)
+  4581:37 there: @(..)
   4589:31 g: Goal
-  4595:15 self: Vec<T, A>, held by `&`
-  4595:25 r: [T]
-  4604:23 self: Vec<T, A>, held by `&mut`
-  4604:33 r: [T]
+  4590:31 g: Goal
+  4591:31 g: Goal
+  4592:31 g: Goal
+  4598:15 self: Vec<T, A>, held by `&`
+  4598:25 r: [T]
+  4607:23 self: Vec<T, A>, held by `&mut`
+  4607:33 r: [T]

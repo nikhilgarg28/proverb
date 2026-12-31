@@ -18,7 +18,10 @@ fn record(delta: u32) needs(&Globals) {
 }
 
 fn events() -> u32 needs(&Globals, &Abort) {
-    let Some(cell) = EVENTS.acquire() else { abort() };
+    let Some(cell) =
+        EVENTS.acquire() else {
+            abort()
+        };
     let n = cell.get().wrapping_add(0);
     EVENTS.release(cell);
     n
@@ -33,7 +36,9 @@ impl Counted {
 }
 
 impl Fungible for Counted {
-    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
 }
 
 impl Allocator for Counted {
@@ -41,11 +46,18 @@ impl Allocator for Counted {
 
     type NeedsMut = ();
 
-    logic fn id() -> Issuer { Malloc::id() }
+    logic fn id() -> Issuer {
+        Malloc::id()
+    }
 
-    fn alloc(&mut self, size: usize, align: usize)
-        -> Option<(a: Loc, n: Nat, raw: Raw<a, n>, h: @(n === size
-            && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align))>
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         let mut malloc = Malloc {};
@@ -61,7 +73,7 @@ impl Allocator for Counted {
                         trans(from, sym(Counted::id_is()));
                     let _sized: @(n === size && raw.bytes.align() >= align) = _;
                     Some((a, n, raw, _))
-                }
+                },
             }
         }
     }
@@ -95,7 +107,10 @@ fn numbers() needs(&Heap, &Abort, &Globals, &mut Counted) {
     for i in 0..v.len() {
         assert(v[i] == u32::truncate(i));
     }
-    let Some(last) = v.pop() else { abort() };
+    let Some(last) =
+        v.pop() else {
+            abort()
+        };
     assert(last == 9);
     v.clear();
     v.deinit();
@@ -128,8 +143,14 @@ fn boxes() needs(&Heap, &Abort, &Globals, &mut Counted) {
     v.reserve(1).or_abort();
     // One new allocation and just the old vector block freed.
     assert(events() == before.wrapping_add(1001));
-    let Some(b) = v.pop() else { abort() };
-    let Some(a) = v.pop() else { abort() };
+    let Some(b) =
+        v.pop() else {
+            abort()
+        };
+    let Some(a) =
+        v.pop() else {
+            abort()
+        };
     assert(b.into_inner() == 31 && a.into_inner() == 11);
     assert(events() == before.wrapping_add(3001));
     v.clear();
@@ -142,7 +163,9 @@ fn growth() needs(&Heap, &Abort, &Globals, &mut Counted) {
     for i in 0u32..1000 {
         v.reserve(1).or_abort();
         v.push(i).or_abort();
-        if i == 0 { assert(v.capacity() == 1); }
+        if i == 0 {
+            assert(v.capacity() == 1);
+        }
     }
     assert(v.len() == 1000 && v[999] == 999);
     // At most eleven allocations and ten old blocks released.

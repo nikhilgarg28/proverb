@@ -4254,7 +4254,10 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let before = snap!(self);
         let count = self.len();
         let counted: @(count === len(Self::elems(before))) = _;
-        let Ok(_) = self.reserve(xs.len()) else { return Err(()) };
+        let Ok(_) =
+            self.reserve(xs.len()) else {
+                return Err(())
+            };
         let ready = snap!(self);
         let kept: @(Self::elems(ready) === Self::elems(before)) = _;
         let size = logical::congr(kept, |xs: List<Snap<T>>| len(xs));
