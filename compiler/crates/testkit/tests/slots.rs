@@ -185,8 +185,8 @@ fn main() {
 }
 "#
     );
-    // An observed array still needs forget_empty. The source rejection
-    // must concern its ownership, never a missing binding in Core.
+    // PairPartial is a struct. Only arrays of Slot can use forget_empty.
+    // Reject its ownership, never a missing binding in Core.
     let report = proverb_testkit::litmus::erased(&source);
     let codes: Vec<_> = report.all().map(|e| e.code.to_string()).collect();
     assert_eq!(codes, ["P0311"]);
@@ -232,8 +232,12 @@ fn main() -> u32 {
 }
 "#
     );
+    check_drops(&source, 7, 1234567);
+}
+
+fn check_drops(source: &str, count: u32, drops: u32) {
     let target = Target::host();
-    let (ir, main) = checked::with_program(&source, target, |checked, main| {
+    let (ir, main) = checked::with_program(source, target, |checked, main| {
         let roots = checked.roots([main.as_str()]).unwrap();
         let ir = Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
@@ -242,6 +246,7 @@ fn main() -> u32 {
         (ir, main)
     })
     .unwrap();
+    assert!(!ir.functions.iter().any(|f| f.name.contains("forget_empty")));
     let id = ir.functions.iter().position(|f| f.name == main).unwrap();
     let observer = ir
         .functions
@@ -263,7 +268,74 @@ fn main() -> u32 {
     }
     let call = proverb_backend_c::c_function(id);
     out.push_str(&format!(
-        "int main(void) {{ return {call}() != 42 || count != 7 || drops != 1234567; }}\n"
+        "int main(void) {{ return {call}() != 42 || count != {count} || drops != {drops}; }}\n"
     ));
     assert_eq!(run_c(&out, false, true).unwrap(), "");
+}
+
+#[test]
+fn forget_empty_requires_every_slot() {
+    let target = Target::host();
+    let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
+    let source = format!(
+        "{PARTIAL_PAIR}{}",
+        r#"
+use std::partial::forget_empty;
+fn end<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit))
+{
+    forget_empty(a);
+}
+fn main() -> usize {
+    let a: [Slot<Guard>; 3] = [Slot::Uninit; 3];
+    let z: [Slot<Guard>; 0] = [Slot::Uninit; 0];
+    end(z);
+    let b: [Slot<Guard>; 2] = [Slot::Uninit; 2];
+    end(b);
+    a.len()
+}
+"#
+    );
+    checked::finished(&source, target, &lib).unwrap();
+    for broken in [
+        source.replace("needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit))", ""),
+        source.replace("i < N ==>", "i < N ==> i + 1 < N ==>"),
+        source.replace("    a.len()", "    let c = [Slot::Init(Guard { n: 1 })]; forget_empty(c); a.len()"),
+        source.replace("    a.len()", "    let mut c: [Slot<Guard>; 2] = [Slot::Uninit; 2]; c[1] = Slot::Init(Guard { n: 1 }); a.len()"),
+    ] {
+        let err = checked::finished(&broken, target, &lib).err().unwrap();
+        assert!(err.contains("elab.hole"), "{err}");
+    }
+}
+
+#[test]
+fn forget_empty_after_drain() {
+    let source = format!(
+        "{PARTIAL_PAIR}{}",
+        r#"
+use std::partial::forget_empty;
+fn main() -> u32 {
+    let a: [Slot<Guard>; 3] = [Slot::Uninit; 3];
+    let n = a.len();
+    let mut b: [Slot<Guard>; 2] = [Slot::Uninit; 2];
+    b[0] = Slot::Init(Guard { n: 1 });
+    b[1] = Slot::Init(Guard { n: 2 });
+    {
+        let p = &mut b[0];
+        let old = p;
+        p = Slot::Uninit;
+        let x = match old { Slot::Init(v) => v, Slot::Uninit => unreachable(_) };
+    }
+    {
+        let p = &mut b[1];
+        let old = p;
+        p = Slot::Uninit;
+        let y = match old { Slot::Init(v) => v, Slot::Uninit => unreachable(_) };
+    }
+    forget_empty(b);
+    if n == 3 { 42 } else { 0 }
+}
+"#
+    );
+    check_drops(&source, 2, 12);
 }

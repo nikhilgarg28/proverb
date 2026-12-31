@@ -1008,6 +1008,20 @@ impl<'p> Fx<'_, 'p> {
 
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
+        // Core already checked the move and the proof for every slot.
+        // Elide the call before either ABI materializes the array argument.
+        if let Callee::Fn { g } = &f.callee
+            && g.as_str() == "std::partial::forget_empty"
+            && self.cx.body(g).is_none()
+            && let Some(sig) = self.read_sig(g)
+            && !sig.c_abi
+            && sig.needs.len() == 1
+            && matches!(&sig.ret, FnResult::Owned { ty } if *ty == Ty::unit())
+            && let [(_, (CMode::Val, Ty::Array { elem, .. }))] = sig.params.as_slice()
+            && matches!(elem.as_ref(), Ty::Named { name, .. } if name.as_str() == "std::heap::Slot")
+        {
+            return Ok(Some(Value::Use(Operand::Unit)));
+        }
         // An erased member has no table slot. Its declaration settles
         // this even when the receiver is still abstract, before either
         // ABI looks up an implementation.

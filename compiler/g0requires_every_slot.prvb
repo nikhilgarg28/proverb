@@ -1,0 +1,25 @@
+
+use std::partial::{Partible, Slot};
+struct Guard { n: u32 }
+fn observe(n: u32) {}
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { observe(self.n); }
+}
+#[derive(Partible)]
+struct Pair { a: Guard, b: Guard, k: u32 }
+
+use std::partial::forget_empty;
+fn end<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit))
+{
+    forget_empty(a);
+}
+fn main() -> usize {
+    let a: [Slot<Guard>; 3] = [Slot::Uninit; 3];
+    let z: [Slot<Guard>; 0] = [Slot::Uninit; 0];
+    end(z);
+    a.len()
+}

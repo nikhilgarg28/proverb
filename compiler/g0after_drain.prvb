@@ -1,0 +1,27 @@
+
+use std::partial::{Partible, Slot};
+struct Guard { n: u32 }
+fn observe(n: u32) {}
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { observe(self.n); }
+}
+#[derive(Partible)]
+struct Pair { a: Guard, b: Guard, k: u32 }
+
+use std::partial::forget_empty;
+fn main() -> u32 {
+    let a: [Slot<Guard>; 3] = [Slot::Uninit; 3];
+    let n = a.len();
+    let mut b: [Slot<Guard>; 2] = [Slot::Uninit; 2];
+    b[0].write(Guard { n: 1 });
+    b[1].write(Guard { n: 2 });
+    { let x = b[0].take(); }
+    { let y = b[1].take(); }
+    let cleared: @(forall |i: Nat| i < 2 ==> snap!(b[i]) === Slot::Uninit) =
+        |i, h| if decide!(i === 0) { _ } else { _ };
+    forget_empty(b);
+    if n == 3 { 42 } else { 0 }
+}

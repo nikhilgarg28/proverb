@@ -14496,6 +14496,31 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
+        // An observed array is still one owner. Ask for evidence about
+        // its current snapshot, just as for an explicit forget_empty.
+        if let c::Ty::Array { elem, len } = ty
+            && let c::Ty::Named { name, args, .. } = elem.as_ref()
+            && name.as_str() == "std::heap::Slot"
+        {
+            let depth = self.seg.flow.scope.len();
+            let proof = self.hole();
+            self.call_for_unit(
+                c::Target {
+                    callee: c::Callee::Fn {
+                        g: "std::partial::forget_empty".into(),
+                    },
+                    types: [args[0].clone(), c::Ty::Const { arg: len.clone() }].into(),
+                    indices: List::new(),
+                    evidence: List::new(),
+                },
+                vec![c::Arg::Val {
+                    o: c::Operand::Move { p },
+                }],
+                vec![c::LArg::Term { t: proof }],
+                vec![],
+            );
+            return self.end_block(depth);
+        }
         // The selected arm always requires a proof about this value,
         // including when it is the old value taken by replacement.
         if let Some((empty, filled)) = self.slot_variants(ty) {

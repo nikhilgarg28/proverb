@@ -1,0 +1,13 @@
+use std::partial::{Slot, forget_empty};
+
+fn end<T: ?Discard + ?Send, const N: usize>(a: [Slot<T>; N])
+    needs(@(forall |i: Nat| i < N ==> snap!(a[i]) === Slot::Uninit))
+{
+    forget_empty(a);
+}
+
+fn main() -> u32 {
+    let a: [Slot<u32>; 8] = [Slot::Uninit; 8];
+    end(a);
+    42
+}
