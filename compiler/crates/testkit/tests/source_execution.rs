@@ -178,6 +178,11 @@ fn a_cell_changes_behind_a_shared_borrow() {
 }
 
 #[test]
+fn a_claim_to_a_cell_becomes_its_right_again() {
+    assert_source_returns_42(include_str!("source-runs/cell-claim.prvb"));
+}
+
+#[test]
 fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
     assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
 }

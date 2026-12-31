@@ -50,14 +50,14 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         gives(@(snap!(place) === r.value), @(final!(r).value === snap!(final!(place))));
 
     // Puts `v` in the cell and gives what was there.
-    pub fn replace_local<i: CellId>(&self, v: T, r: &LocalRight<i, Free>) -> T
+    pub fn replace_local<i: CellId>(&self, r: &LocalRight<i, Free>, v: T) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Exchanges the contents of two cells, which may be one.
     pub fn swap_local<i: CellId, j: CellId>(
         &self,
-        other: &Self,
         _r: &LocalRight<i, Free>,
+        other: &Self,
         _s: &LocalRight<j, Free>,
     )
         needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j));
@@ -102,31 +102,34 @@ impl<i: CellId, T: Atom + Copy> Right<i, T> {
     fn into_atomic(self) -> AtomicRight<i, Free>;
 }
 
+impl<i: CellId> AtomicRight<i, Free> {
+    // The right again, with what lay at the cell. Whoever has the claim itself
+    // is the only one who uses the cell, but learns nothing about what others
+    // left in it.
+    pub fn into_right<T: Atom + Copy>(self, c: &PrimitiveCell<T>) -> (Right<i, T>, ())
+        needs(@(PrimitiveCell::id(snap!(c)) === i));
+}
+
 impl<T: Atom + Copy> PrimitiveCell<T> {
-    // The right again. Whoever has the claim itself is the only one who uses
-    // the cell, but learns nothing about what others left in it.
-    pub fn into_right<i: CellId>(&self, r: AtomicRight<i, Free>) -> Right<i, T>
+    pub fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
-    pub fn load<O: LoadOrder, i: CellId>(&self, order: O, r: &AtomicRight<i, Free>) -> T
-        needs(@(Self::id(snap!(self)) === i));
-
-    pub fn store<O: StoreOrder, i: CellId>(&self, v: T, order: O, r: &AtomicRight<i, Free>)
+    pub fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
         needs(@(Self::id(snap!(self)) === i));
 
     // Writes `v` and gives the value that was there.
-    pub fn swap<O: StepOrder, i: CellId>(&self, v: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Writes `v` if `expected` is there, and otherwise gives what is there.
     // The step then is only a load, with the order `failed`.
     pub fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
         &self,
+        r: &AtomicRight<i, Free>,
         expected: T,
         v: T,
         order: O,
         failed: F,
-        r: &AtomicRight<i, Free>,
     ) -> (r2: Result<T, T>)
         needs(@(Self::id(snap!(self)) === i))
         gives(
@@ -147,31 +150,31 @@ impl PrimitiveCell<u32> {
 
 impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
-    pub fn fetch_add<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_add<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Subtracts `n`, wrapping around at the end of the type, and gives the number that was there.
-    pub fn fetch_sub<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_sub<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Keeps the bits that `n` has too and gives the number that was there.
-    pub fn fetch_and<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_and<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Sets the bits of `n` and gives the number that was there.
-    pub fn fetch_or<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_or<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Flips the bits of `n` and gives the number that was there.
-    pub fn fetch_xor<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_xor<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Leaves the smaller of the two and gives the number that was there.
-    pub fn fetch_min<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_min<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 
     // Leaves the larger of the two and gives the number that was there.
-    pub fn fetch_max<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T
+    pub fn fetch_max<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i));
 }
 
