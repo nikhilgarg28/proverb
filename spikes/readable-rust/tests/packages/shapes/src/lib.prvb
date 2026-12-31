@@ -1,0 +1,9 @@
+mod area;
+pub mod side;
+
+pub use self::area::Area;
+
+/// A square with a side of `n`.
+pub fn square(n: u32) -> Area needs(@(n <= 1000)) {
+    Area::new(n * n)
+}
