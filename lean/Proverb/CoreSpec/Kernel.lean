@@ -1470,6 +1470,16 @@ structure StructDecl where
   /-- The order of atomic steps that the struct is (`mach.atomic`), which has
   no type parameters, indices or fields. -/
   order : Option Order := none
+  /-- The content of a cell (`cell.primitive`): a value has the bytes of its
+  type parameter and no field, so nothing in the logic tells its content.
+  Nothing builds one, opens it or reaches a part, but by a trusted function. -/
+  cell : Bool := false
+
+/-- The types of what a value holds: its fields, and what a cell hides. A
+question about size, cleanup, `Send` or ownership goes over these, and one
+about its snapshot over the fields alone. -/
+def StructDecl.parts (d : StructDecl) : List Ty :=
+  d.fields.map (·.2) ++ if d.cell then d.typeParams.map (.param ·.name) else []
 
 /-- The field of a foreign object that stands for what its declaration does
 not say. No source name has this form. -/
@@ -2381,7 +2391,7 @@ partial def holdsProjection : Ty → Bool
 /-- The types of the fields of the struct or enum `n`, as it declares them. -/
 def Program.fieldTypes (P : Program) (n : String) : List Ty :=
   match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
-  | some d, _ => d.fields.map (·.2)
+  | some d, _ => d.parts
   | _, some d => d.variants.flatMap (·.2)
   | _, _ => []
 
@@ -2896,7 +2906,7 @@ partial def isPlainF (P : Program) : Nat → Ty → Bool
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
-        d.plain && d.fields.all fun f => isPlainF P n (P.partTyAt d.typeParams args es f.2)
+        d.plain && d.parts.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
       | none, some d =>
         d.plain && d.variants.all fun v => v.2.all fun u => isPlainF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
@@ -2947,7 +2957,7 @@ partial def isDiscardF (P : Program) : Nat → Ty → Bool
       | some d, _ =>
         !d.linear && !d.foreign && match d.drop with
           | some f => isDiscardByDrop P n d.typeParams args es f
-          | none => d.fields.all fun f => isDiscardF P n (P.partTyAt d.typeParams args es f.2)
+          | none => d.parts.all fun u => isDiscardF P n (P.partTyAt d.typeParams args es u)
       -- a union is dropped only where its variant is known
       -- (`values.drop.union`): implicitly, only when it is plain
       | none, some d =>
@@ -3290,7 +3300,7 @@ partial def isPhantomF (P : Program) : Nat → Ty → Bool
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
-        d.phantom && d.fields.all fun f => isPhantomF P n (P.partTyAt d.typeParams args es f.2)
+        d.phantom && d.parts.all fun u => isPhantomF P n (P.partTyAt d.typeParams args es u)
       | none, some d =>
         d.phantom && !d.union && d.variants.length ≤ 1 &&
           d.variants.all fun v => v.2.all fun u => isPhantomF P n (P.partTyAt d.typeParams args es u)
@@ -3352,7 +3362,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .named n args _ es =>
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        let fields := struct (all (d.fields.map fun f => P.partTyAt d.typeParams args es f.2))
+        let fields := struct (all (d.parts.map (P.partTyAt d.typeParams args es)))
         match d.align with
         | some n => match P.partTyAt d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]
@@ -3942,8 +3952,9 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
   | .tuple Us .. => some ((List.range Us.length).map fun i => (toString i, tupleElement Us i))
   | .named n ts is es => do
     let d ← P.structs.find? (·.name == n)
-    -- nothing builds a foreign object, takes it apart or reaches a part
-    guard !d.foreign
+    -- nothing builds a foreign object or the content of a cell, takes it
+    -- apart or reaches a part
+    guard (!d.foreign && !d.cell)
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
 
@@ -5309,7 +5320,7 @@ def isCopyF (P : Program) : Nat → Ty → Bool
     | .named nm args _ es =>
       match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
       | some d, _ =>
-        d.copy && d.fields.all fun f => isCopyF P n (P.partTyAt d.typeParams args es f.2)
+        d.copy && d.parts.all fun u => isCopyF P n (P.partTyAt d.typeParams args es u)
       | none, some d =>
         d.copy && d.variants.all fun v => v.2.all fun u => isCopyF P n (P.partTyAt d.typeParams args es u)
       | none, none => false
@@ -5394,7 +5405,7 @@ def partsDiscard (P : Program) (t : Ty) : Bool :=
     let one (params : List TyParam) (T : Ty) : Bool :=
       isDiscardF P 64 (P.partTyAt params args es T)
     match P.structs.find? (·.name == nm), P.enums.find? (·.name == nm) with
-    | some d, _ => d.fields.all fun f => one d.typeParams f.2
+    | some d, _ => d.parts.all (one d.typeParams)
     | none, some d => d.variants.all fun v => v.2.all (one d.typeParams)
     | none, none => false
   | t => isDiscardF P 64 t
@@ -5487,7 +5498,7 @@ where
   decls : List (String × List TyParam × List Ty) :=
     let over (phantom : Bool) (ps : List TyParam) : List Ty :=
       if phantom then (ps.filter (!·.const)).map (.param ·.name) else []
-    P.structs.map (fun d => (d.name, d.typeParams, d.fields.map (·.2) ++ over d.phantom d.typeParams)) ++
+    P.structs.map (fun d => (d.name, d.typeParams, d.parts ++ over d.phantom d.typeParams)) ++
     P.enums.map fun d => (d.name, d.typeParams, d.variants.flatMap (·.2) ++ over d.phantom d.typeParams)
   go (table : List (String × Reached)) : List (String × Reached) :=
     let next := decls.map fun (n, ps, parts) =>
@@ -5766,7 +5777,7 @@ where
     Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
 
 def Program.inlineDecls (P : Program) : List (String × List String × List Ty) :=
-  P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
+  P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.parts))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
 
 /-- For each struct and enum, which of its parameters it holds inline
@@ -7316,6 +7327,14 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := d.name, rule := "types.class.phantom", detail := "a field of a type declared Phantom has a runtime representation" }
     if d.order.isSome && !(d.typeParams.isEmpty && d.indices.isEmpty && d.fields.isEmpty) then
       throw { decl := d.name, rule := "core.check.prim", detail := "an order of atomic steps is a struct with no parameters or fields" }
+  -- The content of a cell is its one type parameter, and the declaration says
+  -- nothing else of it (`cell.primitive`).
+  for d in P.structs do
+    if d.cell then
+      unless d.typeParams.length == 1 && d.typeParams.all (!·.const) && d.fields.isEmpty && d.indices.isEmpty
+          && d.plain && !(d.cAbi || d.linear || d.copy || d.phantom || d.foreign || d.merged)
+          && d.drop.isNone && d.own.isNone && d.align.isNone && d.order.isNone && d.sealed.isSome do
+        throw { decl := d.name, rule := "cell.primitive", detail := "the declaration is not that of a cell's content" }
   -- What tells an exact type nothing is a proof (`mach.type`).
   for d in P.structs do
     for (x, A) in d.indices do

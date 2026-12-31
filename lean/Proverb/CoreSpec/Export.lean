@@ -436,6 +436,7 @@ instance (priority := high) : ToJson StructDecl where
       let kvs := if s.merged then kvs else kvs.erase "merged"
       let kvs := if s.derivedDrop then kvs else kvs.erase "derivedDrop"
       let kvs := if s.order.isSome then kvs else kvs.erase "order"
+      let kvs := if s.cell then kvs else kvs.erase "cell"
       .obj (if s.sealed.isSome then kvs else kvs.erase "sealed")
     | j => j
 
@@ -451,6 +452,7 @@ instance (priority := high) : FromJson StructDecl where
       let kvs := if kvs.contains "merged" then kvs else kvs.insert "merged" (.bool false)
       let kvs := if kvs.contains "derivedDrop" then kvs else kvs.insert "derivedDrop" (.bool false)
       let kvs := if kvs.contains "order" then kvs else kvs.insert "order" .null
+      let kvs := if kvs.contains "cell" then kvs else kvs.insert "cell" (.bool false)
       instFromJsonStructDecl.fromJson?
         (.obj (if kvs.contains "sealed" then kvs else kvs.insert "sealed" .null))
     | _ => instFromJsonStructDecl.fromJson? j
