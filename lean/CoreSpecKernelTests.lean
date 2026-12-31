@@ -504,7 +504,7 @@ private def textChecks (base : Program) : Bool :=
   let byte := intTy 8 false
   let accepts := fun (bytes : List Nat) =>
     let xs := bytes.foldr (fun b rest =>
-      apps (c "List.Cons") [byte, intConst (Int.ofNat b) 8 false, rest]) (KTm.app (c "List.Nil") byte)
+      apps (c "List.Cons" [1]) [byte, intConst (Int.ofNat b) 8 false, rest]) (KTm.app (c "List.Nil" [1]) byte)
     (check base [] (refl (c "Nat") (.nat 0)) (.ty (textValid xs))).isOk
   let good := [[], [65], [0xc2, 0x80], [0xe0, 0xa0, 0x80], [0xf4, 0x8f, 0xbf, 0xbf]]
   let bad := [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe0, 0xaf], [0x80]]
