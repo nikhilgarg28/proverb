@@ -1,0 +1,16 @@
+//~ question: Is an array of structs full when one field of one struct is not filled?
+//~ spec: partial.trait.array
+//~ rfc: 0216
+
+use std::partial::{Partible, Partial, finish};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn f() -> [Point; 2] {
+    let mut a: [Partial<Point>; 2] = [Point::uninit(); 2];
+    a[1].y.write(4);
+    a[0].x.write(1);
+    a[0].y.write(2);
+    finish(a) //~ error[P0312]: `x` of element 1 is not known to be `Init`
+}

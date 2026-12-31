@@ -1354,12 +1354,18 @@ impl Kernel {
         if fields.len() != p + ci.fields.len() {
             return Ok(None);
         }
+        let minor = n + blocks + (a.first_ctor(b) as usize) + j;
+        // Reading a field of a struct, without putting the others in.
+        if ci.recursive.iter().all(Option::is_none)
+            && let Some(at) = self.picked(args[minor], ci.fields.len())
+        {
+            return Ok(Some(self.apps(fields[p + at], &args[major_at + 1..])));
+        }
         let Node::Constant(_, levels) = self.node(head) else {
             return Ok(None);
         };
         let levels = self.levels(levels);
         let fixed = &args[..major_at];
-        let minor = n + blocks + (a.first_ctor(b) as usize) + j;
         let mut out = self.apps(args[minor], &fields[p..]);
         // The ctor's type at the actual parameters and fields, to read the
         // argument types of a recursive field under functions.
@@ -1563,6 +1569,68 @@ mod tests {
         assert!(CheckedLogicEnv::with_inductives(&[list_inductive(), decl], vec![]).is_err());
         let negative = ctor("Code.Fn", pi(pi(code(), c("Nat")), code()));
         assert!(CheckedLogicEnv::with_inductives(&[large(vec![negative])], vec![]).is_err());
+    }
+
+    /// A function that returns a field of a constructor gets that field, and
+    /// one that does more, or takes more than the fields, is called.
+    #[test]
+    fn a_recursor_reads_the_field_that_is_asked_for() {
+        let nat = || constant("Nat", vec![]);
+        let number = |n: u32| Term::Nat {
+            value: n.to_string(),
+        };
+        let lams = |n: usize, body: Term| {
+            (0..n).fold(body, |body, _| Term::Lam {
+                domain: Box::new(nat()),
+                body: Box::new(body),
+            })
+        };
+        let either = || constant("Either", vec![]);
+        let of = |name: &str, n: usize| ctor(name, (0..n).fold(either(), |t, _| pi(nat(), t)));
+        let decl = Inductive {
+            level_params: 0,
+            group: vec![],
+            after: None,
+            name: "Either".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1.into() }.into(),
+            ctors: vec![of("Either.Two", 2), of("Either.Three", 3)],
+        };
+        let mut k = Kernel::default();
+        k.admit_inductives(&[decl]).unwrap();
+        let two = apps(constant("Either.Two", vec![]), [10, 11].map(number));
+        let three = apps(constant("Either.Three", vec![]), [20, 21, 22].map(number));
+        let mut read = |result: Term, minors: [Term; 2], of: &Term, more: Option<u32>| {
+            let motive = Term::Lam {
+                domain: Box::new(either()),
+                body: Box::new(result),
+            };
+            let [a, b] = minors;
+            let call = apps(constant("Either.rec", vec![1]), [motive, a, b, of.clone()]);
+            let e = k.input(&apps(call, more.map(number))).unwrap();
+            let v = k.whnf(e).unwrap();
+            let Node::Nat(n) = k.node(v) else {
+                panic!("not a number")
+            };
+            k.number(n).into_owned()
+        };
+        for i in 0..2 {
+            for j in 0..3 {
+                let minors = || [lams(2, bound(1 - i)), lams(3, bound(2 - j))];
+                assert_eq!(read(nat(), minors(), &two, None), (10 + i).into());
+                assert_eq!(read(nat(), minors(), &three, None), (20 + j).into());
+            }
+        }
+        let next = |i| app(constant("Nat.succ", vec![]), bound(i));
+        let minors = || [lams(2, next(1)), lams(3, number(7))];
+        assert_eq!(read(nat(), minors(), &two, None), 11_u32.into());
+        assert_eq!(read(nat(), minors(), &three, None), 7_u32.into());
+        // each returns a function of one more number
+        let to_nat = || pi(nat(), nat());
+        for (i, want) in [(0, 9_u32), (1, 22), (2, 21), (3, 20)] {
+            let minors = [lams(3, bound(1)), lams(4, bound(i))];
+            assert_eq!(read(to_nat(), minors, &three, Some(9)), want.into());
+        }
     }
 
     #[test]
