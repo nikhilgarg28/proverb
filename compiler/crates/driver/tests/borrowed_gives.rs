@@ -48,7 +48,7 @@ fn keeps_a_borrowed_entry_under_an_explicit_borrow() {
 fn a_plain_call_releases_the_borrow() {
     case("fn test(h: &mut Held) { h.n = look(&h); }", None);
     case(
-        "fn test(h: &Held) -> u32 { let x = look(&h); look(&h); plain(look(&h)); x }",
+        "fn test(h: &Held) -> u32 { let x = look(&h); look(&h); let _ = plain(look(&h)); x }",
         None,
     );
     case(
@@ -124,7 +124,7 @@ fn test(h: &mut Held) -> u32 {
 fn final_proof_refers_to_the_borrowed_entry() {
     case(
         r#"
-fn loan(h: &mut Held) -> u32 gives(pass: &mut Abort, @(final!(pass) === snap!(pass))) {
+fn loan(h: &mut Held) -> u32 gives(pass: &mut Abort, @(final!(pass) === pass)) {
     h.n # (h.a, _)
 }
 fn test(h: &mut Held) -> u32 {

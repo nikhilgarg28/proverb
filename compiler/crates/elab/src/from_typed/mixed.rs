@@ -676,13 +676,7 @@ impl Body<'_> {
                 let Some(held) = self.choose_entry(candidates) else {
                     return Err(self.tys.missing_entry(node, ty, mode));
                 };
-                let mut p = self.entry_place(held.local);
-                for field in &held.path {
-                    p = c::Place::Field {
-                        p: Box::new(p),
-                        f: field.to_string(),
-                    };
-                }
+                let p = self.held_place(&held);
                 used.entries.push((held, mode));
                 (node, p)
             };

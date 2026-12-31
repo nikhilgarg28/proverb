@@ -3698,7 +3698,11 @@ partial def blockInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
         let t ← expr e none
         if !semi && blockLike.contains (f.kind e) then expect e t (some unit)
         else if !(← get).logic then
-          modify fun st => { st with ignored := st.ignored.push (e, t) }
+          let call := callIn f e
+          let fromBorrowedGives := (← get).calls.any fun (n, s) =>
+            n == call && s.retMode == .val && s.hasBorrowedGives
+          unless fromBorrowedGives do
+            modify fun st => { st with ignored := st.ignored.push (e, t) }
         if (← shallow t) == .never then diverges := true
     | k => unsupported k
   let lastIsValue := match stmts.back? with

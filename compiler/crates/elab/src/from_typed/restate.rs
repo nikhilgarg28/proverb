@@ -203,7 +203,9 @@ fn logical_gives<'f>(
     tys: &'f super::Types<'_>,
     f: &'f t::FnDecl,
 ) -> impl Iterator<Item = &'f t::Give> {
-    f.gives.iter().filter(|g| !tys.value_entry(g.ty))
+    f.gives
+        .iter()
+        .filter(|g| g.mode.is_val() && !tys.value_entry(g.ty))
 }
 
 /// Which logical entries of an implementation's `gives` are written out,
@@ -636,7 +638,10 @@ pub(super) fn runtime(
         // loan first, so release facts are available at that return.
         // Before the entries of `gives` are the logical results, and after
         // them the proofs in the result list (`fn.accessor.mixed`).
-        let at_release = match i.checked_sub(sig.results).and_then(|i| f.gives.get(i)) {
+        let at_release = match i
+            .checked_sub(sig.results)
+            .and_then(|i| f.gives.iter().filter(|g| g.mode.is_val()).nth(i))
+        {
             Some(entry) => entry.at_release,
             None => r#type.any_var(st, &c::kernel::is_final),
         };

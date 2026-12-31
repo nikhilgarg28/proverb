@@ -6302,7 +6302,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 let found = self.check(e, None);
                 let is_value = last && s.child(K::Semi).is_none();
-                if !is_value && !self.logic && !self.f.logic {
+                if !is_value
+                    && !self.logic
+                    && !self.f.logic
+                    && !self
+                        .selected(outermost_call(e))
+                        .is_some_and(|f| f.ret_mode == Mode::Val && f.has_borrowed_gives())
+                {
                     self.ignored.push((e.span(), found));
                 }
                 found
