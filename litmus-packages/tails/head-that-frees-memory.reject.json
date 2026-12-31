@@ -1,0 +1,17 @@
+{
+  "question": "Can a value that owns memory be the head of a block that nothing drops?",
+  "spec": [
+    "std.tail.new"
+  ],
+  "rfc": "0221",
+  "issue": "issues/tails.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::tail::{Room, Tail};\nuse std::vec::Vec;\n\nfn leak<k: Lifetime, M: Room<k>, R: Tail>(room: &mut M, name: Vec<u8>) needs(&Alive<k>) {\n    let _ = room.put_with_tail<Vec<u8>, R>(name, 1);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Vec<u8>`"
+  }
+}

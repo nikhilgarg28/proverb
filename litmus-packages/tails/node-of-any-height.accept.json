@@ -1,5 +1,5 @@
 {
-  "question": "Can a block be made for a number of elements that only the program knows?",
+  "question": "Can a block be made for a number of elements that only the program knows, and one of them be read?",
   "spec": [
     "std.tail.new"
   ],
@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::logical::Nat;\nuse std::sync::{Acquire, Atomic};\nuse std::tail::{Tail, TailRef};\n\nstruct Entry {\n    key: u64,\n}\n\n#[derive(Phantom)]\nstruct Links<k: Lifetime> {}\n\n#[derive(Copy)]\nstruct Link<k: Lifetime, i: Nat> {\n    n: Nat,\n    node: TailRef<k, Entry, Links<k>, n>,\n    has: @(i < n),\n}\n\nimpl<k: Lifetime> Tail for Links<k> {\n    type At<i: Nat> = Atomic<Option<Link<k, i>>>;\n\n    fn first<i: Nat>(j: usize) -> Atomic<Option<Link<k, i>>> needs(@(j === i)) {\n        Atomic::new(Option::None)\n    }\n}\n\nfn node<k: Lifetime, M: std::tail::Room<k>>(room: &mut M, key: u64, height: usize) -> Option<u64>\n    needs(&Alive<k>)\n{\n    let t = room.put_with_tail<Entry, Links<k>>(Entry { key }, height)?;\n    Option::Some(t.head().key)\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::logical::Nat;\nuse std::sync::{Acquire, Atomic};\nuse std::tail::{Tail, TailRef};\n\nstruct Entry {\n    key: u64,\n}\n\n#[derive(Phantom)]\nstruct Links<k: Lifetime> {}\n\n#[derive(Copy)]\nstruct Link<k: Lifetime, i: Nat> {\n    n: Nat,\n    node: TailRef<k, Entry, Links<k>, n>,\n    has: @(i < n),\n}\n\nimpl<k: Lifetime> Tail for Links<k> {\n    type At<i: Nat> = Atomic<Option<Link<k, i>>>;\n\n    fn first<i: Nat>(j: usize) -> Atomic<Option<Link<k, i>>> needs(@(j === i)) {\n        Atomic::new(Option::None)\n    }\n}\n\nfn node<k: Lifetime, M: std::tail::Room<k>>(room: &mut M, key: u64, height: usize) -> bool\n    needs(&Alive<k>)\n{\n    let Option::Some((n, t, is)) = room.put_with_tail<Entry, Links<k>>(Entry { key }, height) else {\n        return false;\n    };\n    if 2 < height {\n        t.at<2>(2).load(Acquire).is_none()\n    } else {\n        t.head().key == 0\n    }\n}\n"
   }
 }

@@ -21,3 +21,5 @@ Two choices inside it:
 ## Log
 
 - 2026-12-31: first draft, after a skip list had run with it. Not reviewed.
+- 2026-12-31: an independent review found the design sound. Making a block now also proves how many elements it has, the
+  conditions for lending it are written down, and a head or element that owns memory is refused.

@@ -12,7 +12,8 @@ chosen when the block is made. A pointer to such a block is one word. The langua
 It is the second half of what LevelDB's skip list needs. [RFC 0217](0217-cells.md) is the first: it lets the links in a node
 be ordinary atomics. This RFC lets each node have its own number of them.
 
-**State of this draft.** Nobody has reviewed it. A skip list written this way has run on three backends, with stand-ins for
+**State of this draft.** A fresh reader found the design sound, and two things missing that its own examples need. Both are
+added, with some conditions that were not written down. A skip list written this way has run on three backends, with stand-ins for
 the trusted parts.
 
 ## Motivation
@@ -85,9 +86,24 @@ Reading a level that the node may not have is an error when compiled.
 
 ### Making a block
 
-`n` is a run-time number at that moment. The function that makes the block works out its size, moves the head in, calls `first` for
-each element, and gives a `TailRef<k, H, R, n>`. Where the memory comes from is the first open question below. The examples write
-`Room<k>` for whatever gives it.
+The function that makes the block gets the number at run time. It works out the size, moves the head in, calls `first` for each
+element, and gives a `TailRef` with a proof that its `n` is that number. Without the proof nobody could show `i < n`, and no link
+could be made:
+
+```proverb
+fn put_with_tail<H, R: Tail>(&mut self, head: H, height: usize) -> Option<(n: Nat, t: TailRef<k, H, R, n>, is: @(height === n))>
+    needs(&Alive<k>);
+```
+
+Where the memory comes from is the first open question below. The examples write `Room<k>` for whatever gives it. It is lent with
+`&mut`, and `compare_exchange` isn't there for links, so this serves one writer beside many readers, as in LevelDB. Several
+writers need more than this RFC has.
+
+Nothing is dropped when `k` ends. So the head and the elements must be types for which being dropped does nothing. A `Vec` as a
+key is refused, since its memory would leak. LevelDB's keys are slices in the same arena, which is fine.
+
+Lending the block is sound under three conditions, which the rule states. It uses up the whole claim to the block. The memory is
+reused only after `k` has ended. And what lay in the cells then is lost.
 
 ### What stays out
 
@@ -105,14 +121,14 @@ The proposed text is in [spec/221-proposed-tails.md](../../spec/221-proposed-tai
 |---|---|
 | `std.tail.trait` | `litmus-packages/tails/links-by-level.accept.json`, `litmus-packages/tails/elements-of-two-sizes.reject.json` |
 | `std.tail.ref` | `litmus-packages/tails/links-by-level.accept.json`, `litmus-packages/tails/element-beyond-the-tail.reject.json`, `litmus-packages/tails/head-changed-behind-a-tailref.reject.json` |
-| `std.tail.new` | `litmus-packages/tails/head-that-must-be-ended.reject.json`, `litmus-packages/tails/node-of-any-height.accept.json` |
+| `std.tail.new` | `litmus-packages/tails/head-that-frees-memory.reject.json`, `litmus-packages/tails/head-that-must-be-ended.reject.json`, `litmus-packages/tails/node-of-any-height.accept.json` |
 
 ## Interactions
 
 | Area | Effect |
 |---|---|
 | Types and interfaces | One std type and one trait. No new kind of type |
-| Contracts, logic and proofs | The model of a `TailRef` is that of its head, as for `Ref`. Elements are not part of it |
+| Contracts, logic and proofs | The model of a `TailRef` is that of its head, as for `Ref`. Nothing is known of an element but its type, not even the id of a cell in it |
 | Ownership and permissions | As `Ref<k, T>`: a claim that lasts until `k` ends |
 | Erasure and runtime behavior | One address. `n` and the proofs have no bytes |
 | Modules, compilation and caching | None |
@@ -136,12 +152,19 @@ So the two forms cost the same. The trial wrote `first(j: usize) -> At<{ j }>`, 
 signature, and it ran into two gaps of the compiler: a `match` on a link whose level is a local variable is refused, so each loop
 sits in a function that has the level as a parameter, and `Link { n, .. }` with a parameter `n` has to be written `Link { n: n, .. }`.
 
+**To try first in the build,** because each could change the design:
+
+- The proof that all `At<i>` have one size. For `Links` it is about a type that leads back to `Links`. If the checker can't do
+  it, this proof becomes a trusted part of `Tail`.
+- `Send` of a `TailRef` whose elements hold links to nodes of the same type. The rule for `Send` has to accept that circle
+  through an associated type, as it does for a `Ref`.
+
 ## Alternatives
 
 - **A tail as the last field of a struct,** as in C, with `x.next.load(i, Acquire)`. It reads best. But such a struct has no size
   that its type tells, so it can't be moved, stored or held by value, and every rule about types has to say so. It also needs a
   rule by which a node with five links may be used as one with three. With `Link` nobody needs that rule. A later RFC can still
-  add it as notation for a `TailRef`.
+  add it as a short form for `Link`, but not as a conversion that changes `n`.
 - **A special type for skip list nodes.** Smaller, and of no use for a hash table's bucket or a B-tree's node.
 - **`Ref<k, [T]>` with a head as element 0.** The head has another type, and the reference is two words.
 
