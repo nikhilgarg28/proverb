@@ -1558,8 +1558,10 @@ pub logic fn shared_open<T: Typed>(a: Loc) -> @(
 // Trial of RFC 0217.
 pub(crate) fn conjured_bytes<b: Loc, m: Nat>() -> Bytes<b, m>;
 
-pub(crate) fn conjured_cell<T: ?Discard + ?Send, a: Loc>() -> (g: Grant<T, a, FULL>)
-    gives(@(g.slot() === Slot::Uninit));
+pub(crate) fn conjured_cell<T: ?Discard + ?Send, a: Loc>(slot: Snap<Slot<T>>) -> (
+    g: Grant<T, a, FULL>,
+)
+    gives(@(g.slot() === slot));
 
 pub(crate) fn trial_gone_cell<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>);
 

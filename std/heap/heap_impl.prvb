@@ -18062,10 +18062,9 @@ fn conjured_bytes<b: Loc, m: Nat>() -> Bytes<b, m> {
     Bytes { al: 1, power: foundation::mem::pow2_is_pow2(0), claim }
 }
 
-fn conjured_cell<T: ?Discard + ?Send, a: Loc>() -> (g: Grant<T, a, FULL>)
-    gives(@(g.slot() === Slot::Uninit))
+fn conjured_cell<T: ?Discard + ?Send, a: Loc>(slot: Snap<Slot<T>>) -> (g: Grant<T, a, FULL>)
+    gives(@(g.slot() === slot))
 {
-    let slot: Snap<Slot<T>> = snap!(Slot::Uninit);
     let side = Side { first: true };
     let claim =
         corp::conjured<Heap, (Loc, Frac), Cell<T>, { (a, FULL) }>(cell_state<T>(slot, side));

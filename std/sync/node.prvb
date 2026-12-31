@@ -1,33 +1,91 @@
-// Trial of RFC 0217: a constant `T` and a row of atomic cells in one block.
-// What is `conjured` is what the RFC has to prove or trust.
+// Trial of RFC 0217: a pointer to a block whose layout a type spells out, out
+// of constants, atomic cells, arrays, pairs and rows of any length. What is
+// `conjured` is what the RFC has to prove or trust.
 
 use foundation::corp::atomic::{Atom, Handle, LoadOrder, Release, StoreOrder, trial_load, trial_store};
 use foundation::corp::atomic::known::Known;
 use foundation::logical::{Nat, Snap};
 use foundation::marker::Copy;
-use foundation::mem::{FULL, Loc, Ptr, layout_size, leads_to, size_of};
+use foundation::mem::{FULL, Loc, Ptr, align_of, layout_size, size_of};
 use foundation::typed::Word;
 use std::heap::{Grant, Slot, conjured_bytes, conjured_cell, init, trial_gone_cell, trial_lost_bytes};
 use std::lifetime::{Alive, Lifetime, Ref, lend_shared};
 
-// The type of each cell, by its place in the row.
-pub trait Row: ?Send {
+// What a block, or a part of one, looks like.
+pub trait Shape: ?Send {
+    fn size() -> usize;
+
+    fn align() -> usize;
+}
+
+// A value that never changes.
+pub struct Const<T> { t: T }
+
+// One atomic place.
+pub struct Cell<A> { a: A }
+
+// The cells 0 to `top` of a row. There may be more.
+pub struct Row<R: ?Send, top: Nat> { r: R }
+
+// The type of each cell of a row, by its place.
+pub trait Cells: ?Send {
     type At<i: Nat>: Atom + Copy;
 
     // What a cell holds at first.
     fn first(i: usize) -> Self::At<{ i }>;
 }
 
-// A constant `T`, and the cells 0 to `top` behind it. There may be more.
+impl<T> Shape for Const<T> {
+    fn size() -> usize { size_of<T>() }
+
+    fn align() -> usize { align_of<T>() }
+}
+
+impl<A> Shape for Cell<A> {
+    fn size() -> usize { size_of<A>() }
+
+    fn align() -> usize { align_of<A>() }
+}
+
+impl<S: Shape, const N: usize> Shape for [S; N] {
+    fn size() -> usize { S::size().wrapping_mul(N) }
+
+    fn align() -> usize { S::align() }
+}
+
+impl<A: Shape, B: Shape> Shape for (A, B) {
+    fn size() -> usize { up(second<A, B>().wrapping_add(B::size()), most(A::align(), B::align())) }
+
+    fn align() -> usize { most(A::align(), B::align()) }
+}
+
+// A row of the trial has cells of one word, and says the size of one of them.
+impl<R: Cells, top: Nat> Shape for Row<R, top> {
+    fn size() -> usize { 8 }
+
+    fn align() -> usize { 8 }
+}
+
+fn most(a: usize, b: usize) -> usize { if a < b { b } else { a } }
+
+fn up(n: usize, align: usize) -> usize {
+    let m = align.wrapping_sub(1);
+    n.wrapping_add(m) & !m
+}
+
+// Where the second part of a pair starts.
+fn second<A: Shape, B: Shape>() -> usize { up(A::size(), B::align()) }
+
+// The part of a block with the shape `S`, there until `k` ends. One word.
 #[derive(Copy)]
-pub struct Node<k: Lifetime, T, R: ?Send, top: Nat> {
-    at: Ref<k, T>,
+pub struct Place<k: Lifetime, S: ?Send> {
+    at: Ptr<u8>,
     leads: Word,
 }
 
-impl<k: Lifetime, T, R: ?Send, top: Nat> Known for Node<k, T, R, top> {}
+impl<k: Lifetime, S: ?Send> Known for Place<k, S> {}
 
-impl<k: Lifetime, T, R: ?Send, top: Nat> Handle for Node<k, T, R, top> {
+impl<k: Lifetime, S: ?Send> Handle for Place<k, S> {
     logic fn place(v: Snap<Self>) -> Word {
         v.leads
     }
@@ -45,35 +103,72 @@ fn beside(p: Ptr<u8>, k: usize) -> Ptr<u8> {
     q
 }
 
-// Where cell `i` is. The trial has cells of one word alone.
-fn cell(p: Ptr<u8>, value: usize, i: usize) -> Ptr<u8> {
-    beside(p, value.wrapping_add(i.wrapping_mul(8)))
+fn part<k: Lifetime, S: ?Send>(p: Ptr<u8>, by: usize) -> Place<k, S> {
+    let s: Place<k, S> = Place { at: beside(p, by), leads: Word::Bits(0) };
+    s
 }
 
-impl<k: Lifetime, T, R: Row, top: Nat> Node<k, T, R, top> {
-    pub fn value(&self) -> &T needs(&Alive<k>) {
-        self.at.deref()
+impl<k: Lifetime, A: Shape, B: Shape> Place<k, (A, B)> {
+    pub fn first(self) -> Place<k, A> { part<k, A>(self.at, 0) }
+
+    pub fn second(self) -> Place<k, B> { part<k, B>(self.at, second<A, B>()) }
+}
+
+impl<k: Lifetime, S: Shape, const N: usize> Place<k, [S; N]> {
+    pub fn at(self, i: usize) -> Place<k, S> needs(@(i < N)) {
+        part<k, S>(self.at, i.wrapping_mul(S::size()))
+    }
+}
+
+impl<k: Lifetime, T> Place<k, Const<T>> {
+    pub fn get(self) -> Ref<k, T> needs(&Alive<k>) {
+        let q = self.at.cast<T>();
+        there<k, T, { q.loc() }>(q)
+    }
+}
+
+impl<k: Lifetime, A: Atom + Copy> Place<k, Cell<A>> {
+    pub fn load<O: LoadOrder>(self, order: O) -> A needs(&Alive<k>) {
+        trial_load<A, O>(self.at.cast<A>(), order)
     }
 
-    pub fn load<O: LoadOrder>(self, i: usize, order: O) -> R::At<{ i }>
-        needs(@(i <= top), &Alive<k>)
-    {
-        let p = self.at.address().cast<u8>();
-        trial_load<R::At<{ i }>, O>(cell(p, size_of<T>(), i).cast<R::At<{ i }>>(), order)
+    pub fn store<O: StoreOrder>(self, v: A, order: O) needs(&Alive<k>) {
+        trial_store<A, O>(self.at.cast<A>(), v, order)
     }
+}
 
-    pub fn store<O: StoreOrder>(self, i: usize, v: R::At<{ i }>, order: O)
-        needs(@(i <= top), &Alive<k>)
-    {
-        let p = self.at.address().cast<u8>();
-        trial_store<R::At<{ i }>, O>(cell(p, size_of<T>(), i).cast<R::At<{ i }>>(), v, order)
+impl<k: Lifetime, R: Cells, top: Nat> Place<k, Row<R, top>> {
+    pub fn cell(self, i: usize) -> Place<k, Cell<R::At<{ i }>>> needs(@(i <= top)) {
+        part<k, Cell<R::At<{ i }>>>(self.at, i.wrapping_mul(8))
     }
+}
 
-    // A node is one with fewer cells too.
-    pub fn lower<m: Nat>(self) -> Node<k, T, R, m> needs(@(m <= top)) {
-        let n: Node<k, T, R, m> = Node { at: self.at, leads: self.leads };
+// A block that ends in a row is one with a shorter row too.
+impl<k: Lifetime, A: Shape, R: Cells, top: Nat> Place<k, (A, Row<R, top>)> {
+    pub fn lower<m: Nat>(self) -> Place<k, (A, Row<R, m>)> needs(@(m <= top)) {
+        let n: Place<k, (A, Row<R, m>)> = Place { at: self.at, leads: self.leads };
         n
     }
+}
+
+#[attr(Erase)]
+trusted "Trial"
+fn some_value<T>() -> (s: Snap<Slot<T>>, ok: @(matches!(s, Slot::Init(_))));
+
+fn there<k: Lifetime, T, a: Loc>(q: Ptr<T>) -> Ref<k, T>
+    needs(@(q.loc() === a), &Alive<k>)
+{
+    let (s, ok) = some_value<T>();
+    let g = conjured_cell<T, a>(s);
+    let at = lent<k, T, a>(&g, q);
+    trial_gone_cell(g);
+    at
+}
+
+fn lent<k: Lifetime, T, a: Loc>(g: &Grant<T, a, FULL>, q: Ptr<T>) -> Ref<k, T>
+    needs(@(q.loc() === a), @(matches!(g.slot(), Slot::Init(_))), &Alive<k>)
+{
+    lend_shared<k, T>(&g.get(q))
 }
 
 // Blocks out of one large one after the other, as LevelDB's arena does. The
@@ -96,57 +191,40 @@ impl Pool {
         self.left = self.left.wrapping_sub(size);
         Option::Some(p)
     }
+
+    // A block for `value` and the cells 0 to `top`.
+    pub fn make<k: Lifetime, T, R: Cells>(&mut self, value: T, top: usize) -> Option<
+        Place<k, (Const<T>, Row<R, { top }>)>,
+    >
+        needs(&Alive<k>)
+    {
+        let start = second<Const<T>, Row<R, 0>>();
+        let taken = self.take(start.wrapping_add(top.wrapping_mul(8)).wrapping_add(8));
+        if let Option::Some(p) = taken {
+            clear<R>(beside(p, start), top);
+            let q = p.cast<T>();
+            place<T, { q.loc() }>(q, value);
+            let n: Place<k, (Const<T>, Row<R, { top }>)> = Place { at: p, leads: Word::Bits(0) };
+            return Option::Some(n);
+        }
+        let none: Option<Place<k, (Const<T>, Row<R, { top }>)>> = Option::None;
+        none
+    }
 }
 
-fn begin<R: Row>(p: Ptr<u8>, i: usize) {
+fn begin<R: Cells>(p: Ptr<u8>, i: usize) {
     trial_store<R::At<{ i }>, Release>(p.cast<R::At<{ i }>>(), R::first(i), Release {})
 }
 
-// A block for `value` and the cells 0 to `top`.
-pub fn make<k: Lifetime, T, R: Row>(pool: &mut Pool, value: T, top: usize) -> Option<
-    Node<k, T, R, { top }>,
->
-    needs(&Alive<k>)
-{
-    let size = size_of<T>().wrapping_add(top.wrapping_mul(8)).wrapping_add(8);
-    let taken = pool.take(size);
-    if let Option::Some(p) = taken {
-        let n: Node<k, T, R, { top }> = fill<k, T, R>(p, value, top);
-        return Option::Some(n);
-    }
-    let none: Option<Node<k, T, R, { top }>> = Option::None;
-    none
-}
-
-fn lent<k: Lifetime, T, a: Loc>(g: &Grant<T, a, FULL>, q: Ptr<T>) -> Ref<k, T>
-    needs(@(q.loc() === a), @(matches!(g.slot(), Slot::Init(_))), &Alive<k>)
-{
-    lend_shared<k, T>(&g.get(q))
-}
-
-fn fill<k: Lifetime, T, R: Row>(p: Ptr<u8>, value: T, top: usize) -> Node<k, T, R, { top }>
-    needs(&Alive<k>)
-{
-    clear<R>(p, size_of<T>(), top);
-    let q = p.cast<T>();
-    let at = place<k, T, { q.loc() }>(q, value);
-    let n: Node<k, T, R, { top }> = Node { at, leads: Word::Bits(0) };
-    n
-}
-
-fn clear<R: Row>(p: Ptr<u8>, size: usize, top: usize) {
+fn clear<R: Cells>(p: Ptr<u8>, top: usize) {
     let mut i: usize = 0;
     while i <= top {
-        begin<R>(cell(p, size, i), i);
+        begin<R>(beside(p, i.wrapping_mul(8)), i);
         i = i.wrapping_add(1);
     }
 }
 
-fn place<k: Lifetime, T, a: Loc>(q: Ptr<T>, value: T) -> Ref<k, T>
-    needs(@(q.loc() === a), &Alive<k>)
-{
-    let g = init(q, conjured_cell<T, a>(), value);
-    let at = lent<k, T, a>(&g, q);
+fn place<T, a: Loc>(q: Ptr<T>, value: T) needs(@(q.loc() === a)) {
+    let g = init(q, conjured_cell<T, a>(snap!(Slot::Uninit)), value);
     trial_gone_cell(g);
-    at
 }

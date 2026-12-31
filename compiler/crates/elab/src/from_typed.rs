@@ -13228,8 +13228,9 @@ impl<'a> Body<'a> {
             .subst(self.st, &self.let_values)
     }
 
-    /// Evidence names the logical locals the body defines by their values, as
-    /// the types it is for do ([`Self::body_ty`]).
+    /// Evidence names the logical locals the body defines by their values, and
+    /// each run-time local by the value the types read it by, as the types it
+    /// is for do ([`Self::body_ty`], which has bound those values).
     fn define_evidence(&mut self, evidence: &mut [c::Ev]) {
         struct Defined<'a>(&'a mut Store, &'a [(String, c::Tm)]);
         impl c::ids::Ids for Defined<'_> {
@@ -13240,8 +13241,12 @@ impl<'a> Body<'a> {
                 s.subst(self.0, self.1)
             }
         }
-        if !self.let_values.is_empty() {
-            let mut defined = Defined(self.st, &self.let_values);
+        let mut values = self.let_values.clone();
+        for (x, v) in &self.seg.values {
+            values.push((x.clone(), c::terms::mk::var(self.st, v)));
+        }
+        if !values.is_empty() {
+            let mut defined = Defined(self.st, &values);
             evidence.iter_mut().for_each(|e| e.ids(&mut defined));
         }
     }
