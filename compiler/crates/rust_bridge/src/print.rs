@@ -262,11 +262,11 @@ impl{declared} {of} {{
         out.rust += WAIT;
     }
     if waits || out.rust.contains("enter();") {
-        out.rust += if facts.tokio.is_empty() {
-            ALONE
+        if facts.tokio.is_empty() {
+            out.rust += ALONE;
         } else {
-            IN_TOKIO
-        };
+            out.rust += &IN_TOKIO.replace("tokio::", &format!("{}::", facts.runtime));
+        }
     }
     (out.rust, files)
 }

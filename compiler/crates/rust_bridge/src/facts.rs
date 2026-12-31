@@ -90,16 +90,20 @@ pub struct Facts {
     pub traits: BTreeSet<String>,
     /// Tokio, if it is among the crates, and each crate that uses it.
     pub tokio: BTreeSet<String>,
+    /// The name of Tokio in the program.
+    pub runtime: String,
 }
 
 /// What the program uses, one to a line: `use regex::Regex`, a path below `rust`;
 /// `maybe a::b`, one that may be no Rust item; `call find`, a name after `.` or
-/// `::`; and `tokio reqwest`, a crate that uses Tokio.
+/// `::`; `tokio reqwest`, a crate that uses Tokio; and `runtime tokio`, the name of
+/// Tokio itself.
 #[derive(Default)]
 pub struct Used {
     paths: Vec<(Vec<String>, bool)>,
     called: BTreeSet<String>,
     tokio: BTreeSet<String>,
+    runtime: String,
 }
 
 impl Used {
@@ -111,6 +115,7 @@ impl Used {
                     .paths
                     .push((name.split("::").map(String::from).collect(), what == "use")),
                 "call" => drop(used.called.insert(name.into())),
+                "runtime" => used.runtime = name.into(),
                 "tokio" => drop(used.tokio.insert(name.into())),
                 _ => {}
             }
@@ -139,11 +144,13 @@ pub struct Reader<'tcx> {
 impl<'tcx> Reader<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, mut used: Used) -> Self {
         let tokio = std::mem::take(&mut used.tokio);
+        let runtime = std::mem::take(&mut used.runtime);
         Reader {
             tcx,
             used,
             facts: Facts {
                 tokio,
+                runtime,
                 ..Facts::default()
             },
             named: HashMap::new(),

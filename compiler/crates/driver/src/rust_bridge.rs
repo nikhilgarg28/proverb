@@ -120,7 +120,7 @@ impl Bridge {
             writeln!(text, "pub extern crate {name};").unwrap();
         }
         // Cargo asks again if this file changes.
-        let asks = proverb_package::sha256(used.text(&self.crates.tokio).as_bytes());
+        let asks = proverb_package::sha256(self.asked(used).as_bytes());
         write!(
             text,
             "pub extern crate std as rust_std;\n// {asks} {}\n",
@@ -156,6 +156,20 @@ impl Bridge {
         Ok(())
     }
 
+    /// The lines that the bridge reads.
+    fn asked(&self, used: &Used) -> String {
+        let mut text = used.text(&self.crates.tokio);
+        writeln!(text, "runtime {}", self.tokio()).unwrap();
+        text
+    }
+
+    /// The name that this program has for Tokio.
+    fn tokio(&self) -> &str {
+        let mut listed = self.crates.listed.iter();
+        let renamed = listed.find(|(_, c)| c.value.get("package") == Some(&"tokio".into()));
+        renamed.map_or("tokio", |(name, _)| name)
+    }
+
     fn listed(&self) -> Table {
         let listed = self.crates.listed.values();
         listed
@@ -174,7 +188,7 @@ impl Bridge {
 
     fn ask(&self, used: &Used) -> Result<()> {
         let uses = self.folder.join("used.txt");
-        write(&uses, used.text(&self.crates.tokio).as_bytes())?;
+        write(&uses, self.asked(used).as_bytes())?;
         let errors = self.folder.join("errors.txt");
         write(&errors, b"")?;
         let libraries = self.crates.toolchain.join("lib");
@@ -248,8 +262,10 @@ impl Bridge {
             };
             dependencies.insert(name.clone(), Value::Table(package.clone()));
         }
-        if text.contains("tokio::runtime::Builder")
-            && let Some(Value::Table(tokio)) = dependencies.get_mut("tokio")
+        let tokio = self.tokio();
+        let key = self.crates.listed.get(tokio).map_or(tokio, |c| &c.key);
+        if text.contains("::runtime::Builder::new_multi_thread")
+            && let Some(Value::Table(tokio)) = dependencies.get_mut(key)
         {
             let features = tokio.entry("features").or_insert(Value::Array(vec![]));
             if let Some(features) = features.as_array_mut() {
