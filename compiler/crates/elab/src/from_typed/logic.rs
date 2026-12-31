@@ -7401,7 +7401,14 @@ impl Types<'_> {
                     .iter()
                     .map(|h| self.core_shape(node, owner, h, sub, terms).map(shape_type))
                     .collect::<R<Vec<_>>>()?;
-                scalar(t_::apps(t_::c(&c::any::any_const(&skeleton), &[]), args))
+                let levels: Vec<_> = args.iter().map(|a| self.env.level_of(a)).collect();
+                scalar(t_::apps(
+                    c::TmTree::Const {
+                        name: c::any::any_const(&skeleton),
+                        levels,
+                    },
+                    args,
+                ))
             }
             c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {

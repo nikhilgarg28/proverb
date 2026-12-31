@@ -928,6 +928,36 @@ fn main() needs(Heap, Abort) {
     }
 }
 
+/// A snapshot's type takes one argument for each type in the body that is
+/// not a binder.
+#[test]
+fn proofs_mention_trait_values_with_other_types_in_the_body() {
+    let w = Workspace::new();
+    for body in [
+        "Tag<S,()>",
+        "Tag<S,u32>",
+        "Tag<S,Y>",
+        "Tag<S,Tag<u32,Y>>",
+        "Box<S,Malloc>",
+    ] {
+        w.write(
+            "main.prvb",
+            format!(
+                "trait Show {{ fn show(&self) -> u32; }}
+struct Tag<X,Y> {{ n:u32, y:Y }}
+type T1<Y> = Any<|S: Show| -> {body}>;
+fn one<Y>(v:&T1<Y>) {{ let e=snap!(v); prove!(e === e); }}
+fn both<Y>(a:&T1<Y>, _b:&T1<Y>, _h:@(snap!(a) === snap!(_b))) {{ let e=snap!(a); prove!(e === snap!(_b)); }}
+fn inside<Y>(v:&Option<T1<Y>>) {{ let e=snap!(v); prove!(e === e); }}
+fn main() {{}}"
+            ),
+        );
+        let out = check_opaque(&w);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{body}: {err}");
+    }
+}
+
 // A successful proof of an unrelated proposition can mask a lost
 // contract. Check the translation itself, even for expected rejections.
 fn check_opaque(w: &Workspace) -> std::process::Output {
