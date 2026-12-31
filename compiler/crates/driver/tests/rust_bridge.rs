@@ -281,3 +281,45 @@ fn a_package_that_uses_rust_is_trusted_by_name() {
     f.write("Proverb.toml", &manifest(", trusted = \"=0.1.0\""));
     f.succeeds(&["run"]);
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn types_of_the_crates_below_cross() {
+    // `a` and `b` give a type of `deep`, each of another version, and neither names it
+    let f = Fixture::new(
+        "",
+        "use rust::a::one;\nuse rust::b::two;",
+        "    check(one().get() == 1 && two().get() == 2);",
+    );
+    for (n, user) in [(1, "a"), (2, "b")] {
+        f.rust(
+            &format!("deep{n}"),
+            "mod inner {
+                 pub struct Deep(u32);
+                 impl Deep { pub fn new(n: u32) -> Self { Deep(n) } pub fn get(&self) -> u32 { self.0 } }
+             }
+             pub use inner::Deep;",
+        );
+        f.write(
+            &format!("deep{n}/Cargo.toml"),
+            &format!("[package]\nname = \"deep\"\nversion = \"{n}.0.0\"\nedition = \"2024\"\n"),
+        );
+        let name = ["one", "two"][n - 1];
+        f.rust(
+            user,
+            &format!("pub fn {name}() -> deep::Deep {{ deep::Deep::new({n}) }}"),
+        );
+        f.write(
+            &format!("{user}/Cargo.toml"),
+            &format!("[package]\nname = \"{user}\"\nedition = \"2024\"\n\n[dependencies]\ndeep = {{ path = \"../deep{n}\" }}\n"),
+        );
+    }
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    f.succeeds(&["run"]);
+    // which doesn't make it a crate that the program may name
+    f.main("use rust::deep::Deep;", "");
+    f.fails(&["check"], "no Rust crate `deep` is listed");
+}

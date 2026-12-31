@@ -28,8 +28,10 @@ pub struct Crates {
     pub folder: PathBuf,
     /// By name in Proverb. An entry is written as in a cargo manifest.
     pub listed: BTreeMap<String, Listed>,
-    /// Every package that Cargo found, by the name of its library in Rust.
-    pub found: BTreeMap<String, Vec<Table>>,
+    /// The other crates that these are built from, since their types may cross
+    /// too. By a name that no other crate here has, with an entry that names
+    /// exactly this version.
+    pub found: BTreeMap<String, Table>,
     /// The libraries that use Tokio, Tokio among them.
     pub tokio: BTreeSet<String>,
 }
@@ -263,7 +265,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     let lock = after
         .parse()
         .map_err(|error| Failure::io(&working, format!("unreadable lock file: {error}")))?;
-    let (found, tokio) = libraries(&metadata);
+    let (found, tokio) = libraries(&metadata, &listed);
     Ok(Some(Crates {
         lock,
         toolchain,
@@ -503,10 +505,16 @@ fn list_one(
     Ok(())
 }
 
-/// Every package, as an entry that names exactly it, by the name of its library.
-/// Also the libraries that use Tokio.
-fn libraries(metadata: &Json) -> (BTreeMap<String, Vec<Table>>, BTreeSet<String>) {
-    let mut found: BTreeMap<String, Vec<Table>> = BTreeMap::new();
+/// The libraries below the listed ones, without those that only build
+/// scripts, macros or tests use. Also the libraries that use Tokio.
+fn libraries(
+    metadata: &Json,
+    listed: &BTreeMap<String, Listed>,
+) -> (BTreeMap<String, Table>, BTreeSet<String>) {
+    let nodes: BTreeMap<_, _> = list(&metadata["resolve"]["nodes"])
+        .map(|node| (text(&node["id"]), node))
+        .collect();
+    let mut entries = BTreeMap::new();
     let mut names = BTreeMap::new();
     for package in list(&metadata["packages"]) {
         let library = list(&package["targets"])
@@ -538,7 +546,29 @@ fn libraries(metadata: &Json) -> (BTreeMap<String, Vec<Table>>, BTreeSet<String>
                 }
             }
         }
-        found.entry(name).or_default().push(entry);
+        entries.insert(text(&package["id"]), (name, entry));
+    }
+    let mut pending: Vec<_> = listed.values().map(|c| c.package.as_str()).collect();
+    let mut seen: BTreeSet<_> = pending.iter().copied().collect();
+    let mut below = BTreeSet::new();
+    while let Some(id) = pending.pop() {
+        for dep in nodes.get(id).into_iter().flat_map(|n| list(&n["deps"])) {
+            let id = text(&dep["pkg"]);
+            let used = list(&dep["dep_kinds"]).any(|kind| kind["kind"].is_null());
+            if used && entries.contains_key(id) && seen.insert(id) {
+                below.insert(id);
+                pending.push(id);
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    for id in below {
+        let (name, entry) = &entries[id];
+        // Another version may have the name, or a crate that a package lists.
+        let free = |name: &String| !listed.contains_key(name) && !found.contains_key(name);
+        let numbered = (2..).map(|i| format!("{name}_{i}"));
+        let name = std::iter::once(name.clone()).chain(numbered).find(free);
+        found.insert(name.expect("one is free"), entry.clone());
     }
     // the packages that depend on Tokio, through others or not
     let mut tokio: BTreeSet<&str> = names

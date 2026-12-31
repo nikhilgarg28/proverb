@@ -119,6 +119,11 @@ impl Bridge {
         for name in self.crates.listed.keys() {
             writeln!(text, "pub extern crate {name};").unwrap();
         }
+        // Not for the program to name, but rustc names a type only by a crate
+        // that is here.
+        for name in self.crates.found.keys() {
+            writeln!(text, "extern crate {name};").unwrap();
+        }
         // Cargo asks again if this file changes.
         let asks = proverb_package::sha256(self.asked(used).as_bytes());
         write!(
@@ -134,7 +139,9 @@ impl Bridge {
               [profile.release]\npanic = \"abort\"\n",
         )?;
         let mut names = package("proverb-rust-names");
-        names.insert("dependencies".into(), Value::Table(self.listed()));
+        let mut dependencies = self.listed();
+        dependencies.extend(self.others(|_| true));
+        names.insert("dependencies".into(), Value::Table(dependencies));
         write(
             &self.folder.join("names/Cargo.toml"),
             names.to_string().as_bytes(),
@@ -174,6 +181,15 @@ impl Bridge {
         let listed = self.crates.listed.values();
         listed
             .map(|c| (c.key.clone(), Value::Table(c.value.clone())))
+            .collect()
+    }
+
+    /// Crates that no package lists, if their name is wanted.
+    fn others(&self, wanted: impl Fn(&str) -> bool) -> Table {
+        let found = self.crates.found.iter();
+        found
+            .filter(|(name, _)| wanted(name))
+            .map(|(name, entry)| (name.clone(), Value::Table(entry.clone())))
             .collect()
     }
 
@@ -246,22 +262,7 @@ impl Bridge {
         let source = folder.join("shim/src/lib.rs");
         let text = fs::read_to_string(&source).map_err(|error| Failure::io(&source, error))?;
         let mut dependencies = self.listed();
-        // Its types come from crates that no package lists, too.
-        for (name, packages) in &self.crates.found {
-            if self.crates.listed.contains_key(name) || !names_crate(&text, name) {
-                continue;
-            }
-            let [package] = packages.as_slice() else {
-                return Err(bad(
-                    &self.packages[0].0,
-                    format!(
-                        "this program uses a type of the Rust crate `{name}`, which it has in \
-                         two versions. The compiler doesn't support that yet"
-                    ),
-                ));
-            };
-            dependencies.insert(name.clone(), Value::Table(package.clone()));
-        }
+        dependencies.extend(self.others(|name| names_crate(&text, name)));
         let tokio = self.tokio();
         let key = self.crates.listed.get(tokio).map_or(tokio, |c| &c.key);
         if text.contains("::runtime::Builder::new_multi_thread")
