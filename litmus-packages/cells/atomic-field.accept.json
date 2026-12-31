@@ -1,0 +1,14 @@
+{
+  "question": "Can an atomic be a field, made without a heap?",
+  "spec": [
+    "cell.right.shared",
+    "std.cell.atomic"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstruct Stats {\n    hits: Atomic<u64>,\n    misses: Atomic<u64>,\n}\n\nfn record(s: &Stats, hit: bool) {\n    if hit {\n        let _ = s.hits.fetch_add(1, Relaxed);\n    } else {\n        let _ = s.misses.fetch_add(1, Relaxed);\n    }\n}\n\nfn start() -> Stats {\n    Stats { hits: Atomic::new(0), misses: Atomic::new(0) }\n}\n"
+  }
+}
