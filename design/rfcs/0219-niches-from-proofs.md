@@ -139,7 +139,7 @@ What matters is that nobody reads the variant of the `Option` in that time.
 | It returns, breaks or uses `?` in between | The same: the borrow ends there |
 | It passes `s` on, or lends `&mut s.nanos` | `s` must be whole to be passed (`values.open.close`). Lending the field opens `s`, which must be whole again before `o` can be used (`values.open.dependent`) |
 | It aborts | Nothing runs after that (`values.open.sound`) |
-| Another thread reads `o` | `&mut` is exclusive. The rule reads fields of integer type only, never an `Atomic` |
+| Another thread reads `o` | `&mut` is exclusive. A type whose own bytes may change behind a `&`, such as an atomic number stored in place, has no spare values at all (`layout.spare`). `std` has none today |
 | The payload is moved out | An enum has no open state, so the whole `Option` is gone (`values.open.enum`) |
 | The value is built in parts, as a `Slot` or a partial value (RFC 0216) | A union has no spare values, so an `Option` around it keeps a tag |
 | Assembly writes the field | It writes through a borrow of the place, under the same rules (`asm.mem.right`) |

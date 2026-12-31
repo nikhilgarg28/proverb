@@ -36,6 +36,11 @@ at one offset, with a count of spare values:
 | a struct, a tuple | that of one field, by `layout.order` | those of the field |
 | an enum | `layout.enum`, `layout.enum.spare` | what the enum leaves |
 | a union, a trait value, a `StaticMut<T>`, a type without bytes | | none |
+| *(proposed, RFC 0219)* a type whose own bytes may change while it is lent with `&` | | none, whatever it holds |
+
+No type of the last row exists today: an `Atomic<T>` of `std` holds a pointer to
+its number. One that held the number itself, such as a `bool`, would be of that row.
+Reading the variant around it would otherwise read bytes that another thread writes.
 
 r[layout.spare.read]
 *(proposed, RFC 0219)* A field `f` of a struct gets spare values from the
