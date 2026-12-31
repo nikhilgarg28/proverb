@@ -1,7 +1,7 @@
 """Run inside a queued Linux job with cargo, LLVM and rustc available.
 
 A fresh process runs 32 batches to amortize startup. Each batch includes
-allocation, a million pushes, length and endpoint checks, and release.
+allocation, a million pushes, length, endpoint and checksum checks, and release.
 """
 from pathlib import Path
 import random
@@ -30,7 +30,9 @@ def main():
             run("cargo", "run", "-q", "-p", "proverb-driver", "--bin", "proverb",
                 "--", "build", path, "--profile", "release", "--backend", "llvm",
                 "-o", work / name)
-        run("rustc", "-O", HERE / "push.rs", "-o", work / "rust")
+        run("cc", "-O3", "-c", HERE / "alloc.c", "-o", work / "alloc.o")
+        run("rustc", "-O", HERE / "push.rs", "-C", f"link-arg={work / 'alloc.o'}",
+            "-C", "link-arg=-Wl,--wrap=malloc", "-o", work / "rust")
         samples = {name: [] for name in ("plain", "reserve", "rust")}
         for name in samples:
             run(work / name)

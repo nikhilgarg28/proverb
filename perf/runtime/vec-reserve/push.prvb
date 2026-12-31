@@ -1,6 +1,16 @@
 use std::ops::assert;
 use std::perm::{Abort, Heap};
 
+fn checksum(xs: &[u32]) -> u32 {
+    let mut total = 0u32;
+    let mut i = 0usize;
+    while i < xs.len() {
+        total = total.wrapping_add(xs[i]);
+        i += 1;
+    }
+    total
+}
+
 fn batch(seed: u32) needs(&Heap, &Abort) {
     let mut v: Vec<u32, Malloc> = Vec::new();
     v.reserve(1000000).or_abort();
@@ -11,6 +21,8 @@ fn batch(seed: u32) needs(&Heap, &Abort) {
     }
     assert(v.len() == 1000000);
     assert(v[0] == seed && v[999999] == seed.wrapping_add(999999));
+    let expected = 1783293664u32.wrapping_add(seed.wrapping_mul(1000000));
+    assert(checksum(&v.as_slice()) == expected);
     v.clear();
     v.deinit();
 }
