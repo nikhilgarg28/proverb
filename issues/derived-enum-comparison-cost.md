@@ -91,7 +91,7 @@ second variant has a `u8` and a `bool`.
 | Variants | Before | After | Fields, before | Fields, after |
 |---|---|---|---|---|
 | 40 | 0.71 s, 245 MB | 0.21 s, 237 MB | 1.1 s, 311 MB | 0.7 s, 253 MB |
-| 80 | 2.5 s, 422 MB | 0.27 s, 248 MB | 6.2 s, 805 MB | 2.2 s, 311 MB |
+| 80 | 2.5 s, 422 MB | 0.27 s, 236 MB | 6.2 s, 805 MB | 2.4 s, 321 MB |
 | 160 | not measured | 0.40 s, 262 MB | not measured | 12.6 s, 474 MB |
 | 259 | not measured | 0.74 s, 310 MB | not measured | 43 s, 869 MB |
 
