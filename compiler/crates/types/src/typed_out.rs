@@ -9156,10 +9156,16 @@ fn require_expanded_derives(
         let Some(token) = crate::items::last_segment(path) else {
             continue;
         };
-        if let Some(Def::Item(id)) = reader.def(file, token.index())
-            && resolved.world.item(id).kind == ItemKind::Interface
-            && !reader.represented_derive(sigs, file, bound, id)
-        {
+        let missing = match reader.def(file, token.index()) {
+            Some(Def::Item(id)) => {
+                resolved.world.item(id).kind == ItemKind::Interface
+                    && !reader.represented_derive(sigs, file, bound, id)
+            }
+            // a trait that std doesn't declare yet, such as `Debug`
+            Some(Def::Planned(_)) => true,
+            _ => false,
+        };
+        if missing {
             // An open type may have its derive on the spec in another file.
             let at = if file == resolved.world.item(item).file {
                 bound
