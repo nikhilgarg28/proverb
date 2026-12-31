@@ -1,4 +1,5 @@
-"""A small, typical program for each of 15 popular crates.
+"""A small, typical program for each of 15 popular crates, and one that
+uses Tokio with no Rust code.
 
     popular.py <proverb> <folder to work in> [crate ..]
 
@@ -16,11 +17,11 @@ START = """use rust::Rust;
 use rust::helpers::same;
 use std::ops::abort;
 use std::perm::{Abort, Globals, Heap};
-use std::thread::{Deadlock, Spawn};
+use std::thread::{Deadlock, Spawn, Suspend};
 %s
 fn check(ok: bool) needs(&Abort) { if !ok { abort() } }
 %s
-fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend) {
 %s
     0
 }
@@ -146,6 +147,16 @@ pub fn echo(text: &str) -> std::io::Result<String> {
     })
 }
 """),
+    "tokio-direct": ('{ package = "tokio", version = "1", features = ["net", "time", "io-util"] }', "use rust::tokio_direct::net::{TcpListener, TcpStream};\nuse rust::tokio_direct::io::{AsyncReadExt, AsyncWriteExt};\nuse rust::tokio_direct::time::sleep;\nuse rust::rust_std::time::Duration;", "", """    sleep(Duration::from_millis(5)).wait();
+    let l = match TcpListener::bind("127.0.0.1:0") { Ok(l) => l, Err(_) => abort() };
+    let at = match l.local_addr() { Ok(a) => a.to_string(), Err(_) => abort() };
+    let mut s = match TcpStream::connect(&at.as_str()) { Ok(s) => s, Err(_) => abort() };
+    let (mut t, _) = match l.accept() { Ok(p) => p, Err(_) => abort() };
+    let c = [7u8, 8, 9];
+    match s.write_all(&c[..]) { Ok(_) => {}, Err(_) => abort() }
+    let mut b = [0u8; 8];
+    match t.read(&mut b[..]) { Ok(n) => check(n == 3), Err(_) => abort() }
+    check(b[2] == 9);""", ""),
 }
 
 

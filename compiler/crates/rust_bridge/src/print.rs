@@ -217,7 +217,7 @@ impl{declared} {of} {{
                     .replace(&format!(", {name},"), ",");
             }
         }
-        let api = if traits.is_empty() {
+        let api = if !traits.contains("Closed") {
             api.replace("use std::marker::Closed;\n", "")
         } else {
             api
