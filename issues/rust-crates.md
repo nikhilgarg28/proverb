@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** building the use of Rust crates in the compiler
-- **Rules:** `rust.names`, `rust.rights`, `rust.rights.less`, `rust.waits`, `rust.callbacks`, `rust.package`
+- **Rules:** `rust.names`, `rust.rights`, `rust.rights.stated`, `rust.waits`, `rust.callbacks`, `rust.package`
 
 ## Question
 
@@ -61,3 +61,9 @@ Neither idea is decided.
 
 [Only those from Rust](../design/decisions/foreign-text-and-slices-are-returned-only-from-rust.md). `rust.types.slices` says so,
 and proposes which element types may cross.
+
+### 2026-12-31 19:21Z, Nikhil agreed to the direction for options 3 and 4
+
+[A Rust function states its permissions in its source](../design/decisions/a-rust-function-states-its-permissions-in-source.md),
+with `#[proverb::needs(..)]`. The claim is trusted. There is no list of waiting functions: a function asks for `Suspend`
+in the same attribute. The defaults may change later. Options 5 and 6 are open.

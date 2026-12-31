@@ -84,14 +84,16 @@ r[rust.rights]
 They include `Host`, the root for every effect on the operating system that no other root covers.
 Each Rust function needs `&Rust`, which a caller has if it has each root.
 
-r[rust.rights.less]
-The table `[rust.less]` of the manifest names Rust functions that need fewer roots, each with
-a reason in `why`. That a listed function uses no other root is trusted, and is in the trust report. A function
-that takes a callback can't be listed.
+r[rust.rights.stated]
+A function of the Rust folder may have the attribute `#[proverb::needs(..)]`, which lists what a call of it needs in
+place of `&Rust`: roots, or `Rust` for all of them but `Suspend`. A list without `Rust` has a reason, `why = ".."`. That the
+function uses no other root is then trusted, and is in the trust report. A method of a trait can't have the
+attribute. A function that takes a callback can't list less than `Rust`, and one whose result has a handle lists at least
+`Heap` and `Abort`. Dropping a handle needs `&Rust` in any case.
 
 r[rust.waits]
 A call into Rust may stop its thread without `&mut Suspend`, as an exception to
-[suspend.foreign](150-proposed-waiting-and-fibers.md). A function that `waits` lists in the table `[rust]`
+[suspend.foreign](150-proposed-waiting-and-fibers.md). A function whose attribute lists `Suspend`
 needs `&mut Suspend`, and then all that `suspend.foreign` says holds for it.
 
 r[rust.callbacks]

@@ -16,8 +16,8 @@ Readable Rust printed from Proverb and mixed crates ([RFC 0226](https://github.c
 come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
-This draft proposes one answer to each question. **Nikhil has decided two of
-them, what a bundle is and the permission `Host`.** Those that need a decision are marked **open** and listed in
+This draft proposes one answer to each question. **Nikhil has decided what a bundle
+is and the permission `Host`, and agreed to the direction for a function's own permissions and for waiting.** Those that need a decision are marked **open** and listed in
 [the issue](../../issues/rust-crates.md). It would change two accepted things:
 
 - Rust code could stop its thread without `&mut Suspend`, where `suspend.foreign` asks
@@ -119,30 +119,44 @@ that no other root covers. `main` and the entries of tests can list it, as they 
 the examples here have the five that exist. [RFC 0019](https://github.com/nikhilgarg28/proverb/pull/115) has seven more, such as
 `Fs` and `Net`. They can come later: the bundle grows, and `needs(&Rust)` stays as it is.
 
-**Fewer (open).** `Book::len` needs none of this, and a program can say so:
+**Other permissions for one function.** [Nikhil agreed to the direction](../decisions/a-rust-function-states-its-permissions-in-source.md) that Rust source says so,
+not the manifest, and that the defaults may change later:
 
-```toml
-[rust.less]
-"Book::len" = { needs = [], why = "reads one field of the map" }
+```rust
+#[proverb::needs(Heap, why = "only counts words")]
+pub fn count(text: &str) -> usize { text.split(' ').count() }
 ```
 
-This is a trusted claim, like a `trusted` declaration for C, and is reported as one. A function that takes a callback
-can't be listed, since the callback may use all of `Rust`.
+Proverb then has `fn count(text: &str) -> usize needs(&Heap)`. The reason is there because this is a trusted claim, like a `trusted`
+declaration for C, and is reported as one. A program can't edit a crate from crates.io, so it writes
+a wrapper in its own Rust folder, and calls that:
+
+```rust
+#[proverb::needs(Abort, Heap, Globals, Host, why = "it takes its lock with `try_lock` only")]
+pub fn is_match(re: &Regex, text: &str) -> bool { re.is_match(text) }
+```
+
+The attribute comes from a small crate, `proverb`, which the Rust folder's `Cargo.toml` lists. For Rust alone it only adds a line of
+documentation, so cargo and editors work as before. **Checking the claims can come later** without a change to what people
+write. [An experiment](https://github.com/nikhilgarg28/proverb/pull/1194) that follows calls through rustc gave a full answer for 63 of 65 functions.
 
 **Dropping.** A Rust destructor can do anything that a function can. So a function that drops a `Regex` needs
 `&Rust`. This is why the bundle appears in more signatures than those that call Rust.
 
-### Waiting (open)
+### Waiting
 
 A Rust function may take a lock, sleep or read a socket, and its signature doesn't say so. Our rule for C is that such
-a function lists `&mut Suspend`. For Rust there are two choices:
+a function lists `&mut Suspend`. If every call into Rust did, Rust couldn't be called inside a lock block, and in a fiber each
+call, `is_match` too, would run on another thread, with only `Send` types.
 
-- **Every call lists it.** Rust could then not be called inside a lock block, and in a fiber each
-  call, `is_match` too, would run on another thread, with only `Send` types.
-- **No call lists it, but those that the program names.** I propose this one. `waits = ["nap"]` in `[rust]`
-  gives `nap` its `&mut Suspend`. A function that waits and isn't named stops the other fibers of its thread.
-  With a lock it can stop the program for ever, which `Deadlock` in the bundle already allows. It can't break a proof, since no
-  other fiber of the thread runs meanwhile.
+So a call doesn't need `Suspend`, but it needs `Deadlock`, which is in `Rust`: the signature says that the call may never
+return. A function that waits then stops the other fibers of its thread. It can't break a proof, since no
+other fiber of the thread runs meanwhile. Where other fibers should go on, the function asks for `Suspend`:
+
+```rust
+#[proverb::needs(Rust, Suspend)]
+pub fn nap() { std::thread::sleep(Duration::from_millis(1)); }
+```
 
 ### Callbacks
 
@@ -183,7 +197,7 @@ A package that uses Rust says so in its manifest, so a user can see it.
 | `rust.references.checked` | `litmus-packages/rust-crates/text-kept-as-borrowed.reject.json`, `litmus-packages/rust-crates/text-kept-as-owned.accept.json` |
 | `rust.drop` | `litmus-packages/rust-crates/drop-with-rights.accept.json`, `litmus-packages/rust-crates/drop-without-rights.reject.json` |
 | `rust.rights` | `litmus-packages/rust-crates/rights-by-name.accept.json`, `litmus-packages/rust-crates/rights-missing.reject.json` |
-| `rust.rights.less` | `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
+| `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
 | `rust.waits` | `litmus-packages/rust-crates/wait-declared.accept.json`, `litmus-packages/rust-crates/wait-without-suspend.reject.json` |
 | `rust.callbacks` | `litmus-packages/rust-crates/callback-kept.reject.json`, `litmus-packages/rust-crates/trait-asks-for-a-proof.reject.json`, `litmus-packages/rust-crates/trait-from-proverb.accept.json` |
 | `rust.panic` | `litmus-packages/rust-crates/may-panic.accept.json` |
@@ -197,15 +211,14 @@ shows that a panic ends the program.
 
 ## What has been run
 
-The 32 examples were tried on the spike on 2026-12-31. It has no table `[rust]`, so the
+The 34 examples were tried on the spike on 2026-12-31. It has no table `[rust]`, so the
 folder was given as a dependency for the trial.
 
-- **26 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
+- **29 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
   program's author didn't write: `private-item` and `callback-kept`.
-- **6 don't, since the spike lacks what they show:** the table that names the folder, `[rust.less]` (2), `waits` (2), and
-  callbacks that need `&Rust`.
-
-The two examples for `rust.types.slices` were added later and not tried: of slices, the spike has only `&[u8]`.
+- **5 don't, since something is missing:** the table that names the folder, callbacks that need `&Rust`, slices of anything but `u8`,
+  and `Suspend` (2), which Proverb's compiler doesn't have yet. One of these two is refused, but only because the name
+  `Suspend` is unknown.
 
 The spike's own programs use more: `find_iter`, `replace_all` and errors of `regex`, and reading and
 printing JSON. On the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number`, 158 functions
@@ -224,7 +237,7 @@ the C functions.
 | Modules, compilation and caching | Asking rustc and printing the bridge took 0.2 to 0.3 s in the spike, and only when the Rust folder or the names used change |
 | C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[T]`, which Nikhil supports for Rust, where the types guarantee that they are valid, and would rather not have for C, and floats and `char` are compared |
 | Diagnostics | A name that is left out gives its reason |
-| Trust model and Lean model | Trusted: the crates, rustc, the bridge's conversions, and each entry of `[rust.less]`. The Lean model doesn't change |
+| Trust model and Lean model | Trusted: the crates, rustc, the bridge's conversions, and each `#[proverb::needs(..)]` that lists less than `Rust`. The Lean model doesn't change |
 
 ## Alternatives
 
@@ -244,11 +257,11 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 ## Unresolved questions
 
-All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: fewer permissions for one function, waiting, `use`, and running code while building.
+All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: `use`, and running code while building.
 
 Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`
 ([PR 1199](https://github.com/nikhilgarg28/proverb/pull/1199), open), and
 an error for `#[derive(!Send)]`, which is accepted today and does nothing.
 
-If this is accepted, the build goes in this order: the two additions to the C boundary; then the bridge, with its checks, as a part of `proverb build`; then `[rust.less]` and `waits`; then closures. The
+If this is accepted, the build goes in this order: the two additions to the C boundary; then the bridge, with its checks, as a part of `proverb build`; then the attribute; then closures. The
 examples of this RFC and the spike's wrong programs become its tests.

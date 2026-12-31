@@ -15,6 +15,7 @@ when it is out of date.
 | [Nothing inside the block of a lock can wait or take another lock, because the block keeps `Suspend` borrowed](a-lock-block-cannot-wait.md) | 2026-12-26 00:16Z | `std.lock.block` (proposed) | — |
 | [Reading a file is one function: a system call in a plain thread, and the I/O of the scheduler in a fiber](a-read-goes-by-where-it-runs.md) | 2026-12-25 23:42Z | `rt.io` (proposed) | — |
 | [A fiber runtime is a `Policy`, which says who runs next, and a `Driver`, which is everything outside the program; std keeps the rest](a-runtime-is-a-policy-and-a-driver.md) | 2026-12-26 01:43Z | `rt.parts`, `rt.policy`, `rt.driver`, `rt.own.loop` (proposed) | — |
+| [A Rust function states in its source which permissions a call needs, and one that states nothing needs all of `Rust`](a-rust-function-states-its-permissions-in-source.md) | 2026-12-31 19:21Z | `rust.rights.stated`, `rust.waits` (proposed) | — |
 | [A statement that gives a value and ignores it is an error, for every type and with no mark; `let _ = e;` ignores it on purpose](a-statement-ignores-no-value.md) | 2026-12-25 21:43Z, 22:19Z | `ops.statement.value` | — |
 | [A new thread has only the permissions that its closure lists, and whoever starts it has to have them; the right to start one is `Spawn`](a-thread-has-what-its-job-lists.md) | 2026-12-25 08:24Z | `thread.start`, `perm.root.spawn` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
