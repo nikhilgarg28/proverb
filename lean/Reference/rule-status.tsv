@@ -43,7 +43,9 @@ cell.holds	outside the fragment
 cell.id	outside the fragment
 cell.primitive	outside the fragment
 cell.right	outside the fragment
+cell.right.frozen	outside the fragment
 cell.right.shared	outside the fragment
+cell.right.step	outside the fragment
 cfg.feature-contexts	outside the fragment
 cfg.feature-defaults	outside the fragment
 cfg.feature-forwarding	outside the fragment

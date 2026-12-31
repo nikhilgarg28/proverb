@@ -1,7 +1,7 @@
 {
   "question": "Does loading the word of a free lock give the right to what it guards?",
   "spec": [
-    "cell.right.shared"
+    "cell.right.step"
   ],
   "rfc": "0217",
   "issue": "issues/cells.md",

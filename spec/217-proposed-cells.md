@@ -12,13 +12,13 @@ gives the value back and needs no right. The type is linear where `T` is, is dro
 r[cell.id]
 Each cell has an *id*, a logical value of the sealed type `CellId`. The snapshot and the model of a
 cell are its id, and nothing in the logic tells its content. An id stays with the cell when it is
-moved. A new cell has an id that no cell had before. So the ids of two cells differ if one has both by
-value, or both with `&mut` at the same time. Two loans with `&` may be of one cell, and nothing follows
+moved. A new cell has an id that no cell had before. So the ids of two cells differ if one has each of
+them by value or with `&mut` at the same time. Two loans with `&` may be of one cell, and nothing follows
 from there being two. Nothing else is known of an id. It has no bytes.
 
-A cell, a `Right`, an `AtomicRight` and a `LocalRight` in memory are never *copyable* (`mach.model`), so no
-load and no bulk copy makes a second one for the same id. A cell may be overwritten or lost where its
-content may be, and the other three always.
+A cell, a `Right`, an `AtomicRight` and a `LocalRight` in memory are never *copyable* (`mach.model`), so
+no load and no bulk copy makes a second one for the same id. A `FrozenRight` is. A cell may be
+overwritten or lost where its content may be, and the other three always.
 
 r[cell.right]
 `Right<i, T>` is a sealed `Phantom` permission for the cell with the id `i`. It isn't `Copy`, may be
@@ -30,35 +30,55 @@ When the second borrow ends, `value` is the snapshot of what is then in the cell
 r[cell.right.shared]
 A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
 values the cell may have, and what lies with each: `brings(v, d)` holds when the deposit `d`, a value of
-the type `P::Deposit` that has no bytes, may lie with the value `v`. The right is used up, together with a
-deposit for the value that is in the cell, and gives one of two claims, which isn't `Copy`:
+the type `P::Deposit`, may lie with the value `v`. A deposit has no bytes. An enum of such types may be
+one too, and its variant is then a logical value. The right is used up, together with a deposit for the
+value that is in the cell, and gives one of two claims, neither of which is `Copy`:
 
 - `AtomicRight<i, P>` allows atomic steps on the cell, also when it is only lent with `&`. It has
-  `Send` where both `T` and `P::Deposit` have.
+  `Send` where both `T` and `P::Deposit` have. It exists only for a `T: Atom` whose alignment is its size.
 - `LocalRight<i, P>` allows the same steps made of plain accesses, which run no other code between the
   read and the write. One more step swaps the contents of two cells, both under the protocol `Free`,
   and changes nothing if they are one cell. A `LocalRight` has a `OneThread`, so it lacks `Send`.
 
-A step moves deposits as values, and the orders it needs are those of `mach.atomic.step`:
-
-- A step that reads and writes in one takes out the deposit `d` of the value `v` that it reads, and puts in
-  a deposit `d2` with `brings(w, d2)` for the value `w` that it writes. The caller shows how `d` and what it
-  sends make `d2` and what it takes, for every `v` and `d` with `brings(v, d)`.
-- A `store` puts in its own deposit and drops the one that lay there.
-- A step that only loads, such as a `compare_exchange` that fails, leaves the deposit. It gives a copy of it
-  if `P::Deposit` is `Copy`, and else only the fact that some deposit `d` has `brings(v, d)`.
-
 Neither claim tells the content. While one of them exists there is no `Right` to the same cell, since the
-only one is used up. A deposit may hold rights to other cells. Whoever has both the cell and the claim by
-value, or both with `&mut`, may turn the claim back into the right, and gets the deposit of the value that is
-there. Under `Free`, whoever has both with `&mut` may instead have the content as a place lent with `&mut`,
-and the claim stays.
+only one is used up. A deposit may hold rights to other cells. Turning a claim back into the right takes the
+claim by value, so it uses it up. The cell may be lent in any mode, since nobody else has a claim to it. This
+gives the right and the deposit of the value that is there. Under `Free`, whoever has both the cell and the
+claim with `&mut` may have the content as a place lent with `&mut`. That gives no right, and the claim stays.
 
 `P::Deposit` holds nothing linear and no Share, so it owns nothing (`corp.owns`), and both claims may be
 dropped. Then what lies at the cell is lost with them. An id is never retired: a use of the cell also
 needs a loan of the cell itself, and that is what keeps its bytes in place.
 
 `Free` is the protocol that allows every value and has the deposit `()`.
+
+r[cell.right.step]
+A step with an `AtomicRight` or a `LocalRight` moves deposits as values. Those with an `AtomicRight` need the
+orders of `mach.atomic.step`.
+
+- A step that reads and writes in one takes out the deposit `d` of the value `v` that it reads, and puts in
+  a deposit `d2` with `brings(w, d2)` for the value `w` that it writes. The caller shows how `d` and what it
+  sends make `d2` and what it takes, for every `v` and `d` with `brings(v, d)`.
+- A `store` puts in its own deposit and drops the one that lay there.
+- A step that only loads, such as a `compare_exchange` that fails, leaves the deposit. For the time of the
+  step it lends the deposit with `&` to an erased function of the caller's, which may give back only a `Copy`
+  value, and which gets the fact `brings(v, d)`. So a load can copy a deposit that is `Copy`, and no other.
+
+What a step may be used for depends on `T`, whatever the protocol is:
+
+- A `load` needs `T: Copy`, since it leaves the value there.
+- A `store` needs a `T` that may be dropped without any permission, since it overwrites one.
+- With an `AtomicRight`, if `T` is not an integer type or `bool`, a step that reads needs an order that
+  acquires, and a step that writes one that releases.
+- `compare_exchange` exists for the integer types, `bool` and `Ptr<U>`. It compares bytes, and gives
+  `expected` itself back when they are equal, so nothing is claimed of the value that lay there.
+
+r[cell.right.frozen]
+A `Right<i, T>` may be used up to give a `FrozenRight<i, T>` with the same `value`. It is a sealed
+`Phantom` permission, is `Copy`, and has `Send` where `T` has. For a cell `c` with `c.id() === i`,
+`c.get_frozen(&f)` is the content as a place lent with `&`. It never becomes a `Right` or a claim again,
+so `value` stays true for as long as the cell exists. The value can still be taken out with
+`into_inner`.
 
 r[cell.holds]
 A type *holds a cell* if it is a `PrimitiveCell`, or if a field, a payload, a component or an element of
@@ -90,14 +110,14 @@ declaration allows (`foreign.borrow`). A declaration that takes `&mut` of a type
 lists no right to it is an error, unless the cell is part of an `Atomic`.
 
 r[std.cell.atomic]
-`Atomic<T>` holds a `T` in place, aligned to its size. `T: Atom` holds of the integer types and `bool`,
-of `Ptr<U>`, `Ref<k, U>` and `Static<U>`, of an `Option` of one of these three, and of a struct with one
-field of such a type whose other fields have no bytes. It is an error to use it on a target without an
-atomic step of that size. `load` needs `T: Copy`, and `store` a `T` that may be dropped without any
-permission. If `T` is not an integer type or `bool`, what is loaded needs an order that acquires, and
-what is stored one that releases. `compare_exchange` exists for the integer types, `bool` and `Ptr<U>`.
-It compares bytes, and gives `expected` itself back when they are equal, so nothing is claimed of the
-value that lay there.
+`Atomic<T>` holds a `T` in place, aligned to its size also where `T` alone is not. Its claim is an
+`AtomicRight` under `Free`, and its methods are the steps of `cell.right.step` with the limits given
+there. It is an error to use it on a target without an atomic step of that size.
+
+A type is *pointer-like* if it is a `Ptr<U>`, a `Ref<k, U>` or a `Static<U>`, or a struct with one field of a
+pointer-like type whose other fields have no bytes. `T: Atom` holds of the integer types, of `bool`, of the
+pointer-like types, and of an `Option` of a pointer-like type. It also holds of the wrapper with which std
+aligns one of these to its size, and `cell.right.step` treats that as what it wraps.
 
 r[std.cell.local]
 `Cell<T>` holds a `T` in place and lacks `Send`. `get`, for a `Copy` type, `set`, `replace`, `take` and
