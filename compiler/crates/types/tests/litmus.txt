@@ -363,6 +363,7 @@ type-numeric/unsigned-negation.reject.prvb: P0206
 types-class/copy-generic-bound.reject.prvb: P0225
 types-class/copy-generic-field.reject.prvb: P0215
 types-class/copy-generic-own-drop.reject.prvb: P0215 P0225
+types-class/copy-holder-of-linear-field.reject.prvb: P0216
 types-class/copy-not-discard.reject.prvb: P0215
 types-class/copy-with-drop.reject.prvb: P0215
 types-class/evidence-type-args-discard.reject.prvb: P0225

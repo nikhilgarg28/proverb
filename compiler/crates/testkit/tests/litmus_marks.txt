@@ -883,7 +883,7 @@ ops-try/took-not-proved.reject.prvb:33 P0312: reported
 ops-try/try-past-linear.reject.prvb:13 P0311: reported
 ops-union/union-read-in-place-then-written.reject.prvb:11 P0312: reported
 ops-union/union-unknown-variant.reject.prvb:7 P0318: stopped: P0100 on line 8
-ops-using/body-given-away.reject.prvb:42 P0224: reported
+ops-using/body-given-away.reject.prvb:41 P0224: reported
 ops-using/deed-gone-at-break.reject.prvb:40 P0316: reported
 ops-using/deed-gone-at-return.reject.prvb:39 P0316: reported
 ops-using/deed-gone-at-try.reject.prvb:40 P0316: reported
@@ -897,11 +897,11 @@ ops-using/exclusive-names-entered-place.reject.prvb:9 P0307: reported
 ops-using/exclusive-of-shared-borrow.reject.prvb:9 P0210: reported
 ops-using/exclusive-of-shared-place.reject.prvb:8 P0210: reported
 ops-using/exclusive-same-place.reject.prvb:10 P0307: reported
-ops-using/holds-in-two-scopes.reject.prvb:23 P0224: reported
-ops-using/holds-kept-from-the-body.reject.prvb:26 P0224: reported
-ops-using/needs-given-away.reject.prvb:25 P0316: reported
-ops-using/needs-not-in-scope.reject.prvb:23 P0224: reported
-ops-using/needs-restated-otherwise.reject.prvb:17 P0200: reported
+ops-using/holds-in-two-scopes.reject.prvb:22 P0224: reported
+ops-using/holds-kept-from-the-body.reject.prvb:25 P0224: reported
+ops-using/needs-given-away.reject.prvb:24 P0316: reported
+ops-using/needs-not-in-scope.reject.prvb:22 P0224: reported
+ops-using/needs-restated-otherwise.reject.prvb:16 P0200: reported
 ops-using/tuple-of-values-is-no-scope.reject.prvb:14 P0225: reported
 ops-using/using-deed-ended.reject.prvb:13 P0316: reported
 ops-using/using-enter-called.reject.prvb:7 P0229: reported

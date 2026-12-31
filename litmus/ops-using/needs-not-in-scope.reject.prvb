@@ -1,6 +1,5 @@
 //~ question: Does a block need what its scope lists?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;
