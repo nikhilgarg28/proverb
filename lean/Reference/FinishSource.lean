@@ -694,6 +694,8 @@ class JoinOps (T L : Type) where
   refl : T → T
   arbitrary : L → L
   unknown : L → L
+  renameTerm : (String → String) → T → T
+  renameSort : (String → String) → L → L
 
 def markSnapshots [JoinOps T L] (flow : Flow T L) (ls : List (Listed T))
     (unknown constrained : List String) : Flow T L :=
@@ -827,8 +829,8 @@ inductive Construction (T L : Type) where
   | putPart (place : Place T L) (ty : CTy T L) (value : Operand T L)
       (old : Option (String × Option String))
   | borrowCall (x : String) (ty : CTy T L) (fn : String) (args : List (CallOperand T L))
-      (entry : Flow T L) (needs : List L) (posts : List String)
-  | invoke (x : String) (ty : CTy T L) (fn : String) (arg : Operand T L)
+      (entry : Flow T L) (needs : List L) (posts outputs : List String)
+  | invoke (x : String) (ty : CTy T L) (fn : String) (arg : Operand T L) (result : String)
   | unpack (root : String)
   | save (x : String) (ty : CTy T L) (value : Operand T L)
   | record (x : String) (ty : CTy T L) (order : List String) (slots : List (String × Operand T L))
@@ -924,7 +926,7 @@ private def resultOperand (K : Logic T L) (w : World) (p f : String) (arg : Sele
   let x := "$call." ++ p
   let y := "$input." ++ p
   let result := callResultName p x arg.after
-  let steps := arg.save y ++ [.invoke x ty f (savedChild w arg.ty y)]
+  let steps := arg.save y ++ [.invoke x ty f (savedChild w arg.ty y) result]
   return ⟨ty,savedChild w ty x,K.var result,arg.after.addLogic [(result,K.snap ty)],some (.inr steps)⟩
 
 -- spec: values.modes.meaning
@@ -1145,7 +1147,7 @@ def passArguments [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : W
         args := .element mode x slot idx n literal :: args
         if mode == .mut then
           let some ⟨_,_,.whole old⟩ := flow.lookup x | return ← RuleSite.modelError .source p "array output"
-          let name := freshSlot flow.names ("$arg" ++ p)
+          let name := freshSlot flow.names ("$arg." ++ p ++ "." ++ toString args.length)
           let place := (path x).push (.elem idx)
           let next := withPath K (declarations K w) l.ty old place.path (K.var name)
           flow := ((flow.setContent x (.whole next)).forget place).addLogic [(name,JoinOps.arbitrary (T := T) (K.snap ty))]
@@ -1157,7 +1159,7 @@ def passArguments [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : W
       else
         let some ⟨_,_,old⟩ := flow.lookup x
           | return ← RuleSite.modelError .source p "borrow output"
-        let name := freshSlot flow.names ("$arg" ++ p)
+        let name := freshSlot flow.names ("$arg." ++ p ++ "." ++ toString args.length)
         let place := fieldPath x fs
         let updated := writeBorrow K w (K.var name) l.ty old fs
         flow := ((flow.setContent x updated).forget place).addLogic [(name,JoinOps.arbitrary (T := T) (K.snap ty))]
@@ -1229,9 +1231,10 @@ def select [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (
       (ms.zip args) (children.slots.map Prod.snd) children.indices
     let ty : CTy T L := sig.result.core
     let x := "$call." ++ p
+    let outputs := (after.logic.drop children.after.logic.length).map Prod.fst
     let (needs,posts,after) ← instantiateCall K w p sig children.after after args children.values
     let result := callResultName p x after
-    let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts]
+    let steps := children.steps ++ [.borrowCall x ty f actuals children.after needs posts (outputs ++ [result])]
     -- This fragment has no postconditions on a borrowed call's result.
     let valueType := JoinOps.arbitrary (T := T) (K.snap ty)
     return ⟨ty,savedChild w ty x,K.var result,after.addLogic [(result,valueType)],some (.inr steps)⟩

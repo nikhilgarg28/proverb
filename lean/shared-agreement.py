@@ -514,6 +514,15 @@ def nested_join(rng, shape):
             f"{body} prove!(x === {rhs}); }}\n")
 
 
+def joined_call(rng, mutable):
+    before = "".join(f"set(&mut z, {rng.randrange(10)}); " for _ in range(rng.randrange(1, 4)))
+    call = ("let mut y = v; set(&mut y, v);" if mutable else "let y = get(&v);")
+    getter = "" if mutable else "fn get(x: &u32) -> u32 { 4 }\n"
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n" + getter
+            + "fn f(c: bool, d: bool, v: u32) { let mut z = 1u32; let mut x = 0u32; "
+            + f"if d {{ {before} }} {call} if c {{ x = y; }} else {{ x = y; }} prove!(x === y); }}\n")
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
@@ -550,6 +559,9 @@ def generate(seed, count):
     for index, shape in enumerate(shapes, 64):
         if index < count:
             cases[index] = nested_join(bounds, shape)
+    for index in (69, 70):
+        if index < count:
+            cases[index] = joined_call(bounds, mutable=index == 69)
     return cases
 
 

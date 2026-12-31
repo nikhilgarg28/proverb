@@ -391,12 +391,12 @@ inductive CleanupValid (K : Logic T L) (p : String) :
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : Build.Checked (returnProofs K search p h flow) proofs →
+  | ret : Build.Checked (returnProofs {} K search p h flow) proofs →
       CleanupValid K p live cs (.ret (.const v) proofs) body →
       BodyValid K h p live (.ret (.const v) cs flow) body
-  | direct : Build.Checked (returnProofs K search p h flow) proofs →
+  | direct : Build.Checked (returnProofs {} K search p h flow) proofs →
       Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
-  | saved : Build.Checked (returnProofs K search p h flow) proofs →
+  | saved : Build.Checked (returnProofs {} K search p h flow) proofs →
       Build.Yields (operand p o) o → name ∉ live →
       CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
       BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))
@@ -404,7 +404,7 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
   | prepare : BodyValid K h p (constructionNames steps ++ live) next rest →
-      Build.Checked (consumeAt K search h p rest steps) body →
+      Build.Checked (consumeAt {} K search h p rest steps) body →
       BodyValid K h p live (.prepare steps next) body
   | unpack : BodyValid K h p live next rest →
       BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)
@@ -607,7 +607,7 @@ theorem terminal_body [JoinOps T L] [DecidableEq L] {K : Logic T L}
 
 private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (straight : Straight plan)
-    (accepted : Build.Checked (lowerWith K search h edge p (.ret (.const .unit) []) live plan) out) :
+    (accepted : Build.Checked (lowerWith {} K search h edge p (.ret (.const .unit) []) live plan) out) :
     BodyValid K h p live plan out := by
   induction straight generalizing p live out with
   | done =>

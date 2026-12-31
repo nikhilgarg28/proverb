@@ -289,7 +289,30 @@ def expand (keep : String → Bool) (ctx : Counter.Ctx) : Nat → Term → Optio
     | some (.definition _ rhs) => expand keep ctx fuel rhs
     | _ => none
 
+-- Rename proof references as well as data. In particular, unfoldDef
+-- carries its binder as a name rather than as a variable subterm.
+def Term.rename (f : String → String) : Term → Term
+  | .var x => .var (f x)
+  | .unfoldDef x => .unfoldDef (f x)
+  | .reflexivity t => .reflexivity (t.rename f)
+  | .symmetry t => .symmetry (t.rename f)
+  | .trans t u => .trans (t.rename f) (u.rename f)
+  | .project t x => .project (t.rename f) x
+  | .field t x => .field (t.rename f) x
+  | .setField t x u => .setField (t.rename f) x (u.rename f)
+  | .elem t i => .elem (t.rename f) (i.rename f)
+  | .write t i u => .write (t.rename f) (i.rename f) (u.rename f)
+  | t => t
+
 instance : JoinOps Term SortOf where
+  renameTerm := Term.rename
+  renameSort f
+    | .equal t u => .equal (t.rename f) (u.rename f)
+    | .definition ty t => .definition ty (t.rename f)
+    | .lt t u => .lt (t.rename f) (u.rename f)
+    | .ne t u => .ne (t.rename f) (u.rename f)
+    | .arm t tag => .arm (t.rename f) tag
+    | a => a
   scope base edge t :=
     let visible := fun x => (base.lookup x).isSome
     let keep := fun x => match edge.lookup x with

@@ -239,19 +239,25 @@ macro "checkReturn" : tactic => `(tactic| (
   · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · exact fun _ _ h => nomatch h))
 
-theorem freshElement {S2 p rp ty x P t args ps σ σ2 ws used held l}
+-- The executable checker reserves the result after all mutable
+-- arguments. Count backwards from it to name each argument witness.
+private def outputName (result : Nat) (rest : List (Arg T L)) :=
+  let later := rest.countP fun | .mut _ => true | _ => false
+  s!"%{result - later - 1}"
+
+theorem freshElement (result : Nat) {S2 p rp ty x P t args ps σ σ2 ws used held l}
     (hp : PlaceOk K D S p rp ty (.whole t)) (hw : S.canWrite K rp)
     (conv : K.convTy S.logic [] ty (K.substTy σ P)) (ok : LentOk K D S p rp ty l)
-    (fresh : S.fresh ("$elem" ++ toString S.logic.length))
-    (more : let name := "$elem" ++ toString S.logic.length
+    (fresh : S.fresh (outputName result args))
+    (more : let name := outputName result args
             ArgsOk K D (S.addLogic [(name,K.snap l.ty)]) args ps
               ((σ.bind x t).bind (finalName x) (l.final (K.var name))) S2 σ2 ws used held) :
     ArgsOk K D S (.mut p::args) ((x,.mut,P)::ps) σ S2 σ2
-      ((l.place,K.var ("$elem" ++ toString S.logic.length))::ws)
+      ((l.place,K.var (outputName result args))::ws)
       (Proverb.CoreSpec.Use.plain (rp,.mut)::used) ((rp,.mut)::held) := .mut hp hw conv ok fresh more
 
-macro "oneElement" : tactic => `(tactic| (
-  apply freshElement
+macro "oneElement " n:num : tactic => `(tactic| (
+  apply freshElement $n
   · apply PlaceOk.elem (PlaceOk.loc rfl) rfl
     · opProof
     · rfl
@@ -261,16 +267,16 @@ macro "oneElement" : tactic => `(tactic| (
   · freshId))
 
 -- Reserve a different result name at each call. Core still checks freshness.
-theorem freshCall {S2 S3 S3' S4 f args largs us fs σ σ1 σ' ws used R} {binds : List String}
+theorem freshCall (result : Nat) {S2 S3 S3' S4 f args largs us fs σ σ1 σ' ws used R} {binds : List String}
     (pass : Passes K D S f args largs us fs σ S2 ws used)
     (a : D.scopeEnter f.callee = false) (b : D.scopeExit f.callee = false) (ret : fs.ret = .owned R)
     (written : WritesAll K D S2 ws S3)
     (results : GivesOk K S3 σ (binds.take fs.results) (fs.gives.take fs.results) S3' σ1)
-    (fresh : S3'.fresh ("$result" ++ toString S.logic.length))
-    (post : let r := "$result" ++ toString S.logic.length
+    (fresh : S3'.fresh ("%" ++ toString result))
+    (post : let r := "%" ++ toString result
             GivesOk K (S3'.addLogic [(r, K.resultTy fs σ1 R)]) (σ1.bind fs.result (K.var r))
               (binds.drop fs.results) (fs.gives.drop fs.results) S4 σ') :
-    RValOk K D S (.call f args largs binds us) (K.substTy σ1 R) (K.var ("$result" ++ toString S.logic.length))
+    RValOk K D S (.call f args largs binds us) (K.substTy σ1 R) (K.var ("%" ++ toString result))
       (S4.close (closedBinds fs.closed binds fs.gives)) :=
   .call pass a b ret written results fresh post
 
@@ -282,8 +288,8 @@ macro "borrowPlace" : tactic => `(tactic| first
   | exact PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl
   | exact PlaceOk.openField (PlaceOk.loc rfl) rfl)
 
-macro "borrowArg" : tactic => `(tactic| first
-  | (apply freshElement
+macro "borrowArg " n:num : tactic => `(tactic| first
+  | (apply freshElement $n
      · borrowPlace
      · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
      · rfl
@@ -298,8 +304,8 @@ macro "borrowArg" : tactic => `(tactic| first
      · first | exact OperandUses.const | exact OperandUses.copy (PlaceOk.loc rfl) | exact OperandUses.move (PlaceOk.loc rfl)
      · rfl))
 
-macro "callProof" : tactic => `(tactic| (
-  apply freshCall
+macro "callProof " n:num : tactic => `(tactic| (
+  apply freshCall $n
   · apply Passes.intro
     · rfl
     · exact monomorphicCall _ trivial trivial
@@ -317,8 +323,8 @@ macro "callProof" : tactic => `(tactic| (
            | exact OperandUses.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl)
          · rfl
          · exact ArgsOk.nil)
-      | (oneElement; oneElement; exact ArgsOk.nil)
-      | (repeat' first | exact ArgsOk.nil | borrowArg)
+      | (oneElement $n; oneElement $n; exact ArgsOk.nil)
+      | (repeat' first | exact ArgsOk.nil | borrowArg $n)
     · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
@@ -334,6 +340,7 @@ macro "callProof" : tactic => `(tactic| (
             · repeat' first
               | exact ApartFrom.nil
               | apply ApartFrom.shared rfl rfl
+              | (apply ApartFrom.disjoint; · apply PlaceSep.roots; decide)
               | (apply ApartFrom.proved
                  · decideCore
                  · apply PlaceSep.paths
@@ -520,7 +527,7 @@ private theorem fieldAgreement {fs : List (String × CTy T L)} {f : String} {ty 
   exact valid
 
 open Lean Meta Elab Tactic in
-elab "rhsProof" : tactic => withMainContext do
+elab "rhsProof " n:num : tactic => withMainContext do
   let goal ← instantiateMVars (← getMainTarget)
   let args := goal.getAppArgs
   let rhs ← whnf args[args.size - 4]!
@@ -545,7 +552,7 @@ elab "rhsProof" : tactic => withMainContext do
         · operandsProof
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · exact Forall₂.nil))
-    | some ``RVal.call => `(tactic| (callProof))
+    | some ``RVal.call => `(tactic| (callProof $n))
     | some ``RVal.replace => `(tactic| (
         apply RValOk.replace
         · opProof
@@ -606,7 +613,7 @@ private def closedOperands (statement : Expr) (hasTail : Bool) : MetaM Expr := d
 -- Select the constructor before solving premises. In particular, keep the
 -- join summary available until its ordinary or partial entry has been chosen.
 open Lean Meta Elab Tactic in
-elab "coreBodyProof" : tactic => withMainContext do
+private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
   let g ← getMainGoal
   let goal ← instantiateMVars (← g.getType)
   unless goal.isAppOf ``Checks do throwError "expected a Core statement judgment"
@@ -650,6 +657,19 @@ elab "coreBodyProof" : tactic => withMainContext do
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
   let g ← g.replaceTargetDefEq (mkAppN goal.getAppFn args)
   replaceMainGoal [g]
+  -- Visit assignments in Exec.checkStmt order, including calls whose
+  -- result is immediately ended. Only the shared fragment is admitted.
+  let mut fresh := next
+  if body.isAppOf ``Stmt.assign then
+    let rhs := body.getAppArgs[3]!
+    if rhs.isAppOf ``RVal.call then
+      let mut pending := rhs.getAppArgs[3]!
+      while pending.isAppOf ``List.cons do
+        if pending.getAppArgs[1]!.isAppOf ``Arg.mut then fresh := fresh + 1
+        pending := pending.getAppArgs[2]!
+      unless pending.isAppOf ``List.nil do throwError "expected closed call arguments"
+      fresh := fresh + 1
+  let result := Syntax.mkNumLit (toString (fresh - 1))
   let tactic ← match body.getAppFn.constName? with
     | some ``Stmt.ret => `(tactic| (checkReturn))
     | some ``cycleNoExit => `(tactic| (
@@ -717,7 +737,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         · ownedPlace
         · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · rfl
-        · rhsProof
+        · rhsProof $result:num
         · rfl
         · ownedWrite))
     | some ``Stmt.pack => `(tactic| (
@@ -732,18 +752,22 @@ elab "coreBodyProof" : tactic => withMainContext do
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"
   withoutRecover (evalTactic tactic)
+  if head == some ``split then
+    -- Checks.join states the continuation first. Exec checks the arms first.
+    let cont :: arms :: tail ← getGoals | throwError "expected both join obligations"
+    setGoals (arms :: cont :: tail)
+  return fresh
 
 open Lean Elab Tactic in
-partial def proveBody : TacticM Unit := do
+partial def proveBody (next : Nat) : TacticM Unit := do
   unless (← getGoals).isEmpty do
     -- Do not retain reductions of earlier continuations across statements.
     Lean.Meta.resetCache
-    evalTactic (← `(tactic| coreBodyProof))
-    proveBody
+    proveBody (← coreBodyStep next)
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
   evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
-  proveBody
+  proveBody 0
 
 end Reference.Shared

@@ -149,7 +149,16 @@ witness nested_usj from fixture% "finish/borrows/nested_usj.prvb" expect none
 witness nested_w7 from fixture% "finish/borrows/nested_w7.prvb" expect (some (.reject "logic.prove"))
 witness nested_opaque from fixture% "finish/nested_opaque.prvb" expect (some (.gap "equality search"))
 
-def borrowCases := [nested_opaque,
+witness output_setvis from fixture% "finish/borrows/output_setvis.prvb" expect none
+witness output_r1 from fixture% "finish/borrows/output_r1.prvb" expect none
+witness output_r2 from fixture% "finish/borrows/output_r2.prvb" expect none
+witness output_r6 from fixture% "finish/borrows/output_r6.prvb" expect none
+witness output_r4 from fixture% "finish/borrows/output_r4.prvb" expect none
+witness output_r5 from fixture% "finish/borrows/output_r5.prvb" expect none
+witness output_mixed from fixture% "finish/borrows/output_mixed.prvb" expect none
+def borrowCases := [
+  output_mixed,output_setvis,output_r1,output_r2,output_r6,output_r4,output_r5,
+  nested_opaque,
   nested_nest,nested_nestl,nested_lif,nested_lnest,nested_ret2,
   nested_w11,nested_bnest,nested_w12,nested_w13,nested_oself,
   nested_whole2,nested_w2,nested_whole,nested_wmix,nested_w6,
