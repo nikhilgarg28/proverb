@@ -5,6 +5,11 @@ only the current rules; the history lives here.
 
 ## 2026-12-31
 
+### Equal integers have equal snapshots (RFC 0225, accepted)
+
+- `_` proves `snap!(a) === snap!(b)` where two integers, or two `char`s, are known to be equal as numbers (`types.logical.snapshot.int`,
+  `logic.hole.fact`). For a type that declares its own model it still doesn't.
+
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
 
 - The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
