@@ -2315,7 +2315,21 @@ impl LibraryKernel {
             founded: Default::default(),
             body_types: Default::default(),
             env: {
-                let mut env = admit_after(st, library, library.definitions.len())?;
+                let trial = std::env::var_os("TRIAL_STORED").is_some();
+                crate::proof_kernel::inductive::STORED.set(trial);
+                if std::env::var_os("TRIAL_COUNT").is_some() {
+                    eprintln!(
+                        "definitions {} inductives {} fns {} structs {} impls {}",
+                        library.definitions.len(),
+                        library.inductives.len(),
+                        library.fns.len(),
+                        library.structs.len(),
+                        library.impls.len()
+                    );
+                }
+                let env = admit_after(st, library, library.definitions.len());
+                crate::proof_kernel::inductive::STORED.set(false);
+                let mut env = env?;
                 env.share();
                 env
             },

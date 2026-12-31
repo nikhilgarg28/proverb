@@ -7,7 +7,7 @@
 //! can enter this environment.
 
 pub mod corpus;
-mod inductive;
+pub(crate) mod inductive;
 pub use inductive::{Ctor, Inductive};
 mod linear;
 mod memo;
