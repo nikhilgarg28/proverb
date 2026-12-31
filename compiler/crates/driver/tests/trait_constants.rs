@@ -191,6 +191,6 @@ struct A {}
 struct B {}
 impl Int for A { const BITS: u32 = 32; type Unsigned = A; }
 impl Int for B { const BITS: u32 = <Self::Unsigned as Int>::BITS; type Unsigned = A; }
-fn main() -> u32 { if B::BITS == 32 { 0 } else { 1 } }",
+fn main() -> u32 { if B::BITS == 32 { 42 } else { 1 } }",
     );
 }
