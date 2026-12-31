@@ -7,5 +7,5 @@ struct Plain { x: u32 }
 fn same<T: ?Discard + Structural>(a: &T, b: &T) -> bool { a == b }
 
 fn check(a: &[Plain; 2]) -> bool {
-    same(&a, &a) //~ ERROR P0225
+    same(&a, &a) //~ error[P0225]: `[Plain; 2]` does not satisfy `Structural`
 }

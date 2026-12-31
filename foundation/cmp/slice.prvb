@@ -90,7 +90,8 @@ impl<T: ?Discard + ?Send + PartialEq> PartialEq for [T] {
                 models_read<T>(snap!(self), model!(i), _, ha);
             let xb: @(read_at(models<T>(snap!(other)), i, hb) === other[i]) =
                 models_read<T>(snap!(other), model!(i), _, hb);
-            if self[i] != other[i] {
+            // brackets would call `Index`, which std has and `foundation` does not
+            if self.project_element(i) != other.project_element(i) {
                 let no: @(!(self[i] == other[i])) = _;
                 return false;
             }

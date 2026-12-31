@@ -1,4 +1,4 @@
 //~ question: May logical code read a component that the tuple doesn't have?
 //~ spec: types.logical.snapshot
 
-logic fn third<A, B>(x: Snap<(A, B)>) -> Snap<A> { x.2 } //~ ERROR
+logic fn third<A, B>(x: Snap<(A, B)>) -> Snap<A> { x.2 } //~ error[P0203]: `Snap<(A, B)>` has no field `2`

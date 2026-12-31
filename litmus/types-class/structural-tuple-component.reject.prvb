@@ -7,5 +7,5 @@ struct Plain { x: u32 }
 fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
 
 fn check(a: &(u32, Plain), b: &(u32, Plain)) -> bool {
-    same(&a, &b) //~ ERROR
+    same(&a, &b) //~ error[P0225]: `(u32, Plain)` does not satisfy `Structural`
 }
