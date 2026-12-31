@@ -750,8 +750,13 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
         .collect();
     // `exact` and `identical` match each side on its one constructor, since `===` of two
     // structs is read through constructions, and a struct value is not one
-    // until it is matched; the other laws read the fields
-    let bound = matches!(l, Law::Exact | Law::Identical);
+    // until it is matched; the other laws read the fields. The snapshots of
+    // a struct without fields are one value already
+    let bound = match l {
+        Law::Exact => true,
+        Law::Identical => !all.is_empty(),
+        _ => false,
+    };
     let part = |x: &str, i: usize| {
         if bound {
             Tokens::ident(format!("{x}{i}"))

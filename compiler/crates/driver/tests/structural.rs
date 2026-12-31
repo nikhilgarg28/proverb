@@ -43,6 +43,25 @@ fn main() -> u32 {{
 }
 
 #[test]
+fn generic_and_empty_types_derive_it() {
+    runs(&format!(
+        "{PROGRAM}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Unit {{}}
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+struct Both<A, B>(A, B);
+#[derive(Model(derive(PartialEquiv, Equiv)), PartialEq, Eq, Structural)]
+enum Maybe<T> {{ No, Yes(T) }}
+fn main() -> u32 {{
+    let a = Maybe::Yes(Both(1u8, Unit {{}}));
+    let b = Maybe::Yes(Both(1u8, Unit {{}}));
+    let c = Maybe::No;
+    if same(&a, &b) && !same(&a, &c) {{ 42 }} else {{ 1 }}
+}}"
+    ));
+}
+
+#[test]
 fn a_part_that_is_not_structural_refuses_the_derive() {
     refused(
         "use std::logical::{PartialEquiv, Equiv};

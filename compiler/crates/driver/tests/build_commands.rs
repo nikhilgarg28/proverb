@@ -17890,6 +17890,11 @@ fn main() -> u32 needs(Heap, Abort) {
 /// `if cfg!(..)` leaves out the branch that is not selected, and `cfg!` is
 /// refused in a signature (RFC 0121 `cfg.helpers`, `cfg.placement`).
 #[test]
+fn laws_that_name_a_model_or_a_const_parameter_reach_their_verdicts() {
+    assert_eq!(packages_reach_their_verdicts("constants/law-of-a-", &[]), 4);
+}
+
+#[test]
 fn cfg_packages_reach_their_decided_verdicts() {
     // RFC 0138 allows the `if` that this example has refused
     let reversed = ["cfg-if-in-a-constant.reject.json"];
