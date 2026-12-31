@@ -1,0 +1,18 @@
+{
+  "question": "Does an equal size and alignment of two types make enums around them equally large?",
+  "spec": [
+    "mach.value",
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::{layout_align, layout_size};\nuse std::num::{NonZero, Zeroable};\n\nlogic fn same<T: Copy + Zeroable, U: Copy + Zeroable>(\n    size: @(layout_size<T>() === layout_size<U>()),\n    align: @(layout_align<T>() === layout_align<U>()),\n) -> @(layout_size<Option<NonZero<T>>>() === layout_size<Option<NonZero<U>>>()) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

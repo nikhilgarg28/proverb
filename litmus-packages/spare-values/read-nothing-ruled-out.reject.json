@@ -1,0 +1,18 @@
+{
+  "question": "Does a bound outside the field's type give spare values?",
+  "spec": [
+    "layout.spare",
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct Any { n: u8, ok: @(n < 300) }\n\nlogic fn maybe() -> @(layout_size<Option<Any>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

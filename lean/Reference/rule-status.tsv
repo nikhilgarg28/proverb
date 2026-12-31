@@ -158,6 +158,7 @@ core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supp
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
+core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
@@ -465,8 +466,7 @@ layout.enum.absent	outside the fragment
 layout.enum.spare	outside the fragment
 layout.order	outside the fragment
 layout.spare	outside the fragment
-layout.spare.declare	outside the fragment
-layout.spare.param	outside the fragment
+layout.spare.read	outside the fragment
 life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment

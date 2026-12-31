@@ -2,7 +2,7 @@
 
 - **Kind:** task
 - **Status:** open
-- **Rules:** `layout.spare`, `layout.spare.declare`, `layout.spare.param`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`
+- **Rules:** `layout.spare`, `layout.spare.read`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`
 
 ## Goal
 
@@ -30,7 +30,7 @@ backends.
 | 0. Measure and prepare | nothing | |
 | 1. One layout rule for enums | small tags, `Option<bool>`, `Option<char>`, `Option<Static<[T]>>`, several variants with data | 0, PR 994 |
 | 2. Shared generic code | faster development builds | 1 |
-| 3. `#[spare]` and `NonZero` | `Option<NonZero<u32>>` in 4 bytes, and own types | 1 |
+| 3. Bounds in proof fields, and `NonZero` | `Option<NonZero<u32>>` in 4 bytes, and own types | 1 |
 | 4. The order of fields | smaller structs and tuples | 1 |
 
 Milestones 2, 3 and 4 don't depend on each other.
@@ -97,19 +97,26 @@ Milestones 2, 3 and 4 don't depend on each other.
 **Done when** `is_some` in shared code is at least as fast as in milestone 0, code size in development builds has grown by
 less than 2 percent, and the incremental suite shows that a change to a type rebuilds the layouts derived from it.
 
-### 3. `#[spare]` and `NonZero`
+### 3. Bounds in proof fields, and `NonZero`
 
-- The parser and `GRAMMAR` take `#[spare(field = value or range)]`. A new diagnostic covers a wrong field, type or range. Codes P0297 to P0299,
-  P0337 and P0338 are in use on other branches.
-- The proof goal is made where the struct is declared, once per integer type for a field whose type is a parameter.
-  The struct's interface lists the integer types that were checked, and the layout asks that list and not the bounds.
-- The range goes into the struct's interface before erasure removes the proof fields, and into the Lean model's
-  declarations. The kernel checks the proof: a range without one would make reading a variant wrong.
+[RFC 0219](../design/rfcs/0219-niches-from-proofs.md) is accepted. It
+replaces the attribute `#[spare(..)]` of RFC 0212.
+
+- The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the comparisons with a proof for each (`core.check.spare`). Core programs in
+  `litmus-chapter13/`, which are made from the Lean model, have to show that it refuses a wrong proof, and that a bound outside the
+  field's type rules out only values of that type.
+  This goes into the struct's interface before erasure removes the proof fields, and into the Lean model's declarations.
+  The kernel checks the proof: a run without one would make reading a variant wrong.
+- Where a run depends on a const parameter, the proof is generic, and the kernel computes the run once the parameter is known.
+- The core's walk for `core.check.const.order` follows the constants in a struct's bounds, and starts also where only a bound has one.
+  Without that, `read-circle-with-parameters` could prove False.
 - The layout of an `Option<NonZero<T>>` in shared code needs to know which integer type `T` is, if any. A record of a type says so.
-- `std::num::NonZero` gets `#[spare(value = 0)]`. `zero_value` has to be an open logic function for the integer types.
-  `std/num/README.md` says "No niche layout is assumed", which goes.
+- `T::zero_value()` needs a proof for each integer type that it is 0. `std/num/README.md` says "No niche layout is assumed", which goes.
+- The variant is read before the payload's destructor runs. Test it with a destructor that leaves the field out of its range.
+- A view of an `Option<Nanos>` as an `Option<u32>` compares the two layouts, which differ.
+- Search `std` and the tests for structs with such bounds: enums around them change their size too.
 
-**Done when** the examples of `layout.spare.declare` and `layout.spare.param` pass, and `Option<NonZero<T>>` has the size of
+**Done when** the examples of `layout.spare.read` pass, and `Option<NonZero<T>>` has the size of
 `T` for all twelve integer types in development and release builds.
 
 ### 4. The order of fields
