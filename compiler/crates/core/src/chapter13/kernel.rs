@@ -2409,6 +2409,14 @@ impl LibraryKernel {
         self.prefix.fns.len()
     }
 
+    /// How many of a program's structs, enums, statics and erased
+    /// functions, each the first in its table, come from the library.
+    pub(super) fn types(&self) -> (usize, usize, usize, usize) {
+        let p = &self.prefix;
+        let types = (p.structs.len(), p.enums.len(), p.statics.len());
+        (types.0, types.1, types.2, p.erased_fns.len())
+    }
+
     pub(super) fn founded_ok(&self, st: &Store, client: &Program) -> super::check::Chk<()> {
         // Each termination judgment reads one implementation. Reuse
         // only the decisions derived from this exact immutable prefix.

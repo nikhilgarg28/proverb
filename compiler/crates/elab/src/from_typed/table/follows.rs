@@ -261,6 +261,7 @@ impl Table {
                         self.computes(cx, st, n, Along::new(ty, term, length, proof));
                     }
                 }
+                Some("List.get") if self.of(n).reduct.is_none() => self.element(cx, st, n),
                 Some(head) if decides(head) => self.decider(cx, st, n),
                 _ if self.of(n).reduct.is_none() => {
                     if let Some(e) = powers::power(cx.k, st, cx.l, term) {
@@ -269,6 +270,31 @@ impl Table {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Joins `n`, an element of a list, with the value that the kernel finds
+    /// there: after a call that wrote `a[2]`, that is the variable that the
+    /// facts of the call name.
+    fn element(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
+        let term = self.term(n);
+        let Some(value) = cx.k.whnf(st, cx.l, &term) else {
+            return;
+        };
+        // an element that the kernel does not find
+        let (head, _) = mk::spine(st, value);
+        if value == term
+            || matches!(st.tm_view(head), View::Cases { .. })
+            || mk::as_const(st, head).is_some_and(|h| h.ends_with(".rec") || h == "List.get")
+        {
+            return;
+        }
+        let value = self.plain(st, value);
+        let (from, to, why) = (n, self.node(cx, st, value), Why::Same);
+        if from != to {
+            self.joins.push(Link { from, to, why });
+            self.nodes[n as usize].reduct = Some(to);
+            self.undo.push(Undo::Reduct(n));
         }
     }
 
@@ -396,6 +422,20 @@ impl Table {
             }
             Op::Cases(_) | Op::Model(_) => {
                 let known = of(self);
+                // of an element of a list, what this is of the element's
+                // value, which is a node of its own
+                let part = self.of(n).parts[0];
+                if known.is_none() && head_const(st, self.term(part)) == Some("List.get") {
+                    if self.of(part).reduct.is_none() {
+                        self.element(cx, st, part);
+                    }
+                    if let Some(value) = self.of(part).reduct {
+                        let value = self.term(value);
+                        let at_value = made(st, op, &[value]);
+                        self.node(cx, st, at_value);
+                        return None;
+                    }
+                }
                 let t = known.unwrap_or_else(|| self.term(self.of(n).parts[0]));
                 let at_value = made(st, op, &[t]);
                 let result = known.and_then(|_| case(cx, st, at_value));

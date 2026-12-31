@@ -1,0 +1,17 @@
+{
+  "question": "Can a cell be written after its right was frozen?",
+  "spec": [
+    "cell.right.frozen"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::PrimitiveCell;\n\nfn late() {\n    let (c, mut right) = PrimitiveCell::new(5u32);\n    let frozen = right.freeze();\n    c.get_mut(&mut right) = 6;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`right`"
+  }
+}
