@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1978;
+const CORPUS_SIZE: usize = 1982;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -2427,7 +2427,13 @@ fn changing_cell_records_is_erased_and_consumes_only_permissions() {
         }),
     );
     let ok = |op, s: &FnSig| {
-        super::check::intrinsic_ok(Intrinsic::Mem { op }, s, &mut |t| t == &Ty::unit(), None)
+        super::check::intrinsic_ok(
+            Intrinsic::Mem { op },
+            s,
+            &mut |t| t == &Ty::unit(),
+            None,
+            &|_| None,
+        )
     };
     assert!(ok(MemOp::CoerceCells, &sig));
     assert!(!ok(MemOp::Recast, &sig));

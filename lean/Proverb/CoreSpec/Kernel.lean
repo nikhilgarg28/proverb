@@ -6089,9 +6089,11 @@ def select (i : Nat) : List Field → Option (List (Nat × Ty))
 
 /-- No caller supplied bit can open a nominal barrier. The fixed-layout
 record rule also excludes sealed declarations outside their own scope.
-An unknown representation is only eligible as an intact slot. -/
+An unknown representation is only eligible as an intact slot. A cell is never
+taken apart: its content is no field, and may change behind a `&`
+(`cell.bytes`). As a part of another record it stays whole. -/
 def opens (d : StructDecl) : Bool :=
-  d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
+  d.cell.isNone && d.fixedLayout && !d.cAbi && d.plain && !d.linear && d.drop.isNone && !d.phantom
 
 /-- Independently check the ordinary Core classification before a
 field can be omitted. Opaque and unknown types never need this test. -/
@@ -6118,7 +6120,7 @@ def components (P : Program) (t : Ty) : Option (List Ty) := do
     if let some variants := variantsOf P t then
       let d ← P.enums.find? (·.name == name)
       return d.tag.toList ++ variants.map (fun v => .tuple v.2 [])
-    return (← fieldsOf P t).map Prod.snd
+    return (← storedOf P t).map Prod.snd
   | .int .. | .bool | .char | .float .. | .ptr .. | .static _ | .logical (.ty _) _ => return []
   | .never | .const .. | .any .. | .slice .. | .str | .fnPtr .. | .externFn ..
   | .logical .. | .param .. | .assoc .. => none
