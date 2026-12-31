@@ -192,7 +192,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
     let types: Vec<_> = decl
         .type_params
         .iter()
-        .map(|p| p.name.clone())
+        .map(|p| p.name)
         .zip(args.iter().cloned())
         .collect();
     // Check the entire record even for an offset known to be zero.

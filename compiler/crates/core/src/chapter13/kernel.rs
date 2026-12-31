@@ -6731,7 +6731,7 @@ impl<'p> Kernel<'p> {
                 .type_params
                 .iter()
                 .zip(args)
-                .map(|(q, a)| (q.name.clone(), a.clone()))
+                .map(|(q, a)| (q.name, a.clone()))
                 .collect();
             let es = evidence_for(&d.type_params, &evidence.0);
             let asked = Asked::by(|note| {
