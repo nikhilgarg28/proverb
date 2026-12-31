@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `Mutex<T>` stored in place, and every type whose protocol keeps a permission at a cell
-- **Rules:** `types.class.phantom`, `ops.union`, `values.drop.union`, `cell.right.shared`
+- **Rules:** `types.class.phantom`, `fn.erase`, `ops.union`, `values.drop.union`, `cell.right.shared`, `cell.right.step`
 
 ## Question
 
@@ -17,3 +17,5 @@ be able to say in a trait that it takes none.
 
 - 2026-12-31: the need was found while `Mutex` in place was built on RFC 0217, whose text says "enum" where only a union
   has no tag.
+- 2026-12-31: a fresh review found nothing wrong with the unions. It found two ways past the bound, by a trait's
+  argument and by a `where` clause, and some sentences that said too little. The text and the unmerged build have them.

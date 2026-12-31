@@ -30,10 +30,12 @@ arguments: equality of logical terms, never of addresses or runtime values.
 
 r[types.class.phantom]
 `Phantom` is a marker trait for types with no runtime representation.
-`()`, the logical types, the proof types and a tuple of `Phantom` types are
-`Phantom`. So are a type parameter and an associated type that are declared
-with the bound `Phantom`. Whatever is given for one must be `Phantom`: the
-argument at each use, and the type in each implementation.
+`()`, `!`, the logical types, the proof types, and a tuple or an array of
+`Phantom` types are `Phantom`. So are a type parameter and an associated type
+that are declared with the bound `Phantom`. Whatever is given for one must be
+`Phantom`: the argument at each use of a function, a type or a trait, and the
+type in each implementation. A `where` clause cannot ask for `Phantom` of an
+associated type: the trait does that where it declares the type.
 
 `#[derive(Phantom)]` on a struct, an enum or a union is accepted only when the
 type of every field is `Phantom`, those of all variants included. An enum may
@@ -65,7 +67,8 @@ r[fn.erase]
 the compiled program. It is accepted only when every parameter and its
 result are `Phantom` or logical, its body has no loop and no recursive
 call, it calls only erased functions and trusted functions listed as
-erasable, it drops no value whose type implements `Drop`, and it neither
+erasable, it drops no value whose type implements `Drop` or is a type
+parameter that may be given one that does, and it neither
 aborts, enters a scope nor touches a static. A function without the mark
 is never erased, whatever its types.
 

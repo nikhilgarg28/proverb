@@ -333,8 +333,9 @@ known by proof.
   current variant known where dropping does.
 - A union value may be dropped where its variant is known, and also
   where it isn't if dropping does nothing in every variant: no payload is
-  linear, or implements `Drop` or has a part that does. For a type parameter
-  that isn't known. A payload-free variant drops as nothing.
+  linear, or implements `Drop` or has a part that does. A payload whose type
+  is a type parameter counts as one that may, unless the parameter is `Copy`.
+  A payload-free variant drops as nothing.
 
 ```
 let x = match replace(&mut self.slots[n], Empty) {

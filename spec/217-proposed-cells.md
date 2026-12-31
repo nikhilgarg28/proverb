@@ -66,7 +66,7 @@ orders of `mach.atomic.step`.
 - A `store` puts in its own deposit and drops the one that lay there.
 - A step that only loads, such as a `compare_exchange` that fails, leaves the deposit and gives `P::show(d)`
   for some `d` with `brings(v, d)`. `show` is an erased function of the protocol, which gets the deposit
-  with `&` and nothing else. Its result has the type `P::Shown`, which is `Copy` and has no bytes. What it
+  with `&` and nothing else. Its result has the type `P::Shown`, which is declared `Copy + Phantom`, so it has no bytes. What it
   gives counts as *taken* in the sense of `mach.atomic.step`: after a load that doesn't acquire, it can be
   used only after a fence that does.
 
