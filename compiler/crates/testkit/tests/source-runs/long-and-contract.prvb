@@ -1,0 +1,12 @@
+//~ exit 7
+// One long `&&` whose parts each need the ones before them, to read `a`.
+// Written out, such a proposition doubles with each part, so every step must
+// read what it repeats once.
+fn w(a: &[u32; 64], i0: usize, i1: usize, i2: usize, i3: usize, i4: usize, i5: usize, i6: usize, i7: usize, i8: usize, i9: usize, i10: usize, i11: usize, i12: usize, i13: usize, i14: usize, i15: usize, i16: usize, i17: usize, i18: usize, i19: usize, i20: usize, i21: usize, i22: usize, i23: usize, i24: usize, i25: usize, i26: usize, i27: usize, i28: usize, i29: usize, i30: usize, i31: usize, i32: usize, i33: usize, i34: usize, i35: usize, i36: usize, i37: usize, i38: usize, i39: usize)
+    needs(@(i0 < 64 && a[i0] < 10 && i1 < 64 && a[i1] < 10 && i2 < 64 && a[i2] < 10 && i3 < 64 && a[i3] < 10 && i4 < 64 && a[i4] < 10 && i5 < 64 && a[i5] < 10 && i6 < 64 && a[i6] < 10 && i7 < 64 && a[i7] < 10 && i8 < 64 && a[i8] < 10 && i9 < 64 && a[i9] < 10 && i10 < 64 && a[i10] < 10 && i11 < 64 && a[i11] < 10 && i12 < 64 && a[i12] < 10 && i13 < 64 && a[i13] < 10 && i14 < 64 && a[i14] < 10 && i15 < 64 && a[i15] < 10 && i16 < 64 && a[i16] < 10 && i17 < 64 && a[i17] < 10 && i18 < 64 && a[i18] < 10 && i19 < 64 && a[i19] < 10 && i20 < 64 && a[i20] < 10 && i21 < 64 && a[i21] < 10 && i22 < 64 && a[i22] < 10 && i23 < 64 && a[i23] < 10 && i24 < 64 && a[i24] < 10 && i25 < 64 && a[i25] < 10 && i26 < 64 && a[i26] < 10 && i27 < 64 && a[i27] < 10 && i28 < 64 && a[i28] < 10 && i29 < 64 && a[i29] < 10 && i30 < 64 && a[i30] < 10 && i31 < 64 && a[i31] < 10 && i32 < 64 && a[i32] < 10 && i33 < 64 && a[i33] < 10 && i34 < 64 && a[i34] < 10 && i35 < 64 && a[i35] < 10 && i36 < 64 && a[i36] < 10 && i37 < 64 && a[i37] < 10 && i38 < 64 && a[i38] < 10 && i39 < 64 && a[i39] < 10))
+{
+}
+
+fn main() -> u32 {
+    7
+}

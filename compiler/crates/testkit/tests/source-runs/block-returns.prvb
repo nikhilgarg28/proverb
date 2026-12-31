@@ -40,8 +40,8 @@ fn through_an_arena<a: Loc>(
         abort()
     }
     let (page, _global) = arena.finish_in<a, 64>();
-    let issued: @(page.ticket.issuer() === Issuer::Direct(POOL)) = logical::trans(_, source);
-    let aligned: @(page.bytes.block_align() === 16) = logical::trans(_, whole);
+    let issued: @(snap!(page.ticket).issuer() === Issuer::Direct(POOL)) = logical::trans(_, source);
+    let aligned: @(snap!(page.bytes).block_align() === 16) = logical::trans(_, whole);
     let (_p, _f) = page.release<16, {POOL}>();
     give_back<a>()
 }
@@ -55,7 +55,7 @@ struct Returned<a: Loc, n: Nat> {
 
 // Nothing says which alignment this block has, but its bytes know it.
 fn of_any_alignment<a: Loc, n: Nat>(raw: Raw<a, n>) -> Returned<a, n>
-    needs(@(n > 0 && raw.ticket.issuer() === Issuer::Direct(POOL)))
+    needs(@(n > 0 && snap!(raw.ticket).issuer() === Issuer::Direct(POOL)))
 {
     let al: Nat = Bytes::block_align(snap!(raw.bytes));
     let (_p, f) = raw.release<{al}, {POOL}>();

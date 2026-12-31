@@ -72,7 +72,19 @@ fn module_prefix(
     let a = w.module(w.file(from).module);
     let b = w.module(w.file(to).module);
     if a.package != b.package {
-        return None;
+        // An item of another crate has a path from here if every module on
+        // the way is public and this crate depends on that one directly.
+        if !w.exported_module(w.file(to).module) {
+            return None;
+        }
+        let aliases = &w.edges(a.package)?.aliases;
+        let (alias, _) = aliases.iter().find(|(_, edge)| edge.0 == b.package)?;
+        let mut prefix = quote!("::");
+        for segment in std::iter::once(alias).chain(&b.path[1..]) {
+            prefix.splice(&Tokens::ident(segment));
+            prefix.splice(&quote!("::"));
+        }
+        return Some(prefix);
     }
     let shared = a
         .path
@@ -110,6 +122,10 @@ fn item_path(
         }
     } else if node.module != file.module {
         path = module_prefix(resolved, file_id, node.file)?;
+        let other = world.module(node.module).package != world.module(file.module).package;
+        if other && !world.visible(node, file_id) {
+            return None;
+        }
     }
     path.splice(&Tokens::ident(&node.name));
     Some(path)

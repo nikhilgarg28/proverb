@@ -12,7 +12,7 @@ static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
 fn main() -> u32 needs(Globals, Heap, Abort) {
     let Some(cell) = POOL.acquire() else { abort() };
     let (a, q) = MemBlock::into_raw(cell);
-    let _here: @(a === POOL.loc()) = _;
+    let _here: @(a === snap!(POOL).loc()) = _;
     let page = Raw<a, 65536>::adopt<4096, INLINE>(q);
     let (q, block) = page.release<4096, INLINE>();
     let cell = MemBlock<65536, 4096>::from_raw<a>(q);

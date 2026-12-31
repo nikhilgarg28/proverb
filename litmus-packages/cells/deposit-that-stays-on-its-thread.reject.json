@@ -1,0 +1,17 @@
+{
+  "question": "Can the claim to a word go to another thread if what lies at the word may not?",
+  "spec": [
+    "cell.right.shared"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{AtomicRight, CellId, Protocol};\n\nfn to_any_thread<T: ?Discard>(v: T) -> T {\n    v\n}\n\nfn pass<i: CellId, P: Protocol<u32> + ?Send>(right: AtomicRight<i, P>) -> AtomicRight<i, P> {\n    to_any_thread(right)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Send`"
+  }
+}
