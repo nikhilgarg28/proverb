@@ -61,6 +61,10 @@ mod locking;
 
 mod tying;
 
+pub mod cell;
+
+pub mod cellmutex;
+
 pub mod inplace;
 
 mod keyed;

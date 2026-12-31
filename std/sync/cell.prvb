@@ -1,0 +1,117 @@
+// Trial of RFC 0217: a cell whose content proofs don't see. `Unseen<T>` has no
+// field for a proof and is a `T` at run time. What is `trial_` is what the RFC
+// trusts of `PrimitiveCell`.
+
+use foundation::corp::{Claim, conjured, thrown, trial_take};
+use foundation::logical::{Nat, Snap, subst, trans};
+use foundation::mem::{Loc, Ptr};
+use std::lifetime::{lend_shared, trial_alive, trial_dead};
+use std::sync::housing::value_at;
+use std::sync::latched::Latched;
+use std::sync::latching::{Full, value_of, value_of_mut};
+
+#[derive(Logical, Copy)]
+pub struct CellId {
+    number: Nat,
+}
+
+#[derive(!Discard)]
+struct Unseen<T: ?Discard> {}
+
+#[derive(!Discard)]
+pub struct PrimitiveCell<T: ?Discard> {
+    pub id: CellId,
+    held: Unseen<T>,
+}
+
+#[derive(Phantom, !Discard)]
+pub struct Right<i: CellId, T: ?Discard> {
+    pub a: Loc,
+    pub claim: Claim<Latched, Loc, Full<T>, a>,
+}
+
+impl<i: CellId, T: ?Discard> Right<i, T> {
+    pub open logic fn value(self) -> Snap<T> {
+        self.claim.state.value
+    }
+
+    pub fn end(self) {
+        let Right { a, claim } = self;
+        thrown(claim);
+    }
+}
+
+#[attr(Erase)]
+trusted "Trial: an id that no cell had before"
+fn trial_id() -> (i: CellId, ok: @(i === i));
+
+#[attr(Erase)]
+trusted "Trial: a cell lies where its right says"
+fn trial_at<l: Loc, T: ?Discard, a: Loc>() gives(@(l === value_at<T>(a)));
+
+#[attr(Erase)]
+trusted "Trial: what a new cell's right says"
+fn trial_first<T: ?Discard, v: Snap<T>>() -> (a: Loc, s: Snap<Full<T>>, is: @(s.value === v));
+
+pub(super) fn spot<T: ?Discard>(c: &PrimitiveCell<T>) -> (p: Ptr<T>) {
+    let (k, alive) = trial_alive();
+    let r = lend_shared<k, Unseen<T>>(&c.held) # (&alive);
+    let p = r.address();
+    trial_dead<k>(alive);
+    p.cast<T>()
+}
+
+fn there<T>(v: &T) -> (p: Ptr<T>) {
+    let (k, alive) = trial_alive();
+    let r = lend_shared<k, T>(&v) # (&alive);
+    let p = r.address();
+    trial_dead<k>(alive);
+    p
+}
+
+impl<T> PrimitiveCell<T> {
+    pub fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
+        gives(@(c.id === i), @(r.value() === snap!(v)))
+    {
+        let (id, _) = trial_id();
+        let p = there<T>(&v);
+        let held = trial_take<Unseen<T>>(p.cast<Unseen<T>>());
+        let c = PrimitiveCell { id, held };
+        let (a, s, is) = trial_first<T, { snap!(v) }>();
+        let claim = conjured<Latched, Loc, Full<T>, a>(s);
+        let r: Right<id, T> = Right { a, claim };
+        let h1: @(c.id === id) = _;
+        let h2: @(r.claim.state === s) = _;
+        let h3: @(r.value() === snap!(v)) = {
+            let h4: @(r.claim.state.value === s.value) = subst(h2, |z: Snap<Full<T>>| r.claim.state.value === z.value, _);
+            trans(h4, is)
+        };
+        (id, c, r) # (h1, h3)
+    }
+
+    pub fn into_inner(self) -> T {
+        let p = spot<T>(&self);
+        let v = trial_take<T>(p);
+        let PrimitiveCell { id: _, held } = self;
+        let Unseen {} = held;
+        v
+    }
+
+    pub fn get<i: CellId>(&self, r: &Right<i, T>) -> (place: &T)
+        needs(@(self.id === i))
+        gives(@(snap!(place) === r.value()))
+    {
+        let p = spot<T>(&self);
+        trial_at<{ p.loc() }, T, { r.a }>();
+        value_of<T, { r.a }>(p, &r.claim)
+    }
+
+    pub fn get_mut<i: CellId>(&self, r: &mut Right<i, T>) -> (place: &mut T)
+        needs(@(self.id === i))
+        gives(@(snap!(place) === r.value()), @(final!(r).value() === snap!(final!(place))))
+    {
+        let p = spot<T>(&self);
+        trial_at<{ p.loc() }, T, { r.a }>();
+        value_of_mut<T, { r.a }>(p, &mut r.claim)
+    }
+}

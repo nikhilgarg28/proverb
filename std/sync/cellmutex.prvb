@@ -1,0 +1,146 @@
+// Trial of RFC 0217: a `Mutex` made of two `PrimitiveCell`s. The proofs of
+// `take` and `free_half` are those of the lock in a block. What is `trial_`
+// stands for the claim to the word, which the RFC makes from the word's right.
+
+use foundation::corp::{Claim, conjured, thrown};
+use foundation::marker::OneThread;
+use foundation::logical::{Nat, Snap};
+use foundation::mem::{Loc, Ptr};
+use std::lifetime::{Alive, Dead, During, Lifetime, RefMut, lend_exclusive};
+use std::logical::ModelOf;
+use std::sync::cell::{PrimitiveCell, spot};
+use std::sync::housing::value_at;
+use std::sync::latched::Latched;
+use std::sync::latching::{Full, Half, take, value_of_mut};
+use std::sync::lock::{Spare, free_half};
+use std::sync::mutex::Locked;
+use std::thread::{Suspend, in_order};
+
+// Two cells: the word, and the value behind it.
+#[derive(!Discard)]
+struct Room<T> {
+    word: PrimitiveCell<u32>,
+    value: PrimitiveCell<T>,
+}
+
+// The rights to both, as the lock's rule deals them out.
+#[derive(Phantom, !Discard)]
+struct Rights<T, a: Loc> {
+    half: Claim<Latched, Loc, Half<T>, a>,
+    spare: Claim<Latched, Loc, Spare<T>, a>,
+}
+
+#[derive(!Discard)]
+pub struct CellMutex<T> {
+    inner: CellLocking<T>,
+}
+
+#[derive(!Discard)]
+pub struct CellLocking<T> {
+    room: Room<T>,
+    a: Loc,
+    owned: Rights<T, a>,
+}
+
+#[derive(!Discard)]
+pub struct CellUnlock<T> {
+    p: Ptr<u32>,
+    a: Loc,
+    at: @(p.loc() === a),
+    key: Claim<Latched, Loc, Full<T>, a>,
+}
+
+#[attr(Erase)]
+trusted "Trial: the borrowed cells are the ones that the id names"
+fn trial_at<l: Loc, a: Loc>() gives(@(l === a));
+
+#[attr(Erase)]
+trusted "Trial: the value's cell is the one that the lock's right is for"
+fn trial_beside<l: Loc, T, a: Loc>() gives(@(l === value_at<T>(a)));
+
+#[attr(Erase)]
+trusted "Trial"
+fn trial_id<T>() -> (a: Loc, h: Snap<Half<T>>, s: Snap<Spare<T>>, ok: @(a === a));
+
+fn trial_new<T, a: Loc>(h: Snap<Half<T>>, s: Snap<Spare<T>>) -> Rights<T, a> {
+    let half = conjured<Latched, Loc, Half<T>, a>(h);
+    let spare = conjured<Latched, Loc, Spare<T>, a>(s);
+    Rights { half, spare }
+}
+
+impl<T> CellMutex<T> {
+    pub fn new(value: T) -> CellMutex<T> {
+        let (a, h, s, _) = trial_id<T>();
+        let owned = trial_new<T, a>(h, s);
+        let (_, word, w) = PrimitiveCell<u32>::new(0);
+        let (_, value, v) = PrimitiveCell<T>::new(value);
+        w.end();
+        v.end();
+        let room = Room { word, value };
+        CellMutex { inner: CellLocking { room, a, owned } }
+    }
+
+    pub fn lock(&self) -> (scope: &CellLocking<T>) {
+        &self.inner
+    }
+
+    pub fn into_inner(self) -> T {
+        let CellMutex { inner } = self;
+        let CellLocking { room, a, owned } = inner;
+        let Rights { half, spare } = owned;
+        thrown(half);
+        thrown(spare);
+        let Room { word, value } = room;
+        let _ = word.into_inner();
+        value.into_inner()
+    }
+}
+
+impl<T> During for CellLocking<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = RefMut<k, T>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = CellUnlock<T>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<CellUnlock<T>>) -> Prop {
+        v.a === s.a
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: CellUnlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        let p = spot<u32>(&self.room.word);
+        trial_at<{ p.loc() }, { self.a }>();
+        let _order = in_order();
+        let mut key = take<T, { self.a }>(p, &self.owned.half);
+        let v = spot<T>(&self.room.value);
+        trial_beside<{ v.loc() }, T, { self.a }>();
+        let x = lend_exclusive<k, T>(&mut value_of_mut<T, { self.a }>(v, &mut key));
+        (x, CellUnlock { p, a: self.a, at: _, key }) # (held, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: CellUnlock<T>)
+        needs(held: Locked<T>, @Dead(k), fits: @(Self::kept(self, kept)), &(), &mut (), &mut Suspend)
+    {
+        let Locked { _stays: _ } = held;
+        let there: @(kept.a === self.a) = fits;
+        let CellUnlock { p, a: b, at, key } = kept;
+        let here: @(p.loc() === self.a) = _;
+        free_half<T, { self.a }, b>(p, &self.owned.half, key) # (here, there)
+    }
+}

@@ -1270,6 +1270,10 @@ impl<'p> Cx<'p> {
         };
         let d = declared(&self.p.structs, name)
             .ok_or_else(|| unsupported("a field of a value that is not a struct"))?;
+        // Trial of RFC 0217: at run time it is a `T`, which Core doesn't see.
+        if name == "std::sync::cell::Unseen" {
+            return Ok(vec![("content".into(), args[0].clone())]);
+        }
         let s = bind(&d.type_params, args)?;
         let evs = c::kernel::evidence_for(&d.type_params, &evidence.0);
         d.fields

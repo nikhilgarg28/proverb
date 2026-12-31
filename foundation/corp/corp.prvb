@@ -2253,3 +2253,8 @@ fn trial_opened_mut<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard 
     c: &mut Claim<K, I, G, i>,
 )
     gives(@(c.state === state));
+
+// Trial: the `T` at `p` is moved out. Nobody looks there again.
+#[attr(Lang { item: "mem.trial_take" })]
+pub trusted "Trial of RFC 0217: a value and the cell that holds it have the same bytes"
+fn trial_take<T: ?Discard + ?Send>(p: Ptr<T>) -> T;

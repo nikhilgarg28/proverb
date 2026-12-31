@@ -9649,7 +9649,7 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,
         "mem.load" => c::MemOp::Load,
-        "mem.take" | "mem.finish" => c::MemOp::Take,
+        "mem.take" | "mem.finish" | "mem.trial_take" => c::MemOp::Take,
         "mem.store" | "mem.begin" => c::MemOp::Store,
         "mem.size_of" => c::MemOp::SizeOf,
         "mem.align_of" => c::MemOp::AlignOf,
