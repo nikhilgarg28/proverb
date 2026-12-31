@@ -1,0 +1,15 @@
+{
+  "question": "May a bound be a constant that depends on the size of another type?",
+  "spec": [
+    "layout.spare.read",
+    "const.eval.order",
+    "core.check.const.order"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::{layout_size, size_of};\n\nstruct S { n: u32, ok: @(n < M) }\nconst M: u32 = if size_of<Option<u32>>() == 8 { 100 } else { 1 };\n\nlogic fn maybe() -> @(layout_size<Option<S>>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

@@ -39,27 +39,37 @@ at one offset, with a count of spare values:
 
 r[layout.spare.read]
 *(proposed, RFC 0219)* A field `f` of a struct gets spare values from the
-proof fields beside it. The type of `f` in the
-declaration is an integer type, or a type parameter whose argument is one. A
-proof field of type `@(P)` is read as follows, with the arguments of the type
-put in, and nothing is proved for it:
+struct's proof fields, also where the struct has a `repr`. A component of a
+tuple or of a variant gets none this way. The declared type of `f` is an
+integer type, or a type parameter whose argument is one. A proof field whose
+type is written `@(P)` is read as it is written, and nothing is unfolded or
+searched for:
 
-- `A && B` is read as `A` and as `B`.
-- A comparison of `f` with a constant, on either side, by `<`, `<=`, `>`,
-  `>=`, `==`, `===`, `!=` or `!==`, rules out the values of `f`'s type for
-  which it is false. `!` before such a comparison, in parentheses, rules out
-  those for which it is true.
-- Anything else rules out nothing. That includes `||`, arithmetic on `f`, a
-  comparison with another field, and a call of a logic fn, except as below.
+- `A && B` is read as `A` and as `B`, and a chain of comparisons
+  (`ops.compare.chain`) as its comparisons.
+- A comparison of `f` with a bound, on either side, by `<`, `<=`, `>`, `>=`,
+  `==`, `===`, `!=` or `!==`, rules out the values of `f`'s type for which it
+  is false. `!(C)`, for one such comparison `C`, rules out those for which
+  `C` is true.
+- Anything else rules out nothing.
 
-A *constant* is here what may be the argument of a const parameter
-(`types.param.const`): a literal, a constant, a const parameter, or an
-operator expression over these. A call `T::c()` is one too, for a type
-parameter `T` of the declaration and an `open` logic fn `c` of a trait that takes no
-arguments, if its body for `T`'s argument is one. A logical parameter is
-none, since it has no value at run time. The comparison is one of numbers, so
-a constant may lie outside the type of `f`. While a type parameter or a const
-parameter that `f`'s spare values depend on is not known, neither are they.
+A *bound* is one of these, and nothing else is one:
+
+- an integer literal;
+- a constant (`const.item`) whose declared type is an integer type, if its path names no type parameter
+  and no logical parameter of the struct;
+- a const parameter of the struct whose type is an integer type;
+- a bound in parentheses, `-` before a bound, and `+`, `-`, `*`, `/`, `%` or `<<` between two bounds;
+- `T::zero_value()` of `std::num::Zeroable`, where `T` is the declared type of `f`. It is 0.
+
+A bound has the value that it has in the proposition, where nothing
+overflows. So it may lie outside the type of `f`. While a const parameter
+named in a comparison that is read, or the argument for the type of `f`, is
+not known, the spare values of `f` aren't either.
+
+No logical argument and no hidden type of a trait value has a part in this,
+so `gen.any.layout` stays as it is. A struct needs the constants that are
+read here (`const.eval.order`).
 
 The spare values of `f` are the longest run of consecutive values that are
 ruled out by some comparison, where the type's smallest value follows its
@@ -68,7 +78,7 @@ number. If every value is ruled out, `f` has none.
 
 ```
 struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }   // Option<Nanos> has 4 bytes
-struct Digit { d: u8, ok: @(d >= 48 && d <= 57) }           // 246 spare values: 58 to 255, and 0 to 47
+struct Digit { d: u8, ok: @(48 <= d <= 57) }                // 246 spare values: 58 to 255, and 0 to 47
 struct Even { n: u32, even: @(n % 2 === 0), odd: @(n != 1) }    // one, by `odd`
 struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logical
 ```

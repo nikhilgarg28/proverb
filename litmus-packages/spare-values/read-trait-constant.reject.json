@@ -1,0 +1,20 @@
+{
+  "question": "Is a constant of a type parameter read, which a trait value could hide?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\ntrait Limit { const MOST: u8; }\nstruct Ten {}\nimpl Limit for Ten { const MOST: u8 = 10; }\nstruct Under<C: Limit> { n: u8, ok: @(n < C::MOST) }\n\nlogic fn maybe() -> @(layout_size<Option<Under<Ten>>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  },
+  "unparsed": {
+    "app/main.prvb": "a trait constant without a value awaits its grammar"
+  }
+}

@@ -216,7 +216,9 @@ also a proof that a `_` or an operator has found, and what those need in turn:
   function needs what its signature names.
 - A type needs the array lengths and const arguments written in it, and the
   types that it holds inline ([types.decl.finite](02-types.md)). A pointer
-  holds nothing inline, and neither does a `Static`.
+  holds nothing inline, and neither does a `Static`. *(proposed, RFC 0219)* A
+  struct also needs the constants in its proof fields that `layout.spare.read`
+  reads, since the size of an enum around it depends on them.
 - `size_of<T>()` and `align_of<T>()` name `T`.
 - A path names what it leads to, and the array lengths and const arguments
   written in it. It does not need the types and implementations that it goes
@@ -701,7 +703,8 @@ ends. Nothing that a program proves counts until its walk and every entry have p
 type (`types.arg.const.hidden`).
 
 r[core.check.const.order]
-The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument.
+The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument
+or, *(proposed, RFC 0219)* as a bound that `layout.spare.read` reads.
 What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
 what stands behind a pointer, but a pointer needs nothing. These points are added:
 

@@ -105,10 +105,11 @@ replaces the attribute `#[spare(..)]` of RFC 0212.
 - The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the runs of values with a proof for each.
   This goes into the struct's interface before erasure removes the proof fields, and into the Lean model's declarations.
   The kernel checks the proof: a run without one would make reading a variant wrong.
-- Where a run depends on a type parameter or a const parameter, the proof is generic, and the kernel computes the run once
-  the parameter is known.
+- Where a run depends on a const parameter, the proof is generic, and the kernel computes the run once the parameter is known.
+- The core's walk for `core.check.const.order` follows the constants in a struct's runs, and starts also where only a run has one.
+  Without that, `read-circle` proves False.
 - The layout of an `Option<NonZero<T>>` in shared code needs to know which integer type `T` is, if any. A record of a type says so.
-- `zero_value` becomes an `open` logic fn of `Zeroable`. `std/num/README.md` says "No niche layout is assumed", which goes.
+- `T::zero_value()` needs a proof for each integer type that it is 0. `std/num/README.md` says "No niche layout is assumed", which goes.
 - The variant is read before the payload's destructor runs. Test it with a destructor that leaves the field out of its range.
 - A view of an `Option<Nanos>` as an `Option<u32>` compares the two layouts, which differ.
 - Search `std` and the tests for structs with such bounds: enums around them change their size too.
