@@ -1,0 +1,21 @@
+//~ question: May a logic fn name a field of an element of its own parameter?
+//~ spec: logic.index.list, logic.matches
+
+use std::heap::Slot;
+use std::logical::{List, len};
+use std::marker::Logical;
+
+struct Pair { x: Slot<u32>, y: Slot<u64> }
+struct Point { x: u32, y: u32 }
+struct Row { points: [Point; 2], last: (u32, Point) }
+
+#[derive(Logical, Copy)]
+struct Mark { a: Nat, b: Nat }
+
+logic fn marked(l: List<Mark>, i: Nat) -> Prop needs(@(i < len(l))) { l[i].a === 1 }
+
+// A logic fn does not know an array's length, so these are given an index
+// that is below any length.
+logic fn ready(a: [Pair; 2], i: Nat) -> Prop needs(@(i < 0)) { matches!(a[i].x, Slot::Init(_)) }
+
+logic fn same(r: [Row; 3], i: Nat) -> Prop needs(@(i < 0)) { r[i].last.1.y === r[i].points[i].x }

@@ -41,6 +41,10 @@ pub struct Hole {
     pub node: proverb_typed::NodeId,
     /// The fn whose `needs` it proves, for the message.
     pub callee: String,
+    /// Where it proves that the measure of `callee` at a call is below that
+    /// of the fn that calls it, that other fn (`logic.fn.total.group`).
+    #[serde(default)]
+    pub below: Option<String>,
 }
 
 /// `let h : goal := hole in h`, the form of a hole whose type is `goal`.
@@ -330,7 +334,7 @@ fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c:
                 s: s.clone(),
                 t,
                 r,
-                u: *u,
+                u: u.clone(),
                 arms,
             };
         }

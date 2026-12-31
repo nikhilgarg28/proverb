@@ -9,9 +9,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 TABLE = HERE / "Reference" / "rule-status.tsv"
 REVISIONS = HERE / "Reference" / "rule-revisions.tsv"
-# Owner-approved rule text from companion design PR #951. Require its
-# binding now, and verify the text against it once the design is merged.
-PENDING = {"values.moved"}
+# Approved text from companion design PRs #951 and #1043. Require its
+# model binding now and compare the text once each design has merged.
+PENDING = {"values.moved", "ops.pat.let-place"}
 # Retired in companion design PR #951.
 RETIRED = {"elab.join.value"}
 MARKER = re.compile(r"r\[([\w.-]+)\]")
@@ -57,7 +57,11 @@ def check():
     missing |= PENDING - table.keys()
     obsolete = table.keys() - spec.keys() - PENDING
     if missing or obsolete:
-        raise ValueError(f"rule inventory mismatch, missing {sorted(missing)}, obsolete {sorted(obsolete)}")
+        raise ValueError(
+            f"rule inventory mismatch, missing {sorted(missing)}, obsolete {sorted(obsolete)}. "
+            "Add a row to lean/Reference/rule-status.tsv for each new rule with its coverage "
+            "status. For a modelled rule, record the Lean definition and use --refresh RULE."
+        )
     check_revisions(spec, table)
     return len(table)
 

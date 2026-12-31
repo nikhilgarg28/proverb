@@ -162,12 +162,12 @@ enum Kept {
     Product((Shape, Ctx, At)),
 }
 
-/// Whether a name `x` added to a scope of `names` can change what a term
-/// lowered there becomes: it hides one of them, or it is the reader of a
-/// type variable's model, which a value of that type is lowered with where
-/// there is one.
-pub fn changes_meaning<'a>(mut names: impl Iterator<Item = &'a String>, x: &String) -> bool {
-    is_model_fn_name(x) || names.any(|y| y == x)
+/// Whether a name `x` added to a scope, which has it already if it is `taken`,
+/// can change what a term lowered there becomes: it hides the other one, or it
+/// is the reader of a type variable's model, which a value of that type is
+/// lowered with where there is one.
+pub fn changes_meaning(taken: bool, x: &str) -> bool {
+    taken || is_model_fn_name(x)
 }
 
 /// See [`Memo::closed`].
@@ -1135,7 +1135,7 @@ impl<'a> Lo<'a> {
                 args.extend(self.tms(ctx, &arms)?);
                 args.push(self.tm(ctx, t)?);
                 let us = self.snap_levels(ctx, self.decl(&of), &args)?;
-                let cases = self.decl(&of).cases(self.st, u, us);
+                let cases = self.decl(&of).cases(self.st, u, &us);
                 return Ok(mk::apps(self.st, cases, args));
             }
             View::Model { t: inner, r } => {
@@ -1489,7 +1489,7 @@ impl Lo<'_> {
         args.push(value);
         let us = self.snap_levels(ctx, self.decl(of), &args)?;
         let level = self.field_level(r, ctx)?;
-        let cases = self.decl(of).cases(self.st, level, us);
+        let cases = self.decl(of).cases(self.st, level, &us);
         Ok(mk::apps(self.st, cases, args))
     }
 
@@ -1831,7 +1831,7 @@ mod tests {
             }
             memos.last_mut().unwrap().1.cut(to.min(length));
             for at in length.min(to)..to {
-                if changes_meaning(names[..at].iter(), &names[at]) {
+                if changes_meaning(names[..at].contains(&names[at]), &names[at]) {
                     let memo = memos[0].1.beside();
                     memos.push((at + 1, memo));
                 }

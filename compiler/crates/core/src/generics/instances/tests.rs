@@ -39,6 +39,37 @@ fn the_check_agrees_with_the_model_on_every_program() {
     assert!(refused > 0, "no program for this check");
 }
 
+#[test]
+fn structural_class_depth_in_generic_instances() {
+    let program = Program::default();
+    for (leaf, copy) in [
+        (c::Ty::Bool, true),
+        (
+            c::Ty::Slice {
+                elem: Box::new(c::Ty::Bool),
+            },
+            false,
+        ),
+    ] {
+        let nested = (0..100).fold(leaf, |part, _| c::Ty::Tuple {
+            elems: vec![
+                c::Ty::Array {
+                    elem: Box::new(part),
+                    len: c::Len::Lit { n: 1 },
+                },
+                c::Ty::Bool,
+            ]
+            .into(),
+            proofs: vec![].into(),
+        });
+        let mut follow = Follow::empty(&program, Library::Checked, 0, 0);
+        let ty = follow.over(&nested, &[]);
+        assert_eq!(follow.class(ty, 0, FUEL, Class::Copy), copy);
+        assert_eq!(follow.class(ty, 0, FUEL, Class::Plain), copy);
+        assert!(follow.class(ty, 0, FUEL, Class::Discard));
+    }
+}
+
 /// Every instance, as its function and its types.
 fn instances(of: &Instances) -> std::collections::BTreeSet<(String, Vec<String>)> {
     let kept = of.0.as_ref().expect("an accepted program");

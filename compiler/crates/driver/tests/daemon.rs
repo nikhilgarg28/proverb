@@ -401,6 +401,36 @@ fn a_command_goes_on_from_what_the_others_did() {
     nothing(&again);
 }
 
+/// An edit that puts an implementation back leaves the daemon with it last.
+/// The error it reports is still that of the function written first.
+#[test]
+fn the_first_error_in_the_source_is_reported_after_an_edit() {
+    // one body that the search cannot prove in each of the two
+    const IMPL: &str = "impl Get for Cell { fn get(&self) -> u32 { self.n + 9u32 } }\n";
+    let program = |implementation: &str| {
+        format!(
+            "struct Cell {{ n: u32 }}\n\
+             trait Get {{ fn get(&self) -> u32; }}\n\
+             {implementation}\
+             fn three() -> u32 {{ 3u32 }}\n\
+             fn sum() -> u32 {{ 15u32 + three() }}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let w = Workspace::new(&program(IMPL));
+    let first = said(&w.run(&["check"]));
+    assert!(first.contains("main.prvb:3:44"), "{first}");
+    w.0.write("src/main.prvb", program(""));
+    let without = said(&w.run(&["check"]));
+    assert!(without.contains("main.prvb:4:19"), "{without}");
+    w.0.write("src/main.prvb", program(IMPL));
+    // the fresh check that it is compared with names the same one
+    let compared = said(&w.run(&["check", "--verify-incremental"]));
+    assert!(compared.contains("main.prvb:3:44"), "{compared}");
+    let again = said(&w.run(&["check"]));
+    assert!(again.contains("main.prvb:3:44"), "{again}");
+}
+
 /// A command finds everything done that a save made necessary, and nobody saw
 /// any of it before.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

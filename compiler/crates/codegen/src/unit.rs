@@ -944,7 +944,12 @@ fn eligible_body(
             | Stmt::Return(o)
             | Stmt::Assert(o)
             | Stmt::Free(o)
+            | Stmt::Wake { at: o, .. }
             | Stmt::Store(_, o) => operand(o)?,
+            Stmt::Wait(at, old) => {
+                operand(at)?;
+                operand(old)?;
+            }
             Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => local(p)?,
             Stmt::Block(_)
             | Stmt::Loop(..)

@@ -43,12 +43,17 @@ struct Node {
     formed: OnceLock<Result<()>>,
 }
 
+/// The first declaration in error, if one is.
+type Verdict = std::result::Result<(), (ItemId, String)>;
+
 /// Every declaration a query that starts at one of them can come to. Those
 /// that need each other share it.
 struct Closure {
-    /// that all of them are represented and well formed, or the first that
-    /// is not
-    verdict: std::result::Result<(), (ItemId, String)>,
+    /// that all of them are represented and well formed, but for what
+    /// implementations define
+    formed: Verdict,
+    /// that this is well formed too
+    verdict: Verdict,
     /// What the declarations and the verdict depend on, beside the
     /// declaration that the query starts at. The revision of a declaration
     /// covers those it names, and that of a trait's set of implementations
@@ -154,6 +159,27 @@ impl Catalog {
     /// need. An error says that one of those cannot be represented or is
     /// itself in error, so that no answer can be given.
     pub fn require(&self, reader: &Reader<'_>, sigs: &Sigs, ids: &[ItemId]) -> Result<()> {
+        self.require_as(reader, sigs, ids, |closure| &closure.verdict)
+    }
+
+    /// [`Self::require`] without a check of what implementations define: for
+    /// a query whose answer is an error of one of those.
+    pub fn require_unchecked(
+        &self,
+        reader: &Reader<'_>,
+        sigs: &Sigs,
+        ids: &[ItemId],
+    ) -> Result<()> {
+        self.require_as(reader, sigs, ids, |closure| &closure.formed)
+    }
+
+    fn require_as(
+        &self,
+        reader: &Reader<'_>,
+        sigs: &Sigs,
+        ids: &[ItemId],
+        verdict: fn(&Closure) -> &Verdict,
+    ) -> Result<()> {
         for (i, &id) in ids.iter().enumerate() {
             if ids[..i].contains(&id) {
                 continue;
@@ -169,7 +195,7 @@ impl Catalog {
             });
             crate::record::record(Dep::Item(id));
             crate::record::replay(&closure.reads);
-            closure.verdict.clone().map_err(|(_, e)| e)?;
+            verdict(closure).clone().map_err(|(_, e)| e)?;
         }
         Ok(())
     }
@@ -259,15 +285,19 @@ impl Catalog {
         let own = group
             .iter()
             .filter_map(|(id, node)| Some((*id, node.declaration.as_ref().err()?.clone())));
-        let theirs = needed.iter().filter_map(|c| c.verdict.clone().err());
+        let ids: Vec<ItemId> = group.iter().map(|(id, _)| *id).collect();
         // of several errors always the same one, however the walk went
-        let verdict = match own.chain(theirs).min() {
+        let formed = needed.iter().filter_map(|c| c.formed.clone().err());
+        let formed = match own.chain(formed).min() {
             Some(error) => Err(error),
-            None => {
-                let ids: Vec<ItemId> = group.iter().map(|(id, _)| *id).collect();
-                self.check(sigs, &ids).map_err(|e| (ids[0], e))
-            }
+            None => self.check(sigs, &ids).map_err(|e| (ids[0], e)),
         };
+        let verdict = formed.clone().and_then(|()| {
+            match needed.iter().filter_map(|c| c.verdict.clone().err()).min() {
+                Some(error) => Err(error),
+                None => self.check_implementations(&ids).map_err(|e| (ids[0], e)),
+            }
+        });
 
         let mut lists: Vec<&Arc<[Dep]>> = needed.iter().map(|c| &c.reads).collect();
         lists.sort_unstable_by_key(|l| l.as_ptr());
@@ -279,7 +309,11 @@ impl Catalog {
             .peekable();
         if let ([one], None) = (&lists[..], traits.peek()) {
             let reads = Arc::clone(one);
-            return Closure { verdict, reads };
+            return Closure {
+                formed,
+                verdict,
+                reads,
+            };
         }
         // whether a struct's or enum's values can be dropped in part, and
         // the sets of traits in error
@@ -296,20 +330,25 @@ impl Catalog {
         reads.dedup();
         Closure {
             verdict,
+            formed,
             reads: reads.into(),
         }
+    }
+
+    /// The declarations of `ids` that are represented.
+    fn represented(&self, ids: &[ItemId]) -> Vec<(&Node, &Declaration)> {
+        ids.iter()
+            .filter_map(|id| {
+                let node = self.nodes.get()?[id.0 as usize].get()?;
+                Some((&**node, node.declaration.as_ref().ok()?))
+            })
+            .collect()
     }
 
     /// Check declarations that are all represented, with all they need among
     /// them.
     fn check(&self, sigs: &Sigs, ids: &[ItemId]) -> Result<()> {
-        let nodes: Vec<(&Node, &Declaration)> = ids
-            .iter()
-            .filter_map(|id| {
-                let node = self.nodes.get()?[id.0 as usize].get()?;
-                Some((&**node, node.declaration.as_ref().ok()?))
-            })
-            .collect();
+        let nodes = self.represented(ids);
         let traits = || {
             nodes.iter().filter_map(|(_, d)| match d {
                 Declaration::Trait(t) => Some(t),
@@ -340,7 +379,16 @@ impl Catalog {
                 })
                 .clone()?;
         }
-        for t in traits() {
+        Ok(())
+    }
+
+    /// Check what the implementations of declarations define, which
+    /// [`Self::check`] accepts.
+    fn check_implementations(&self, ids: &[ItemId]) -> Result<()> {
+        for (_, declaration) in self.represented(ids) {
+            let Declaration::Trait(t) = declaration else {
+                continue;
+            };
             t.checked
                 .get_or_init(|| {
                     t.implementations.iter().try_for_each(|d| {

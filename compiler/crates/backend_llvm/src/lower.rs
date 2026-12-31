@@ -1,11 +1,12 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::HOST;
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
+    c_call::Convention,
     native_layout::{Layout, align},
+    wait,
 };
 use proverb_erase::*;
 use std::collections::HashMap;
@@ -19,6 +20,32 @@ struct Val {
     ty: TypeId,
     v: String,
 }
+/// On the machine this runs on.
+fn wait_call(step: wait::Step) -> wait::Call {
+    let host = Convention::host().expect("a platform that this backend knows");
+    wait::call(host, step)
+}
+/// The types of its parameters.
+fn wait_parameters(call: &wait::Call) -> String {
+    if call.variadic {
+        return "i64, ...".into();
+    }
+    let ty = |arg: &wait::Arg| match arg {
+        wait::Arg::At => "ptr",
+        wait::Arg::Old | wait::Arg::Number(_) => "i64",
+    };
+    call.args.iter().map(ty).collect::<Vec<_>>().join(", ")
+}
+/// Declare what waits and wakes call.
+pub(crate) fn declare_waits(ir: &mut String) {
+    let steps = [wait::Step::Wait, wait::Step::Wake { all: true }];
+    let mut calls = steps.map(wait_call).to_vec();
+    calls.dedup_by_key(|call| call.function);
+    for call in calls {
+        let parameters = wait_parameters(&call);
+        ir.push_str(&format!("declare void @{}({parameters})\n", call.function));
+    }
+}
 struct Lower<'a> {
     prepared: &'a Prepared<'a>,
     p: &'a Program,
@@ -27,6 +54,9 @@ struct Lower<'a> {
     f: &'a Function,
     /// Whether to tell LLVM that borrowed slices can be read in full.
     readable: bool,
+    /// A release build: only then may a match trust a tag that checked
+    /// code alone can have written.
+    release: bool,
     abi: Abi,
     allocas: String,
     body: String,
@@ -153,12 +183,7 @@ impl Lower<'_> {
         }
     }
     fn abort(&mut self, message: usize) {
-        let stderr = HOST.as_ref().expect("a known platform").stderr;
-        let err = self.expr(format!("load ptr, ptr @{stderr}"));
-        self.ins(format!(
-            "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
-        ));
-        self.ins("call void @abort()");
+        self.ins(format!("call void @pv_abort(ptr @pv_message{message})"));
         self.ins("unreachable");
     }
     fn require(&mut self, condition: &str, message: usize) {
@@ -223,6 +248,31 @@ impl Lower<'_> {
             self.expr(format!("getelementptr i8, ptr {base}, i64 {offset}")),
             t,
         )
+    }
+    /// Whether a match on the enum of type `ty` may trust its tag, so that
+    /// the arm for no variant is LLVM's `unreachable` with no range check
+    /// in front. Only a release build trusts a tag, and only when checked
+    /// code alone can have written it:
+    ///
+    /// | Enum | Who can write its tag | In a `match` |
+    /// |---|---|---|
+    /// | An `extern enum` (`Enum::tag` is set, or its linkage is not internal) | C, in an argument, a result, a field, or memory that it was lent | Checked, as today |
+    /// | Any other | Only checked code | Trusted |
+    ///
+    /// An enum stored as a pointer, or without a tag, is read as today and
+    /// stays checked. In doubt an enum is checked.
+    fn trusted_tag(&self, ty: TypeId) -> bool {
+        if !self.release {
+            return false;
+        }
+        let Type::Enum(e) = self.p.types[ty.0] else {
+            return false;
+        };
+        let e = &self.p.enums[e];
+        e.tag.is_none()
+            && e.linkage.is_internal()
+            && !e.untagged
+            && self.layouts[ty.0].null.is_none()
     }
     /// The type of the tag that the enum of type `ty` stores, and its
     /// alignment.
@@ -1104,6 +1154,28 @@ impl Lower<'_> {
             self.store(&to, &Val { ty, v: found });
         }
     }
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).v;
+        let old = old.map(|old| {
+            let old = self.operand(old).v;
+            self.expr(format!("zext i32 {old} to i64"))
+        });
+        let call = wait_call(step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => format!("ptr {at}"),
+                wait::Arg::Old => format!("i64 {}", old.as_ref().expect("a wait names the value")),
+                wait::Arg::Number(n) => format!("i64 {n}"),
+            })
+            .collect();
+        self.ins(format!(
+            "call void ({}) @{}({})",
+            wait_parameters(&call),
+            call.function,
+            args.join(", ")
+        ));
+    }
     /// Whether control can reach the statement after this subtree.
     fn stmt(&mut self, id: StmtId) -> bool {
         match self.f.statements[id.0].clone() {
@@ -1111,6 +1183,8 @@ impl Lower<'_> {
                 let p = self.operand(&o).v;
                 self.ins(format!("call void @free(ptr {p})"));
             }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, &at, Some(&old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all }, &at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(&mark).v;
                 self.ins(format!("store i64 {mark}, ptr @pv_slot_top, align 8"));
@@ -1281,15 +1355,22 @@ impl Lower<'_> {
                 // The tag is checked apart from the choice of an arm, so an
                 // arm proved impossible leaves no test behind.
                 let (dispatch, never) = (self.id(), self.id());
-                // a `u8` holds 256 variants, and `i8` has no such constant
-                let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
-                self.ins(format!(
-                    "br i1 {valid}, label %{dispatch}, label %{invalid}"
-                ));
-                self.label(&invalid);
-                self.abort(6);
-                self.label(&dispatch);
-                self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                if self.trusted_tag(ty) {
+                    // Checked code alone wrote the tag, so it names a
+                    // variant: no range check, and no variant is
+                    // `unreachable` without a branch in front.
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                } else {
+                    // a `u8` holds 256 variants, and `i8` has no such constant
+                    let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
+                    self.ins(format!(
+                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                    ));
+                    self.label(&invalid);
+                    self.abort(6);
+                    self.label(&dispatch);
+                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                }
                 self.label(&never);
                 self.ins("unreachable");
                 let mut falls = false;
@@ -1527,6 +1608,7 @@ pub(crate) fn function(
     layouts: &[Layout],
     type_ids: &HashMap<&Type, TypeId>,
     readable: bool,
+    release: bool,
     id: usize,
 ) -> Result<String> {
     let p = prepared.program();
@@ -1541,6 +1623,7 @@ pub(crate) fn function(
         layouts,
         f,
         readable,
+        release,
         abi: Abi::function(p, layouts, id, foreign),
         allocas: String::new(),
         body: String::new(),

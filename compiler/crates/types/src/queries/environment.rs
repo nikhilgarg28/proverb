@@ -116,6 +116,9 @@ pub struct Environment<'p> {
     classed: HashMap<Ty, Classes>,
     /// the search passed a limit: nothing it asks is answered any more
     endless: bool,
+    /// a type that [`Self::send`] came to is too large to look at, so it was
+    /// taken not to have `Send`
+    too_large: bool,
 }
 impl<'p> Environment<'p> {
     /// The declarations that `scope` and the questions name must have been
@@ -133,7 +136,12 @@ impl<'p> Environment<'p> {
             counted: HashMap::new(),
             classed: HashMap::new(),
             endless: false,
+            too_large: false,
         }
+    }
+    /// Whether an answer of [`Self::send`] comes from the size of a type.
+    pub fn too_large(&self) -> bool {
+        self.too_large
     }
     fn query<T>(&mut self, q: Query, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if self.queries.is_empty() {
@@ -632,9 +640,18 @@ impl<'p> Environment<'p> {
                         plain: a.copy,
                     }
                 }
+                Ty::Atom(crate::Kind::Any(..)) => {
+                    return Err("trait value classes depend on the payload".into());
+                }
                 Ty::Atom(_) | Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) => PLAIN,
                 Ty::Array(u, _) => this.classes(u)?,
                 Ty::Slice(_) => Classes::default(),
+                Ty::Apply(Data::Any(_), parts, _) => this.classes(&parts[0])?,
+                Ty::Apply(Data::Bound(_, _, flags), ..) => Classes {
+                    copy: flags & crate::ty::HIDDEN_COPY != 0,
+                    plain: flags & crate::ty::HIDDEN_COPY != 0,
+                    discard: flags & crate::ty::HIDDEN_LINEAR == 0,
+                },
                 Ty::Apply(Data::Arrow, ..) => PLAIN,
                 Ty::Apply(Data::Tuple, parts, _) => {
                     let mut c = PLAIN;
@@ -672,15 +689,19 @@ impl<'p> Environment<'p> {
         })
     }
     /// Whether `Drop` of the receiver is the compiler's to supply: the type
-    /// has no `drop` of its own.
-    fn supplies_drop(&self, a: &TraitApplication) -> Result<bool> {
-        let own = match &a.receiver {
+    /// has no `drop` of its own. A tuple has one where a component is not
+    /// `Discard`.
+    fn supplies_drop(&mut self, a: &TraitApplication) -> Result<bool> {
+        if !self.interface(a.interface)?.drop {
+            return Ok(false);
+        }
+        Ok(match &a.receiver {
             Ty::Apply(Data::Item(id), ..) => {
-                self.catalog.data(*id).is_some_and(|d| d.drops.is_some())
+                self.catalog.data(*id).is_none_or(|d| d.drops.is_none())
             }
-            _ => false,
-        };
-        Ok(self.interface(a.interface)?.drop && !own)
+            Ty::Apply(Data::Tuple, ..) => self.classes(&a.receiver)?.discard,
+            _ => true,
+        })
     }
     /// Whether a type's own `drop` applies, borrows nothing and gives
     /// nothing, at these arguments (`values.drop.discard`).
@@ -712,6 +733,11 @@ impl<'p> Environment<'p> {
     /// leads to itself this way adds nothing.
     fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
         Ok(match t {
+            Ty::Atom(crate::Kind::Any(..)) => {
+                return Err("trait value Send depends on the payload".into());
+            }
+            Ty::Apply(Data::Any(_), parts, _) => self.sends(&parts[0], seen)?,
+            Ty::Apply(Data::Bound(_, _, flags), ..) => flags & crate::ty::HIDDEN_LOCAL == 0,
             // a function owns nothing
             Ty::Atom(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => true,
             Ty::Param(p) if self.scope.parameters.iter().any(|q| q.name == *p) => {
@@ -742,7 +768,10 @@ impl<'p> Environment<'p> {
                 true
             }
             Ty::Assoc(..) if seen.contains(t) => true,
-            Ty::Assoc(..) if !fits(t, &mut { crate::send::LIMIT }) => false,
+            Ty::Assoc(..) if !fits(t, &mut { crate::send::LIMIT }) => {
+                self.too_large = true;
+                false
+            }
             Ty::Assoc(..) => match self.normalize(t)? {
                 Ty::Assoc(id, _, _, _, member, _) => self.associated(id, member)?.send,
                 value => {
@@ -783,6 +812,10 @@ impl<'p> Environment<'p> {
     }
     pub fn well_formed(&mut self, t: &Ty) -> Result<()> {
         match t {
+            // The package was checked with its own binder evidence. Its
+            // payload is present here for structural classes only. Asking
+            // the caller for e.g. Format on a bound variable loses scope.
+            Ty::Apply(Data::Any(_), ..) => return Ok(()),
             Ty::Param(p) => {
                 self.parameter(*p)?;
             }

@@ -232,6 +232,20 @@ declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     );
+    // The one path that reports a failed check. It is out of line and cold, so
+    // that a check costs the function that holds it one call, and small
+    // functions with checks are still inlined.
+    writeln!(
+        ir,
+        "define internal void @pv_abort(ptr %message) cold noinline noreturn nounwind {{
+  %stream = load ptr, ptr @{}
+  call i32 @fputs(ptr %message, ptr %stream)
+  call void @abort()
+  unreachable
+}}",
+        host.stderr
+    )
+    .unwrap();
     for bits in [8, 16, 32, 64, 128] {
         for sign in ["s", "u"] {
             if bits == 32 && sign == "u" {
@@ -409,6 +423,9 @@ have:
             proverb_erase::SLOT_STACK_BYTES,
         ));
     }
+    if p.uses_waits() {
+        lower::declare_waits(&mut ir);
+    }
     if p.uses_threads() {
         ir.push_str(THREADS);
         // A thread frees the slot stack that it used.
@@ -449,7 +466,14 @@ have:
         vec![false; p.functions.len()]
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
+        lower::function(
+            prepared,
+            &layouts,
+            &type_ids,
+            readable[ids[i]],
+            native.optimize,
+            ids[i],
+        )
     });
     for result in results {
         ir.push_str(&result?);
