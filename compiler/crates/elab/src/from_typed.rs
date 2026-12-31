@@ -15179,13 +15179,20 @@ impl<'a> Body<'a> {
     /// that is whole, recording them open, every field of `p` whole. A
     /// place the flow does not track is only unpacked.
     fn open_place(&mut self, p: &c::Place) {
+        for q in self.record_open(p) {
+            self.push(Frame::Unpack { p: q });
+        }
+    }
+
+    /// Return the places that changed from whole to open, outermost first.
+    /// The pattern chooses whether the last opening needs `destruct`.
+    fn record_open(&mut self, p: &c::Place) -> Vec<c::Place> {
         let mut fs = Vec::new();
         let x = field_path(p, &mut fs).map(str::to_string);
         let Some(x) =
             x.filter(|x| self.seg.flow.whole.contains(x) || self.seg.flow.open.contains_key(x))
         else {
-            self.push(Frame::Unpack { p: p.clone() });
-            return;
+            return vec![p.clone()];
         };
         let mut at = c::Place::Loc { x: x.clone() };
         let mut unpacks = Vec::new();
@@ -15209,9 +15216,7 @@ impl<'a> Body<'a> {
                 Part::Moved => break,
             }
         }
-        for q in unpacks {
-            self.push(Frame::Unpack { p: q });
-        }
+        unpacks
     }
 
     /// Take the enum apart and end its remaining payloads. A linear enum
@@ -24678,18 +24683,13 @@ impl<'a> Body<'a> {
     fn open_value(&mut self, node: t::NodeId, p: c::Place, ty: t::TyId) -> R<()> {
         let at = mem::replace(&mut self.at, node);
         if self.linear_struct(&ty) {
-            let c::Place::Loc { x } = &p else {
-                self.at = at;
-                return unsupported(
-                    node,
-                    "taking apart a `!Discard` struct inside another value",
-                );
-            };
-            // It is open now, every field whole.
-            if self.seg.flow.whole.remove(x) {
-                self.seg.flow.open.insert(x.clone(), Opened::new());
+            for q in self.record_open(&p) {
+                if q == p {
+                    self.push(Frame::Destruct { p: q });
+                } else {
+                    self.push(Frame::Unpack { p: q });
+                }
             }
-            self.push(Frame::Destruct { p });
         } else {
             self.open_place(&p);
         }

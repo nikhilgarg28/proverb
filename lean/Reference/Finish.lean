@@ -558,12 +558,6 @@ def opsPatLinear : Rule TypeInput Ty where
       {checks := [("discardable parts",(Ty.inlineFieldNames types).all (!i.world.linearNames.contains ·))]}
     | _ => {}
 
-def LetPlacePattern.ignored (pat : LetPlacePattern) (w : World) (t : Ty) : List Ty :=
-  match pat with
-  | .wildcard => [t]
-  | _ => ((t.fieldTypes w).getD []).filterMap fun (f,ty) =>
-    if (pat.bindings.lookup f).isSome then none else some ty
-
 def typingRules : List (Rule TypeInput Ty) :=
   [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
    typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy,
@@ -694,7 +688,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
       typeCheck p (site (.patternCount ps.length ts.length false)) ["pattern count"]
     unless pat.matches w ty do
       return ← .blocked (atType p "ops.pat.let-place") "pattern shape outside owned-place fragment"
-    typeCheck p (site (.ignoredParts (pat.ignored w ty))) ["discardable parts"]
+    -- A place keeps its unbound fields even when another field moves.
     k (pat.boundTypes w ty ++ env)
   | .matchPlace pat root arm k =>
     let ty ← typeAtom w env p (.localVar root)
@@ -702,7 +696,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
       typeCheck p (site (.patternCount ps.length ts.length false)) ["pattern count"]
     unless pat.matches w ty do
       return ← .blocked (atType p "ops.pat.forms") "irrefutable match pattern outside fragment"
-    typeCheck p (site (.ignoredParts (pat.ignored w ty))) ["discardable parts"]
+    -- A place keeps its unbound fields even when another field moves.
     arm (pat.boundTypes w ty ++ env)
     k env
   | .call f x k =>
@@ -733,9 +727,11 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
       let some ts := if pat.typeName == name then pat.payload w else none
         | return ← .blocked (atType p "ops.pat.forms") "variant or payload pattern outside fragment"
       typeCheck p (site (.patternCount pat.positions.length ts.length false)) ["pattern count"]
-      let ignored := (ts.zip pat.positions).filterMap fun (t,b) =>
-        if b.isNone then some t else none
-      typeCheck p (site (.ignoredParts ignored)) ["discardable parts"]
+      -- A tag test leaves the enum intact. A payload move loses its siblings.
+      if (pat.boundTypes w).any (fun (_,t) => !w.copyTy t) then
+        let ignored := (ts.zip pat.positions).filterMap fun (t,b) =>
+          if b.isNone then some t else none
+        typeCheck p (site (.ignoredParts ignored)) ["discardable parts"]
     typeCheck p (site (.enumMatch name pats)) ["distinct variant arms","all variants covered"]
     for (pat,arm) in arms do arm (pat.boundTypes w ++ env)
     k env
