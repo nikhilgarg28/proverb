@@ -157,10 +157,12 @@ that backend is selected; no silent fallback changes the requested backend. `che
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
 
-Inputs cannot be artifact/report destinations. A successful build atomically
-replaces the output on its filesystem; a failed compile/link leaves the old
-artifact intact and retains intermediates at a printed directory. Concurrent
-builds use distinct temporary directories. `--json` writes one diagnostic
+Inputs cannot be artifact/report destinations. File artifacts replace their
+previous version atomically. For a C directory, the driver stages the bundle
+before moving the previous directory aside and publishing the new one.
+A failed compile or link leaves the old artifact intact and retains
+intermediates at a printed directory. Concurrent builds use distinct
+temporary directories. `--json` writes one diagnostic
 object per line to stdout; progress and timings use stderr. Source bounds proof
 failures are reported as P0312. Unexpected Core rejections of elaborated source
 are reported as compiler bugs.

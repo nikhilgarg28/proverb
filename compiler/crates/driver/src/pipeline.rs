@@ -1957,7 +1957,7 @@ pub fn load_in(
     }
     let c_sources = if options.emit == crate::build_options::Emit::C && !options.ahead {
         timings.measure("c-source-docs", || {
-            use proverb_source_print::{Documentation, containing_module};
+            use proverb_source_print::{Comments, Documentation, containing_module};
             let world = &resolved.world;
             let modules: std::collections::BTreeMap<_, _> = world
                 .modules
@@ -1965,15 +1965,19 @@ pub fn load_in(
                 .map(|module| (module.path.join("::"), &module.path))
                 .collect();
             let mut sources = proverb_backend_c::Sources::default();
+            let mut written_comments = std::collections::HashMap::new();
             for origin in origins.iter() {
                 let file = &world.files[origin.file as usize];
                 let module = containing_module(&origin.name, |parent| modules.get(parent).copied())
                     .unwrap_or(&world.module(file.module).path)
                     .clone();
+                let comments = written_comments
+                    .entry(origin.file)
+                    .or_insert_with(|| Comments::of(&file.text));
                 let docs = Documentation::of(
                     file.parsed.tree.node(origin.decl.0),
                     &file.text,
-                    &file.parsed.comments,
+                    comments.as_ref(),
                 );
                 sources.declarations.insert(
                     origin.name.clone(),
