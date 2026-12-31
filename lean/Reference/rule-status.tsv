@@ -861,6 +861,21 @@ overview.partial	not a checking rule
 overview.rule.signatures	not a checking rule
 overview.rule.traits	not a checking rule
 overview.sorts	not a checking rule
+partial.derive	outside the fragment
+partial.derive.layout	outside the fragment
+partial.derive.reject	outside the fragment
+partial.drop	outside the fragment
+partial.finish	outside the fragment
+partial.finish.mut	outside the fragment
+partial.slot	outside the fragment
+partial.slot.convert	outside the fragment
+partial.slot.discard	outside the fragment
+partial.slot.layout	outside the fragment
+partial.slot.repeat	outside the fragment
+partial.spare	outside the fragment
+partial.trait	outside the fragment
+partial.trait.array	outside the fragment
+partial.trait.std	outside the fragment
 perm.asset	outside the fragment
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
