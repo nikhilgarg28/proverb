@@ -226,6 +226,7 @@ private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
   | move located _ _ _ _ _ _ => exact ⟨_,.move located,.cons .nil .nil⟩
   | const => exact ⟨[],.const,.nil⟩
   | param => exact ⟨[],.param,.nil⟩
+  | value => exact ⟨[],.value,.nil⟩
   | fnAddr => exact ⟨[],.fnAddr,.nil⟩
   | staticAddr => exact ⟨[],.staticAddr,.nil⟩
 
