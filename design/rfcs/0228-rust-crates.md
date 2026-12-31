@@ -146,9 +146,9 @@ a function lists `&mut Suspend`. For Rust there are two choices:
 ### Callbacks
 
 A closure or a Proverb type can be lent to Rust for a call. Its code may use `Rust`, which the caller has lent
-for the call, so it can abort, allocate and call Rust again. The spike can't do either of these two things yet: Proverb has no way to
-pass a closure to foreign code, and doesn't parse `needs` in the type of a C function pointer, though
-`foreign.callback.pointer` has it.
+for the call, so it can abort, allocate and call Rust again. The spike can't do either of these two things yet. Proverb has no way to
+pass a closure to foreign code. `needs` in the type of a C function pointer works since
+[PR 805](https://github.com/nikhilgarg28/proverb/pull/805), which is newer than the compiler that the spike uses.
 
 ### Panics
 
@@ -218,7 +218,7 @@ the C functions.
 | Ownership and permissions | A bundle of all roots for each call and each drop. Lifetimes are keys |
 | Erasure and runtime behavior | Each call is a call of a C function. A Rust value is on Rust's heap, so a function that returns a handle allocates |
 | Modules, compilation and caching | Asking rustc and printing the bridge took 0.2 to 0.3 s in the spike, and only when the Rust folder or the names used change |
-| C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[u8]`, and floats and `char` are compared |
+| C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[u8]`, which Nikhil supports for Rust, where the types guarantee that they are valid, and would rather not have for C (RFC 0229, being written), and floats and `char` are compared |
 | Diagnostics | A name that is left out gives its reason |
 | Trust model and Lean model | Trusted: the crates, rustc, the bridge's conversions, and each entry of `[rust.less]`. The Lean model doesn't change |
 
@@ -242,9 +242,9 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: fewer permissions for one function, waiting, `use`, and running code while building.
 
-Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`, and
+Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`
+([PR 1199](https://github.com/nikhilgarg28/proverb/pull/1199), open), and
 an error for `#[derive(!Send)]`, which is accepted today and does nothing.
 
-If this is accepted, the build goes in this order: the two additions to the C boundary and callbacks with
-`needs`; then the bridge, with its checks, as a part of `proverb build`; then `[rust.less]` and `waits`; then closures. The
+If this is accepted, the build goes in this order: the two additions to the C boundary; then the bridge, with its checks, as a part of `proverb build`; then `[rust.less]` and `waits`; then closures. The
 examples of this RFC and the spike's wrong programs become its tests.
