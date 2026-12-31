@@ -17,6 +17,7 @@ on one Mac, with the Cranelift backend.
 | 11 wrong programs and 3 right ones (`mistakes.py`) | 9 refused by Proverb, 2 end the program as they should, the right ones run |
 | Everything on the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number` | 158 functions cross and build on both sides; 8 don't |
 | A small, typical program for each of 15 popular crates (`reach.py`) | all run; 8 needed no Rust of their own ([table](#fifteen-crates)) |
+| `waits`, with an async crate on Tokio ([below](#async-functions)) | runs, 40 times out of 40 |
 | Asking rustc and printing the bridge again | 0.2 to 0.3 s |
 | Building the bridge again | 0.1 to 0.5 s |
 
@@ -66,7 +67,7 @@ In Proverb, today:
 - Two instances of one type can't have methods of the same name, so each
   instance is a type of its own: `HashMap_String_u32`.
 - Variants have no named fields, so `BadCount { line }` is `BadCount(line)`.
-- `#[derive(!Send)]` is accepted and does nothing. A first version of the bridge
+- `#[derive(!Send)]` is accepted and does nothing. PR 1202 refuses it and has a marker `OneThread` instead. A first version of the bridge
   relied on it, so a type with an `Rc` inside could go to another thread.
 - No permission stands for I/O, so a crate that writes files says nothing.
 
@@ -78,7 +79,7 @@ In the bridge:
 - An enum that owns something, such as `serde_json::Value`, is a handle: no
   `match`.
 - Left out, with a reason: `i128` and `u128`, const parameters, callbacks that
-  take or return an owned value or a reference to one, `async`, `unsafe`,
+  take or return an owned value or a reference to one, `unsafe`,
   `impl Trait` results, `'static` values, and functions with two type
   parameters.
 - `'static` values: none of the 8 functions left out needed one.
@@ -126,6 +127,48 @@ everything `async`.
 In Proverb these programs ran into: no `b".."`, `&f(x)` can't be passed directly, a
 returned borrow can't be bound with `let`, and `str` has no `==`.
 
+## Async functions
+
+An `async fn` crosses like any other function, and the program calls it like any
+other: nothing to start, nothing to await.
+
+```rust
+pub async fn fetch(&self, line: &str) -> Result<String, FetchError>            // Rust
+```
+```
+pub fn fetch(&self, line: &str) -> Result<String, FetchError>                  // Proverb
+    needs(&Rust, &mut Suspend)
+```
+
+- **What counts:** `async fn`, a function that returns `impl Future`, and one that
+  returns a boxed future. A future with a name, such as `JoinHandle<T>`, is a value
+  with the method `wait`.
+- **Waiting:** the bridge polls the future on the caller's thread and lets the thread
+  sleep until the future says it can go on. The future never leaves the call, so it
+  may borrow from the caller and needs no `Send`. rustc checks the lifetimes in the
+  same way, with an `async fn` in the place of `fn check11_iter`.
+- **Two at once:** start two threads.
+- **Tokio:** its sockets, timers and tasks only work inside its runtime. If Cargo.lock
+  has Tokio, the bridge starts one runtime at the first call of a function whose
+  crate uses Tokio, also through other crates. Functions that aren't async need it
+  too, since they may call `tokio::spawn`. Without it the program ends with "there is
+  no reactor running", which was tried.
+
+`waits` runs `pages`, a small crate written as usual: a server and a client over a
+socket, a timeout, a borrowing result, a boxed future and a `JoinHandle`. It also
+has one Proverb thread wait on a Tokio channel while another sends. `waits.py`
+checks that a wrong sum and a call without `Suspend` are noticed.
+
+Not done:
+
+- A wait blocks a whole thread, as Proverb has no fibers on `main`. With fibers the
+  signature stays, and only the function `wait` in the bridge changes.
+- No call can be cancelled. A crate's own timeouts work.
+- Streams, async callbacks, async methods of traits that the program implements, and
+  runtimes other than Tokio weren't tried. Nor was any published async crate but Tokio.
+- The runtime has Tokio's usual settings, and tasks that still run when `main` ends
+  are lost, as in Rust.
+
 ## Permissions in the Rust source
 
 `#[proverb::needs(Heap, why = "only counts")]` on a function of the Rust folder says
@@ -136,7 +179,7 @@ a wrapper: `is_match` in `crates/rust/src/lib.rs`. `annotations.py` tries ten ca
 - The claim is trusted: its reason is in the generated declaration.
 - A function that returns a handle needs `Heap` and `Abort`, since the bridge puts the value in a box.
   One that takes a callback can't have less than `Rust`. Neither can a method of a trait.
-- `Suspend` is printed into the declaration, but couldn't be run: Proverb's compiler doesn't have it yet.
+- What waits for a future needs `&mut Suspend` too, whatever the attribute says ([below](#async-functions)).
 - Dropping a handle still needs all of `Rust`.
 
 ## What a Rust function can do

@@ -1,0 +1,10 @@
+[package]
+name = "waits_rust"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+pages = { path = "../../pages" }
+tokio = { version = "1", default-features = false, features = ["sync"] }

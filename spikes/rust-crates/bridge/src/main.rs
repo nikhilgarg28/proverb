@@ -36,7 +36,7 @@ struct Ask {
 
 impl Callbacks for Ask {
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
-        let found = match facts::Reader::new(tcx, &self.text).run() {
+        let found = match facts::Reader::new(tcx, &self.text, on_tokio(&self.package)).run() {
             Ok(found) => found,
             Err(e) => {
                 eprintln!("error: {e}");
@@ -138,9 +138,11 @@ fn main() {
             more += &format!("\n{of} = {{ version = \"={version}\", default-features = false }}");
         }
     }
+    // what the shim itself uses of Tokio, on top of what the crates turn on
+    let features = if shim.contains("tokio::runtime::Builder") { "[features]\ndefault = [\"tokio/rt-multi-thread\"]\n\n" } else { "" };
     let dependencies = format!("{}{more}\n", dependencies.trim_end());
     write(&rust.join("shim/Cargo.toml"), &format!(
-        "[package]\nname = \"{lib}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[profile.dev]\npanic = \"abort\"\n\n[profile.release]\npanic = \"abort\"\n\n[workspace]\n\n[dependencies]\n{name} = {{ path = \"..\" }}{}",
+        "[package]\nname = \"{lib}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[profile.dev]\npanic = \"abort\"\n\n[profile.release]\npanic = \"abort\"\n\n[workspace]\n\n{features}[dependencies]\n{name} = {{ path = \"..\" }}{}",
         if dependencies.is_empty() { "\n".into() } else { dependencies }
     ));
     write(&rust.join("Proverb.toml"), &format!(
@@ -160,6 +162,26 @@ fn main() {
     std::fs::copy(rust.join("target/release").join(&file), &to).unwrap();
     if std::env::var_os("PROVERB_TIMES").is_some() {
         eprintln!("rust-bridge: ask and print {asked:.1?}, build {:.1?}", start.elapsed() - asked);
+    }
+}
+
+/// The crates that use Tokio, through others or not, as Cargo.lock says.
+fn on_tokio(package: &Path) -> std::collections::BTreeSet<String> {
+    let lock = std::fs::read_to_string(package.join("Cargo.lock")).unwrap_or_default();
+    let mut uses = std::collections::BTreeMap::new();
+    for p in lock.split("[[package]]").skip(1) {
+        let Some(name) = p.lines().find_map(|l| l.strip_prefix("name = ")) else { continue };
+        let on = p.split_once("dependencies = [").map_or("", |(_, d)| d.split(']').next().unwrap());
+        let on: Vec<_> = on.split('"').filter_map(|d| d.split(' ').next()).map(|d| d.replace('-', "_")).collect();
+        uses.entry(name.trim_matches('"').replace('-', "_")).or_insert_with(Vec::new).extend(on);
+    }
+    let mut found: std::collections::BTreeSet<_> = uses.keys().filter(|n| *n == "tokio").cloned().collect();
+    loop {
+        let more: Vec<_> = uses.iter().filter(|(n, on)| !found.contains(*n) && on.iter().any(|d| found.contains(d))).map(|(n, _)| n.clone()).collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
     }
 }
 

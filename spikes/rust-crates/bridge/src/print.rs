@@ -27,7 +27,8 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         let _ = writeln!(out.imports, "    pub trusted \"Rust's destructor\"\n    fn {free}(x: Ptr<c_void>) needs(&Rust);");
         let _ = writeln!(
             out.rust,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {free}(x: *mut c_void) {{ drop(unsafe {{ Box::from_raw(x.cast::<{}>()) }}) }}",
+            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {free}(x: *mut c_void) {{ {}drop(unsafe {{ Box::from_raw(x.cast::<{}>()) }}) }}",
+            if h.enters { "let _in = enter(); " } else { "" },
             h.rust
         );
         let me = applied(&h.name, &h.keys);
@@ -142,8 +143,7 @@ impl{declared} {of} {{
             }
         }
     }
-    // the compiler has no `Suspend` yet, so only where it is used
-    let suspend = |text: &str| if text.contains("&mut Suspend") { "use std::task::Suspend;\n" } else { "" };
+    let suspend = |text: &str| if text.contains("&mut Suspend") { "use std::thread::Suspend;\n" } else { "" };
     files.insert("src/lib.prvb".into(), {
         let api = if out.api.contains("RefMut<") { API.to_string() } else { API.replace(", RefMut", "") };
         let api = if traits.is_empty() { api.replace("use std::marker::Closed;\n", "") } else { api };
@@ -151,12 +151,19 @@ impl{declared} {of} {{
     });
     // the roots that some function lists by itself
     let roots = |text: &str| {
-        [("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Spawn", "thread"), ("Deadlock", "thread"), ("Suspend", "task")].iter()
+        [("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Spawn", "thread"), ("Deadlock", "thread"), ("Suspend", "thread")].iter()
             .filter(|(r, _)| [",", ")"].iter().any(|end| text.contains(&format!("&{r}{end}")) || text.contains(&format!("&mut {r}{end}"))))
             .map(|(r, of)| format!("use std::{of}::{r};\n")).collect::<String>()
     };
     files.insert("src/raw.prvb".into(), format!("{MADE}{}{RAW}{}}}\n", roots(&out.imports), out.imports));
     files.insert("src/shim.h".into(), out.header);
+    let waits = out.rust.contains("= wait(");
+    if waits {
+        out.rust += WAIT;
+    }
+    if waits || out.rust.contains("enter();") {
+        out.rust += if facts.tokio.is_empty() { ALONE } else { IN_TOKIO };
+    }
     (out.rust, files)
 }
 
@@ -324,11 +331,12 @@ impl Out {
         let mut m = 0;
         let _ = writeln!(
             self.rust,
-            "{}\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {shim}({}){rust_ret} {{ unsafe {{\n{rust_before}    let r = {}({});\n    {}{give}\n}} }}",
+            "{}\n#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {shim}({}){rust_ret} {{ unsafe {{\n{rust_before}    let r = {}({}){};\n    {}{give}\n}} }}",
             f.check.replacen("fn check_", &format!("fn check{id}_"), 1),
             rust.join(", "),
-            f.rust,
+            if f.waits { format!("wait(|| {}", f.rust) } else if f.enters { format!("{{ let _in = enter(); {}", f.rust) } else { f.rust.clone() },
             given.join(", "),
+            if f.waits { ")" } else if f.enters { " }" } else { "" },
             bind(&f.ret, Lang::Rust, "r", &names, &mut m),
         );
         let ret = match &f.ret {
@@ -506,6 +514,37 @@ pub extern \"C\" fn bytes_ptr(p: *mut u8, _: usize) -> *mut u8 { p }
 pub extern \"C\" fn no_bytes() -> *mut u8 { std::ptr::dangling_mut::<u8>() }
 #[unsafe(no_mangle)]
 pub extern \"C\" fn no_value() -> *mut c_void { std::ptr::dangling_mut::<u8>().cast() }
+";
+
+/// How a thread waits for a future: it sleeps until the future says that it
+/// can go on. The future stays on this thread and may borrow from the caller.
+const WAIT: &str = "
+struct Unpark(std::thread::Thread);
+impl std::task::Wake for Unpark {
+    fn wake(self: std::sync::Arc<Self>) { self.0.unpark() }
+}
+fn wait<F: std::future::IntoFuture>(f: impl FnOnce() -> F) -> F::Output {
+    let _in = enter();
+    let mut f = std::pin::pin!(f().into_future());
+    let waker = std::sync::Arc::new(Unpark(std::thread::current())).into();
+    let mut with = std::task::Context::from_waker(&waker);
+    loop {
+        match f.as_mut().poll(&mut with) {
+            std::task::Poll::Ready(x) => return x,
+            std::task::Poll::Pending => std::thread::park(),
+        }
+    }
+}
+";
+const ALONE: &str = "fn enter() {}\n";
+/// Tokio's sockets, timers and tasks need its runtime. The first call starts
+/// one, unless the call comes from inside another.
+const IN_TOKIO: &str = "
+fn enter() -> Option<tokio::runtime::EnterGuard<'static>> {
+    static ONE: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    if tokio::runtime::Handle::try_current().is_ok() { return None }
+    Some(ONE.get_or_init(|| tokio::runtime::Builder::new_multi_thread().enable_all().build().expect(\"Tokio's runtime starts\")).enter())
+}
 ";
 
 const HEADER: &str = "// Printed by rust-bridge. Do not edit.

@@ -54,6 +54,10 @@ pub struct Function {
     pub check: String,
     /// From `#[proverb::needs(..)]`: the permissions, and the reason if there is one.
     pub needs: Option<(Vec<String>, String)>,
+    /// It returns a future, and the call waits for what that gives.
+    pub waits: bool,
+    /// Its crate uses Tokio, so it may start a task or open a socket.
+    pub enters: bool,
 }
 
 pub struct Handle {
@@ -63,6 +67,7 @@ pub struct Handle {
     pub send: bool,
     /// Its destructor may read what it borrows.
     pub drops: bool,
+    pub enters: bool,
     pub lent: BTreeSet<bool>,
     pub functions: Vec<Function>,
 }
@@ -79,6 +84,8 @@ pub struct Facts {
     pub left_out: Vec<String>,
     /// Traits that the program names, whose methods its types get.
     pub traits: BTreeSet<String>,
+    /// Tokio, if it is among the crates, and each crate that uses it.
+    pub tokio: BTreeSet<String>,
 }
 
 pub struct Reader<'a, 'tcx> {
@@ -99,11 +106,11 @@ pub struct Reader<'a, 'tcx> {
 }
 
 impl<'a, 'tcx> Reader<'a, 'tcx> {
-    pub fn new(tcx: TyCtxt<'tcx>, text: &'a str) -> Self {
+    pub fn new(tcx: TyCtxt<'tcx>, text: &'a str, tokio: BTreeSet<String>) -> Self {
         Reader {
             tcx,
             text,
-            facts: Facts::default(),
+            facts: Facts { tokio, ..Facts::default() },
             named: HashMap::new(),
             taken: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -113,6 +120,10 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             crates: HashSet::new(),
             everything: std::env::var_os("RUST_BRIDGE_SURVEY").is_some(),
         }
+    }
+
+    fn in_tokio(&self, name: &str) -> bool {
+        self.facts.tokio.contains(name)
     }
 
     pub fn run(mut self) -> Answer<Facts> {
@@ -465,6 +476,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             ("next", sym::Iterator),
             ("eq", sym::PartialEq),
             ("text", sym::Deref),
+            // a future with a name, such as `JoinHandle<T>`
+            ("wait", sym::future_trait),
         ] {
             if !self.calls(method) || functions.iter().any(|f: &Function| f.name == method) {
                 continue;
@@ -487,6 +500,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             rust: self.rust(t),
             keys: own_keys.iter().map(|(_, k)| k.clone()).collect(),
             send: crosses(sym::Send) && sync,
+            enters: self.in_tokio(self.tcx.crate_name(def.did().krate).as_str()),
             drops: whole.needs_drop(self.tcx, self.env()),
             lent: BTreeSet::new(),
             functions,
@@ -516,6 +530,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             sym::Iterator => self.tcx.get_diagnostic_item(sym::Iterator),
             sym::PartialEq => self.tcx.lang_items().eq_trait(),
             sym::Deref => self.tcx.lang_items().deref_trait(),
+            sym::future_trait => self.tcx.lang_items().future_trait(),
             of => self.tcx.get_diagnostic_item(of),
         }?;
         if !self.implements(id, self.plain(t)) {
@@ -530,6 +545,22 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         };
         let mut args = vec![Arg::Plain(Param { name: "self".into(), form: this(&me), mode })];
         let tcx = self.tcx;
+        if method == "wait" {
+            let out = self.associated(id, t)?;
+            let out = tcx.try_normalize_erasing_regions(self.env(), ty::Unnormalized::new(out)).unwrap_or(out);
+            let ret = match self.form(out) {
+                Ok(x) => x,
+                Err(e) => {
+                    self.facts.left_out.push(format!("{}::wait: {e}", self.short(t)));
+                    return None;
+                }
+            };
+            let path = "std::convert::identity".to_string();
+            let check = self.check(&[t], out, &path, method, &HashMap::new(), true);
+            let args = vec![Arg::Plain(Param { name: "self".into(), form: me, mode: "" })];
+            let needs = Some((vec!["Rust".into(), "Suspend".into()], String::new()));
+            return Some(Function { enters: false, waits: true, name: method.into(), rust: path, args, ret, method: true, check, needs });
+        }
         let (path, ret, out) = match method {
             "clone" => (format!("<{rust} as Clone>::clone"), me.clone(), t),
             "to_string" => {
@@ -560,8 +591,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }
         };
         let by = if lent { Ty::new_mut_ref(tcx, tcx.lifetimes.re_erased, t) } else { Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, t) };
-        let check = self.check(&vec![by; args.len()], out, &path, method, &HashMap::new());
-        Some(Function { name: method.into(), rust: path, args, ret, method: true, check, needs: None })
+        let check = self.check(&vec![by; args.len()], out, &path, method, &HashMap::new(), false);
+        Some(Function { enters: false, waits: false, name: method.into(), rust: path, args, ret, method: true, check, needs: None })
     }
 
     /// The one associated type of an implementation, for these lifetimes.
@@ -711,8 +742,10 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
     ) -> Answer<Function> {
         let tcx = self.tcx;
         let sig = tcx.liberate_late_bound_regions(id, tcx.fn_sig(id).instantiate(tcx, args).skip_norm_wip());
+        // before the next step, which looks through `impl Future`
+        let awaited = self.awaited(sig.output());
         // `<Utc as TimeZone>::Offset` is a type that rustc can name
-        let sig = sig.fold_with(&mut ty::BottomUpFolder {
+        let mut named = ty::BottomUpFolder {
             tcx,
             ty_op: |t| match t.kind() {
                 ty::Alias(..) if free(t).next().is_none() && !t.has_non_region_param() && !t.has_escaping_bound_vars() => {
@@ -722,15 +755,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             },
             lt_op: |r| r,
             ct_op: |c| c,
-        });
+        };
+        let sig = sig.fold_with(&mut named);
+        let awaited = awaited.map(|t| t.fold_with(&mut named));
         if sig.safety().is_unsafe() {
             return Err("`unsafe`, which needs a contract written by hand".into());
         }
-        if tcx.asyncness(id).is_async() {
-            return Err("`async`".into());
-        }
         // A lifetime is a key if a value has it. Otherwise it is a borrow for the call.
-        let output = sig.output();
+        let output = awaited.unwrap_or(sig.output());
         let place = match output.kind() {
             ty::Ref(r, x, _) if x.is_str() || matches!(x.kind(), ty::Slice(_)) => Some(*r),
             _ => None,
@@ -841,8 +873,15 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             }
             None => format!("{path}{own}"),
         };
-        let check = self.check(sig.inputs(), output, &rust, tcx.item_name(id).as_str(), &closures);
-        let needs = self.needs(id);
+        let check = self.check(sig.inputs(), output, &rust, tcx.item_name(id).as_str(), &closures, awaited.is_some());
+        // what waits needs the right to wait, whatever else it says
+        let mut needs = self.needs(id);
+        if awaited.is_some() {
+            let (roots, _) = needs.get_or_insert_with(|| (vec!["Rust".into()], String::new()));
+            if !roots.iter().any(|r| r == "Suspend") {
+                roots.push("Suspend".into());
+            }
+        }
         if let Some((roots, _)) = &needs
             && !roots.iter().any(|r| r == "Rust")
         {
@@ -853,7 +892,35 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 self.facts.wrong.push(format!("`{path}` returns a value that Proverb keeps on Rust's heap, so it needs `Heap` and `Abort` too"));
             }
         }
-        Ok(Function { name: clean(name), rust, args: out, ret, method, check, needs })
+        let enters = self.in_tokio(tcx.crate_name(id.krate).as_str());
+        Ok(Function { enters, waits: awaited.is_some(), name: clean(name), rust, args: out, ret, method, check, needs })
+    }
+
+    /// What `.await` gives, if a function returns a future: an `async fn`, an
+    /// `impl Future`, or a boxed one.
+    fn awaited(&self, t: Ty<'tcx>) -> Option<Ty<'tcx>> {
+        let tcx = self.tcx;
+        let gives = tcx.lang_items().future_output()?;
+        match t.kind() {
+            ty::Alias(..) => {
+                let (of, args) = opaque(tcx, t)?;
+                tcx.explicit_item_bounds(of).iter_instantiated_copied(tcx, args).find_map(|b| {
+                    let p = b.skip_norm_wip().0.as_projection_clause()?.skip_binder();
+                    (p.def_id() == gives).then(|| p.term.expect_type())
+                })
+            }
+            ty::Adt(_, args) if t.is_box() || tcx.lang_items().pin_type() == t.ty_adt_def().map(|d| d.did()) => {
+                let inside = args.type_at(0);
+                match inside.kind() {
+                    ty::Dynamic(bounds, ..) => bounds.projection_bounds().find_map(|p| {
+                        let p = p.skip_binder();
+                        (p.def_id == gives).then(|| p.term.expect_type())
+                    }),
+                    _ => self.awaited(inside),
+                }
+            }
+            _ => None,
+        }
     }
 
     /// What `#[proverb::needs(..)]` left in the function's documentation.
@@ -879,7 +946,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
     /// What Proverb is told about lifetimes, as a function in safe Rust that
     /// makes the same call. It is never called: rustc accepts it only if what
     /// Proverb is told is true. A borrow for the call has a lifetime of its own.
-    fn check(&self, inputs: &[Ty<'tcx>], output: Ty<'tcx>, rust: &str, name: &str, closures: &HashMap<u32, (bool, Vec<Ty<'tcx>>, Ty<'tcx>)>) -> String {
+    fn check(&self, inputs: &[Ty<'tcx>], output: Ty<'tcx>, rust: &str, name: &str, closures: &HashMap<u32, (bool, Vec<Ty<'tcx>>, Ty<'tcx>)>, waits: bool) -> String {
         let tcx = self.tcx;
         let returned: Vec<_> = free(output).collect();
         let mut names: Vec<String> = Vec::new();
@@ -921,7 +988,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let ret = write(output);
         let given: Vec<_> = (0..inputs.len()).map(|i| format!("a{i}")).collect();
         let call = rust.replace("'static", "'_");
-        format!("fn check_{}<{}>({}) -> {ret} {{ {call}({}) }}", name, names.join(", "), params.join(", "), given.join(", "))
+        let (start, end) = if waits { ("async ", ".await") } else { ("", "") };
+        format!("{start}fn check_{}<{}>({}) -> {ret} {{ {call}({}){end} }}", name, names.join(", "), params.join(", "), given.join(", "))
     }
 
     /// `FnMut(&A) -> B`: whether it may change what it captures, `A`s and `B`.
@@ -982,6 +1050,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         }
         Ok(out)
     }
+}
+
+/// The type that `impl Trait` stands for, if `t` is one.
+fn opaque<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<(DefId, GenericArgs<'tcx>)> {
+    let ty::Alias(_, a) = t.kind() else { return None };
+    let ty::AliasTyKind::Opaque { def_id } = a.kind else { return None };
+    let _ = tcx;
+    Some((def_id, a.args))
 }
 
 /// The references to Rust values that a result holds.

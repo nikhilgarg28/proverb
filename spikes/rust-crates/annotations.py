@@ -75,10 +75,10 @@ def run(case):
 
 with ThreadPoolExecutor(4) as pool:
     done = list(pool.map(run, CASES.items()))
-# Proverb's compiler has no `Suspend` yet, so this only looks at the declaration
+# this only looks at the declaration; waits/ runs some
 run(("suspend", ("", "use rust::nap;\n" + MAIN % "    nap();", None)))
 printed = "".join(p.read_text() for p in (work / "annotations/suspend/rust/src").glob("*.prvb"))
-right = "needs(&Rust, &mut Suspend)" in printed and "use std::task::Suspend;" in printed
+right = "needs(&Rust, &mut Suspend)" in printed and "use std::thread::Suspend;" in printed
 done.append((right, f"{'right' if right else 'WRONG'} suspend, as printed"))
 print("\n".join(line for _, line in done))
 sys.exit(not all(right for right, _ in done))
