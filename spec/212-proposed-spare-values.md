@@ -49,8 +49,8 @@ struct's proof fields, also where the struct has a `repr`. A component of a
 tuple or of a variant gets none this way. The declared type of `f` is an
 integer type, or a type parameter whose argument is one. A proof field whose
 type is written `@(P)` is read as it is written, and nothing is unfolded or
-searched for. Parentheses never matter, an alias or a known associated
-type is the type that it stands for, and a member is meant however its path is written.
+searched for. Parentheses never matter, an alias, or an associated
+type that is known where the struct is declared, is the type that it stands for, and a member is meant however its path is written.
 
 - `A && B` is read as `A` and as `B`, and a chain of comparisons
   (`ops.compare.chain`) as its comparisons.
@@ -70,8 +70,9 @@ A *bound* is one of these, and nothing else is one:
 - `-` before a bound, and `+`, `-`, `*`, `/`, `%` or `<<` between two bounds;
 - `T::zero_value()` of `std::num::Zeroable`, where `T` is the declared type of `f`. It is 0.
 
-A bound has the value that it has in the proposition, where nothing
-overflows and `a / 0` is 0 (`logic.ops.total`). So it may lie outside the type
+Each operator in a bound means what it means in the proposition. There nothing
+overflows, `a / 0` is 0 (`logic.ops.total`), and on `Nat`, the model of the
+unsigned types, `5 - 10` is 0. Only the results are compared as integers. A bound may lie outside the type
 of `f`. If its absolute value, or that of a part of it, is over 2^128, the
 comparison is not read. Neither is it if a shift in the bound is by more than
 128, whatever is shifted, so no such shift is computed. While a const parameter
@@ -110,7 +111,8 @@ proofs with the declaration. For a field whose type is a type parameter, there
 is a list for each integer type that meets the parameter's bounds, and the one
 for the argument counts. With any other argument there is none.
 
-The kernel works out the spare values itself. A value of the field's type is
+The kernel works out the spare values itself, from the same term that the proof
+is about. A value of the field's type is
 ruled out if it fails a condition, and the run is chosen as in
 `layout.spare.read`. At arguments for which a bound is over the limit
 of that rule, its condition is ignored. A field of an integer type without conditions
