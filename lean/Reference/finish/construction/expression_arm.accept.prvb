@@ -1,0 +1,11 @@
+enum E {
+    C(u32),
+    Empty,
+}
+
+fn f(e: E) -> u32 {
+    match e {
+        E::C(h) => h,
+        E::Empty => 0,
+    }
+}

@@ -760,14 +760,26 @@ fn prelude_row(row: &str) -> Option<(Names, bool)> {
 }
 
 /// The rows that `chapter`, which states the rules of an RFC until they are
-/// built, says the table of `mod.prelude` gains, each in quotes.
+/// built, says the table of `mod.prelude` gains, each in quotes, and the
+/// names that its table of revised rules says are declared in a module,
+/// "`Static` is declared in `std::mem`".
 fn prelude_gains(chapter: &str) -> Names {
+    let revised = chapter
+        .lines()
+        .filter(|l| l.starts_with("| `mod.prelude`"))
+        .flat_map(|l| l.split([';', '|']))
+        .filter_map(|part| {
+            let (name, rest) = part.trim().split_once("` is declared in `std::")?;
+            let (module, _) = rest.split_once('`')?;
+            Some((name.strip_prefix('`')?.to_string(), module.to_string()))
+        });
     chapter
         .split("\n\n")
         .filter(|p| p.starts_with("`mod.prelude`"))
         .flat_map(|p| p.split('"').skip(1).step_by(2))
         .filter_map(prelude_row)
         .flat_map(|(names, _)| names)
+        .chain(revised)
         .collect()
 }
 
@@ -941,6 +953,9 @@ fn a_chapter_says_what_the_prelude_gains() {
         prelude_gains(chapter),
         Names::from([name("check"), name("compute")])
     );
+    let chapter = "# 9. Proposed: x (RFC 0009)\n\n| `mod.prelude`, `mod.x` | The prelude gains \
+        `check` and `other`; `check` is declared in `std::proof` and is known |\n";
+    assert_eq!(prelude_gains(chapter), Names::from([name("check")]));
 }
 
 #[test]
