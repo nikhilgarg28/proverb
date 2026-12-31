@@ -291,6 +291,19 @@ private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
     IRRun.stuck "inconsistent synthetic pointer"
   IRRun.writeImage a (← IRRun.readImage b bytes)
 
+-- The tags of `= -1` and `= 5`, stored as the declared integer and read
+-- back as the variants they stand for.
+private def negativeTag (word bits : Nat) (signed : Bool) : Bool :=
+  let ir : Erase.IProgram := {
+    word, statics := [], structs := [], functions := []
+    enums := [("Sign", [("Neg", []), ("Five", [])])]
+    tags := [("Sign", .int bits signed)], tagValues := [("Sign", [2 ^ bits - 1, 5])] }
+  [0, 1].all fun v =>
+    let back : IRRun.M Nat := do IRRun.variantOf ir (.enum "Sign") (← IRRun.enumImage ir "Sign" v [])
+    match back {fuel := 100} with
+    | .ok (w, _) => w == v
+    | _ => false
+
 -- Rounding is internal to System. The client gets exactly nine bytes
 -- and authority to return one live allocation at its base.
 private def systemCycle (word trial : Nat) : IRRun.M Unit := do
@@ -505,7 +518,7 @@ private def textChecks (base : Program) : Bool :=
   let byte := intTy 8 false
   let accepts := fun (bytes : List Nat) =>
     let xs := bytes.foldr (fun b rest =>
-      apps (c "List.Cons") [byte, intConst (Int.ofNat b) 8 false, rest]) (KTm.app (c "List.Nil") byte)
+      apps (c "List.Cons" [1]) [byte, intConst (Int.ofNat b) 8 false, rest]) (KTm.app (c "List.Nil" [1]) byte)
     (check base [] (refl (c "Nat") (.nat 0)) (.ty (textValid xs))).isOk
   let good := [[], [65], [0xc2, 0x80], [0xe0, 0xa0, 0x80], [0xf4, 0x8f, 0xbf, 0xbf]]
   let bad := [[0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe0, 0xaf], [0x80]]
@@ -628,6 +641,9 @@ def main (args : List String) : IO UInt32 := do
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"
+    bad := bad + 1
+  unless [8, 16, 32, 64].all fun bits => negativeTag 64 bits true && negativeTag 32 bits false do
+    IO.println "FAIL the variant of a negative tag"
     bad := bad + 1
   unless emptyChecks 32 && emptyChecks 64 &&
       (syntheticRange base 0 {fuel := 100} matches .ok _) &&

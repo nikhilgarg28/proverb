@@ -1655,8 +1655,8 @@ partial def itype : RTy → RM (Option IType)
         if P.enums.any (fun d => d.name == n && d.union) then
           modify fun r => { r with untagged := r.untagged ++ [name] }
         if let some d := P.enums.find? (·.name == n) then
-          if let some (.int w ..) := d.tag then
-            let tag ← needed (← itype (.int w false))
+          if let some t := d.tag then
+            let tag ← needed (← itype (← liftM (rty P t)))
             modify fun r => { r with tags := r.tags ++ [(name, tag)], tagValues := r.tagValues ++ [(name, d.tagValues)] }
         let vs ← liftM (enumVariants P ty)
         let mut variants := []

@@ -372,8 +372,11 @@ def variantOf (P : IProgram) (t : IType) (img : Image) : M Nat := do
     let .ptr b off ← scalarAs P (.ptr .unit) (img.extract 0 (ptrBytes P)) | stuck "a case on a value with no pointer"
     pure (if ← isNull ⟨b, off⟩ then none_ else 1 - none_)
   | none =>
+    -- `tagValues` holds bit patterns, so a signed tag is read by its bits.
     let ty := match t with
-      | .enum n => (P.tags.lookup n).getD .u32
+      | .enum n => match P.tags.lookup n with
+        | some (.int w _) => .int w false
+        | _ => .u32
       | _ => .u32
     let .int tag ← scalarAs P ty (img.extract 0 (← size P ty)) | stuck "a case on a value with no tag"
     if let .enum n := t then
