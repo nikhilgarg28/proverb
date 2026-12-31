@@ -115,7 +115,14 @@ impl Promises<'_> {
             ("root.abort", "The program may be ended"),
             ("root.heap", "Memory may be allocated and freed"),
             ("root.globals", "The library's global variables may be used"),
+            ("suspend", "The thread may wait"),
         ];
+        if let Kind::Adt(id, _) = self.sigs.interner.global_kind(ty)
+            && self.is(id, "current")
+        {
+            // `foreign.caller`, 5: the thread ids of the signature are its own
+            return "A thread id that the function names is that of the thread that makes the call: what was given out for it is used on that thread only.".into();
+        }
         if let Kind::Adt(id, _) = self.sigs.interner.global_kind(ty)
             && let Some((_, may)) = root.iter().find(|(lang, _)| self.is(id, lang))
         {
