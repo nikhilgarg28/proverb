@@ -3426,10 +3426,12 @@ def classCases : List TraitCase :=
     met "a struct's bound met by an implementation for types with Discard" .bool "ok",
     met "a struct's bound met by an implementation at a linear type" linTok no,
     within "a hidden type that isn't Copy as a struct's argument" (anyOf "Twice" {}) no,
-    local_ "a hidden type as a struct's argument" (anyOf "Hold" {}) "ok",
+    local_ "a hidden type as a struct's argument" (anyOf "Behind" {}) "ok",
     within "a hidden type that may be linear as a struct's argument" (anyOf "Hold" { maybeLinear := true }) no,
     local_ "a variable of a struct whose argument is Copy" (s1 "Twice" .bool) "ok",
     local_ "a variable of a struct whose argument isn't Copy" (s1 "Twice" tok) no,
+    { local_ "a second variable, of a struct whose argument isn't Copy" (s1 "Twice" tok) no with
+      body := .var "y" .bool (.var "x" (s1 "Twice" tok) (retBool true)) },
     keeps "a member's struct at Self, whose default asks Self for Discard" (some false) "ok",
     keeps "a member's struct at Self, whose default asks nothing of Self" (some true) no,
     keeps "a member's struct at Self, with no default" none no,

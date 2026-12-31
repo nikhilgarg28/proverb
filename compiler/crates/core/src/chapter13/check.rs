@@ -4506,16 +4506,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         Written::Const(_) => Ok(()),
                     };
                 });
-                ok?;
+                ok.map_err(|e| in_rest(e, n))?;
             }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
                 Ok(None) => return Ok(()),
-                Err(e) => {
-                    let mut e = e.here();
-                    e.path[0] += n;
-                    return Err(e);
-                }
+                Err(e) => return Err(in_rest(e, n)),
             }
         }
     }
@@ -9641,6 +9637,13 @@ fn check_foreign(k: &Kernel<'_>, st: &mut Store, sig: &FnSig) -> Chk<()> {
         }
     }
     Ok(())
+}
+
+/// An error of statement `n` of a chain, located in the chain.
+fn in_rest(e: CoreError, n: u32) -> CoreError {
+    let mut e = e.here();
+    e.path[0] += n;
+    e
 }
 
 /// A dependent type argument in a signature can refer to the preceding
