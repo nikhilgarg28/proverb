@@ -50,6 +50,7 @@ import Proverb.CoreSpec.ValueParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.ConstOrder
+import Proverb.CoreSpec.ConstAtLitmus
 import Proverb.CoreSpec.InstanceLitmus
 import Proverb.CoreSpec.Export
 import Proverb.CoreSpec.Print
@@ -127,6 +128,7 @@ def main (args : List String) : IO UInt32 := do
         ++ CoreSpec.Kernel.MemRunLitmus.programs base
         ++ CoreSpec.Kernel.ConstParamLitmus.programs base
         ++ CoreSpec.Kernel.ValueParamLitmus.programs base
+        ++ CoreSpec.Kernel.ConstAtLitmus.programs base
         ++ CoreSpec.Kernel.MemBlockLitmus.programs base
         ++ CoreSpec.Kernel.StaticMutLitmus.programs base
         ++ CoreSpec.Kernel.AtomicLitmus.programs base
