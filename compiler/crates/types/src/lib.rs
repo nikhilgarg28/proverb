@@ -2949,7 +2949,8 @@ fn literal_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
 
 /// Whether a type has no runtime representation (`types.class.phantom`):
 /// `()`, a logical type, a proof, a snapshot, `!`, a tuple or array of
-/// such types, a logical declaration or one that derives `Phantom`.
+/// such types, a logical declaration or one that derives `Phantom`, and a
+/// parameter or an associated type with that bound.
 /// `None`: not known here.
 pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> {
     let i = &sigs.interner;
@@ -2963,10 +2964,13 @@ pub fn phantom(sigs: &Sigs, generics: &[items::Generic], t: Ty) -> Option<bool> 
             .try_fold(true, |all, c| c.map(|c| all && c)),
         Kind::Array(e, _) => phantom(sigs, generics, e),
         Kind::Associated(tr, ..) if Some(tr) == sigs.model_trait => Some(true),
+        Kind::Associated(tr, member, ..) => (sigs.traits.get(&tr)?.associated.iter())
+            .find(|a| a.token == member)
+            .map(|a| a.logical || a.phantom),
         Kind::Adt(id, _) => sigs.adts.get(&id).map(|a| a.logical || a.phantom),
         Kind::Param(p) => generics
             .get(p as usize)
-            .map(|g| g.logical || g.kind == items::GenericKind::Logical),
+            .map(|g| g.logical || g.phantom || g.kind == items::GenericKind::Logical),
         Kind::Unknown | Kind::Error | Kind::Var(_) => None,
         _ => Some(false),
     }
@@ -3690,6 +3694,8 @@ fn associated_classes(
                     discard: declared.discard,
                     send: declared.send,
                     literal: false,
+                    phantom: declared.phantom,
+                    logical: declared.logical,
                 },
             );
             // what the trait solver cannot represent is left to the core
@@ -3703,6 +3709,10 @@ fn associated_classes(
                 Ok(Some(queries::Class::Send)) => Some((
                     "has to stay on one thread",
                     format!("`{name}` is not declared `?Send`"),
+                )),
+                Ok(Some(queries::Class::Phantom)) => Some((
+                    "has a runtime representation",
+                    format!("`{name}` is declared `Phantom`"),
                 )),
                 Ok(None | Some(queries::Class::Literal)) | Err(_) => None,
             };

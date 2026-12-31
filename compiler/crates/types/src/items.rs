@@ -64,6 +64,10 @@ pub struct Generic {
     /// `T: Literal` (`types.class.literal`)
     #[serde(default)]
     pub literal: bool,
+    /// `T: Phantom`: a value of it has no runtime representation
+    /// (`types.class.phantom`)
+    #[serde(default)]
+    pub phantom: bool,
     pub bound_nodes: Vec<u32>,
     /// The default written after `=` (`gen.param.default`), a node of the
     /// declaring file.
@@ -256,6 +260,9 @@ pub struct AssociatedSig {
     pub send: bool,
     /// The declaration supplies an erased type in its checked logical witness.
     pub logical: bool,
+    /// declared `Phantom` (`types.class.phantom`)
+    #[serde(default)]
+    pub phantom: bool,
     /// The member's own logical parameters, `type Bound<p: Prop>`.
     #[serde(default)]
     pub indices: Vec<LogicalIndex>,
@@ -2993,6 +3000,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
             let mut discard = true;
             let mut send = true;
             let mut logical = false;
+            let mut phantom = false;
             let nodes = member
                 .child(K::Bounds)
                 .into_iter()
@@ -3012,6 +3020,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                     Some("Discard") if bound.child(K::Question).is_some() => discard = false,
                     Some("Send") if bound.child(K::Question).is_some() => send = false,
                     Some("Logical") => logical = true,
+                    Some("Phantom") => phantom = true,
                     _ => {}
                 }
             }
@@ -3087,6 +3096,7 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 discard,
                 send,
                 logical,
+                phantom,
                 indexed: member.child(K::Generics).is_some() || member.child(K::Params).is_some(),
                 bounds,
                 value,
@@ -4015,6 +4025,7 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
             copy: false,
             logical: false,
             literal: false,
+            phantom: false,
             bound_nodes: written.iter().map(|b| b.index()).collect(),
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
@@ -4054,6 +4065,8 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
                             generic.logical = true;
                         } else if std == "Literal" {
                             generic.literal = true;
+                        } else if std == "Phantom" && !question {
+                            generic.phantom = true;
                         } else if std == "Closed" {
                             generic.closed = true;
                         }
@@ -4122,6 +4135,7 @@ fn where_classes(
             }
             (Some((_, g)), "Discard") => g.maybe_linear = false,
             (Some((_, g)), "Send") => g.maybe_local = false,
+            (Some((_, g)), "Phantom") => g.phantom = true,
             _ => {}
         }
     }
@@ -4223,6 +4237,7 @@ pub(crate) fn self_generic(local: bool) -> Generic {
         copy: false,
         logical: false,
         literal: false,
+        phantom: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -5542,6 +5557,7 @@ fn interface(
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
         literal: false,
+        phantom: false,
         bound_nodes: vec![],
         default: None,
         in_contract: false,

@@ -457,6 +457,9 @@ pub struct Env {
     /// Each trait's associated types declared `Copy`, by the trait's Core
     /// name (`gen.assoc.copy`): a value of one is copied, not moved.
     pub copy_assocs: LayeredMap<String, Vec<String>>,
+    /// Those declared `Phantom` (`types.class.phantom`), in the same way.
+    #[serde(default)]
+    pub phantom_assocs: LayeredMap<String, Vec<String>>,
     /// The associated types each trait declares `Logical`, by the trait's
     /// path.
     #[serde(default)]
@@ -705,6 +708,7 @@ impl Env {
         self.indexed_assocs.freeze();
         self.refused_supers.freeze();
         self.copy_assocs.freeze();
+        self.phantom_assocs.freeze();
         self.logical_assocs.freeze();
         self.bound.freeze();
         self.snap_shapes.freeze();
@@ -1616,6 +1620,7 @@ impl Env {
             indexed_assocs: LayeredMap::new(),
             refused_supers: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
+            phantom_assocs: LayeredMap::new(),
             logical_assocs: LayeredMap::new(),
             snap_shapes: LayeredMap::new(),
             snaps: LayeredVec::new(),
@@ -1928,6 +1933,14 @@ impl Env {
                             .cloned()
                             .unwrap_or_else(|| path.to_string());
                         env.copy_assocs.insert(name, copy);
+                    }
+                    let phantom: Vec<String> = (tr.assoc_decls.iter())
+                        .filter(|a| a.phantom)
+                        .map(|a| a.name.clone())
+                        .collect();
+                    if !phantom.is_empty() {
+                        let name = (env.bound.get(path).cloned()).unwrap_or_else(|| path.into());
+                        env.phantom_assocs.insert(name, phantom);
                     }
                 }
                 t::DeclKind::Struct(s) => {
@@ -2673,7 +2686,10 @@ impl Env {
         ask(&c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
-            traits: &self.copy_assocs,
+            traits: &c::kernel::ClassTables {
+                copy: &self.copy_assocs,
+                phantom: &self.phantom_assocs,
+            },
             scope,
             norm: &|t: &c::Ty| at_binding(scope, t).clone(),
             part: &|_, types, _, t| t.subst_types(types),
@@ -4102,6 +4118,12 @@ fn elaborate_with_reads(
                     .assoc_decls
                     .iter()
                     .filter(|a| a.copy)
+                    .map(|a| (&a.name).into())
+                    .collect(),
+                phantom_assocs: tr
+                    .assoc_decls
+                    .iter()
+                    .filter(|a| a.phantom)
                     .map(|a| (&a.name).into())
                     .collect(),
                 // an associated type's own logical parameters (`gen.assoc`)
@@ -9340,7 +9362,7 @@ impl Types<'_> {
                     maybe_linear: p.maybe_linear,
                     maybe_local: p.maybe_local,
                     copy: p.copy,
-                    phantom: false,
+                    phantom: p.phantom,
                     maybe_foreign: p.maybe_foreign,
                 })
             })

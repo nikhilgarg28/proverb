@@ -3087,10 +3087,29 @@ def dropCases : List TraitCase :=
     { name, traits := [copying], sig := concreteSig, body := getOf pair "p", expect
       structs := [{ name := "Ticket", fields := [("id", u8)] }]
       impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
+  -- `fn main<T: Family>(x: T::Out) -> T::Out { keep<T::Out>(x) }` for
+  -- `fn keep<U: Phantom>(x: U) -> U { x }` (`types.class.phantom`)
+  let keepOut (name : String) (familyDecl : TraitDecl) (expect : String) : TraitCase :=
+    { name, traits := [familyDecl], expect
+      fns := [("pair_get", pairGetSig),
+              ("keep", { typeParams := [{ name := "U", phantom := true }], params := [("x", .val, .param "U")], ret := .owned (.param "U") })]
+      bodies := [("pair_get", pairGetBody), ("keep", .ret (.move (loc "x")) [])]
+      sig := { typeParams := [{ name := "T", bounds := ["Family"] }], params := [("x", .val, out)], ret := .owned out }
+      body := .var "r" out (.assign (loc "r") (.call { callee := .fn "keep", types := [out] } [.val (.move (loc "x"))] [] [] [])
+        (.ret (.move (loc "r")) [])) }
+  let supplyPhantom (name : String) (value : Ty) (expect : String) : TraitCase :=
+    { name, traits := [{ family false with phantomAssocs := ["Out"] }], sig := concreteSig, body := getOf pair "p", expect
+      impls := [flagImpl, { ty := .bool, trait := "Family", witness := star, assocTys := [("Out", value)] }] }
   [ copyOut "a projected type declared Copy is copied" copying "ok",
     copyOut "a projected type not declared Copy is not copied" (family false) "core.check.copy",
     supplyCopy "an associated value declared Copy that is Copy" .bool "ok",
     supplyCopy "an associated value declared Copy that is not" (.named "Ticket" [] [] []) "core.check.trait",
+    supplyPhantom "an associated value declared Phantom that is Phantom" (.tuple []) "ok",
+    supplyPhantom "an associated value declared Phantom that is not" u8 "core.check.trait",
+    keepOut "a projected type declared Phantom where Phantom is asked" { family false with phantomAssocs := ["Out"] } "ok",
+    keepOut "a projected type not declared Phantom where Phantom is asked" (family false) "types.class.phantom",
+    { copyOut "a Phantom mark for an associated type the trait lacks" copying "core.check.trait" with
+      traits := [{ copying with phantomAssocs := ["Oot"] }] },
     callOut "a member called at a projected type carrying its bound" bounded "ok",
     callOut "a member called at a projected type with no declared bound" (family false) "core.check.evidence",
     supply "an associated value meeting its bound" pair "ok",
@@ -3511,7 +3530,9 @@ def permStructCases : List TraitCase :=
     { name := "an enum declared Phantom with two variants", sig := {}, body := unitBody,
       expect := "types.class.phantom", enums := [one [("A", []), ("B", [])]] },
     { name := "a union declared Phantom", sig := {}, body := unitBody,
-      expect := "types.class.phantom", enums := [one [("Only", [])] (union := true)] },
+      expect := "ok", enums := [one [("Here", [.tuple []]), ("Away", [])] (union := true)] },
+    { name := "a union declared Phantom with a runtime payload", sig := {}, body := unitBody,
+      expect := "types.class.phantom", enums := [one [("Here", [u8]), ("Away", [])] (union := true)] },
     { name := "an enum declared Phantom with a runtime payload", sig := {}, body := unitBody,
       expect := "types.class.phantom", enums := [one [("Only", [u8])]] },
     keepCase "a parameter bounded Phantom at ()" (.tuple []) .unit "ok",

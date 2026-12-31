@@ -335,6 +335,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         copy: false,
         logical: false,
         literal: false,
+        phantom: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -391,6 +392,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             maybe_linear: !a.discard,
             maybe_local: !a.send,
             logical: a.logical,
+            phantom: a.phantom,
             bounds,
         });
     }
@@ -2555,6 +2557,7 @@ impl<'a> Emit<'a> {
                     maybe_local: true,
                     copy: false,
                     logical: false,
+                    phantom: false,
                     closed: false,
                     maybe_foreign: false,
                     r#const: false,
@@ -3272,6 +3275,7 @@ impl<'a> Emit<'a> {
                 maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
+                phantom: declared.is_some_and(|a| a.phantom),
                 closed: false,
                 maybe_foreign: false,
                 r#const: false,
@@ -3323,6 +3327,7 @@ impl<'a> Emit<'a> {
                 maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
+                phantom: g.phantom,
                 closed: g.closed,
                 maybe_foreign: self_ty
                     .is_some_and(|t| crate::objects::may_stand_for(self.sigs, t, i as u32)),

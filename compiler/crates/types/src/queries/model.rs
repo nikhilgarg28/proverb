@@ -226,6 +226,7 @@ pub enum Class {
     Discard,
     Send,
     Literal,
+    Phantom,
 }
 impl Class {
     pub fn name(self) -> &'static str {
@@ -234,6 +235,7 @@ impl Class {
             Class::Discard => "Discard",
             Class::Send => "Send",
             Class::Literal => "Literal",
+            Class::Phantom => "Phantom",
         }
     }
 }
@@ -246,6 +248,11 @@ pub struct Asked {
     /// not marked `?Send`
     pub send: bool,
     pub literal: bool,
+    /// no runtime representation (`types.class.phantom`)
+    pub phantom: bool,
+    /// It stands for a logical type, which has none either. What asks for
+    /// that is checked where the type is written, so it is only known here.
+    pub logical: bool,
 }
 
 /// An associated type that a trait declares, with its own logical
@@ -328,6 +335,9 @@ pub struct DataDecl {
     /// Declared `Literal`, which each of its fields must be too
     /// (`types.class.literal`).
     pub literal: bool,
+    /// Declared `Phantom`, or logical: no runtime representation, which its
+    /// declaration is checked for (`types.class.phantom`).
+    pub phantom: bool,
     /// It reaches `OneThread` in every instance (`types.class.send`).
     pub one_thread: bool,
     /// Those of its parameters, and the associated types of what it is

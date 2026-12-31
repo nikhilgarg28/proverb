@@ -2394,6 +2394,9 @@ pub struct TraitDecl {
     /// Associated types declared `Copy` (`gen.assoc.copy`).
     #[serde(default, skip_serializing_if = "terms::omit_empty")]
     pub copy_assocs: Vec<Name>,
+    /// Associated types declared `Phantom` (`types.class.phantom`).
+    #[serde(default, skip_serializing_if = "terms::omit_empty")]
+    pub phantom_assocs: Vec<Name>,
     /// Associated types that stand for permissions that a member borrows, so
     /// an implementation may define one as a `Merged`
     /// (`gen.trait.perm.modes`). A place of one is only lent

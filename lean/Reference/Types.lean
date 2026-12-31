@@ -1122,7 +1122,7 @@ def genericsOf (w : World) (fi : Nat) (n : Nat) : Array Generic :=
       | some (.loc d "generic") => if d != generic.decl then #[] else
         (((f.child pred "Bounds").map f.nodes).getD #[]).filter fun b =>
           match ((f.child b "PathType").bind (fun p => (segments f p).1.back?)).bind (tf.names[·]?) with
-          | some (.builtin _ c) | some (.planned _ c) => ["Copy", "Discard", "Send"].contains c
+          | some (.builtin _ c) | some (.planned _ c) => ["Copy", "Discard", "Send", "Phantom"].contains c
           | _ => false
       | _ => #[]
     { generic with kind := if generic.kind == .const then (if isUsize then .const else .other)

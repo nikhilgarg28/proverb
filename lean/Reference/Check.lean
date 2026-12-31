@@ -9774,9 +9774,14 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         | some (.builtin _ "Send") | some (.planned _ "Send") =>
           if ttf.src.has b "Question" then send := false
         | _ => pure ()
-      if !copy && !discard && !send then continue
       let sc : TyScope := {file := i.file, generics := i.generics, selfTy := some i.application.receiver}
       let ty := readTy w sc v
+      -- declared `Phantom`: its value has no runtime representation
+      if Queries.namesClass w tfi (((ttf.src.child d "Bounds").map ttf.src.nodes).getD #[]) "Phantom" &&
+          Queries.phantomType w (Queries.phantomParams w sc) ty == some false then
+        out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
+        continue
+      if !copy && !discard && !send then continue
       -- a value with logical type indices, as `Alive(k)`, is not
       -- represented here, as a function's signature with one is not
       if hasLogicalIndices w ty then
