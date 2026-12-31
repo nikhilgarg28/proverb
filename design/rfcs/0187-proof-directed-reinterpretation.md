@@ -237,9 +237,10 @@ who wants to prevent this keeps a field private or adds a marker field.
 A view of a slice keeps its number of elements. When the elements have
 bytes, the length in bytes decides it. When they have none, or the size is
 unknown, both element types must hold equally many parts. The count goes
-through arrays and every transparent field. An unknown type ends it and must
-be the same on both sides. A union with one
-payload of one field, such as `Slot<T>`, counts as that payload.
+through arrays and every transparent field. An array of length 0 ends the
+count and is one part. So does an unknown type, which must be the same on
+both sides. A union with one payload of one field, such as `Slot<T>`,
+counts as that payload.
 
 ### Loans and restoration
 
