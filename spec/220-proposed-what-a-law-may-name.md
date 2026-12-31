@@ -1,7 +1,7 @@
 # 220. Proposed: what a law may name (RFC 0220)
 
 **This chapter is from [RFC 0220](../design/rfcs/0220-what-a-law-may-name.md), which Nikhil
-accepted on 2026-12-31. It is not built on main yet.**
+accepted on 2026-12-31.**
 
 `core.check.trait`, revised in one point: a trait's interface is a family over more than the model
 types named there. The trait lists the types whose snapshots or models its laws name, each `Self`, a type parameter of the
