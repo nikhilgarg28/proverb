@@ -6375,8 +6375,34 @@ def Impl.overlaps (i j : Impl) : Bool :=
   let jHead := (j.ty :: j.args).map (·.subst ren id id)
   i.trait == j.trait && (unifyTys vars [] (i.ty :: i.args) jHead).isSome
 
+/-- Which of a signature's type parameters, generic parameters and `gives`
+entries are `Closed`, in order, after the first `types` type parameters and
+`generic` generic parameters. A call through a trait checks the marks of the
+member, not those of the function it runs. -/
+def closedMarks (s : FnSig KTm KTy) (types generic : Nat := 0) : List Bool :=
+  ((s.typeParams.drop types).map (·.name) ++ (s.generic.drop generic ++ s.gives).map (·.1)).map
+    s.closed.contains
+
+/-- Two bounds are the same up to conversion of their types and indices. -/
+def sameBound (P : Program) (L : List (String × KTy)) (b c : Bound) : Bool :=
+  let all {α : Type} (same : α → α → Bool) (xs ys : List α) :=
+    xs.length == ys.length && (xs.zip ys).all fun (x, y) => same x y
+  b.trait == c.trait && all (convTyIn P L) b.args c.args &&
+    all (fun x y => accepted (sameIn P L x y)) b.indices c.indices &&
+    b.bindings.length == c.bindings.length && b.bindings.all fun (n, T) =>
+      c.bindings.any fun (m, U) => n == m && convTyIn P L T U
+
+/-- Every type that meets the classes and bounds of `r` meets those of `q`.
+The order of the bounds has no meaning. -/
+def asksNoMore (P : Program) (L : List (String × KTy)) (q r : TyParam) : Bool :=
+  (!q.copy || r.copy) && (!q.phantom || r.phantom) &&
+    (q.maybeLinear || !r.maybeLinear) && (q.maybeLocal || !r.maybeLocal) &&
+    (q.maybeForeign || !r.maybeForeign) && (q.anyLevel || !r.anyLevel) &&
+    q.bounds.all fun b => r.bounds.any (sameBound P L b)
+
 /-- A signature's logical entries match another's (`core.check.trait`): the
-generic parameters, the `needs` entries and the `gives` entries pairwise,
+type parameters by what they ask of their arguments, and the generic
+parameters, the `needs` entries and the `gives` entries pairwise,
 each kernel-convertible to the other's under what comes before it in `sig`.
 A `needs` entry sees the generic parameters, the parameters' snapshots and
 the earlier entries; a `gives` entry also sees the result's snapshot, the
@@ -6390,6 +6416,7 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
   unless sig.generic.length == other.generic.length && sig.needs.length == other.needs.length
       && sig.gives.length == other.gives.length do
     return false
+  unless closedMarks sig == closedMarks other do return false
   -- `lead`: an implementation's indices, in scope
   let mut L : List (String × KTy) := lead
   -- Compare in the implementation's context. Each entry binds only
@@ -6399,6 +6426,13 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless conv L g.2 (h.2.subst rename) do return false
     L := L ++ [g]
     rename := (h.1, .var g.1) :: rename
+  -- a bound may name the logical parameters
+  for (q, r) in sig.typeParams.zip other.typeParams do
+    let r := { r with bounds := r.bounds.map (Bound.substAt · [] rename) }
+    -- the member fixes the type of a hidden parameter, so a function that
+    -- needs nothing of it need not repeat what the member asks
+    let fixed := r.name.startsWith "$where"
+    unless asksNoMore P L q r && (fixed || asksNoMore P L r q) do return false
   -- a parameter's type and the result's are compared up to conversion of
   -- their logical parts, under the entries before them (`Logic.convTy`)
   let ty (T : Ty) (rename : List (String × KTm)) : Ty := T.subst [] (·.subst rename) (·.subst rename)
@@ -6622,6 +6656,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
             && fs.typeParams.length == lead.length + msig.typeParams.length
             && fs.generic.take t.indices.length == t.indices
             && fs.generic.length == t.indices.length + msig.generic.length
+            && closedMarks fs lead.length t.indices.length == closedMarks msig
             && fs.params.map (fun q => (q.2.1, normTy P q.2.2)) == msig.params.map (fun q => (q.2.1, normTy P q.2.2))
             && (match fs.ret, msig.ret with
                 | .owned a, .owned b => normTy P a == normTy P b

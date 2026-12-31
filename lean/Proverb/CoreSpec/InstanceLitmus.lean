@@ -99,7 +99,9 @@ def tyParam (name : String) : TyParam := { name }
 `Wrap<T>`. -/
 def wrapWalk (body : S) : String × Sg × S := fn "wrap_walk" [walker, tyParam "K"] body
 /-- The same member where `T` is `Closed`. -/
-def closedWalk (body : S) : String × Sg × S := closedFn "wrap_walk" [walker, tyParam "K"] body
+def closedWalk (body : S) : String × Sg × S :=
+  let (f, sig, s) := wrapWalk body
+  (f, { sig with closed := ["T"] }, s)
 /-- `impl<T> Drop for Keep<T> { fn drop(&mut self) { let n = <f>; } }` -/
 def keepDrop (g : String) (types : List Ty) : String × Sg × S :=
   ("keep_drop",

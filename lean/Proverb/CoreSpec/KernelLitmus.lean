@@ -373,6 +373,74 @@ def binderCases : List TraitCase :=
   [renamed "a member whose own type parameters are renamed" (generic "V" "X") "ok",
     renamed "a member whose own type parameters are swapped" (generic "X" "V" ["V", "X"]) "core.check.trait"]
 
+/-- What a member asks of its own type parameters (`core.check.trait`,
+`core.check.generic`): the function of an implementation asks the same, since
+a call that knows only the trait checks only the member's. `trait Ask
+{ fn keep<U: ..>(x: U) -> U; }` with an implementation by
+`fn pair_keep<V: ..>(x: V) -> V`. -/
+def askCases : List TraitCase :=
+  let sealTrait : TraitDecl := { name := "Seal", interface := .lam (.sort 1) boolTy }
+  let tagged : TraitDecl :=
+    { name := "Tagged", interface := .lam (.sort 1) boolTy, indices := [("by", .ty (c "Nat"))] }
+  let keep (q : TyParam) (generic : List (String × KTy) := []) (closed : List String := []) : Sig :=
+    { typeParams := [q], generic, params := [("x", .val, .param q.name)], ret := .owned (.param q.name), closed }
+  let case_ (name : String) (member own : Sig) (expect : String) : TraitCase :=
+    let copies := own.typeParams.any (·.copy)
+    { name
+      traits := [sealTrait, tagged, { name := "Ask", interface := .lam (.sort 1) boolTy, members := [("keep", member)] }]
+      impls := [flagImpl, { name := "ask_pair", ty := pair, trait := "Ask", witness := star, members := [("keep", "pair_keep")] }]
+      fns := [("pair_get", pairGetSig), ("pair_keep", own)]
+      bodies := [("pair_get", pairGetBody), ("pair_keep", .ret (if copies then .copy (loc "x") else .move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  -- `trait Ask { fn keep<U: ..>(x: U) -> U { x } }`, which nothing implements
+  let default_ (name : String) (member own : List String) (expect : String) : TraitCase :=
+    let u : TyParam := { name := "U" }
+    let self : TyParam := { name := "Self", bounds := ["Ask"], maybeLinear := true }
+    { name
+      traits := [{ name := "Ask", interface := .lam (.sort 1) boolTy, members := [("keep", keep u [] member)]
+                   defaults := [("keep", "dflt_keep")] }]
+      fns := [("pair_get", pairGetSig), ("dflt_keep", { keep u [] own with typeParams := [self, u] })]
+      bodies := [("pair_get", pairGetBody), ("dflt_keep", .ret (.move (loc "x")) [])]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  let differ := "core.check.trait"
+  let one (name : String) (u v : TyParam) (expect : String) :=
+    case_ name (keep { u with name := "U" }) (keep { v with name := "V" }) expect
+  let flagAt (T : Ty) : Bound := { trait := "Flag", bindings := [("Out", T)] }
+  let tag (x : String) (n : KTm) : Sig :=
+    keep { name := "U", bounds := [{ trait := "Tagged", indices := [n] }] } [(x, .ty (c "Nat"))]
+  -- a class that only one of the two has
+  [one "a method that asks for the classes its trait does" { name := "", copy := true } { name := "", copy := true } "ok",
+    one "a method that asks for a Copy type and its trait does not" { name := "" } { name := "", copy := true } differ,
+    one "a method that does not ask for the Copy type its trait does" { name := "", copy := true } { name := "" } differ,
+    one "a method that takes linear types as its trait does" { name := "", maybeLinear := true } { name := "", maybeLinear := true } "ok",
+    one "a method that takes no linear type and its trait does" { name := "", maybeLinear := true } { name := "" } differ,
+    one "a method that takes linear types and its trait does not" { name := "" } { name := "", maybeLinear := true } differ,
+    one "a method that takes no type of one thread and its trait does" { name := "", maybeLocal := true } { name := "" } differ,
+    one "a method that asks for a Phantom type and its trait does not" { name := "" } { name := "", phantom := true } differ,
+    -- bounds, in any order
+    one "a method with the bounds of its trait in another order" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Seal", "Flag"] } "ok",
+    one "a method with a bound that its trait lacks" { name := "", bounds := ["Flag"] }
+      { name := "", bounds := ["Flag", "Seal"] } differ,
+    one "a method without a bound of its trait" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Flag"] } differ,
+    -- the associated type that a bound fixes
+    one "a method whose bound fixes the type its trait does" { name := "", bounds := [flagAt .bool] }
+      { name := "", bounds := [flagAt .bool] } "ok",
+    one "a method whose bound fixes a type and its trait's does not" { name := "", bounds := ["Flag"] }
+      { name := "", bounds := [flagAt .bool] } differ,
+    one "a method whose bound fixes another type than its trait's" { name := "", bounds := [flagAt pair] }
+      { name := "", bounds := [flagAt .bool] } differ,
+    -- a bound's index is a logical parameter of the member
+    case_ "a method whose bound is at its own logical parameter" (tag "n" (v "n")) (tag "m" (v "m")) "ok",
+    case_ "a method whose bound is at another index than its trait's" (tag "n" (v "n")) (tag "m" (.nat 0)) differ,
+    case_ "a method that asks for a closed type as its trait does" (keep { name := "U" } [] ["U"])
+      (keep { name := "V" } [] ["V"]) "ok",
+    case_ "a method that asks for a closed type and its trait does not" (keep { name := "U" })
+      (keep { name := "V" } [] ["V"]) differ,
+    default_ "a default that asks for a closed type as its trait does" ["U"] ["U"] "ok",
+    default_ "a default that asks for a closed type and its trait does not" [] ["U"] differ]
+
 /-- Generic implementations (`core.syntax.decls`, `core.check.trait`): an
 implementation's parameters are matched against the receiver, its bounds
 hold there, and its functions take its parameters first. -/
@@ -2097,7 +2165,7 @@ def traitCases : List TraitCase := proofFieldModelCases ++ nestedProofModelCases
     sig := callerSig, body := retBool true, expect := "core.check.join" },
   { name := "an erased function implementing a runtime member",
     fns := [("pair_get", { pairGetSig with erased := true })], sig := concreteSig, body := getOf pair "p",
-    expect := "fn.erase" }] ++ binderCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
+    expect := "fn.erase" }] ++ binderCases ++ askCases ++ genericImplCases ++ standInCases ++ heldCases ++ siblingEvidenceCases ++ arrayEvidenceCases ++ shapeLiftCases ++ superCases ++ superDictCases ++ superAssocCases ++ superProjectionCases ++ bindingCases ++ snapBindingCases ++ assocSnapCases ++ paramVarCases ++ dictBindingCases ++ defaultCases ++ indexCases ++ recursiveCases ++ selfFactCases ++ groupFactCases
 
 /-- A trait case as a program: `withDecls`, the trait `Flag`, the case's
 implementations and functions, and its `main`. -/

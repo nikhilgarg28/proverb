@@ -9527,8 +9527,80 @@ def contractDifference (w : World) (own declared : FnSig) : Option Nat := Id.run
         if propositionDifference w own declared m n then return some m
   return none
 
+/-- The classes that the bounds of a type parameter ask for, and `Discard`
+and `Send` unless the last bound that says so takes them back with `?`. -/
+def askedClasses (tf : TFile) (g : Generic) : List String :=
+  let written := g.boundNodes.toList.filterMap fun b => do
+    let tok ← (segments tf.src (← tf.src.child b "PathType")).1.back?
+    match tf.names[tok]? with
+    | some (.builtin _ name) | some (.planned _ name) => some (name, tf.src.has b "Question")
+    | _ => none
+  ["Copy", "Logical", "Literal", "Closed", "Discard", "Send"].filter fun c =>
+    match (written.filter (·.1 == c)).getLast? with
+    | some (_, taken) => !taken
+    | none => c == "Discard" || c == "Send"
+
+/-- The types that the `where` clause of a declaration asks to be `Copy`,
+without those that are parameters themselves (`askedClasses`). -/
+def copyConditions (w : World) (sc : TyScope) (decl : Nat) : Array Ty := Id.run do
+  let tf := w.files[sc.file]!
+  let f := tf.src
+  let mut out := #[]
+  for p in ((f.child decl "WhereClause").map f.nodes).getD #[] do
+    if f.kind p != "WherePred" then continue
+    let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+    let asks := (((f.child p "Bounds").map f.nodes).getD #[]).any fun b =>
+      ((f.child b "PathType").bind fun t => (segments f t).1.back?).any fun tok =>
+        match tf.names[tok]? with
+        | some (.builtin _ "Copy") | some (.planned _ "Copy") => true
+        | _ => false
+    let t := readTy w sc r
+    if asks && !(t matches .param _) then out := out.push t
+  return out
+
+/-- Where the bounds of an implementation's method differ from those that
+its trait declares (`gen.trait.contract`): a class or a bound of a parameter
+on one side only, or one that the method adds on another type. The method may
+leave out a condition of the trait on a type that the implementation fixes
+(`where Self::Item: Ord`). The answer is a parameter, or the whole method. -/
+def boundDifference (w : World) (i : TraitInstance) (own declared : FnSig)
+    (same : Ty → Ty → Bool) (traitCount : Nat) (args : Array Ty) : Option (Option Generic) := Id.run do
+  let tf := w.files[own.file]!
+  let count := i.generics.size
+  for (a, b) in (own.generics.extract count own.generics.size).zip
+      (declared.generics.extract traitCount declared.generics.size) do
+    if a.kind == .type && askedClasses tf a != askedClasses w.files[declared.file]! b then
+      return some (some a)
+  for (a, b) in own.generics.zip i.generics do
+    if a.kind == .type && askedClasses tf a != askedClasses tf b then return some none
+  let sc : TyScope := {file := own.file, generics := own.generics, selfTy := own.owner,
+                       traitContext := own.traitContext}
+  let outer := {sc with generics := i.generics}
+  let theirs : TyScope := {file := declared.file, generics := declared.generics,
+                           selfTy := some (.param 0), traitContext := declared.traitContext}
+  let onOwn (t : Ty) := (parameterNames (t.subst args)).any (count ≤ ·)
+  -- each condition as the type it is on, what it asks, and its types
+  let conditions (sc : TyScope) (decl : Nat) : Array (Ty × String × List Ty) :=
+    (declarationBounds w sc decl).map (fun b => (b.receiver, b.key, b.arguments.toList)) ++
+    (declarationEqualities w sc decl).map (fun e => (e.projection, "=", [e.value])) ++
+    (copyConditions w sc decl).map (fun t => (t, "Copy", []))
+  let implied := conditions outer i.node
+  let ours := (conditions sc own.node).filter (!implied.contains ·)
+  let asked := conditions theirs declared.node
+  let agree (a b : Ty × String × List Ty) :=
+    a.2.1 == b.2.1 && same a.1 b.1 && a.2.2.length == b.2.2.length &&
+      (a.2.2.zip b.2.2).all fun (t, u) => same t u
+  let at_ (t : Ty) : Option Generic := match t with
+    | .param k => if count ≤ k then own.generics[k]? else none
+    | _ => none
+  for a in ours do
+    unless asked.any (agree a) do return some (at_ a.1)
+  for b in asked do
+    if onOwn b.1 && !ours.any (agree · b) then return some (at_ (b.1.subst args))
+  return none
+
 /-- An implementation's members against their trait's declarations
-(`gen.trait.contract`): own parameters of the same kinds, the same
+(`gen.trait.contract`): own parameters of the same kinds and bounds, the same
 receiver, parameters and result, modes and types, with `Self` and the
 trait's parameters in place, the member's own renamed in order, and the
 projections of exactly known implementations taken. The first difference
@@ -9578,6 +9650,8 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
         let b := directProjection w own 65 (b.subst args)
         let b := if a != b then equalitiesApplied own.equalities (project b) else b
         a == b || unclearTy a || unclearTy b
+      if let some g := boundDifference w i own declared same (1 + traitGenerics.size) args then
+        out := out.push (i.file, "P0200", (g.map (·.decl)).getD nameAt); continue
       match own.receiver, declared.receiver with
       | some (a, _), some (b, _) =>
         if a != b then out := out.push (i.file, "P0202", nameAt); continue

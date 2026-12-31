@@ -1,8 +1,8 @@
 error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
     --> std/vec_impl.prvb:4461:9
      |
-4428 |     fn index<S: Assurance>(&self, i: usize) -> (r: &Self::Output)
-     |                                                ------------------ the function returns `T`
+4428 |     fn index<S: ?Send + Assurance>(&self, i: usize) -> (r: &Self::Output)
+     |                                                        ------------------ the function returns `T`
 ...
 4461 |         r # (valid, read(valid))
      |         ^ this is `<[T] as Index<usize>>::Output`
@@ -10,8 +10,8 @@ error[P0200]: expected `T`, found `<[T] as Index<usize>>::Output`
 error[P0200]: expected `<Vec<T, A> as Index<usize>>::Output`, found `<[T] as Index<usize>>::Output`
     --> std/vec_impl.prvb:4568:9
      |
-4466 |     fn index_mut<S: Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
-     |                                                        ---------------------------------------- the function returns `<Vec<T, A> as Index<usize>>::Output`
+4466 |     fn index_mut<S: ?Send + Assurance>(&mut self, i: usize) -> (r: &mut <Self as Index<usize>>::Output)
+     |                                                                ---------------------------------------- the function returns `<Vec<T, A> as Index<usize>>::Output`
 ...
 4568 |         r
      |         ^ this is `<[T] as Index<usize>>::Output`

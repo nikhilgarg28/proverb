@@ -6110,6 +6110,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 })
                 && fs.generic.len() == n + msig.generic.len()
                 && fs.generic[..n] == t.indices[..]
+                && closed_marks(&fs, lead.len(), n) == closed_marks(msig, 0, 0)
                 && params(st, &fs) == params(st, msig)
                 && ret(st, &fs).is_some()
                 && ret(st, &fs) == ret(st, msig)
@@ -6589,9 +6590,57 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         .map_err(|e| e.or_decl(impl_owner(i)))
 }
 
+/// Which of a signature's type parameters, generic parameters and `gives`
+/// entries are `Closed`, in order, after the first `types` type parameters
+/// and `generic` generic parameters. A call through a trait checks the marks
+/// of the member, not those of the function it runs (`closedMarks`).
+fn closed_marks(s: &FnSig, types: usize, generic: usize) -> Vec<bool> {
+    let names = (s.type_params.iter().skip(types).map(|q| q.name.as_str()))
+        .chain((s.generic.iter().skip(generic).chain(&s.gives)).map(|(x, _)| x.as_str()));
+    (names.map(|x| s.closed.iter().any(|y| y == x))).collect()
+}
+
+/// Every type that meets the classes and bounds of `r` meets those of `q`
+/// (`Kernel.asksNoMore`). The order of the bounds has no meaning.
+fn asks_no_more(
+    k: &Kernel,
+    st: &mut Store,
+    l: &[(String, LogicalTy)],
+    q: &TyParam,
+    r: &TyParam,
+) -> bool {
+    (!q.copy || r.copy)
+        && (!q.phantom || r.phantom)
+        && (q.maybe_linear || !r.maybe_linear)
+        && (q.maybe_local || !r.maybe_local)
+        && (q.maybe_foreign || !r.maybe_foreign)
+        && (q.any_level || !r.any_level)
+        && (q.bounds.iter()).all(|b| r.bounds.iter().any(|c| same_bound(k, st, l, b, c)))
+}
+
+/// Two bounds are the same up to conversion (`Kernel.sameBound`).
+fn same_bound(
+    k: &Kernel,
+    st: &mut Store,
+    l: &[(String, LogicalTy)],
+    b: &super::Bound,
+    c: &super::Bound,
+) -> bool {
+    b.r#trait == c.r#trait
+        && b.args.len() == c.args.len()
+        && b.indices.len() == c.indices.len()
+        && b.bindings.len() == c.bindings.len()
+        && (b.args.iter().zip(&c.args)).all(|(t, u)| k.conv_ty(st, l, t, u))
+        && (b.indices.iter().zip(&c.indices)).all(|(t, u)| k.same(st, l, t, u))
+        && b.bindings
+            .iter()
+            .all(|(n, t)| (c.bindings.iter()).any(|(m, u)| n == m && k.conv_ty(st, l, t, u)))
+}
+
 /// A signature's logical entries match another's (`core.check.trait`,
-/// `Kernel.entriesConvert`): the generic parameters, the `needs` entries and
-/// the `gives` entries pairwise, each convertible to the other's under what
+/// `Kernel.entriesConvert`): the type parameters by what they ask of
+/// their arguments, and the generic parameters, the `needs` entries and the
+/// `gives` entries pairwise, each convertible to the other's under what
 /// comes before it in `sig`, so an implementation may write its contract
 /// with logic fns unfolded (`gen.trait.contract.restate`).
 fn entries_convert(
@@ -6605,6 +6654,9 @@ fn entries_convert(
         || sig.needs.len() != other.needs.len()
         || sig.gives.len() != other.gives.len()
     {
+        return Err(Cause::TraitSignature);
+    }
+    if closed_marks(sig, 0, 0) != closed_marks(other, 0, 0) {
         return Err(Cause::TraitSignature);
     }
     // the implementation's indices are in scope
@@ -6624,6 +6676,19 @@ fn entries_convert(
         }
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
+    }
+    // a bound may name the logical parameters
+    for (q, r) in sig.type_params.iter().zip(&other.type_params) {
+        let mut r = r.clone();
+        for b in &mut r.bounds {
+            *b = b.subst_all(st, &[], &rename);
+        }
+        // the member fixes the type of a hidden parameter, so a function
+        // that needs nothing of it need not repeat what the member asks
+        let fixed = r.name.starts_with("$where");
+        if !asks_no_more(k, st, &l, q, &r) || !fixed && !asks_no_more(k, st, &l, &r, q) {
+            return Err(Cause::TraitSignature);
+        }
     }
     // a parameter's type and the result's are compared up to conversion of
     // their logical parts, under the entries before them (`Logic.convTy`)

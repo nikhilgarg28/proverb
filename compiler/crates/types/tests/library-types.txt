@@ -39467,9 +39467,9 @@ std/vec_impl.prvb:
   4412:9 bound: @(..)
   4415:39 x: Snap<T>
   4421:14 l: List<<T as Model>::M>
-  4428:29 self: Vec<T, A>, held by `&`
-  4428:35 i: usize
-  4428:49 r: <Vec<T, A> as Index<usize>>::Output
+  4428:37 self: Vec<T, A>, held by `&`
+  4428:43 i: usize
+  4428:57 r: <Vec<T, A> as Index<usize>>::Output
   4429:40 bound: @(..)
   4430:15 valid: @(..)
   4432:13 s: [T], held by `&`
@@ -39487,9 +39487,9 @@ std/vec_impl.prvb:
   4457:18 l: List<<T as Model>::M>
   4457:47 h: @(..)
   4459:18 _h: _
-  4466:37 self: Vec<T, A>, held by `&mut`
-  4466:43 i: usize
-  4466:57 r: <Vec<T, A> as Index<usize>>::Output
+  4466:45 self: Vec<T, A>, held by `&mut`
+  4466:51 i: usize
+  4466:65 r: <Vec<T, A> as Index<usize>>::Output
   4470:13 bound: @(..)
   4473:13 valid: @(..)
   4475:13 end: @(..)

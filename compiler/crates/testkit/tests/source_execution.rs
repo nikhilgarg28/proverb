@@ -2234,3 +2234,10 @@ fn a_large_local_read_after_a_question_mark_returns_42() {
 fn large_locals_dropped_at_exits_return_42() {
     assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
 }
+
+#[test]
+fn a_method_with_its_traits_bounds_in_another_order_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-in-another-order.prvb"
+    ));
+}
