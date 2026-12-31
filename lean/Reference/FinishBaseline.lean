@@ -41,7 +41,7 @@ witness plainUnused from fixture% "finish/baseline/core-semantics/plain-join-unu
 witness missingField from fixture% "finish/baseline/core-semantics/incomplete-whole.reject.prvb"
     expect (some (.reject "types.struct.literal"))
 witness aggregate from fixture% "finish/baseline/core-semantics/complete-whole.accept.prvb"
-    expect (some (.gap "aggregate packing"))
+    expect none
 witness pointerWidth from fixture% "finish/baseline/type-numeric/target-type-identity.reject.prvb"
     expect (some (.reject "types.primitive"))
 witness nonTail from fixture% "finish/baseline/type-numeric/statement-result.reject.prvb"

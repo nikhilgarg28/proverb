@@ -10,7 +10,7 @@ const DEFAULT: Label = Label::Some("north");
 
 fn total() -> usize {
     let n = match DEFAULT { Label::Some(s) => s.len(), Label::None => 0usize };
-    n + NAMES[1].len()
+    n.wrapping_add(NAMES[1].len())
 }
 
 //~ run: total() => 10

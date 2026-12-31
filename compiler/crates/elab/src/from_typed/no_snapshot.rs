@@ -45,7 +45,9 @@ pub(super) fn has_no_value(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
         t::Ty::FnPtr { .. } | t::Ty::Arrow { .. } => true,
         t::Ty::Adt { path, args, .. } => env.unnamed.contains_key(d.path_of(*path)) || any(args),
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
-        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
+        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) | t::Ty::Snap(u) => {
+            any(&[*u])
+        }
         _ => false,
     }
 }
@@ -57,7 +59,9 @@ fn mentions(d: &t::TypedDecl, ty: t::TyId, is: &dyn Fn(&str) -> bool) -> bool {
     match d.ty(ty) {
         t::Ty::Adt { path, args, .. } => is(d.path_of(*path)) || any(args),
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
-        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
+        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) | t::Ty::Snap(u) => {
+            any(&[*u])
+        }
         t::Ty::Assoc { args, .. } => any(args),
         t::Ty::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
         t::Ty::Arrow { param, ret } => any(&[*param, *ret]),
@@ -236,7 +240,7 @@ fn in_type(
         t::Ty::Array { .. } => what("an array"),
         t::Ty::Slice(_) => what("a slice"),
         t::Ty::FnPtr { .. } | t::Ty::Arrow { .. } => what("a function"),
-        t::Ty::Snap(u) => in_type(env, d, me, f, *u, whole),
+        t::Ty::Static(u) | t::Ty::Snap(u) => in_type(env, d, me, f, *u, whole),
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => {
             (parts.iter()).find_map(|u| in_type(env, d, me, f, *u, false))
         }
