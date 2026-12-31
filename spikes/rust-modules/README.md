@@ -9,17 +9,16 @@ the signatures of the Rust code that it uses.
 
 ## Answer
 
-Yes, for the three modules tried. References inside types, traits, bounds on
-type parameters, and closures passed to Rust are not covered.
+Yes, for the three modules tried. References inside types, traits and bounds on
+type parameters are not covered.
 
 | Module | Calls | Result |
 |---|---|---|
 | [commas.prvb](commas.prvb), for `commas.rs` of the compiler's formatter | Two Rust files call it; it calls the parser's crate | The 20 tests of `proverb-fmt` pass before and after |
-| [flow.prvb](flow.prvb), for `flow.rs` of `proverb-unify` | The type checker calls it; it uses an enum with data, `Vec`, `BTreeSet` and `clone` | Its tests pass, and it agrees with the old module on 40,000 pseudo-random inputs. The tests of `proverb-types`, which uses it, give the same results before and after: 178 pass, and `the_litmus_programs_check_as_recorded` fails in both, with the same output |
-| [mutual/depth.prvb](mutual/depth.prvb) | It and `tokens.rs` use each other's types and functions; it uses a generic Rust type | Its two Rust tests pass |
+| [flow.prvb](flow.prvb), for `flow.rs` of `proverb-unify` | The type checker calls it; it uses an enum with data, `Vec`, `BTreeSet`, `clone` and a closure | Its tests pass, and it agrees with the old module on 40,000 pseudo-random inputs. The tests of `proverb-types`, which uses it, give the same results before and after: 178 pass, and `the_litmus_programs_check_as_recorded` fails in both, with the same output |
+| [mutual/depth.prvb](mutual/depth.prvb) | It and `tokens.rs` use each other's types and functions; it uses a generic Rust type and a closure | Its three Rust tests pass |
 
-`flow.prvb` has 100 lines, against 107 of `flow.rs` without its tests, and
-needs 10 lines of Rust beside it ([flow_rust.rs](flow_rust.rs)).
+`flow.prvb` has 104 lines, against 107 of `flow.rs` without its tests.
 
 ## How it works
 
@@ -34,7 +33,7 @@ needs 10 lines of Rust beside it ([flow_rust.rs](flow_rust.rs)).
    `to-rust module` prints the real Rust.
 4. **Build.** cargo builds the crate as usual.
 
-Three things make ordinary Rust code fit:
+Four things make ordinary Rust code fit:
 
 - **`std`.** [rust_std.prvb](rust_std.prvb) describes Rust's `Vec`, `String`
   and `BTreeSet`, by hand, because rustdoc's JSON for `std` comes with nightly
@@ -44,6 +43,12 @@ Three things make ordinary Rust code fit:
   no proof, and panic as in Rust.
 - **Rust's derives.** `// rust: #[derive(Hash)]` above a type is copied to the
   generated Rust. It is a comment, so that the spike adds no syntax.
+- **Closures.** A parameter `impl FnMut(&[usize])` of a Rust function is
+  `|&[usize]|` in Proverb. The compiler turns each closure into a type that
+  implements a trait of its own; the generator turns that back into a Rust
+  closure. The code that expands closures is part of the `proverb` command,
+  which is not a library, so [closures.rs](tool/src/closures.rs) includes it by
+  its path.
 
 The generated Rust calls the Rust functions directly. There is no wrapper and
 no `extern "C"`.
@@ -78,6 +83,9 @@ to the crate's Rust; whether Proverb's check can then be skipped was not tried.
   doesn't support the pattern.
 - Three wrong versions of the generated `flow.rs`, each with one changed
   condition: the comparison with the old module fails.
+- A `flow.prvb` whose closure stores the wrong element: three of its tests fail.
+- A closure that uses a variable it doesn't list, takes the wrong number of
+  inputs, or stores a value of the wrong type: Proverb refuses each.
 - A `commas.prvb` with one wrong comparison passes Proverb, which was given no
   contract to check, and fails the formatter's tests.
 
@@ -95,10 +103,17 @@ to the crate's Rust; whether Proverb's check can then be skipped was not tried.
   there and not in the `.prvb` file.
 - **References in types and results.** The facade refuses `Option<&T>` and a
   result `&T`.
-- **Closures.** `flow.rs` passes a closure that changes `root` to
-  `graph::components`. Proverb turns a closure into a type that implements one
-  of its own traits, which isn't Rust's `FnMut`, and the generator refuses it.
-  `flow_rust.rs` has the closure, and Proverb calls that.
+- **Closures.** Only one written in the call can be passed, to a parameter
+  `impl FnMut(..)` or `impl FnOnce(..)`. The facade refuses `impl Fn(..)`, since
+  a Proverb closure may change what it captures, and refuses `F: FnMut(..)` with
+  the other bounds. The generator refuses `[mut n]`, a value that the closure
+  changes for itself: the same text in Rust would change the outer `n`. A
+  capture must be a plain variable.
+- **Closures and other crates.** The compiler could not expand a closure that
+  captures or takes a type of another crate, such as `Vec` here. The fix is the
+  branch `claude/closure-types-from-other-crates`, which this one contains. It
+  covers types whose module is public; one that is only re-exported from a
+  private module is not covered.
 - **Bounds.** The facade refuses `T: Bound`, `where` and `impl Trait`
   parameters. Leaving a bound out would let Proverb pass a type that Rust
   refuses. Proverb has no form for a variant whose fields have names, so that
@@ -118,7 +133,7 @@ to the crate's Rust; whether Proverb's check can then be skipped was not tried.
 
 ## What is trusted
 
-The generator (about 2,700 lines), the facade (about 270) and rustdoc. A
+The generator (about 3,100 lines), the facade (about 280) and rustdoc. A
 facade function has the body `loop {}`, which is accepted at any signature and
 claims nothing more than the signature.
 
