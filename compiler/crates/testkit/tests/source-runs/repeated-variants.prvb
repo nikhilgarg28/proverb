@@ -7,9 +7,9 @@ enum Cell { Empty, Full(Name), Gone() }
 
 union Slot<T> { Uninit, Init(T) }
 
-struct Row<T> { before: u32, slots: [Slot<T>; 3], after: u32 }
+struct Row { before: u32, slots: [Slot<Name>; 3], after: u32 }
 
-fn held<T>() -> Row<T> {
+fn held() -> Row {
     Row { before: 2, slots: [Slot::Uninit; 3], after: 5 }
 }
 
@@ -62,7 +62,7 @@ fn main() -> u32 {
     if grid[0].len() != 4 { return 2; }
     let some: Option<[Slot<Name>; 3]> = Some([Slot::Uninit; 3]);
     let there = match &some { Some(_) => 0, None => 100 };
-    let Row { before, slots: _slots, after } = held<Name>();
+    let Row { before, slots: _slots, after } = held();
     let kept = weight(&row[0]).wrapping_add(weight(&row[2])).wrapping_add(weight(&alias[3]));
     let gone = weight(&gone[0]).wrapping_add(weight(&gone[1]));
     kept.wrapping_add(gone).wrapping_add(first).wrapping_add(last)
