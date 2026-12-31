@@ -554,7 +554,7 @@ def arrayEvidenceCases : List TraitCase :=
     { name := "flag_array", typeParams := params
       ty := own, trait := "Flag", witness := star, assocTys := [("Out", own)], members := [("get", "array_get")] }
   let arrayGet : Sig := { typeParams := params, params := [("x", .shr, own)], ret := .owned .bool }
-  let ev (T : Ty) (n : Len) (e : Ev := flagEv pair) : Ev := .impl "flag_array" [T, .const n] [] [e]
+  let ev (T : Ty) (n : Len KTm KTy) (e : Ev := flagEv pair) : Ev := .impl "flag_array" [T, .const n] [] [e]
   let base (sig : Sig) (body : S) (name expect : String) : TraitCase :=
     { name, impls := [flagImpl, flagArray], sig, body, expect
       fns := [("pair_get", pairGetSig), ("array_get", arrayGet)]
@@ -5367,9 +5367,9 @@ def arrayLengthCases : List TraitCase :=
     [("an array", id, true), ("an array in an enum", gopt, false), ("an array in a struct", wrapOf, false),
      ("an array in a tuple", fun T => .tuple [.bool, T], true),
      ("an array in an array", fun T => .array T (.lit 2), true)]
-  let arr (n : Len) : Ty := .array .bool n
+  let arr (n : Len KTm KTy) : Ty := .array .bool n
   -- `main` has const parameters `N` and `M`; `relay` binds its own `N`
-  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len arg : Len)
+  let case_ (C : Ty → Ty) (copy : Bool) (name : String) (len arg : Len KTm KTy)
       (expect : String) : TraitCase :=
     let use (x : String) := if copy then .copy (loc x) else .move (loc x)
     let T := C (arr len)
@@ -5384,8 +5384,8 @@ def arrayLengthCases : List TraitCase :=
         (.ret (use "r") [])) }
   -- `struct Held<const N: usize> { p: (bool, [bool; N]) }` and
   -- `fn main(x: Held<arg>) -> (bool, [bool; len]) { x.p }`
-  let held (name : String) (arg len : Len) (expect : String) : TraitCase :=
-    let field (n : Len) : Ty := .tuple [.bool, arr n]
+  let held (name : String) (arg len : Len KTm KTy) (expect : String) : TraitCase :=
+    let field (n : Len KTm KTy) : Ty := .tuple [.bool, arr n]
     { name, expect
       structs := [{ name := "Held", typeParams := [const_ "N"], plain := true, fields := [("p", field (.param "N"))] }]
       sig := { typeParams := [const_ "N", const_ "M"],
@@ -5929,11 +5929,11 @@ def sliceLengthAt (width : Nat) : TraitCase :=
 of `s` in `x`, and `main` states what an array lent to it then holds. -/
 def coverCases : List TraitCase :=
   let E := intTy 32 false
-  let arr (n : Len) : Ty := .array u32 n
+  let arr (n : Len KTm KTy) : Ty := .array u32 n
   let three := arr (.lit 3)
   let listOf (T : Ty) (t : KTm) : KTm :=
     match T with
-    | .array _ n => seqList E (arrayRange E (lenTm n)) t
+    | .array _ (.lit n) => seqList E (arrayRange E (.nat n)) t
     | _ => seqList E (sliceRange 64 E) t
   let sl : Ty := .slice u32
   let same (a b : KTm) : KTy := .ty (eq (listTy E) a b)
@@ -5968,7 +5968,8 @@ def coverCases : List TraitCase :=
   let gridE := seqTy E (arrayRange E (.nat 3))
   let row (t : KTm) (i : Nat) (h : KTm) : KTm :=
     apps (c "List.get" [1]) [gridE, seqList gridE (arrayRange gridE (.nat 2)) t, .nat i, h]
-  let n : Len := .param "n"
+  let n : Len KTm KTy := .param "n"
+  let count : KTm := .var "n"
   let wide := arr n
   [ case "an array lent whole as a slice holds what the callee left" left
       (call "take" [.mut (part (loc "a") 0 3), .shr (loc "s")] "h" [] (done (v "h"))) "ok",
@@ -6000,8 +6001,8 @@ def coverCases : List TraitCase :=
         gives := [("new", same (listOf wide (fin "a")) (listOf sl (v "s"))),
           ("old", same (listOf wide (fin "a")) (listOf wide (v "a")))] }
       (call "take" [.mut (.range (loc "a") (.const (.int 0 64 false true)) (.param "n")
-          (apps (c "And.intro") [natLe (.nat 0) (lenTm n), natLe (lenTm n) (lenTm n),
-            apps (c "Nat.zero_le'") [lenTm n], .app (c "Nat.le.refl") (lenTm n)])),
+          (apps (c "And.intro") [natLe (.nat 0) count, natLe count count,
+            apps (c "Nat.zero_le'") [count], .app (c "Nat.le.refl") count])),
         .shr (loc "s")] "h" [] (.ret (.const .unit) [.term (v "h"), .term (v "h")])) "core.check.join",
     case "a range up to a value only proved to be the length does not cover the array"
       { params := [("a", .mut, three), ("k", .val, .int 64 false false), ("s", .shr, sl)]
@@ -6437,7 +6438,7 @@ def alignCases : List MachineCase :=
 /-- The same of `At<T, A>` in `fn main<T, const A: usize>`: its layout is a
 function of the two and nothing else is known of it. -/
 def openAlignCases : List TraitCase :=
-  let at_ (T : Ty) (A : Len) : Ty := .named "At" [T, .const A] [] []
+  let at_ (T : Ty) (A : Len KTm KTy) : Ty := .named "At" [T, .const A] [] []
   let u8 : Ty := .int 8 false false
   let case (name : String) (A B : Ty) (expect : String) (decl : StructDecl := atDecl) : TraitCase :=
     let t := sizeCase name A B expect [{ name := "T" }, { name := "A", const := true }]

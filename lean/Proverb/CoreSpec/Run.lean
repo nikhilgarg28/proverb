@@ -154,10 +154,11 @@ def binderParams (names : List String) (bs : List (List (String × List Kernel.T
     { name := x, bounds := bounds.map fun (I, args) => { trait := I, args } }
 
 /-- A const argument as the number it is at run time. -/
-def constValue (fr : Frame) (n : Len) : M Nat :=
-  match n.subst fr.types with
-  | .lit n => pure n
-  | .param a => stuck s!"no value of the const parameter {a}"
+def constValue (P : Kernel.Program) (fr : Frame) (n : Len KTm KTy) : M Nat :=
+  match close P fr (.const n) with
+  | .const (.lit n) => pure n
+  | .const (.param a) => stuck s!"no value of the const parameter {a}"
+  | _ => stuck "no value of a constant"
 
 /-- The variants of an enum type with their payloads. -/
 def variantsOf (P : Kernel.Program) : Kernel.Ty → Option (List (String × List Kernel.Ty))
@@ -582,9 +583,9 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
 partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (List Cell)
   | .copy p | .move p => do read P (← place P fr p)
   | .const c => pure (constCells c)
-  | .param n => return [.int (← constValue fr (.param n))]
+  | .param n => return [.int (← constValue P fr (.param n))]
   | .value T a => do
-    match Kernel.normTy P (a.subst fr.types T) with
+    match close P fr (.value T a) with
     | .value _ (.data (.const c)) => pure (constCells c)
     | .value T (.data d) => do read P (← place P fr (.stat (Kernel.valueName T d)))
     | _ => stuck "no value of a const parameter"
@@ -976,7 +977,7 @@ partial def value (P : Kernel.Program) (fr : Frame) : RVal KTm KTy → M (List C
   | .tuple os .. | .array _ os => do return (← os.mapM (operand P fr)).flatten
   | .repeated o n => do
     let cs ← operand P fr o
-    pure ((List.replicate (← constValue fr n) cs).flatten)
+    pure ((List.replicate (← constValue P fr n) cs).flatten)
   | .len p => do
     match ← place P fr p with
     | .at _ (.array _ (.lit n)) _ => pure [.int n]

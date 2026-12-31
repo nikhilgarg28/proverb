@@ -77,9 +77,11 @@ partial def key : Ty → String
   | .static t => s!"&({key t})"
   | .array t (.lit n) => s!"[{key t}; {n}]"
   | .array t (.param n) => s!"[{key t}; {n}]"
+  | .array t (.named k) => s!"[{key t}; {atKey k}]"
   | .const (.lit n) => s!"{n}"
   | .const (.param n) | .value _ (.param n) => n
   | .value _ (.data d) => datumKey d
+  | .const (.named k) | .value _ (.named k) => atKey k
   | .slice t => s!"[{key t}]"
   | .tuple ts _ => s!"({keys ts})"
   | .named n ts _ _ => s!"{n}<{keys ts}>"
@@ -100,6 +102,8 @@ partial def key : Ty → String
   | .logical .. => "logical"
 where
   keys (ts : List Ty) : String := ", ".intercalate (ts.map key)
+  atKey : ConstAt KTm KTy → String
+    | .mk g ts _ => s!"constant {g}<{keys ts}>"
 
 /-- A runtime function with a type for each type parameter, the evidence for
 their bounds, and the bounds of unknown types. -/
@@ -251,7 +255,7 @@ def badBlock : List Ty → Option String
     if n == .lit 0 then some "a mem block that has no bytes"
     else match al with
       | .lit a => if isAlignment a then none else some "a mem block whose alignment is not a power of two of at most 2^28"
-      | .param _ => none
+      | .param _ | .named _ => none
   | _ => none
 
 /-- An instance of `g`, if a program runs it as a function: not an erased

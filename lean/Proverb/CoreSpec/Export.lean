@@ -58,8 +58,8 @@ instance : FromJson BinderMarks where
     | .bool maybeLinear => return { maybeLinear }
     | j => return { maybeLinear := ← j.getObjValAs? Bool "maybeLinear", maybeLocal := ← j.getObjValAs? Bool "maybeLocal" }
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Len, Datum, ValueArg, CTy
-deriving instance ToJson, FromJson for Ev, Form
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Datum, CTy
+deriving instance ToJson, FromJson for Ev, Form, Len, ValueArg, ConstAt
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, as is the form
 of a type of the logic when it is `plain` (`core.type.logical`), so other

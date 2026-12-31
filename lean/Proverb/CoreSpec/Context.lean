@@ -92,31 +92,6 @@ def Inst.bind (σ : Inst Tm LT) (x : String) (t : Tm) : Inst Tm LT :=
 their siblings' types call them by. -/
 def Inst.fields {Tm LT : Type} (values : List (String × Tm)) : Inst Tm LT :=
   { terms := values.map fun e => (fieldName e.1, e.2) }
-/-- A const argument with const parameters replaced (`core.check.const`). -/
-def Len.subst (types : List (String × CTy Tm LT)) : Len → Len
-  | .param n => match types.lookup n with
-    | some (.const c) => c
-    | _ => .param n
-  | c => c
-
-/-- The const parameter `a` is the const argument. -/
-def Len.mentions (a : String) : Len → Bool
-  | .param n => a == n
-  | .lit _ => false
-
-/-- An argument of the type `T` with const parameters replaced
-(`core.check.const.arg`). -/
-def ValueArg.subst (types : List (String × CTy Tm LT)) (T : CTy Tm LT) : ValueArg → CTy Tm LT
-  | .param n => match types.lookup n with
-    | some (.value U a) => .value U a
-    | _ => .value T (.param n)
-  | a => .value T a
-
-/-- The const parameter `a` is the argument. -/
-def ValueArg.mentions (a : String) : ValueArg → Bool
-  | .param n => a == n
-  | .data _ => false
-
 mutual
 /-- A runtime type with type and const parameters replaced, and with `tm`
 and `lt` applied to the terms and logical types in it. -/
@@ -125,7 +100,7 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (subst types tm lt ev t)
   | .static t => .static (subst types tm lt ev t)
-  | .array t n => .array (subst types tm lt ev t) (n.subst types)
+  | .array t n => .array (subst types tm lt ev t) (substLen types tm lt ev n)
   | .slice t => .slice (subst types tm lt ev t)
   | .tuple ts ps => .tuple (substAll types tm lt ev ts) ps
   | .named n ts is es => .named n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
@@ -133,12 +108,35 @@ def CTy.subst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT →
   | .externFn ms ps r => .externFn ms (substAll types tm lt ev ps) (subst types tm lt ev r)
   | .assoc i n ts is es => .assoc i n (substAll types tm lt ev ts) (is.map tm) (es.map ev)
   | .param a => (types.lookup a).getD (.param a)
-  | .const c => .const (c.subst types)
-  | .value T a => a.subst types T
+  | .const c => .const (substLen types tm lt ev c)
+  | .value T a => substValue types tm lt ev T a
   | .logical A f => .logical (lt A) (substForm types tm lt ev f)
   | .any bs ls b => .any (substBinders types tm lt ev bs) (ls.map lt) (subst types tm lt ev b)
   | t => t
 termination_by structural t => t
+/-- A const argument with the parameters replaced (`core.check.const`). -/
+def CTy.substLen (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : Len Tm LT → Len Tm LT
+  | .param n => match types.lookup n with
+    | some (.const c) => c
+    | _ => .param n
+  | .lit n => .lit n
+  | .named c => .named (substConst types tm lt ev c)
+termination_by structural n => n
+/-- An argument of the type `T` with the parameters replaced
+(`core.check.const.arg`). -/
+def CTy.substValue (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) (T : CTy Tm LT) : ValueArg Tm LT → CTy Tm LT
+  | .param n => match types.lookup n with
+    | some (.value U a) => .value U a
+    | _ => .value T (.param n)
+  | .data d => .value T (.data d)
+  | .named c => .value T (.named (substConst types tm lt ev c))
+termination_by structural a => a
+def CTy.substConst (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : ConstAt Tm LT → ConstAt Tm LT
+  | .mk p ts es => .mk p (substAll types tm lt ev ts) (es.map ev)
+termination_by structural c => c
 def CTy.substForm (types : List (String × CTy Tm LT)) (tm : Tm → Tm) (lt : LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) : Form Tm LT → Form Tm LT
   | .plain => .plain
@@ -184,7 +182,9 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
     CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (instAny d tys tm lt ev t)
   | .static t => .static (instAny d tys tm lt ev t)
-  | .array t n => .array (instAny d tys tm lt ev t) n
+  | .array t n => .array (instAny d tys tm lt ev t) (instLen d tys tm lt ev n)
+  | .const c => .const (instLen d tys tm lt ev c)
+  | .value T a => .value T (instValue d tys tm lt ev a)
   | .slice t => .slice (instAny d tys tm lt ev t)
   | .tuple ts ps => .tuple (instAll d tys tm lt ev ts) ps
   | .named n ts is es => .named n (instAll d tys tm lt ev ts) (is.map (tm d)) (es.map ev)
@@ -202,6 +202,22 @@ def CTy.instAny (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt 
       (instAny (d + 1) tys tm lt ev b)
   | t => t
 termination_by structural t => t
+def CTy.instLen (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : Len Tm LT → Len Tm LT
+  | .named c => .named (instConst d tys tm lt ev c)
+  | .lit n => .lit n
+  | .param a => .param a
+termination_by structural n => n
+def CTy.instValue (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : ValueArg Tm LT → ValueArg Tm LT
+  | .named c => .named (instConst d tys tm lt ev c)
+  | .data x => .data x
+  | .param a => .param a
+termination_by structural a => a
+def CTy.instConst (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
+    (ev : Ev Tm LT → Ev Tm LT := id) : ConstAt Tm LT → ConstAt Tm LT
+  | .mk p ts es => .mk p (instAll d tys tm lt ev ts) (es.map ev)
+termination_by structural c => c
 def CTy.instForm (d : Nat) (tys : List (CTy Tm LT)) (tm : Nat → Tm → Tm) (lt : Nat → LT → LT)
     (ev : Ev Tm LT → Ev Tm LT := id) : Form Tm LT → Form Tm LT
   | .plain => .plain
@@ -376,9 +392,9 @@ type, or the logical variable `a` occurs in a term or logical type in it, as `tm
 `lt` decide (`core.any.witness`, `core.any.exit`). -/
 def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT → Bool
   | .ptr t | .static t | .slice t => mentions a tm lt t
-  | .array t n => n.mentions a || mentions a tm lt t
-  | .const c => c.mentions a
-  | .value _ v => v.mentions a
+  | .array t n => mentionsLen a tm lt n || mentions a tm lt t
+  | .const c => mentionsLen a tm lt c
+  | .value _ v => mentionsValue a tm lt v
   | .tuple ts .. => mentionsAll a tm lt ts
   | .named _ ts is _ | .assoc _ _ ts is _ => mentionsAll a tm lt ts || is.any tm
   | .fnPtr _ ps r | .externFn _ ps r => mentionsAll a tm lt ps || mentions a tm lt r
@@ -387,6 +403,19 @@ def CTy.mentions (a : String) (tm : Tm → Bool) (lt : LT → Bool) : CTy Tm LT 
   | .any bs ls b => mentionsBinders a tm lt bs || ls.any lt || mentions a tm lt b
   | _ => false
 termination_by structural t => t
+def CTy.mentionsLen (a : String) (tm : Tm → Bool) (lt : LT → Bool) : Len Tm LT → Bool
+  | .lit _ => false
+  | .param n => a == n
+  | .named c => mentionsConst a tm lt c
+termination_by structural n => n
+def CTy.mentionsValue (a : String) (tm : Tm → Bool) (lt : LT → Bool) : ValueArg Tm LT → Bool
+  | .data _ => false
+  | .param n => a == n
+  | .named c => mentionsConst a tm lt c
+termination_by structural v => v
+def CTy.mentionsConst (a : String) (tm : Tm → Bool) (lt : LT → Bool) : ConstAt Tm LT → Bool
+  | .mk _ ts _ => mentionsAll a tm lt ts
+termination_by structural c => c
 def CTy.mentionsForm (a : String) (tm : Tm → Bool) (lt : LT → Bool) : Form Tm LT → Bool
   | .plain => false
   | .snap t | .model t | .self t => mentions a tm lt t
@@ -501,7 +530,7 @@ structure Logic (Tm LT : Type) where
   `len` (`core.check.element`). -/
   count : CTy Tm LT → Tm → Tm
   /-- The length an array type gives. -/
-  lenOf : Len → Tm
+  lenOf : Len Tm LT → Tm
   /-- The content of the element at the index model `i` of an array or a
   slice of content `t`, given `h : @(i < len)` (`core.check.element`). -/
   elem : CTy Tm LT → Tm → Tm → Tm → Tm
@@ -524,14 +553,14 @@ structure Logic (Tm LT : Type) where
   /-- An array value of the element type given, from its elements. -/
   array : CTy Tm LT → List Tm → Tm
   /-- `[t; n]`, of the element type given. -/
-  repeated : CTy Tm LT → Tm → Len → Tm
+  repeated : CTy Tm LT → Tm → Len Tm LT → Tm
   /-- The content of the operand that names a const parameter: a `usize`
   whose model is the parameter's variable (`core.check.const`). -/
   constParam : String → Tm
   /-- The content of the operand that is an argument for a const parameter of
   the type given: its snapshot, or the parameter's variable
   (`core.syntax.const.arg`). -/
-  valueArg : CTy Tm LT → ValueArg → Tm := fun _ _ => const .unit
+  valueArg : CTy Tm LT → ValueArg Tm LT → Tm := fun _ _ => const .unit
   /-- `@(t === V(..))`, for a value of the type given: for an enum or
   union, that `t`'s variant is `V` (`core.check.select`). -/
   isVariant : CTy Tm LT → Tm → String → LT

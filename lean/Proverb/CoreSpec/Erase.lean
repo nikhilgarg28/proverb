@@ -186,6 +186,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .const (.lit n) => pure (.const n)
   | .value t (.data d) => return .value (← rty P t) d
   | .array _ (.param _) | .const (.param _) | .value _ (.param _) => throw (unsupported "an unsubstituted const parameter")
+  -- a closed constant of a normalized type is its value
+  | .array _ (.named _) | .const (.named _) | .value _ (.named _) => throw (unsupported "a constant without a value")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
@@ -1112,6 +1114,7 @@ partial def tyKey : Kernel.Ty → String
   | .const (.param n) => n
   | .value _ (.data d) => showDatum d
   | .value _ (.param n) => n
+  | .const (.named k) | .value _ (.named k) => atKey k
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -1127,6 +1130,11 @@ partial def tyKey : Kernel.Ty → String
     let b := bs.map fun (bounds, m) => s!"{m.maybeLinear}{if m.maybeLocal then " local" else ""} (" ++ ", ".intercalate (bounds.map fun (I, as) =>
       I ++ " (" ++ ", ".intercalate (as.map tyKey) ++ ")") ++ ")"
     s!"any ({", ".intercalate b}) {ls.length} ({tyKey body})"
+
+/-- A key for a constant at its arguments. -/
+partial def atKey : CoreSpec.ConstAt Kernel.KTm Kernel.KTy → String
+  | .mk g ts es =>
+    s!"constant {g} (" ++ ", ".intercalate (ts.map tyKey) ++ ") (" ++ ", ".intercalate (es.map evKey) ++ ")"
 
 /-- A key for evidence, up to indices. -/
 partial def evKey : Kernel.Ev → String

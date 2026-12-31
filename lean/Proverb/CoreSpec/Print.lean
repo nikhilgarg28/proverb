@@ -122,11 +122,6 @@ def kty : KTy → String
 /-- A kernel term, as a term of the logic. -/
 def kterm (t : ProofKernel.Term) : String := term (embed t)
 
-/-- A const argument. -/
-def len : Len → String
-  | .lit n => toString n
-  | .param n => n
-
 def const : CoreSpec.Const → String
   | .int v w s z => toString v ++ (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool b => toString b
@@ -150,10 +145,22 @@ def mode : CoreSpec.Mode → String
   | .shr => "&"
   | .mut => "&mut "
 
+mutual
+/-- A const argument. -/
+partial def len : Len KTm KTy → String
+  | .lit n => toString n
+  | .param n => n
+  | .named c => constAt c
+
+/-- A constant at its arguments. -/
+partial def constAt : ConstAt KTm KTy → String
+  | .mk g Ts _ => if Ts.isEmpty then g else g ++ "<" ++ commas (Ts.map ty) ++ ">"
+
 partial def ty : CTy KTm KTy → String
   | .const n => len n
   | .value _ (.data d) => datum d
   | .value _ (.param n) => n
+  | .value _ (.named c) => constAt c
   | .int w s z => (if s then "i" else "u") ++ (if z then "size" else toString w)
   | .bool => "bool"
   | .char => "char"
@@ -186,6 +193,7 @@ partial def ty : CTy KTm KTy → String
         | [] => commas tys
         | _ => commas tys ++ "; " ++ commas logicals
       "Any<|" ++ binders ++ "| " ++ ty body ++ ">"
+end
 
 mutual
 partial def place : Place KTm KTy → String
@@ -201,6 +209,7 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .value _ (.named c) => constAt c
   | .value _ (.param n) => n
   | .value T (.data d) => ty T ++ " " ++ datum d
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)

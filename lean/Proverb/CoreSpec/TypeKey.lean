@@ -451,19 +451,20 @@ theorem enc_inj (L : A.Lawful) :
       obtain ⟨hk, hn⟩ := this
       subst hk
       simp only [bare]; rw [L.atom_inj hn, enc_inj L t t' _ h1 h2]
-    | .array _ (.param _), hb, _ => simp [genc, enc] at hb
+    | .array _ (.param _), hb, _ | .array _ (.named _), hb, _ => simp [genc, enc] at hb
     | .named .., _, ht | .int .., _, ht | .bool, _, ht | .char, _, ht | .float _, _, ht
     | .str, _, ht | .never, _, ht | .slice _, _, ht | .ptr _, _, ht | .tuple .., _, ht
     | .fnPtr .., _, ht | .externFn .., _, ht | .assoc .., _, ht | .param _, _, ht
     | .logical .., _, ht | .any .., _, ht | .value .., _, ht | .const _, _, ht | .static _, _, ht => simp [tag] at ht
   | .array _ (.param _), _, _, ha, _ | .const (.param _), _, _, ha, _
-  | .value _ (.param _), _, _, ha, _ => by simp [genc, enc] at ha
+  | .value _ (.param _), _, _, ha, _ | .array _ (.named _), _, _, ha, _
+  | .const (.named _), _, _, ha, _ | .value _ (.named _), _, _, ha, _ => by simp [genc, enc] at ha
   | .value t (.data d), b, k, ha, hb => by
     have ht := enc_head L (hd := 14) (b := b) (ps := (enc_tag ha).choose) ((enc_tag ha).choose_spec ▸ hb)
     cases b <;> simp [tag] at ht
     rename_i t' a'
     cases a' with
-    | param _ => simp [genc, enc] at hb
+    | param _ | named _ => simp [genc, enc] at hb
     | data d' =>
       simp only [genc, enc] at ha hb
       split at ha <;> simp only [Option.some.injEq, reduceCtorEq] at ha
