@@ -5832,14 +5832,39 @@ private def foreignValue (P : Program) : Nat → Ty → Bool
       | none => false
   | _, _ => false
 
-/-- A right that a call from foreign code may lend or bring (`foreign.roots`): a `Phantom` struct
-sealed by its module, as the roots are. It has no parameters and its fields
-hold only `()`, so having one claims nothing that a proof could use. -/
+/-- A `Phantom` struct whose fields hold only `()` and structs of the same kind.
+The fuel bounds the depth of that. -/
+private def emptyRight (P : Program) : Nat → StructDecl → Bool
+  | 0, _ => false
+  | fuel + 1, s => s.phantom && s.typeParams.isEmpty && s.fields.all fun (_, t) =>
+    match t with
+    | .tuple [] => true
+    | .named name [] _ _ =>
+      match P.structs.find? (·.name == name) with
+      | some inner => emptyRight P fuel inner
+      | none => false
+    | _ => false
+
+/-- A right that foreign code may lend (`foreign.roots`): a `Phantom` struct
+sealed by its module, as the roots and a thread's `Current` are. -/
 private def foreignRight (P : Program) : Ty → Bool
-  | .named name [] [] _ =>
+  | .named name [] _ _ =>
     match P.structs.find? (·.name == name) with
-    | some s => s.phantom && s.sealed.isSome && s.typeParams.isEmpty && s.indices.isEmpty &&
-        s.fields.all fun (_, t) => t == .tuple []
+    | some s => s.sealed.isSome && emptyRight P (P.structs.length + 1) s
+    | none => false
+  | _ => false
+
+/-- A logical parameter of a defined extern function, which no foreign caller
+writes: its type has a value whatever the program says, since it has a
+constructor that takes numbers alone, as `ThreadId` does. -/
+private def foreignName (P : Program) : KTy → Bool
+  | .ty (.const name _) =>
+    let rec numbers : ProofKernel.Term → Bool
+      | .pi (.constant "Nat" _) body => numbers body
+      | .constant own _ => own == name
+      | _ => false
+    match P.inductives.find? (·.name == name) with
+    | some i => i.params == 0 && i.ctors.any (fun c => numbers c.type)
     | none => false
   | _ => false
 
@@ -7166,8 +7191,8 @@ external entry must be callable without any logical input. -/
 private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : Chk Unit := do
   let failAt (detail : String) : Chk Unit :=
     throw { decl := name, rule := "core.check.foreign", detail }
-  unless sig.generic.isEmpty && sig.typeParams.all (!·.const) do
-    failAt "defined extern functions cannot have logical or const parameters"
+  unless sig.generic.all (fun (_, t) => foreignName P t) && sig.typeParams.all (!·.const) do
+    failAt "the logical parameters of a defined extern function name threads, and it has no const ones"
   unless sig.needs.isEmpty do
     failAt "defined extern functions cannot have a nonempty needs block"
   let ok := (oracle P).complete
@@ -7176,10 +7201,14 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
     | .slice e => ok e
     | .str => !exclusive
     | t => ok t || (oracle P).object t
+  -- a right that names something is only lent with `&`
+  let right (m : Mode) (t : Ty) : Bool := lent t && match t with
+    | .named _ _ (_ :: _) _ => m == .shr
+    | _ => true
   let param : Mode × Ty → Bool
-    | (.val, t) => ok t || (oracle P).owner t || lent t
-    | (.mut, t) => loan true t
-    | (.shr, t) => loan false t || lent t
+    | (.val, t) => ok t || (oracle P).owner t || right .val t
+    | (.mut, t) => loan true t || right .mut t
+    | (.shr, t) => loan false t || right .shr t
   unless sig.params.all (fun (_, q) => param q) do
     failAt "an extern parameter has no form that crosses to C"
   let rights := sig.params.filterMap fun (_, _, t) => if lent t then some t else none
@@ -7200,7 +7229,7 @@ private def checkForeign (P : Program) (name : String) (sig : FnSig KTm KTy) : C
   -- what is lent with `&mut` has a value at the return, which `gives` may name
   let finals := sig.params.filterMap fun (x, m, t) =>
     if m == .mut then some (finalName x, K.snap t) else none
-  let mut L := sig.params.map (fun (x, _, t) => (x, K.snap t)) ++ finals ++ results
+  let mut L := sig.generic ++ sig.params.map (fun (x, _, t) => (x, K.snap t)) ++ finals ++ results
   for (x, A) in sig.gives do
     let .ty prop := A | failAt "an extern function gives only propositions"
     unless accepted (Kernel.check P L prop (.ty (.sort 0))) do
