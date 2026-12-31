@@ -13325,9 +13325,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let f = &self.cx.sigs.fns[fid.0 as usize];
                 let takes_snapshot = f.logic
                     && f.receiver.is_some()
-                    && f.written_receiver.is_some_and(|t| {
-                        matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
-                    });
+                    && f.written_receiver
+                        .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)));
                 if takes_snapshot && self.visible(f.vis, f.visibility_file) {
                     let application = std::iter::once(bound.receiver)
                         .chain(bound.arguments.iter().copied())
@@ -13908,9 +13907,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             f.name == name
                 && f.logic
                 && f.receiver.is_some()
-                && !f.written_receiver.is_some_and(|t| {
-                    matches!(self.tys.kind(t), Kind::Std(Std::Snap, _))
-                })
+                && !f
+                    .written_receiver
+                    .is_some_and(|t| matches!(self.tys.kind(t), Kind::Std(Std::Snap, _)))
         };
         match self.kind(ty) {
             Kind::Adt(id, _) => sigs
