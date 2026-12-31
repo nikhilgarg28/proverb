@@ -237,6 +237,11 @@ fn a_cell_lent_in_a_tuple_to_generic_code_is_changed_itself() {
 }
 
 #[test]
+fn a_member_called_through_a_bound_gets_lent_cells_at_their_places() {
+    assert_source_returns_42(include_str!("source-runs/cells-lent-to-a-member.prvb"));
+}
+
+#[test]
 fn a_cell_holds_a_tuple_or_nothing() {
     assert_source_returns_42(include_str!("source-runs/cell-of-a-tuple.prvb"));
 }

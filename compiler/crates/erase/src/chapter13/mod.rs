@@ -996,9 +996,23 @@ impl Cx<'_> {
     /// at two places (`cell.holds`). A shared body takes the address of one
     /// tuple, and copying the places into one would make two places of each.
     fn lends_apart(&self, sig: &c::FnSig, types: &[c::Ty], evidence: &[c::Ev]) -> bool {
-        let Ok(s) = ty::bind(&sig.type_params, types) else {
+        self.lends_apart_in(vec![], sig, types, evidence)
+    }
+
+    /// [`Self::lends_apart`] of a trait's member, whose trait's own parameters
+    /// are bound in `outer`.
+    pub(crate) fn lends_apart_in(
+        &self,
+        outer: ty::Subst,
+        sig: &c::FnSig,
+        types: &[c::Ty],
+        evidence: &[c::Ev],
+    ) -> bool {
+        let Ok(own) = ty::bind(&sig.type_params, types) else {
             return false;
         };
+        let mut s = outer;
+        s.extend(own);
         let evs = c::kernel::evidence_for(&sig.type_params, evidence);
         sig.params.iter().any(|(_, (mode, t))| {
             let parts = *mode != c::Mode::Val

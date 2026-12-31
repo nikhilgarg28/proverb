@@ -367,7 +367,7 @@ fn spot<T: ?Discard + ?Send, i: CellId>(held: &Content<i, T>) -> Ptr<T>;
 struct Cell<T: ?Discard + ?Send> {
     cell: PrimitiveCell<T>,
     i: CellId,
-    is: @(cell.id() === i),
+    is: @(snap!(cell).id() === i),
     right: LocalRight<i, Free>,
 }
 

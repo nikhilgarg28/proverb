@@ -368,7 +368,7 @@ fn llvm_may_not_assume_that_a_cell_stays_the_same() {
     let source = "use std::cell::{CellId, PrimitiveCell, Right};
 struct Counted { hits: PrimitiveCell<u32>, rest: [u32; 9] }
 fn step<i: CellId>(c: &Counted, plain: &[u32; 9], right: &mut Right<i, u32>) -> u32
-    needs(@(c.hits.id() === i))
+    needs(@(snap!(c).hits.id() === i))
 {
     let was = c.hits.get(&right).wrapping_add(plain[0]);
     c.hits.get_mut(&mut right) = was;
