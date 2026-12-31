@@ -178,7 +178,12 @@ struct Closed {
     /// The declaration of each named shape, by its place in the program, with
     /// its variants at the shape's arguments.
     snaps: FxMap<Shape, Named>,
+    /// The name and the fields of each record shape.
+    records: FxMap<Shape, (Sym, Fields)>,
 }
+
+/// The fields of a record shape, shared by all that read them.
+type Fields = Rc<[(Sym, Shape)]>;
 
 /// See [`Closed::snaps`].
 #[derive(Clone)]
@@ -505,11 +510,17 @@ impl<'a> Lo<'a> {
     // -- Shapes of terms --------------------------------------------------
 
     /// The fields of a record shape, by name; `None` for another shape.
-    fn record(&self, s: Shape) -> Option<(Sym, Vec<(Sym, Shape)>)> {
-        match self.st.shape_view(s) {
-            ShapeView::Record { name, fields } => Some((name, self.st.parts_items(fields))),
-            _ => None,
+    fn record(&self, s: Shape) -> Option<(Sym, Fields)> {
+        if let Some(known) = self.memo.closed.borrow().records.get(&s) {
+            return Some(known.clone());
         }
+        let ShapeView::Record { name, fields } = self.st.shape_view(s) else {
+            return None;
+        };
+        let record = (name, Fields::from(self.st.parts_items(fields)));
+        let mut closed = self.memo.closed.borrow_mut();
+        closed.records.insert(s, record.clone());
+        Some(record)
     }
 
     fn is_proof(&self, s: Shape) -> bool {
@@ -639,7 +650,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct or tuple shape `s`; `None` for another shape.
-    fn parts(&mut self, s: Shape) -> Option<Vec<(Sym, Shape)>> {
+    fn parts(&mut self, s: Shape) -> Option<Fields> {
         let record = match self.named(s) {
             Some(n) if self.decl(&n).is_struct => n.variants[0].1,
             Some(_) => return None,
@@ -654,7 +665,7 @@ impl<'a> Lo<'a> {
     }
 
     /// The fields of the struct shape `s`, to read or write its field `f`.
-    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Vec<(Sym, Shape)>, String> {
+    fn fields_of(&mut self, s: Shape, f: Sym) -> Result<Fields, String> {
         self.parts(s).ok_or_else(|| {
             format!(
                 "a field {} of a value that is not a struct",
@@ -1067,17 +1078,16 @@ impl<'a> Lo<'a> {
             View::SetField { t: inner, f, v } => {
                 let (s, k) = self.shape_of(ctx, inner)?;
                 let fields = self.fields_of(s, f)?;
-                self.position(&fields, f)?;
-                let mut values = Vec::with_capacity(fields.len());
-                for &(g, _) in &fields {
-                    let part = if g == f {
-                        v
-                    } else {
-                        self.st.tm(View::Field { t: inner, f: g })
-                    };
-                    values.push(self.tm(ctx, part)?);
-                }
+                let written = self.position(&fields, f)?;
                 let p = self.struct_at(ctx, k, s)?;
+                let (v, value) = (self.tm(ctx, v)?, self.tm(ctx, inner)?);
+                // the other fields as `View::Field` reads them
+                let values = (0..fields.len())
+                    .map(|i| match i == written {
+                        true => Ok(v),
+                        false => self.project(&p, value, i),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
                 return self.construct(&p, &values);
             }
             View::Record { s, values } => {
