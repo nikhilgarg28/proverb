@@ -1,0 +1,17 @@
+{
+  "question": "Is an implementation refused if its type's model leaves out a field that the law needs?",
+  "spec": [
+    "core.check.trait",
+    "gen.trait.laws"
+  ],
+  "rfc": "0220",
+  "entry": "app",
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "no fact in scope proves"
+  },
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "trait Faithful {\n    logic fn same(a: Snap<Self>, b: Snap<Self>, h: @(<Self as Model>::model(a) === <Self as Model>::model(b))) -> @(a === b);\n}\nstruct Tag { id: u32, note: u32 }\nimpl Model for Tag {\n    type M = Nat;\n    logic fn model(s: Snap<Self>) -> Nat { u32::model(s.id) }\n}\nimpl Faithful for Tag {\n    logic fn same(a: Snap<Tag>, b: Snap<Tag>, h: @(<Tag as Model>::model(a) === <Tag as Model>::model(b))) -> @(a === b) { _ }\n}\nfn main() -> u32 { 0 }\n"
+  }
+}

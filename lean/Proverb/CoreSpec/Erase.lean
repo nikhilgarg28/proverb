@@ -647,7 +647,7 @@ mutual
 with the statements nested in it. -/
 def statementCount {Tm LT : Type} : Stmt Tm LT → Nat
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .holdCall _ _ _ _ _ _ s _ | .release _ _ s
   | .enter _ _ _ _ _ s | .openAny _ _ _ _ s => 1 + statementCount s
   | .case _ _ arms => 1 + armsCount arms
@@ -668,7 +668,7 @@ mutual
 def bodyTargets {Tm LT : Type} : Stmt Tm LT → List (Target Tm LT)
   | .assign _ (.call f ..) s | .holdCall _ f _ _ _ _ s _ | .enter _ f _ _ _ s => f :: bodyTargets s
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s
-  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
+  | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s
   | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s => bodyTargets s
   | .case _ _ arms => armsTargets arms
@@ -1422,7 +1422,7 @@ def hasAccessorTable (sig : FnSig KTm KTy) : Bool :=
 partial def statements (s : Stmt KTm KTy) : List (Stmt KTm KTy) :=
   s :: match s with
   | .var _ _ s | .assign _ _ s | .letE _ _ _ s | .bind _ _ s | .holdCall _ _ _ _ _ _ s _
-  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .enter _ _ _ _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ _ s
   | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s | .release _ _ s
   | .openAny _ _ _ _ s => statements s
   | .case _ _ arms => arms.flatMap fun a => statements a.2.2
@@ -4425,7 +4425,7 @@ partial def step : Stmt KTm KTy → LM Unit
     if aborts then return (← emit .abort)
     assign P p r; next rest
   | .letE _ _ _ rest | .bind _ _ rest | .unpack _ rest | .destruct _ rest
-  | .pack _ _ rest | .select _ _ _ rest | .clear _ rest => next rest
+  | .pack _ _ rest | .select _ _ _ _ rest | .clear _ rest => next rest
   | .release x _ rest => do
     setNames ((← names).filter (·.1 != x))
     next rest

@@ -291,7 +291,7 @@ impl Table {
                 None => {
                     let (head, args) = mk::spine(st, goal);
                     let name = mk::as_const(st, head)?;
-                    *args.get(scrutinee(cx.k, name)?)?
+                    *args.get(scrutinee(cx.k, name, args.len())?)?
                 }
             },
         };

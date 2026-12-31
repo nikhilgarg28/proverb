@@ -1,0 +1,11 @@
+//~ question: Can a slot that may hold a value that must be used go out of scope?
+//~ spec: partial.slot.discard, partial.drop
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn f(s: Slot<Ticket>) { //~ error[P0311]: the slot can hold a `Ticket`
+}

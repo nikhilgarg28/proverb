@@ -123,9 +123,12 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
-            | Stmt::Select { rest, .. }
             | Stmt::EndE { rest, .. }
             | Stmt::Clear { rest, .. } => rest,
+            Stmt::Select { h, rest, .. } => {
+                f(h);
+                rest
+            }
             Stmt::SelectVal { h, binds, rest, .. } => {
                 f(h);
                 binds.iter().for_each(|x| f(x));

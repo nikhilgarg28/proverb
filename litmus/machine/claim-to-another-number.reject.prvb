@@ -38,8 +38,8 @@ fn conv<T: ?Discard, U: ?Discard, a: Loc>(
     s: Snap<Slot<T>>,
     t: Snap<Slot<U>>,
 ) -> (kept: Grant<U, a, FULL>)
-    needs(at: @(g.slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
-    gives(@(kept.slot() === t))
+    needs(at: @(snap!(g).slot() === s), same: @(cell_of<T>(a, s) === cell_of<U>(a, t)))
+    gives(@(snap!(kept).slot() === t))
 {
     let claim = g.into_holding(s) # (at);
     let again =
@@ -75,11 +75,11 @@ fn turn<a: Loc>(
     t: Snap<Slot<Token<7>>>,
 ) -> (turned: Grant<Token<7>, a, FULL>)
     needs(
-        at: @(held.slot() === s),
+        at: @(snap!(held).slot() === s),
         x: @(s === Slot::Init(five)),
         y: @(t === Slot::Init(seven)),
     )
-    gives(@(turned.slot() === t))
+    gives(@(snap!(turned).slot() === t))
 {
     conv(held, s, t) # (at, alike(a, five, seven, s, t, x, y))
 }

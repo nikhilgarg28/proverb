@@ -1,0 +1,18 @@
+//~ question: Does `snap!` pass a snapshot to a receiver, an argument and a field?
+//~ spec: logic.capture.written
+//~ rfc: 0218
+
+struct Flag { on: bool }
+struct Held { flag: Snap<Flag> }
+
+impl Flag {
+    logic fn is_on(self: Snap<Self>) -> Prop { self.on == true }
+}
+
+logic fn on(f: Snap<Flag>) -> Prop { f.on == true }
+
+fn check(f: &Flag)
+    needs(@(snap!(f).is_on()), @(on(snap!(f))), @(on(Held { flag: snap!(f) }.flag)))
+{}
+
+fn main() {}

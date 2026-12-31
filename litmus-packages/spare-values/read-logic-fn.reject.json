@@ -1,0 +1,17 @@
+{
+  "question": "Is a logic fn in a proof field looked into?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nlogic fn small(n: Nat) -> Prop { n < 10 }\nstruct Small { n: u8, ok: @(small(n)) }\n\nlogic fn maybe() -> @(layout_size<Option<Small>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}
