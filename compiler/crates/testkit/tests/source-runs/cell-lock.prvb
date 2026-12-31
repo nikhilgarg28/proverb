@@ -4,7 +4,7 @@
 use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
 use std::alloc::Malloc;
 use std::logical::Snap;
-use std::sync::{Acquire, Arc, Release};
+use std::sync::{Acquire, Arc, Relaxed, Release};
 use std::thread::{Current, Job, ThreadId, spawn};
 
 // The rule of a lock's word: with 0 lies the right to the cell `j`.
@@ -63,6 +63,10 @@ impl Lock<u64> {
     fn add(&self, n: u64) {
         added(&self.word, &self.value, &self.claim, n) # (self.is_w, self.is_v)
     }
+
+    fn add_if(&self, n: u64) {
+        added_if(&self.word, &self.value, &self.claim, n) # (self.is_w, self.is_v)
+    }
 }
 
 fn added<w: CellId, v: CellId>(
@@ -79,6 +83,30 @@ fn added<w: CellId, v: CellId>(
         if old == 0 {
             let z: @(snap!(old) === 0) = _;
             let mut right = d.unwrap() # (rule(z));
+            let now = value.get(&right).wrapping_add(n);
+            value.get_mut(&mut right) = now;
+            word.leave(&claim, 0, Release {}, Lies::Here(right));
+            return;
+        }
+    }
+}
+
+// The same, with a step that writes only over a 0.
+fn added_if<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    value: &PrimitiveCell<u64>,
+    claim: &AtomicRight<w, LockOf<v, u64>>,
+    n: u64,
+)
+    needs(is_w: @(word.id() === w), is_v: @(value.id() === v))
+{
+    loop {
+        let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
+        if done {
+            let z: @(snap!(done) === true) = _;
+            let e: @(snap!(0u32) === 0 ==> there(d)) = h(z);
+            let o: @(snap!(0u32) === 0) = _;
+            let mut right = d.unwrap() # (e(o));
             let now = value.get(&right).wrapping_add(n);
             value.get_mut(&mut right) = now;
             word.leave(&claim, 0, Release {}, Lies::Here(right));
@@ -128,7 +156,7 @@ fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
             };
             let mut i = 0u32;
             while i < 100000 {
-                sum.get().add(1);
+                sum.get().add_if(1);
                 i = i.wrapping_add(1);
             }
             let x = end(a.join());

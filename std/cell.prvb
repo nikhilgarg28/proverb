@@ -167,6 +167,24 @@ fn step_take<T: Atom + Copy, O: StepOrder, i: CellId, P: Rests<T>>(
     needs(@(<P as Rests<T>>::resting(snap!(v))), @(O::acquires() === true))
     gives(@(<P as Protocol<T>>::brings(snap!(old), d)));
 
+// When it writes nothing, it takes nothing either: `d` is then what `rest`
+// makes for `v`.
+#[attr(Lang { item: "atomic.compare_exchange" })]
+trusted "A backend makes one instruction of it, and nobody else gets what lay with the old value"
+fn step_take_if<T: Atom + Copy, O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+    p: Ptr<T>,
+    expected: T,
+    v: T,
+    order: O,
+    failed: F,
+    by: &AtomicRight<i, P>,
+) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+    needs(@(<P as Rests<T>>::resting(snap!(v))), @(O::acquires() === true))
+    gives(
+        @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+        @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+    );
+
 #[attr(Lang { item: "atomic.swap" })]
 trusted "A backend makes one instruction of it, and `d` is there for whoever takes `v` out"
 fn step_put<T: Atom + Copy, O: StepOrder, i: CellId, P: Protocol<T>>(
@@ -207,6 +225,26 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
             @(O::acquires() === true),
         )
         gives(@(<P as Protocol<T>>::brings(snap!(old), d)));
+
+    // Writes `v`, which may rest there alone, if `expected` is there. Then it
+    // gives what lay with `expected`, and otherwise nothing is known of `d`.
+    pub fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        expected: T,
+        v: T,
+        order: O,
+        failed: F,
+    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Rests<T>>::resting(snap!(v))),
+            @(O::acquires() === true),
+        )
+        gives(
+            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+        );
 
     // Writes `v`, leaves `d` with it, and gives the value that was there.
     pub fn put<O: StepOrder, i: CellId, P: Protocol<T>>(
