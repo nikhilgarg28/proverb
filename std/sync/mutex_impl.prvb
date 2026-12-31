@@ -47,6 +47,10 @@ impl<T: ?Discard> Mutex<T> {
         &self.inner.way
     }
 
+    fn get_mut(&mut self) -> (place: &mut T) {
+        &mut self.inner.way.value.get_mut_unheld(&mut self.inner.way.claim) # (self.inner.way.is_v)
+    }
+
     fn into_inner(self) -> T {
         let Mutex { inner } = self;
         let Locking { way } = inner;
@@ -82,9 +86,17 @@ impl<T: ?Discard> During for Locking<T> {
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let _order = in_order();
-        let mut right = take<{ self.way.w }, { self.way.v }, T>(&self.way.word, &self.way.claim)
+        let mut right = take<
+            {
+                self.way.w
+            },
+            {
+                self.way.v
+            },
+            T,
+        >(&self.way.word, &self.way.claim)
             # (self.way.is_w, _, _);
-        let x = lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut right));
+        let x = lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut right) # (self.way.is_v));
         (x, Unlock { v: self.way.v, right }) # (held, _, _)
     }
 
@@ -101,7 +113,15 @@ impl<T: ?Discard> During for Locking<T> {
         let Locked { _stays: _ } = held;
         let there: @(kept.v === self.way.v) = fits;
         let Unlock { v: _v, right } = kept;
-        free<{ self.way.w }, { self.way.v }, T>(&self.way.word, &self.way.claim, right by there)
+        free<
+            {
+                self.way.w
+            },
+            {
+                self.way.v
+            },
+            T,
+        >(&self.way.word, &self.way.claim, right by there)
             # (self.way.is_w)
     }
 }
@@ -129,10 +149,19 @@ impl<T: ?Discard> During for Trying<T> {
         )
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
-        match try_take<{ self.w }, { self.v }, T>(&self.word, &self.claim) # (self.is_w) {
+        match try_take<
+            {
+                self.w
+            },
+            {
+                self.v
+            },
+            T,
+        >(&self.word, &self.claim)
+            # (self.is_w) {
             Option::Some(right) => {
                 let mut right = right;
-                let x = lend_exclusive<k, T>(&mut self.value.get_mut(&mut right));
+                let x = lend_exclusive<k, T>(&mut self.value.get_mut(&mut right) # (self.is_v));
                 (Option::Some(x), Option::Some(Unlock { v: self.v, right })) # (held, _, _)
             },
             Option::None => (Option::None, Option::None) # (held, _, _),
@@ -154,7 +183,15 @@ impl<T: ?Discard> During for Trying<T> {
             Option::Some(u) => {
                 let there: @(u.v === self.v) = _;
                 let Unlock { v: _v, right } = u;
-                free<{ self.w }, { self.v }, T>(&self.word, &self.claim, right by there)
+                free<
+                    {
+                        self.w
+                    },
+                    {
+                        self.v
+                    },
+                    T,
+                >(&self.word, &self.claim, right by there)
                     # (self.is_w)
             },
             Option::None => {},

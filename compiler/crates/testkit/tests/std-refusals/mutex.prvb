@@ -1,0 +1,47 @@
+// What a `Mutex` doesn't let a caller do (`std.cell.lock`).
+use std::sync::Mutex;
+
+#[derive(!Discard)]
+struct Must {}
+
+fn nothing_waits_inside(a: &Mutex<u32>, b: &Mutex<u32>) needs(&mut Suspend) {
+    using a.lock() as mut x {
+        using b.lock() as mut y { //~ error[P0224]
+            x.* = y.*;
+        }
+    }
+}
+
+fn the_value_stays_inside(a: &Mutex<u32>) needs(&mut Suspend) {
+    let mut out = None;
+    using a.lock() as mut x {
+        out = Some(x); //~ error[P0234]
+    }
+}
+
+fn a_locked_mutex_stays_where_it_is(a: Mutex<u32>) needs(&mut Suspend) {
+    using a.lock() as mut x {
+        x.* = 1;
+        let _b = a; //~ error[P0307]
+    }
+}
+
+fn a_try_may_find_nothing(a: &Mutex<u32>) needs(&mut Suspend) {
+    using a.try_lock() as mut x {
+        x.* = 1; //~ error[P0225]
+    }
+}
+
+fn waiting_shows_in_the_signature(a: &Mutex<u32>) {
+    using a.lock() as mut x { //~ error[P0224]
+        x.* = 1;
+    }
+}
+
+fn a_value_that_must_be_ended_is_not_dropped_with_its_lock() {
+    let _a = Mutex::new(Must {}); //~ error[P0311]
+}
+
+fn a_borrowed_mutex_is_not_opened_without_the_lock(a: &Mutex<u32>) {
+    a.get_mut() = 1; //~ error[P0210]
+}

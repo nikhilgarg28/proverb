@@ -12,7 +12,6 @@ use std::marker::Phantom;
 use std::perm::Fungible;
 use std::thread::Suspend;
 
-#[derive(!Discard)]
 pub struct Mutex<T: ?Discard> {
     ..,
 }
@@ -30,18 +29,19 @@ impl<T: ?Discard> Mutex<T> {
     // block gets the value or `None`, and can't wait in either case.
     pub fn try_lock(&self) -> (scope: &Trying<T>);
 
+    // The value, without taking the lock: nobody else can have the `Mutex`.
+    pub fn get_mut(&mut self) -> (place: &mut T);
+
     // Ends the lock and gives its value. Nobody can have it borrowed.
     pub fn into_inner(self) -> T;
 }
 
 // What a block of `lock` is entered with.
-#[derive(!Discard)]
 pub struct Locking<T: ?Discard> {
     ..,
 }
 
 // What a block of `try_lock` is entered with.
-#[derive(!Discard)]
 pub struct Trying<T: ?Discard> {
     ..,
 }

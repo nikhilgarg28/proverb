@@ -26,7 +26,7 @@ pub spec mod mutex;
 impl mod mutex;
 
 // The lock of a `Mutex`.
-mod lock;
+pub(crate) mod lock;
 
 // Below: the proof behind `Arc`. From the single block up to all of memory:
 // what each kind of claim says of a block with two counts,

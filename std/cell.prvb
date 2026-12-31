@@ -3,6 +3,7 @@
 use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
 use std::logical::{Nat, Snap};
 use std::marker::Phantom;
+use std::sync::lock::Guards;
 
 // Names a cell in proofs. A new cell has one that no cell had before, and it
 // stays with the cell when that is moved. It has no bytes.
@@ -69,6 +70,15 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     // The content, for whoever has the claim to themselves.
     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i));
+
+    // The value of a lock, for `Mutex::get_mut`. Whoever has the claim to a
+    // lock's word with `&mut` knows that nobody holds the lock, since everyone
+    // who does keeps the claim borrowed.
+    pub(crate) fn get_mut_unheld<w: CellId, v: CellId>(
+        &self,
+        claim: &mut AtomicRight<w, Guards<v, T>>,
+    ) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === v));
 }
 
 // What every new cell starts from.

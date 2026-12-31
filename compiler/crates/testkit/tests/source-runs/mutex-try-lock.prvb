@@ -19,5 +19,9 @@ fn main() -> u32 needs(&mut Suspend) {
     let a = add(&l, 20);
     let b = add(&l, 21);
     let v = l.into_inner();
-    if a && b { v } else { 1 }
+    if a && b {
+        v
+    } else {
+        1
+    }
 }

@@ -65,3 +65,8 @@ fn four_threads_add_under_one_mutex() {
 fn a_failed_try_does_not_hide_a_sleeper() {
     assert_source_returns_42(include_str!("source-runs/mutex-try-lock-many-threads.prvb"));
 }
+
+#[test]
+fn a_mutex_of_ones_own_is_opened_without_its_lock() {
+    assert_source_returns_42(include_str!("source-runs/mutex-get-mut.prvb"));
+}

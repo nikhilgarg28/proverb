@@ -166,6 +166,11 @@ fn protocols_refuse_what_their_contracts_exclude() {
     each_is_refused("cell-protocols.prvb");
 }
 
+#[test]
+fn a_mutex_refuses_what_its_contracts_exclude() {
+    each_is_refused("mutex.prvb");
+}
+
 /// What lies at a cell has no bytes, and it may be lost with the cell.
 #[test]
 fn a_deposit_is_a_permission_that_may_be_lost() {
