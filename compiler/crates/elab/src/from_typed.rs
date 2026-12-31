@@ -3734,11 +3734,31 @@ fn elaborate_with_reads(
             let mut pending: Vec<_> = signature.into_iter().map(later).collect();
             // a decider written from the body reads it with its proofs found
             let decided = f.decidable == Some(t::Decidable::Body);
-            if !def.holes.is_empty() || def.fuel.is_some() || decided {
-                pending.push(later((name, def)));
-                return Ok(Elaborated::Definitions(vec![], pending));
+            // what the value of a derive's member uses
+            let mut out = vec![];
+            for (name, ty, value) in def.derived.iter().flat_map(|d| &d.parts) {
+                let lower = |t: &c::TmTree| {
+                    c::tree::lower_closed(t).or_else(|_| {
+                        unsupported(d.node, "a logic fn the proof checker does not represent")
+                    })
+                };
+                out.push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
+                    name: name.clone(),
+                    r#type: lower(ty)?,
+                    value: lower(value)?,
+                    opaque_body: false,
+                });
             }
-            let (opaque, derived) = (def.opaque, &def.derived);
+            // A derive's proofs leave nothing to the search, but they take the
+            // kernel as long as those that do. So they are checked with them,
+            // side by side.
+            let proof = def.derived.as_ref().is_some_and(|d| d.shape.is_none());
+            if !def.holes.is_empty() || def.fuel.is_some() || decided || proof {
+                pending.push(later((name, def)));
+                return Ok(Elaborated::Definitions(out, pending));
+            }
+            let opaque = def.opaque;
             let lower = |st: &mut Store, t: &SharedTm| {
                 t.lowered(st, env.type_decls()).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
@@ -3752,32 +3772,14 @@ fn elaborate_with_reads(
                 value,
                 opaque_body: opaque,
             };
-            if let Some(derived) = derived {
-                let lower = |t: &c::TmTree| {
-                    c::tree::lower_closed(t).or_else(|_| {
-                        unsupported(d.node, "a logic fn the proof checker does not represent")
-                    })
-                };
-                let mut out = vec![];
-                for (name, ty, value) in &derived.parts {
-                    out.push(proverb_core::proof_kernel::Definition {
-                        level_params: 0,
-                        name: name.clone(),
-                        r#type: lower(ty)?,
-                        value: lower(value)?,
-                        opaque_body: false,
-                    });
-                }
-                out.push(definition);
-                return Ok(Elaborated::Definitions(out, pending));
-            }
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
                 let ds = def
                     .with_equation(env, &definition)
                     .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
                 return Ok(Elaborated::Definitions(ds, pending));
             }
-            Ok(Elaborated::Definitions(vec![definition], pending))
+            out.push(definition);
+            Ok(Elaborated::Definitions(out, pending))
         }
         t::DeclKind::Static { ty, mutable, init } => {
             let mut placed = Vec::new();
