@@ -542,12 +542,13 @@ pub fn emit_impl(
         if a.logical && a.indexed {
             return unsupported(decl, "a logical associated type");
         }
-        if !a.indexed {
+        let member = e.node(a.node);
+        if !a.indexed && !e.has_proof_part(value) {
             assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
             continue;
         }
-        // its indices are the locals of its value, which may name them
-        let member = e.node(a.node);
+        // its indices are the locals of its value, which may name them, as
+        // are the named components of a tuple type with proofs
         let Some(written) = member
             .children()
             .find(|c| crate::items::is_type_node(c.kind()))
@@ -2044,7 +2045,7 @@ impl<'a> Emit<'a> {
             && self.needs_proposition(ty)
         {
             match kind {
-                t::ExprKind::Tuple(values) => {
+                t::ExprKind::Tuple(values) | t::ExprKind::PlaceTuple { parts: values, .. } => {
                     return Ok(self.intern(t::Ty::Tuple(values.iter().map(|v| v.ty).collect())));
                 }
                 t::ExprKind::Call { .. } => {
@@ -3927,30 +3928,33 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// The places that `(&a, &b)` or `Merged(&mut a, &mut b)` lends.
+    /// The places and proofs that `(&a, &b)` or `Merged(&mut a, &mut b)`
+    /// lends, passed in mode `m`.
     fn place_group(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
         let merged = a.kind() == K::CallExpr;
-        let parts = if merged {
+        let raw = if merged {
             a.child(K::Args).map(exprs).unwrap_or_default()
         } else {
             exprs(a)
         };
-        let places = parts
-            .into_iter()
-            .map(|part| {
-                if self.is_place_group(part) {
-                    self.place_group(part, m)
-                } else {
-                    self.lent_place(part)
-                }
-            })
-            .collect::<R<Vec<_>>>()?;
-        let ty = self.expr_ty(a)?;
+        let mut parts = vec![];
+        for part in raw {
+            let ty = self.body.exprs.get(&part.index());
+            let proof = ty.is_some_and(|&ty| self.view.kind(ty) == Kind::Proof);
+            parts.push(if proof {
+                self.value(part)?
+            } else if self.is_place_group(part) {
+                self.place_group(part, m)?
+            } else {
+                self.lent_place(part)?
+            });
+        }
         let kind = t::ExprKind::PlaceTuple {
             mode: mode(m),
-            places,
+            parts,
             merged,
         };
+        let ty = self.value_type(a, &kind)?;
         Ok(self.node_expr(a, ty, kind))
     }
 
