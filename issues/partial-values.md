@@ -188,7 +188,7 @@ convert, by value and borrowed. A viewed slice keeps its count.
 
 | Piece | Waits for | Can run beside |
 |---|---|---|
-| A. The layout of a slot | nothing: start now | all |
+| A. The layout of a slot | built on PR 994's branch: PR 1178 | all |
 | B. `slot_image` | PR 994 on `main` | A, C, H1 |
 | C. The layout of a derived partial struct | PR 994, and PR 1132 for the derive | A, B, H1 |
 | D. `finish` for structs | A, B, C, PR 1132 | E, F |
@@ -221,6 +221,12 @@ needs no trust.
 Test: `slot-size.accept`, `slot-size.reject` and `open-layout-of-generic-slot`;
 a generic struct with a `T` field against the same with a `Slot<T>` field; and the
 Lean comparison of layouts.
+
+Built in PR 1178 on the branch of PR 994, which changes the definitions of
+`Layout`, so it could not start from `main`. `Layout.Same` in the prelude says
+that two layouts have one extent, and the search uses its lemmas where a goal or
+a fact measures a layout that is not known. The generic conversion of an array of
+slots then needs no layout condition from its caller.
 
 #### B. `slot_image`
 
