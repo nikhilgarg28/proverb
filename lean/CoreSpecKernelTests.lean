@@ -94,11 +94,11 @@ private def bitsOK (a b : Ty) : Bool :=
 -- with that field replaced is the new value.
 private def payloadShape : Shape := .named "Slot" .nil
 
-#guard withPayload u32Snaps payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
+#guard withPayload u32Snaps 1 payloadShape (.var "p") "Full" (fun x => .setField x "0" (.var "n")) ==
   .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.var "n"]))])
-#guard withPayload u32Snaps payloadShape (.var "p") "Empty" id ==
+#guard withPayload u32Snaps 1 payloadShape (.var "p") "Empty" id ==
   .cases payloadShape (.var "p") (.lam (.shapeTy payloadShape) (.shapeTy payloadShape)) 1 (.ofList
     [.variant payloadShape "Empty" (.ofList []),
      .lam (.shapeTy (.scalar (intTy 32 false))) (.variant payloadShape "Full" (.ofList [.bound 0]))])
