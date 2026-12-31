@@ -9,6 +9,7 @@
 //!    Proverb package `rust` that calls them;
 //! 3. builds the Rust library.
 #![feature(rustc_private)]
+extern crate rustc_ast;
 extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_infer;
@@ -42,6 +43,12 @@ impl Callbacks for Ask {
                 exit(1);
             }
         };
+        if !found.wrong.is_empty() {
+            for e in &found.wrong {
+                eprintln!("error: {e}");
+            }
+            exit(1);
+        }
         for e in &found.left_out {
             eprintln!("note: left out {e}");
         }

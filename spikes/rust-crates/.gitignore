@@ -9,3 +9,5 @@ effects/target/
 !effects/known/rust/shim/
 effects/known/rust/shim/Cargo.lock
 effects/known/rust/shim/target/
+needs/target/
+needs/Cargo.lock

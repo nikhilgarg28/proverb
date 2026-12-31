@@ -21,3 +21,8 @@ pub fn same(a: &str, b: &str) -> bool {
 pub fn owned(text: &str) -> String {
     text.to_string()
 }
+
+/// A wrapper is how a program gives a function of another crate fewer permissions.
+/// effects/ says that this one needs `Host` too, which Proverb doesn't have yet.
+#[proverb::needs(Abort, Heap, Globals, why = "it takes its lock with `try_lock` only")]
+pub fn is_match(re: &regex::Regex, text: &str) -> bool { re.is_match(text) }

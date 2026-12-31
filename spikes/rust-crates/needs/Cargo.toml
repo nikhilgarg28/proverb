@@ -1,0 +1,11 @@
+[package]
+name = "proverb"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Says in Rust source which permissions of Proverb a function needs"
+
+[lib]
+proc-macro = true
+
+[workspace]

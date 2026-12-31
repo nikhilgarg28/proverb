@@ -15,6 +15,7 @@ dependencies = [
 name = "crates_rust"
 version = "0.0.0"
 dependencies = [
+ "proverb",
  "regex",
  "serde_json",
 ]
@@ -39,6 +40,10 @@ checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "proverb"
+version = "0.0.0"
 
 [[package]]
 name = "quote"

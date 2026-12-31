@@ -2,7 +2,8 @@
 
 Nikhil asked on 2026-12-31 whether annotations on Rust functions could decide the
 permissions that a call from Proverb needs, and whether the annotations could be
-verified. This measures the second part. There are no annotations yet.
+verified. This measures the second part. Nikhil then chose annotations that are trusted, so nothing
+uses this yet.
 
 `rust-effects` builds a bridge's Rust side and its crates with the bodies of all
 functions kept, then follows calls from each function of the bridge, through
@@ -11,7 +12,8 @@ Rust's std without a body is looked up in [std.txt](std.txt).
 
 ## Result
 
-Rust 1.101 on an ARM Mac, for the functions that the two test programs use:
+Rust 1.101 on an ARM Mac, for the functions that the two test programs used before the wrapper
+`is_match` was added:
 
 | | `words` (a local crate) | `crates` (`regex`, `serde_json`, `HashMap`) |
 |---|---|---|

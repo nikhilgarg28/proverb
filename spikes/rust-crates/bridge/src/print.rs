@@ -138,12 +138,20 @@ impl{declared} {of} {{
             }
         }
     }
+    // the compiler has no `Suspend` yet, so only where it is used
+    let suspend = |text: &str| if text.contains("&mut Suspend") { "use std::task::Suspend;\n" } else { "" };
     files.insert("src/lib.prvb".into(), {
         let api = if out.api.contains("RefMut<") { API.to_string() } else { API.replace(", RefMut", "") };
         let api = if traits.is_empty() { api.replace("use std::marker::Closed;\n", "") } else { api };
-        format!("{MADE}{modules}{api}{traits}{}", out.api)
+        format!("{MADE}{modules}{}{traits}{}", api.replacen("\nuse ", &format!("\n{}use ", suspend(&out.api)), 1), out.api)
     });
-    files.insert("src/raw.prvb".into(), format!("{MADE}{RAW}{}}}\n", out.imports));
+    // the roots that some function lists by itself
+    let roots = |text: &str| {
+        [("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"), ("Spawn", "thread"), ("Deadlock", "thread"), ("Suspend", "task")].iter()
+            .filter(|(r, _)| [",", ")"].iter().any(|end| text.contains(&format!("&{r}{end}")) || text.contains(&format!("&mut {r}{end}"))))
+            .map(|(r, of)| format!("use std::{of}::{r};\n")).collect::<String>()
+    };
+    files.insert("src/raw.prvb".into(), format!("{MADE}{}{RAW}{}}}\n", roots(&out.imports), out.imports));
     files.insert("src/shim.h".into(), out.header);
     (out.rust, files)
 }
@@ -279,7 +287,15 @@ impl Out {
         }
         let raw_generics: Vec<_> = generics.iter().map(|g| g.split(':').next().unwrap().to_string()).collect();
         fn_generics.extend(generics);
-        alive.push("&Rust".into());
+        let needs = match &f.needs {
+            None => vec!["&Rust".to_string()],
+            Some((roots, _)) => roots.iter().map(|r| if r == "Suspend" { "&mut Suspend".into() } else { format!("&{r}") }).collect(),
+        };
+        alive.extend(needs.iter().cloned());
+        let trusted = match &f.needs {
+            Some((_, why)) if !why.is_empty() => format!("`{}` needs no more: {why}", f.rust),
+            _ => format!("`{}`, as rustc describes it", f.rust),
+        };
 
         // the result
         let wires = f.ret.wires();
@@ -295,7 +311,7 @@ impl Out {
             }
         };
         let _ = writeln!(self.header, "{c_ret} {shim}({});", if c.is_empty() { "void".into() } else { c.join(", ") });
-        let _ = writeln!(self.imports, "    pub trusted \"`{}`, as rustc describes it\"\n    fn {}({}){raw_ret} needs(&Rust);", f.rust.replace('"', "'"), applied(&shim, &raw_generics), raw.join(", "));
+        let _ = writeln!(self.imports, "    pub trusted \"{}\"\n    fn {}({}){raw_ret} needs({});", trusted.replace('"', "'"), applied(&shim, &raw_generics), raw.join(", "), needs.join(", "));
         let give = match wires.len() {
             0 => String::new(),
             1 => "a0".into(),

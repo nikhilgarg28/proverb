@@ -1,6 +1,7 @@
 //! What the Proverb program uses of its Rust crates, read from rustc, and how
 //! each function crosses.
 use crate::form::{Form, Variant};
+use rustc_ast::attr::AttributeExt;
 use rustc_hir::def::{CtorKind, DefKind, Res};
 use rustc_hir::def_id::{CrateNum, DefId, LOCAL_CRATE};
 use rustc_infer::infer::TyCtxtInferExt;
@@ -51,6 +52,8 @@ pub struct Function {
     pub method: bool,
     /// Proverb's claims about lifetimes, for rustc to check.
     pub check: String,
+    /// From `#[proverb::needs(..)]`: the permissions, and the reason if there is one.
+    pub needs: Option<(Vec<String>, String)>,
 }
 
 pub struct Handle {
@@ -66,6 +69,8 @@ pub struct Handle {
 
 #[derive(Default)]
 pub struct Facts {
+    /// Uses of `#[proverb::needs(..)]` that can't be right.
+    pub wrong: Vec<String>,
     pub handles: Vec<Handle>,
     pub mirrors: Vec<(Form, Vec<Function>, bool)>,
     pub functions: Vec<Function>,
@@ -132,6 +137,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let args = self.tcx.mk_args(&[]);
             self.function(id, args, &name, None).into_iter().for_each(|f| self.facts.functions.push(f));
         }
+        self.needs_on_traits();
         while let Some(t) = self.queue.pop_front() {
             // a survey is of the crates that the program names, not of all that they return
             let krate = t.ty_adt_def().map(|d| self.tcx.crate_name(d.did().krate).to_string());
@@ -485,7 +491,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         };
         let by = if lent { Ty::new_mut_ref(tcx, tcx.lifetimes.re_erased, t) } else { Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, t) };
         let check = self.check(&vec![by; args.len()], out, &path, method, &HashMap::new());
-        Some(Function { name: method.into(), rust: path, args, ret, method: true, check })
+        Some(Function { name: method.into(), rust: path, args, ret, method: true, check, needs: None })
     }
 
     /// The one associated type of an implementation, for these lifetimes.
@@ -729,7 +735,38 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             None => format!("{path}{own}"),
         };
         let check = self.check(sig.inputs(), output, &rust, tcx.item_name(id).as_str(), &closures);
-        Ok(Function { name: clean(name), rust, args: out, ret, method, check })
+        let needs = self.needs(id);
+        if let Some((roots, _)) = &needs
+            && !roots.iter().any(|r| r == "Rust")
+        {
+            if out.iter().any(|a| matches!(a, Arg::Call(_))) {
+                self.facts.wrong.push(format!("`{path}` takes a callback, which may use all of `Rust`, so it can't need less"));
+            }
+            if boxed(&ret) && !(roots.iter().any(|r| r == "Heap") && roots.iter().any(|r| r == "Abort")) {
+                self.facts.wrong.push(format!("`{path}` returns a value that Proverb keeps on Rust's heap, so it needs `Heap` and `Abort` too"));
+            }
+        }
+        Ok(Function { name: clean(name), rust, args: out, ret, method, check, needs })
+    }
+
+    /// What `#[proverb::needs(..)]` left in the function's documentation.
+    #[allow(deprecated)]
+    fn needs(&self, id: DefId) -> Option<(Vec<String>, String)> {
+        self.tcx.get_all_attrs(id).iter().filter_map(|a| a.doc_str_and_fragment_kind().map(|d| d.0)).find_map(|d| {
+            let (roots, why) = d.as_str().strip_prefix("Proverb: needs(")?.split_once(')')?;
+            let roots = roots.split(", ").filter(|r| !r.is_empty()).map(String::from).collect();
+            Some((roots, why.strip_prefix(" because ").unwrap_or("").to_string()))
+        })
+    }
+
+    /// A method of a trait has the permissions that the trait gives it.
+    fn needs_on_traits(&mut self) {
+        for id in self.tcx.hir_body_owners().map(|d| d.to_def_id()) {
+            if self.tcx.def_kind(id) == DefKind::AssocFn && self.tcx.trait_item_of(id).is_some() && self.needs(id).is_some() {
+                let path = self.tcx.def_path_str(id);
+                self.facts.wrong.push(format!("`{path}` belongs to a trait. `#[proverb::needs(..)]` is for other functions"));
+            }
+        }
     }
 
     /// What Proverb is told about lifetimes, as a function in safe Rust that
@@ -855,6 +892,17 @@ fn lends(form: &Form, out: &mut Vec<(String, bool)>) {
 }
 
 /// A borrow inside a value needs a key.
+/// The bridge puts such a value in a box of its own.
+fn boxed(form: &Form) -> bool {
+    match form {
+        Form::Own { .. } => true,
+        Form::Option(x) => boxed(x),
+        Form::Result(a, b) => boxed(a) || boxed(b),
+        Form::Tuple(xs) => xs.iter().any(boxed),
+        _ => false,
+    }
+}
+
 fn needs_value(form: &Form) -> bool {
     match form {
         Form::Text { key, .. } | Form::Lent { key, .. } => key.is_none(),

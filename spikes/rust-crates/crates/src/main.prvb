@@ -1,4 +1,4 @@
-use rust::{Counts, Rust, Str, owned, parse, point, same};
+use rust::{Counts, Rust, Str, is_match, owned, parse, point, same};
 use rust::regex::Regex;
 use rust::serde_json::Value;
 use std::lifetime::{Alive, Lifetime, Ref};
@@ -46,10 +46,14 @@ fn count_words<h: Lifetime>(text: Ref<h, str>, counts: &mut Counts) needs(&Alive
     }
 }
 
+// no `Deadlock` and no `Spawn`
+fn matches(re: &Regex, text: &str) -> bool needs(&Abort, &Heap, &Globals) { is_match(&re, &text) }
+
 fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
     // regex
     let re = regex("[0-9]+");
     check(re.is_match("abc 12") && !re.is_match("abc"));
+    check(matches(&re, "abc 12") && !matches(&re, "abc"));
     match Regex::new("(") {
         Ok(_) => abort(),
         Err(e) => check(e.to_string().len() > 10),

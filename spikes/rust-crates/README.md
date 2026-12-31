@@ -84,6 +84,19 @@ In the bridge:
 - The C functions have a `Cargo.lock` of their own, so versions could differ
   from those of `rust/Cargo.lock`.
 
+## Permissions in the Rust source
+
+`#[proverb::needs(Heap, why = "only counts")]` on a function of the Rust folder says
+what a call needs, in place of all of `Rust`. The attribute comes from the small
+crate [needs/](needs/src/lib.rs), so plain `cargo build` accepts it. A function of another crate gets
+a wrapper: `is_match` in `crates/rust/src/lib.rs`. `annotations.py` tries ten cases, and all do what they should.
+
+- The claim is trusted: its reason is in the generated declaration.
+- A function that returns a handle needs `Heap` and `Abort`, since the bridge puts the value in a box.
+  One that takes a callback can't have less than `Rust`. Neither can a method of a trait.
+- `Suspend` is printed into the declaration, but couldn't be run: Proverb's compiler doesn't have it yet.
+- Dropping a handle still needs all of `Rust`.
+
 ## What a Rust function can do
 
 [effects/](effects/README.md) follows the calls of each function that the programs use
@@ -97,5 +110,6 @@ rustup component add rustc-dev llvm-tools
 PROVERB=<proverb> sh run.sh words
 PROVERB=<proverb> sh run.sh crates
 python3 mistakes.py <rust-bridge> <proverb> <folder to work in>
+python3 annotations.py <rust-bridge> <proverb> <folder to work in>
 RUST_BRIDGE_SURVEY=1 <rust-bridge> crates     # every method, not only those used
 ```
