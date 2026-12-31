@@ -13,6 +13,12 @@ impl<k: Lifetime, T: ?Send + Copy> Ref<k, T> {
     }
 }
 
+impl<k: Lifetime, T: ?Discard + ?Send> Ref<k, T> {
+    fn address(self) -> Ptr<T> {
+        self.pointer
+    }
+}
+
 impl<k: Lifetime, T: ?Discard + ?Send> Deref for Ref<k, T> {
     fn deref(&self) -> (r: &T)
         needs(&Self::Needs)

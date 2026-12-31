@@ -6239,6 +6239,7 @@ impl Types<'_> {
         callee: &str,
         s: &mut Scope,
     ) -> R<c::TmTree> {
+        if std::env::var_os("TRIAL_BT").is_some() && s.holes.is_none() && s.next_id.is_none() { eprintln!("HOLE {callee} {goal:?}"); }
         if self.d.strategy(node).is_none()
             && let Some(proof) = s.openings.iter().find_map(|o| o.equation(&goal))
         {

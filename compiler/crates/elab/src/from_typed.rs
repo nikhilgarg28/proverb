@@ -3078,6 +3078,7 @@ fn ends_in_if(e: &t::Expr) -> bool {
 }
 
 fn unsupported<T>(node: t::NodeId, construct: &'static str) -> R<T> {
+    if construct.starts_with("a proof left") && std::env::var_os("TRIAL_BT").is_some() { eprintln!("{}", std::backtrace::Backtrace::force_capture()); }
     Err(Unsupported {
         node,
         construct: construct.into(),
@@ -9661,8 +9662,8 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
 fn atomic_op(item: &str) -> Option<c::AtomicOp> {
     use c::AtomicOp as A;
     Some(match item.strip_prefix("atomic.")? {
-        "load" => A::Load,
-        "store" => A::Store,
+        "load" | "trial_load" => A::Load,
+        "store" | "trial_store" => A::Store,
         "swap" => A::Swap,
         "compare_exchange" => A::CompareExchange,
         "fetch_add" => A::Add,
@@ -23338,7 +23339,7 @@ impl<'a> Body<'a> {
     /// as a logical value of the body, and give its name.
     fn capture(&mut self, id: u32, x: &str, ty: t::TyId, at: t::NodeId) -> R<String> {
         // the snapshot of the local's type, a shape's as a shape
-        let snap = self.tys.snapshot_type(at, ty)?;
+        let snap = self.tys.snapshot_type(at, ty).inspect_err(|_| if std::env::var_os("TRIAL_BT").is_some() { eprintln!("CAPTURE {x} of {:?} in {:?}", self.tys.d.ty(ty), self.names) })?;
         let snap = self.id(&snap);
         let ty = search::entry(self.st, snap);
         let v = self.fresh("captured");

@@ -2203,3 +2203,15 @@ pub logic fn may_write_of<
         };
     opened
 }
+
+// Trial of RFC 0217: a claim from nothing, and one thrown away.
+#[attr(Erase)]
+pub trusted "Trial"
+fn conjured<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(state: Snap<G>) -> (
+    c: Claim<K, I, G, i>,
+)
+    gives(@(c.state === state));
+
+#[attr(Erase)]
+pub trusted "Trial"
+fn thrown<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(c: Claim<K, I, G, i>);

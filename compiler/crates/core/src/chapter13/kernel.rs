@@ -3739,7 +3739,7 @@ impl<'p> Impls<'p, '_> {
                     args: ts,
                     indices,
                     ..
-                } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
+                } if matches!(ts.first(), Some(Ty::Param { .. })) => {
                     let recv = &ts[0];
                     let js = &ts[1..];
                     declared(&self.program.traits, r#trait).is_some_and(|tr| {
@@ -3747,7 +3747,7 @@ impl<'p> Impls<'p, '_> {
                             && tr.params.len() == js.len()
                             && self.implements_at(st, recv, r#trait, js, Some(&[]))
                             && self
-                                .assoc_requirements(st, tr, name, recv, js, &[])
+                                .assoc_requirements(st, tr, name, recv, js, &[], indices)
                                 .iter()
                                 .any(|b| {
                                     self.closure_at(st, t, b).iter().any(|c| {
@@ -3832,6 +3832,7 @@ impl<'p> Impls<'p, '_> {
 
     /// Instantiate the declared requirements at the same receiver at a
     /// projection and at an implementation (`Kernel.assocRequirements`).
+    /// `own` are the values of the associated type's logical parameters.
     pub(super) fn assoc_requirements(
         &self,
         st: &mut Store,
@@ -3840,6 +3841,7 @@ impl<'p> Impls<'p, '_> {
         recv: &Ty,
         args: &[Ty],
         indices: &[Tm],
+        own: &[Tm],
     ) -> Vec<Bound> {
         if tr.assoc_bounds.is_empty() {
             return vec![];
@@ -3847,7 +3849,10 @@ impl<'p> Impls<'p, '_> {
         let mut sigma = vec![(Name::new("Self"), recv.clone())];
         sigma.extend(tr.params.iter().cloned().zip(args.iter().cloned()));
         let iota = index_names(&tr.indices, indices);
-        let renaming = param_renaming(st, &sigma);
+        let mut renaming = param_renaming(st, &sigma);
+        if let Some(params) = lookup(&tr.assoc_params, name) {
+            renaming.extend(params.iter().map(|(x, _)| x.clone()).zip(own.iter().copied()));
+        }
         tr.assoc_bounds
             .iter()
             .filter(|(n, _)| n == name)
@@ -4096,7 +4101,7 @@ impl<'p> Impls<'p, '_> {
                 args: ts,
                 indices,
                 ..
-            } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
+            } if matches!(ts.first(), Some(Ty::Param { .. })) => {
                 let (a, js) = ts.split_first()?;
                 let tr = declared(&self.program.traits, r#trait)?;
                 if !(tr.indices.is_empty()
@@ -4105,7 +4110,7 @@ impl<'p> Impls<'p, '_> {
                 {
                     return None;
                 }
-                self.assoc_requirements(st, tr, name, a, js, &[])
+                self.assoc_requirements(st, tr, name, a, js, &[], indices)
                     .into_iter()
                     .nth(k)?
             }

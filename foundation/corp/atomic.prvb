@@ -52,7 +52,7 @@ pub struct SeqCst {}
 // The traits below are for the types of this module alone, since a backend
 // has to know what they stand for: nobody else can name `Known`.
 #[path = "known.prvb"]
-mod known;
+pub mod known;
 
 impl Known for Relaxed {}
 
@@ -1159,6 +1159,22 @@ impl<T: ?Discard> Atom for Ptr<T> {
     }
 }
 
+// A handle that is one pointer in memory (trial of RFC 0217).
+pub trait Handle: Known {
+    logic fn place(v: Snap<Self>) -> Word;
+}
+
+impl<T: Handle> Known for Option<T> {}
+
+impl<T: Handle> Atom for Option<T> {
+    logic fn word(v: Snap<Option<T>>) -> Word {
+        match v {
+            Option::Some(x) => T::place(x),
+            Option::None => Word::Bits(0),
+        }
+    }
+}
+
 // Writing `w` plainly through `x` makes the place one for atomic steps: the
 // deposit `d` lies there, and `y` is left.
 pub logic fn begins<K: ?Send + Corp, T: Typed>(
@@ -1726,3 +1742,12 @@ fn compare_exchange<
                 )
         ),
     );
+
+// Trial of RFC 0217: bare steps, whose claims the RFC has to give.
+#[attr(Lang { item: "atomic.trial_load" })]
+pub trusted "Trial"
+fn trial_load<T: Copy, O: LoadOrder>(p: Ptr<T>, order: O) -> T;
+
+#[attr(Lang { item: "atomic.trial_store" })]
+pub trusted "Trial"
+fn trial_store<T: Copy, O: StoreOrder>(p: Ptr<T>, v: T, order: O);

@@ -89,6 +89,9 @@ impl<k: Lifetime, T: ?Discard + ?Send> Ref<k, T> {
     #[attr(Lang { item: "ref.deref" })]
     pub trusted "Read gives a shared place while the lifetime is alive"
     fn deref(self) -> (place: &T) needs(&Alive<k>) gives(@(place === self));
+
+    // Trial of RFC 0217.
+    pub(crate) fn address(self) -> Ptr<T>;
 }
 
 // Compiler-selected runtime bindings for the lifetime rules, named only by
@@ -100,7 +103,7 @@ trusted "End consumes the capability, and nothing is lent for the lifetime any m
 fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
 
 // The place is held until its scope is exited, which takes `Dead(k)`.
-trusted "Lend held borrows the place for a lifetime that ends before the hold"
+pub(crate) trusted "Lend held borrows the place for a lifetime that ends before the hold"
 fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));

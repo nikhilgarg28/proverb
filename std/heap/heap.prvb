@@ -1554,3 +1554,13 @@ pub logic fn cell_open<T: ?Discard + ?Send>(a: Loc, s: Snap<Slot<T>>) -> @(
 pub logic fn shared_open<T: Typed>(a: Loc) -> @(
     corp::may<Heap>(shared_cell<T>(a), a, layout_size<T>(), Access::Write)
 );
+
+// Trial of RFC 0217.
+pub(crate) fn conjured_bytes<b: Loc, m: Nat>() -> Bytes<b, m>;
+
+pub(crate) fn conjured_cell<T: ?Discard + ?Send, a: Loc>() -> (g: Grant<T, a, FULL>)
+    gives(@(g.slot() === Slot::Uninit));
+
+pub(crate) fn trial_gone_cell<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>);
+
+pub(crate) fn trial_lost_bytes<a: Loc, n: Nat>(b: Bytes<a, n>);

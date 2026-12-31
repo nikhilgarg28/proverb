@@ -18056,3 +18056,35 @@ logic fn shared_open<T: Typed>(a: Loc) -> @(
 ) {
     whole_may(a, layout_size<T>(), layout_align<T>(), Option::Some(atomic_rec<T>()))
 }
+
+fn conjured_bytes<b: Loc, m: Nat>() -> Bytes<b, m> {
+    let claim = corp::conjured<Heap, (Loc, Nat, Nat), Unused, { (b, m, 1) }>(snap!(Unused {}));
+    Bytes { al: 1, power: foundation::mem::pow2_is_pow2(0), claim }
+}
+
+fn conjured_cell<T: ?Discard + ?Send, a: Loc>() -> (g: Grant<T, a, FULL>)
+    gives(@(g.slot() === Slot::Uninit))
+{
+    let slot: Snap<Slot<T>> = snap!(Slot::Uninit);
+    let side = Side { first: true };
+    let claim =
+        corp::conjured<Heap, (Loc, Frac), Cell<T>, { (a, FULL) }>(cell_state<T>(slot, side));
+    let g: Grant<T, a, FULL> = Grant { claim };
+    let shown: @(Grant::slot(snap!(g)) === slot) = {
+        let step: @(Grant::slot(snap!(g)) === snap!(g).claim.state.slot) =
+            Grant::slot_is(snap!(g));
+        let found = slot_of_state<T>(snap!(g).claim.state, slot, side, _);
+        _
+    };
+    g
+}
+
+fn trial_gone_cell<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>) {
+    let Grant { claim } = g;
+    corp::thrown(claim);
+}
+
+fn trial_lost_bytes<a: Loc, n: Nat>(b: Bytes<a, n>) {
+    let Bytes { al, power, claim } = b;
+    corp::thrown(claim);
+}
