@@ -35,6 +35,7 @@ fn program() -> Program {
             }],
             untagged: false,
             tag: None,
+            tag_values: vec![],
         }],
         functions: vec![Function {
             name: "main".into(),

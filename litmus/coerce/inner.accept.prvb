@@ -1,0 +1,17 @@
+//~ question: Does an owned buffer become one of newtypes in place, with no way to fail?
+//~ spec: coerce.inner
+//~ rfc: 0111
+
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+#[repr(transparent)]
+struct Meters {
+    value: f64,
+}
+
+fn meters(v: Vec<f64, Malloc>) -> Vec<Meters, Malloc> {
+    v.coerce_inner()
+}
+
+fn main() {}

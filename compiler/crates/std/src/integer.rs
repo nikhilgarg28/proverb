@@ -32,6 +32,24 @@ fn pow2(e: u32) -> String {
     }
 }
 
+/// The contribution of each octet in order of significance. Only the
+/// position in the source array depends on the target's byte order.
+fn byte_sum(width: u32, little_endian: bool) -> String {
+    let bytes = width / 8;
+    (0..bytes)
+        .map(|i| {
+            let index = if little_endian { i } else { bytes - i - 1 };
+            let byte = format!("b[{index}].as_nat()");
+            if i == 0 {
+                byte
+            } else {
+                format!("{} * {byte}", pow2(8 * i))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 /// The `#truncate` line: `impl Truncate<S> for T` from every integer type
 /// `S` (`ops.int.convert`, T20). Each contract is written in the shape
 /// Core states the conversion in, so that the body's value meets it: `x`
@@ -100,6 +118,8 @@ pub fn integer_for_target(
 
 "
     .to_string();
+    let sum = byte_sum(width, little_endian);
+    let modulus = pow2(width);
     // whether the lines being read are for this type
     let mut keep = true;
     for line in template.lines() {
@@ -156,6 +176,8 @@ pub fn integer_for_target(
                     .replace("{T}", name)
                     .replace("{W1}", &(width - 1).to_string())
                     .replace("{W}", &width.to_string())
+                    .replace("{BYTE_SUM}", &sum)
+                    .replace("{MODULUS}", &modulus)
                     .replace("{BYTES}", &(width / 8).to_string())
                     .replace("{COUNT}", if narrow { &unsigned_of } else { "usize" })
                     .replace("{DOUBLE}", &format!("u{}", 2 * width))
@@ -177,6 +199,30 @@ pub fn integer_for_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sums_follow_the_target_independent_of_the_host() {
+        assert_eq!(byte_sum(8, true), "b[0].as_nat()");
+        assert_eq!(byte_sum(16, true), "b[0].as_nat() + 256 * b[1].as_nat()");
+        assert_eq!(byte_sum(16, false), "b[1].as_nat() + 256 * b[0].as_nat()");
+        for little in [true, false] {
+            for bits in [32, 64] {
+                for (name, width, signed) in integers(bits) {
+                    let instance = integer_for_target(
+                        super::super::INTEGER_TEMPLATE,
+                        name,
+                        width,
+                        signed,
+                        little,
+                        bits,
+                    );
+                    assert!(instance.contains(&format!("b: Snap<[u8; {}]>", width / 8)));
+                    assert!(instance.contains(&byte_sum(width, little)));
+                    assert_eq!(instance.matches("fn sum_of_bytes(").count(), 1);
+                }
+            }
+        }
+    }
 
     #[test]
     fn truncation_uses_both_target_widths() {

@@ -129,6 +129,7 @@ impl Canon<'_> {
             Operand::Unit => json!("unit"),
             Operand::SizeOf(t) => tagged("sizeOf", self.ty(t)),
             Operand::AlignOf(t) => tagged("alignOf", self.ty(t)),
+            Operand::OffsetOf(t, i) => tagged("offsetOf", json!([self.ty(t), i])),
             Operand::IsPointer(t) => tagged("isPointer", self.ty(t)),
         })
     }
@@ -171,6 +172,7 @@ impl Canon<'_> {
                 json!([self.p.enums[*e].name, v, self.operands(os)?]),
             ),
             Value::Address(p) => tagged("address", self.place(p)?),
+            Value::SliceData(p) => tagged("sliceData", self.place(p)?),
             Value::Array(os) => tagged("array", self.operands(os)?),
             Value::ArrayRepeat(o) => tagged("arrayRepeat", self.operand(o)?),
             Value::Range(p, lo, hi) => tagged(
@@ -208,6 +210,13 @@ impl Canon<'_> {
             Value::SlotMark => json!("slotMark"),
             Value::IsNull(o) => tagged("isNull", self.operand(o)?),
             Value::NullPtr => json!("nullPtr"),
+            Value::PointerTag(p, n) => {
+                tagged("pointerTag", json!([self.operand(p)?, self.operand(n)?]))
+            }
+            Value::PointerClear(p, m) => {
+                tagged("pointerClear", json!([self.operand(p)?, self.operand(m)?]))
+            }
+            Value::PointerAddress(o) => tagged("pointerAddress", self.operand(o)?),
             Value::PointerCast(o, t) => {
                 tagged("pointerCast", json!([self.operand(o)?, self.ty(*t)]))
             }
@@ -383,10 +392,18 @@ impl Canon<'_> {
             .map(|e| e.name.as_str())
             .collect();
         untagged.sort_unstable();
-        // the integers that store the tags of the `extern enum`s, by name
+        // the integers that store the declared tags, by the name of the enum
         let mut tags: Vec<(&str, J)> = (self.p.enums.iter())
             .filter_map(|e| Some((e.name.as_str(), self.ty(e.tag?))))
             .collect();
+        let mut tag_values: Vec<_> = self
+            .p
+            .enums
+            .iter()
+            .filter(|e| e.tag.is_some())
+            .map(|e| (&e.name, &e.tag_values))
+            .collect();
+        tag_values.sort_unstable_by_key(|(name, _)| *name);
         tags.sort_unstable_by_key(|(name, _)| *name);
         // the declared alignments, by the name of the struct
         let mut aligned: Vec<(&str, u64)> = (self.p.structs.iter())
@@ -405,6 +422,7 @@ impl Canon<'_> {
             "enums": enums.into_values().collect::<Vec<_>>(),
             "untagged": untagged,
             "tags": tags,
+            "tagValues": tag_values,
             "aligned": aligned,
             "shared": shared,
             "functions": functions.into_values().collect::<Vec<_>>(),
@@ -696,7 +714,7 @@ mod tests {
             serde_json::to_vec(&empty).unwrap(),
         )
         .unwrap();
-        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "aligned":[], "shared":[]});
+        let ir = json!({"enums":[], "functions":[], "statics":[], "structs":[], "untagged":[], "tags":[], "tagValues":[], "aligned":[], "shared":[]});
         let answer =
             |name: &str| json!({"name":name, "erased":ir, "shared":ir, "threshold":ir}).to_string();
         for name in ["first", "second"] {

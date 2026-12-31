@@ -58,6 +58,7 @@ predate numbered RFCs without changing their status.
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
 | [166-proposed-exact-types](166-proposed-exact-types.md) | What a memory cell says about the type of its value, and which types can be stored (RFC 0166, accepted, not built) |
+| [111-proposed-fixed-layouts](111-proposed-fixed-layouts.md) | `repr`, the bytes of a value, `transmute`, views and `coerce` (RFC 0111, accepted, only `align` built) |
 | [90-proposed-allocators](90-proposed-allocators.md) | Allocators feed the Heap: `Fresh` blocks, `adopt`, the Heap's `Bytes` (RFC 0090, accepted, not built) |
 | [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [88-proposed-proof-argument-inference](88-proposed-proof-argument-inference.md) | Logic-call parameters found from proof arguments' propositions (RFC 0088, proposed) |

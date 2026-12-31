@@ -110,10 +110,6 @@ impl SourceFile {
         proverb_syntax::lex::string_value(note.text(&self.text))
     }
 
-    pub fn source(&self) -> (&proverb_syntax::Tree, &str) {
-        (&self.parsed.tree, &self.text)
-    }
-
     pub fn span_of(&self, node: u32) -> proverb_syntax::Span {
         self.parsed.tree.node(node).span()
     }
@@ -1086,7 +1082,7 @@ fn add_manifest_std(options: &Options, crates: &mut Inputs) -> Result<()> {
     };
     crates.prepend(standard.into_rows());
     // the crate below it, first of all (RFC 0082)
-    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    crates.prepend(proverb_resolve::organized_foundation_for(options.target).into_rows());
     Ok(())
 }
 
@@ -1122,7 +1118,7 @@ fn load_standard(
     let under = PathBuf::from(&library.shown_under);
     let inputs = files.iter().map(|file| under.join(&file.path)).collect();
     crates.prepend((library, files));
-    crates.prepend(proverb_resolve::organized_foundation().into_rows());
+    crates.prepend(proverb_resolve::organized_foundation_for(options.target).into_rows());
     Ok((crates.resolve(None, options.threads), inputs))
 }
 
@@ -1504,6 +1500,7 @@ pub fn load_in(
         return Err(Failure::reported());
     };
     if resolved.errors() > 0 {
+        crate::report_exposed_impls(&resolved, options.json);
         return Err(Failure::reported());
     }
     if let (Some(cache), Some((_, state))) = (cache.as_mut(), session.as_mut()) {
@@ -1819,8 +1816,7 @@ pub fn load_in(
         Err(OverrideError::Check(error, origins)) => {
             let (file, diagnostic) =
                 proverb_elab::diagnostics::rejection(&error, &origins, |file| {
-                    let f = resolved.world.files.get(file as usize)?;
-                    Some((&f.parsed.tree, &f.text))
+                    resolved.world.files.get(file as usize)
                 })?;
             let at = [(file as usize, &diagnostic)];
             report(&resolved.world.files, at, options.json);

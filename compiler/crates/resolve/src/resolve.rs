@@ -331,6 +331,7 @@ struct R<'w> {
     in_header: bool,
     trusted_c_imports: Vec<u32>,
     foreign_methods: Vec<u32>,
+    derive_impls: Vec<u32>,
     implementation_header: bool,
     public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
@@ -643,6 +644,7 @@ impl<'w> R<'w> {
             signature_uses: self.signature_uses,
             public_impls: self.public_impls,
             foreign_methods: self.foreign_methods,
+            derive_impls: self.derive_impls,
             uses: self.uses.into(),
             diags: self.diags,
             glob_names: self.glob_names,
@@ -689,6 +691,7 @@ impl<'w> R<'w> {
             in_header: false,
             trusted_c_imports: Vec::new(),
             foreign_methods: Vec::new(),
+            derive_impls: Vec::new(),
             implementation_header: false,
             public_impls: Vec::new(),
             signature_uses: Vec::new(),
@@ -767,7 +770,7 @@ impl<'w> R<'w> {
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
                 Def::Builtin(i) => {
-                    ["Nat", "Int", "Prop", "Set", "Seq", "Snap"].contains(&BUILTIN[i as usize].0)
+                    ["Nat", "Int", "Prop", "Set", "Snap"].contains(&BUILTIN[i as usize].0)
                 }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
@@ -1646,6 +1649,7 @@ impl<'w> R<'w> {
         self.select_name(name, lookup)
     }
 
+    #[inline]
     fn select_name(&mut self, name: Node<'w>, lookup: Lookup) -> Option<Def> {
         match lookup {
             Lookup::Missing => None,
@@ -1666,13 +1670,12 @@ impl<'w> R<'w> {
     }
 
     /// Outside the locals: imports, the module, built-in and standard names.
-    fn lookup_outer(&mut self, name: Node<'w>) -> Option<Def> {
+    fn lookup_outer(&mut self, name: Node<'w>, text: &str) -> Option<Def> {
         if self.organized
             && let Some(def) = self.indexed_name(self.f.module, name)
         {
             return Some(def);
         }
-        let text = self.text(name);
         if let Some(i) = self
             .imports
             .iter()
@@ -1746,7 +1749,7 @@ impl<'w> R<'w> {
             );
             return Def::Unresolved;
         }
-        if let Some(def) = self.lookup_outer(name) {
+        if let Some(def) = self.lookup_outer(name, text) {
             return def;
         }
         // a name whose own import failed: the import's error stands for it
@@ -2152,20 +2155,36 @@ impl<'w> R<'w> {
             self.used(*name, def);
         }
         if let Def::Module(m) = def {
-            let last = *names.last().expect("a path has a name");
-            self.error(
-                Diagnostic::new(
-                    codes::NOT_A_VALUE,
-                    format!("`{}` is a module", self.text(last)),
-                    last.span(),
-                    "a module, where a value or a type is needed",
-                )
-                .help(format!(
-                    "name something the module declares: `{}::Name`",
-                    self.text(last)
-                ))
-                .note(format!("it is the module `{}`", self.w.module(m).shown())),
-            );
+            self.module_as_value(*names.last().expect("a path has a name"), m);
+        }
+        def
+    }
+
+    #[cold]
+    fn module_as_value(&mut self, last: Node<'w>, m: ModuleId) {
+        self.error(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{}` is a module", self.text(last)),
+                last.span(),
+                "a module, where a value or a type is needed",
+            )
+            .help(format!(
+                "name something the module declares: `{}::Name`",
+                self.text(last)
+            ))
+            .note(format!("it is the module `{}`", self.w.module(m).shown())),
+        );
+    }
+
+    // A bare name has no qualifier to look up in a different namespace.
+    // Keep that common case out of the multi-segment path walk.
+    fn bare_name(&mut self, name: Node<'w>) -> Def {
+        let def = self.lookup(name);
+        self.used(name, def);
+        self.check_exposed(name, def);
+        if let Def::Module(m) = def {
+            self.module_as_value(name, m);
         }
         def
     }
@@ -3408,6 +3427,14 @@ impl<'w> R<'w> {
                                 format!("the field `{called}` of `{name}`"),
                             )
                         });
+                        // The proof and its test see the same preceding fields.
+                        for test in field
+                            .children()
+                            .filter(|a| a.kind() == Kind::Attr)
+                            .filter_map(|a| a.child(Kind::FieldCheck))
+                        {
+                            self.children(test);
+                        }
                         self.children(field);
                         if let Some(field_name) = field_name {
                             self.bind_group(from, field_name, LocalKind::Field);
@@ -3469,7 +3496,7 @@ impl<'w> R<'w> {
             && let Some(name) = segment.only_child()
             && is_name(name.kind())
         {
-            return self.path(&[name], false);
+            return self.bare_name(name);
         }
         let mut segments = n
             .children()
@@ -3477,9 +3504,16 @@ impl<'w> R<'w> {
             .filter_map(|seg| seg.children().find(|c| is_name(c.kind())));
         let first = segments.next();
         let def = if let Some(second) = segments.next() {
-            let mut names = vec![first.expect("a second segment has a first"), second];
-            names.extend(segments);
-            self.path(&names, absolute_path(n))
+            let first = first.expect("a second segment has a first");
+            let absolute = absolute_path(n);
+            match segments.next() {
+                None => self.path(&[first, second], absolute),
+                Some(third) => {
+                    let mut names = vec![first, second, third];
+                    names.extend(segments);
+                    self.path(&names, absolute)
+                }
+            }
         } else {
             // resolved without a heap allocation
             self.path(first.as_slice(), absolute_path(n))
@@ -3756,6 +3790,9 @@ impl<'w> R<'w> {
         let mut types: Vec<(Node<'w>, Def)> = Vec::new();
         for c in n.children() {
             match c.kind() {
+                Kind::Ident if implements && !self.in_block && self.text(c) == "derive" => {
+                    self.derive_impls.push(n.index());
+                }
                 Kind::PathType if implements => {
                     self.type_namespace = true;
                     let def = self.path_type(c);

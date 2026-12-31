@@ -21,8 +21,10 @@ use std::num::{
     above,
     outside,
 };
+use foundation::mem::{self, IntoBytes, TryFromBytes};
 use std::proof::Goal;
 use std::logical::{
+    List,
     TotalOrder,
     pow,
     pow_int,
@@ -34,6 +36,9 @@ use std::logical::{
     integer_bits,
     remainder_is,
     ModelOf,
+    sym,
+    trans,
+    congr,
     subst,
 };
 use std::ops::{
@@ -67,6 +72,39 @@ use std::cmp::{PartialOrd, Ord, Ordering};
 impl {T} {
     pub const MIN: {T} = {MIN}{T};
     pub const MAX: {T} = {MAX}{T};
+
+    // Decode a read from an array in the target's native byte order.
+    pub logic fn sum_of_bytes(
+        b: Snap<[u8; {BYTES}]>,
+        x: Snap<{T}>,
+        r: @(<{T} as TryFromBytes>::reads(<[u8; {BYTES}] as IntoBytes>::bytes(b), x)),
+#unsigned
+    ) -> @(x.as_nat() === {BYTE_SUM}) {
+#signed
+    ) -> @(x.as_int() === mem::signed_bits({LOW}, {BYTE_SUM})) {
+#end
+        let _read = prove!(
+            <{T} as TryFromBytes>::reads(<[u8; {BYTES}] as IntoBytes>::bytes(b), x)
+                ==> <[u8; {BYTES}] as IntoBytes>::bytes(b) === <{T} as IntoBytes>::bytes(x)
+        ) by |g: Goal| g.open(names!(<{T} as TryFromBytes>::reads)).check();
+        let _eq = _read(r);
+        let _bytes = congr(sym(_eq), |xs: List<Snap<u8>>| mem::code{W}(xs));
+        let _sum = trans(_bytes, mem::array_sum{W}(b));
+#unsigned
+        let _number = mem::decode{W}(x.as_nat(), _);
+        let _code = prove!(x.as_nat() === mem::code{W}(<{T} as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<{T} as IntoBytes>::bytes)).check();
+        trans(_code, _sum)
+#signed
+        let _bounds = mem::signed_bytes({LOW}, x.as_int(), _, _, _);
+        let v: Nat = integer_bits({MODULUS}, x.as_int());
+        let _n = mem::decode{W}(v, _);
+        let _code = prove!(v === mem::code{W}(<{T} as IntoBytes>::bytes(x)))
+            by |g: Goal| g.open(names!(<{T} as IntoBytes>::bytes)).check();
+        let _value: @(mem::signed_bits({LOW}, v) === x.as_int()) = _;
+        trans(sym(_value), congr(trans(_code, _sum), |u: Nat| mem::signed_bits({LOW}, u)))
+#end
+    }
 
     // Arithmetic that does not abort (`ops.int.variants`).
 #unsigned

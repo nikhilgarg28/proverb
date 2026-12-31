@@ -665,7 +665,7 @@ impl Snapshot {
                 }
             }
         } else if wanted.is_none() {
-            for f in (cx.prebuilt..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
+            for f in (cx.prebuilt.fns..cx.p.fns.len()).map(|i| &cx.p.fns[i]) {
                 start(f, &mut jobs)?;
             }
             for i in 0..cx.statics.len() {

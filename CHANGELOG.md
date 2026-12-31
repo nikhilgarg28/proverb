@@ -118,6 +118,17 @@ only the current rules; the history lives here.
   lends its stake (`corp.trait`, `corp.claim`, `env.birth`). Authors of types such as `Arc` need these.
 - On x86-64, a fence for the compiler alone keeps a `Relaxed` read before later stores (`trusted.atomics`).
 
+### Fixed layouts, `transmute` and `coerce` (RFC 0111, accepted, only `align` built)
+
+- `#[repr(..)]` fixes where a type's bytes are (`layout.repr`). `IntoBytes`, `TryFromBytes` and `FromBytes` are derived,
+  and say which bytes are a type's values (`bytes.class`).
+- `transmute` and `view` read bytes as another type, by value or behind a borrow, and need a proof that they are one of
+  its values. A hole usually finds it, with two new steps (`transmute.proof`).
+- `coerce` gives a value another type and leaves it what it is: newtypes, regrouped arrays, and types found equal at run
+  time (`coerce.match`).
+- A type parameter named in a contract may be fixed by the expected type, and never by what the caller has in scope
+  (`fn.contract.determined`) ([chapter 111](spec/111-proposed-fixed-layouts.md)).
+
 ## 2026-12-26
 
 ### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)

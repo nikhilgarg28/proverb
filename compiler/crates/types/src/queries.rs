@@ -2051,7 +2051,7 @@ mod tests {
             files: vec![("main.prvb".into(), text.into())],
         }]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
-        let mut sigs = crate::items::collect(&resolved, 1);
+        let mut sigs = crate::items::collect(&resolved, 1, proverb_target::Target::host());
         assert!(sigs.diags.is_empty(), "{:?}", sigs.diags);
         let founded = crate::founded::check(&Reader::new(&resolved), &sigs);
         sigs.invalid_associated_traits = founded.rejected;
@@ -2232,7 +2232,7 @@ mod tests {
                 ).into(),
             )],
         }]);
-        let sigs = crate::items::collect(&resolved, 1);
+        let sigs = crate::items::collect(&resolved, 1, proverb_target::Target::host());
         assert!(
             sigs.diags.iter().any(|(_, d)| d.code.0 == 201),
             "{:?}",

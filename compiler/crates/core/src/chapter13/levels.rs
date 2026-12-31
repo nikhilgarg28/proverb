@@ -110,7 +110,7 @@ impl Kernel<'_> {
                     return Err(bad("a trait argument has the wrong level"));
                 }
                 for (n, u) in &b.bindings {
-                    if !under.type_level_ok(st, l, u, t.marked_assocs.contains(n)) {
+                    if !under.assoc_level_ok(st, l, t, n, u) {
                         return Err(bad("a fixed associated type has the wrong level"));
                     }
                 }

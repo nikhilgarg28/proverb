@@ -196,10 +196,11 @@ def check(row, workload):
             # Account for eager admission rows too. A directory containing
             # just a handful of deferred rows cannot satisfy this bound. Each
             # program also reads the bodies of std that write a trait value
-            # type (15 in its heap and loans).
+            # type (15 in its heap and loans, and 10 of `foundation::mem`'s
+            # lemmas on images, which take their maps as such values).
             table, = records(row, "library-bodies", 1)
             if (not 0 <= table["decoded"] < table["rows"] or table["eager"] < 0
-                    or table["eager"] + table["decoded"] > 32):
+                    or table["eager"] + table["decoded"] > 42):
                 raise RuntimeError(f"unrelated library statements decoded {table}")
             # Only what the test reaches is lowered, however large the
             # program is.

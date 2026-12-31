@@ -1,0 +1,12 @@
+{
+  "question": "Which facts about two unknown types let a field change between them?",
+  "spec": [
+    "reprchange.authority"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::{layout_align, layout_fits, layout_size, reinterpret, reinterprets};\n\n#[repr(C)]\nstruct Local<T> { kind: u8, body: T, id: u32 }\n#[repr(C)]\nstruct Wire<T> { kind: u8, body: T, id: u32 }\n\nfn send<A, B>(x: Local<A>, body: Snap<B>) -> Wire<B>\n    needs(\n        @(layout_size<A>() === layout_size<B>()),\n        @(layout_align<A>() === layout_align<B>()),\n        @(layout_fits<A>() ==> layout_fits<B>()),\n        @(reinterprets<A, B>(snap!(x).body, body)),\n    )\n{\n    let y: Snap<Wire<B>> = Wire { kind: snap!(x).kind, body: body, id: snap!(x).id };\n    reinterpret(x, y)\n}\n\nfn main() {}\n"
+  }
+}

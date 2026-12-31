@@ -1,0 +1,32 @@
+//~ question: Is a borrow of a value a borrow of a newtype around it, whose proof is known?
+//~ spec: coerce.match, coerce.value, layout.repr.transparent
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Marked<T> {
+    value: T,
+}
+
+fn tag<T>(t: &T) -> &Marked<T> {
+    t.coerce_ref()
+}
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn some(n: &u32) -> &NonZero
+    needs(@(n !== 0))
+{
+    n.coerce_ref()
+}
+
+fn number(x: NonZero) -> u32 {
+    x.coerce()
+}
+
+fn main() {}

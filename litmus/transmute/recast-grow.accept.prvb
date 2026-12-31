@@ -1,0 +1,124 @@
+//~ question: Can a checked allocator take back all blocks as a vector grows before and after recasting?
+//~ spec: mem.recast
+
+use std::perm::{Heap, Abort};
+use std::vec::Vec;
+use foundation::logical;
+use foundation::logical::{Nat, Snap};
+use foundation::mem::Loc;
+use foundation::perm::Fungible;
+use std::alloc::{Allocator, Malloc, Raw, Issuer, is_pow2};
+use std::heap;
+use std::heap::{Receipt, Bytes};
+
+// This test allows the byte-aligned buffers of 4, 8 and 16 bytes
+// requested as the vector grows, including the growth after recasting.
+struct Checked {}
+
+impl Fungible for Checked {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl Checked {
+    logic fn account() -> @(<Checked as Allocator>::id() === <Malloc as Allocator>::id()) {
+        prove!(<Checked as Allocator>::id() === unfold!(<Checked as Allocator>::id()))
+    }
+}
+
+impl Allocator for Checked {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    logic fn id() -> Issuer {
+        <Malloc as Allocator>::id()
+    }
+
+    fn alloc(&mut self, size: usize, align: usize) -> Option<
+        (
+            a: Loc,
+            n: Nat,
+            raw: Raw<a, n>,
+            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+        ),
+    >
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
+    {
+        if align != 1 || (size != 4 && size != 8 && size != 16) {
+            None
+        } else {
+            match heap::system_alloc(size, align) {
+                None => None,
+                Some((a, n, raw, h)) => {
+                    let ours: @(raw.ticket.issuer() === <Malloc as Allocator>::id()) = _;
+                    let actual = logical::trans(ours, logical::sym(Checked::account()));
+                    Some((a, n, raw, _))
+                },
+            }
+        }
+
+    }
+
+    fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
+    {
+        // The receipt and the bytes must still agree about both block
+        // indices and the original alignment. All three are erased.
+        let bytes: Snap<Bytes<a, n>> = snap!(raw.bytes);
+        let receipt: Snap<Receipt<a, n>> = snap!(raw.ticket);
+        let _paired: @(receipt.align() === bytes.block_align()) = raw.paired;
+        let mine: @(raw.ticket.issuer() === <Checked as Allocator>::id()) = _;
+        let from = logical::trans(mine, Checked::account());
+        heap::system_free(raw)
+    }
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut _allocator = Checked {};
+    let a: Vec<[u8; 2], Checked> = Vec::new();
+    let b: Result<Vec<u8, Checked>, Vec<[u8; 2], Checked>> = a.recast();
+    match b {
+        Ok(mut v) => {
+            let empty = v.capacity() == 0 && v.len() == 0;
+            v.push(1).or_abort();
+            v.push(2).or_abort();
+            v.push(3).or_abort();
+            v.push(4).or_abort();
+            v.push(5).or_abort();
+            let cap = v.capacity();
+            let mut signed: Vec<i8, Checked> = match v.recast() {
+                Ok(s) => s,
+                Err(mut old) => {
+                    old.clear();
+                    old.deinit();
+                    return 1;
+                },
+            };
+            let spare = signed.len() == 5 && signed.capacity() == cap && cap > 5;
+            signed.push(6).or_abort();
+            signed.push(7).or_abort();
+            signed.push(8).or_abort();
+            signed.push(6).or_abort();
+            let mut total: i8 = 0;
+            while let Some(n) = signed.pop() {
+                total = total.wrapping_add(n);
+            }
+            signed.clear();
+            signed.deinit();
+            if empty && spare && total == 42 {
+                42
+            } else {
+                0
+            }
+        }
+        Err(mut old) => {
+            old.clear();
+            old.deinit();
+            2
+        },
+    }
+}
+
+//~ run: main() => 42

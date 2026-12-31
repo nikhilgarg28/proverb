@@ -386,6 +386,10 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].size.to_string(),
             },
+            Operand::OffsetOf(t, i) => Val {
+                ty: self.type_id(self.p.usize_type()),
+                v: self.layouts[t.0].fields[i].to_string(),
+            },
             Operand::AlignOf(t) => Val {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.layouts[t.0].align.to_string(),
@@ -647,6 +651,13 @@ impl Lower<'_> {
                 ty: expected,
                 v: self.operand(o).v,
             },
+            Value::PointerAddress(o) => {
+                let ptr = self.operand(o).v;
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("ptrtoint ptr {ptr} to i64")),
+                }
+            }
             Value::PointerCast(o, t) => Val {
                 ty: *t,
                 v: self.operand(o).v,
@@ -736,7 +747,20 @@ impl Lower<'_> {
                 ty: self.type_id(self.p.usize_type()),
                 v: self.expr("call i64 @pv_slot_mark()"),
             },
-            Value::Offset(base, bytes) => {
+            Value::PointerClear(p, mask) => {
+                let p = self.operand(p).v;
+                let mask = self.operand(mask).v;
+                let keep = self.expr(format!("xor i64 {mask}, -1"));
+                Val {
+                    ty: expected,
+                    v: self.expr(format!(
+                        "call ptr @llvm.ptrmask.p0.i64(ptr {p}, i64 {keep})"
+                    )),
+                }
+            }
+            // The mask positions are zero. Adding the tag has no carries.
+            // A high tag may temporarily take this pointer outside the block.
+            Value::PointerTag(base, bytes) | Value::Offset(base, bytes) => {
                 let base = self.operand(base).v;
                 let bytes = self.operand(bytes).v;
                 Val {
@@ -1060,7 +1084,8 @@ impl Lower<'_> {
                     && self.layouts[expected.0].null.is_none()
                 {
                     let (bits, align) = self.tag(expected);
-                    self.ins(format!("store i{bits} {variant}, ptr {ptr}, align {align}"));
+                    let tag = self.p.tag_value(*e, *variant);
+                    self.ins(format!("store i{bits} {tag}, ptr {ptr}, align {align}"));
                 }
                 for (i, o) in os.iter().enumerate() {
                     let x = self.operand(o);
@@ -1105,6 +1130,13 @@ impl Lower<'_> {
                 Val {
                     ty: expected,
                     v: ptr,
+                }
+            }
+            Value::SliceData(p) => {
+                let (address, _) = self.place(p);
+                Val {
+                    ty: expected,
+                    v: self.expr(format!("load ptr, ptr {address}, align 1")),
                 }
             }
             Value::Len(p, _) => {
@@ -1346,33 +1378,46 @@ impl Lower<'_> {
                 let invalid = self.id();
                 let blocks = arms.iter().map(|_| self.id()).collect::<Vec<_>>();
                 let (bits, _) = self.tag(ty);
+                let Type::Enum(e) = self.p.types[ty.0] else {
+                    unreachable!("verified enum")
+                };
                 let cases = arms
                     .iter()
                     .zip(&blocks)
-                    .map(|(a, b)| format!("i{bits} {}, label %{b}", a.variant))
+                    .map(|(a, b)| format!("i{bits} {}, label %{b}", self.p.tag_value(e, a.variant)))
                     .collect::<Vec<_>>()
                     .join(" ");
-                // The tag is checked apart from the choice of an arm, so an
-                // arm proved impossible leaves no test behind.
-                let (dispatch, never) = (self.id(), self.id());
-                if self.trusted_tag(ty) {
-                    // Checked code alone wrote the tag, so it names a
-                    // variant: no range check, and no variant is
-                    // `unreachable` without a branch in front.
-                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
-                } else {
-                    // a `u8` holds 256 variants, and `i8` has no such constant
-                    let valid = self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
+                if self.p.enums[e].tag.is_some() {
+                    // Declared tags can have gaps and negative bit patterns.
                     self.ins(format!(
-                        "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                        "switch i{bits} {tag}, label %{invalid} [ {cases} ]"
                     ));
                     self.label(&invalid);
                     self.abort(6);
-                    self.label(&dispatch);
-                    self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                } else {
+                    // The tag is checked apart from the choice of an arm, so an
+                    // arm proved impossible leaves no test behind.
+                    let (dispatch, never) = (self.id(), self.id());
+                    if self.trusted_tag(ty) {
+                        // Checked code alone wrote the tag, so it names a
+                        // variant: no range check, and no variant is
+                        // `unreachable` without a branch in front.
+                        self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                    } else {
+                        // a `u8` holds 256 variants, and `i8` has no such constant
+                        let valid =
+                            self.expr(format!("icmp ule i{bits} {tag}, {}", arms.len() - 1));
+                        self.ins(format!(
+                            "br i1 {valid}, label %{dispatch}, label %{invalid}"
+                        ));
+                        self.label(&invalid);
+                        self.abort(6);
+                        self.label(&dispatch);
+                        self.ins(format!("switch i{bits} {tag}, label %{never} [ {cases} ]"));
+                    }
+                    self.label(&never);
+                    self.ins("unreachable");
                 }
-                self.label(&never);
-                self.ins("unreachable");
                 let mut falls = false;
                 for (a, b) in arms.iter().zip(&blocks) {
                     self.label(b);

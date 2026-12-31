@@ -185,11 +185,45 @@ fn corpus(root: &Path) -> Vec<Case> {
     cases
 }
 
+/// Resolution supplies trait names and their lexical regions. The
+/// reference selects methods itself, including the case where an
+/// unimported library trait would otherwise make a call ambiguous.
+fn method_scopes(r: &Resolved, file: FileId) -> Vec<((u32, u32), String)> {
+    use proverb_resolve::package::ItemKind;
+    let w = &r.world;
+    let f = w.file(file);
+    let all = f.parsed.tree.root().span();
+    let mut scopes = Vec::new();
+    let mut add = |range, id| {
+        if w.item(id).kind == ItemKind::Interface {
+            scopes.push((range, item_key(w, id)));
+        }
+    };
+    for &id in w.module(f.module).names.values().flatten() {
+        add((all.start, all.end), id);
+    }
+    for def in w.prelude.values().flatten().flatten() {
+        if let Def::Item(id) = def {
+            add((all.start, all.end), *id);
+        }
+    }
+    r.trait_imports(file, all, |block, traits| {
+        let span = block.unwrap_or(all);
+        for &id in traits {
+            add((span.start, span.end), id);
+        }
+    });
+    scopes.sort_unstable();
+    scopes.dedup();
+    scopes
+}
+
 /// A package, its files with their trees, as the reference reads them.
 fn package_json(
     p: &PackageSource,
     kinds: &mut Vec<(&'static str, bool)>,
-    world: Option<&World>,
+    resolved: Option<&Resolved>,
+    stage: Stage,
 ) -> Value {
     let files: Vec<Value> = p
         .files
@@ -200,7 +234,7 @@ fn package_json(
             // basename, including paired spec and implementation blocks.
             use proverb_resolve::package::Layout;
             let module = match &p.layout {
-                Layout::Embedded(input) => Some(&input.modules[index].logical_path),
+                Layout::Embedded(input, _) => Some(&input.modules[index].logical_path),
                 Layout::Fixture(paths) => paths.get(physical),
                 Layout::Root => None,
             };
@@ -215,7 +249,8 @@ fn package_json(
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
-            let selected = world.and_then(|w| {
+            let selected = resolved.and_then(|resolved| {
+                let w = &resolved.world;
                 w.files.iter().enumerate().find_map(|(i, f)| {
                     let module = w.module(f.module);
                     if w.is_library(module.package) != p.standard
@@ -224,15 +259,37 @@ fn package_json(
                     {
                         return None;
                     }
-                    Some((f.text.as_str(), &f.parsed))
+                    let expansion = f.expansion.as_ref();
+                    let derives: Vec<_> = expansion
+                        .into_iter()
+                        .flat_map(|e| &e.origins)
+                        .filter(|o| {
+                            f.expanded_derives
+                                .iter()
+                                .any(|&n| f.parsed.tree.node(n).span() == o.at)
+                        })
+                        .map(|o| ((o.generated.start, o.generated.end), o.at.start))
+                        .collect();
+                    let scopes = if stage == Stage::Types {
+                        method_scopes(resolved, FileId(i as u32))
+                    } else {
+                        Vec::new()
+                    };
+                    Some((
+                        f.text.as_str(),
+                        &f.parsed,
+                        expansion.map(|e| e.written),
+                        derives,
+                        scopes,
+                    ))
                 })
             });
             let raw;
-            let (text, parsed) = match selected {
+            let (text, parsed, generated_from, derives, scopes) = match selected {
                 Some(selected) => selected,
                 None => {
                     raw = proverb_syntax::parse(text);
-                    (text.as_str(), &raw)
+                    (text.as_str(), &raw, None, Vec::new(), Vec::new())
                 }
             };
             let mut elems = Vec::with_capacity(parsed.tree.len() * 4);
@@ -251,7 +308,7 @@ fn package_json(
             // Share the loader's source blocks. Name lookup and pairing
             // are performed independently by the reference.
             let block = match &p.layout {
-                Layout::Embedded(input) => {
+                Layout::Embedded(input, _) => {
                     input.modules[index].block.as_ref().map(|b| match b.kind {
                         proverb_resolve::organization::BlockKind::Spec => "spec",
                         proverb_resolve::organization::BlockKind::Implementation => "impl",
@@ -260,7 +317,8 @@ fn package_json(
                 _ => None,
             };
             json!({ "path": path, "text": text, "elems": elems, "block": block,
-                    "syntaxErrors": parsed.diags.len() })
+                    "generatedFrom": generated_from, "deriveItems": derives,
+                    "methodScopes": scopes, "syntaxErrors": parsed.diags.len() })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -322,7 +380,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     // Serialize the selected syntax once per target, as for client files.
     let mut library_json = |library: &PackageSource| {
         let selected = proverb_resolve::resolve(vec![library.clone()]);
-        package_json(library, &mut kinds, Some(&selected.world))
+        package_json(library, &mut kinds, Some(&selected), stage)
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
@@ -346,7 +404,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     // the shipped foundation crate is given once, beside the cases
                     !shipped(&shipped_foundation) && (stage != Stage::Types || !shipped(shared))
                 })
-                .map(|p| package_json(p, &mut kinds, Some(&r.world)))
+                .map(|p| package_json(p, &mut kinds, Some(r), stage))
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
@@ -881,7 +939,7 @@ pub fn shared_input(
         let packages = PackageSource::from_example(&source);
         let packages: Vec<_> = packages
             .iter()
-            .map(|package| package_json(package, &mut kinds, None))
+            .map(|package| package_json(package, &mut kinds, None, Stage::Resolve))
             .collect();
         cases.push(json!({ "name": name, "packages": packages }));
     }

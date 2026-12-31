@@ -1,0 +1,22 @@
+//~ question: Can a null pointer carry a nonzero tag in one pointer-sized word?
+//~ spec: ptr.tag
+
+use foundation::mem::{Tagged, size_of, align_of};
+
+fn main() -> u32 {
+    let low: Tagged<u64, 7> = Tagged::new(None, 5);
+    let (p, n) = low.get();
+    let compact =
+        size_of<Tagged<u64, 7>>() == size_of<Ptr<u64>>()
+            && align_of<Tagged<u64, 7>>() == align_of<Ptr<u64>>();
+    match p {
+        None => if n == 5 && compact {
+            42
+        } else {
+            1
+        },
+        Some(_) => 2,
+    }
+}
+
+//~ run: main() => 42
