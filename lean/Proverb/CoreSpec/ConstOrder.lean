@@ -284,23 +284,25 @@ def ofFn (leads : Std.HashSet String) (i : Instance) : Out × List Node := Id.ru
       | .fn _ => []
     | .address _ types _ => types
     | .trait _ witnesses _ => witnesses
-  let calls := (i.needs P).instances.map Node.fn ++ (asked.filterMap (lemma P E)).map .fn
+  let found := i.needs P
+  let aborts := found.aborts.map fun g => Node.fn { fn := g, types := [], evidence := [], scope := [] }
+  let calls := found.instances.map Node.fn ++ aborts ++ (asked.filterMap (lemma P E)).map .fn
   return ({ needs := signature
             names := known ++ brought ++ given.map (ty E) ++ along true E.scope (asked.flatMap (hides P E)) },
           (stmtTys body).map (ty E) ++ calls)
 
 /-- Whether every run of a function that computes a constant ends, if those
 that it calls do: its body has no loop, calls through no pointer, opens no
-trait value and does not abort, and it has a body. A function that calls itself needs itself. -/
+trait value, and it has a body. A function that calls itself needs itself.
+After a call that aborts, a function would promise anything, so that one does
+not end, whether it is called by its name or as the member of a trait. -/
 partial def ends (g : String) : Bool :=
   match fnOf P g with
   | none => false
-  | some (sig, body) => sig.erased || sig.intrinsic.isSome || body.any straight
+  | some (sig, body) => sig.erased || sig.intrinsic.any (· != .abort) || body.any straight
 where
   straight : Stmt KTm KTy → Bool
     | .assign _ (.callPtr ..) _ | .loop .. | .openAny .. => false
-    -- after a call that never returns, the function would promise anything
-    | .assign _ (.call { callee := .fn g, .. } ..) s => !(P.fnSig g).any (·.intrinsic == some .abort) && straight s
     | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
     | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
     | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => straight s

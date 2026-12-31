@@ -244,6 +244,8 @@ structure Found where
   have, with what is wrong. -/
   blocks : List (String × String) := []
   passed : List Ty := []
+  /-- The functions that abort, for `core.check.const.order`. -/
+  aborts : List String := []
   /-- The types ended so far, and the tables passed, by their keys. -/
   seen : List String := []
 
@@ -273,6 +275,7 @@ def ask (g : String) (types : List Ty) (evidence : List Ev) (scope : List TyPara
   if let some (.mem op) := sig.intrinsic then
     if let (true, some why) := (op.lendsBytes, badBlock types) then
       modify fun s => { s with blocks := s.blocks ++ [(g, why)] }
+  if sig.intrinsic == some .abort then modify fun s => { s with aborts := s.aborts ++ [g] }
   if sig.erased || sig.intrinsic.isSome then return
   modify fun s => { s with instances := s.instances ++ [{ fn := g, types, evidence, scope }] }
 

@@ -720,7 +720,7 @@ what stands behind a pointer, but a pointer needs nothing. These points are adde
 - An implementation that meets a bound names the types that it is at and the proof functions among its members, since a proof may use these wherever the bound
   is known.
 - The function that computes a constant has no loop, calls through no function pointer, opens no trait value and does not abort, and neither do the functions that it calls.
-  None of them leads to itself. So it ends, as an initializer does, which has none of these (`const.expr`).
+  A member called through a trait counts as the function that it is there. None of them leads to itself. So it ends, as an initializer does, which has none of these (`const.expr`).
 - `gen.any.layout` is revised in one point: a type also holds inline what a constant in its lengths, its const arguments or its alignment is at, since its
   size depends on that. So `Any<|S: Cipher| Block<S>>` is refused for a `Block<C>` that holds `[u8; C::BLOCK]`.
 

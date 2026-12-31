@@ -933,7 +933,12 @@ impl<'p> Follow<'p> {
     // Declarations
 
     fn kind(&self, sig: &c::FnSig) -> Option<Kind> {
-        if self.logical && sig.erased && sig.intrinsic.is_none() {
+        let followed = match sig.intrinsic {
+            None => sig.erased,
+            // a constant may not lead to it
+            Some(intrinsic) => intrinsic == c::Intrinsic::Abort,
+        };
+        if self.logical && followed {
             return Some(Kind::Runs);
         }
         kind(sig)

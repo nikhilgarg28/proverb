@@ -170,6 +170,18 @@ def lawHold : Impl :=
 def hold_law : String × KernelLitmus.Sig × Option S :=
   ("hold_law", { typeParams := [onStep], params := [], ret := .owned unit, erased := true },
     some (then_ "facts" (hold T boundT) [holdFlag T boundT] (.ret (.const .unit) [])))
+/-- `fn stop(b: &bool) -> !`, an abort -/
+def stop : String × KernelLitmus.Sig × Option S :=
+  ("stop", { params := [("_", .shr, .bool)], ret := .owned .never, intrinsic := some .abort }, none)
+/-- `trait Halt { fn halt(b: &bool) -> !; }` -/
+def halt : TraitDecl :=
+  { name := "Halt", interface := .lam (.sort 1) boolTy
+    members := [("halt", { params := [("_", .shr, .bool)], ret := .owned .never })] }
+def haltAes : Impl := { name := "halt_aes", ty := aes, trait := "Halt", witness := star, members := [("halt", "stop")] }
+/-- `{ let b = true; match f(&b) {} }` -/
+def stops (f : Target KTm KTy) : S :=
+  let_ "b" .bool (.use (.const (.bool true))) <| .var "s" .never <|
+    .assign (loc "s") (.call f [.shr (loc "b")] [] [] []) <| .case (.move (loc "s")) "stopped" []
 /-- `Any<|S: Flag<Out = Whole>| Again<S>>`, a field of `Whole` -/
 def anyWhole : Ty :=
   let S : Ty := .param (anyBinder 0 0)
@@ -345,10 +357,12 @@ def cases (P : Program) : List Case :=
      constants := [{ four P with body := endless }] },
    -- `const FOUR: usize = { let b = true; match stop(&b) {} };`
    { name := "a constant whose function aborts", expect := "core.check.const.order"
-     constants := [{ four P with body :=
-                                    let_ "b" .bool (.use (.const (.bool true))) <|
-                                    .var "s" .never <| .assign (loc "s") (call "stop" [] [.shr (loc "b")]) <| .case (.move (loc "s")) "stopped" [] }]
-     fns := [("stop", { params := [("_", .shr, .bool)], ret := .owned .never, intrinsic := some .abort }, none)] },
+     constants := [{ four P with body := stops { callee := .fn "stop" } }]
+     fns := [stop] },
+   -- `const FOUR: usize = { let b = true; match <Aes as Halt>::halt(&b) {} };`
+   { name := "a constant whose function aborts through a trait's member", expect := "core.check.const.order"
+     constants := [{ four P with body := stops { callee := .member "Halt" [aes] "halt", evidence := [.impl "halt_aes" [] [] []] } }]
+     traits := [halt], impls := [haltAes], fns := [stop] },
    { name := "a constant whose function calls itself", expect := "core.check.const.order"
      constants := [{ four P with body := let_ "m" usize (.call { callee := .fn "FOUR$value" } [] [] ["same"] []) (plain P 4) }] },
    { name := "a trait value whose associated types grow, beside a constant", constants := [four P], values := [(at_ "FOUR", 4)]
