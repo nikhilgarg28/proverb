@@ -3666,7 +3666,7 @@ partial def constUnfolded (P : Program) : ConstAt KTm KTy → KTm
     | some d =>
       -- in generic code no table gives the value, so the way back is cut here
       if P.unfolding.length ≥ fuel || P.unfolding.contains (constKey (.mk g ts es)) then
-        .unrepresented s!"the constant {g}, which needs itself," else
+        .unrepresented s!"the constant {constKey (.mk g ts es)}, which needs itself," else
       let P := { P with unfolding := constKey (.mk g ts es) :: P.unfolding }
       let shape := shapeWithin P fuel
       let model := modelWithin P fuel
@@ -3684,10 +3684,11 @@ partial def constUnfolded (P : Program) : ConstAt KTm KTy → KTm
 
 /-- The snapshot of a constant that the table has no value for. One whose
 arguments name no parameter has to be there (`core.check.const.value`): its
-declaration alone could lead back to it, through the size of a type. -/
+declaration alone could lead back to it, through the size of a type. What
+stands for it names the arguments, as in `unknownOf`. -/
 partial def constTerm (P : Program) : ConstAt KTm KTy → KTm
-  | k@(.mk g ts _) =>
-    if ts.all tyClosed then .unrepresented s!"the constant {g}, whose value here is not given," else constUnfolded P k
+  | k@(.mk _ ts _) =>
+    if ts.all tyClosed then .unrepresented s!"the constant {constKey k}, whose value here is not given," else constUnfolded P k
 
 /-- An array's length as a term. -/
 partial def lenTm (P : Program) (n : Len KTm KTy) : KTm := match normLen P [] n with
@@ -6036,14 +6037,34 @@ def memberSig (P : Program) (I : String) (ts : List Ty) (m : String) (idx : List
   some (substSig P (("Self", recv) :: t.params.zip args) (t.lead) sig
     ((t.indices.map (·.1)).zip idx) (evidenceFor t.lead self))
 
+/-- Every type and const parameter that a type mentions, also behind a pointer
+and in a constant's arguments. -/
+partial def paramsIn : Ty → List String
+  | .param a => [a]
+  | .ptr T | .static T | .slice T => paramsIn T
+  | .array T n => paramsIn T ++ paramsIn (.const n)
+  | .const (.param a) | .value _ (.param a) => [a]
+  | U@(.const _) | U@(.value ..) => (constTypes U).flatMap paramsIn
+  | .tuple Ts .. | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.flatMap paramsIn
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap paramsIn
+  | .any bs _ body =>
+    (paramsIn body ++ bs.flatMap fun b => b.1.flatMap fun (_, args, eqs) => (args ++ eqs.map (·.2)).flatMap paramsIn).filterMap anyBinderOut
+  | _ => []
+
 /-- What a type holds inline (`types.decl.finite`): declarations by name,
 associated types as `I|N`, and type parameters; a declaration holds the
 arguments for the parameters it holds inline (`held`), an associated type
-every part of its receiver and arguments. -/
-partial def holdsInline (held : List (String × List Bool)) : Ty → List String × List String
+every part of its receiver and arguments. With `numbers`, also the parameters
+that its lengths and const arguments mention, on which its layout depends as
+well (`gen.any.layout`). -/
+partial def holdsInline (held : List (String × List Bool)) (numbers := false) : Ty → List String × List String
   | .param a => ([], [a])
   | .tuple Ts .. => all held Ts
-  | .array T _ | .slice T => holdsInline held T
+  | .array T n =>
+    let (ns, ps) := holdsInline held numbers T
+    (ns, ps ++ if numbers then paramsIn (.const n) else [])
+  | .slice T => holdsInline held numbers T
+  | U@(.const _) | U@(.value ..) => ([], if numbers then paramsIn U else [])
   | .named n Ts _ _ =>
     match held.lookup n with
     | none => ([], [])
@@ -6056,26 +6077,29 @@ partial def holdsInline (held : List (String × List Bool)) : Ty → List String
   -- A trait value holds its body inline after the witness cell; the
   -- body's own binders are not names here.
   | .any _ _ body =>
-    let (ns, ps) := holdsInline held body
+    let (ns, ps) := holdsInline held numbers body
     (ns, ps.filterMap anyBinderOut)
   | _ => ([], [])
 where
   all (held : List (String × List Bool)) (Ts : List Ty) : List String × List String :=
-    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held T; (ns ++ n, ps ++ p)) ([], [])
+    Ts.foldl (fun (ns, ps) T => let (n, p) := holdsInline held numbers T; (ns ++ n, ps ++ p)) ([], [])
 
 def Program.inlineDecls (P : Program) : List (String × List String × List Ty) :=
   P.structs.map (fun d => (d.name, d.typeParams.map (·.name), d.fields.map (·.2)))
     ++ P.enums.map (fun d => (d.name, d.typeParams.map (·.name), d.variants.flatMap (·.2)))
 
 /-- For each struct and enum, which of its parameters it holds inline
-(`types.decl.finite`), to a fixed point. -/
-def Program.heldParams (P : Program) : List (String × List Bool) := Id.run do
-  let decls := P.inlineDecls
+(`types.decl.finite`), to a fixed point. With `numbers`, which ones its layout
+depends on: also those in its lengths and its alignment. -/
+def Program.heldParams (P : Program) (numbers := false) : List (String × List Bool) := Id.run do
+  let aligned (n : String) : List Ty :=
+    if numbers then (P.structs.find? (·.name == n)).bind (·.align) |>.toList.map .const else []
+  let decls := P.inlineDecls.map fun (n, ps, Ts) => (n, ps, aligned n ++ Ts)
   let mut held : List (String × List Bool) := decls.map fun (n, ps, _) => (n, ps.map fun _ => false)
   -- each round adds a parameter or ends
   for _ in [:(decls.map (·.2.1.length)).sum + 1] do
     let next := decls.map fun (n, ps, Ts) =>
-      let inline := Ts.flatMap fun T => (holdsInline held T).2
+      let inline := Ts.flatMap fun T => (holdsInline held numbers T).2
       (n, ps.map inline.contains)
     if next == held then break
     held := next
@@ -6099,7 +6123,7 @@ def anyTypeOk (P : Program) : Ty → Bool
       is.all Option.isSome && sorted (is.filterMap id)
     let layout := match body with
       | .logical .. => true
-      | _ => (holdsInline P.heldParams body).2.all fun x =>
+      | _ => (holdsInline (P.heldParams true) true body).2.all fun x =>
           (List.range binders.length).all fun i => x != anyBinder 0 i
     ordered && layout
   | _ => false
@@ -7014,11 +7038,11 @@ def Program.finiteOk (P : Program) : Chk Unit := do
   let assocEdges (node : String) : List String :=
     match node.splitOn "|" with
     | [I, N] => P.impls.filter (·.trait == I) |>.flatMap fun i =>
-        ((i.assocTys.lookup N).map fun T => (holdsInline held T).1).getD []
+        ((i.assocTys.lookup N).map fun T => (holdsInline held false T).1).getD []
     | _ => []
   let edges (node : String) : List String :=
     match decls.find? (·.1 == node) with
-    | some (_, _, Ts) => Ts.flatMap fun T => (holdsInline held T).1
+    | some (_, _, Ts) => Ts.flatMap fun T => (holdsInline held false T).1
     | none => assocEdges node
   for (n, _, _) in decls do
     let mut seen : List String := []

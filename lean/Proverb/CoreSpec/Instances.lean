@@ -134,14 +134,17 @@ partial def about (scope : List TyParam) (as : List String) : List TyParam :=
   let more := more.eraseDups.filter (!as.contains ·)
   if more.isEmpty then scope.filter (as.contains ·.name) else about scope (as ++ more)
 
-/-- Tells instances apart: by their types, and by what the bounds of the
-unknown types among them say. -/
-def Instance.key (i : Instance) : String :=
-  let known := (about i.scope (i.types.flatMap shown)).map fun p =>
+/-- What the scope says of the unknown types in `types`. -/
+def known (scope : List TyParam) (types : List Ty) : List String :=
+  (about scope (types.flatMap shown)).map fun p =>
     let bound := fun (b : Bound) =>
       s!"{b.trait}<{key.keys b.args}| {b.bindings.map fun x => s!"{x.1} = {Instances.key x.2}"}>"
     s!"{p.name}: {p.bounds.map bound}"
-  s!"{i.fn}<{key.keys i.types}> {known}"
+
+/-- Tells instances apart: by their types, and by what the bounds of the
+unknown types among them say. -/
+def Instance.key (i : Instance) : String :=
+  s!"{i.fn}<{key.keys i.types}> {known i.scope i.types}"
 
 /-! ## What a body needs -/
 
@@ -454,10 +457,12 @@ def inherited (i : Impl) (d : TraitDecl) (g : String) (sig : FnSig KTm KTy) : Op
   guard (d.lead.length == lead.length)
   pure { fn := g, types := F.types.map (·.2), evidence := F.evidence.flatMap (·.2), scope := F.scope }
 
-/-- The instances every program needs, used or not. -/
-def roots : List Instance :=
-  let runs := fun (sig : FnSig KTm KTy) => !sig.erased && sig.intrinsic.isNone
-  let functions := (P.fns.filter fun (_, sig) => runs sig).map fun (g, sig) => atUnknown P g sig
+/-- The instances every program needs, used or not; with `all`, erased
+functions are among them. -/
+def roots (all : Bool := false) : List Instance :=
+  let runs := fun (sig : FnSig KTm KTy) => (all || !sig.erased) && sig.intrinsic.isNone
+  let fns := if all then P.fns ++ P.erasedFns.map fun (g, sig, _) => (g, sig) else P.fns
+  let functions := (fns.filter fun (_, sig) => runs sig).map fun (g, sig) => atUnknown P g sig
   functions ++ P.impls.flatMap fun i => ((P.traits.find? (·.name == i.trait)).map fun d =>
     d.defaults.filterMap fun (m, g) => do
       guard (i.members.lookup m).isNone

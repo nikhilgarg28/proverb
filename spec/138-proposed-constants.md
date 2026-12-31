@@ -717,6 +717,12 @@ what stands behind a pointer, but a pointer needs nothing. These points are adde
 - An unknown type is known by every equality that the core's comparison of types uses there.
 - `const.eval.order` is revised in one point: where a trait value is made, the associated types that its member tables and type records lead to are
   named as well. So are those of the types given to a method's own type parameters where it is called through a trait value.
+- An implementation that meets a bound names the types that it is at and the proof functions among its members, since a proof may use these wherever the bound
+  is known.
+- The function that computes a constant has no loop, calls through no function pointer and opens no trait value, and neither do the functions that it calls.
+  None of them leads to itself. So it ends, as an initializer does, which has none of these (`const.expr`).
+- `gen.any.layout` is revised in one point: a type also holds inline what a constant in its lengths, its const arguments or its alignment is at, since its
+  size depends on that. So `Any<|S: Cipher| Block<S>>` is refused for a `Block<C>` that holds `[u8; C::BLOCK]`.
 
 ```
 trait Int { const LEN: usize; type Unsigned: Int; }

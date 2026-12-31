@@ -89,7 +89,7 @@ fn value_of<'p>(st: &Store, p: &'p Program, k: &ConstAt) -> Option<&'p Datum> {
 
 /// The length `n`, whose constant is at arguments in their normal form: its
 /// number if the table has it (`Kernel.normLen`).
-pub(super) fn valued_len(st: &Store, p: &Program, n: Len) -> Len {
+pub fn valued_len(st: &Store, p: &Program, n: Len) -> Len {
     if let Len::Named { at } = &n
         && let Some(Datum::Const {
             c: Const::Int { value, .. },
@@ -104,7 +104,7 @@ pub(super) fn valued_len(st: &Store, p: &Program, n: Len) -> Len {
 
 /// The argument `a`, whose constant is at arguments in their normal form:
 /// its value if the table has it (`Kernel.normValueArg`).
-pub(super) fn valued_arg(
+pub fn valued_arg(
     st: &Store,
     p: &Program,
     a: std::sync::Arc<ValueArg>,

@@ -11,7 +11,7 @@ use super::lookup::declared;
 use super::naming::{Row, Table};
 
 use crate::chapter13::{
-    EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth, const_types,
+    EnumDecl, Impl, Len, Name, Program, StructDecl, Ty, TyParam, any_binder_depth, const_types,
 };
 use crate::intern::FxSet;
 use proverb_store::terms::Store;
@@ -394,7 +394,47 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
 }
 
 /// Which parameters each declaration holds inline, by name.
-pub(super) type Held = HashMap<String, Vec<bool>>;
+pub(super) struct Held {
+    of: HashMap<String, Vec<bool>>,
+    /// Also the parameters that lengths, const arguments and alignments
+    /// mention: those that a layout depends on (`gen.any.layout`).
+    numbers: bool,
+}
+
+/// Every type and const parameter that a type mentions, also behind a
+/// pointer and in a constant's arguments (`Kernel.paramsIn`).
+fn params_in(t: &Ty, out: &mut Vec<String>) {
+    let len = |n: &Len, out: &mut Vec<String>| out.extend(n.param().map(str::to_string));
+    const_types(t).iter().for_each(|t| params_in(t, out));
+    match t {
+        Ty::Param { name } => out.push(name.to_string()),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+            params_in(t, out);
+        }
+        Ty::Array { elem, len: n } => {
+            params_in(elem, out);
+            len(n, out);
+        }
+        Ty::Const { arg } => len(arg, out),
+        Ty::Value { arg, .. } => out.extend(arg.param().map(str::to_string)),
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            ts.iter().for_each(|t| params_in(t, out));
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+            params_in(ret, out);
+            params.iter().for_each(|t| params_in(t, out));
+        }
+        Ty::Any { binders, body, .. } => {
+            let mut inner = vec![];
+            params_in(body, &mut inner);
+            for b in binders.iter().flat_map(|b| &b.0) {
+                b.types().for_each(|t| params_in(t, &mut inner));
+            }
+            out.extend(inner.iter().filter_map(|x| super::any_binder_out(x)));
+        }
+        _ => {}
+    }
+}
 
 /// What a type holds inline: declarations by name and associated types as
 /// `I|N`, then type parameters. An associated type holds every argument
@@ -405,9 +445,16 @@ fn holds_inline(held: &Held, t: &Ty, nodes: &mut Vec<String>, ps: &mut Vec<Strin
     match t {
         Ty::Param { name } => ps.push(name.to_string()),
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| holds_inline(held, t, nodes, ps)),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
+        Ty::Array { elem, len } => {
+            holds_inline(held, elem, nodes, ps);
+            if held.numbers {
+                params_in(&Ty::Const { arg: len.clone() }, ps);
+            }
+        }
+        Ty::Slice { elem } => holds_inline(held, elem, nodes, ps),
+        Ty::Const { .. } | Ty::Value { .. } if held.numbers => params_in(t, ps),
         Ty::Named { name, args, .. } => {
-            let Some(hs) = held.get(name.as_str()) else {
+            let Some(hs) = held.of.get(name.as_str()) else {
                 return;
             };
             nodes.push(name.to_string());
@@ -560,23 +607,33 @@ pub(super) fn finite_from(p: &Program, rows: impl Iterator<Item = Row>) -> Chk<(
 }
 
 /// For each struct and enum, which of its parameters it holds inline
-/// (`types.decl.finite`), to a fixed point (`Program.heldParams`).
+/// (`types.decl.finite`), or its layout depends on, to a fixed point
+/// (`Program.heldParams true`).
 pub(super) fn held_params(p: &Program) -> Held {
-    held_of(&inline_decls(p))
+    let aligned = p.structs.iter().filter_map(|d| {
+        let arg = d.align.clone()?;
+        Some((d.name.as_str(), Ty::Const { arg }))
+    });
+    let aligned: HashMap<&str, Ty> = aligned.collect();
+    let mut decls = inline_decls(p);
+    for (n, _, ts) in &mut decls {
+        ts.extend(aligned.get(n));
+    }
+    held_of(&decls, true)
 }
 
-fn held_of(decls: &[InlineDecl<'_>]) -> Held {
-    let mut held: Held = decls
-        .iter()
+fn held_of(decls: &[InlineDecl<'_>], numbers: bool) -> Held {
+    let of = (decls.iter())
         .map(|(n, ps, _)| (n.to_string(), vec![false; ps.len()]))
         .collect();
+    let mut held = Held { of, numbers };
     loop {
         let mut changed = false;
         for (n, ps, ts) in decls {
             let (mut nodes, mut inline) = (vec![], vec![]);
             ts.iter()
                 .for_each(|t| holds_inline(&held, t, &mut nodes, &mut inline));
-            let own = held.get_mut(*n).expect("every declaration");
+            let own = held.of.get_mut(*n).expect("every declaration");
             for (h, q) in own.iter_mut().zip(ps) {
                 if !*h && inline.iter().any(|a| a == q) {
                     *h = true;
@@ -709,7 +766,7 @@ pub fn finite_ok(p: &Program) -> Chk<()> {
 }
 
 fn finite(decls: &[InlineDecl<'_>], defs: &InlineDefs<'_>) -> Chk<()> {
-    let held = held_of(decls);
+    let held = held_of(decls, false);
     // nodes: the declarations first, then each associated type met
     let mut names: Vec<String> = decls.iter().map(|d| d.0.to_string()).collect();
     let mut index: HashMap<String, usize> = names

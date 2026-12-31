@@ -143,6 +143,12 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Const
 instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (ConstAt Tm L) where
   fromJson? j := instFromJsonConstAt.fromJson? (constantForm true (tupleProofs true j))
 
+instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Len Tm L) where
+  toJson n := tupleProofs false (instToJsonLen.toJson n)
+
+instance (priority := high) {Tm L : Type} [FromJson Tm] [FromJson L] : FromJson (Len Tm L) where
+  fromJson? j := instFromJsonLen.fromJson? (tupleProofs true j)
+
 /-- A bound with no arguments, indices or bindings is written as its trait's
 name; an empty list of any of them is left out. -/
 instance {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (Bound Tm L) where

@@ -10,12 +10,15 @@ check follows what a program names, at the arguments that it gives, as
 
 What a constant needs is read from the function that computes it, and not
 from its definition in the logic, where types are gone. The function promises
-that its result is what the definition says (`Program.constantsOk`). So where
-no circle is found, running it ends, and the constant has a value that
-satisfies its definition.
+that its result is what the definition says (`Program.constantsOk`). It has no
+loop and nothing else that hides what it runs (`ends`). So where no circle is
+found, running it ends, and the constant has a value that satisfies its
+definition.
 
-A proof that names a type or a constant that needs itself is refused where
-it is checked: the logic has no term for such a type (`constUnfolded`).
+A type that needs itself has no size, and a proof about it could show
+anything. The terms of a proof do not say at which types it is, so proof
+functions and the laws of implementations are followed like the functions that
+run.
 -/
 namespace Proverb.CoreSpec.Kernel
 open Proverb.CoreSpec
@@ -36,8 +39,8 @@ inductive Node where
   | static (d : StaticDecl)
 
 def Node.key : Node → String
-  | .type _ T => s!"type {constKey.bareKey T}"
-  | .const _ k => s!"const {constKey k}"
+  | .type scope T => s!"type {constKey.bareKey T} {known scope [T]}"
+  | .const scope k => s!"const {constKey k} {known scope (match k with | .mk _ ts _ => ts)}"
   | .fn i => s!"fn {i.key}"
   | .run i => s!"run {i.key}"
   | .static d => s!"static {d.name}"
@@ -48,8 +51,9 @@ structure Out where
   needs : List Node := []
 
 /-- The constants and the types that a type is written with. Of a type, its
-own parts only: each is a node, which leads to the parts of its own. -/
-partial def written (scope : List TyParam) (T : Ty) : List Node × List Node :=
+own parts only: each is a node, which leads to the parts of its own. The body
+of a trait value type is read with what its binders say of the hidden types. -/
+partial def written (P : Program) (scope : List TyParam) (T : Ty) : List Node × List Node :=
   let len : Len KTm KTy → List Node
     | .named k => [.const scope k]
     | _ => []
@@ -68,7 +72,9 @@ partial def written (scope : List TyParam) (T : Ty) : List Node × List Node :=
   | .const n => ([], len n)
   | .value _ (.named k) => ([], [.const scope k])
   | .logical _ f => ((forms f).map ty, [])
-  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun (_, args, eqs) => (args ++ eqs.map (·.2)).map ty, [ty body])
+  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun (_, args, eqs) => (args ++ eqs.map (·.2)).map ty,
+      let P := { P with scope }.inAny bs
+      [.type P.scope (normTy P body)])
   | .int .. | .bool | .char | .float _ | .str | .never | .param _ | .value .. => ([], [])
 where
   forms : Form KTm KTy → List Ty
@@ -83,7 +89,7 @@ variable (P : Program)
 pointer in them leads to is only named. -/
 def ofType (scope : List TyParam) (T : Ty) : Out :=
   let P := { P with scope }
-  let (names, needs) := written scope T
+  let (names, needs) := written P scope T
   let fields : List Ty := match T with
     | .named n ts _ es => match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ => (d.fields.map (·.2) ++ (d.align.map CTy.const).toList).map (P.partTyAt d.typeParams ts es)
@@ -92,20 +98,142 @@ def ofType (scope : List TyParam) (T : Ty) : Out :=
     | _ => []
   { names, needs := needs ++ fields.map fun F => .type scope (normTy P F) }
 
-/-- The associated types that evidence leads to, also through what each of
-them and the supertraits have to meet: a trait value hides the type, and
-code that opens it may ask for the size of any of these. -/
-partial def hiddenTypes (scope : List TyParam) (seen : List String) : Ev → List Node × List String
+/-- A function that the program declares, erased ones included, and its body. -/
+def fnOf (g : String) : Option (FnSig KTm KTy × Option (Stmt KTm KTy)) :=
+  match P.fnSig g with
+  | some sig => some (sig, P.bodyOf g)
+  | none => P.erasedFns.lookup g
+
+/-- The types in the bounds of the type parameters `ps`. -/
+def boundTys (ps : List TyParam) : List Ty :=
+  ps.flatMap fun p => p.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
+
+/-! ## What can lead to a constant
+
+A circle passes through a constant, since types and logical definitions that
+need themselves without one are refused with their declarations. A
+declaration that leads to no constant, whatever its arguments are, is not
+followed. This is judged by names alone. -/
+
+/-- The declarations that a type names, `const` for any constant. -/
+partial def tyNames : Ty → List String
+  | .ptr T | .static T | .slice T => tyNames T
+  | .array T n => tyNames T ++ lenNames n
+  | .tuple Ts _ => Ts.flatMap tyNames
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap tyNames
+  | .named n Ts _ es => s!"type {n}" :: Ts.flatMap tyNames ++ es.flatMap evNames
+  | .assoc I _ Ts _ es => s!"trait {I}" :: Ts.flatMap tyNames ++ es.flatMap evNames
+  | .const n => lenNames n
+  | .value T (.named _) => "const" :: tyNames T
+  | .value T _ => tyNames T
+  | .logical _ f => (written.forms f).flatMap tyNames
+  | .any bs _ body => tyNames body ++ bs.flatMap fun b => b.1.flatMap fun (I, args, eqs) =>
+      s!"trait {I}" :: (args ++ eqs.map (·.2)).flatMap tyNames
+  | .int .. | .bool | .char | .float _ | .str | .never | .param _ => []
+where
+  lenNames : Len KTm KTy → List String
+    | .named _ => ["const"]
+    | _ => []
+  evNames : Ev → List String
+    | .impl m types _ reqs => s!"impl {m}" :: types.flatMap tyNames ++ reqs.flatMap evNames
+    | .bound T _ _ => tyNames T
+
+def boundNames (ps : List TyParam) : List String :=
+  ps.flatMap fun p => p.bounds.flatMap fun b =>
+    s!"trait {b.trait}" :: (b.args ++ b.bindings.map (·.2)).flatMap tyNames
+
+def targetNames (f : Target KTm KTy) : List String :=
+  f.types.flatMap tyNames ++ f.evidence.flatMap tyNames.evNames ++ match f.callee with
+    | .fn g => [s!"fn {g}"]
+    | .member I args _ _ => s!"trait {I}" :: args.flatMap tyNames
+
+def needNames : Need → List String
+  | .call f => targetNames f
+  | .address g types evidence => s!"fn {g}" :: types.flatMap tyNames ++ evidence.flatMap tyNames.evNames
+  | .trait T witnesses evidence => (T :: witnesses).flatMap tyNames ++ evidence.flatMap tyNames.evNames
+
+def fnNames (sig : FnSig KTm KTy) (body : Option (Stmt KTm KTy)) : List String :=
+  (sigTys sig).flatMap tyNames ++ boundNames sig.typeParams ++ match body with
+    | some body => (stmtTys body).flatMap tyNames ++ (Instances.needs body).flatMap needNames
+        ++ boundNames (body.openedScope (logic P))
+    | none => []
+
+/-- What each declaration names. -/
+def declared : List (String × List String) :=
+  P.structs.map (fun d => (s!"type {d.name}",
+      (d.fields.map (·.2) ++ (d.align.map CTy.const).toList).flatMap tyNames
+        ++ boundNames d.typeParams ++ d.drop.toList.map (s!"fn {·}")))
+    ++ P.enums.map (fun d => (s!"type {d.name}",
+      (d.variants.flatMap (·.2) ++ d.tag.toList).flatMap tyNames
+        ++ boundNames d.typeParams ++ d.drop.toList.map (s!"fn {·}")))
+    ++ P.traits.map (fun t => (s!"trait {t.name}",
+      (P.impls.filter (·.trait == t.name)).map (s!"impl {·.name}")
+        ++ (t.supers ++ t.assocBounds.map (·.2)).flatMap (fun b =>
+          s!"trait {b.trait}" :: (b.args ++ b.bindings.map (·.2)).flatMap tyNames)
+        ++ t.members.flatMap (fun m => fnNames P m.2 none) ++ t.defaults.map (s!"fn {·.2}")))
+    ++ P.impls.map (fun i => (s!"impl {i.name}",
+      (i.ty :: i.args ++ i.assocTys.map (·.2)).flatMap tyNames ++ boundNames i.typeParams
+        ++ i.members.map (s!"fn {·.2}")
+        ++ ((P.traits.find? (·.name == i.trait)).map fun t => t.defaults.map (s!"fn {·.2}")
+            -- what it has to meet beyond the trait
+            ++ (t.supers ++ t.assocBounds.map (·.2)).map (s!"trait {·.trait}")).getD []))
+    ++ P.fns.map (fun f => (s!"fn {f.1}", fnNames P f.2 (P.bodies.lookup f.1)))
+    ++ P.erasedFns.map (fun f => (s!"fn {f.1}", fnNames P f.2.1 f.2.2))
+
+/-- The declarations that lead to a constant. -/
+def leading : Std.HashSet String := Id.run do
+  let mut named : Std.HashMap String (List String) := {}
+  for (d, names) in declared P do
+    for n in names do named := named.insert n (d :: named.getD n [])
+  let mut out : Std.HashSet String := Std.HashSet.ofList ["const"]
+  let mut todo := ["const"]
+  while !todo.isEmpty do
+    let n :: rest := todo | break
+    todo := rest
+    for d in named.getD n [] do
+      unless out.contains d do
+        out := out.insert d
+        todo := d :: todo
+  return out
+
+def Node.names : Node → List String
+  | .type _ T => tyNames T
+  | .const .. => ["const"]
+  | .fn i | .run i => s!"fn {i.fn}" :: i.types.flatMap tyNames ++ i.evidence.flatMap tyNames.evNames
+  | .static d => tyNames d.ty
+
+/-! ## What stands behind evidence -/
+
+/-- What evidence leads to, also through what the supertraits and the
+associated types have to meet. The laws of an implementation can be used
+wherever it is known, so they are named, and so are the types that the
+evidence is at. Behind a trait value (`all`) the associated types are named
+as well: it hides the type, and code that opens it may ask for the size of
+any of these. An implementation that leads to no constant is not followed. -/
+partial def behind (leads : Std.HashSet String) (all : Bool) (scope : List TyParam) (seen : List String) :
+    Ev → List Node × List String
   | .bound .. => ([], seen)
-  | .impl m types _ reqs => Id.run do
+  | e@(.impl m types _ reqs) => Id.run do
     let some i := P.implNamed m | return ([], seen)
     let at' := s!"{m}<{types.map constKey.bareKey}>"
-    if seen.contains at' then return ([], seen)
-    let E := Env.of i.typeParams types reqs scope
+    if seen.contains at' || !(tyNames.evNames e).any leads.contains then return ([], seen)
     let mut seen := at' :: seen
-    let mut out := i.assocTys.map fun (_, T) => Node.type scope (E.ty P T)
+    let E := Env.of i.typeParams types reqs scope
+    let mut out := (types ++ boundTys i.typeParams).map fun T => Node.type scope (E.ty P T)
+    -- the search refuses such a type
+    if types.any (nesting · > nestingLimit) then return (out, seen)
+    if all then out := out ++ i.assocTys.map fun (_, T) => Node.type scope (E.ty P T)
+    if let some d := P.traits.find? (·.name == i.trait) then
+      let args := (i.ty :: i.args).map (E.ty P)
+      for (m, sig) in d.members do
+        if sig.erased then
+          let E := (Env.of d.lead args [e] scope).leave P sig.typeParams (Instances.unknown s!"{i.trait}::{m}")
+          let evs := e :: sig.typeParams.flatMap fun p => (E.evidence.lookup p.name).getD []
+          if let .ok (g, types, evs) := Erase.memberFn { P with scope := E.scope } i.trait args m
+              (sig.typeParams.map fun p => E.ty P p.arg) evs then
+            out := out ++ [.fn { fn := g, types, evidence := evs, scope := E.scope }]
     for e in reqs ++ (i.supers ++ i.assocEvidence.flatMap (·.2)).map (E.ev P) do
-      let (more, seen') := hiddenTypes scope seen e
+      let (more, seen') := behind leads all scope seen e
       out := out ++ more
       seen := seen'
     return (out, seen)
@@ -119,36 +247,82 @@ def hides (E : Env) : Need → List Ev
     | .fn _ => []
   | .address .. => []
 
-/-- What a function at its types leads to. It needs its signature, and one
-that runs to compute a constant needs all that it names. -/
-def ofFn (i : Instance) : Out := Id.run do
-  let some sig := P.fnSig i.fn | return {}
+/-- The erased function that a call names: a proof function, or a law. -/
+def lemma (E : Env) : Need → Option Instance
+  | .call f => do
+    let types := f.types.map (E.ty P)
+    let evs := f.evidence.map (E.ev P)
+    let (g, types, evidence) ← match f.callee with
+      | .fn g => some (g, types, evs)
+      | .member I args m _ => (Erase.memberFn { P with scope := E.scope } I (args.map (E.ty P)) m types evs).toOption
+    let (sig, _) ← fnOf P g
+    guard sig.erased
+    pure { fn := g, types, evidence, scope := E.scope }
+  | _ => none
+
+/-- What a function at its types leads to: what it needs, its signature, and
+what it uses. One that runs to compute a constant needs that too. Its type
+arguments, what it knows of them by its bounds, and what its evidence brings
+are only named. -/
+def ofFn (leads : Std.HashSet String) (i : Instance) : Out × List Node := Id.run do
+  let some (sig, body) := fnOf P i.fn | return ({}, [])
   let E := Env.of sig.typeParams i.types i.evidence i.scope
   let ty (E : Env) (T : Ty) : Node := .type E.scope (E.ty P T)
   let signature := (sigTys sig).map (ty E)
-  let some body := P.bodyOf i.fn | return { needs := signature }
+  let known := i.types.map (.type i.scope) ++ (boundTys sig.typeParams).map (ty E)
+  let along (all : Bool) (scope : List TyParam) (es : List Ev) : List Node :=
+    (es.foldl (init := (([], []) : List Node × List String)) fun (out, seen) e =>
+      let (more, seen) := behind P leads all scope seen e
+      (out ++ more, seen)).1
+  let brought := along false i.scope i.evidence
+  let some body := body | return ({ needs := signature, names := known ++ brought }, [])
   let E := E.leave P (body.openedScope (logic P)) (hidden i.fn)
   let asked := Instances.needs body
-  let hidden := (asked.flatMap (hides P E)).foldl (init := (([], []) : List Node × List String)) fun (out, seen) e =>
-    let (more, seen) := hiddenTypes P E.scope seen e
-    (out ++ more, seen)
-  let calls := (i.needs P).instances.map Node.fn
-  return { needs := signature, names := (stmtTys body).map (ty E) ++ calls ++ hidden.1 }
+  let given := asked.flatMap fun
+    | .call f => f.types ++ match f.callee with
+      | .member _ args _ _ => args
+      | .fn _ => []
+    | .address _ types _ => types
+    | .trait _ witnesses _ => witnesses
+  let calls := (i.needs P).instances.map Node.fn ++ (asked.filterMap (lemma P E)).map .fn
+  return ({ needs := signature
+            names := known ++ brought ++ given.map (ty E) ++ along true E.scope (asked.flatMap (hides P E)) },
+          (stmtTys body).map (ty E) ++ calls)
 
-/-- What a constant needs: all that the function that computes it names. The
-type of a constant is the function's result. -/
+/-- Whether every run of a function that computes a constant ends, if those
+that it calls do: its body has no loop, calls through no pointer, opens no
+trait value, and it has a body. A function that calls itself needs itself. -/
+partial def ends (g : String) : Bool :=
+  match fnOf P g with
+  | none => false
+  | some (sig, body) => sig.erased || sig.intrinsic.isSome || body.any straight
+where
+  straight : Stmt KTm KTy → Bool
+    | .assign _ (.callPtr ..) _ | .loop .. | .openAny .. => false
+    | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
+    | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+    | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => straight s
+    | .case _ _ arms => arms.all fun a => straight a.2.2
+    | .casePlace _ _ _ arms => arms.all fun a => straight a.2
+    | .join _ _ _ b s => straight b && straight s
+    | .jump .. | .continue .. | .break .. | .ret .. | .retPlaces .. | .absurd .. => true
+
+/-- What a constant needs: all that the function that computes it uses. The
+type of a constant is the function's result. Its arguments are only named. -/
 def ofConst (scope : List TyParam) : ConstAt KTm KTy → Out
   | .mk g types evidence => match P.constants.find? (·.name == g) with
     | none => {}
-    | some d => { needs := [.run { fn := d.fn, types, evidence, scope }] }
+    | some d => { needs := [.run { fn := d.fn, types, evidence, scope }], names := types.map (.type scope) }
 
-def Node.out : Node → Out
+def Node.out (leads : Std.HashSet String) : Node → Out
   | .type scope T => ofType P scope T
   | .const scope k => ofConst P scope k
-  | .fn i => ofFn P i
+  | .fn i =>
+    let (o, uses) := ofFn P leads i
+    { o with names := uses ++ o.names }
   | .run i =>
-    let o := ofFn P i
-    { needs := o.needs ++ o.names.map fun | .fn i => .run i | n => n }
+    let (o, uses) := ofFn P leads i
+    { o with needs := o.needs ++ uses.map fun | .fn i => .run i | n => n }
   | .static d => { needs := [.type [] (normTy P d.ty)] }
 
 /-- Where the check starts: each declaration with its parameters unknown. -/
@@ -166,7 +340,7 @@ def roots : List Node :=
         let E := (Env.of [] [] [] []).leave P d.typeParams (Instances.unknown d.name)
         .const E.scope (.mk d.name (E.types.map (·.2)) (E.evidence.flatMap (·.2))))
     ++ P.constValues.map (fun v => .const [] v.const)
-    ++ (Instances.roots P).map .fn
+    ++ (Instances.roots P true).map .fn
     ++ P.statics.map .static
 
 /-- Whether some constant may be a const argument: only then can a size
@@ -180,6 +354,7 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
   let bad (detail : String) : Chk Unit := throw { decl := "", rule := "core.check.const.order", detail }
   -- without the table, a constant is named also where its value is known
   let P := { P with constValues := [] }
+  let leads := leading P
   let mut found : Std.HashMap String (List String) := {}
   let mut order : List String := []
   let mut todo := roots P
@@ -187,6 +362,9 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
     let n :: rest := todo | break
     todo := rest
     if found.contains n.key then continue
+    -- what computes a constant has to end, whatever it names
+    let computes := match n with | .run _ => true | _ => false
+    unless computes || (n.names).any leads.contains do continue
     let deep : Bool := match n with
       | .type _ T => nesting T > limit
       | .const _ (.mk _ ts _) => ts.any (nesting · > limit)
@@ -194,7 +372,9 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
       | .static _ => false
     if deep then bad s!"the program names a type that nests more than {limit} deep"
     if found.size ≥ many then bad s!"the program names more than {many} types, constants and functions"
-    let o := n.out P
+    if let .run i := n then
+      unless ends P i.fn do bad "a function that computes a constant may run without end"
+    let o := n.out P leads
     found := found.insert n.key (o.needs.map (·.key))
     order := n.key :: order
     todo := o.names ++ o.needs ++ todo
@@ -208,7 +388,11 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
       if done.contains k && !onWay.contains k then
         stack := rest
         continue
-      let some needs := found[k]? | stack := rest; continue
+      let some needs := found[k]?
+        -- it leads to no constant, and was not followed
+        | done := done.insert k
+          stack := rest
+          continue
       onWay := onWay.insert k
       if needs.any onWay.contains then bad "a constant, a static or a type needs itself"
       match needs.find? (!done.contains ·) with

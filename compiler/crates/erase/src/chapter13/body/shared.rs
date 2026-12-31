@@ -541,10 +541,7 @@ pub(crate) fn byte_ptr() -> RTy {
     RTy::ptr(RTy::int(8, false))
 }
 
-/// Whether a type mentions a type parameter.
-pub(super) fn mentions_param(t: &Ty) -> bool {
-    super::super::ty::any_component(t, &|u| matches!(u, Ty::Param { .. }))
-}
+pub(super) use super::super::ty::mentions_param;
 
 /// The runtime type of a parameter or result in the shared ABI: a byte
 /// pointer for a dynamic type, else its own.

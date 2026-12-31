@@ -443,7 +443,8 @@ struct Follow<'p> {
     /// types that bounds say they are: a bound that leads back to one of them
     /// leaves it as it is.
     within: Vec<Id>,
-    /// Whether the types that logical ones name are read too.
+    /// Whether what exists only in proofs is read too: the types that logical
+    /// ones name, and erased functions.
     logical: bool,
 }
 
@@ -567,7 +568,7 @@ impl<'p> Follow<'p> {
         let impls = skip(self.p.impls.layers().0.len());
         for i in fns..self.p.fns.len() {
             let (name, sig) = &self.p.fns[i];
-            if Callable::runs(sig) {
+            if self.kind(sig) == Some(Kind::Runs) {
                 self.at_unknown(name);
             }
         }
@@ -931,13 +932,20 @@ impl<'p> Follow<'p> {
     // -----------------------------------------------------------------------
     // Declarations
 
+    fn kind(&self, sig: &c::FnSig) -> Option<Kind> {
+        if self.logical && sig.erased && sig.intrinsic.is_none() {
+            return Some(Kind::Runs);
+        }
+        kind(sig)
+    }
+
     fn callable(&mut self, name: &str) -> Option<Callable> {
         let s = self.kept.types.sym(name);
         let f = match self.kept.function_ids.get(&s) {
             Some(&f) => f,
             None => {
                 let at = self.kept.index.get(&s).and_then(|place| place.at());
-                let callable = at.and_then(|(sig, _)| kind(&self.p.fns[sig as usize].1));
+                let callable = at.and_then(|(sig, _)| self.kind(&self.p.fns[sig as usize].1));
                 self.add_function(s, at, callable)
             }
         };
@@ -1594,29 +1602,32 @@ impl<'p> Follow<'p> {
             return;
         };
         for m in d.members.iter().filter(|m| m.runs) {
-            let types: Vec<Id> = m
-                .params
-                .iter()
-                .map(|p| {
-                    let types = &mut self.kept.types;
-                    let of = (
-                        types.name(b.r#trait),
-                        types.name(m.name),
-                        types.name(p.name),
-                    );
-                    let s = types.sym(&format!("{}::{}'{}", of.0, of.1, of.2));
-                    types.leaf(Head::Unknown(s, false))
-                })
-                .collect();
-            let env: Vec<Id> = args.iter().chain(&types).copied().collect();
-            let scope = self.unknown(&m.params, &types, &env, scope);
-            let types = self.kept.types.list(&types);
-            self.member(b.r#trait, list, m.name, types, scope);
+            self.member_at_unknown(b.r#trait, &args, m, scope);
         }
         for &a in &d.assocs {
             let t = self.project(b.r#trait, a, list, scope);
             self.ends(t, scope, 0);
         }
+    }
+
+    /// The member `m` of a trait at the closed `args`, receiver first, at an
+    /// unknown type for each type parameter of its own.
+    fn member_at_unknown(&mut self, i: Sym, args: &[Id], m: &declared::Member, scope: Scope) {
+        let types: Vec<Id> = m
+            .params
+            .iter()
+            .map(|p| {
+                let types = &mut self.kept.types;
+                let of = (types.name(i), types.name(m.name), types.name(p.name));
+                let s = types.sym(&format!("{}::{}'{}", of.0, of.1, of.2));
+                types.leaf(Head::Unknown(s, false))
+            })
+            .collect();
+        let env: Vec<Id> = args.iter().chain(&types).copied().collect();
+        let scope = self.unknown(&m.params, &types, &env, scope);
+        let types = self.kept.types.list(&types);
+        let args = self.kept.types.list(args);
+        self.member(i, args, m.name, types, scope);
     }
 
     /// Ending a value of the closed type `t` runs the `drop` of every type
@@ -1686,7 +1697,8 @@ impl<'p> Follow<'p> {
             .collect()
     }
 
-    /// A function that runs, at an unknown type for each type parameter.
+    /// A function that is followed, at an unknown type for each type
+    /// parameter.
     fn at_unknown(&mut self, name: &str) {
         let Some(Callable::Function(f)) = self.callable(name) else {
             return;

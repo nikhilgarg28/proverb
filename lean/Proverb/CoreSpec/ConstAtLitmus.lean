@@ -21,7 +21,7 @@ arguments that are known.
 -/
 namespace Proverb.CoreSpec.Kernel.ConstAtLitmus
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
-open Proverb.CoreSpec.Kernel.MemRunLitmus (usize let_)
+open Proverb.CoreSpec.Kernel.MemRunLitmus (usize let_ unit)
 open Proverb.CoreSpec.Kernel.GenericRunLitmus (int call T)
 open Proverb.CoreSpec.Kernel.ConstParamLitmus (ret loc_ bytes)
 
@@ -99,6 +99,10 @@ def blockStruct : StructDecl :=
     fields := ("next", .ptr (.named "Block" [.param "C"] [] [onC])) :: field (len (at_ "BLOCK" [.param "C"] [onC])), plain := true }
 def blockOf (t : Ty) (e : Ev) : Ty := .named "Block" [t] [] [e]
 
+/-- `Any<|S: Cipher| Block<S>>` -/
+def anyBlock : Ty :=
+  let S : Ty := .param (anyBinder 0 0)
+  .any [([("Cipher", [], [])], false)] [] (blockOf S (.bound S 0 []))
 /-- `Any<|S: Flag| u8>`, and `fn reveal(a: Any<|S: Flag| u8>) -> usize { size_of::<<S as Flag>::Out>() }`. -/
 def anyFlag : Ty := .any [([("Flag", [], [])], false)] [] u8
 def reveal : String × KernelLitmus.Sig × Option S :=
@@ -112,6 +116,75 @@ def flagAes (out : Ty) : Impl :=
 def aes_get : String × KernelLitmus.Sig × Option S :=
   ("aes_get", { params := [("x", .shr, aes)], ret := .owned .bool }, some (retBool true))
 
+/-! ```
+trait Step { type Next: Flag; }
+trait Law { proof fn law(); }
+
+struct Again<T: Flag> { b: [u8; SIZE::<T::Out>] }
+struct Hold<T: Step> {}
+impl<T: Step> Flag for Hold<T> { type Out = Again<T::Next>; }
+impl Step for Aes { type Next = Hold<Aes>; }
+```
+
+`Again<Hold<Aes>>` needs its own size, though no declaration does at unknown
+types. -/
+def step : TraitDecl :=
+  { name := "Step", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Next"]
+    assocBounds := [("Next", { trait := "Flag" })], members := [] }
+def law : TraitDecl :=
+  { name := "Law", interface := .lam (.sort 1) boolTy
+    members := [("law", { params := [], ret := .owned unit, erased := true })] }
+def onFlag (x : String) : TyParam := { name := x, bounds := ["Flag"] }
+def onStep : TyParam := { name := "T", bounds := ["Step"] }
+def boundT : Ev := .bound T 0 []
+def again (t : Ty) (e : Ev) : Ty := .named "Again" [t] [] [e]
+def hold (t : Ty) (e : Ev) : Ty := .named "Hold" [t] [] [e]
+def aesStep : Ev := .impl "step_aes" [] [] []
+def holdFlag (t : Ty) (e : Ev) : Ev := .impl "flag_hold" [t] [] [e]
+def againStruct : StructDecl :=
+  { name := "Again", typeParams := [onFlag "T"], plain := true
+    fields := field (len (at_ "SIZE" [.assoc "Flag" "Out" [T] [] [boundT]])) }
+def holdStruct : StructDecl := { name := "Hold", typeParams := [onStep], fields := [], phantom := true, plain := true }
+def nextOfT : Ty := .assoc "Step" "Next" [T] [] [boundT]
+def flagHold : Impl :=
+  { name := "flag_hold", typeParams := [onStep], ty := hold T boundT, trait := "Flag", witness := star
+    assocTys := [("Out", again nextOfT (.bound nextOfT 0 []))], members := [("get", "hold_get")] }
+def hold_get : String × KernelLitmus.Sig × Option S :=
+  ("hold_get", { typeParams := [onStep], params := [("x", .shr, hold T boundT)], ret := .owned .bool }, some (retBool true))
+def stepAes : Impl :=
+  { name := "step_aes", ty := aes, trait := "Step", witness := star, members := []
+    assocTys := [("Next", hold aes aesStep)], assocEvidence := [("Next", [holdFlag aes aesStep])] }
+/-- `proof fn note<T>() {}` -/
+def note : String × KernelLitmus.Sig × Option S :=
+  ("note", { typeParams := [{ name := "T" }], params := [], ret := .owned unit, erased := true }, some (.ret (.const .unit) []))
+/-- `g::<T>(); s` -/
+def then_ (g : String) (T : Ty) (es : List Ev) (s : S) : S :=
+  let_ "u" unit (.call { callee := .fn g, types := [T], evidence := es } [] [] [] []) s
+def noted (T : Ty) : S := then_ "note" T [] (.ret (.const .unit) [])
+/-- `proof fn facts<T: Flag>() { note::<Again<T>>() }` -/
+def facts : String × KernelLitmus.Sig × Option S :=
+  ("facts", { typeParams := [onFlag "T"], params := [], ret := .owned unit, erased := true }, some (noted (again T boundT)))
+/-- `impl<T: Step> Law for Hold<T> { proof fn law() { facts::<Hold<T>>() } }` -/
+def lawHold : Impl :=
+  { name := "law_hold", typeParams := [onStep], ty := hold T boundT, trait := "Law", witness := star, members := [("law", "hold_law")] }
+def hold_law : String × KernelLitmus.Sig × Option S :=
+  ("hold_law", { typeParams := [onStep], params := [], ret := .owned unit, erased := true },
+    some (then_ "facts" (hold T boundT) [holdFlag T boundT] (.ret (.const .unit) [])))
+/-- `Any<|S: Flag<Out = Whole>| Again<S>>`, a field of `Whole` -/
+def anyWhole : Ty :=
+  let S : Ty := .param (anyBinder 0 0)
+  .any [([("Flag", [], [("Out", .named "Whole" [] [] [])])], {})] [] (again S (.bound S 0 []))
+/-- `impl<T> Grow for Tag<T> { type Next = Tag<(T,)>; }` -/
+def grow : TraitDecl :=
+  { name := "Grow", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Next"]
+    assocBounds := [("Next", { trait := "Grow" })], members := [] }
+def tag (t : Ty) : Ty := .named "Tag" [t] [] []
+def tagStruct : StructDecl := { name := "Tag", typeParams := [{ name := "T" }], fields := [], phantom := true, plain := true }
+def growTag : Impl :=
+  { name := "grow_tag", typeParams := [{ name := "T" }], ty := tag T, trait := "Grow", witness := star, members := []
+    assocTys := [("Next", tag (.tuple [T] []))], assocEvidence := [("Next", [.impl "grow_tag" [.tuple [T] []] [] []])] }
+def anyGrow : Ty := .any [([("Grow", [], [])], {})] [] u8
+
 structure Case where
   name : String
   body : S := ret 1
@@ -119,13 +192,14 @@ structure Case where
   constants : List Def := []
   values : List (ConstAt KTm KTy × Nat) := []
   structs : List StructDecl := []
+  traits : List TraitDecl := []
   impls : List Impl := []
   fns : List (String × KernelLitmus.Sig × Option S) := []
 
 def Case.program (P : Program) (t : Case) : Program :=
   let fns := ("size_of", sizeOfSig, none) :: t.constants.map (fun d => (d.decl P |>.fn, d.sig P, some d.body)) ++ t.fns
   let Q := traitProgram P
-    { name := t.name, body := t.body, expect := t.expect, traits := [cipher]
+    { name := t.name, body := t.body, expect := t.expect, traits := cipher :: t.traits
       structs := { name := "Aes", fields := [], phantom := true, copy := true, plain := true } :: t.structs
       impls := flagImpl :: t.impls, sig := { params := [], ret := .owned u8 }
       fns := ("pair_get", pairGetSig) :: fns.map fun f => (f.1, f.2.1)
@@ -152,8 +226,19 @@ def cases (P : Program) : List Case :=
     let_ "a" anyFlag (.anyMk anyFlag [A] [] [.impl i [] [] []] (int 1 8 false)) <|
     let_ "m" usize (call "reveal" [] [.val (.copy (loc "a"))]) <| plain P 4
   let u32Size := at_ "SIZE" [u32]
+  -- `Again<Hold<Aes>>` can be written, and is nowhere
+  let circular (t : Case) : Case := { t with
+    constants := [size], structs := [againStruct, holdStruct], traits := step :: t.traits
+    impls := flagHold :: stepAes :: t.impls, fns := hold_get :: note :: t.fns }
+  let endless : S := .loop "l" [] [] [] [] [("no", .ty (c "False"))] (.continue "l" []) <|
+    .ret (.const (.int 5 64 false true)) [.term (apps (c "False.elim" [0]) [eq word (number P 5) n4, v "no"])]
+  let whole : List StructDecl := [againStruct, { name := "Whole", fields := [("a", anyWhole)] }]
   [{ name := "a length that a constant gives", constants := [four P], values := [(at_ "FOUR", 4)]
      structs := [fourStruct], body := make (.named "Four" [] [] []) 4 },
+   -- `#[repr(align(FOUR))] struct Aligned { a: u8 }`
+   { name := "a struct aligned to a constant", constants := [four P], values := [(at_ "FOUR", 4)]
+     structs := [{ name := "Aligned", fields := [("a", u8)], plain := true, align := some (len (at_ "FOUR")) }]
+     body := let_ "x" (.named "Aligned" [] [] []) (.struct (.named "Aligned" [] [] []) [("a", int 1 8 false)] []) <| ret 1 },
    { name := "an array of another length than the constant", constants := [four P], values := [(at_ "FOUR", 4)]
      structs := [fourStruct], body := make (.named "Four" [] [] []) 5, expect := "core.syntax.statements" },
    { name := "a constant with another value", constants := [four P], values := [(at_ "FOUR", 5)]
@@ -191,16 +276,28 @@ def cases (P : Program) : List Case :=
    { name := "a trait's constant from another implementation's", constants := [block], values := [(atAes, 4), (atWide, 4)]
      structs := [blockStruct, wideStruct], impls := [known, cipherWide n4]
      fns := [aesFour, wideBlock n4 (after (blockOf aes aesEv))], body := .ret (int 1 8 false) [] },
+   -- neither `Aes` nor `Wide` has a value at run time, and the sizes differ
+   { name := "two lengths by types without values", constants := [block], values := [(atAes, 4), (atWide, 8)]
+     structs := [blockStruct, wideStruct], impls := [known, cipherWide (number P 8)]
+     fns := [aesFour, wideBlock (number P 8) (plain P 8)]
+     body := let_ "m" usize (call "size_of" [blockOf aes aesEv] []) <| let_ "n" usize (call "size_of" [blockOf wide wideEv] []) <| ret 1 },
+   -- `fn hides(b: Block<Aes>) { let a: Any<|S: Cipher| Block<S>> = Any(b); }`
+   { name := "a trait value whose size depends on its hidden type", constants := [block], structs := [blockStruct]
+     impls := [known], values := [(atAes, 4)]
+     fns := [aesFour, ("hides", { params := [("b", .val, blockOf aes aesEv)], ret := .owned .bool },
+       some (.var "a" anyBlock (.assign (loc "a") (.anyMk anyBlock [aes] [] [aesEv] (.move (loc "b"))) (retBool true))))]
+     expect := "core.any.type" },
    { name := "two implementations whose constants need each other", constants := [block]
      structs := [blockStruct, wideStruct], impls := [cipherAes n4, cipherWide n4]
      fns := [aesBlock n4 (after (blockOf wide wideEv)), wideBlock n4 (after (blockOf aes aesEv))]
      expect := "core.check.const.order" },
    -- `BLOCK`'s function hides a type in a trait value, whose reader asks for
-   -- the size of `<S as Flag>::Out`: the length's own struct, or a `bool`
+   -- the size of `<S as Flag>::Out`, the length's own struct
    { name := "a length that is the size of its struct through a hidden type", constants := [block]
      structs := [blockStruct], impls := [cipherAes n4, flagAes (blockOf aes aesEv)]
      fns := [reveal, aes_get, aesBlock n4 (hide aes "flag_aes")], expect := "core.check.const.order" },
-   { name := "a length that needs the size of another hidden type", constants := [block], values := [(atAes, 4)]
+   -- it could run anything, so a constant's function may not open one
+   { name := "a constant whose function opens a trait value", constants := [block], expect := "core.check.const.order"
      structs := [blockStruct], impls := [cipherAes n4, flagAes (blockOf aes aesEv)]
      fns := [reveal, aes_get, aesBlock n4 (hide pair "flag_pair")] },
    { name := "an implementation for a type at a constant", constants := [four P], values := [(at_ "FOUR", 4)]
@@ -214,7 +311,28 @@ def cases (P : Program) : List Case :=
                  assocTys := [("Out", bytes (len (at_ "SIZE" [.assoc "Flag" "Out" [pad (.ptr T)] [] [.impl "flag_growing" [.ptr T] [] []]])))]
                  members := [("get", "growing_get")] }]
      fns := [("growing_get", { typeParams := [{ name := "T" }], params := [("x", .shr, pad T)], ret := .owned .bool }, some (retBool true))]
-     expect := "core.check.impl.founded.assoc" }]
+     expect := "core.check.impl.founded.assoc" },
+   circular { name := "types that need their own size only at arguments nobody writes" },
+   -- `facts::<Hold<Aes>>()`
+   circular { name := "a type that needs its own size in a proof function", fns := [facts]
+              body := then_ "facts" (hold aes aesStep) [holdFlag aes aesStep] (ret 1), expect := "core.check.const.order" },
+   -- `Any(1u8)`, which hides `Hold<Aes>`
+   circular { name := "a type that needs its own size behind a trait value", expect := "core.check.const.order"
+              body := let_ "a" anyFlag (.anyMk anyFlag [hold aes aesStep] [] [holdFlag aes aesStep] (int 1 8 false)) (ret 1) },
+   -- `lawful::<Hold<Aes>>()`, for `fn lawful<T: Law>() {}`
+   circular { name := "a type that needs its own size in a law", traits := [law], impls := [lawHold]
+              fns := [facts, hold_law, ("lawful", { typeParams := [{ name := "T", bounds := ["Law"] }], params := [], ret := .owned unit }, some (.ret (.const .unit) []))]
+              body := then_ "lawful" (hold aes aesStep) [.impl "law_hold" [aes] [] [aesStep]] (ret 1), expect := "core.check.const.order" },
+   { name := "a trait value whose hidden type has the whole as its associated type", constants := [size], structs := whole
+     expect := "core.check.const.order" },
+   -- `const FOUR: usize = { loop {} };`
+   { name := "a constant whose function loops", expect := "core.check.const.order"
+     constants := [{ four P with body := endless }] },
+   { name := "a constant whose function calls itself", expect := "core.check.const.order"
+     constants := [{ four P with body := let_ "m" usize (.call { callee := .fn "FOUR$value" } [] [] ["same"] []) (plain P 4) }] },
+   { name := "a trait value whose associated types grow, beside a constant", constants := [four P], values := [(at_ "FOUR", 4)]
+     structs := [tagStruct], traits := [grow], impls := [growTag]
+     body := let_ "a" anyGrow (.anyMk anyGrow [tag u8] [] [.impl "grow_tag" [u8] [] []] (int 1 8 false)) (ret 1) }]
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

@@ -365,7 +365,7 @@ impl Len {
 
 /// The types that a constant among the const arguments of `t` is at: its
 /// own length or argument, not those further inside.
-pub(crate) fn const_types(t: &Ty) -> &[Ty] {
+pub fn const_types(t: &Ty) -> &[Ty] {
     let at = match t {
         Ty::Array { len: arg, .. } | Ty::Const { arg } => arg.constant(),
         Ty::Value { arg, .. } => arg.constant(),
@@ -3363,7 +3363,7 @@ pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;
-mod named;
+pub mod named;
 mod names;
 mod naming;
 mod overlap;

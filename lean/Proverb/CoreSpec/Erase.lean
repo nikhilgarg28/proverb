@@ -178,12 +178,34 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   | .fnPtr _ ps r | .externFn _ ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
 
-/-- Whether a type mentions a type parameter. -/
-def mentionsParam : Kernel.Ty → Bool :=
-  anyComponent fun | .param _ => true | _ => false
+/-- Whether a type mentions a type parameter, also as an argument of a constant. -/
+partial def mentionsParam : Kernel.Ty → Bool :=
+  anyComponent fun t => t matches .param _ || (Kernel.constTypes t).any mentionsParam
 
-/-- The runtime type of a closed, normalized core type. -/
-partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
+/-- The structs and enums whose lengths, const arguments or alignment name a
+constant at a type parameter, and all that hold one of these. Their layout
+depends on which type an argument is, also where that type has no value at run
+time: `Block<Aes>` and `Block<Des>` differ, though `Aes` and `Des` don't. -/
+def namesConstants (P : Kernel.Program) : List String := Id.run do
+  if P.constants.isEmpty then return []
+  let mut found : List String := []
+  let decls := P.inlineDecls.map fun (n, _, ts) =>
+    (n, ((P.structs.find? fun (d : Kernel.StructDecl) => d.name == n).bind fun d => d.align).toList.map (fun k => (.const k : Kernel.Ty)) ++ ts)
+  -- each round adds a declaration or ends
+  for _ in [:decls.length + 1] do
+    let names := anyComponent fun t => (Kernel.constTypes t).any mentionsParam ||
+      match t with | .named n .. => found.contains n | _ => false
+    let next := (decls.filter fun (_, ts) => ts.any names).map (·.1)
+    if next == found then break
+    found := next
+  found
+
+/-- The runtime type of a closed, normalized core type. An argument that a
+constant may be at (`namesConstants`) is kept `whole`: with the types in it
+that have no value at run time, which the constant's value may depend on. -/
+partial def rty (P : Kernel.Program) (T : Kernel.Ty) (whole := false) : Except String RTy :=
+  let rty (P : Kernel.Program) (t : Kernel.Ty) := rty P t whole
+  match T with
   | .int w s size => pure (if size then .size w s else .int w s)
   | .bool => pure .bool
   | .char => pure .char
@@ -194,7 +216,7 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   -- (`mach.value`: such a value has no bytes); it points at `()`.
   | .ptr t => do
     let r ← rty P t
-    return .ptr (if r.isRuntime then r else .tuple [])
+    return .ptr (if r.isRuntime || whole then r else .tuple [])
   | .static t => return .static (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
   | .const (.lit n) => pure (.const n)
@@ -204,18 +226,21 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .array _ (.named _) | .const (.named _) | .value _ (.named _) => throw (unsupported "a constant without a value")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
-  | .tuple ts .. => return .tuple (← ts.mapM (rty P))
+  | .tuple ts proofs => do
+    if whole && !proofs.isEmpty then throw (unsupported "a constant at a tuple with proofs")
+    return .tuple (← ts.mapM (rty P))
   -- a Phantom type has no runtime representation (`erase.phantom`)
   | t@(.named n as _ _) =>
-    if isPhantom P t then pure .erased
+    if isPhantom P t && !whole then pure .erased
     else if (P.structs.any (·.name == n)) || (P.enums.any (·.name == n)) then do
       -- A direct pointer to a sized witness always holds one address.
       -- Use the byte pointee only for layout. Dispatch uses the package records.
       -- A nested field and its parent use the same placeholder.
-      let indirect := (Kernel.holdsInline P.heldParams t).2.isEmpty
+      let indirect := (Kernel.holdsInline (P.heldParams true) true t).2.isEmpty
+      let whole := whole || (namesConstants P).contains n
       let args ← as.mapM fun a =>
         if indirect && (a matches .param _) then pure (.int 8 false)
-        else rty P a
+        else Erase.rty P a whole
       let rt := .named n args
       if let some k := P.alignNumber t then
         unless Kernel.isAlignment k do throw (misalignedError rt k)
@@ -227,7 +252,9 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .never => pure .never
   | .param _ => throw (unsupported "an unsubstituted type parameter")
   | .logical .. | .any _ _ (.logical ..) => pure .erased
-  | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
+  | .any bs _ body => do
+    if whole then throw (unsupported "a constant at a trait value type")
+    return .package (← rty P body) (← packageGroups P bs)
 
 /-- Whether a runtime type leaves out a type that has no value at run time,
 at any depth: then distinct core types have it. -/

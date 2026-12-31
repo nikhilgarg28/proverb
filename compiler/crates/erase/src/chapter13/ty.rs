@@ -42,9 +42,18 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         }
 }
 
+/// Whether a type mentions a type parameter, also as an argument of a
+/// constant (Erase.lean `mentionsParam`).
+pub(super) fn mentions_param(t: &Ty) -> bool {
+    any_component(t, &|u| {
+        matches!(u, Ty::Param { .. }) || c::const_types(u).iter().any(mentions_param)
+    })
+}
+
 /// The names of the declarations in a type, apart from those in its logic:
 /// that has no run-time effect.
 pub(super) fn names(t: &Ty, each: Visit<'_>) {
+    c::const_types(t).iter().for_each(|t| names(t, each));
     match t {
         Ty::Named {
             name,
@@ -521,7 +530,7 @@ impl<'p> Cx<'p> {
             Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
                 self.concrete(t)
             }
-            Ty::Array { elem, len } => len.param().is_none() && self.concrete(elem),
+            Ty::Array { elem, len } => matches!(len, Len::Lit { .. }) && self.concrete(elem),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named {
                 name,
@@ -536,8 +545,8 @@ impl<'p> Cx<'p> {
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.concrete(ret)
             }
-            Ty::Const { arg } => arg.param().is_none(),
-            Ty::Value { arg, .. } => arg.param().is_none(),
+            Ty::Const { arg } => matches!(arg, Len::Lit { .. }),
+            Ty::Value { arg, .. } => matches!(**arg, c::ValueArg::Data { .. }),
             Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
         }
     }
@@ -820,6 +829,14 @@ impl<'p> Cx<'p> {
                 .map(|t| self.norm_seeing(t, scope, seen, merged))
                 .collect::<Vec<_>>()
         };
+        // A constant at arguments that are known is its value.
+        let number = |n: &Len| match n {
+            Len::Named { at } => {
+                let at = at.with_args(all(&at.args)).into();
+                c::named::valued_len(self.st, self.p, Len::Named { at })
+            }
+            _ => n.clone(),
+        };
         match t {
             Ty::Ptr { target } => Ty::Ptr {
                 target: Box::new(self.norm_seeing(target, scope, seen, merged)),
@@ -829,7 +846,18 @@ impl<'p> Cx<'p> {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
-                len: len.clone(),
+                len: number(len),
+            },
+            Ty::Const { arg } => Ty::Const { arg: number(arg) },
+            Ty::Value { r#type, arg } => Ty::Value {
+                r#type: r#type.clone(),
+                arg: match &**arg {
+                    c::ValueArg::Named { at } => {
+                        let at = at.with_args(all(&at.args)).into();
+                        c::named::valued_arg(self.st, self.p, c::ValueArg::Named { at }.into())
+                    }
+                    _ => arg.clone(),
+                },
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(self.norm_seeing(elem, scope, seen, merged)),
@@ -981,7 +1009,16 @@ impl<'p> Cx<'p> {
 
     /// The runtime type of a closed, normalized core type.
     pub(crate) fn rty(&self, t: &Ty) -> Result<RTy> {
-        let all = |ts: &[Ty]| ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>();
+        self.rty_of(t, false)
+    }
+
+    /// [`Cx::rty`], or that of an argument that a constant may be at
+    /// ([`Cx::names_constants`]), which is kept `whole`: with the types in it
+    /// that have no value at run time, which the constant's value may depend
+    /// on.
+    fn rty_of(&self, t: &Ty, whole: bool) -> Result<RTy> {
+        let one = |t: &Ty| self.rty_of(t, whole);
+        let all = |ts: &[Ty]| ts.iter().map(one).collect::<Result<Vec<_>>>();
         Ok(RTy::from(match t {
             Ty::Int {
                 width,
@@ -1006,18 +1043,18 @@ impl<'p> Cx<'p> {
             // A pointer has a run-time part also where its target has none
             // (`mach.value`: such a value has no bytes); it points at `()`.
             Ty::Ptr { target } => {
-                let target = self.rty(target)?;
-                RTyKind::Ptr(if target.is_runtime() {
+                let target = one(target)?;
+                RTyKind::Ptr(if target.is_runtime() || whole {
                     target
                 } else {
                     RTy::unit()
                 })
             }
-            Ty::Static { target } => RTyKind::Static(self.rty(target)?),
-            Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
+            Ty::Static { target } => RTyKind::Static(one(target)?),
+            Ty::Array { elem, len } => RTyKind::Array(one(elem)?, number(len)?),
             Ty::Const { arg } => RTyKind::Const(number(arg)?),
             Ty::Value { r#type, arg } => match &**arg {
-                c::ValueArg::Data { d } => RTyKind::Value(self.rty(r#type)?, d.clone()),
+                c::ValueArg::Data { d } => RTyKind::Value(one(r#type)?, d.clone()),
                 c::ValueArg::Param { .. } => {
                     return Err(unsupported("an unsubstituted const parameter"));
                 }
@@ -1025,8 +1062,11 @@ impl<'p> Cx<'p> {
                     return Err(unsupported("a constant without a value"));
                 }
             },
-            Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
+            Ty::Slice { elem } => RTyKind::Slice(one(elem)?),
             Ty::Str => RTyKind::Str,
+            Ty::Tuple { proofs, .. } if whole && !proofs.is_empty() => {
+                return Err(unsupported("a constant at a tuple with proofs"));
+            }
             Ty::Tuple { elems, .. } => RTyKind::Tuple(all(elems)?),
             Ty::Named { name, args, .. } => {
                 let phantom = match (
@@ -1042,12 +1082,14 @@ impl<'p> Cx<'p> {
                 // `erase.phantom`: a type declared Phantom, which the
                 // checker verified holds only Phantom parts, has no
                 // runtime representation
-                if phantom {
+                if phantom && !whole {
                     return Ok(RTyKind::Erased.into());
                 }
                 // Core has proved that none of the open arguments is
                 // stored inline. Keep the nominal shape of nested wrappers
                 // while choosing a common pointee for all witnesses.
+                let whole = whole || self.names_constants().contains(name);
+                let argument = |a: &Ty| self.rty_of(a, whole);
                 let open = |u: &Ty| matches!(u, Ty::Param { .. });
                 let args = if args.iter().any(open)
                     && self
@@ -1063,12 +1105,12 @@ impl<'p> Cx<'p> {
                             if open(a) {
                                 Ok(RTy::int(8, false))
                             } else {
-                                self.rty(a)
+                                argument(a)
                             }
                         })
                         .collect::<Result<Vec<_>>>()?
                 } else {
-                    all(args)?
+                    args.iter().map(argument).collect::<Result<Vec<_>>>()?
                 };
                 let r = RTyKind::Named {
                     name: name.as_str().into(),
@@ -1087,7 +1129,7 @@ impl<'p> Cx<'p> {
                     .map(|m| super::link::mode(*m))
                     .zip(all(params)?)
                     .collect();
-                let ret = self.rty(ret)?;
+                let ret = one(ret)?;
                 match t {
                     Ty::ExternFn { .. } => RTyKind::ExternFn(params, ret),
                     _ => RTyKind::FnPtr(params, ret),
@@ -1100,8 +1142,11 @@ impl<'p> Cx<'p> {
             Ty::Param { .. } => return Err(unsupported("an unsubstituted type parameter")),
             // Logical trait values carry permissions only (core.any.held).
             Ty::Any { .. } if t.is_logical() => RTyKind::Erased,
+            Ty::Any { .. } if whole => {
+                return Err(unsupported("a constant at a trait value type"));
+            }
             Ty::Any { binders, body, .. } => {
-                RTyKind::Package(self.rty(body)?, self.package_groups(binders)?)
+                RTyKind::Package(one(body)?, self.package_groups(binders)?)
             }
             Ty::Logical { .. } => RTyKind::Erased,
         }))
@@ -1263,6 +1308,42 @@ impl<'p> Cx<'p> {
                 found.extend(more);
             }
             found
+        })
+    }
+
+    /// The structs and enums whose lengths, const arguments or alignment name
+    /// a constant at a type parameter, and all that hold one of these. Their
+    /// layout depends on which type an argument is, also where that type has
+    /// no value at run time: `Block<Aes>` and `Block<Des>` differ, though
+    /// `Aes` and `Des` don't (Erase.lean `namesConstants`).
+    fn names_constants(&self) -> &FxSet<Name> {
+        self.names_constants.get_or_init(|| {
+            let mut found = FxSet::<Name>::default();
+            if self.p.constants.is_empty() {
+                return found;
+            }
+            loop {
+                let before = found.len();
+                let at_a_param = |t: &Ty| c::const_types(t).iter().any(mentions_param);
+                let names = |t: &Ty| {
+                    any_component(t, &|u| {
+                        at_a_param(u) || matches!(u, Ty::Named { name, .. } if found.contains(name))
+                    })
+                };
+                let aligned =
+                    |n: &Option<Len>| (n.clone()).is_some_and(|arg| at_a_param(&Ty::Const { arg }));
+                let structs = (self.p.structs.iter())
+                    .filter(|d| aligned(&d.align) || d.fields.iter().any(|(_, t)| names(t)))
+                    .map(|d| Name::from(&d.name));
+                let enums = (self.p.enums.iter())
+                    .filter(|d| d.variants.iter().any(|(_, ts)| ts.iter().any(names)))
+                    .map(|d| Name::from(&d.name));
+                let more: Vec<_> = structs.chain(enums).collect();
+                found.extend(more);
+                if found.len() == before {
+                    return found;
+                }
+            }
         })
     }
 
