@@ -7,7 +7,7 @@ static PRIMES: [u32; 4] = [2, 3, 5, 7];
 fn third() -> u32 {
     let whole: Static<[u32; 4]> = PRIMES;
     let run: Static<[u32]> = PRIMES;
-    whole.get()[2] + run.get()[0]
+    whole.get()[2].wrapping_add(run.get()[0])
 }
 
 //~ run: third() => 7
