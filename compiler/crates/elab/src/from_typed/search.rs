@@ -2500,6 +2500,14 @@ pub(super) fn split_fact(
         let (left, right) = (tm!(st, ["And.left" a b p]), tm!(st, ["And.right" a b p]));
         split_fact(k, st, left, a, out);
         split_fact(k, st, right, b, out);
+        // The right side of `&&` is stated under the left one where it needs
+        // it, as `i < n && a[i] === x` does. The left side holds here.
+        if let View::Pi { domain, body } = st.tm_view(b)
+            && domain == a
+        {
+            let (holds, stated) = (mk::app(st, right, left), instantiate(st, body, left));
+            split_fact(k, st, holds, stated, out);
+        }
     }
     // `true === b` is also `b === true`, which is how each step reads a `bool`.
     if let Some([ty, value, b]) = eq_parts(st, t)
@@ -7058,9 +7066,22 @@ fn returned_match(
     None
 }
 
+/// The function that a part of a value is read by, and the fields taken of
+/// what it gives, outermost first: `List.get` and `s` for `a[i].s`.
+fn read_by(st: &Store, mut t: Tm) -> Option<(String, Vec<Sym>)> {
+    let mut fields = vec![];
+    while let View::Field { t: of, f } = st.tm_view(t) {
+        fields.push(f);
+        t = of;
+    }
+    let (name, ..) = spine(st, t)?;
+    Some((name.to_string(), fields))
+}
+
 /// How a fact writes the part `t` of a value that it is about, where it
 /// writes it in another way: in a fact, the index of `a[0]` is a number, and
-/// in Core it is an integer constant with that model.
+/// in Core it is an integer constant with that model. The proof that an index
+/// is in bounds may differ, too.
 fn stated_part<'f>(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
@@ -7068,7 +7089,7 @@ fn stated_part<'f>(
     t: Tm,
     facts: impl Iterator<Item = &'f (Tm, Tm)>,
 ) -> Option<Tm> {
-    let (read, ..) = spine(st, t)?;
+    let read = read_by(st, t)?;
     let mut others = vec![];
     for &(_, fact) in facts {
         let about = match eq_parts(st, fact) {
@@ -7082,7 +7103,7 @@ fn stated_part<'f>(
             if u == t {
                 return None;
             }
-            if !others.contains(&u) && spine(st, u).is_some_and(|(f, ..)| f == read) {
+            if !others.contains(&u) && read_by(st, u).as_ref() == Some(&read) {
                 others.push(u);
             }
         }
