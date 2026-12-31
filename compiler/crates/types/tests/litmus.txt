@@ -250,6 +250,7 @@ partial/derive-dependent-field.reject.prvb: P0225
 partial/derive-on-enum.reject.prvb: P0225
 partial/derive-with-drop.reject.prvb: P0225
 partial/derive-with-permission.reject.prvb: P0225
+partial/derive-with-phantom.reject.prvb: P0225
 partial/derive-with-proof.reject.prvb: P0225
 partial/finish-array.accept.prvb: P0203
 partial/finish-array.reject.prvb: P0203

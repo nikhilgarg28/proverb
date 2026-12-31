@@ -2936,7 +2936,7 @@ fn partial_rejection(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Option<D
             } else if field_reference(reader, adt.file, ty) {
                 Some(format!("the type of field `{}` depends on another field", f.name))
             } else if matches!(sigs.interner.global_kind(f.ty), Kind::Adt(id, _)
-                if births::ROOTS.iter().any(|name| reader.is_lang(id, name)))
+                if sigs.adts.get(&id).is_some_and(|a| a.kind == AdtKind::Struct && a.phantom))
                 || items::last_segment(ty).and_then(|t| reader.def(adt.file, t.index()))
                     .is_some_and(|d| matches!(d, proverb_resolve::Def::Item(i) if reader.item(i).kind == proverb_resolve::ItemKind::Perm))
             {

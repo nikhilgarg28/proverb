@@ -101,6 +101,7 @@ partial/array-of-structs.reject.prvb: std::partial std
 partial/derive-with-drop.reject.prvb: std
 partial/derive-with-enum-field.accept.prvb: std::partial std
 partial/derive-with-permission.reject.prvb: std
+partial/derive-with-phantom.reject.prvb: std
 partial/drop-array.accept.prvb: std
 partial/drop.accept.prvb: std
 partial/finish-borrowed.accept.prvb: std::partial std::partial std
