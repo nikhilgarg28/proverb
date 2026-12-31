@@ -80,3 +80,9 @@ is now: `import` where a person writes the declarations, `use` where the compile
 [`use` names a module that the compiler makes](../design/decisions/use-names-modules-that-the-compiler-makes.md), and `import` stays for
 declarations that a person writes. [Each release of Proverb fixes one version of Rust](../design/decisions/proverb-fixes-the-rust-version.md).
 None of the six options is open now. The RFC as a whole still needs acceptance.
+
+### 2026-12-31 20:35Z, Nikhil asked that async Rust functions work out of the box
+
+The bridge should translate them. The RFC now proposes `rust.async`: an async function is called like any other and needs
+`&mut Suspend`, and the bridge starts Tokio's runtime where a crate uses it. The spike does this on threads
+([PR 1194](https://github.com/nikhilgarg28/proverb/pull/1194)). What a call gives when its fiber is cancelled is open until there are fibers.

@@ -96,6 +96,14 @@ A call into Rust may stop its thread without `&mut Suspend`, as an exception to
 [suspend.foreign](150-proposed-waiting-and-fibers.md). A function whose attribute lists `Suspend`
 needs `&mut Suspend`, and then all that `suspend.foreign` says holds for it.
 
+r[rust.async]
+A function that returns a future, as an `async fn`, an `impl Future` or a boxed one, is a function that returns what
+the future gives, and needs `&mut Suspend` besides its other permissions. The call ends when the future is done. It
+may borrow for as long as it runs. In a fiber, the other fibers of the thread go on in the meantime, and the future
+stays on its thread, so `suspend.foreign` doesn't ask for `Send`. A type that is itself a future has a method `wait`, which takes it.
+If the locked crates have Tokio, the bridge starts one runtime of it before the first call of a function whose crate
+uses Tokio, and every such call is made inside that runtime.
+
 r[rust.callbacks]
 A Rust trait whose methods have forms here is a trait in Proverb. Each method has
 `needs(&Rust)`, and a Proverb type implements it as any trait. Where a Rust function takes
@@ -114,6 +122,6 @@ The bridge's functions have no `gives` about values. Nothing is known of a resul
 
 r[rust.unsupported]
 A Rust item with no form in this chapter is left out, and the rest of its crate can be used. These have none:
-`unsafe` functions, `async` functions, `impl Trait` in a result, constant parameters, `i128` and `u128`, a value that holds
+`unsafe` functions, callbacks that are `async`, `impl Trait` in a result unless it is a future, constant parameters, `i128` and `u128`, a value that holds
 a `'static` reference, a lifetime that must outlive another, a function with two undecided type parameters, and a callback
 that takes or returns an owned handle.

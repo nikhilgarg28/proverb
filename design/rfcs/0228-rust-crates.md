@@ -158,6 +158,28 @@ other fiber of the thread runs meanwhile. Where other fibers should go on, the f
 pub fn nap() { std::thread::sleep(Duration::from_millis(1)); }
 ```
 
+### Async functions
+
+An async function crosses as an ordinary function that may wait. The program has no `.await` and starts no runtime:
+
+```rust
+pub async fn fetch(&self, line: &str) -> Result<String, FetchError>
+```
+
+```proverb-loose
+pub fn fetch(&self, line: &str) -> Result<String, FetchError> needs(&Rust, &mut Suspend)
+```
+
+The bridge polls the future where the call was made. So the future may borrow from the caller and needs no `Send`, and rustc
+checks the lifetimes as it does for other functions. On a thread, the thread sleeps between polls. In a fiber, only the fiber
+does. The signature is the same for both. To have two calls run at once, a program starts two threads or fibers.
+
+Tokio's sockets, timers and tasks work only inside its runtime. Most programs would start one with the usual settings, so the
+bridge does that if a crate uses Tokio. Functions that aren't async are called inside it too, since they may start a task.
+
+**Not settled:** what a call gives when its fiber is cancelled. The bridge can drop the future, which is how Rust cancels, but the
+call then has no result to return. This waits for fibers, and so does a Rust function that calls a Proverb one that waits.
+
 ### Callbacks
 
 A closure or a Proverb type can be lent to Rust for a call. Its code may use `Rust`, which the caller has lent
@@ -203,6 +225,7 @@ Rust](../decisions/proverb-fixes-the-rust-version.md). Crates that need a newer 
 | `rust.rights` | `litmus-packages/rust-crates/rights-by-name.accept.json`, `litmus-packages/rust-crates/rights-missing.reject.json` |
 | `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
 | `rust.waits` | `litmus-packages/rust-crates/wait-declared.accept.json`, `litmus-packages/rust-crates/wait-without-suspend.reject.json` |
+| `rust.async` | `litmus-packages/rust-crates/async-called.accept.json`, `litmus-packages/rust-crates/async-without-suspend.reject.json` |
 | `rust.callbacks` | `litmus-packages/rust-crates/callback-kept.reject.json`, `litmus-packages/rust-crates/trait-asks-for-a-proof.reject.json`, `litmus-packages/rust-crates/trait-from-proverb.accept.json` |
 | `rust.panic` | `litmus-packages/rust-crates/may-panic.accept.json` |
 | `rust.threads` | `litmus-packages/rust-crates/not-send.reject.json`, `litmus-packages/rust-crates/send.accept.json` |
@@ -215,14 +238,15 @@ shows that a panic ends the program.
 
 ## What has been run
 
-The 34 examples were tried on the spike on 2026-12-31. It has no table `[rust]`, so the
+The 36 examples were tried on the spike on 2026-12-31. It has no table `[rust]`, so the
 folder was given as a dependency for the trial.
 
-- **29 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
+- **33 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
   program's author didn't write: `private-item` and `callback-kept`.
-- **5 don't, since something is missing:** the table that names the folder, callbacks that need `&Rust`, slices of anything but `u8`,
-  and `Suspend` (2), which Proverb's compiler doesn't have yet. One of these two is refused, but only because the name
-  `Suspend` is unknown.
+- **3 don't, since something is missing:** the table that names the folder, callbacks that need `&Rust`, and slices of anything but `u8`.
+
+Async functions also ran in a larger program on Tokio, with a client, a server, a timeout and two threads that wait for each other.
+They ran on threads only, since the compiler has no fibers yet.
 
 The spike's own programs use more: `find_iter`, `replace_all` and errors of `regex`, and reading and
 printing JSON. On the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number`, 158 functions
