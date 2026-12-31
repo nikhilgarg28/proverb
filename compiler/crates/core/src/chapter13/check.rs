@@ -20,6 +20,7 @@ use super::context::{
 };
 use super::erase;
 use super::fill::{found_index, found_param};
+use super::followed::Logic;
 use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
@@ -231,6 +232,35 @@ struct Lent {
     whole: Option<[Tm; 3]>,
 }
 
+/// The proofs found for the holes of a body.
+#[derive(Default)]
+struct Filled {
+    /// Each with its hole, in the order they were found.
+    terms: Vec<(u32, Tm)>,
+    /// By hole, the first one found for it.
+    of: proverb_store::fx::FxMap<u32, Tm>,
+}
+
+impl Filled {
+    fn get(&self, hole: u32) -> Option<Tm> {
+        self.of.get(&hole).copied()
+    }
+
+    /// Take `term` for `hole`, in place of any that was found for it.
+    fn replace(&mut self, hole: u32, term: Tm) {
+        self.terms.retain(|e| e.0 != hole);
+        self.of.insert(hole, term);
+        self.terms.push((hole, term));
+    }
+
+    fn extend(&mut self, terms: impl IntoIterator<Item = (u32, Tm)>) {
+        for (hole, term) in terms {
+            self.of.entry(hole).or_insert(term);
+            self.terms.push((hole, term));
+        }
+    }
+}
+
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
 /// new logical variable, and `h : @(t === V(y..))`.
 /// What a jump to a join point found: the locals that differ from the
@@ -257,7 +287,7 @@ struct Edge {
     /// ([`Checker::unstated`]).
     named: Vec<Tm>,
     passed: Inst,
-    logic: Shared<(String, LogicalTy)>,
+    logic: Logic,
     contents: Vec<(Tm, String)>,
 }
 
@@ -363,7 +393,7 @@ pub struct Checker<'k, 'p, 'x> {
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
     search_facts: Vec<(String, Tm, Tm)>,
-    fills: Vec<(u32, Tm)>,
+    fills: Filled,
     /// The common facts found for each join point that leaves them to
     /// elaboration, and their proofs at each jump (`elab.join.common`).
     splices: Vec<(u32, Vec<Tm>)>,
@@ -664,7 +694,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             diffs: vec![],
             search: None,
             search_facts: vec![],
-            fills: vec![],
+            fills: Filled::default(),
             splices: vec![],
             defines: vec![],
             reads: BodyReads::default(),
@@ -824,6 +854,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
+        let k = self.k;
+        let _within = k.within(&s.logic);
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
@@ -839,13 +871,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 return Ok(t);
             }
             // A term read more than once keeps its holes' proofs.
-            let known: Vec<(u32, Tm)> = self
-                .fills
-                .iter()
-                .filter(|(i, _)| open.contains(i))
-                .cloned()
-                .collect();
-            if known.len() == open.len() {
+            let known = open.iter().map(|i| Some((*i, self.fills.get(*i)?)));
+            if let Some(known) = known.collect::<Option<Vec<_>>>() {
                 return Ok(t.fill(self.st, &known));
             }
             let found = match self.search {
@@ -864,8 +891,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         // A place is read more than once (its uses, then its value): a hole
         // already filled keeps its proof.
-        if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
-            return Ok(*p);
+        if let Some(p) = self.fills.get(id) {
+            return Ok(p);
         }
         context.hole = Some(id);
         context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
@@ -892,7 +919,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             )
             .because(Cause::Hole(id)));
         }
-        self.fills.push((id, p));
+        self.fills.extend([(id, p)]);
         Ok(p)
     }
 
@@ -906,8 +933,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let View::Hole { id } = self.st.tm_view(*r#type) else {
             return Ok(ty.clone());
         };
-        let prop = match self.fills.iter().find(|(i, _)| *i == id) {
-            Some((_, prop)) => *prop,
+        let prop = match self.fills.get(id) {
+            Some(prop) => prop,
             None => {
                 let mut open = r#type.holes(self.st);
                 open.extend(value.holes(self.st));
@@ -930,7 +957,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "nothing in scope says what the binding proves"
                     );
                 };
-                self.fills.push((id, prop));
+                self.fills.extend([(id, prop)]);
                 self.fills.extend(proofs);
                 prop
             }
@@ -2688,13 +2715,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// A jump where `logic` is known passes `t` for the parameter `y`,
     /// which wants a term of type `want` there.
-    fn proves(
-        &mut self,
-        logic: &[(String, LogicalTy)],
-        y: &str,
-        t: &Tm,
-        want: &LogicalTy,
-    ) -> Chk<()> {
+    fn proves(&mut self, logic: &Logic, y: &str, t: &Tm, want: &LogicalTy) -> Chk<()> {
+        let k = self.k;
+        let _within = k.within(logic);
         if self.k.has_type(self.st, logic, t, want) {
             return Ok(());
         }
@@ -3152,8 +3175,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 return Err(error.because(Cause::BranchProofs));
             };
-            self.fills.retain(|e| e.0 != id);
-            self.fills.push((id, prop));
+            self.fills.replace(id, prop);
             out[at].1 = LogicalTy::Ty { r#type: prop };
         }
         let mut facts = vec![];
@@ -5745,7 +5767,7 @@ fn check_pass<'k>(
     }
     Ok(BodyResult {
         fills: BodyFills {
-            terms: c.fills,
+            terms: c.fills.terms,
             splices: c.splices,
             defines: c.defines,
         },

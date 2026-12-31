@@ -169,6 +169,19 @@ const CONFIGS: &[(&str, usize)] = &[
     ("backend-c", 0),
 ];
 
+#[cfg(target_os = "macos")]
+fn peak_rss_kb() -> u64 {
+    let mut used = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: The system writes a value of this type if it returns 0.
+    let used = unsafe {
+        let done = libc::getrusage(libc::RUSAGE_SELF, used.as_mut_ptr());
+        (done == 0).then(|| used.assume_init())
+    };
+    // Bytes here, unlike on Linux.
+    used.map_or(0, |used| used.ru_maxrss.cast_unsigned() / 1024)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn peak_rss_kb() -> u64 {
     fs::read_to_string("/proc/self/status")
         .ok()
@@ -525,39 +538,47 @@ fn measured_imports(
     proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
 }
 
-/// One measurement of name resolution on the organized package in `dir`,
-/// with the standard library. Reading and parsing are not measured.
+/// Resolve the organized package in `dir` with the built-in crates, and say
+/// how many seconds that took. Reading and parsing are not measured.
+fn resolve_imports(
+    dir: &Path,
+    threads: usize,
+) -> std::io::Result<(f64, proverb_resolve::Resolved)> {
+    let own = proverb_resolve::organization::read_crate(
+        dir,
+        &dir.join("src/lib.prvb"),
+        "imports",
+        &proverb_syntax::configuration::Configuration::default(),
+    )?;
+    let (mut sources, mut parsed, mut organization) = (vec![], vec![], vec![]);
+    for part in [
+        own,
+        proverb_resolve::organized_foundation(),
+        proverb_resolve::organized_standard(proverb_target::Target::host()),
+    ] {
+        sources.push(part.source);
+        parsed.extend(part.parsed);
+        organization.extend(part.modules.into_iter().map(Some));
+    }
+    let t = Instant::now();
+    let resolved = measured_imports(sources, parsed, organization, threads);
+    Ok((t.elapsed().as_secs_f64(), resolved))
+}
+
+/// One measurement of name resolution on the organized package in `dir`.
 fn one_imports(dir: &Path, threads: usize, runs: usize) -> bool {
-    let cfg = proverb_syntax::configuration::Configuration::default();
-    let read = || {
-        let own = proverb_resolve::organization::read_crate(
-            dir,
-            &dir.join("src/lib.prvb"),
-            "imports",
-            &cfg,
-        )?;
-        let std = proverb_resolve::organized_standard(proverb_target::Target::host());
-        let sources = vec![own.source, std.source];
-        let mut parsed = own.parsed;
-        parsed.extend(std.parsed);
-        let mut organization: Vec<_> = own.modules.into_iter().map(Some).collect();
-        organization.extend(std.modules.into_iter().map(Some));
-        Ok::<_, std::io::Error>((sources, parsed, organization))
-    };
     let started = Instant::now();
     let mut best = f64::MAX;
     let mut errors = 0;
     for _ in 0..runs {
-        let (sources, parsed, organization) = match read() {
-            Ok(input) => input,
+        let (seconds, resolved) = match resolve_imports(dir, threads) {
+            Ok(done) => done,
             Err(e) => {
                 eprintln!("error: {}: {e}", dir.display());
                 return false;
             }
         };
-        let t = Instant::now();
-        let resolved = measured_imports(sources, parsed, organization, threads);
-        best = best.min(t.elapsed().as_secs_f64());
+        best = best.min(seconds);
         errors = resolved.errors();
         if started.elapsed().as_secs_f64() > 1.0 {
             break;
@@ -1035,15 +1056,18 @@ fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-fn machine() -> Value {
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|s| {
+/// Where a record was measured.
+pub fn machine(root: &Path) -> Value {
+    let cpu = if cfg!(target_os = "macos") {
+        Some(sh(root, "sysctl", &["-n", "machdep.cpu.brand_string"])).filter(|s| !s.is_empty())
+    } else {
+        fs::read_to_string("/proc/cpuinfo").ok().and_then(|s| {
             s.lines()
                 .find(|l| l.starts_with("model name"))
                 .and_then(|l| l.split(':').nth(1).map(|v| v.trim().to_string()))
         })
-        .unwrap_or_else(|| "unknown".to_string());
+    };
+    let cpu = cpu.unwrap_or_else(|| "unknown".to_string());
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     json!({ "cpu": cpu, "cores": cores })
 }
@@ -1174,7 +1198,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 if dirty { "+changes" } else { "" }
             ),
             "note": note,
-            "machine": machine(),
+            "machine": machine(root),
             "results": results,
         });
         let path = root.join("perf/log.jsonl");
@@ -1397,6 +1421,26 @@ mod tests {
         let resolved = proverb_resolve::resolve(vec![source]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn import_programs_resolve_with_the_built_in_crates() {
+        let dir = std::env::temp_dir().join(format!("proverb-import-bench-{}", std::process::id()));
+        for named in [false, true] {
+            let (_, resolved) = resolve_imports(&imports_package(&dir, named), 2).unwrap();
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn peak_memory_counts_in_kilobytes() {
+        const USED: usize = 64 << 20;
+        std::hint::black_box(vec![1u8; USED]);
+        let peak = peak_rss_kb();
+        // The same number in bytes or in pages is outside.
+        assert!((USED as u64 / 1024..16 << 20).contains(&peak), "{peak}");
     }
 
     #[test]
