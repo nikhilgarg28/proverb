@@ -90,7 +90,8 @@ fn seal<T: ?Discard + ?Send, a: Loc>(g: Grant<T, a, FULL>, v: Snap<T>) -> (
     needs(at: @(snap!(g).slot() === Slot::Init(v)))
     gives(@(c.state.value === v))
 {
-    let same: @(snap!(g).slot() === filled<T>(v)) = logical::trans(at, logical::sym(filled_is<T>(v)));
+    let same: @(snap!(g).slot() === filled<T>(v)) =
+        logical::trans(at, logical::sym(filled_is<T>(v)));
     let h = g.into_holding(filled<T>(v));
     let state = full<T>(v);
     let is = full_is<T>(v);
@@ -176,7 +177,10 @@ struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     rest: Spent<a, n>,
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Box<T, A> {
@@ -397,7 +401,10 @@ struct VacantBox<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     rest: Spent<a, n>,
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> VacantBox<T, A> {

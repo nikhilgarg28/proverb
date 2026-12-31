@@ -2852,7 +2852,10 @@ fn first_raw<a: Loc, n: Nat>(
         },
     >,
 ) -> (raw: Raw<a, n>)
-    gives(@(snap!(raw.ticket).issuer() === given.source), @(snap!(raw.bytes).block_align() === given.align))
+    gives(
+        @(snap!(raw.ticket).issuer() === given.source),
+        @(snap!(raw.bytes).block_align() === given.align),
+    )
 {
     let x_is: @(x === spans(given.at, given.len, given.align)) = _;
     let Given { at: b, len: m, align: al, source, ptr, here: at, ticket: old, names, some } = given;
@@ -3932,7 +3935,10 @@ struct Lease<loans: Asset<Loans>, size: Nat, align: Nat> {
     a: Loc,
     n: Nat,
     raw: Raw<a, n>,
-    h: @(n === size && snap!(raw.ticket).issuer() === Issuer::Ledger(loans) && snap!(raw.bytes).align() >= align),
+    h: @(
+        n === size && snap!(raw.ticket).issuer() === Issuer::Ledger(loans)
+            && snap!(raw.bytes).align() >= align
+    ),
 }
 
 // What a loan says, in the names its lease has for the size, the alignment
@@ -4407,7 +4413,10 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         needs(some: @(room > 0 && size === room), least: @(align <= snap!(first.bytes).align()))
         gives(
             @(key.page === page && key.room === room),
-            @(key.source === snap!(first.ticket).issuer() && key.align === snap!(first.bytes).block_align()),
+            @(
+                key.source === snap!(first.ticket).issuer()
+                    && key.align === snap!(first.bytes).block_align()
+            ),
             @(snap!(arena).live() === 0),
         )
     {
@@ -4567,7 +4576,12 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
             here: @(k.page === page && k.room === room && room > 0),
             none: @(snap!(self).live() === 0),
         )
-        gives(@(snap!(first.ticket).issuer() === k.source && snap!(first.bytes).block_align() === k.align))
+        gives(
+            @(
+                snap!(first.ticket).issuer() === k.source
+                    && snap!(first.bytes).block_align() === k.align
+            ),
+        )
     {
         let (given, claim, pages) = self.ended(none);
         let x: Span = first_page(k);
@@ -4594,8 +4608,10 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
                 let first: Raw<page, room> = first_raw(given, starts, wide, x, whole, claim);
                 let from: @(snap!(first.ticket).issuer() === p.source) = _;
                 let even: @(snap!(first.bytes).block_align() === p.align) = _;
-                let named: @(snap!(first.ticket).issuer() === k.source) = logical::trans(from, back);
-                let whole: @(snap!(first.bytes).block_align() === k.align) = logical::trans(even, level);
+                let named: @(snap!(first.ticket).issuer() === k.source) =
+                    logical::trans(from, back);
+                let whole: @(snap!(first.bytes).block_align() === k.align) =
+                    logical::trans(even, level);
                 (first, pages)
             },
         }
@@ -4765,7 +4781,10 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -4784,7 +4803,11 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        )
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         self = self.settle_from(raw);

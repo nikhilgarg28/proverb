@@ -205,7 +205,10 @@ fn insert_cell<T: ?Discard + ?Send, a: Loc, n: Nat>(
         @(every_is(skip(snap!(out).slots(), k + 1), snap!(Slot::Uninit))),
         @(
             logical::take(snap!(out).slots(), k + 1)
-                === append(logical::take(snap!(g).slots(), k), List::Cons(filled<T>(snap!(x)), List::Nil))
+                === append(
+                    logical::take(snap!(g).slots(), k),
+                    List::Cons(filled<T>(snap!(x)), List::Nil),
+                )
         ),
     )
 {
@@ -479,7 +482,10 @@ struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === c),
     aligned: @(layout_align<T>() <= snap!(rest).align()),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 // A vector without its allocator's type: the same parts, and the receipt says
@@ -567,7 +573,9 @@ impl<T: ?Discard + ?Send> Parts<T> {
         let full: @(all_init(logical::take(Grants::slots(snap!(cells)), 0))) = _;
         let empty: @(every_is(skip(Grants::slots(snap!(cells)), 0), snap!(Slot::Uninit))) = _;
         let sized: @(0 === capacity * layout_size<T>()) = logical::sym(size);
-        let carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === capacity) = _;
+        let carved: @(
+            snap!(rest).size() === layout_size<T>() && snap!(rest).count() === capacity
+        ) = _;
         let aligned: @(layout_align<T>() <= snap!(rest).align()) = _;
         let run = pack_run(cells, 0, full, empty);
         let level: @(snap!(ticket).align() === snap!(rest).block_align()) = _;
@@ -1456,7 +1464,10 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         size: @(n === c * layout_size<U>()),
         enough: @(layout_align<U>() <= snap!(prev).align()),
         ticket: Receipt<a, n>,
-        from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(prev).block_align()),
+        from: @(
+            (n > 0 ==> snap!(ticket).issuer() === A::id())
+                && snap!(ticket).align() === snap!(prev).block_align()
+        ),
     ) -> (v: Vec<U, A>)
         gives(@(Vec::elems(snap!(v)) === List::Nil))
     {
@@ -1470,7 +1481,8 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let carved: @(snap!(rest).size() === layout_size<U>() && snap!(rest).count() === c) = _;
         let aligned: @(layout_align<U>() <= snap!(rest).align()) = _;
         let from: @(
-            (n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()
+            (n > 0 ==> snap!(ticket).issuer() === A::id())
+                && snap!(ticket).align() === snap!(rest).block_align()
         ) = _;
         let run = pack_run(cells, 0, full, empty);
         let v: Vec<U, A> = Vec {
@@ -1752,9 +1764,12 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let at = same_loc(ptr.loc(), raw.loc(), a, _, raw_at);
         let (fresh, rest) = bytes.into_grants<T>(capacity);
         let aligned: @(layout_align<T>() <= snap!(rest).align()) = _;
-        let carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === capacity) = _;
+        let carved: @(
+            snap!(rest).size() === layout_size<T>() && snap!(rest).count() === capacity
+        ) = _;
         let from: @(
-            (n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()
+            (n > 0 ==> snap!(ticket).issuer() === A::id())
+                && snap!(ticket).align() === snap!(rest).block_align()
         ) = _;
         let MovedRun { len, l, counted, spare, split, room, run } =
             self.move_and_release(ptr, fresh, cap, at, capped, _);
@@ -1860,7 +1875,10 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         ticket: Receipt<a, n>,
         capped: @(c === cap),
         sized: @(n === c * layout_size<T>()),
-        from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+        from: @(
+            (n > 0 ==> snap!(ticket).issuer() === A::id())
+                && snap!(ticket).align() === snap!(rest).block_align()
+        ),
         carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === c),
         empty: @(every_is(snap!(cells).slots(), snap!(Slot::Uninit))),
     )

@@ -64,7 +64,10 @@ impl Allocator for Malloc {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -73,7 +76,11 @@ impl Allocator for Malloc {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        )
     {
         system_free(raw)
     }
@@ -101,7 +108,10 @@ impl Allocator for NoPages {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === _size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= _align),
+            h: @(
+                n === _size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= _align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(_size > 0 && is_pow2(_align)))
@@ -111,10 +121,15 @@ impl Allocator for NoPages {
 
     // Nothing names `Nobody` as its issuer, so there is nothing to free.
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        )
     {
         let issued = Receipt::issued(snap!(raw.ticket));
-        let nobody: @(snap!(raw.ticket).issuer() === Issuer::Nobody) = logical::trans(_, NoPages::is());
+        let nobody: @(snap!(raw.ticket).issuer() === Issuer::Nobody) =
+            logical::trans(_, NoPages::is());
         unreachable(_)
     }
 }

@@ -126,10 +126,14 @@ impl CStr {
     // Bytes that end with their first zero, as text for C.
     #[attr(Lang { item: "c.str.from_bytes" })]
     pub trusted "C reads such bytes up to the zero, and they are lent for as long as the text is"
-    fn from_bytes(b: &[u8]) -> (s: &CStr) needs(@(c_string(b))) gives(@(snap!(s).bytes() === snap!(b)));
+    fn from_bytes(b: &[u8]) -> (s: &CStr)
+        needs(@(c_string(b)))
+        gives(@(snap!(s).bytes() === snap!(b)));
 
     // The bytes, with the zero. It counts them.
-    pub fn to_bytes(&self) -> (b: &[u8]) gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes())) {
+    pub fn to_bytes(&self) -> (b: &[u8])
+        gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()))
+    {
         let n = strlen(&self);
         self.first_bytes(n + 1)
     }

@@ -86,14 +86,21 @@ pub trait Allocator: ?Send + Fungible {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()));
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        );
 }
 
 // The C library's allocator (`mem.alloc.malloc`). A call without one in
@@ -122,13 +129,20 @@ impl Allocator for Malloc {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()));
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        );
 }
 
 // An allocator that never has memory. An arena over it lends the page it was
@@ -151,11 +165,18 @@ impl Allocator for NoPages {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()));
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        );
 }

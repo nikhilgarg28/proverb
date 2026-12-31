@@ -267,7 +267,10 @@ struct Atomic<T: Atom + Copy + Typed> {
     rest: Spent<a, n>,
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> snap!(ticket).issuer() === Malloc::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === Malloc::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 fn start<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, v: T) -> (
