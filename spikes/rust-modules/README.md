@@ -100,7 +100,9 @@ because Proverb already refuses to change them one at a time.
   such tests were left out without a word.
 - `+` is accepted only with a proof that it doesn't overflow, so cargo's
   profiles don't change what the generated code does.
-- cargo has room for one `RUSTC_WRAPPER`, which `sccache` uses too.
+- cargo has two such settings, `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`, and runs
+  one inside the other. This uses the first, which `sccache` uses too. Combining the two
+  was not tried.
 
 ## What got in the way
 
