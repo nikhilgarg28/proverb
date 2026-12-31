@@ -4,8 +4,8 @@
 
 use super::fill::Map;
 use super::{
-    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, List, LogicalTy, NeedsParam, Program,
-    Shape, StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
+    Bound, BoundDecl, EnumDecl, Ev, FnResult, FnSig, Impl, LogicalTy, NeedsParam, Program, Shape,
+    StaticDecl, Stmt, StructDecl, Tm, TraitDecl, Ty, TyParam,
 };
 use crate::proof_kernel::Inductive;
 use crate::shared::SharedTerm;
@@ -145,7 +145,10 @@ impl Ty {
                 body,
             } => {
                 for (bounds, _) in binders {
-                    named(bounds, m, |args: &mut List<Ty>, m| types(args, m));
+                    for b in bounds {
+                        types(&mut b.1, m);
+                        named(&mut b.2, m, Ty::ids);
+                    }
                 }
                 logicals.iter_mut().for_each(|a| a.ids(m));
                 body.ids(m);
