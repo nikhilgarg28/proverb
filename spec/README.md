@@ -58,7 +58,7 @@ predate numbered RFCs without changing their status.
 | [81-proposed-dependent-tuples](81-proposed-dependent-tuples.md) | Tuple types whose components mention earlier ones: values that carry their own proof (RFC 0081, accepted, not built) |
 | [82-proposed-machine-model](82-proposed-machine-model.md) | A sequential machine model, Corps, `Place` and `Ptr::via`, the Heap's `Grant` (RFC 0082, proposed) |
 | [166-proposed-exact-types](166-proposed-exact-types.md) | What a memory cell says about the type of its value, and which types can be stored (RFC 0166, accepted, not built) |
-| [111-proposed-fixed-layouts](111-proposed-fixed-layouts.md) | `repr`, the bytes of a value, `transmute`, views and `coerce` (RFC 0111, accepted, only `align` built) |
+| [111-proposed-fixed-layouts](111-proposed-fixed-layouts.md) | `repr`, the bytes of a value, `transmute`, views and `coerce` (RFC 0111, accepted, built) |
 | [90-proposed-allocators](90-proposed-allocators.md) | Allocators feed the Heap: `Fresh` blocks, `adopt`, the Heap's `Bytes` (RFC 0090, accepted, not built) |
 | [84-proposed-exact-equivalence](84-proposed-exact-equivalence.md) | The equivalence laws as checked members, `ExactEquiv`, and how proof search uses them (RFC 0084, accepted, not built) |
 | [88-proposed-proof-argument-inference](88-proposed-proof-argument-inference.md) | Logic-call parameters found from proof arguments' propositions (RFC 0088, proposed) |
@@ -101,6 +101,7 @@ predate numbered RFCs without changing their status.
 | [139-proposed-named-allocators](139-proposed-named-allocators.md) | Allocators named by their types, with no global one (RFC 0139, accepted, not built) |
 | [143-proposed-allocator-origins](143-proposed-allocator-origins.md) | C allocators named by types, and allocation that always returns a `Result` (RFC 0143, accepted, not built) |
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
+| [187-proposed-proof-directed-reinterpretation](187-proposed-proof-directed-reinterpretation.md) | Changing a value's type with a proof that its bytes represent the target (RFC 0187, accepted, built but for the shapes that the RFC leaves for later) |
 | [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
 | [216-proposed-partial-values](216-proposed-partial-values.md) | Slots, partial structs and arrays, and turning a full one into the value (RFC 0216, accepted, not implemented) |
 | [215-proposed-kept-values](215-proposed-kept-values.md) | A value that a scope keeps from its start to its end (RFC 0215, accepted, not built) |

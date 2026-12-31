@@ -416,6 +416,7 @@ when it is out of date.
 | [RFC 0168 is accepted: atomic reads stay before later stores by a branch that the compiler can't remove](rfc-0168-accepted.md) | 2026-12-26 12:19Z | `mach.thread`, `asm.instr.atomic`, `mod.prelude` | — |
 | [RFC 0174 is accepted: four more trusted steps for claims, and a fence for the compiler alone on x86-64](rfc-0174-accepted.md) | 2026-12-27 03:07Z | `corp.trait`, `corp.claim`, `env.birth`, `trusted.atomics` | — |
 | [RFC 0175 is accepted: how a waiting fiber keeps its memory](rfc-0175-accepted.md) | 2026-12-27 07:27Z | `fiber.memory`, `fiber.cut`, `fiber.frame`, `fiber.trace`, `trusted.fibers` | — |
+| [RFC 0187 is accepted: a value may change type when a proof says its bytes represent the target](rfc-0187-accepted.md) | 2026-12-31 16:32Z | `reprchange.image`, `reprchange.parts`, `reprchange.authority`, `reprchange.borrow`, `reprchange.shared`, `reprchange.write`, `reprchange.derived`, `reprchange.owner` | — |
 | [RFC 0192 is accepted: the permissions of threads and fibers need no import](rfc-0192-accepted.md) | 2026-12-29 19:49Z | `mod.prelude` | — |
 | [RFC 0193 is accepted: a claim to memory goes to another thread only with a proof about its types](rfc-0193-accepted.md) | 2026-12-29 23:29Z | `corp.send`, `types.class.send`, `types.owner`, `types.owner.circle`, `types.owner.hidden`, `mach.atomic.step`, `corp.apart` | — |
 | [RFC 0204 is accepted: a claim has a way only to what lies there](rfc-0204-accepted.md) | 2026-12-30 06:52Z | `types.owner`, `types.owner.circle` | — |

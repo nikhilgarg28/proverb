@@ -1,7 +1,8 @@
 # Who may prove a change of representation?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0187, accepted 2026-12-31
 - **Blocks:** a user proof route for representation changes and a shared justification for the RFC 0111 APIs
 - **Rules:** `reprchange.image`, `reprchange.parts`, `reprchange.authority`, `reprchange.borrow`, `reprchange.shared`, `reprchange.write`, `reprchange.derived`, `reprchange.owner`
 
@@ -1202,3 +1203,8 @@ Claude took the branch over at Nikhil's request and joined main at
 
 Refused still, for a following change: an exclusive slice of records, an
 array of arrays of records, and records inside a `Box` or `Vec`.
+
+### 2026-12-31, RFC 0187 accepted
+
+Nikhil [accepted](../design/decisions/rfc-0187-accepted.md) option 2, with
+the shapes above left for a following change.

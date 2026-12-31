@@ -1,6 +1,6 @@
 # RFC 0187: Proof-directed reinterpretation
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/proof-directed-reinterpretation.md
 - **Supersedes:** none
 

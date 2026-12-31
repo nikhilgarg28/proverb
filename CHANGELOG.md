@@ -5,6 +5,13 @@ only the current rules; the history lives here.
 
 ## 2026-12-31
 
+### A value changes type with a proof (RFC 0187, accepted)
+
+- `reinterpret(x, y)` turns `x` into the target value `y` when a proof says that the bytes of `x` represent `y` and that every permission and duty
+  inside stays the same (`reprchange.image`, `reprchange.authority`). `view_as` and `view_mut_with` do it behind a borrow (`reprchange.shared`,
+  `reprchange.write`).
+- `coerce` and `transmute` keep their names and contracts. The library builds their proofs, and the core only checks them (`reprchange.derived`).
+
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
 
 - The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters

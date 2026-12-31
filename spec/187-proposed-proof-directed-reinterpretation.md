@@ -1,6 +1,9 @@
 # 187. Proposed proof-directed reinterpretation (RFC 0187)
 
-This entire chapter is a proposal. It adds an explicit route alongside
+> **Status: accepted.** [RFC 0187](../design/rfcs/0187-proof-directed-reinterpretation.md)
+> was accepted on 2026-12-31 and lists the shapes that a later change covers.
+
+This chapter adds an explicit route alongside
 [chapter 111](111-proposed-fixed-layouts.md). The existing methods, derives,
 diagnostics and visibility rules keep their current requirements.
 
