@@ -1,6 +1,6 @@
 # RFC 0220: laws about a value's model and about const parameters
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/constants.md
 - **Supersedes:** none
 
@@ -51,7 +51,7 @@ The order is fixed: the model types as today, then the snapshot type and model f
 **Where a bound is used**, `T: Structural`, the core fills in the variables that `T` brings into scope today: its snapshot type, its model type and its model function. **Where a type is known**, it fills in that type's own. An
 implementation for `bool` must therefore have a witness for `bool`'s real model function. The program can't choose another. A bound that names an associated type, `T: Iterator<Item = u32>`, fills in `u32`'s own three, and a bound on a model, `ModelOf<Self>: Ordered`, is about a type whose snapshot is that model and whose model function gives it back unchanged.
 
-**The arguments of an opened type's bound** are read where the trait value is opened. In a function over `T`, `Any<|C: Window<..>| ..>` may name `T`, and the core has to know `T` to read it.
+**The arguments of an opened type's bound** are read where the trait value is opened. In a function over `T`, the bound may name `T`, and the core has to know `T` to read it. Main got this wrong until PR #1129, which this RFC's build stands on.
 
 **A law that names a const parameter holds for every value of it.** An implementation can't be for one value of a const parameter (P0295), so `inside` above has to be proved for each `N`. For `N` equal to 0 its condition `i < 0` is never met, and the law says nothing.
 

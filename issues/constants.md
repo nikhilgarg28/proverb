@@ -189,7 +189,7 @@ hides. The RFC revises that rule.
 ### 2026-12-31, laws that name a model or a const parameter
 
 `Structural` (RFC 0052) and traits with a const parameter (RFC 0138) both stop at the same place: a trait's interface in the core depends on model types only.
-[RFC 0220](../design/rfcs/0220-what-a-law-may-name.md) lets it also take a model function and the value of a const parameter. It is a draft.
+[RFC 0220](../design/rfcs/0220-what-a-law-may-name.md) lets it also take a model function and the value of a const parameter. It is proposed.
 
 Its review found that two bounds on one trait with different arguments (`T: Paged<4> + Paged<8>`) are refused when the trait has a supertrait: the core looks up a
 supertrait's laws by the trait's name alone (`slotOrder` in the model). The build of RFC 0220 has to look them up by the arguments too, since such bounds are the
