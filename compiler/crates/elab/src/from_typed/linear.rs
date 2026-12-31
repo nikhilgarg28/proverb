@@ -860,7 +860,14 @@ impl<'a, 'k> Scope<'a, 'k> {
             // the number itself. Any other model stays as written: the
             // facts in scope state models so, and the kernel's form of one
             // unfolds the fields under it.
-            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.as_read(st, t),
+            View::Field { .. } | View::ShapeTy { .. } => self.as_read(st, t),
+            // A function reads so too, its redexes reduced: a contract
+            // instantiated at a type whose model is made of its fields'
+            // models holds one for each field, a goal does not.
+            View::Lam { .. } => {
+                let t = term::beta_all(st, t);
+                self.as_read(st, t)
+            }
             View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either

@@ -55,6 +55,7 @@ partial def headPattern (w : World) : Ty → Option Pattern
   | .number n => some (.node s!"number:{n}" [])
   | .slice t => do return .node "slice" [← headPattern w t]
   | .ptr t => do return .node "Ptr" [← headPattern w t]
+  | .static t => do return .node "Static" [← headPattern w t]
   -- one implementation for `fn(&P)` and one for `fn() needs(&P)` would be
   -- for one type of the core, whose pointers have the entries as their last
   -- parameters and results
@@ -114,10 +115,11 @@ def logicalHead (w : World) (head : String) : Bool :=
 
 /-- The type that a pattern is to the logic, with `Snap` of a type that is
 known applied. A head names `ModelOf` only of a struct or enum whose model is
-a type of its own. -/
+a type of its own. A `Static<T>` has the snapshots of `T`. -/
 partial def applied (w : World) : Pattern → Pattern
   | .node "Snap" [arg] =>
     match applied w arg with
+    | .node "Static" args => applied w (.node "Snap" args)
     | arg@(.node head _) =>
       if logicalHead w head then arg
       else if !intNames.contains head then .node "Snap" [arg]
@@ -229,7 +231,7 @@ partial def constArguments (w : World) : Ty → List Ty
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
   | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
   | .array t n => constArguments w t ++ [n]
-  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
+  | .slice t | .ptr t | .static t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
   | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []

@@ -85,8 +85,11 @@ Lowering passes what core proved on to LLVM, and never searches for a proof:
   carries a `range`. Erasure reads the numbers off the signature
   (`Param::limits`), so other facts about a parameter are not passed on.
 - An `absurd` statement is `unreachable`. A match checks its tag apart from
-  choosing an arm, so that an impossible arm leaves no test behind. A tag that
-  names no variant still aborts.
+  choosing an arm, so that an impossible arm leaves no test behind. In a
+  release build a match on an enum that only checked code can write trusts its
+  tag and uses `unreachable` for the arm of no variant; a tag that names no
+  variant still aborts for an `extern enum`, for an enum stored as a pointer
+  or without a tag, and in every development build.
 
 Object accesses do not use `inbounds`.
 

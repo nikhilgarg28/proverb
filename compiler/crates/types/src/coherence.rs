@@ -156,7 +156,8 @@ impl Head {
 /// The type that `p` is to the logic, with `Snap` of a type that is known
 /// applied (`types.logical.snapshot`): `Snap<usize>` and `Snap<u64>` are one
 /// type where an address has 64 bits. A head names `ModelOf` only of a struct
-/// or enum whose model is a type of its own.
+/// or enum whose model is a type of its own. A `Static<T>` has the snapshots
+/// of `T`.
 fn applied(sigs: &Sigs, p: &Pattern, bindings: &FastMap<usize, Pattern>) -> Pattern {
     let p = resolved(p, bindings);
     let Pattern::Node(snap @ Head::Std(Std::Snap), args) = p else {
@@ -165,6 +166,9 @@ fn applied(sigs: &Sigs, p: &Pattern, bindings: &FastMap<usize, Pattern>) -> Patt
     let arg = applied(sigs, &args[0], bindings);
     match arg {
         Pattern::Node(Head::Bool, _) => arg,
+        Pattern::Node(Head::Std(Std::Static), args) => {
+            applied(sigs, &Pattern::Node(*snap, args), bindings)
+        }
         Pattern::Node(head, _) if head.logical(sigs) => arg,
         Pattern::Node(Head::Int(int), _) => {
             let same = |t: &IntTy| {
@@ -319,7 +323,13 @@ pub(crate) fn candidates(
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
-        _ => true,
+        // an argument that is not known yet leaves the head as it is
+        _ => match (store.kind(head), store.kind(actual)) {
+            (Kind::Adt(a, _), Kind::Adt(b, _)) => a == b,
+            (Kind::Std(a, _), Kind::Std(b, _)) => a == b,
+            (Kind::Adt(..), Kind::Std(..)) | (Kind::Std(..), Kind::Adt(..)) => false,
+            _ => true,
+        },
     }
 }
 

@@ -1,0 +1,17 @@
+//~ question: Can a struct with an enum in it have a partial form?
+//~ spec: partial.derive.reject, partial.derive
+//~ rfc: 0216
+
+use std::partial::{Partible, finish};
+
+enum Shape { Dot, Line(u32) }
+
+#[derive(Partible)]
+struct Drawing { id: u32, shape: Shape }
+
+fn f() -> Drawing {
+    let mut d = Drawing::uninit();
+    d.shape.write(Shape::Line(3));
+    d.id.write(1);
+    finish(d)
+}

@@ -26,7 +26,36 @@ only the current rules; the history lives here.
   or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
   program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
 
+### Enums use the bounds in proof fields (RFC 0219, accepted)
+
+- `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
+  rules out, from comparisons of an integer field with a constant (`layout.spare.read`). It doesn't search for proofs.
+- The attribute `#[spare(..)]` of RFC 0212 goes, with `layout.spare.declare` and `layout.spare.param`.
+- The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
+- A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
+- The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
 ## 2026-12-30
+
+### A name in logic is its model (RFC 0218, accepted)
+
+- In logical code a name is the model of its value in every position, and only `snap!` asks for the snapshot (`logic.capture.written`). The type that a
+  parameter or a receiver expects no longer switches it (`logic.fn.signature`).
+- A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
+- Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
+
+### Partial values (RFC 0216, accepted)
+
+- A `Slot<T>` is empty or holds a `T`, at the size of `T` (`partial.slot`). Making empty ones writes no byte.
+- `#[derive(Partible)]` declares the partial form of a struct (`partial.derive`), and `finish` turns a full one into the
+  struct without running code (`partial.finish`). Arrays, loans and boxes work the same way.
+- A vector lends its unused capacity as slots (`partial.spare`).
+- The trust model has a row for it, `trusted.slot-image`. The core has no new conversion rule.
+### The kernel reads an element of a known list directly (RFC 0214, accepted)
+
+- For an array or a slice that is written out, the kernel finds the element at a known index without walking the list
+  (`logic.index.list.known`). It accepted the same proofs before, but took half a minute for one on each element of 1,024.
+- The trust model has a row for it, `trusted.kernel.list`.
 
 ### A constant of a type parameter as a length (RFC 0213, accepted)
 

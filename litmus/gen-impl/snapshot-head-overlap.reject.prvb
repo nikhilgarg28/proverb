@@ -14,3 +14,8 @@ impl Named for Tag<Snap<u64>> { logic fn id() -> Nat { 2 } } //~ error[P0235]: b
 trait Other { logic fn id() -> Nat; }
 impl<T> Other for Tag<Snap<T>> { logic fn id() -> Nat { 1 } }
 impl Other for Tag<Nat> { logic fn id() -> Nat { 2 } } //~ error[P0235]: `Snap<T>` is `Nat` where `T` is
+
+// a `Static<T>` has the snapshots of the value it leads to
+trait Third { logic fn id() -> Nat; }
+impl Third for Tag<Snap<Static<u8>>> { logic fn id() -> Nat { 1 } }
+impl Third for Tag<Snap<u8>> { logic fn id() -> Nat { 2 } } //~ error[P0235]: both are for the snapshots of a `u8`

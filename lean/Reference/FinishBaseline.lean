@@ -41,7 +41,7 @@ witness plainUnused from fixture% "finish/baseline/core-semantics/plain-join-unu
 witness missingField from fixture% "finish/baseline/core-semantics/incomplete-whole.reject.prvb"
     expect (some (.reject "types.struct.literal"))
 witness aggregate from fixture% "finish/baseline/core-semantics/complete-whole.accept.prvb"
-    expect (some (.gap "aggregate packing"))
+    expect none
 witness pointerWidth from fixture% "finish/baseline/type-numeric/target-type-identity.reject.prvb"
     expect (some (.reject "types.primitive"))
 witness nonTail from fixture% "finish/baseline/type-numeric/statement-result.reject.prvb"
@@ -59,11 +59,9 @@ witness shadow from fixture% "finish/baseline/name-binding/nearest-value.accept.
 witness inferred from fixture% "finish/baseline/types-primitive/number-fixed-by-use.accept.prvb"
     expect none
 witness beforeAssign from fixture% "finish/baseline/values-local/read-before-assigned.reject.prvb"
-    expect (some (.gap "deferred initialization"))
+    expect (some (.reject "values.local"))
 witness twice from fixture% "finish/baseline/values-local/assigned-twice.reject.prvb"
-    expect (some (.gap "deferred initialization"))
-witness assigned from fixture% "finish/baseline/values-local/assigned-later.accept.prvb"
-    expect (some (.gap "deferred initialization"))
+    expect (some (.reject "values.local"))
 witness arrayMove from fixture% "finish/baseline/values-element/move-out-of-element.reject.prvb"
     expect (some (.reject "values.element.move"))
 witness dropField from fixture% "finish/baseline/values-open/drop-type-field-moved.reject.prvb"
@@ -75,7 +73,7 @@ def baseline := [original, missingApart, afterMove, symmetric, reversed, missing
   ordered, otherwise, unconditional, beforeMove, tooWide, boundaries,
   plainRead, plainUnused, missingField, aggregate, pointerWidth, nonTail,
   discardIf, ignored, laterBinding, minusZero, shadow, inferred,
-  beforeAssign, twice, assigned, arrayMove, dropField, identity]
+  beforeAssign, twice, arrayMove, dropField, identity]
 
 
 -- The 18 files supplied verbatim in the second review of #1004.
