@@ -790,8 +790,16 @@ def main():
         else:
             print(f"seed {args.seed}, {args.cases} generated programs", flush=True)
             cases = generate(args.seed, args.cases)
+            # Compare directed borrow programs through the very same compiler
+            # and model paths, without perturbing the seeded sample below.
+            borrows = sorted((LEAN / "Reference/finish/borrows").glob("*.prvb"))
+            cases.extend(path.read_text() for path in borrows)
             start = time.monotonic()
             _, rows, checks = evaluate(args, work, cases)
+            directed = rows[args.cases:]
+            for path, row in zip(borrows, directed, strict=True):
+                row["fixture"] = path.name
+            print("Borrow fixtures:", dict(Counter(row["result"] for row in directed)), flush=True)
             counts = dict(Counter(row["result"] for row in rows))
             elapsed = round(time.monotonic() - start, 2)
             print(f"{len(rows)} comparisons in {elapsed}s: {counts}", flush=True)
@@ -836,6 +844,7 @@ def main():
             summary["first_known_difference"] = min(first.values(), default=None)
             summary["first_known_difference_by_cause"] = first
             failed = any(key not in {"agree", "known-difference", "gap", "unsupported"} for key in counts)
+            failed |= any(row["result"] != "agree" for row in directed)
             # A conflict or silent site must fail even if another stage masks it.
             failed |= any(row[phase] in {"conflict", "silent"} for row in rows for phase in ("source", "model"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
@@ -847,7 +856,7 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified, timeouts, memories, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, timeouts, memories, refusals = certify(rows[:args.cases], work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True

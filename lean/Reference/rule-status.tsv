@@ -142,7 +142,7 @@ core.check.foreign	outside the fragment
 core.check.generic	outside the fragment
 core.check.generic-logic	outside the fragment
 core.check.hold	outside the fragment
-core.check.hold.exit	outside the fragment
+core.check.hold.exit	partly	Reference.Shared.holdExit	Empty holds at returns and arrivals. Aliases are outside this fragment.
 core.check.impl	outside the fragment
 core.check.impl.founded	outside the fragment
 core.check.impl.founded.assoc	outside the fragment
@@ -316,11 +316,11 @@ fn.contract	outside the fragment
 fn.contract.ambient	outside the fragment
 fn.contract.determined	outside the fragment
 fn.contract.determined.gives	outside the fragment
-fn.contract.discharge	applies, not modelled		Ordinary calls with proof requirements stop here. Array-index proof search is covered separately.
+fn.contract.discharge	partly	Reference.Shared.instantiateCall	Borrowed u32 argument equality requirements at call entry.
 fn.contract.entries	outside the fragment
 fn.contract.explicit	outside the fragment
 fn.contract.explicit.named	outside the fragment
-fn.contract.final	partly	Reference.Shared.fnContractFinal	Substitution of call-time and final snapshots in the two-element call facts. Indexed postcondition agreement awaits an interpretation of the source projection with the checked bound proof (milestone 5).
+fn.contract.final	partly	Reference.Shared.instantiateCall	Borrowed u32 output equalities to input snapshots. Array swaps also instantiate their final equations.
 fn.contract.find	outside the fragment
 fn.contract.find.choice	outside the fragment
 fn.contract.fungible	outside the fragment
@@ -584,7 +584,7 @@ logic.prop.match.parts	outside the fragment
 logic.prop.match.proof	outside the fragment
 logic.prop.or	outside the fragment
 logic.prop.witness	outside the fragment
-logic.prove	outside the fragment
+logic.prove	partly	Reference.Shared.sourceNode	Statement proofs of u32 field equalities by reflexivity or a visible fact.
 logic.prove.due	outside the fragment
 logic.prove.procedure	outside the fragment
 logic.prove.strategy	outside the fragment
@@ -1231,7 +1231,7 @@ values.drop.union	outside the fragment
 values.element.move	partly	Reference.Shared.valuesElementMove	Built-in fixed arrays. By-value element copying is deferred.
 values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks ordinary local and field argument conflicts and the existing mutable element pair. Aliases remain outside.
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
-values.exclusive.extent	partly	Reference.Shared.lower	Ordinary argument loans last through the call. Timing against overlapping value arguments remains open.
+values.exclusive.extent	partly	Reference.Shared.passArguments	Value arguments finish before simultaneous borrows. Place availability is checked at entry.
 values.exclusive.fields	partly	Reference.Shared.overlappingArguments	Ordinary call arguments rooted at locals with field-only paths.
 values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initialization, and assignment histories at branches and loops.
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.

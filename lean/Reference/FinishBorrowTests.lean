@@ -26,9 +26,27 @@ witness immut from fixture% "finish/borrows/immut.prvb"
 witness uninit from fixture% "finish/borrows/uninit.prvb"
     expect (some (.reject "values.local"))
 witness copyafter from fixture% "finish/borrows/copyafter.prvb"
-    expect (some (.gap "start of argument access"))
+    expect none
 
-def borrowCases := [mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
+witness copybefore from fixture% "finish/borrows/copybefore.prvb" expect none
+witness sib_ok from fixture% "finish/borrows/sib_ok.prvb" expect none
+witness sib_move from fixture% "finish/borrows/sib_move.prvb" expect none
+witness sib_move2 from fixture% "finish/borrows/sib_move2.prvb" expect (some (.reject "values.open.close"))
+witness whole_after from fixture% "finish/borrows/whole_after.prvb" expect (some (.reject "values.open.close"))
+witness moveafter from fixture% "finish/borrows/moveafter.prvb" expect (some (.reject "values.moved"))
+witness nested_call from fixture% "finish/borrows/nested_call.prvb" expect none
+
+witness facts_mut from fixture% "finish/borrows/facts_mut.prvb" expect (some (.reject "logic.prove"))
+witness facts_sib from fixture% "finish/borrows/facts_sib.prvb" expect none
+witness facts_shared from fixture% "finish/borrows/facts_shared.prvb" expect none
+witness call_needs from fixture% "finish/borrows/call_needs.prvb" expect none
+witness call_bad_need from fixture% "finish/borrows/call_bad_need.prvb" expect (some (.reject "fn.contract.discharge"))
+witness call_gives from fixture% "finish/borrows/call_gives.prvb" expect none
+witness call_old from fixture% "finish/borrows/call_old.prvb" expect none
+
+def borrowCases := [facts_mut,facts_sib,facts_shared,call_needs,call_bad_need,call_gives,call_old,
+  copybefore,sib_ok,sib_move,sib_move2,whole_after,moveafter,nested_call,
+  mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
   param_assign,param_early,param_move,param_refill,shared_assign]
 #guard borrowCases.all fun c => verdict c.inputs == c.status
 

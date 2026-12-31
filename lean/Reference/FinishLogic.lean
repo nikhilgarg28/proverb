@@ -8,6 +8,7 @@ open Proverb.CoreSpec
 
 inductive Term where
   | var (x : String)
+  | reflexivity (t : Term)
   | symmetry (proof : Term)
   | numeral (n : Nat)
   | value (c : Const)
@@ -29,6 +30,7 @@ inductive SortOf where
 
 def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .var x => ctx.lookup x
+  | .reflexivity t => some (.equal t t)
   | .symmetry p => do
     let .ne i j ← infer ctx p | none
     return .ne j i
@@ -41,8 +43,9 @@ def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
-  -- Resolved goals in this suite contain variables. No closed computation.
-  compute _ := none
+  compute
+    | .equal x y => if x = y then some (.reflexivity x) else none
+    | _ => none
   linear _ _ := none
 
 def logic : Logic Term SortOf where
@@ -52,6 +55,7 @@ def logic : Logic Term SortOf where
   eqAt _ x y := some (.equal x y)
   subst σ A := match A with
     | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
+    | .equal (.var x) y => .equal ((σ.terms.lookup x).getD (.var x)) y
     | other => other
   substTm _ t := t
   mentionsFinal _ := false
@@ -78,7 +82,7 @@ def logic : Logic Term SortOf where
   elem _ t i _ := .elem t i
   range _ _ _ _ _ := .opaque
   indexFits _ _ := .opaque
-  struct _ _ := .opaque
+  struct _ fields := fields.foldl (fun base (name,v) => .setField base name v) .opaque
   variant _ _ _ := .opaque
   tuple _ _ := .opaque
   array _ _ := .opaque
@@ -122,6 +126,7 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
     infer ctx proof = some ty := by
   induction proof generalizing ty with
   | var x => exact lookup_visible hidden ctx x found
+  | reflexivity t => exact found
   | symmetry prior ih =>
     unfold infer at found ⊢
     cases premise : infer (ctx.filter fun (name,_) => name ∉ hidden) prior with

@@ -168,6 +168,10 @@ theorem partialRead (x : String) (found : s.flow.lookup x = some ⟨ty,m,.opened
     Option.any_some,partialValue,Bool.and_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
   constructor <;> rfl
 
+theorem holds (edges : At (Flow T L)) :
+    complete (sourceRules K) ⟨.holdEdges edges,w,s⟩ ["holds at exit"] := by
+  constructor <;> rfl
+
 theorem join (site : JoinState.Site) (edges : At (Flow T L))
     (seen : arrivingShapes w s.flow edges = some arrivals) :
     complete (sourceRules K) ⟨.join site edges,w,s⟩ ["join agreement","unavailable locals"] := by

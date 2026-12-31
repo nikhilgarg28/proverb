@@ -22,9 +22,19 @@ theorem checkSplit {site arms k} {j : JoinSummary T L}
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
+private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
+    List (String × L) :=
+  shaped.flatMap fun (x,c) =>
+    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+
+-- Lowering may introduce extra logical names, including the result
+-- of a discarded call. Enter the source shape in the actual Core context.
+private def shapedEntry (K : Logic T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
+  {j.entry with logic := s.logic ++ listedTypes K s j.listed ++ shapedTypes K j.shaped}
+
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped j.entry)
-    (body : Checks K D h J j.entry k)
+    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped (shapedEntry K S j))
+    (body : Checks K D h J (shapedEntry K S j) k)
     (rest : Checks K D h (("$join" ++ site,
       { listed := j.listed
         params := []
@@ -220,8 +230,8 @@ macro "checkReturn" : tactic => `(tactic| (
     | exact ⟨_, _, _, _, rfl, rfl, Or.inr (Or.inl ⟨rfl, _, rfl⟩)⟩
     | cases drops
   · rfl
-  · exact JumpArgsOk.nil
-  · emptyMem))
+  · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
+  · exact fun _ _ h => nomatch h))
 
 theorem freshElement {S2 p rp ty x P t args ps σ σ2 ws used held l}
     (hp : PlaceOk K D S p rp ty (.whole t)) (hw : S.canWrite K rp)
@@ -276,7 +286,7 @@ macro "borrowArg" : tactic => `(tactic| first
      · rfl)
   | (apply ArgsOk.val
      · opProof
-     · exact OperandUses.const
+     · first | exact OperandUses.const | exact OperandUses.copy (PlaceOk.loc rfl) | exact OperandUses.move (PlaceOk.loc rfl)
      · rfl))
 
 macro "callProof" : tactic => `(tactic| (
@@ -285,7 +295,7 @@ macro "callProof" : tactic => `(tactic| (
     · rfl
     · exact monomorphicCall _ trivial trivial
     · exact ⟨by emptyMem, by emptyMem⟩
-    · emptyMem
+    · exact fun _ _ h => nomatch h
     · intro h; cases h
     · first
       | (apply ArgsOk.val
@@ -301,7 +311,7 @@ macro "callProof" : tactic => `(tactic| (
       | (oneElement; oneElement; exact ArgsOk.nil)
       | (borrowArg; exact ArgsOk.nil)
       | (borrowArg; borrowArg; exact ArgsOk.nil)
-    · exact LArgsOk.nil
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -373,11 +383,6 @@ macro "enterProof" : tactic => `(tactic| (
       | exact ⟨Or.inr (by decideCore), by decideCore⟩
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   all_goals rfl))
-
-private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
-    List (String × L) :=
-  shaped.flatMap fun (x,c) =>
-    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
 
 private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
     (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst).Nodup)
@@ -554,10 +559,7 @@ open Lean Meta in
 private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : MetaM Expr := do
   let field (name : Name) := do
     let value ← instantiateMVars (← mkAppM name #[summary])
-    if name != ``JoinSummary.entry then return ← normalizeCoreData value
-    let .ok value := Kernel.whnf (← getEnv) (← getLCtx) value
-      | throwError "cannot reduce the join entry state"
-    return value
+    normalizeCoreData value
   let listed ← field ``JoinSummary.listed
   let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
   let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty

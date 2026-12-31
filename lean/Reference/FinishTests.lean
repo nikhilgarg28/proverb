@@ -116,6 +116,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "values.local" => ["initialized local","assignment permitted","place availability"].contains part
         | "values.open.use" => part == "initialized field"
         | "values.open.assign" => part == "moved field destination"
+        | "core.check.hold.exit" => part == "holds at exit"
         | "values.open.borrowed" => part == "borrowed parameters restored"
         | "values.open.close" => part == "whole place"
         | "ops.loop" => part == "loop target" || part == "loop writes"

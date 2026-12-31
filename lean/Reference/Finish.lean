@@ -46,7 +46,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .integer .. | .annotated .. => none
-  | .unit => some .unit
+  | .unit | .proveField .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s => some (.int n s)
@@ -171,6 +171,7 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .applied f x => .applied f (name x)
   | .passing f ms xs => .passing f ms (renameArgs name xs)
   | .callValue f a => .callValue f (a.rename name)
+  | .proveField x f n => .proveField (name x) f n
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
   | .record t fs => .record t (renameFields name fs)
@@ -288,6 +289,7 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
+        | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32)
         | .bound x _ => word x
         | .apart x y | .lt x y => word x && word y)]}
     | _ => {}
@@ -547,10 +549,12 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
       | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     unless ms.length == xs.length do return ← RuleSite.modelError .typing p "argument count"
     typeArgs w env p (h.params.map (·.2.2)) xs
-    let result ← typeCall w p f (ms.zip (xs.map (atomType w env)))
-    unless h.finalEquals.isEmpty && result == .unit do
-      return ← .blocked (atType p "fn.contract.final") "borrowed call with result or postconditions"
-    return result
+    let args := ms.zip (xs.map (atomType w env))
+    typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  | .proveField x f n =>
+    typeCheck p {here with node := .expect (atomType w env (.field x f)) (some (.int 32 false))} ["type agreement"]
+    typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
+    return .unit
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
   | .record t fs =>
     let some decl := w.records.lookup t
@@ -973,8 +977,13 @@ def representableLengths : Ty → Bool
   | .array elem n => decide (n < 2^64) && representableLengths elem
   | _ => true
 
+def Header.validFinals (h : Header) : Bool :=
+  h.finalEquals.all (fun (x,y) =>
+      h.params.lookup x == some (.mut,.int 32 false) &&
+      (h.params.lookup y).any (·.2 == .int 32 false))
+
 def functionHeader (h : Header) : Build Unit :=
-  if h.finalEquals.isEmpty then pure ()
+  if h.validFinals then pure ()
   else .blocked (atType "declarations" "fn.contract.final") "function gives outside fragment"
 
 def dropHeader (h : Header) : Build Unit :=
@@ -1044,6 +1053,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .proveField x f i, .proveField y g j => x == y && f == g && i == j
   | .element x i, .element y j => x == y && i == j
   | _, _ => false
 

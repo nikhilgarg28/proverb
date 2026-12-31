@@ -1,5 +1,29 @@
-struct G { n: u32 }
-impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
-struct P { a: G, b: G }
-fn eat(g: G) {} fn mk(n: u32) -> G { G { n: n } }
-fn f(p: &mut P) { eat(p.a); p.a = mk(1); }
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn eat(g: G) {}
+
+fn mk(n: u32) -> G {
+    G { n: n }
+}
+
+fn f(p: &mut P) {
+    eat(p.a);
+    p.a = mk(1);
+}
