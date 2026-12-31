@@ -250,7 +250,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
             if request.locked {
                 "Cargo cannot resolve the Rust crates with this Proverb.lock, and --locked forbids a change"
             } else {
-                "Cargo cannot resolve the Rust crates of this program".into()
+                "Cargo cannot resolve the Rust crates of this program"
             },
         );
         failure.help = String::from_utf8_lossy(&output.stderr).trim().into();
