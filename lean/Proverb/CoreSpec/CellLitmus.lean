@@ -114,8 +114,44 @@ def exchangeBody (t : Ty) (v : Operand KTm KTy) : S :=
   let_ "old" t (.use (match v with | .copy _ => .copy (loc "h") | _ => .move (loc "h"))) <|
   (match v with | .copy _ => fun s => .clear (loc "h") s | _ => id : S → S) <| .assign (loc "h") (.use v) <| .release "h" [] <| .ret (match v with | .copy _ => .copy (loc "old") | _ => .move (loc "old")) []
 
+/-- `trait Put { fn put_both(t: &Self); }`, implemented for a tuple of two
+cells, whose first gets 9, and `trait Visit { fn go<U: Put>(t: &U); }`,
+implemented for `u8` by `fn visit<U: Put>(t: &U) { U::put_both(t) }`. -/
+def both : Ty := .tuple [content u32, content u32]
+def putTrait : TraitDecl :=
+  { name := "Put", interface := .lam (.sort 1) boolTy
+    members := [("put_both", { params := [("t", .shr, .param "Self")], ret := .owned unit })] }
+def putImpl : Impl :=
+  { name := "put_two", ty := both, trait := "Put", witness := star, members := [("put_both", "put_first")] }
+def putFirstBody : S :=
+  let_ "s" unit (call "put_u32" [] [.shr (.field (loc "t") "0"), .val (GenericRunLitmus.int 9 32 false)]) <|
+  .ret (.const .unit) []
+def visitSig : Sg :=
+  { typeParams := [{ name := "U", bounds := ["Put"] }], params := [("t", .shr, .param "U")], ret := .owned unit }
+def visitBody : S :=
+  let_ "s" unit (.call { callee := .member "Put" [.param "U"] "put_both", evidence := [.bound (.param "U") 0 []] }
+    [.shr (loc "t")] [] [] []) <|
+  .ret (.const .unit) []
+def visitTrait : TraitDecl :=
+  { name := "Visit", interface := .lam (.sort 1) boolTy, members := [("go", visitSig)] }
+def visitImpl : Impl :=
+  { name := "visit_u8", ty := u8, trait := "Visit", witness := star, members := [("go", "visit")] }
+/-- `fn through<X: Visit>(a: &Content<u32>, b: &Content<u32>) { X::go((a, b)) }`:
+the member takes the address of one tuple, and the two cells are at two
+places, so the call isn't made through the table. -/
+def throughSig : Sg :=
+  { typeParams := [{ name := "X", bounds := ["Visit"] }]
+    params := [("a", .shr, content u32), ("b", .shr, content u32)], ret := .owned unit }
+def throughBody : S :=
+  let_ "s" unit (.call { callee := .member "Visit" [.param "X"] "go", types := [both]
+                         evidence := [.bound (.param "X") 0 [], .impl "put_two" [] [] []] }
+    [.shrs [loc "a", loc "b"]] [] [] []) <|
+  .ret (.const .unit) []
+
 def helpers : List (String × Sg × S) :=
-  [("put", putSig T [{ name := "T" }], putBody T (.move (loc "v"))), ("put_u32", putSig u32, putBody u32 (.copy (loc "v"))),
+  [("put_first", { params := [("t", .shr, both)], ret := .owned unit }, putFirstBody),
+   ("visit", visitSig, visitBody), ("through", throughSig, throughBody),
+   ("put", putSig T [{ name := "T" }], putBody T (.move (loc "v"))), ("put_u32", putSig u32, putBody u32 (.copy (loc "v"))),
    ("put_in", putInSig, putInBody), ("rewrap", rewrapSig, rewrapBody), ("optional", optionalSig, optionalBody),
    ("exchange", exchangeSig T [{ name := "T" }], exchangeBody T (.move (loc "v"))),
    ("exchange_u32", exchangeSig u32, exchangeBody u32 (.copy (loc "v")))]
@@ -149,6 +185,11 @@ def runs : List (String × Ty × S × Int) := [
   ("a cell written behind a shared borrow by generic code", u32,
     newU32 "c" 7 <| let_ "u" unit (call "put" [u32] [.shr (loc "c"), u32c 9]) <|
     takeOut u32 <| .ret (.copy (loc "x")) [], 9),
+  ("two cells lent in a tuple to a member called through a bound", u32,
+    newU32 "c" 7 <| newU32 "d" 8 <|
+    let_ "u" unit (.call { callee := .fn "through", types := [u8], evidence := [.impl "visit_u8" [] [] []] }
+      [.shr (loc "c"), .shr (loc "d")] [] [] []) <|
+    takeOut u32 <| .ret (.copy (loc "x")) [], 9),
   ("a cell in a struct written behind a shared borrow", u32,
     newU32 "c" 7 <|
     let_ "b" beside (.struct beside [("tag", GenericRunLitmus.int 1 32 false), ("c", .move (loc "c"))] []) <|
@@ -178,6 +219,8 @@ def runProgram (base : Program) (R : Ty) (body : S) : Program :=
   let P := MemRunLitmus.program base u32 R body
   { P with
     structs := P.structs ++ [contentDecl, besideDecl]
+    traits := P.traits ++ [putTrait, visitTrait]
+    impls := P.impls ++ [putImpl, visitImpl]
     fns := ("add32", { params := [("a", .val, u32), ("b", .val, u32)], ret := .owned u32, intrinsic := some (.arith .add .wrapping) }) :: opFns ++ helpers.map (fun (n, g, _) => (n, g)) ++ P.fns
     bodies := helpers.map (fun (n, _, b) => (n, b)) ++ P.bodies }
 

@@ -1,0 +1,28 @@
+//~ question: Does a bound of an associated type hold at every value of the type's own parameter?
+//~ spec: gen.assoc
+
+use foundation::logical::Nat;
+
+trait Ranked { fn rank(&self) -> u32; }
+
+#[derive(Copy)]
+struct Mark<n: Nat> { v: u32 }
+
+impl<n: Nat> Ranked for Mark<n> { fn rank(&self) -> u32 { self.v } }
+
+trait Family { type At<n: Nat>: Copy + Ranked; }
+
+struct Marks {}
+impl Family for Marks { type At<n: Nat> = Mark<n>; }
+
+fn show<T: Ranked>(x: &T) -> u32 { x.rank() }
+
+fn twice<F: Family, n: Nat>(x: &F::At<n>) -> u32 {
+    let y = x;
+    show(&x).wrapping_add(show(&y))
+}
+
+fn main() -> u32 {
+    let a: Mark<3> = Mark { v: 21 };
+    twice<Marks, 3>(&a)
+}

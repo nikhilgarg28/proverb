@@ -6,7 +6,7 @@ use std::task::{sleep_at, wake_every, wake_first};
 struct Atomic<T: Atom + Copy> {
     cell: PrimitiveCell<T>,
     i: CellId,
-    is: @(cell.id() === i),
+    is: @(snap!(cell).id() === i),
     right: AtomicRight<i, Free>,
 }
 

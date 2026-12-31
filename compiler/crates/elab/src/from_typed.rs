@@ -1143,11 +1143,12 @@ pub const DROP: &str = "$drop";
 const PLACED: &str = "$data$";
 
 /// `drop<T>(x: T)`, the primitive that ends a value of a type parameter by
-/// the drop its class provides.
+/// the drop its class provides. It exists for a type of any level, as a value
+/// that holds a record of typed memory ends too, and it states nothing.
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
-            any_level: false,
+            any_level: true,
             name: "T".into(),
             r#const: false,
             bounds: vec![],
@@ -2863,13 +2864,16 @@ impl<'a> DeclarationIndex<'a> {
 
     /// The logic fns in rounds, each after those it names, but for a cycle's:
     /// it is in the first round after theirs. The order within a round
-    /// depends on the names alone.
+    /// depends on the names alone. The laws that derives write are last: each
+    /// is written from the definition of its relation, which it names only
+    /// through the trait.
     fn dependency_rounds(&self) -> Vec<Vec<(&'a t::TypedDecl, &'a t::FnDecl)>> {
         let index = &self.logic;
         let mut seen = vec![false; self.functions.len()];
         // the round of each fn all of whose uses have been visited
         let mut round = vec![None; self.functions.len()];
-        let mut out = vec![];
+        let mut out: Vec<Vec<_>> = vec![];
+        let mut laws = vec![];
         let mut stack = Vec::new();
         for &root in index.values() {
             if seen[root] {
@@ -2881,6 +2885,11 @@ impl<'a> DeclarationIndex<'a> {
             while let Some((i, next, at)) = stack.last_mut() {
                 let (d, f) = self.functions[*i];
                 let Some(p) = d.paths.get(*next) else {
+                    if derived::is_law(d, f) {
+                        laws.push((d, f));
+                        stack.pop();
+                        continue;
+                    }
                     if out.len() <= *at {
                         out.resize_with(*at + 1, Vec::new);
                     }
@@ -2904,6 +2913,7 @@ impl<'a> DeclarationIndex<'a> {
                 *next += 1;
             }
         }
+        out.push(laws);
         out
     }
 }
@@ -3741,11 +3751,31 @@ fn elaborate_with_reads(
             let mut pending: Vec<_> = signature.into_iter().map(later).collect();
             // a decider written from the body reads it with its proofs found
             let decided = f.decidable == Some(t::Decidable::Body);
-            if !def.holes.is_empty() || def.fuel.is_some() || decided {
-                pending.push(later((name, def)));
-                return Ok(Elaborated::Definitions(vec![], pending));
+            // what the value of a derive's member uses
+            let mut out = vec![];
+            for (name, ty, value) in def.derived.iter().flat_map(|d| &d.parts) {
+                let lower = |t: &c::TmTree| {
+                    c::tree::lower_closed(t).or_else(|_| {
+                        unsupported(d.node, "a logic fn the proof checker does not represent")
+                    })
+                };
+                out.push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
+                    name: name.clone(),
+                    r#type: lower(ty)?,
+                    value: lower(value)?,
+                    opaque_body: false,
+                });
             }
-            let (opaque, derived) = (def.opaque, &def.derived);
+            // A derive's proofs leave nothing to the search, but they take the
+            // kernel as long as those that do. So they are checked with them,
+            // side by side.
+            let proof = def.derived.as_ref().is_some_and(|d| d.shape.is_none());
+            if !def.holes.is_empty() || def.fuel.is_some() || decided || proof {
+                pending.push(later((name, def)));
+                return Ok(Elaborated::Definitions(out, pending));
+            }
+            let opaque = def.opaque;
             let lower = |st: &mut Store, t: &SharedTm| {
                 t.lowered(st, env.type_decls()).or_else(|_| {
                     unsupported(d.node, "a logic fn the proof checker does not represent")
@@ -3759,32 +3789,14 @@ fn elaborate_with_reads(
                 value,
                 opaque_body: opaque,
             };
-            if let Some(derived) = derived {
-                let lower = |t: &c::TmTree| {
-                    c::tree::lower_closed(t).or_else(|_| {
-                        unsupported(d.node, "a logic fn the proof checker does not represent")
-                    })
-                };
-                let mut out = vec![];
-                for (name, ty, value) in &derived.parts {
-                    out.push(proverb_core::proof_kernel::Definition {
-                        level_params: 0,
-                        name: name.clone(),
-                        r#type: lower(ty)?,
-                        value: lower(value)?,
-                        opaque_body: false,
-                    });
-                }
-                out.push(definition);
-                return Ok(Elaborated::Definitions(out, pending));
-            }
             if opaque && env.source_logic.get(&definition.name) == Some(&true) {
                 let ds = def
                     .with_equation(env, &definition)
                     .or_else(|_| unsupported(d.node, "the equation of this logic fn"))?;
                 return Ok(Elaborated::Definitions(ds, pending));
             }
-            Ok(Elaborated::Definitions(vec![definition], pending))
+            out.push(definition);
+            Ok(Elaborated::Definitions(out, pending))
         }
         t::DeclKind::Static { ty, mutable, init } => {
             let mut placed = Vec::new();
@@ -6547,7 +6559,8 @@ fn fill_definitions(
         let entries = entries.chain(sig.gives.iter_mut().map(|(_, a)| a));
         for (entry, filled) in entries.zip(found) {
             if let (c::LogicalTy::Ty { r#type }, Some(filled)) = (entry, filled) {
-                *r#type = c::tree::id(st, &filled);
+                let id = filled.intern(st).expect("a stored term is copied");
+                *r#type = c::terms::TmId(id);
             }
         }
     }
@@ -7221,12 +7234,13 @@ fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
 /// entries before it as facts; each `gives` entry's also with every
 /// `needs` entry, the result and each `&mut` parameter's final value,
 /// except in an accessor's entry that names no final value.
-/// The answer has each entry of `needs`, then of `gives`, that had holes.
+/// The answer has each entry of `needs`, then of `gives`, that had holes, in
+/// a store of its own: `st` may be a worker's.
 fn fill_sig(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     sig: &c::FnSig,
-) -> Result<Vec<Option<c::TmTree>>, holes::Unfilled> {
+) -> Result<Vec<Option<SharedTm>>, holes::Unfilled> {
     let mut l: Vec<(String, c::LogicalTy)> = sig.generic.clone();
     for (x, (_, ty)) in &sig.params {
         l.push((x.clone(), k.snap(st, ty)));
@@ -7239,7 +7253,8 @@ fn fill_sig(
             && st.info(r#type.0).has_hole()
         {
             *r#type = holes::fill_in(k, st, l, *r#type)?;
-            found = Some(c::tree::tree(st, *r#type));
+            // a proof shares its parts, which a tree would write out each
+            found = SharedTm::alone(st, r#type.0);
         }
         out.push(found);
         l.push((x.to_owned(), a));
@@ -10261,6 +10276,7 @@ enum Frame {
         p: c::Place,
         v: String,
         proof: c::Tm,
+        h: String,
     },
     /// Move a union whose variant is fixed into its payload's locals
     /// (`core.check.select`, by value).
@@ -10558,8 +10574,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
-                Frame::Select { p, v, proof } => {
-                    (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
+                Frame::Select { p, v, proof, h } => {
+                    let select = c::Stmt::Select {
+                        p,
+                        v,
+                        proof,
+                        h,
+                        rest,
+                    };
+                    (select, vec![], chain)
                 }
                 Frame::SelectVal {
                     o,
@@ -23794,8 +23817,8 @@ impl<'a> Body<'a> {
         let proof = self.id(&c::TmTree::Hole { id });
         let at = mem::replace(&mut self.at, col.pat.node);
         // A `Copy` union is copied out where no pattern names a part of its
-        // place: `select` by value tells what the value is, `select` of a
-        // place only that its payload can be used.
+        // place. `select` tells what the value is either way, by value and
+        // of a place (`core.check.select`).
         let copied = self.copy(&ty);
         let named =
             |row: &Row<'_>| (row.cols.iter()).any(|c| c.place == col.place && binds_alias(c.pat));
@@ -23830,10 +23853,12 @@ impl<'a> Body<'a> {
                 x: binds[i].clone(),
             })?
         } else {
+            let h = self.fresh("h");
             self.push(Frame::Select {
                 p: col.place.clone(),
                 v: v.clone(),
                 proof,
+                h,
             });
             self.specialize(&rows, col, &v, n, |i| payload_place(&col.place, &v, i))?
         };
