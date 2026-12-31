@@ -137,7 +137,7 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
             s: s.clone(),
             t: t.clone(),
             r: r.clone(),
-            u: *u,
+            u: u.clone(),
             arms: arms.iter().map(|arm| without(arm, drop)).collect(),
         },
         // a mark stands under no other form

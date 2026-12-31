@@ -1,0 +1,28 @@
+error[P0129]: `Some` is written `Some<|S: B| -> Body>`
+ --> app/main.prvb:4:17
+  |
+4 | pub fn bare(_x: Some, _y: Any) {}
+  |                 ^^^^ no type argument
+help: name each hidden type with its bounds between the bars, then give the body after `->`
+
+error[P0129]: `Any` is written `Any<|S: B| -> Body>`
+ --> app/main.prvb:4:27
+  |
+4 | pub fn bare(_x: Some, _y: Any) {}
+  |                           ^^^ no type argument
+help: name each hidden type with its bounds between the bars, then give the body after `->`
+
+error[P0129]: `Hidden` is written `Hidden<|S: B| -> Body>`
+ --> app/main.prvb:5:26
+  |
+5 | pub fn nested(_x: Option<Hidden>, _y: any::Some) {}
+  |                          ^^^^^^ no type argument
+help: name each hidden type with its bounds between the bars, then give the body after `->`
+
+error[P0129]: `Some` is written `Some<|S: B| -> Body>`
+ --> app/main.prvb:5:44
+  |
+5 | pub fn nested(_x: Option<Hidden>, _y: any::Some) {}
+  |                                            ^^^^ no type argument
+help: name each hidden type with its bounds between the bars, then give the body after `->`
+

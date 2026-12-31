@@ -965,11 +965,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// Only the positions that affect Discard carry an opaque obligation.
+    /// In particular a pointer to a linear witness is still discardable.
+    pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            Kind::Opaque(f, k, _) => {
+                self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
+            }
+            Kind::Param(i) => {
+                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
+            }
+            Kind::Associated(id, member, l, _) => {
+                let mut receiver = self.tys.list(l).first().copied();
+                while let Some(t) = receiver {
+                    match self.kind(t) {
+                        Kind::Associated(_, _, args, _) => {
+                            receiver = self.tys.list(args).first().copied()
+                        }
+                        Kind::Opaque(..) | Kind::Param(_) => {
+                            if let Kind::Param(i) = self.kind(t)
+                                && self.local_witness(i).is_none()
+                            {
+                                return false;
+                            }
+                            return self.cx.sigs.traits.get(&id).is_some_and(|tr| {
+                                tr.associated
+                                    .iter()
+                                    .any(|a| a.token == member && !a.discard)
+                            });
+                        }
+                        _ => return false,
+                    }
+                }
+                false
+            }
+            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
+            Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                a.generics
+                    .iter()
+                    .zip(self.tys.list(l))
+                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
+            }),
+            _ => false,
+        }
+    }
+
     /// Whether values of `ty` must be used exactly once: nothing lets one
     /// go (`values.drop.discard`).
     pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
         let ty = self.final_type(ty);
-        ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
+        self.opaque_linear(ty)
+            || ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.

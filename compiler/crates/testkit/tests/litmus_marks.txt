@@ -600,6 +600,8 @@ logic-index-field/matches-element-field.reject.prvb:14 P0312: reported
 logic-index-field/nested-field.reject.prvb:10 P0312: reported
 logic-index-field/variable-index.reject.prvb:11 P0312: reported
 logic-index-field/written-model.reject.prvb:18 P0312: reported
+logic-index-list/element-after-writes.reject.prvb:10 P0312: reported
+logic-index-list/element-of-a-large-array.reject.prvb:9 P0312: reported
 logic-kept/backedge-template.reject.prvb:28 P0312: reported
 logic-kept/generic-kept-loops-stale-variant-2.reject.prvb:25 P0312: reported
 logic-kept/generic-kept-loops-stale-variant-3.reject.prvb:28 P0200: reported

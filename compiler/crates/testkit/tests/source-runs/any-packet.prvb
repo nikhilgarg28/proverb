@@ -1,0 +1,96 @@
+//~ exit 42
+pub trait Format {
+    fn decode(bits: u32) -> u32;
+}
+
+pub struct Raw {}
+pub struct LowByte {}
+
+impl Format for Raw {
+    fn decode(bits: u32) -> u32 { bits }
+}
+impl Format for LowByte {
+    fn decode(bits: u32) -> u32 { bits & 255u32 }
+}
+
+pub struct Packet<F: Format> { bits: u32 }
+pub fn packet<F: Format>(bits: u32) -> Packet<F> { Packet { bits } }
+pub fn decode<F: Format>(p: &Packet<F>) -> u32 { F::decode(p.bits) }
+
+pub type Message = Any<|F: Format| -> Packet<F>>;
+
+pub fn receive(low: bool, bits: u32) -> Message {
+    if low { Any(packet<LowByte>(bits)) }
+    else { Any(packet<Raw>(bits)) }
+}
+
+struct Marker<T> {}
+fn marker<T>() -> Marker<T> { Marker {} }
+fn dec<F: Format>(_m: Marker<F>, bits: u32) -> u32 { F::decode(bits) }
+
+pub fn read(m: &Message) -> u32 {
+    match &m { Any::<F>(p) => dec(marker<F>(), p.bits) }
+}
+
+fn update(m: &mut Message) {
+    let Any::<F>(p) = &mut m;
+    p.bits = F::decode(p.bits);
+}
+
+pub fn consume(m: Message) -> u32 {
+    let Any::<F>(Packet { bits }) = m;
+    F::decode(bits)
+}
+
+type Pair = Any<|F: Format| -> (Packet<F>, Packet<F>)>;
+fn pair() -> Pair {
+    Any((packet<LowByte>(298u32), packet<LowByte>(259u32)))
+}
+
+type Batch = Any<|F: Format| -> [Packet<F>; 2]>;
+fn batch() -> Batch {
+    Any([packet<LowByte>(298u32), packet<LowByte>(259u32)])
+}
+
+struct Envelope { message: Message }
+enum Slot { Full(Message), Empty }
+
+fn field(e: &Envelope) -> u32 {
+    let Any::<T>(p) = &e.message;
+    T::decode(p.bits)
+}
+
+fn change(e: &mut Envelope) {
+    let Any::<T>(p) = &mut e.message;
+    p.bits = T::decode(p.bits).wrapping_add(1u32);
+}
+
+fn slot(s: &Slot) -> u32 {
+    match &s {
+        Slot::Full(Any::<T>(p)) => T::decode(p.bits),
+        Slot::Empty => 0u32,
+    }
+}
+
+fn main() -> u32 {
+    let mut e = Envelope { message: receive(true, 297u32) };
+    if field(&e) != 41u32 { return 6u32; }
+    change(&mut e);
+    if field(&e) != 42u32 { return 7u32; }
+    if slot(&Slot::Full(receive(true, 298u32))) != 42u32 { return 8u32; }
+    if slot(&Slot::Empty) != 0u32 { return 9u32; }
+    let Any::<B>(packets) = batch();
+    if decode(&packets[0]) != 42u32 || decode(&packets[1]) != 3u32 { return 5u32; }
+    let messages = [receive(false, 258u32), receive(true, 258u32)];
+    if read(&messages[0]) != 258u32 || read(&messages[1]) != 2u32 { return 3u32; }
+    let Any::<F>(p) = pair();
+    if decode(&p.0) != 42u32 || decode(&p.1) != 3u32 { return 4u32; }
+    let a = receive(false, 258u32);
+    let mut b = receive(true, 258u32);
+    update(&mut b);
+    let x = read(&a);
+    let y = read(&b);
+    let u = consume(a);
+    let v = consume(b);
+    if x == 258u32 && y == 2u32 && u == x && v == y { 42u32 } else { 1u32 }
+}

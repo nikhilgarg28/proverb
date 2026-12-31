@@ -391,6 +391,27 @@ pub fn defines_quotient(d: &super::Definition) -> bool {
     QUOTIENTS.iter().any(|q| q.name == d.name && same(q))
 }
 
+/// The operations on lists that the kernel looks through to read an element
+/// (`Kernel::native_element`).
+pub const LIST_OPERATIONS: [&str; 5] = [
+    "List.get",
+    "List.modify",
+    "List.replicate",
+    "List.take",
+    "List.drop",
+];
+
+/// Whether `d` is the exported prelude's definition of one of
+/// [`LIST_OPERATIONS`].
+pub fn defines_list_operation(d: &super::Definition) -> bool {
+    LIST_OPERATIONS.contains(&d.name.as_str())
+        && (crate::chapter13::prelude().definitions.iter())
+            .find(|p| p.name == d.name)
+            .is_some_and(|p| {
+                p.level_params == d.level_params && p.r#type == d.r#type && p.value == d.value
+            })
+}
+
 static QUOTIENTS: std::sync::LazyLock<Vec<super::Definition>> =
     std::sync::LazyLock::new(define_quotients);
 
