@@ -1,5 +1,5 @@
---- std0/lifetime/api.prvb	2026-12-31 10:26:46
-+++ stdorg/lifetime/api.prvb	2026-12-31 11:56:37
+--- g/std0/lifetime/api.prvb	2026-12-31 10:26:46
++++ g/stdorg/lifetime/api.prvb	2026-12-31 11:56:37
 @@ -113,7 +113,7 @@
  impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
      #[attr(Lang { item: "ref_mut.deref_mut" })]

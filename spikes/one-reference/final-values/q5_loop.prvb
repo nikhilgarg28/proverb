@@ -1,0 +1,21 @@
+use std::lifetime::{Lifetime, RefMut, Alive, LastOf, begin, left, agree_at};
+struct E42<b: Lifetime> { o: Lifetime, s: @(o === b), v: Snap<u32>, l: LastOf<o, u32, v>, e: @(model!(v) === 42) }
+struct Writer<k: Lifetime> { o: Lifetime, buf: RefMut<k, u32>, count: u32 }
+impl<k: Lifetime> Writer<k> {
+  fn write(&mut self, n: u32) needs(&Alive<k>) gives(@(n === final!(self).buf), @(final!(self).o === self.o)) { self.buf.deref_mut() = n; let h: @(model!(self.buf) === n) = _; self.count = self.count.wrapping_add(1); }
+}
+fn go<k: Lifetime, a: Lifetime>(p: RefMut<k, u32>) -> E42<a> needs(&Alive<k>) {
+    let mut w: Writer<k> = Writer { o: a, buf: p, count: 0 };
+    let mut i = 0u32; let mut kept: @(w.o === a) = _;
+    while i < 3 { w.write(i); i = i.wrapping_add(1); kept = _; } w.write(42);
+    let Writer { o, buf, count: _ } = w; let h: @(model!(buf) === 42) = _; let same: @(o === a) = _;
+    let (v, l) = buf.done_of<{o}>(); E42 { o, s: same, v, l, e: _ }
+}
+fn f() -> u32 {
+  let mut x = 1u32;
+  let (a, ta) = begin(&x);
+  let ex = using<k> x.lend_mut() as p { go<k, a>(p) };
+  let (wx, lx) = left(&x, ta); let E42 { o, s, v, l, e } = ex; agree_at(&l, &lx);
+  let g: @(x === 42) = _; x
+}
+fn main() -> u32 { f() }

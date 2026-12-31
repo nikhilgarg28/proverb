@@ -25,6 +25,13 @@ Each borrow has an origin. `begin` makes it where the place is lent,
 | `q4_go` | A function returns a part, and the final value of the whole follows from it | accepted |
 | `q4_go_wrong`, `q4_go_wrong2` | A wrong value for the part, and for the rest | refused |
 | `q4_part` | `q4_go` with its caller | stops at P0300, a missing compiler feature |
+| `q5_loop` | A loop calls the method on each pass. The fact that the origin is unchanged is kept by the loop | accepted |
+| `q5_loop_value` | The same, and the value after the loop follows from what the loop keeps | accepted |
+| `q5_loop_nopromise`, `q5_loop_redirect`, `q5_loop_wrongvalue` | Without the promise, with a method that replaces the reference, and with a wrong value | refused |
+
+In the loops the program states the kept fact about the origin. The compiler
+would have to add it. A walk along a list, where each pass goes on with another
+reference, isn't tried.
 
 So one equation in a contract, `final!(self).o === self.o`, closes the gap for
 methods. Its source form is not decided.
