@@ -9019,7 +9019,26 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(l) => self.repeat_count(*l),
                     None => self.unknown(),
                 };
-                self.repeats.push((n.span(), elem, len));
+                // For a concrete length the elaborator constructs each
+                // fieldless union variant independently. A local of that
+                // same type or a constructor with a payload still copies.
+                let constructed = self.kind(len).number().is_some()
+                    && parts.first().is_some_and(|&value| {
+                        let value = unparen(value);
+                        let Some(Def::Variant(id, i)) = last_segment(value)
+                            .filter(|_| value.kind() == K::PathExpr)
+                            .and_then(|name| self.cx.reader.def(self.file, name.index()))
+                        else {
+                            return false;
+                        };
+                        self.cx.sigs.adts.get(&id).is_some_and(|adt| {
+                            adt.kind == AdtKind::Union
+                                && adt.variants[i as usize].payload.is_empty()
+                        })
+                    });
+                if !constructed {
+                    self.repeats.push((n.span(), elem, len));
+                }
                 self.mk(Kind::Array(elem, len))
             }
             K::CallExpr => self.call(n),
