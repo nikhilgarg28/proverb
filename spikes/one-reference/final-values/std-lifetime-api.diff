@@ -1,5 +1,5 @@
---- g/std0/lifetime/api.prvb	2026-12-31 10:26:46
-+++ g/stdorg/lifetime/api.prvb	2026-12-31 11:56:37
+--- pd/std/lifetime/api.prvb	2026-12-31 11:18:19
++++ g/stdorg/lifetime/api.prvb	2026-12-31 13:13:32
 @@ -113,7 +113,7 @@
  impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
      #[attr(Lang { item: "ref_mut.deref_mut" })]
@@ -9,7 +9,7 @@
  
      #[attr(Lang { item: "ref_mut.freeze" })]
      pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
-@@ -866,3 +866,49 @@
+@@ -866,3 +866,79 @@
      mid: usize,
  ) -> Option<(RefMut<k, [T]>, RefMut<k, [T]>)>
      needs(&Alive<k>);
@@ -59,3 +59,33 @@
 +pub trusted "Split, back again"
 +fn join_a<b: Lifetime, c: Lifetime, rest: Snap<u32>, v: Snap<u32>>(j: Join<b, c, rest>, l: &LastOf<c, u32, v>) -> (w: Snap<Two>, m: LastOf<b, Two, w>)
 +    gives(@(w.a === v), @(w.b === rest));
++
++// TRIAL 3. A walk along a list by exclusive references.
++#[derive(Phantom, Copy)]
++pub struct LastL<b: Lifetime, v: foundation::logical::List<Nat>> { _seal: () }
++// Turns the end of the borrow `c` into the end of `b`: what the walk has passed, newest first, goes back in front.
++#[derive(Phantom, Copy)]
++pub struct Chain<b: Lifetime, c: Lifetime, done: foundation::logical::List<Nat>> { _seal: () }
++// Stands for a `&'k mut List` of the origin `c`.
++pub struct Hand<k: Lifetime, c: Lifetime> { pub r: RefMut<k, u32> }
++pub logic fn onto(done: foundation::logical::List<Nat>, t: foundation::logical::List<Nat>) -> foundation::logical::List<Nat> { match done { foundation::logical::List::Nil => t, foundation::logical::List::Cons(h, p) => onto(p, foundation::logical::List::Cons(h, t)) } }
++pub struct Rest<k: Lifetime, c: Lifetime> { pub d: Lifetime, pub r: RefMut<k, u32>, pub t: Hand<k, d>, pub j: Opened<c, d> }
++// *Split* of a `Cons`, before its head is given up.
++#[derive(Phantom, Copy)]
++pub struct Opened<c: Lifetime, d: Lifetime> { _seal: () }
++pub trusted "TRIAL: Split at the variant the list has" fn at_end<k: Lifetime, c: Lifetime>(h: &Hand<k, c>) -> bool needs(&Alive<k>);
++pub trusted "TRIAL: Split of a Nil" fn open_nil<k: Lifetime, c: Lifetime>(h: Hand<k, c>) -> Ended<c> needs(&Alive<k>);
++pub trusted "TRIAL: Split of a Cons" fn open_cons<k: Lifetime, c: Lifetime>(h: Hand<k, c>) -> Rest<k, c> needs(&Alive<k>);
++pub trusted "TRIAL: Give up of the head, with the rule for the part and the chain so far"
++fn pass<k: Lifetime, b: Lifetime, c: Lifetime, d: Lifetime, done: foundation::logical::List<Nat>, n: Nat>(r: RefMut<k, u32>, j: Opened<c, d>, ch: Chain<b, c, done>) -> Chain<b, d, {front(n, done)}> needs(@(n === model!(r)));
++pub trusted "TRIAL: the chain at the end of the walk" fn close<b: Lifetime, c: Lifetime, done: foundation::logical::List<Nat>, t: foundation::logical::List<Nat>>(ch: Chain<b, c, done>, l: LastL<c, t>) -> LastL<b, {onto(done, t)}>;
++pub trusted "TRIAL: the chain at its start" fn start<b: Lifetime>() -> Begin<b>;
++
++pub logic fn onto_nil(t: foundation::logical::List<Nat>) -> @(onto(foundation::logical::List::Nil, t) === t) { prove!(onto(foundation::logical::List::Nil, t) === unfold!(onto(foundation::logical::List::Nil, t))) }
++pub logic fn onto_cons(h: Nat, p: foundation::logical::List<Nat>, t: foundation::logical::List<Nat>) -> @(onto(foundation::logical::List::Cons(h, p), t) === onto(p, foundation::logical::List::Cons(h, t))) { prove!(onto(foundation::logical::List::Cons(h, p), t) === unfold!(onto(foundation::logical::List::Cons(h, p), t))) }
++pub logic fn front(h: Nat, p: foundation::logical::List<Nat>) -> foundation::logical::List<Nat> { foundation::logical::List::Cons(h, p) }
++pub logic fn none() -> foundation::logical::List<Nat> { foundation::logical::List::Nil }
++pub logic fn front_is(h: Nat, p: foundation::logical::List<Nat>) -> @(front(h, p) === foundation::logical::List::Cons(h, p)) { prove!(front(h, p) === unfold!(front(h, p))) }
++pub logic fn none_is() -> @(none() === foundation::logical::List::Nil) { prove!(none() === unfold!(none())) }
++pub struct Ended<c: Lifetime> { pub v: foundation::logical::List<Nat>, pub l: LastL<c, v>, pub e: @(v === none()) }
++pub struct Begin<b: Lifetime> { pub done: foundation::logical::List<Nat>, pub ch: Chain<b, b, done>, pub e: @(done === none()) }

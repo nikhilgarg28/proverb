@@ -1,0 +1,33 @@
+use std::lifetime::{Lifetime, RefMut, Alive, LastL, Chain, Hand, Rest, at_end, open_nil, open_cons, pass, close, start, onto, onto_nil, onto_cons, front, none, front_is, none_is, Ended, Begin};
+use std::proof::Goal;
+use foundation::logical::{List, Nat, Snap};
+logic fn total(l: List<Nat>) -> Nat { match l { List::Nil => 0, List::Cons(h, p) => h + total(p) } }
+logic fn total_onto(done: List<Nat>, t: List<Nat>) -> @(total(onto(done, t)) === total(done) + total(t)) {
+    match done {
+        List::Nil => { let a: @(onto(List::Nil, t) === t) = onto_nil(t); let b: @(total(List::Nil) === 0) = prove!(total(List::Nil) === unfold!(total(List::Nil))); _ },
+        List::Cons(h, p) => { let ih = total_onto(p, List::Cons(h, t)); let a: @(onto(List::Cons(h, p), t) === onto(p, List::Cons(h, t))) = onto_cons(h, p, t); let b: @(total(List::Cons(h, p)) === h + total(p)) = prove!(total(List::Cons(h, p)) === unfold!(total(List::Cons(h, p)))); let c: @(total(List::Cons(h, t)) === h + total(t)) = prove!(total(List::Cons(h, t)) === unfold!(total(List::Cons(h, t)))); _ },
+    }
+}
+// Where the walk stands. The loop keeps this one value.
+struct Cur<k: Lifetime, b: Lifetime> { c: Lifetime, done: List<Nat>, h: Hand<k, c>, ch: Chain<b, c, done>, z: @(total(done) === 0) }
+struct Out<b: Lifetime> { v: List<Nat>, l: LastL<b, v>, z: @(total(v) === 0) }
+
+// for x in l.iter_mut() { *x = 0; }, by a cursor
+fn zero_all<k: Lifetime, b: Lifetime>(h: Hand<k, b>) -> Out<b> needs(&Alive<k>) {
+    let e0 = none_is(); let n0: @(total(List::Nil) === 0) = prove!(total(List::Nil) === unfold!(total(List::Nil))); let n1: @(total(none()) === 0) = _;
+    let mut cur: Cur<k, b> = { let Begin { done, ch, e } = start<b>(); Cur { c: b, done, h, ch, z: _ } };
+    while !at_end(&cur.h) {
+        let Cur { c, done, h, ch, z } = cur;
+        let m = open_cons(h);
+                let Rest { d, r: mut r, t, j } = m;
+                r.deref_mut() = 1; let w: @(model!(r) === 1) = _;
+                let q = pass<k, b, c, d, done, 1>(r, j, ch);
+                let s: @(total(List::Cons(1, done)) === 1 + total(done)) = prove!(total(List::Cons(1, done)) === unfold!(total(List::Cons(1, done))));
+                let f = front_is(1, done); let z2: @(total(front(1, done)) === 0) = _; cur = Cur { c: d, done: front(1, done), h: t, ch: q, z: z2 };
+    }
+    let Cur { c, done, h, ch, z } = cur;
+    let m = open_nil(h); let Ended { v, l, e } = m; let last = close(ch, l);
+    let s = total_onto(done, v); let tv: @(total(v) === 0) = _; let tz: @(total(onto(done, v)) === 0) = _;
+    Out { v: onto(done, v), l: last, z: tz }
+}
+fn main() -> u32 { 3 }

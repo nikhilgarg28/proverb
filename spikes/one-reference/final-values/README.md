@@ -28,10 +28,21 @@ Each borrow has an origin. `begin` makes it where the place is lent,
 | `q5_loop` | A loop calls the method on each pass. The fact that the origin is unchanged is kept by the loop | accepted |
 | `q5_loop_value` | The same, and the value after the loop follows from what the loop keeps | accepted |
 | `q5_loop_nopromise`, `q5_loop_redirect`, `q5_loop_wrongvalue` | Without the promise, with a method that replaces the reference, and with a wrong value | refused |
+| `w1_walk` | A walk along a list sets each element to 0. Each pass goes on with a reference of a new origin. The sum of the final list is known to be 0 | accepted |
+| `w1_wronghead`, `w1_wrongclaim` | The same but it writes 1, and with a wrong sum claimed | refused |
 
 In the loops the program states the kept fact about the origin. The compiler
-would have to add it. A walk along a list, where each pass goes on with another
-reference, isn't tried.
+would have to add it.
+
+In the walk, `Chain<b, c, done>` says how the end of the borrow `c` gives the end
+of the first borrow `b`: the elements in `done` go back in front, in reverse. The
+loop keeps one such value, and each pass makes the next. The list is stood in for
+by `Hand`, and splitting it into head and tail is trusted. A trusted function is
+called for each of the two variants, and nothing checks that the list has that
+variant. So the trial shows that the facts fit together through a loop. It
+doesn't show that the rules are sound. The program states the chain and the lemma
+about sums. A `return` of the result from inside the loop stops at P0907, a bug
+in the trial compiler, so the loop ends first.
 
 So one equation in a contract, `final!(self).o === self.o`, closes the gap for
 methods. Its source form is not decided.
