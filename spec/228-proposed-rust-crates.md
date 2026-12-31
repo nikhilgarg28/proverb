@@ -28,12 +28,16 @@ scripts and procedural macros of the crates when it builds them.
 r[rust.toolchain]
 Each release of Proverb names the one version of Rust that it uses. A build that needs a Rust crate downloads
 that version if Proverb doesn't have it yet, into a folder of Proverb's own. It uses no other installed Rust and
-changes none. A crate that asks for a newer Rust in its `rust-version` is an error. A build without Rust crates needs no Rust.
+changes none, except that the environment variable `PROVERB_RUST` may name an installed Rust of the same version. The Rust side is built for the
+program's target. A crate that asks for a newer Rust in its `rust-version` is an error. A build without Rust crates needs no Rust.
 
 r[rust.bridge]
 The bridge is made in the build directory and is made again when the crates or the names that the program uses
-change. It is no part of a package's source: nothing written into it is kept, and a program can't name its C functions. `proverb rust show <crate>` prints
-the declarations that Proverb code sees, and each item that is left out, with the reason.
+change. It is no part of a package's source: nothing written into it is kept, and a program can't name its C functions.
+
+`proverb cargo tree` and `proverb cargo update` run that command of Cargo on the program's Rust crates, with the
+arguments as Cargo takes them. After an update, `Proverb.lock` has what Cargo locked. `proverb bridge show <path>` prints the
+declarations that Proverb code sees of a Rust crate, module or item, and each item that is left out, with the reason.
 
 r[rust.names]
 In a package that lists Rust crates, `rust` is a module. It has one module for each crate in scope, by the key of its entry

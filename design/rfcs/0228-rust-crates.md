@@ -218,7 +218,7 @@ the name of no other dependency.
 3. It makes the **bridge** in the build directory, and has Cargo build it with the crates.
 
 Nobody edits the bridge or checks it in. An edit would be lost, and could make a lifetime wrong that rustc has checked. To change how
-something crosses, a program writes a wrapper in a Rust crate of its own. `proverb rust show regex` prints what Proverb code sees, and
+something crosses, a program writes a wrapper in a Rust crate of its own. `proverb bridge show regex` prints what Proverb code sees, and
 what was left out and why.
 
 Cargo runs build scripts and macros, which are code of the crates. Proverb's
@@ -232,8 +232,11 @@ rustc is needed twice: it compiles the crates, and the bridge asks its library a
 newer one have to wait for the next release.
 
 [Proverb downloads that version](../decisions/rust-crates-are-listed-in-the-manifest.md) at the first build that needs a Rust crate, into a folder of
-its own. The compiler, cargo and Rust's std take about 440 MB on disk on a Mac. A Rust that the user has installed is neither used nor
-changed.
+its own. The compiler, cargo and Rust's std take about 440 MB on disk on a Mac. A Rust that the user has installed isn't
+changed, and is used only if `PROVERB_RUST` names it, for a machine without network access.
+
+[Cargo's own commands](../decisions/cargo-commands-run-as-proverb-cargo.md) `tree` and `update` run as `proverb cargo tree` and `proverb cargo update`, on the
+crates of the program. The commands of the bridge are `proverb bridge`, since Cargo has none like them.
 
 ## Rules
 

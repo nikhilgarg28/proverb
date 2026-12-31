@@ -105,3 +105,9 @@ table `[rust]` with a folder. The RFC spells it `[dependencies.rust]` and `[dev-
 The build showed that `&mut [T]` can cross as a parameter for the call, which reading into a buffer needs, and that a method that
 returns `&str` or `&[T]` from `self` can be an ordinary borrowing method. `rust.types.slices` and `rust.references` say so now. A package that uses
 Rust crates needs `trusted` in the packages that depend on it, by the rule for all trusted code.
+
+### 2026-12-31, commands, targets and types of other crates
+
+Nikhil wants Cargo's own commands as `proverb cargo <cmd>`. The RFC now has `tree` and `update`, and `proverb bridge show` in place of
+`proverb rust show`. A type of a crate that no package lists crosses if a function of a listed crate returns it. The Rust side is built for the
+program's target, and `PROVERB_RUST` may name an installed Rust, for a machine without network access.
