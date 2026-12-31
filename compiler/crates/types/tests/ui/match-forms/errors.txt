@@ -181,6 +181,15 @@ error[P0245]: `b` is linear, and the pattern would drop it
     = a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped
 help: bind it and use it, or match by `&` to leave it in place
 
+error[P0245]: the `Ticket` is linear, and this by-value pattern ignores it
+   --> app/main.prvb:167:10
+    |
+167 |     let (_, n) = t;
+    |          ^ left unbound here
+    |
+    = a by-value pattern must bind linear parts even when they stay in the original value
+help: bind it and use it, or match by `&` to leave it in place
+
 error[P0245]: the `Ticket` is linear, and the pattern would drop it
    --> app/main.prvb:172:20
     |
