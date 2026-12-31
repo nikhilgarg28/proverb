@@ -2116,3 +2116,23 @@ fn main() {}
         "inner types",
     );
 }
+
+#[test]
+fn an_injective_setter_needs_a_start_in_its_range() {
+    let src = include_str!("coerce/setter.prvb");
+    runs::runs(src);
+    let wrong = src.replace("original.n, write", "snap!(0u32), write");
+    runs::refused(&wrong, "P0312", "cannot prove");
+    runs::refused(
+        r#"
+use foundation::mem::view_mut_from;
+fn edit(x: &mut u32) -> &mut u32 {
+    let old = snap!(x);
+    view_mut_from<u32, u32>(&mut x, old, |_v: Snap<u32>| old)
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove",
+    );
+}

@@ -95,6 +95,7 @@ def mutants(tmp):
         ("ImagePieces", "a.reads bs i ↔ x.admits", "a.reads bs 0 ↔ x.admits", "could not unify"),
         ("RecordProjection", "treatment f.ty ≠ .pure", "treatment f.ty = .data",
          "case cons.some.intact"),
+        ("WriteProjection", "s.one y z (src.exact _ _ h)", "rfl", "Type mismatch"),
         ("WriteProjection", "List.replicate (extent - off) .uninit",
          "List.replicate (extent - off) (.data 0)", "Application type mismatch"),
         ("WriteProjection", "right _ forward.read i", "right _ reverse.read i",

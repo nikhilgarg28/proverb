@@ -1376,16 +1376,20 @@ logic fn parts_edit<A: ?Discard, B: ?Discard>(post: Snap<A> -> Snap<B> -> Prop) 
 
 // Freeze the setter at the input. Its range is a closed domain for
 // this loan. Every replacement must have the same image in both
-// directions. The equation with read makes the setter injective.
+// directions. Only the initial value has to be in the range.
 logic fn whole_edit<A: ?Discard, B: ?Discard>(
     a: Snap<A>,
     post: Snap<A> -> Snap<B> -> Prop,
 ) -> Prop {
     layout_align<B>() === layout_align<A>()
         && (
-            exists |read: Snap<A> -> Snap<B>|
+            exists |start: Snap<B>|
                 exists |write: Snap<B> -> Snap<A>|
-                    write(read(a)) === a && (forall |y: Snap<B>| read(write(y)) === y)
+                    write(start) === a
+                        && (
+                            forall |y: Snap<B>|
+                                forall |z: Snap<B>| write(y) === write(z) ==> y === z
+                        )
                         && (forall |y: Snap<B>| reinterprets<B, A>(y, write(y)))
                         && (forall |y: Snap<B>| reinterprets<A, B>(write(y), y))
                         && (forall |x: Snap<A>| forall |y: Snap<B>| post(x)(y) <==> x === write(y))
@@ -1415,48 +1419,76 @@ logic fn structural_edit<A: ?Discard, B: ?Discard>(
 
 logic fn whole_lens<A: ?Discard, B: ?Discard>(
     a: Snap<A>,
-    read: Snap<A> -> Snap<B>,
+    start: Snap<B>,
     write: Snap<B> -> Snap<A>,
     aligned: @(layout_align<B>() === layout_align<A>()),
-    first: @(write(read(a)) === a),
-    again: @(forall |y: Snap<B>| read(write(y)) === y),
+    first: @(write(start) === a),
+    one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
     back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
     front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
 ) -> @(whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))) {
     let _same: @(forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === write(y)) = _;
     let _law: @(
-        exists |getter: Snap<A> -> Snap<B>|
+        exists |initial: Snap<B>|
             exists |setter: Snap<B> -> Snap<A>|
-                setter(getter(a)) === a && (forall |y: Snap<B>| getter(setter(y)) === y)
+                setter(initial) === a
+                    && (forall |y: Snap<B>| forall |z: Snap<B>| setter(y) === setter(z) ==> y === z)
                     && (forall |y: Snap<B>| reinterprets<B, A>(y, setter(y)))
                     && (forall |y: Snap<B>| reinterprets<A, B>(setter(y), y))
                     && (forall |x: Snap<A>| forall |y: Snap<B>| x === write(y) <==> x === setter(y))
-    ) = Exists::Witness(read) @ (Exists::Witness(write) @ _);
+    ) = Exists::Witness(start) @ (Exists::Witness(write) @ _);
     prove!(_) by |g: Goal| g.open(names!(whole_edit)).check()
 }
 
 logic fn whole_entry<A: ?Discard, B: ?Discard>(
     a: Snap<A>,
-    read: Snap<A> -> Snap<B>,
+    start: Snap<B>,
     write: Snap<B> -> Snap<A>,
-    first: @(write(read(a)) === a),
-    again: @(forall |y: Snap<B>| read(write(y)) === y),
+    first: @(write(start) === a),
+    one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
     front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
 ) -> @(
     layout_fits<A>()
         ==> layout_fits<B>()
             ==> request<B>(|y: Snap<B>| reinterprets<A, B>(a, y), |y: Snap<B>| a === write(y))
 ) {
-    let _h = subst(first, |x: Snap<A>| reinterprets<A, B>(x, read(a)), front(read(a)));
+    let _h = subst(first, |x: Snap<A>| reinterprets<A, B>(x, start), front(start));
     let _equal = logical::sym(first);
-    let _one: @(forall |y: Snap<B>| a === write(y) ==> read(a) === y) =
-        |y: Snap<B>| |h: @(a === write(y))| logical::trans(logical::congr(h, read), again(y));
+    let _one: @(forall |y: Snap<B>| a === write(y) ==> start === y) =
+        |y: Snap<B>| |h: @(a === write(y))| one(start)(y)(logical::trans(first, h));
     let here: @(
         exists |y: Snap<B>|
             reinterprets<A, B>(a, y) && a === write(y)
                 && (forall |z: Snap<B>| a === write(z) ==> y === z)
-    ) = Exists::Witness(read(a)) @ _;
+    ) = Exists::Witness(start) @ _;
     prove!(_) by |g: Goal| g.open(names!(request)).check()
+}
+
+pub fn view_mut_from<A: ?Discard, B: ?Discard>(
+    owner: &mut A,
+    start: Snap<B>,
+    write: Snap<B> -> Snap<A>,
+) -> (out: &mut B)
+    needs(
+        aligned: @(layout_align<B>() === layout_align<A>()),
+        first: @(write(start) === snap!(owner)),
+        one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z),
+        back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+        front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+    )
+    gives(
+        @(snap!(owner) === write(snap!(out))),
+        @(snap!(final!(owner)) === write(snap!(final!(out)))),
+    )
+{
+    let a = snap!(owner);
+    let law = whole_lens<A, B>(a, start, write, aligned, first, one, back, front);
+    let can: @(
+        parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y))
+            || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))
+    ) = Or::Right @ law;
+    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
+        # (can, whole_entry<A, B>(a, start, write, first, one, front))
 }
 
 pub fn view_mut_with<A: ?Discard, B: ?Discard>(
@@ -1476,14 +1508,12 @@ pub fn view_mut_with<A: ?Discard, B: ?Discard>(
         @(snap!(final!(owner)) === write(snap!(final!(out)))),
     )
 {
-    let a = snap!(owner);
-    let law = whole_lens<A, B>(a, read, write, aligned, first, again, back, front);
-    let can: @(
-        parts_edit<A, B>(|x: Snap<A>| |y: Snap<B>| x === write(y))
-            || whole_edit<A, B>(a, |x: Snap<A>| |y: Snap<B>| x === write(y))
-    ) = Or::Right @ law;
-    edit_image<A, B>(&mut owner, |x: Snap<A>| |y: Snap<B>| x === write(y))
-        # (can, whole_entry<A, B>(a, read, write, first, again, front))
+    let one: @(forall |y: Snap<B>| forall |z: Snap<B>| write(y) === write(z) ==> y === z) =
+        |y: Snap<B>| |z: Snap<B>| |h: @(write(y) === write(z))| trans(
+            sym(again(y)),
+            trans(congr(h, read), again(z)),
+        );
+    view_mut_from<A, B>(&mut owner, read(snap!(owner)), write) # (aligned, first, one, back, front)
 }
 
 logic fn parts_post<A: ?Discard, B: ?Discard>() -> @(

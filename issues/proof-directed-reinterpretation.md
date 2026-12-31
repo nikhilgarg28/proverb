@@ -1049,3 +1049,32 @@ a second move, erasing history through the reversible API, a shared
 loan, and a destructor. All 107 rejection fixtures matched. The
 selector still lives in elaboration. It does not establish the old
 opaque `same_parts` contract or replace the Core matcher.
+
+### 2026-12-31, an exclusive loan without a total getter
+
+`view_mut_from` takes a starting target snapshot and a setter fixed
+at entry. Writing that starting value must recover the original owner.
+Injectivity then gives uniqueness. Both directions of image evidence
+still quantify over every replacement, and the same alignment proof
+is required. The older `view_mut_with` derives injectivity by applying
+its getter to the two equal setter outputs. It uses the new API with
+the getter's initial result. The new operation alone cannot establish
+that a slot is full or open a protected part.
+
+In `WriteProjection`, `Setter.range` indexes the owner's reachable
+states by target values. Injectivity makes this an exact domain. The
+old lens proof applies within it. `Setter.place` keeps the read
+protocol and precomposes the original owner's write operation with
+the setter. `Setter.replace` then proves the machine replacement,
+including the returned holdings, raw steps and restored observation.
+This still assumes complete target coverage, byte agreement and
+transport in both directions. No default target or global getter
+is required. The production audit checked 115 theorems and rejected
+36 mutations.
+
+The counter example preserves the original epoch through two writes.
+It returned 42 on all three backends in both profiles. Its exported
+Core checked. A wrong initial value and a constant setter are both
+rejected with P0312. The conversion suite passed all 76 cases, the
+policy suite passed all six, and the repository check reported no
+errors and three existing warnings.

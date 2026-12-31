@@ -316,4 +316,86 @@ theorem Lens.replace (l : Lens src dst)
   rw [src.fixed,S.Vs.decode_ghost _ _ _ _ dec]
   exact dec
 
+/-- A setter fixed at loan entry. The source may have values outside
+the range, with no corresponding target, even when B is empty. The
+entry proof separately supplies a value in the range. -/
+structure Setter (src : Domain P S D lower caller A) (dst : Domain P S D lower caller B) where
+  put : B → A
+  one : ∀ y z, put y = put z → y = z
+  view : ∀ y, Transport (src.point (put y)) (dst.point y)
+  back : ∀ y, Transport (dst.point y) (src.point (put y))
+  align : S.Vs.align (lower src.ty) = S.Vs.align (lower dst.ty)
+  encode : ∀ y, S.Vs.encode (src.point (put y)).val = S.Vs.encode (dst.point y).val
+
+def Lens.freeze (l : Lens src dst) (x : A) : Setter src dst where
+  put := l.put x
+  one y z h := (l.putGet x y).symm.trans ((congrArg l.get h).trans (l.putGet x z))
+  view y := (l.restore x y).1
+  back y := by
+    have h := l.back (l.put x y)
+    rw [l.putGet] at h
+    exact h
+  align := l.align
+  encode y := (l.restore x y).2
+
+theorem Setter.unique (s : Setter src dst) (x : A) (start : B) (first : s.put start = x) :
+    ∃ y, s.put y = x ∧ ∀ z, s.put z = x → z = y :=
+  ⟨start, first, fun y h => s.one y start (h.trans first.symm)⟩
+
+/-- Index the owner by the reachable values only. The domain is exact
+because the setter is injective. There is no choice of a default B. -/
+def Setter.range (s : Setter src dst) : Domain P S D lower caller B where
+  ty := src.ty
+  point y := src.point (s.put y)
+  fixed y := src.fixed (s.put y)
+  exact y z h := s.one y z (src.exact _ _ h)
+
+def Setter.lens (s : Setter src dst) : Lens s.range dst where
+  get y := y
+  put _ z := z
+  getPut _ := rfl
+  putGet _ _ := rfl
+  putPut _ _ _ := rfl
+  view := s.view
+  back := s.back
+  align := s.align
+  encode := s.encode
+
+/-- Restrict only what can be written. The owner retains the same
+read protocol, readiness, stakes and machine address. -/
+def Setter.place (s : Setter src dst) {c : Nat} {a : Loc} {Q : Type}
+    (I : TypedPlaceMut S c (lower src.ty) a A Q) :
+    TypedPlaceMut S c (lower s.range.ty) a B Q where
+  read := I.read
+  repr y := I.repr (s.put y)
+  typed y := I.typed (s.put y)
+  set p y := I.set p (s.put y)
+  ready p y := I.ready p (s.put y)
+  result p y := I.result p (s.put y)
+  frame p y := I.frame p (s.put y)
+  write p y := I.write p (s.put y)
+
+theorem Setter.replace (s : Setter src dst)
+    (complete : ∀ v, S.Vs.hasTy v (lower dst.ty) → ∃ y, (dst.point y).val = v)
+    {a : Loc} {c : Nat} {Q : Type} (I : TypedPlaceMut S c (lower src.ty) a A Q)
+    (repr : ∀ x, I.repr x = (src.point x).val)
+    {w : World S} (inv : Inv S w) (p : Q) (ready : I.read.ready p)
+    (x : A) (atSource : I.read.value p ready = (src.point x).val)
+    (start : B) (first : s.put start = x)
+    (v : S.Vs.V) (valid : S.Vs.hasTy v (lower dst.ty))
+    (other : Holding S.F)
+    (own : w.own = join (I.read.stakes p) (join (S.gst (S.Vs.ghost v)) other)) :
+    ∃ y m bs mid, (dst.point y).val = v ∧
+      observe m (lower src.ty) a = some (src.point (s.put y)).val ∧
+      Inv S ⟨m, join (I.read.stakes (I.set p (s.put y)))
+        (join (S.gst (S.Vs.ghost (dst.point start).val)) other)⟩ ∧
+      (dst.point start).admits bs ∧
+      Raw.Step w.mem.raw (.read a.addr (S.Vs.size (lower dst.ty)) (S.Vs.align (lower dst.ty)))
+        (.bytes bs) mid ∧
+      Raw.Step mid (.write a.addr (S.Vs.encode v) (S.Vs.align (lower dst.ty))) .unit m.raw := by
+  subst x
+  obtain ⟨y,m,bs,mid,h,_,rest⟩ := s.lens.replace complete (s.place I)
+    (fun z => repr (s.put z)) inv p ready start atSource v valid other own
+  exact ⟨y,m,bs,mid,h,rest⟩
+
 end Proverb.CoreSpec.Kernel.Protection
