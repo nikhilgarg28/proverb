@@ -87,6 +87,44 @@ name-binding/widened-helper.reject.prvb: P0101
 ops-deref/deref-argument.reject.prvb: add_one
 ops-float/float-bits-round-trip.accept.prvb: bits_round_trip
 ops-union/union-unknown-variant.reject.prvb: Full
+partial/array-of-structs.accept.prvb: P0103 Partible Partial finish
+partial/array-of-structs.reject.prvb: P0103 Partible Partial finish
+partial/derive-on-enum.reject.prvb: P0103 Partible
+partial/derive-with-drop.reject.prvb: P0103 Partible
+partial/derive-with-enum-field.accept.prvb: P0103 Partible finish
+partial/derive-with-proof.reject.prvb: P0103 Partible
+partial/drop-array.accept.prvb: P0103 Partible Partial
+partial/drop-plain.accept.prvb: P0103 Slot
+partial/drop.accept.prvb: P0103 Partible std
+partial/drop.reject.prvb: P0103 Slot
+partial/finish-array.accept.prvb: P0103 Slot
+partial/finish-array.reject.prvb: P0103 Slot
+partial/finish-borrowed.accept.prvb: P0103 Partible finish_mut finish
+partial/finish-box.accept.prvb: P0103 Partible Partial finish_box
+partial/finish-empty.accept.prvb: P0103 Slot
+partial/finish-slice.accept.prvb: P0103 Slot len
+partial/finish.accept.prvb: P0103 Partible finish
+partial/finish.reject.prvb: P0103 Partible finish
+partial/generic.accept.prvb: P0103 Partible open finish
+partial/generic.reject.prvb: P0103 Partible finish
+partial/lookalike.reject.prvb: P0103 Partible Slot finish
+partial/nested.accept.prvb: P0103 Partible std finish
+partial/nested.reject.prvb: P0103 Partible
+partial/no-implementation.reject.prvb: P0103 open
+partial/open-borrowed.reject.prvb: P0103 Partible Partial
+partial/private-field.reject.prvb: P0103 Partible
+partial/repeat.accept.prvb: P0103 Slot
+partial/repeat.reject.prvb: P0103 Slot
+partial/slot-discard.accept.prvb: P0103 Slot
+partial/slot-discard.reject.prvb: P0103 Slot
+partial/slot-get-mut.accept.prvb: P0103 Slot
+partial/slot-in-slot.reject.prvb: P0103 Slot
+partial/slot-linear.reject.prvb: P0103 Slot
+partial/slot-size.accept.prvb: P0103 Slot
+partial/slot-written-twice.reject.prvb: P0103 Slot
+partial/slot.accept.prvb: P0103 Slot
+partial/slot.reject.prvb: P0103 Slot
+partial/tuple.reject.prvb: P0103 open
 perm-record/declared.reject.prvb: P0017
 perm-record/struct-with-indices.reject.prvb: P0017
 perm-struct/entry-fungible.accept.prvb: Fungible
