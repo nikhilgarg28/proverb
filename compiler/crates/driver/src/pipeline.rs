@@ -361,7 +361,12 @@ fn package_interface(
         let library = world.beside_std(proverb_resolve::FileId(i as u32));
         Ok::<_, Failure>(match library {
             true => Concern::default(),
-            false => Concern::of(file),
+            false => {
+                let mut concern = Concern::of(file);
+                // Rust's types say that the text and the slices are valid
+                concern.lends = crate::rust_bridge::is_made(Path::new(&file.path));
+                concern
+            }
         })
     })?;
     let concerns: Vec<_> = concerns.values().collect();
@@ -1340,6 +1345,11 @@ pub fn load_in(
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
+        if graph.units.iter().any(|unit| !unit.rust.is_empty())
+            && let Some(bridge) = &package.resolution.rust
+        {
+            link_arguments.extend(bridge.made()?.link_arguments.iter().cloned());
+        }
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() && options.cache {

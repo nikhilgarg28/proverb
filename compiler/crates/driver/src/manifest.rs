@@ -6,7 +6,7 @@ mod git_resolution;
 mod lockfile;
 mod patches;
 mod resolution;
-mod rust_crates;
+pub mod rust_crates;
 mod script;
 mod sources;
 mod workspace;
@@ -38,6 +38,8 @@ pub struct Selected {
     pub dependencies: Vec<Dependency>,
     pub features: Features,
     pub native: Vec<crate::native::Library>,
+    /// The Rust crates that it may use, by their names in Proverb.
+    pub rust: BTreeSet<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -542,7 +544,7 @@ fn select_inner(
     } else {
         lib.map(|t| (t, "lib", ""))
     };
-    let (dependencies, _) = dependencies(
+    let (dependencies, rust) = dependencies(
         &manifest,
         target,
         &configuration,
@@ -575,6 +577,7 @@ fn select_inner(
         own_library,
         dependencies,
         features,
+        rust: rust.iter().map(rust_crates::Entry::name).collect(),
     }))
 }
 

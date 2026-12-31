@@ -8,7 +8,7 @@
 use super::{Workspace, bad, table};
 use crate::pipeline::{Failure, Result};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +20,28 @@ pub const KEY: &str = "rust";
 /// The one version of Rust that this release of Proverb uses.
 pub const VERSION: &str = "1.101.0";
 
+/// What the bridge needs to know of the Rust crates of a program.
+pub struct Crates {
+    /// What Cargo's lock file holds, which `Proverb.lock` keeps.
+    pub lock: Table,
+    /// The folder of the Rust to use, and of what is made for Rust.
+    pub toolchain: PathBuf,
+    pub folder: PathBuf,
+    /// By name in Proverb. An entry is written as in a cargo manifest.
+    pub listed: BTreeMap<String, Listed>,
+    /// Every package that Cargo found, by the name of its library in Rust.
+    pub found: BTreeMap<String, Vec<Table>>,
+    /// The libraries that use Tokio, Tokio among them.
+    pub tokio: BTreeSet<String>,
+}
+
+pub struct Listed {
+    pub key: String,
+    pub value: Table,
+    /// Cargo's identity of the package.
+    package: String,
+}
+
 /// One entry, with its place in the manifest.
 #[derive(Clone, PartialEq)]
 pub struct Entry {
@@ -30,6 +52,13 @@ pub struct Entry {
     key: String,
     /// As Cargo reads it, with an absolute `path`.
     value: Table,
+}
+
+impl Entry {
+    /// The crate's name in Proverb.
+    pub fn name(&self) -> String {
+        self.key.replace('-', "_")
+    }
 }
 
 /// The table that holds an entry.
@@ -169,7 +198,7 @@ pub struct Request<'a> {
 
 /// Let Cargo choose the versions. Gives what its lock file holds, which
 /// `Proverb.lock` keeps, or nothing if no package lists a Rust crate.
-pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option<Table>> {
+pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option<Crates>> {
     if packages.iter().all(|package| package.entries.is_empty()) {
         return Ok(None);
     }
@@ -195,7 +224,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
         },
     }
 
-    let mut command = Command::new(&cargo);
+    let mut command = command(&cargo);
     command
         // Without a platform, Cargo downloads the crates of every platform.
         // The lock file has them all in either case.
@@ -206,15 +235,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
             "--filter-platform",
             &host,
         ])
-        .current_dir(&folder)
-        .env("RUSTC", cargo.with_file_name("rustc"));
-    for name in [
-        "RUSTUP_TOOLCHAIN",
-        "RUSTC_WRAPPER",
-        "RUSTC_WORKSPACE_WRAPPER",
-    ] {
-        command.env_remove(name);
-    }
+        .current_dir(&folder);
     for (flag, on) in [("--locked", request.locked), ("--offline", request.offline)] {
         if on {
             command.arg(flag);
@@ -237,13 +258,36 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     }
     let metadata: Json = serde_json::from_slice(&output.stdout)
         .map_err(|error| Failure::io(&cargo, format!("unreadable metadata: {error}")))?;
-    check(&metadata, &members)?;
+    let listed = check(&metadata, &members)?;
 
     let after = fs::read_to_string(&working).map_err(|error| Failure::io(&working, error))?;
-    let after = after
+    let lock = after
         .parse()
         .map_err(|error| Failure::io(&working, format!("unreadable lock file: {error}")))?;
-    Ok(Some(after))
+    let (found, tokio) = libraries(&metadata);
+    Ok(Some(Crates {
+        lock,
+        toolchain,
+        folder,
+        listed,
+        found,
+        tokio,
+    }))
+}
+
+/// Cargo, with the rustc beside it.
+pub fn command(cargo: &Path) -> Command {
+    let mut command = Command::new(cargo);
+    command.env("RUSTC", cargo.with_file_name("rustc"));
+    for name in [
+        "RUSTUP_TOOLCHAIN",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_TARGET_DIR",
+    ] {
+        command.env_remove(name);
+    }
+    command
 }
 
 /// The folder of Proverb's own Rust, and the platform that it runs on.
@@ -364,7 +408,9 @@ fn manifest(member: &Member<'_>) -> Table {
 }
 
 /// Every listed crate has a library, and works with this version of Rust.
-fn check(metadata: &Json, members: &[Member<'_>]) -> Result<()> {
+/// Gives them by their names in Proverb.
+fn check(metadata: &Json, members: &[Member<'_>]) -> Result<BTreeMap<String, Listed>> {
+    let mut listed = BTreeMap::new();
     let packages: BTreeMap<&str, &Json> = list(&metadata["packages"])
         .map(|package| (text(&package["id"]), package))
         .collect();
@@ -415,6 +461,7 @@ fn check(metadata: &Json, members: &[Member<'_>]) -> Result<()> {
                     ),
                 ));
             }
+            list_one(&mut listed, entry, found, member.manifest)?;
             let mut reached = BTreeSet::from([found]);
             let mut pending = vec![found];
             while let Some(id) = pending.pop() {
@@ -440,7 +487,114 @@ fn check(metadata: &Json, members: &[Member<'_>]) -> Result<()> {
             }
         }
     }
+    Ok(listed)
+}
+
+/// Packages that list a crate under one name share it, with the features that
+/// any of them asks for, as Cargo does it.
+fn list_one(
+    listed: &mut BTreeMap<String, Listed>,
+    entry: &Entry,
+    package: &str,
+    path: &Path,
+) -> Result<()> {
+    let new = Listed {
+        key: entry.key.clone(),
+        value: entry.value.clone(),
+        package: package.into(),
+    };
+    let known = match listed.entry(entry.name()) {
+        btree_map::Entry::Vacant(slot) => {
+            slot.insert(new);
+            return Ok(());
+        }
+        btree_map::Entry::Occupied(slot) => slot.into_mut(),
+    };
+    if known.package != new.package {
+        return Err(bad(
+            path,
+            format!(
+                "`{}` is another Rust crate, or another version of it, in another package of this \
+                 program, which the compiler doesn't support yet",
+                entry.key
+            ),
+        ));
+    }
+    let features = |of: &Table| {
+        let features = of.get("features").and_then(Value::as_array);
+        features.cloned().unwrap_or_default()
+    };
+    let mut all = features(&known.value);
+    for feature in features(&new.value) {
+        if !all.contains(&feature) {
+            all.push(feature);
+        }
+    }
+    known.value.insert("features".into(), all.into());
+    if new.value.get("default-features") != Some(&false.into()) {
+        known.value.remove("default-features");
+    }
     Ok(())
+}
+
+/// Every package, as an entry that names exactly it, by the name of its library.
+/// Also the libraries that use Tokio.
+fn libraries(metadata: &Json) -> (BTreeMap<String, Vec<Table>>, BTreeSet<String>) {
+    let mut found: BTreeMap<String, Vec<Table>> = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    for package in list(&metadata["packages"]) {
+        let library = list(&package["targets"])
+            .find(|target| list(&target["kind"]).any(|kind| kind == "lib" || kind == "rlib"));
+        let Some(library) = library else { continue };
+        let name = text(&library["name"]).replace('-', "_");
+        names.insert(text(&package["id"]), name.clone());
+        let mut entry = Table::from_iter([
+            ("package".to_string(), text(&package["name"]).into()),
+            ("default-features".to_string(), false.into()),
+        ]);
+        let mut set = |key: &str, value: &str| entry.insert(key.into(), value.into());
+        match package["source"].as_str() {
+            None => {
+                let manifest = Path::new(text(&package["manifest_path"]));
+                let folder = manifest.parent().unwrap_or(manifest);
+                set("path", &folder.to_string_lossy());
+            }
+            Some(source) => {
+                if let Some(git) = source.strip_prefix("git+") {
+                    let url = git.split('#').next().unwrap_or(git);
+                    let (url, at) = url.split_once('?').unwrap_or((url, ""));
+                    set("git", url);
+                    if let Some((kind, name)) = at.split_once('=') {
+                        set(kind, name);
+                    }
+                } else {
+                    set("version", &format!("={}", text(&package["version"])));
+                }
+            }
+        }
+        found.entry(name).or_default().push(entry);
+    }
+    // the packages that depend on Tokio, through others or not
+    let mut tokio: BTreeSet<&str> = names
+        .iter()
+        .filter_map(|(id, name)| (name == "tokio").then_some(*id))
+        .collect();
+    loop {
+        let more: Vec<_> = list(&metadata["resolve"]["nodes"])
+            .filter(|node| {
+                !tokio.contains(text(&node["id"]))
+                    && list(&node["deps"]).any(|dep| tokio.contains(text(&dep["pkg"])))
+            })
+            .map(|node| text(&node["id"]))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        tokio.extend(more);
+    }
+    let tokio = tokio.iter().filter_map(|id| names.get(id).cloned());
+    let tokio = tokio.collect();
+    (found, tokio)
 }
 
 /// Whether `needs`, such as `1.85`, is a newer version than ours.
@@ -459,7 +613,7 @@ fn text(value: &Json) -> &str {
 }
 
 /// Leaves a file alone that has the text already, so that Cargo sees no change.
-fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     if fs::read(path).is_ok_and(|old| old == bytes) {
         return Ok(());
     }

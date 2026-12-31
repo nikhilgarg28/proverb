@@ -16,6 +16,7 @@ mod native;
 mod package_graph;
 mod pipeline;
 mod restart;
+mod rust_bridge;
 mod session;
 mod sysroot;
 mod testing;

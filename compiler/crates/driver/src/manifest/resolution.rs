@@ -32,6 +32,8 @@ pub struct Resolution {
     selected_edges: BTreeMap<EdgeKey, PathBuf>,
     snapshots: BTreeMap<PathBuf, PathBuf>,
     versions: BTreeMap<PathBuf, String>,
+    /// The Rust crates, if some package lists one.
+    pub rust: Option<crate::rust_bridge::Bridge>,
 }
 
 struct Member {
@@ -368,7 +370,8 @@ impl Resolution {
                 refresh: options.refresh_sources,
             },
         )?;
-        let lock_update = lock.update(packages, cargo, options.locked)?;
+        let cargo_lock = cargo.as_ref().map(|crates| crates.lock.clone());
+        let lock_update = lock.update(packages, cargo_lock, options.locked)?;
         if publish {
             if let Some(edit) = edit {
                 edit.commit(&lock, lock_update.as_deref())?;
@@ -383,6 +386,11 @@ impl Resolution {
         let mut members = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
         let mut versions = BTreeMap::new();
+        let rust = cargo.map(|crates| {
+            let packages = graph.packages.iter();
+            let packages = packages.map(|(path, m)| (path.clone(), !m.rust.is_empty()));
+            crate::rust_bridge::Bridge::new(crates, packages.collect())
+        });
         for (path, metadata) in graph.packages {
             if let Some(version) = metadata.lock_record.version {
                 versions.insert(path.clone(), version);
@@ -408,6 +416,7 @@ impl Resolution {
             selected_edges,
             snapshots,
             versions,
+            rust,
         }))
     }
 
@@ -431,6 +440,12 @@ impl Resolution {
     }
 
     pub fn snapshot(&self, path: &Path) -> Option<&Path> {
+        // what the compiler makes is in no workspace of the program
+        if let Some(rust) = &self.rust
+            && path.starts_with(&rust.folder)
+        {
+            return Some(&rust.folder);
+        }
         self.snapshots.get(path).map(PathBuf::as_path)
     }
 

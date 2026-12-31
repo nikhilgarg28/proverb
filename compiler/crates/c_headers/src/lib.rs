@@ -131,6 +131,9 @@ pub struct Concern {
     blocks: Vec<u32>,
     /// Whether it has a declaration with the word `extern`.
     exports: bool,
+    /// Whether the compiler made the file for Rust crates. Only its functions
+    /// may return `&str` or `&[T]` (`rust.types.slices`).
+    pub lends: bool,
 }
 
 impl Concern {
@@ -210,6 +213,7 @@ pub fn probes(
                 items: &items,
                 values: &values,
                 file,
+                lends: concerns[index].lends,
                 uses: resolved.files[file.0 as usize]
                     .uses
                     .iter()
@@ -314,6 +318,8 @@ struct Writer<'a> {
     /// [`callback_values`]
     values: &'a CallbackValues,
     file: FileId,
+    /// [`Concern::lends`]
+    lends: bool,
     /// What each name of the file refers to, by its token.
     uses: HashMap<u32, proverb_resolve::Def>,
     text: String,
@@ -541,6 +547,27 @@ impl Writer<'_> {
             Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
             Part::Several => false,
         };
+        // The header has a struct for it, as one for an exported function does.
+        if self.lends && slots.len() > params + 1 {
+            let interner = &self.sigs.interner;
+            let named = match interner.global_kind(f.ret) {
+                Kind::Str => Some("Str".to_string()),
+                Kind::Slice(e) if f.ret_mode == Mode::Shr => match interner.global_kind(e) {
+                    Kind::Int(int) => Some(format!("Slice_{}", format!("{int:?}").to_lowercase())),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(c) = named {
+                slots.truncate(params);
+                slots.push(Slot {
+                    c,
+                    span: at,
+                    written: String::new(),
+                    role: Role::Exact,
+                });
+            }
+        }
         // Only an exported function returns these, in a struct that its
         // generated header declares (`foreign.borrow.result`, `foreign.result`).
         let refused = if slots.len() > params + 1 {
