@@ -977,7 +977,11 @@ rust.callbacks	outside the fragment
 rust.claims	outside the fragment
 rust.drop	outside the fragment
 rust.instances	outside the fragment
-rust.instances.more	outside the fragment
+rust.instances.clash	outside the fragment
+rust.instances.into	outside the fragment
+rust.instances.items	outside the fragment
+rust.instances.named	outside the fragment
+rust.instances.simple	outside the fragment
 rust.names	outside the fragment
 rust.never	outside the fragment
 rust.package	outside the fragment

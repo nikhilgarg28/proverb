@@ -1,0 +1,18 @@
+{
+  "question": "Does a stated permission hold for a type that the function's author does not know?",
+  "spec": [
+    "rust.instances.named"
+  ],
+  "rfc": "0232",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/rust/src/lib.rs": "pub trait Source { fn next(&mut self) -> u32; }\npub struct Counter { n: u32 }\n\nimpl Counter { pub fn new() -> Self { Counter { n: 6 } } }\nimpl Source for Counter { fn next(&mut self) -> u32 { self.n += 1; self.n } }\nimpl Source for u32 { fn next(&mut self) -> u32 { *self } }\n\n#[proverb::needs(why = \"only calls `next`\")]\npub fn pick<S: Source>(s: &mut S) -> u32 { s.next() }\n",
+    "app/src/main.prvb": "use rust::helpers::{Counter, pick_Counter};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn quiet(c: &mut Counter) -> u32 { pick_Counter(c) }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut c = Counter::new();\n    quiet(&mut c)\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Abort"
+  }
+}
