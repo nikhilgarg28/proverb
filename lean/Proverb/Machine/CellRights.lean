@@ -112,6 +112,69 @@ theorem apart (cellAt : Names V) {v : View V} {x y : Stake V} {r r' : Nat → Ri
   · cases ny
   · cases ny; exact rights_apart (hr i) rx ry
 
+/-! ### Cells inside a cell's content
+
+`Mutex<Atomic<u64>>`, say. A plain right also tells the content, as a claim to a location does, so parts of it agree
+on the names of the cells inside. `at` gives the name of a byte's cell and the byte's place in it. -/
+namespace Nested
+
+inductive Right (V : Values) where
+  | none
+  | plain (f : PFrac) (t : V.Ty) (s : Option V.V)
+  | atomic (f : PFrac)
+
+/-- What the two sides may have of one name at once. -/
+def Fit : Right V → Right V → Prop
+  | .none, _ | _, .none => True
+  | .plain f t s, .plain g t' s' => (f + g).q ≤ 1 ∧ t = t' ∧ s = s'
+  | .atomic f, .atomic g => (f + g).q ≤ 1
+  | _, _ => False
+
+abbrev Places (V : Values) := V.Ty → Option V.V → Nat → Option (Nat × Nat)
+
+/-- What the rights `r` allow at byte `o` of a value `s` that is borrowed with `&`. -/
+inductive Allows (at_ : Places V) (r : Nat → Right V) : V.Ty → Option V.V → Nat → Access → Prop
+  | outside {t s o} : at_ t s o = none → Allows at_ r t s o .read
+  | write {t s o i o' t' s'} : at_ t s o = some (i, o') → r i = .plain .one t' s' → Allows at_ r t s o .write
+  | atomic {t s o i o' f} : at_ t s o = some (i, o') → r i = .atomic f → Allows at_ r t s o .atomic
+  | inside {t s o i o' f t' s' a} : at_ t s o = some (i, o') → r i = .plain f t' s' →
+      Allows at_ r t' s' o' a → Allows at_ r t s o a
+
+theorem apart (at_ : Places V) {r r' : Nat → Right V} (hr : ∀ i, Fit (r i) (r' i)) {t s o a a'}
+    (hx : Allows at_ r t s o a) (hy : Allows at_ r' t s o a') : ¬ a.clash a' := by
+  induction hx with
+  | outside n =>
+    cases hy with
+    | outside _ => exact id
+    | write m _ => rw [n] at m; cases m
+    | atomic m _ => rw [n] at m; cases m
+    | inside m _ _ => rw [n] at m; cases m
+  | @write t s o i o' t' s' n e =>
+    have h := hr i
+    cases hy with
+    | outside m => rw [n] at m; cases m
+    | write m e' => rw [n] at m; cases m; rw [e, e'] at h; exact (one_alone _ h.1).elim
+    | atomic m e' => rw [n] at m; cases m; rw [e, e'] at h; exact h.elim
+    | inside m e' _ => rw [n] at m; cases m; rw [e, e'] at h; exact (one_alone _ h.1).elim
+  | @atomic t s o i o' f n e =>
+    have h := hr i
+    cases hy with
+    | outside m => rw [n] at m; cases m
+    | write m e' => rw [n] at m; cases m; rw [e, e'] at h; exact h.elim
+    | atomic _ _ => exact id
+    | inside m e' _ => rw [n] at m; cases m; rw [e, e'] at h; exact h.elim
+  | @inside t s o i o' f t' s' a n e _ ih =>
+    have h := hr i
+    cases hy with
+    | outside m => rw [n] at m; cases m
+    | write m e' =>
+      rw [n] at m; cases m; rw [e, e', Fit, PFrac.add_comm] at h; exact (one_alone _ h.1).elim
+    | atomic m e' => rw [n] at m; cases m; rw [e, e'] at h; exact h.elim
+    | inside m e' k =>
+      rw [n] at m; cases m; rw [e, e'] at h; obtain ⟨_, rfl, rfl⟩ := h; exact ih k
+
+end Nested
+
 /-! ### Without the name it breaks -/
 
 /-- If proofs saw nothing at all of a cell, the right to one cell would pass for that to another: here both cells of a
