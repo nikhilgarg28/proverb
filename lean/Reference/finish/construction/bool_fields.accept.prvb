@@ -1,0 +1,8 @@
+struct Flags {
+    first: bool,
+    second: bool,
+}
+
+fn flags(x: bool) -> Flags {
+    Flags { second: false, first: x }
+}

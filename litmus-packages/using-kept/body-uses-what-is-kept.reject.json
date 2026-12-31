@@ -1,0 +1,17 @@
+{
+  "question": "Can the body of a block use a permission that its start keeps for its end?",
+  "spec": [
+    "ops.using.kept"
+  ],
+  "rfc": "0215",
+  "issue": "issues/what-a-scope-keeps.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Dead, During, Lifetime};\nuse std::logical::ModelOf;\nuse std::marker::Phantom;\nuse std::perm::Fungible;\n\n#[derive(Phantom, !Discard)]\npub struct Pass { _seal: () }\nimpl Fungible for Pass { fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ } }\n\npub struct Gate { at: u32 }\n\nimpl During for Gate {\n    type Key = Lifetime;\n    type Inside<k: Lifetime> = u32;\n    type Body = ();\n    type Needs = ();\n    type NeedsMut = ();\n    type Holds = ();\n    type Kept = Pass;\n    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<u32>) -> Prop { true }\n    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<Pass>) -> Prop { true }\n    fn enter<k: Lifetime>(&self) -> (x: u32, kept: Pass)\n        needs(&Alive<k>, &(), &mut (), &mut ()) gives((), @(true), @(true))\n    { (self.at, Pass { _seal: () }) }\n    fn exit<k: Lifetime>(&self, kept: Pass)\n        needs((), @Dead(k), @(true), &(), &mut (), &mut ())\n    { let Pass { _seal: _ } = kept; }\n}\n\nfn wants() needs(&Pass) {}\nfn work(g: &Gate) { using g as _x { wants(); } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Pass"
+  }
+}

@@ -1,7 +1,8 @@
 # May a value change behind `&` inside a cell?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0217, accepted 2026-12-31
 - **Blocks:** `Atomic<T>` and `Mutex<T>` in their final form, LevelDB's skip list, C structs with atomics
 - **Rules:** `cell.primitive`, `cell.id`, `cell.right`, `cell.right.shared`, `cell.right.step`, `cell.right.frozen`,
   `cell.holds`, `cell.bytes`, `std.cell.atomic`, `std.cell.local`, `std.cell.lock`
@@ -12,11 +13,7 @@ Is [RFC 0217](../design/rfcs/0217-cells.md) accepted? It adds one type known to 
 bytes may change while the value around it is lent with `&`. Proofs see only the cell's id, and using the content takes a
 right that names it. `Cell`, `Atomic` and `Mutex` are std types built on it and stored in place.
 
-Two choices inside it:
-
-1. `Cell<T>` lacks `Send` and needs no permission, or `Cell<t, T>` names its thread and needs `&Current<t>`?
-   **Recommendation:** the first. It is used exactly as in Rust.
-2. Is a `Relaxed` load of an atomic link an error? **Recommendation:** yes. Following such a link is a data race.
+No choice inside it is open any more, only whether to accept it.
 
 ## Log
 
@@ -35,3 +32,9 @@ Two choices inside it:
 - 2026-12-31: a fourth reading confirmed those repairs and `FrozenRight`. What a load brings back is now up to the
   protocol, not to the caller, and a `store` needs a type for which being dropped does nothing. A `Mutex` made of two
   cells ran in a trial.
+- 2026-12-31: `Cell<T>` lacks `Send` and needs no permission (`design/decisions/cell-stays-on-its-thread.md`).
+- 2026-12-31: a `Relaxed` load of a link is a compile error (`design/decisions/links-are-not-loaded-relaxed.md`).
+- 2026-12-31: spare values were tried with the one that exists, null. Without the rule, an `Option` around a cell kept its
+  tag in the cell's bytes. With it, it doesn't. The review has no objections left, and the RFC is proposed.
+- 2026-12-31: RFC 0217 is accepted (`design/decisions/rfc-0217-accepted.md`). What is left is in
+  [cells-build.md](cells-build.md).

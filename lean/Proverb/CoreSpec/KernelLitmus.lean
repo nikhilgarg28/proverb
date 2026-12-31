@@ -1701,6 +1701,44 @@ def selfFactCases : List TraitCase :=
   let same (T : Ty) (name : String) (structs : List StructDecl := []) (enums : List EnumDecl := []) : TraitCase :=
     case T [(U8, .field x "v", .field x "v")] "core.check.join" name structs enums
   let nat := c "Nat"
+  -- a function over `T` and `U`, two type parameters that take types of any
+  -- level, which gives `p` by `proof`. `T` has the level 0, `U` the level 2.
+  let upper (p proof : KTm) (expect name : String) (enums : List EnumDecl := []) : TraitCase :=
+    { case .bool [] expect name (enums := enums) with
+      body := .ret (.const (.bool true)) [.term proof]
+      sig := { typeParams := [{ name := "T", anyLevel := true }, { name := "U", anyLevel := true }]
+               params := [("a", .shr, .param "T"), ("b", .shr, .param "T"), ("d", .shr, .param "U"), ("e", .shr, .param "U")]
+               ret := .owned .bool, gives := [("p", .ty p)] } }
+  -- `t === r` in `A`, a type of `Sort u`, by computing `t`
+  let computes (u : ProofKernel.Univ) (A t r : KTm) : String → String → (enums : List EnumDecl := []) → TraitCase :=
+    fun expect name enums => upper (apps (.const "Eq" [u]) [A, t, r]) (apps (.const "Eq.refl" [u]) [A, t]) expect name enums
+  -- `match leaf { Leaf(_) => l, Fork(..) => f }` into `A`, said to be of `Sort u`
+  let onLeaf (u : ProofKernel.Univ) (A l f : KTm) : KTm :=
+    .cases bush (leaf 7) (.lam (.shapeTy bush) A) u (.ofList [.lam U8 l, .lam H (.lam H f)])
+  let pick (u : ProofKernel.Univ) (is : String) : String → String → TraitCase :=
+    (computes (.param 0) (v "T") (onLeaf u (v "T") (v "a") (v "b")) (v is) · ·)
+  -- `enum Reed<T> { Tip(T), More(Snap<Reed<T>>) }`, whose snapshot type has
+  -- the level of `T` and contains itself
+  let reed := shapeOf "Reed" [v "T"]
+  let reedDecl : EnumDecl :=
+    { name := "Reed", typeParams := [{ name := "T", anyLevel := true }]
+      variants := [("Tip", [.param "T"]), ("More", [.logical (.ty (.shapeTy reed)) .plain])] }
+  let onTip (u : ProofKernel.Univ) : KTm :=
+    .cases reed (.variant reed "Tip" (.ofList [v "a"])) (.lam (.shapeTy reed) (v "U")) u
+      (.ofList [.lam (v "T") (v "d"), .lam (.shapeTy reed) (v "e")])
+  let maybeByte := shapeOf "Maybe" [U8]
+  let onNone (u : ProofKernel.Univ) (A n s : KTm) : KTm :=
+    .cases maybeByte (.variant maybeByte "None" .nil) (.lam (.shapeTy maybeByte) A) u (.ofList [n, .lam U8 s])
+  let trueAt (u : ProofKernel.Univ) : KTm := onLeaf u (c "True") (c "True.intro") (c "True.intro")
+  let unitAt (u : ProofKernel.Univ) : KTm := .const "PUnit.unit" [u]
+  let records (T : Ty) (expect name : String) (structs : List (String × List (String × Ty))) : TraitCase :=
+    { case T [(U8, .field x "v", .field x "v")] expect name
+        ({ name := "Note", fields := [("seen", .logical (.ty (c "Big")) .plain)] } ::
+          structs.map fun (n, fields) => { name := n, fields })
+        [{ name := "Carry", variants := [("No", []), ("Yes", [one "Note"])] },
+         { name := "Wide", typeParams := [{ name := "T", anyLevel := true }], variants := [("None", []), ("Some", [.param "T"])] }] with
+      inductives := [{ name := "Big", params := 0, type := .sort 2
+                       ctors := [{ name := "Big.mk", type := .pi (.sort 1) (.constant "Big" []) }] }] }
   [case (one "Chain") [(U8, .field (link (byte 3) last) "v", byte 3), (.shapeTy maybeChain, .field (link (byte 3) last) "next", last),
        (.shapeTy maybeChain, .field (link (byte 3) (.field x "next")) "next", .field x "next")]
      "ok" "the fields of a value of a list",
@@ -1735,7 +1773,35 @@ def selfFactCases : List TraitCase :=
         fields := [("v", u8), ("next", maybe (held (one "BadProof"))),
           ("h", .logical (.ty (eq (.shapeTy (shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy (shapeOf "BadProof")))])) (v "next") (v "next"))) .plain)] }],
    same (one "BadFn") "a fact about a struct with a function that takes it"
-     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }]]
+     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }],
+   -- a match into a type parameter that takes types of any level
+   pick (.param 0) "a" "ok" "a match on a tree that gives a type of any level",
+   pick (.param 0) "b" "core.check.join" "a match on a tree that gives a type of any level is not another value of it",
+   pick 1 "a" "core.check.join" "a match on a tree at a lower level than the type it gives",
+   pick 0 "a" "core.check.join" "a match on a tree into a proposition that gives a type of any level",
+   computes (.param 0) (v "T") (onLeaf (.param 2) (v "T") (v "a") (v "b")) (v "a")
+     "core.check.join" "a match on a tree at the level of another type parameter" [],
+   computes (.param 9) (.const "PUnit" [.param 9]) (onLeaf (.param 9) (.const "PUnit" [.param 9]) (unitAt (.param 9)) (unitAt (.param 9)))
+     (unitAt (.param 9)) "core.check.join" "a match on a tree at a level parameter that is not there" [],
+   computes 2 (.sort 1) (onLeaf 2 (.sort 1) U8 nat) U8 "ok" "a match on a tree that gives a type" [],
+   upper (c "True") (trueAt 1) "core.check.join" "a match on a tree into a proposition at the level of a type",
+   computes (.param 2) (v "U") (onTip (.param 2)) (v "d") "ok"
+     "a match on a type with a level of its own that contains itself" [reedDecl],
+   computes (.param 2) (v "U") (onTip (.param 0)) (v "d") "core.check.join"
+     "a match on a type with a level of its own, at that level" [reedDecl],
+   computes (.param 0) (v "T") (onNone (.param 0) (v "T") (v "a") (v "b")) (v "a") "ok"
+     "a match on an option that gives a type of any level" [],
+   computes 2 (.sort 1) (onNone 2 (.sort 1) U8 nat) U8 "ok" "a match on an option that gives a type" [],
+   -- `Big` is one level above ordinary types, and so is all that holds one
+   records (one "Env") "ok" "a fact about a struct that holds another with a record"
+     [("Env", [("v", u8), ("note", one "Note")])],
+   records (one "Far") "ok" "a fact about a struct that holds a record two structs further in"
+     [("Env", [("v", u8), ("note", one "Note")]), ("Far", [("v", u8), ("env", one "Env"), ("pair", .tuple [u8, one "Note"])])],
+   records (one "Env") "ok" "a fact about a struct that holds enums with a record"
+     [("Env", [("v", u8), ("some", .named "Wide" [one "Note"] [] []), ("own", one "Carry")])],
+   -- the kernel admits no large type inside another type's parameter
+   records (one "Log") "core.check.join" "a fact about a list with a record in each part"
+     [("Log", [("v", u8), ("note", one "Note"), ("next", maybe (held (one "Log")))])]]
 
 /-- Facts about values of types that contain each other (`types.group`),
 whose snapshot types are declared together.
@@ -5694,8 +5760,8 @@ def unknownCases (P : Program) : List TraitCase :=
             (.assign (loc "r") (.call { callee := .fn "take", types := [taken] } [.val (.move (loc "t"))] [] [] [])
               (.ret (.copy (loc "r")) [])))) }
   -- `Any<|S: Into<u8>| -> Ptr<S>>`, and with `Onto<u8>` too, one table larger
-  let one : Ty := .any [([("Into", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
-  let both : Ty := .any [([("Into", [u8]), ("Onto", [u8])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let one : Ty := .any [([("Into", [u8], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
+  let both : Ty := .any [([("Into", [u8], []), ("Onto", [u8], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
   -- `<<F as Next>::Out as Next>::Out` and `<<F as Next>::Out as Next>::Two`
   let out : Ty := .assoc "Next" "Out" [.param "F"] [] []
   let outOut : Ty := .assoc "Next" "Out" [out] [] []
@@ -6289,7 +6355,7 @@ def lengthCases : List TraitCase :=
         { name := "Tag", typeParams := params, fields := [], phantom := true }]
       sig := { t.sig with typeParams := params, params := [("p", .val, bytes)] } }
   -- `Any<|S: Has| ([u8; n], Ptr<S>)>`
-  let hidden : Ty := .any [([("Has", [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
+  let hidden : Ty := .any [([("Has", [], [])], false)] [] (.tuple [bytes, .ptr (.param (anyBinder 0 0))])
   let rejected := "core.check.call"
   [case "a struct at the caller's array has one size" bytes (wrapOf bytes) (wrapOf bytes) "ok",
    case "a field's length is not the caller's" bytes (hold five) (wrapOf bytes) rejected,
@@ -6488,15 +6554,11 @@ def unionCases : List TraitCase :=
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
 /-- The accepted programs that erasure cannot lower yet: a struct whose field
-is an associated type of its parameter, a trait value over a pointer to the
-hidden type, and types that lead to themselves at ever larger arguments. -/
+is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
    "classes, a type that names itself at ever larger types, with Send",
-   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send",
-   "classes, a trait value's witness with Send",
-   "classes, a trait value's witness without Send, for a binder marked ?Send",
-   "classes, a trait value that hides a type with Send"]
+   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`

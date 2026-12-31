@@ -1,6 +1,6 @@
 # RFC 0217: Cells, values that change behind `&`
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/cells.md
 - **Supersedes:** none
 
@@ -305,7 +305,7 @@ a trait value, so it counts as holding one. A call through `&Any<..>` then loses
 | `std.sync.own` (0134) | `Mutex` and `Atomic` take memory, and may fail | They are stored in place |
 | `types.owner` (0134) | `Mutex<T>` is an *open* claim to a `T` | A part inside a cell is *open*. The check for circles stays |
 | `fiber.local` (0150) | `LocalMutex` is made with a claim to memory | It is made with a cell. Its use stays the same |
-| `layout.spare` (0212) | A struct has the spare values of a field | A cell has none. Otherwise the tag of an `Option` around it could change behind `&` |
+| `layout.spare` (0212) | A struct has the spare values of a field | A cell has none, whatever it holds. Otherwise reading the variant of an `Option` around it would read bytes that another thread may be writing |
 | Constants (0138), literal types | | A type that holds a cell can't be the type of a constant or a const parameter |
 | Transmute and byte views (0111, not accepted yet) | | A type that holds a cell has none of the byte classes, by value, with `&` or with `&mut` |
 | Trait values (0012) | | The hidden type counts as holding a cell |
@@ -341,6 +341,7 @@ are on paper, since nothing of this is built.
 | `cell.bytes` | `litmus-packages/cells/bytes-of-a-cell-behind-mut.reject.json`, `litmus-packages/cells/cell-turned-into-its-bytes.reject.json`, `litmus-packages/cells/constant-with-a-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/static-with-a-cell.accept.json` |
 | `std.cell.atomic` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/insert-behind-a-node.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
 | `std.cell.local` | `litmus-packages/cells/cell-counts.accept.json`, `litmus-packages/cells/cell-in-two-threads.reject.json` |
+| `types.borrow.still` | `litmus-packages/cells/field-beside-a-cell.accept.json`, `litmus-packages/cells/content-from-the-cell-alone.reject.json` |
 | `std.cell.lock` | `litmus-packages/cells/mutex-moved-while-locked.reject.json`, `litmus-packages/cells/mutex-on-the-stack.accept.json` |
 
 ## Interactions
@@ -393,7 +394,12 @@ static holds has `Send`.
 
 Stand-ins in that trial: that a cell lies where its right says, and the claims to the lock's word, which this RFC makes
 from the word's right. Its cells can't be dropped yet, only taken apart. Not tried: transmute and byte views, which have
-no accepted rule yet, and spare values.
+no accepted rule yet.
+
+The one spare value that is built today is null, for `Option<Ptr<T>>`. Without a rule for cells, the trial compiler stored
+an `Option<PrimitiveCell<Ptr<T>>>` in 8 bytes, with its tag in the content of the cell. With the rule it takes 16 bytes, in
+shared and in specialized code, and gave the right results on the three backends. The other spare values of RFC 0212
+aren't built yet.
 
 These are models of the rules, not proofs about the compiler, and they don't cover the C++ memory model's weak orders.
 
@@ -423,13 +429,12 @@ These are models of the rules, not proofs about the compiler, and they don't cov
 
 ## Unresolved questions
 
-Open choices, with recommendations, in [issues/cells.md](../../issues/cells.md):
+None that has to be settled before the RFC is accepted. The two choices that were open are decided:
+[a `Cell` stays on its thread](../decisions/cell-stays-on-its-thread.md), and
+[a link is not loaded with `Relaxed`](../decisions/links-are-not-loaded-relaxed.md).
 
-1. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
-2. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
+Left for the build: tests for transmute and byte views once RFC 0111 has rules, and for the other spare values once
+RFC 0212 is built.
 
-Before this RFC can be accepted: these two choices, tests for transmute and spare values, and a reading of the whole
-text by the reviewer.
-
-Then the build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new
+The build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new
 form, before the present one is merged; statics; the rest.

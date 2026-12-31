@@ -1,0 +1,14 @@
+//~ question: Does a struct written by hand with the same slots convert too?
+//~ spec: partial.derive.layout
+//~ rfc: 0216
+
+use std::partial::{Partible, Slot, finish};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+struct Other { x: Slot<u32>, y: Slot<u64> }
+
+fn f(p: Other) -> Point {
+    finish<Point>(p) //~ error[P0200]: `Other` is not the partial form of `Point`
+}

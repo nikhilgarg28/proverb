@@ -2,7 +2,8 @@
   "question": "Is the content of a cell known from the fact that nobody wrote through this borrow?",
   "spec": [
     "cell.holds",
-    "cell.id"
+    "cell.id",
+    "types.borrow.still"
   ],
   "rfc": "0217",
   "issue": "issues/cells.md",

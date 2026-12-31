@@ -635,7 +635,8 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
         } => {
             let sh = intern_shape(s, sh)?;
             let (t, r) = (intern(s, t)?, intern(s, r)?);
-            let mut items = vec![TmId(s.sort(fits(*u)?)), r];
+            let u = u.intern(s)?;
+            let mut items = vec![TmId(s.sort(u)), r];
             for a in arms {
                 items.push(intern(s, a)?);
             }
@@ -644,7 +645,7 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
                 s: sh,
                 t,
                 r,
-                u: *u,
+                u,
                 arms: Tms { list, skip: 2 },
             })
         }
@@ -784,7 +785,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             s: Arc::new(unfold_shape(s, sh)),
             t: bx(t),
             r: bx(r),
-            u,
+            u: crate::proof_kernel::Level::read(s, u),
             arms: all(arms),
         },
         View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
@@ -905,6 +906,16 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
     if fs.is_empty() {
         return t;
     }
+    fill_by(st, t, snaps, &|i| fs.iter().find(|e| e.0 == i).map(|e| e.1))
+}
+
+/// [`fill`] with what `of` gives for each number.
+pub fn fill_by(
+    st: &mut Store,
+    t: TmId,
+    snaps: &LayeredVec<SnapDecl>,
+    of: &dyn Fn(u32) -> Option<TmId>,
+) -> TmId {
     let mut memo = Default::default();
     TmId(st.rewrite(
         t.0,
@@ -914,10 +925,10 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
             // Kernel::part. A dependent sibling can mention fields which
             // cannot be reconstructed as a standalone product in logic.
             // Only a checked current value qualifies, never a written term.
-            if let Some((of, f)) = read(st, id)
-                && let Some(now) = now(st, of.0)
-                && let Some((_, value)) = fs.iter().find(|(i, _)| *i == now)
-                && let View::Record { s, values } = st.tm_view(*value)
+            if let Some((read, f)) = read(st, id)
+                && let Some(now) = now(st, read.0)
+                && let Some(value) = of(now)
+                && let View::Record { s, values } = st.tm_view(value)
                 && let Some(i) = super::snaps::field_index(snaps, st, s, f)
             {
                 return st.tms_items(values).get(i).map(|t| t.0);
@@ -927,7 +938,7 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
                 None => id.hole().or_else(|| now(st, id)),
             };
             let asked = asked?;
-            fs.iter().find(|(i, _)| *i == asked).map(|(_, v)| v.0)
+            of(asked).map(|v| v.0)
         },
         &mut memo,
     ))
@@ -1536,14 +1547,14 @@ pub fn as_ids() -> bool {
 }
 
 /// The default universe of a case analysis's family: `Sort 1`, types.
-pub fn sort_one() -> u32 {
-    1
+pub fn sort_one() -> crate::proof_kernel::Level {
+    1.into()
 }
 
 /// Whether a case analysis's universe may be left out when written: it is
 /// the default, as [`omit_false`].
-pub fn omit_one(u: &u32) -> bool {
-    *u == 1 && !as_ids()
+pub fn omit_one(u: &crate::proof_kernel::Level) -> bool {
+    *u == 1.into() && !as_ids()
 }
 
 /// Whether a `false` field may be left out when written: only in the

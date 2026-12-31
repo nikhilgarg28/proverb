@@ -1,0 +1,15 @@
+#[derive(!Discard)]
+struct L {
+    n: u32,
+}
+
+#[derive(!Discard)]
+struct Pair {
+    a: u32,
+    b: L,
+}
+
+fn f(p: Pair) -> Pair {
+    let Pair { a, .. } = p;
+    p
+}

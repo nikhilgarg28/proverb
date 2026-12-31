@@ -4,7 +4,7 @@
 - **Status:** closed
 - **Closed by:** RFC 0212, accepted 2026-12-30
 - **Blocks:** [the build](spare-values-build.md)
-- **Rules:** `layout.spare`, `layout.spare.declare`, `layout.spare.param`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`, `types.enum`, `syntax.attr`, `mod.spec.fields`
+- **Rules:** `layout.spare`, `layout.order`, `layout.enum`, `layout.enum.spare`, `layout.enum.absent`, `mach.value.size`, `types.enum`, `syntax.attr`, `mod.spec.fields`
 
 ## Question
 
