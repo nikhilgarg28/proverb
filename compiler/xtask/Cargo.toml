@@ -25,3 +25,6 @@ mimalloc = { version = "3.7.3", default-features = false }
 serde = "1"
 serde_json = { version = "1", features = ["unbounded_depth"] }
 proverb-backend-llvm = { path = "../crates/backend_llvm" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

@@ -169,6 +169,19 @@ const CONFIGS: &[(&str, usize)] = &[
     ("backend-c", 0),
 ];
 
+#[cfg(target_os = "macos")]
+fn peak_rss_kb() -> u64 {
+    let mut used = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: The system writes a value of this type if it returns 0.
+    let used = unsafe {
+        let done = libc::getrusage(libc::RUSAGE_SELF, used.as_mut_ptr());
+        (done == 0).then(|| used.assume_init())
+    };
+    // Bytes here, unlike on Linux.
+    used.map_or(0, |used| used.ru_maxrss.cast_unsigned() / 1024)
+}
+
+#[cfg(not(target_os = "macos"))]
 fn peak_rss_kb() -> u64 {
     fs::read_to_string("/proc/self/status")
         .ok()
@@ -1039,15 +1052,18 @@ fn sh(root: &Path, cmd: &str, args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-fn machine() -> Value {
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|s| {
+/// Where a record was measured.
+pub fn machine(root: &Path) -> Value {
+    let cpu = if cfg!(target_os = "macos") {
+        Some(sh(root, "sysctl", &["-n", "machdep.cpu.brand_string"])).filter(|s| !s.is_empty())
+    } else {
+        fs::read_to_string("/proc/cpuinfo").ok().and_then(|s| {
             s.lines()
                 .find(|l| l.starts_with("model name"))
                 .and_then(|l| l.split(':').nth(1).map(|v| v.trim().to_string()))
         })
-        .unwrap_or_else(|| "unknown".to_string());
+    };
+    let cpu = cpu.unwrap_or_else(|| "unknown".to_string());
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     json!({ "cpu": cpu, "cores": cores })
 }
@@ -1178,7 +1194,7 @@ pub fn run(root: &Path, record: bool, note: &str, only: Option<&str>) -> bool {
                 if dirty { "+changes" } else { "" }
             ),
             "note": note,
-            "machine": machine(),
+            "machine": machine(root),
             "results": results,
         });
         let path = root.join("perf/log.jsonl");
@@ -1411,6 +1427,16 @@ mod tests {
             assert_eq!(resolved.errors(), 0, "{}", resolved.render());
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn peak_memory_counts_in_kilobytes() {
+        const USED: usize = 64 << 20;
+        std::hint::black_box(vec![1u8; USED]);
+        let peak = peak_rss_kb();
+        // The same number in bytes or in pages is outside.
+        assert!((USED as u64 / 1024..16 << 20).contains(&peak), "{peak}");
     }
 
     #[test]
