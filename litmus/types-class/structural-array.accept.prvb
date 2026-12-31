@@ -1,6 +1,5 @@
 //~ question: Are arrays and slices `Structural` when their elements are?
 //~ spec: types.class.structural
-//~ rfc: 0052
 
 fn same<T: ?Discard + Structural>(a: &T, b: &T) -> bool { a == b }
 

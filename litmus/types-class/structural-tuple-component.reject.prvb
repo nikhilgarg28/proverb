@@ -1,6 +1,5 @@
 //~ question: Is a tuple `Structural` when one component isn't?
 //~ spec: types.class.structural
-//~ rfc: 0052
 
 struct Plain { x: u32 }
 

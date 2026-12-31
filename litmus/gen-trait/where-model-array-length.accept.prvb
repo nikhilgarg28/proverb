@@ -1,5 +1,5 @@
 //~ question: May a trait with a condition on the model and no functions be implemented for arrays of every length?
-//~ spec: gen.trait.where
+//~ spec: gen.impl.conditional, types.logical.model
 
 use std::logical::{ModelOf, PartialEquiv};
 

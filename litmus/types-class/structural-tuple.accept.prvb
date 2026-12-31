@@ -1,6 +1,5 @@
 //~ question: Is a tuple `Structural` when its components are, also one inside another?
 //~ spec: types.class.structural
-//~ rfc: 0052
 
 fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
 
