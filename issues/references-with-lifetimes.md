@@ -134,4 +134,7 @@ now recommended as Rust has it, because `std` doesn't use the other form.
 
 It read the four rules that had been changed because they would have accepted a false proof. *Return* with `final!`, and `alias!`, were right in substance. Two were still wrong. A closure could list a fact about a captured `&mut`, write through it, and still believe the fact at the next call. A constant that only the running program knows, as one of a
 hidden type, could be borrowed for any lifetime, though it lies in a frame. It also found that the attribute `OnlyDrops` was of no use to `std`: `Vec::drop` calls `clear`, which would have needed the `Live` that the attribute takes away. And a sentence added in the round before refused two of the RFC's own examples. All are changed, and the four
-missing patch rows are there. Nobody has read these changes yet.
+missing patch rows are there. 
+The same session read them and found one more false proof: by the new definition, a `&mut` itself didn't "hold a `&mut`", so `alias!` was true for any two of them. It also found that `OnlyDrops` has to name the type parameters, since `Vec::drop` uses its allocator, and that `Outlasts` has to follow it. Statics with cells had lost their lifetime. These are changed. The
+pattern is clear: rules in words that nothing executes go on having such mistakes. So the trials of step 0 write them in the core's model, where a mistake shows.
+

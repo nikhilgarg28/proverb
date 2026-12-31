@@ -26,7 +26,7 @@ matched with a reference goes through it, and the names in it are references to 
 In a contract, a proof or other logical code, a reference stands for its model. That of a `&'a T` is its
 referent's model. That of a `&'a mut T` is the model of what the referent holds at that point, so it changes with each
 write through the reference. Such a write, and an exclusive borrow of what `r` leads to, count as a write of `r` and of every place that holds it: each has a new version ([logic.version](05-logic.md)), a loop that does
-it writes them ([elab.loop.writes](132-proposed-loop-writes.md)), and it opens a struct, a tuple or the payload of a variant in which the type of another part mentions the one with `r` ([values.open.dependent](03-values-and-places.md)). It leaves the origin of `r` as it was. A closure can't be opened, so there no fact may be about such an entry ([fn.capture.about](123-proposed-closure-lists.md)). No type may mention a local that holds a `&mut`, as none may mention a local declared `mut`. For a name `r`, `snap!(r)` is the
+it writes them ([elab.loop.writes](132-proposed-loop-writes.md)), and it opens a struct or tuple in which the type of another part mentions the one with `r`. In the payload of a variant, where nothing can be opened ([values.open.enum](03-values-and-places.md)), such a write is an error if another part's type mentions the one with `r` ([values.open.dependent](03-values-and-places.md)). It leaves the origin of `r` as it was. A closure can't be opened, so there no fact may be about such an entry ([fn.capture.about](123-proposed-closure-lists.md)). No tuple type may mention a local that holds a `&mut`, as none may mention a local declared `mut` ([types.tuple.dependent](81-proposed-dependent-tuples.md)). The type of a proof may. For a name `r`, `snap!(r)` is the
 snapshot of what `r` leads to, as today for a parameter, and has no origin. Which borrow a stored reference is, is a part of the snapshot of the value that holds it. In logical code, `&x` of a reference `x` is the same as `x`. `===` on two references compares these models, and never says that they are one borrow. In a `gives` block, a parameter's name is its value at entry, as
 [fn.contract.final](04-functions.md) says. So contracts are written as today:
 `fn bump(n: &mut u32) gives(@(final!(n) === n + 1))`.
@@ -34,8 +34,8 @@ snapshot of what `r` leads to, as today for a parameter, and has no origin. Whic
 `&T` and `&mut T` implement the traits of `std::cmp` and `std::hash` where `T` does, by the values that they lead to. So `a == b` and `a < b` work for two references of one type.
 
 A borrow of a computed value, as in `&make()`, lends a temporary. It lasts to the end of the statement, or of the condition of an `if` or `while` or the guard of a `match` arm that it is in, and to the end of the block where Rust's rule for `let` extends it, as in `let r = &make();`.
-A shared borrow may have any lifetime if it is of a static that a handle can be made of, or of a part of one, or of an expression that forms a `Static<T>` ([types.static.form](52-proposed-static-data.md)), where `T` has no `Drop` in any part and can be discarded.
-Every other expression is a computed value here: `&[x]` for a parameter `x`, one that mentions a type or constant parameter, and every `&mut` of a literal.
+A shared borrow of a static, or of a part of one that lies in no cell, may have any lifetime. For a `static mut`, that is a borrow of its `StaticMut`. So may a shared borrow of an expression that could form a `Static<T>` where one is expected ([types.static.form](52-proposed-static-data.md)), if `T` has no `Drop` in any part and can be discarded.
+Every other expression is a computed value here: `&[x]` for a parameter `x`, one that mentions a type or constant parameter, also through `Self` or an alias, and every `&mut` of a literal.
 
 A permission that a `needs` block names with `&` or `&mut` is no reference: its name is the permission, and is handed on as `# (&heap)`, as today.
 
@@ -132,8 +132,8 @@ of a type parameter is a use of its lifetimes. A value of a type without a `Drop
 A use of `'b` is also a use of each `'a` whose `Alive` is lent for `'b` ([refs.alive]). So with `v: View<'a>` and `r = v.get()`, where `get` returns a `&u32` with the lifetime of `self`, what `v` borrows stays
 borrowed while `r` is used.
 
-A `Drop` implementation of a collection may say that it uses its elements only by letting them go: `#[attr(OnlyDrops)]`. The `Ends` of its type is then that of its
-type parameters. This is checked: such an implementation is given the `Ends` of its type parameters, and not their `Live`. A function or method may carry the attribute too. It then borrows `Ends` in place of the `Live` of each type parameter, and is checked in the same way, so such a `drop` may call it. `std`'s
+A `Drop` implementation of a collection may name the type parameters whose values it uses only by letting them go: `#[attr(OnlyDrops(T))]`. For the others, as the allocator of a `Vec<T, A>`, it uses more. The `Ends` of its type is then made of the `Ends` of the named ones and the `Live` of the others. This is checked: such an implementation is given just those. A function or method may carry the attribute too. It then borrows `Ends` in place of the `Live` of each named parameter, and is checked in the same way, so such a `drop` may call it.
+Where a function or a `Drop::drop` borrows only the `Ends` of a type, an `Outlasts` that it takes or lends covers only the lifetimes in that `Ends`. So `&mut self` of such a `drop` needs no `Alive` of what the elements borrowed. `std`'s
 collections have the attribute, and so do the methods that their `drop` calls, as `Vec::clear`.
 
 r[refs.share]
@@ -203,7 +203,7 @@ block, for a parameter that is a reference, for a reference in a field of a para
 `r` itself, or else each part of it that the function borrowed from it, is in one of three cases at the return:
 
 - It was given up before. What it ended with is known at the return, as today.
-- It is in the result. The block may relate `final!(r)` to its final value. The caller learns what this says of `final!(r)` when it knows that value. A proof in the result list that mentions a `final!` is no part of the value, and comes to exist at the same time ([fn.accessor.mixed](135-proposed-contracts-as-parameters.md)).
+- It is in the result. The block may relate `final!(r)` to its final value. The caller learns what this says of `final!(r)` when it knows that value. A proof or permission in the result list that mentions a `final!` is no part of the value, and comes to exist at the same time ([fn.accessor.mixed](135-proposed-contracts-as-parameters.md)).
 - Otherwise it may still be used after the return, as where the function stored it in a place of the caller's.
 
 The function has to prove what it says of `final!(r)` for every final value of the parts in the result, and from no others. So if one part is in the third case, nothing can be proved of `final!(r)`, also when another part is in the result. That what `r` leads to holds `v` at the return doesn't show that the borrow ends with `v`.
@@ -216,7 +216,7 @@ whose contract doesn't say, nothing is known of the place. Equal values never sh
 A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
 reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. A call of a trait's method on a type that the caller knows goes by the implementation's method. For a call on a type parameter, for a function pointer and in a group of functions that call each other,
 nothing is known in this way. There a `gives` block may promise it, as `alias!(final!(self), self)`. For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
-It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it. Written outside of a trait's contract for such a type, it gets a warning.
+It says nothing of values, nor of `&` references, nor of references in a cell. A type *holds* a `&mut` if it is one, or if a field, an element or a payload is one, at any depth, also behind another reference or in a collection. For a type parameter and for a trait value that isn't known. There `alias!` is proved only for a value that the function leaves alone. It is true for a type that is known to hold none, so that such a type can implement a trait whose method promises it. Written outside of a trait's contract for such a type, it gets a warning.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up
@@ -235,7 +235,7 @@ speaks of models, as that of `swap` does, says nothing of them.
 | Agree | `Last<b, v>` and `Left<b, w>` give `@(v === w)` |
 | Split | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a reference to each field, each with a new origin `ci`, and a permission that turns all of `Last<ci, ui>` into `Last<b, v>`, where `v` is the struct of the `ui`. No field's type may mention another field. For an enum that is known to be a certain variant, it gives one to each field of that variant, and `v` is the variant of the `ui` |
 | Freeze | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a `&'a T` and `Last<b, v>`, where `v` is the snapshot of what both lead to |
-| Return | A call that is given a reference with the origin `b`, as an argument or in a field of one, and whose block names its `final!`, gives a permission that turns the `Last<ci, ui>` of its parts in the result into `Last<b, v>`, for a `v` of which the callee's `gives` block holds. If the result has no part of it, that is `Last<b, v>` itself. The callee makes the permission from its own `Last` of all other parts, so it can't while one of them is still in use. That `v` comes to exist only when the last of them is handed in |
+| Return | A call that is given a reference with the origin `b`, as an argument, or in a field or a payload of one, and whose block names its `final!`, gives a permission that turns the `Last<ci, ui>` of its parts in the result into `Last<b, v>`, for a `v` of which the callee's `gives` block holds. If the result has no part of it, that is `Last<b, v>` itself. The callee makes the permission from its own `Last` of all other parts, so it can't while one of them is still in use. That `v` comes to exist only when the last of them is handed in |
 | Shorten | With `Outlasts<'a, 'b>`, a `&'a T` gives a `&'b T` with the same model |
 | Through | With `Outlasts<'a, 'b>`, a `&'b mut` to a place that holds a `&'a mut T` of the origin `c` is consumed and gives a `&'b mut T` of a new origin `d`, and a permission that turns `Last<d, u>` into the `Last` of the first, where the place holds the reference of the origin `c`, leading to `u`. If the place is a field that another field's type mentions, that struct is open meanwhile, as [refs.value] says |
 
@@ -294,6 +294,7 @@ no type in `g`'s signature names one of `g`'s runtime parameters.
 | `values.match.modes`, `values.match.assign` (chapter 3), `ops.pat.modes` (chapter 31) | A binding under `&` or `&mut` is a reference, and ends after its last use. The scrutinee may be assigned then. `match x.field` with `x: &T` matches the field by value, as in Rust, and `match &x.field` borrows. |
 | `values.place.tuple` (chapter 3) | **Open** (choice 6). `(&mut a, &mut b)` is a tuple of two references, a `(&mut A, &mut B)`, as in Rust. It isn't taken where a `&mut (A, B)` is wanted. This goes for `values.place.tuple.proofs` (chapter 136) as well. The compiler still makes tuples of places for what a closure borrows, and the core's rules stay. |
 | `logic.capture` (chapter 5) | `snap!` of a name of a reference is the snapshot of what it leads to. |
+| `values.open.enum` (chapter 3) | A write through a reference in a payload that another part's type mentions is an error. |
 | `values.open.dependent` (chapter 3), `logic.version` (chapter 5), `elab.loop.writes` (chapter 132) | A write through a stored `&mut` counts as a write of the place that holds it (`refs.value`). |
 | `overview` notation (chapter 1) | `&` and `&mut` are types, not modes. |
 | `types.param.logical` (chapter 2) | A lifetime may also be written `'a`. |

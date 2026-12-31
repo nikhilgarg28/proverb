@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct Two<T> { a: Option<T>, b: Option<T> }\n\nimpl<T> Two<T> {\n    #[attr(OnlyDrops)]\n    fn clear(&mut self) { self.a = None; self.b = None; }\n}\n\n#[attr(OnlyDrops)]\nimpl<T> Drop for Two<T> {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { self.clear(); }\n}\n\nfn f() -> u32 {\n    let mut n = 41u32;\n    let t = Two { a: Some(&n), b: None };\n    n = 42;\n    n\n}\n\n// f() => 42\n"
+    "app/main.prvb": "struct Two<T> { a: Option<T>, b: Option<T> }\n\nimpl<T> Two<T> {\n    #[attr(OnlyDrops(T))]\n    fn clear(&mut self) { self.a = None; self.b = None; }\n}\n\n#[attr(OnlyDrops(T))]\nimpl<T> Drop for Two<T> {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) { self.clear(); }\n}\n\nfn f() -> u32 {\n    let mut n = 41u32;\n    let t = Two { a: Some(&n), b: None };\n    n = 42;\n    n\n}\n\n// f() => 42\n"
   }
 }
