@@ -12,8 +12,12 @@ gives the value back and needs no right. The type is linear where `T` is, is dro
 r[cell.id]
 Each cell has an *id*, a logical value of the sealed type `CellId`. The snapshot and the model of a
 cell are its id, and nothing in the logic tells its content. An id stays with the cell when it is
-moved. Two cells never have the same id, whether they exist at one time or not. Nothing else is
-known of an id. It has no bytes.
+moved. A new cell has an id that no cell had before. So the ids of two cells differ if one has both by
+value, or both with `&mut` at the same time. Two loans with `&` may be of one cell, and nothing follows
+from there being two. Nothing else is known of an id. It has no bytes.
+
+A cell in memory is never *copyable* (`mach.model`), so no load and no bulk copy makes a second one
+with its id. It may be overwritten or lost where its content may be.
 
 r[cell.right]
 `Right<i, T>` is a sealed `Phantom` permission for the cell with the id `i`. It isn't `Copy`, may be
@@ -23,17 +27,26 @@ as a place lent with `&`, and `c.get_mut(&mut r)` one lent with `&mut`. Either k
 the second borrow ends, `value` is the snapshot of what is then in the cell.
 
 r[cell.right.shared]
-A right may be turned into a claim that a Corp's rule governs (`mach.atomic.step`), with the id in the
-place of a location:
+A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
+values the cell may have, and what lies with each: `brings(v, d)` holds when the deposit `d`, a value of
+the type `P::Deposit` that has no bytes, may lie with the value `v`. A step on the cell then follows
+`mach.atomic.step`, with the id in the place of the location. The right becomes one of two claims:
 
 - `AtomicRight<i, P>` allows atomic steps on the cell, also when it is only lent with `&`. It has
-  `Send` where the type of the cell's content has.
+  `Send` where both `T` and `P::Deposit` have.
 - `LocalRight<i, P>` allows the same steps made of plain accesses, which run no other code between the
-  read and the write. It has a `OneThread`, so it lacks `Send`.
+  read and the write. One more step swaps the contents of two cells, both under the protocol `Free`,
+  and changes nothing if they are one cell. A `LocalRight` has a `OneThread`, so it lacks `Send`.
 
-Neither tells the content. While one of them exists, there is no `Right` to the cell, except one that
-the rule `P` gives out. Whoever has the cell by value or with `&mut`, together with the whole claim,
-may turn it back into the right.
+Neither tells the content. While any part of one of them exists, there is no `Right` to the same cell,
+from the protocol either. A deposit may hold rights to other cells, and a protocol whose deposit could
+hold one to its own cell is an error.
+
+`P::Deposit` holds nothing linear and no Share, so it owns nothing (`corp.owns`), and both claims may be
+dropped. Then what lies at the cell is lost with them. An id is never retired: a use of the cell also
+needs a loan of the cell itself, and that is what keeps its bytes in place.
+
+`Free` is the protocol that allows every value and has the deposit `()`.
 
 r[cell.holds]
 A type *holds a cell* if it is a `PrimitiveCell`, or if a field, a payload, a component or an element of
@@ -46,26 +59,37 @@ A `&` of a type that holds a cell is the place itself and never a copy of it. An
 content happens as often as the program makes it, and nothing about the content is assumed from an
 earlier one that no right connects with it.
 
+Whether a type holds a cell is known for each instantiation. The hidden type of a trait value counts as
+one that does.
+
 r[cell.bytes]
 Of a type that holds a cell,
 
 - no value is the value of a constant, a const parameter or a plain static that is kept in read-only
   data;
 - no part in a cell gives spare values (`layout.spare`);
-- no value is viewed as bytes, or bytes as a value of it, while it is lent with `&`.
+- no value is viewed as bytes or made from bytes, by value, with `&` or with `&mut`, so the type has
+  none of the classes that allow it.
+
+For a trait value in a constant, the type that it was made from decides.
+
+A C function that is given a cell, by `&` or by `&mut`, may use its content only as a right in its
+declaration allows (`foreign.borrow`). A declaration that takes `&mut` of a type that holds a cell and
+lists no right to it is an error, unless the cell is part of an `Atomic`.
 
 r[std.cell.atomic]
 `Atomic<T>` holds a `T` in place, aligned to its size. `T: Atom` holds of the integer types and `bool`, of
 `Ptr<U>`, `Ref<k, U>` and `Static<U>`, of an `Option` of one of these three, and of a struct with
 one field of such a type whose other fields have no bytes. It is an error to use it on a target without an atomic step of
-that size. `load` needs `T: Copy`, and `store` a `T` that is `Discard`. If `T` is not an integer type
+that size. `load` needs `T: Copy`, and `store` a `T` that may be dropped without any permission. If `T` is not an integer type
 or `bool`, what is loaded needs an order that acquires, and what is stored one that releases.
-`compare_exchange` exists for the integer types, `bool` and `Ptr<U>`.
+`compare_exchange` exists for the integer types, `bool` and `Ptr<U>`. It compares bytes, and gives
+`expected` itself back when they are equal, so nothing is claimed of the value that lay there.
 
 r[std.cell.local]
 `Cell<T>` holds a `T` in place and lacks `Send`. `get`, for a `Copy` type, `set`, `replace`, `take` and
-`swap` need only `&self` and no permission. None of them gives a borrow of the content. `set` drops the
-old value after the new one is in place.
+`swap` need only `&self` and no permission. None of them gives a borrow of the content. `set` needs a
+`T` that may be dropped without any permission, and drops the old value after the new one is in place.
 
 `RefCell<T>` holds a `T` and a count in place and lacks `Send`. `borrow` and `borrow_mut` are scopes that
 give a `Ref<k, T>` and a `RefMut<k, T>`. They need `&Abort`, and abort if the value is borrowed in a
@@ -74,5 +98,6 @@ way that excludes it. `try_borrow` and `try_borrow_mut` give an `Option`.
 r[std.cell.lock]
 `Mutex<T>` holds a word and a `T` in place, and `new(v)` cannot fail. The right to the `T` lies at the word
 exactly while the word says that the lock is free. What `lock` gives keeps the `Mutex` borrowed with
-`&`. After the step that frees the lock, unlocking uses only the word's address as a number, to
+`&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex` with
+`&mut` knows that nobody holds the lock, since everyone who does keeps it borrowed. After the step that frees the lock, unlocking uses only the word's address as a number, to
 wake a sleeping thread, and touches no byte of the `Mutex`.

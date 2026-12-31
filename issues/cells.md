@@ -21,6 +21,8 @@ Three choices inside it:
 
 ## Log
 
-- 2026-12-31: the owner asked for an RFC that describes the types, the rights, the ids, what `&` means and all that
+- 2026-12-31: an RFC was asked for that describes the types, the rights, the ids, what `&` means and all that
   changes with it, close to Rust where possible.
 - 2026-12-31: first draft. Three Lean models and a skip list were tried before it. Not reviewed yet.
+- 2026-12-31: an independent review found the idea sound and eight places to repair. The second draft gives a protocol a
+  deposit type, refuses byte views in every mode, never counts a cell as copyable, and leaves `Arc` as it is.
