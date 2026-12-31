@@ -51,6 +51,7 @@ pub(super) enum Sort {
 pub(super) struct Scope<'s> {
     /// The locals of the logic: the generic group, `needs` and `gives`.
     pub logical: &'s [t::LocalId],
+    pub(super) opaque: &'s [(t::NodeId, t::OpaqueUse)],
     /// The run-time locals whose model a term may take: the parameters and
     /// the result of a signature; none in a body yet.
     pub modeled: &'s [t::LocalId],
@@ -513,6 +514,7 @@ impl<'s> Scope<'s> {
     ) -> Scope<'s> {
         Scope {
             logical,
+            opaque: &[],
             modeled,
             names,
             parts: vec![],
@@ -1094,7 +1096,7 @@ impl Types<'_> {
             t::Ty::Param(_) | t::Ty::Snap(_) | t::Ty::Arrow { .. } | t::Ty::Ptr(_) => {
                 Sort::Other(ty)
             }
-            t::Ty::Tuple(_) => Sort::Other(ty),
+            t::Ty::Tuple(_) | t::Ty::Array { .. } | t::Ty::Slice(_) => Sort::Other(ty),
             t::Ty::Assoc { args, .. }
                 if matches!(args.first().map(|a| self.d.ty(*a)), Some(t::Ty::Param(_)))
                     || args.first().is_some_and(|a| self.bound_param(*a).is_some()) =>
@@ -1213,6 +1215,7 @@ impl Types<'_> {
                 })
             }
             t::Ty::Snap(u) => self.snapshot_type(node, *u),
+            t::Ty::Array { .. } | t::Ty::Slice(_) => self.model_type(node, ty),
             t::Ty::Ptr(_) => self.snapshot_type(node, ty),
             t::Ty::Arrow { .. } => self.arrow_component(node, ty, None),
             // `<a as I<..>>::N`: the variable Core gives the bound `a: I`
@@ -2492,7 +2495,10 @@ impl Types<'_> {
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
                 ))
             }
-            t::PatKind::Tuple(_) | t::PatKind::Slice { .. } | t::PatKind::Proof { .. } => {
+            t::PatKind::Tuple(_)
+            | t::PatKind::Slice { .. }
+            | t::PatKind::Any { .. }
+            | t::PatKind::Proof { .. } => {
                 unsupported(p.node, "this pattern in `matches!` in logic")
             }
         }
@@ -6793,6 +6799,11 @@ impl Types<'_> {
             )),
             // a struct, enum or tuple: the shape of its parts' snapshots
             // (`Kernel.shapeOfTy`)
+            t::Ty::Any { .. } => {
+                let mut st = c::new_store();
+                let u = self.ty(&mut st, node, ty)?;
+                Ok(shape_type(self.core_shape(node, "", &u, &[], &[])?))
+            }
             t::Ty::Adt { .. } | t::Ty::Tuple(_) => Ok(shape_type(self.snapshot_shape(node, ty)?)),
             _ => unsupported(node, "the snapshot type of this type"),
         }
@@ -7379,6 +7390,26 @@ impl Types<'_> {
                     x: name.to_string(),
                 }),
             },
+            // Match Kernel::any_shape even when this type is a field of
+            // another snapshot. Only free arguments contribute images.
+            c::Ty::Any { .. } if u.is_logical() => scalar(t_::unit_ty()),
+            c::Ty::Any { .. } => {
+                let Some((skeleton, holes)) = c::any::any_skeleton(u) else {
+                    return unsupported(node, "the snapshot of this trait value");
+                };
+                let args = holes
+                    .iter()
+                    .map(|h| self.core_shape(node, owner, h, sub, terms).map(shape_type))
+                    .collect::<R<Vec<_>>>()?;
+                let levels: Vec<_> = args.iter().map(|a| self.env.level_of(a)).collect();
+                scalar(t_::apps(
+                    c::TmTree::Const {
+                        name: c::any::any_const(&skeleton),
+                        levels,
+                    },
+                    args,
+                ))
+            }
             c::Ty::Ptr { .. } => scalar(t_::c("Ptr", &[])),
             c::Ty::Tuple { elems, .. } => {
                 let parts = elems
@@ -7808,7 +7839,21 @@ impl Types<'_> {
             }
             return self.model(inner, s);
         }
-        self.snapshot(inner, s)
+        let value = self.snapshot(inner, s)?;
+        // Keep an explicitly requested snapshot distinct from its model
+        // even when the private reader is the identity. This ascription
+        // specializes by ordinary let reduction in Core.
+        if let Ok(i) = s.opaque.binary_search_by_key(&inner.node, |x| x.0)
+            && let Some((public, _)) = &s.opaque[i].1.public
+            && let Ok(ty) = self.snapshot_type(inner.node, *public)
+        {
+            return Ok(c::TmTree::LetE {
+                ty: Arc::new(ty),
+                value: Arc::new(value),
+                body: Arc::new(c::TmTree::Bound { i: 0 }),
+            });
+        }
+        Ok(value)
     }
 
     /// A value of `ty` is a logical value, its own snapshot and model, also
@@ -11883,7 +11928,7 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
 }
 
 /// [`type_vars`] as binders, each with its type at the pointer width `w`.
-fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
+pub(super) fn type_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 8] {
     let var = |x: &str| c::TmTree::Var { x: x.to_string() };
     let sort = c::TmTree::Sort { u: 1.into() };
     let [
@@ -13159,6 +13204,11 @@ impl Types<'_> {
         let all = |ts: &[t::TyId]| ts.iter().map(|&a| one(a)).collect::<R<Vec<_>>>();
         let target = || Box::new(c::Ty::Never);
         Ok(match self.d.ty(a) {
+            // Layout.package reads the bound paths and payload layout.
+            // As for snapshot_type, retain the package scope while lowering
+            // its payload. The layout does not inspect indices or evidence.
+            t::Ty::Any { .. } => self.ty(&mut c::new_store(), node, a)?,
+            t::Ty::Bound { .. } => return unsupported(node, "a binder outside its trait value"),
             t::Ty::Param(n) if self.logic_generic(n) => LOGICAL,
             t::Ty::Param(n) => c::Ty::Param {
                 name: n.clone().into(),

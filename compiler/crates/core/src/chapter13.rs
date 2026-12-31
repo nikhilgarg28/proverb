@@ -344,7 +344,7 @@ pub enum Ty {
 }
 
 /// A type binder of a trait value type: its bounds and its marks.
-pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
+pub type AnyBinder = (List<AnyBound>, BinderMarks);
 
 /// The classes a type binder of a trait value type does not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -463,6 +463,38 @@ impl Ty {
     pub fn logical(ty: LogicalTy) -> Ty {
         let form = Form::Plain;
         Ty::Logical { ty, form }
+    }
+}
+
+/// A trait, its arguments after Self, and associated types in declaration
+/// order. Keep the two-element JSON form for bounds without equalities.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnyBound(
+    pub Name,
+    pub List<Ty>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")] pub List<(Name, Ty)>,
+);
+
+impl AnyBound {
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.1.iter().chain(self.2.iter().map(|(_, t)| t))
+    }
+
+    pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Self {
+        Self(
+            self.0,
+            self.1.iter().map(&mut f).collect(),
+            self.2.iter().map(|(n, t)| (*n, f(t))).collect(),
+        )
+    }
+
+    pub fn bound(self) -> Bound {
+        Bound {
+            r#trait: self.0,
+            args: self.1,
+            indices: List::new(),
+            bindings: self.2,
+        }
     }
 }
 

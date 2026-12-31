@@ -878,7 +878,7 @@ impl<'b> Body<'b> {
                         arm,
                     };
                     let rows = fx.normalize(vec![row(vec![tested], 0), row(vec![], 1)])?;
-                    let rows = fx.hoist(rows)?;
+                    let rows = fx.hoist(rows, false)?;
                     let depth = scope.len();
                     fx.tree(
                         rows,
@@ -1108,6 +1108,7 @@ impl<'b> Body<'b> {
         let came = params.first().map(|(x, _)| mk::var(self.st, x));
         let known = self.scoped_facts.len();
         let ((saved, start, out), path) = self.on_path(flow, |fx| {
+            fx.record_listed(&listed);
             let kept = fx.join_kept(&j, &mut params)?;
             if common {
                 fx.keep_common(&mut params);

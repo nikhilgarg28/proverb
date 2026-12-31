@@ -1313,8 +1313,10 @@ partial def tyKey (T : Ty) : String :=
   | .fnPtr modes Ts R => s!"(fn {modeNames modes}{types Ts} {tyKey R})"
   | .externFn modes Ts R => s!"(extern {modeNames modes}{types Ts} {tyKey R})"
   | .any bs ls body =>
-    let bound (b : String × List Ty) := s!" ({keyName b.1}{types b.2})"
-    let binder (b : List (String × List Ty) × BinderMarks) := s!" ({b.2.maybeLinear} {b.2.maybeLocal}{String.join (b.1.map bound)})"
+    let bound (b : String × List Ty × List (String × Ty)) :=
+      let fixed := String.join (b.2.2.map fun (n,t) => s!" (= {keyName n} {tyKey t})")
+      s!" ({keyName b.1}{types b.2.1}{fixed})"
+    let binder (b : List (String × List Ty × List (String × Ty)) × BinderMarks) := s!" ({b.2.maybeLinear} {b.2.maybeLocal}{String.join (b.1.map bound)})"
     s!"(any{String.join (bs.map binder)}{String.join (ls.map fun A => " " ++ A.key)} {tyKey body})"
 
 partial def formKey : Form KTm KTy → String
@@ -2072,7 +2074,7 @@ partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn _ ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
-    (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
+    (bs.any fun b => b.1.any fun e => (e.2.1 ++ e.2.2.map Prod.snd).any (mentionsAnyBinder k (lvl + 1)))
       || mentionsAnyBinder k (lvl + 1) body
   | _ => false
 
@@ -2111,11 +2113,13 @@ where
       | .shr => "&"
       | .mut => "&mut "
     return ", ".intercalate ((ms.zip (← ts.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)
-  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × BinderMarks)) (body : Ty) :
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty × List (String × Ty)) × BinderMarks)) (body : Ty) :
       StateT (List Ty) Option String := do
     let binders ← bs.mapM fun (bounds, marks) => do
-      let bounds ← bounds.mapM fun (I, args) =>
-        return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
+      let bounds ← bounds.mapM fun (I, args, bindings) => do
+        let args ← args.mapM (anySkeletonAt (k + 1))
+        let fixed ← bindings.mapM fun (n, t) => return s!"{n} = {← anySkeletonAt (k + 1) t}"
+        return s!"{I}<{", ".intercalate (args ++ fixed)}>"
       return (if marks.maybeLinear then "?Discard + " else "") ++ (if marks.maybeLocal then "?Send + " else "") ++ " + ".intercalate bounds
     return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
 
@@ -2303,7 +2307,7 @@ partial def namesPart (P : Program) (x : String) (T : Ty) : Bool :=
   | .assoc _ _ ts is _ => ts.any (namesPart P x) || is.any term
   | .fnPtr _ ps r | .externFn _ ps r => (r :: ps).any (namesPart P x)
   | .logical A f => A.anyVar (· == x) || f.mentions "" (·.anyVar (· == x)) (·.anyVar (· == x))
-  | .any bs ls body => (bs.any fun b => b.1.any fun e => e.2.any (namesPart P x)) ||
+  | .any bs ls body => (bs.any fun b => b.1.any fun e => (e.2.1 ++ e.2.2.map Prod.snd).any (namesPart P x)) ||
       ls.any (·.anyVar (· == x)) || namesPart P x body
   | _ => false
 
@@ -2479,11 +2483,10 @@ def Program.implNamed (P : Program) (m : String) : Option Impl :=
 /-- The program inside the body of a trait value type with these binders:
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty) × BinderMarks)) : Program :=
+def Program.inAny (P : Program) (bs : List (List (String × List Ty × List (String × Ty)) × BinderMarks)) : Program :=
   { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
       bs.mapIdx fun i (bounds, marks) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }
-          maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings }, maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
 
 /-- The evidence for the bounds of a type's own `drop`, `sig`: what the type
 holds at `args`, and for a bound `Drop` that only its `drop` has, the built-in
@@ -3346,7 +3349,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         | _ => apps (c "Layout.tagged") [max, parts]
       | none, none => unknown
     | .any bs _ body =>
-      if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then unknown else
+      if bs.any fun (bounds, _) => bounds.any fun (_, args, _) => !args.isEmpty then unknown else
         let key := TypeKey.spine ktmKeys 0 (bs.map fun (bounds, _) =>
           TypeKey.spine ktmKeys 1 (bounds.map fun (I, _) => TypeKey.path ktmKeys I))
         apps (c "Layout.package") [max, key, go (depth - 1) body]
@@ -5767,7 +5770,12 @@ def anyTypeOk (P : Program) : Ty → Bool
   | .any binders _ body =>
     let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
     let ordered := binders.all fun (bounds, _) =>
-      let is := bounds.map fun b => index b.1
+      let is := bounds.map fun b => do
+        let i ← index b.1
+        let decl ← P.traits[i]?
+        let fixed ← b.2.2.mapM fun (n, _) => decl.assocs.findIdx? (· == n)
+        guard (sorted fixed)
+        return i
       is.all Option.isSome && sorted (is.filterMap id)
     let layout := match body with
       | .logical .. => true
@@ -6128,7 +6136,7 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .fnPtr _ ts r | .externFn _ ts r => (r :: ts).all (typeLevelsOk P L)
   | .any bs _ body =>
     let under := P.inAny bs
-    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk under L)) && typeLevelsOk under L body
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (typeLevelsOk under L)) && typeLevelsOk under L body
   | _ => true
 
 
@@ -6791,7 +6799,7 @@ partial def admissionNodes : Ty → List Ty
   | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.flatMap admissionNodes
   | .fnPtr _ ps r | .externFn _ ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
-    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => (e.2.1 ++ e.2.2.map Prod.snd).flatMap admissionNodes) ++ admissionNodes body
   | _ => []
 
 /-- The structural part of `types.tuple.dependent`. Construction checks
@@ -6897,13 +6905,17 @@ def modesSized (P : Program) : List Mode → List Ty → Bool
   | m :: ms, T :: Ts => (if m == .val then sized P T else partsSized P T) && modesSized P ms Ts
   | _, Ts => allSized P Ts
 
-def bindersSized (P : Program) : List (List (String × List Ty) × BinderMarks) → Bool
+def bindersSized (P : Program) : List (List (String × List Ty × List (String × Ty)) × BinderMarks) → Bool
   | [] => true
   | (bs, _) :: rest => boundsSized P bs && bindersSized P rest
 
-def boundsSized (P : Program) : List (String × List Ty) → Bool
+def boundsSized (P : Program) : List (String × List Ty × List (String × Ty)) → Bool
   | [] => true
-  | (_, Ts) :: rest => allSized P Ts && boundsSized P rest
+  | (_, Ts, eqs) :: rest => allSized P Ts && fixedSized P eqs && boundsSized P rest
+
+def fixedSized (P : Program) : List (String × Ty) → Bool
+  | [] => true
+  | (_, T) :: ts => sized P T && fixedSized P ts
 end
 
 /-- The types of a signature are those of values and of borrowed places. -/
@@ -7020,7 +7032,7 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Bool
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.all (constArgsOk P scope)
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all (constArgsOk P scope)
   | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => e.2.all (constArgsOk P scope)) && constArgsOk P scope body
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (constArgsOk P scope)) && constArgsOk P scope body
   | _ => true
 where
   /-- The arguments of a type or a call. -/

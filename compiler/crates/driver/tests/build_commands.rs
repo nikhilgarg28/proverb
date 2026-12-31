@@ -9917,6 +9917,99 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
 }
 
 #[test]
+fn chapter13_live_some_recovers_after_cycle() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for body in ["h4()", "5u32", "6u32"] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Show {{ fn show(&self) -> u32; }}
+             impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
+             fn h0() -> Some<|S: Show| -> S> {{ let x: Some<|S: Show| -> S> = h1(); x }}
+             fn h1() -> Some<|S: Show| -> S> {{ 1u32 }}
+             fn h4() -> Some<|S: Show| -> S> {{ {body} }}
+             #[test] fn report() -> Result<(),u32> {{ Err(h0().show()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if body == "h4()" {
+            assert!(
+                format!("{events:?}{done:?}").contains("P0298"),
+                "{events:?} {done:?}"
+            );
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 1),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_some_result_changes_the_callers_dispatch() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // Re-hide through a second declaration. The unchanged caller must
+    // see the new representation. Unrelated edits must stay sparse too.
+    let padding: String = (0..128)
+        .map(|i| format!("fn pad{i}() -> u32 {{ 0 }}\n"))
+        .collect();
+    for (ty, other, literal, expected) in [
+        ("u32", "u32", 0, 32),
+        ("u32", "u32", 1, 32),
+        ("u32", "u64", 1, 32),
+        ("u64", "u64", 1, 64),
+        ("u32", "u64", 1, 32),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Read {{ fn read(&self) -> u32; }}
+                 impl Read for u32 {{ fn read(&self) -> u32 {{ 32 }} }}
+                 impl Read for u64 {{ fn read(&self) -> u32 {{ 64 }} }}
+                 fn hidden() -> Some<|S: Read| -> S> {{ 1{ty} }}
+                 fn forward() -> Some<|S: Read| -> S> {{ hidden() }}
+                 fn pick() -> u32 {{ forward().read() }}
+                 fn other() -> {other} {{ {literal} }}
+                 {padding}
+                 #[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if literal != 0 {
+            let stages = done["stages"].as_array().unwrap();
+            let mut seen = 0;
+            for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+                assert_eq!(stage["sparse"], true, "{stage}");
+                assert!(stage["visited"].as_u64().unwrap() < 10, "{stage}");
+                seen += 1;
+            }
+            // Without --verify-incremental the live driver checks only the test target.
+            assert_eq!(seen, 1);
+        }
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        assert_eq!(reports.len(), 1, "{events:?}");
+        assert_eq!(reports[0]["code"], expected, "{ty}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
 fn chapter13_live_rechecks_unselected_values_under_shared_declarations() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();

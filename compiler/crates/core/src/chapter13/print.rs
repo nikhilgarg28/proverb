@@ -351,13 +351,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 .into_iter()
                 .filter(|m| m.0)
                 .map(|m| m.1.to_string())
-                .chain(bounds.iter().map(|(i, args)| {
-                    if args.is_empty() {
-                        i.to_string()
-                    } else {
-                        format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                    }
-                }))
+                .chain(bounds.iter().map(|b| bound(st, &b.clone().bound())))
                 .collect();
                 let name = super::any_binder(0, i);
                 if bs.is_empty() {

@@ -81,6 +81,24 @@ partial def tupleProofs (put : Bool) : Lean.Json → Lean.Json
             else (if fs.get? field == some empty then fs.erase field else fs)
           kvs.insert ctor (.obj fs)
         | _ => kvs
+    -- Lean triples nest pairs. The wire form keeps two entries for
+    -- bounds without equations, adding a third only when needed.
+    let bound : Lean.Json → Lean.Json := fun j =>
+      match put, j with
+      | true, .arr #[n, args] => .arr #[n, .arr #[args, .arr #[]]]
+      | true, .arr #[n, args, eqs] => .arr #[n, .arr #[args, eqs]]
+      | false, .arr #[n, .arr #[args, .arr #[]]] => .arr #[n, args]
+      | false, .arr #[n, .arr #[args, eqs]] => .arr #[n, args, eqs]
+      | _, _ => j
+    let binder : Lean.Json → Lean.Json := fun j =>
+      match j with
+      | .arr #[.arr bs, m] => .arr #[.arr (bs.map bound), m]
+      | _ => j
+    let kvs := match kvs.get? "any" with
+      | some (.obj fs) => match fs.get? "binders" with
+        | some (.arr bs) => kvs.insert "any" (.obj (fs.insert "binders" (.arr (bs.map binder))))
+        | _ => kvs
+      | _ => kvs
     .obj kvs
   | j => j
 
