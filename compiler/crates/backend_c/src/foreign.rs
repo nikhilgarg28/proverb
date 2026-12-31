@@ -707,7 +707,7 @@ pub(super) fn namespace_with(tag: Option<u64>, text: &str) -> String {
                 word.strip_prefix(pre)
                     .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
             }) {
-                write!(out, "pv_{tag:x}_{}", &word[2..]).unwrap();
+                write!(out, "pv_{tag:x}_{}", &word[3..]).unwrap();
             } else {
                 out.push_str(word);
             }
