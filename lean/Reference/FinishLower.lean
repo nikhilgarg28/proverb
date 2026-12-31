@@ -19,7 +19,7 @@ inductive LowerSite (T : Type) where
   | pair (left right : String)
   | index (name : String)
   | drop (name : String)
-  | dropField (name field : String)
+  | dropField (name : String) (field : List String)
   | candidate (term : T) (fromFact : Bool)
   | refute (goal : Goal T) (header : Header)
 
@@ -27,7 +27,7 @@ inductive LowerAnswer (T : Type) where
   | indices (left right : T)
   | term (value : T)
   | place (name : String)
-  | field (name field : String)
+  | field (name : String) (field : List String)
   deriving DecidableEq
 
 structure LowerInput (T L : Type) where
@@ -117,6 +117,12 @@ def elabElement (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
       | _ => {}
     | _ => {}
 
+def wholePart : Content T L → List String → Bool
+  | .whole _,[] => true
+  | .opened fs _,f::path => (fs.lookup f).any fun (_,c) => wholePart c path
+  | _,_ => false
+termination_by structural _ path => path
+
 -- spec: values.drop
 def valuesDrop : Rule (LowerInput T L) (LowerAnswer T) where
   id := "values.drop"
@@ -126,9 +132,8 @@ def valuesDrop : Rule (LowerInput T L) (LowerAnswer T) where
       | some ⟨_,.owned,.whole _⟩ => {answers := [("drop place",.place x)]}
       | _ => {}
     | .dropField x f => match i.old.lookup x with
-      | some ⟨_,.owned,.opened fs _⟩ => match fs.lookup f with
-        | some (_, .whole _) => {answers := [("drop place",.field x f)]}
-        | _ => {}
+      | some ⟨_,.owned,c⟩ =>
+        if wholePart c f then {answers := [("drop place",.field x f)]} else {}
       | _ => {}
     | _ => {}
 
@@ -198,7 +203,10 @@ def dropPlace (K : Logic T L) (p x : String) (before : Flow T L) : Build String 
     | return ← RuleSite.modelError .lower p "drop place"
   return name
 
-def dropFieldPlace (K : Logic T L) (p x f : String) (before : Flow T L) : Build (String × String) := do
+def dropFieldPlace (K : Logic T L) (p x : String) (path : List (RProj T)) (before : Flow T L) :
+    Build (String × List String) := do
+  let some f := path.mapM (fun | .field f => some f | _ => none)
+    | return ← .blocked (lowerAt p "elab.hold") "cleanup"
   let .field name field ← RuleSite.one .lower p "drop place" ⟨.dropField x f,before⟩ (lowerRules K)
     | return ← RuleSite.modelError .lower p "drop field"
   return (name,field)
@@ -211,10 +219,10 @@ def closeAt (K : Logic T L) (p : String) (k : Body T L) (live : List String) :
     Build.stage (dropPlace K p x chosen.before) fun name =>
     Build.stage (operand p (.move (.loc name))) fun op =>
     call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
-  | .drop ⟨.loc x,[.field f]⟩ chosen :: cs =>
+  | .drop ⟨.loc x,f::fs⟩ chosen :: cs =>
     Build.stage (closeAt K p k live cs) fun body =>
-    Build.stage (dropFieldPlace K p x f chosen.before) fun (name,field) =>
-    Build.stage (operand p (.move (.field (.loc name) field))) fun op =>
+    Build.stage (dropFieldPlace K p x (f::fs) chosen.before) fun (name,field) =>
+    Build.stage (operand p (.move (projected name field))) fun op =>
     call p chosen.target [.val op] [] [] body (freshSlot (live ++ chosen.before.names) "$tmp")
   | .endLocal x :: cs =>
     Build.stage (closeAt K p k (live.filter (· != x)) cs) fun body =>
@@ -269,11 +277,70 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
   let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
   closeAt K q (← Build.act n out) edge.before.names edge.cleanup
 
+def constructionNames (steps : List (Construction T L)) : List String :=
+  steps.filterMap fun
+    | .dropSaved .. | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
+    | .exchange x .. | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
+
+private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : Operand T L)
+    (dropFn : Option String) (rest : Body T L) : Build (Body T L) := do
+  let rhs ← Build.act (coreAt p "core.check.replace") (RVal.replace place op)
+  let endOld := Stmt.endE tmp rest
+  let after ← match dropFn with
+    | some target => call p target [.val (.move (.loc tmp))] [] [] endOld (tmp ++ ".drop")
+    | none => pure endOld
+  Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs after))
+
+def constructAt (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
+  | [] => pure body
+  | step::steps => do
+    let rest ← constructAt p body steps
+    let put := fun x ty rhs => Build.act (coreAt p "core.check.assign")
+      (Stmt.var x ty (.assign (.loc x) rhs rest))
+    match step with
+    | .unpack x => Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
+    | .exchange x ty q value =>
+      let op ← operand p value
+      put x ty (← Build.act (coreAt p "core.check.replace") (.replace q op))
+    | .dropSaved x target => call p target [.val (.move (.loc x))] [] [] rest (x ++ ".drop")
+    | .openPart q => Build.act (coreAt p "core.check.unpack") (.unpack q rest)
+    | .closePart q => Build.act (coreAt p "core.check.pack") (.pack q [] rest)
+    | .putPart q ty value old =>
+      let op ← operand p value
+      match old with
+      | some (tmp,dropFn) => replaceAt p tmp q ty op dropFn rest
+      | none => Build.act (coreAt p "core.check.assign") (.assign q (.use op) rest)
+    | .invoke x ty f arg =>
+      let op ← operand p arg
+      put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} [.val op] [] [] []))
+    | .save x ty o => put x ty (.use (← operand p o))
+    | .record x ty order slots =>
+      let some fs := order.mapM (fun f => (slots.lookup f).map (f,·))
+        | return ← RuleSite.modelError .lower p "record field order"
+      put x ty (← Build.act (coreAt p "core.check.construct") (.struct ty fs []))
+    | .variant x ty tag slots =>
+      put x ty (← Build.act (coreAt p "core.check.construct") (.variant ty tag slots []))
+
+def endConstruction (steps : List (Construction T L)) (rest : Body T L) : Body T L :=
+  (constructionNames steps).foldl (fun tail name => .endE name tail) rest
+
+-- A prepared operand is consumed by the initial assignment of a binding,
+-- call or saved return. A direct return already ends the frame.
+def consumeAt (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
+  match body with
+  | .var x ty (.assign q rhs tail) =>
+    constructAt p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
+  | .ret .. => constructAt p body steps
+  | _ => RuleSite.modelError .lower p "expected a construction consumer"
+
 mutual
 def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
     (live : List String) : Plan T L → Build (Body T L)
   | .done => .done k
+  | .prepare steps next =>
+    Build.stage (lowerWith K s h edge p k (constructionNames steps ++ live) next) fun rest =>
+    consumeAt p rest steps
   | .transfer d => edge p d
   | .loop head exit body next => do
     let send := transferAt K p head exit
@@ -308,22 +375,9 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     bindSlot p live x
     let rest ← lowerWith K s h edge (p ++ ".next") k (x::live) next
     Build.act (coreAt p "core.check.assign") (.var x ty rest)
-  | .store x ty o overwrite next => do
-    let op ← operand p o
+  | .store steps next => do
     let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    if overwrite then
-      let tmp := freshSlot live ("$assign." ++ p)
-      let rhs ← Build.act (coreAt p "core.check.replace") (RVal.replace (.loc x) op)
-      Build.act (coreAt p "core.check.assign") (.var tmp ty (.assign (.loc tmp) rhs (.endE tmp rest)))
-    else
-      Build.act (coreAt p "core.check.assign") (.assign (.loc x) (.use op) rest)
-  | .initializeField x field o next => do
-    let op ← operand p o
-    let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    Build.act (coreAt p "core.check.assign") (.assign (.field (.loc x) field) (.use op) rest)
-  | .packRoot x next => do
-    let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    Build.act (coreAt p "core.check.pack") (.pack (.loc x) [] rest)
+    constructAt p (endConstruction steps rest) steps
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>

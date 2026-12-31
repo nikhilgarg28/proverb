@@ -1,0 +1,12 @@
+enum E {
+    A(u32, u32),
+}
+
+struct W {
+    e: E,
+    k: u32,
+}
+
+fn f() -> W {
+    W { e: E::A(1, 2), k: 3 }
+}

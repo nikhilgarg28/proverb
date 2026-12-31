@@ -1,0 +1,7 @@
+enum E {
+    A(bool, bool),
+}
+
+fn f() -> E {
+    E::B(true, false)
+}
