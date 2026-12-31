@@ -9842,11 +9842,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         out := out.modify i.file fun r => { r with skipped := r.skipped.push skipped }
         continue
       let asked : Queries.Asked := {copy, discard, send}
-      let missing := Queries.checkRequirements w sc (boundsOf w sc) [(ty, asked)] #[]
-      -- the value may lead back to this implementation, which is valid only
-      -- if the value has its classes
-      match missing <|> Queries.checkRequirements w sc (boundsOf w sc)
-          [(ty, asked)] #[] (definedClasses := false) with
+      match Queries.checkRequirements w sc (boundsOf w sc) [(ty, asked)] #[] with
       | .ok (some (.copy _)) | .ok (some (.discard _)) | .ok (some (.send _)) =>
         out := out.modify i.file fun r => {r with errors := r.errors.push ("P0225", f.line v)}
       | _ => pure ()

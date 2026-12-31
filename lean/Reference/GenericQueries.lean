@@ -840,7 +840,7 @@ def literalParams (w : World) (sc : TyScope) : Array Bool :=
 
 /-- A missing requirement is distinct from unsupported query metadata.
 Only a completely validated component can return a negative requirement verdict. -/
-def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
+partial def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitApplication)
     (arguments : List (Ty × Asked)) (required : Array TraitApplication)
     (definedClasses := true) : Except String (Option RequirementFailure) := do
   if arguments.isEmpty && required.isEmpty then return none
@@ -864,7 +864,16 @@ def checkRequirements (w : World) (scope : TyScope) (declared : Array TraitAppli
       if !(Proverb.Generics.evidence program s goal).isOk then return some (.bound i)
     return none
   let result := check intrinsicClassesOnly
-  if result.isOk || intrinsicClassesOnly || declared.isEmpty then return ← result
+  if result.isOk then return ← result
+  -- The declaration in error may be one that holds this very argument
+  -- (`struct Tree { inside: Dir<Tree> }`). An argument lacks its class
+  -- whatever else is wrong.
+  if definedClasses then
+    match checkRequirements w scope declared arguments #[] false with
+    | .ok (some (.typeArgument _)) | .ok (some (.bound _)) => pure ()
+    | .ok (some lacking) => return some lacking
+    | _ => pure ()
+  if intrinsicClassesOnly || declared.isEmpty then return ← result
   -- Weakening preserves a successful derivation. A missing proof in the
   -- smaller scope cannot establish failure in the original scope.
   if let .ok none := check true then return none

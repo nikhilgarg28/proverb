@@ -948,8 +948,8 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         catalog.require(self.reader, self.sigs, &self.needs)?;
         Ok(catalog)
     }
-    /// The same without a check of what implementations define: for a query
-    /// whose answer is an error of one of those.
+    /// The same without a check of what types hold and implementations
+    /// define: for a query whose answer is an error of one of those.
     fn finish_unchecked(&self) -> Result<&'a Catalog> {
         let catalog = &self.sigs.solver;
         catalog.require_unchecked(self.reader, self.sigs, &self.needs)?;
@@ -1847,7 +1847,24 @@ pub(crate) fn parameter_requirements(
             b.bounds(required, trait_scope)?
         };
         b.scope_opaques(&mut context)?;
-        let mut env = Environment::new(b.finish()?, &context);
+        let catalog = match b.finish() {
+            Ok(catalog) => catalog,
+            // The declaration in error may be one that holds this very
+            // application (`struct Tree { inside: Dir<Tree> }`). An argument
+            // lacks its class whatever else is wrong.
+            Err(error) => {
+                let mut env = Environment::new(b.finish_unchecked()?, &context);
+                for (i, t, p) in &args {
+                    if let Some(class) = env.missing_class(asked(p), t)?
+                        && !env.too_large()
+                    {
+                        return Ok(CallEvidence::Missing(RequirementFailure::Class(*i, class)));
+                    }
+                }
+                return Err(error);
+            }
+        };
+        let mut env = Environment::new(catalog, &context);
         for (i, t, p) in &args {
             if env.well_formed(t).is_err() {
                 return Ok(CallEvidence::Missing(RequirementFailure::TypeArgument(*i)));

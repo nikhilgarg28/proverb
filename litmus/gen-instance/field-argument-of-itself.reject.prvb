@@ -1,0 +1,12 @@
+//~ question: May a struct hold a type that asks for a class the struct itself lacks?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Dir<T: Copy> { first: Ptr<T> }
+
+struct Tree {
+    value: u32,
+    inside: Dir<Tree>, //~ error[P0225]: Tree is not Copy
+}
+
+fn main() {}
