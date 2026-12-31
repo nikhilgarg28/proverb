@@ -86,3 +86,7 @@ None of the six options is open now. The RFC as a whole still needs acceptance.
 The bridge should translate them. The RFC now proposes `rust.async`: an async function is called like any other and needs
 `&mut Suspend`, and the bridge starts Tokio's runtime where a crate uses it. The spike does this on threads
 ([PR 1194](https://github.com/nikhilgarg28/proverb/pull/1194)). What a call gives when its fiber is cancelled is open until there are fibers.
+
+### 2026-12-31 20:35Z, Nikhil put off the other direction
+
+[Rust code that calls a Proverb function that waits comes later](../design/decisions/rust-calls-waiting-proverb-later.md). The RFC doesn't cover it.

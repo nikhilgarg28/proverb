@@ -178,7 +178,8 @@ Tokio's sockets, timers and tasks work only inside its runtime. Most programs wo
 bridge does that if a crate uses Tokio. Functions that aren't async are called inside it too, since they may start a task.
 
 **Not settled:** what a call gives when its fiber is cancelled. The bridge can drop the future, which is how Rust cancels, but the
-call then has no result to return. This waits for fibers, and so does a Rust function that calls a Proverb one that waits.
+call then has no result to return. This waits for fibers. Rust code that calls a Proverb function that waits
+[comes later](../decisions/rust-calls-waiting-proverb-later.md).
 
 ### Callbacks
 
