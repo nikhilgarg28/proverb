@@ -20,6 +20,12 @@ only the current rules; the history lives here.
   or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
   program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
 
+### Laws may name a value's model and a const parameter (RFC 0220, accepted)
+
+- The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
+  (`core.check.trait`). So `Structural` can be declared, and a trait with `const N` can have laws, which hold for every `N`.
+- An implementation whose model needs its own type's law is refused.
+
 ### Enums use the bounds in proof fields (RFC 0219, accepted)
 
 - `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
