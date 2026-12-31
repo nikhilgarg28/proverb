@@ -246,8 +246,10 @@ ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
+partial/derive-dependent-field.reject.prvb: P0225
 partial/derive-on-enum.reject.prvb: P0225
 partial/derive-with-drop.reject.prvb: P0225
+partial/derive-with-permission.reject.prvb: P0225
 partial/derive-with-proof.reject.prvb: P0225
 partial/finish-array.accept.prvb: P0203
 partial/finish-array.reject.prvb: P0203
