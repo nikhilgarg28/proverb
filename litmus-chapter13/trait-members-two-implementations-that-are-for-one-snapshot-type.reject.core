@@ -1,6 +1,9 @@
 #[plain]
 struct Pair { a: bool, b: bool }
 
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
 struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
@@ -18,7 +21,7 @@ struct LinTok { _seal: () }
 struct W<T: Named; i: Nat> { b: bool, h: Eq.{1} Nat T::Named i }
 
 #[plain]
-struct Tag<L> { b: bool }
+struct Says<L> { b: bool }
 
 enum Opt { None, Some(bool) }
 
@@ -48,11 +51,11 @@ impl Tr for u8 {
     type Out = bool;
 }
 
-impl Named for Tag<Bool> {
+impl Named for Says<Bool> {
     witness := 1;
 }
 
-impl Named for Tag<Bool> {
+impl Named for Says<Bool> {
     witness := 2;
 }
 
@@ -103,9 +106,9 @@ fn read<T: Named; i: Nat>(p: &W<T; i>) -> (result: val bool; pf: Eq.{1} Nat T::N
 }
 
 fn main() -> (result: val bool; h: Eq.{1} Nat 1 2) {
-    var r: W<Tag<Bool>; 2>;
-    r := make<Tag<Bool>>();
+    var r: W<Says<Bool>; 2>;
+    r := make<Says<Bool>>();
     var s: bool;
-    s := read<Tag<Bool>; 2>(&r) -> (pf);
+    s := read<Says<Bool>; 2>(&r) -> (pf);
     return (copy s; pf)
 }

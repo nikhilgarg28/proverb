@@ -2105,7 +2105,7 @@ def projectedHeadCases : List TraitCase :=
   let tr : TraitDecl := { name := "Tr", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Out"] }
   let trI : Impl := { name := "tr_u8", ty := u8, trait := "Tr", witness := star, assocTys := [("Out", .bool)] }
   let tag : StructDecl :=
-    { name := "Tag", typeParams := [{ name := "L", anyLevel := true, phantom := true }], fields := [("b", .bool)], plain := true }
+    { name := "Says", typeParams := [{ name := "L", anyLevel := true, phantom := true }], fields := [("b", .bool)], plain := true }
   let q : TyParam := { name := "T", bounds := ["Named"] }
   let id := v "T::Named"
   let is (i : KTm) : KTy := .ty (apps (c "Eq" [1]) [nat, id, i])
@@ -2126,7 +2126,7 @@ def projectedHeadCases : List TraitCase :=
   let out : Ty := .assoc "Tr" "Out" [u8] [] [.impl "tr_u8" [] [] []]
   let hides (T : Ty) : Ty := .any [([("Flag", [], [])], false)] [] (.tuple [.ptr (.param (anyBinder 0 0)), T])
   let asks (T : Ty) : Ty := .any [([("Into", [T], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
-  let says (T : Ty) : Ty := .named "Tag" [.logical (.ty boolTy) (.snap T)] [] []
+  let says (T : Ty) : Ty := .named "Says" [.logical (.ty boolTy) (.snap T)] [] []
   let impl (name : String) (ty : Ty) (n : Nat) : Impl := { name, ty, trait := "Named", witness := .nat n }
   let one (name : String) (head X : Ty) (more : List Impl) (made : String) (n : Nat) (expect : String) : TraitCase :=
     { name, expect, traits := [named, tr], impls := [flagImpl, trI, impl "first" head 1] ++ more, structs := [w, tag]
@@ -2139,15 +2139,16 @@ def projectedHeadCases : List TraitCase :=
         .assign (loc "s") (.call { callee := .fn "read", types := [X], evidence := [.impl "first" [] [] []], indices := [.nat n] }
           [.shr (loc "r")] [] ["pf"] []) <|
         .ret (.copy (loc "s")) [.term (v "pf")] }
+  let S : Ty := .param (anyBinder 0 0)
+  let ofHidden : Ty := .any [([("Tr", [], [])], false)] [] <| .tuple [.ptr S,
+    .named "Says" [.logical (.ty (v (assocName (anyBinder 0 0) "Tr" "Out"))) (.snap (.assoc "Tr" "Out" [S] [] [.bound S 0 []]))] [] []]
   let refused := "core.check.impl.founded"
   [ one "an implementation for a trait value type" (hides .bool) (hides .bool) [] "first" 1 "ok",
     one "two implementations that are for one trait value type" (hides out) (hides .bool) [impl "second" (hides .bool) 2] "second" 2 refused,
     one "an implementation for a trait value type whose bound names an associated type" (asks out) (asks out) [] "first" 1 refused,
     one "two implementations that are for one snapshot type" (says out) (says .bool) [impl "second" (says .bool) 2] "second" 2 refused,
     one "an implementation for a trait value type that names a hidden type's associated type"
-      (.any [([("Tr", [], [])], false)] [] (.ptr (.assoc "Tr" "Out" [.param (anyBinder 0 0)] [] [.bound (.param (anyBinder 0 0)) 0 []])))
-      (.any [([("Tr", [], [])], false)] [] (.ptr (.assoc "Tr" "Out" [.param (anyBinder 0 0)] [] [.bound (.param (anyBinder 0 0)) 0 []])))
-      [] "first" 1 "ok" ]
+      ofHidden ofHidden [] "first" 1 "ok" ]
 
 def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,

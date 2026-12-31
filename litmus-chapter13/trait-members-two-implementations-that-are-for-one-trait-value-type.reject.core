@@ -1,6 +1,9 @@
 #[plain]
 struct Pair { a: bool, b: bool }
 
+#[plain]
+struct Tag<; a: Nat> { b: bool }
+
 struct Same { a: bool, b: bool, c: bool, same: Eq.{1} Bool a b }
 
 struct Merged<A: ?Discard, B: ?Discard> { %left: A, %right: B }
@@ -18,7 +21,7 @@ struct LinTok { _seal: () }
 struct W<T: Named; i: Nat> { b: bool, h: Eq.{1} Nat T::Named i }
 
 #[plain]
-struct Tag<L> { b: bool }
+struct Says<L> { b: bool }
 
 enum Opt { None, Some(bool) }
 
