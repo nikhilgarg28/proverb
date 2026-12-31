@@ -3635,7 +3635,7 @@ impl Fx<'_, '_> {
                 let out = self.wrapped(out, given)?;
                 self.emit(Stmt::Return(read(out)));
             }
-            "std::task::sleep" => {
+            "std::task::sleep" | "std::task::sleep_at" => {
                 let [at, old, ..] = params else {
                     return Err(invalid());
                 };

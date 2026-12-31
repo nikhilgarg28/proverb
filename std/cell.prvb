@@ -114,6 +114,12 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         );
 }
 
+// For `std::task`.
+impl PrimitiveCell<u32> {
+    // Where the content is, for as long as the cell stays in place.
+    pub(crate) fn address(&self) -> Ptr<u32>;
+}
+
 impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
     pub fn fetch_add<O: StepOrder, i: CellId>(&self, n: T, order: O, r: &AtomicRight<i, Free>) -> T

@@ -2,127 +2,112 @@
 // Every step of `Atomic` on a small unsigned number, a signed one and a flag
 // (`std.sync.own`, `mach.atomic`): sums wrap around, `min` and `max` go by the
 // sign, and a failed exchange gives what is there.
-use std::alloc::Malloc;
-use std::perm::Heap;
 use std::sync::{AcqRel, Acquire, Atomic, Relaxed, Release, SeqCst};
 
-fn unsigned() -> u32 needs(&Heap, m: &mut Malloc) {
-    match Atomic::new(250u8) {
-        Err(_v) => 1000,
-        Ok(a) => {
-            let mut bad: u32 = 0;
-            if a.fetch_add(10, Relaxed {}) != 250 {
-                bad = 1;
+fn unsigned() -> u32 {
+    let a = Atomic::new(250u8);
+    let mut bad: u32 = 0;
+    if a.fetch_add(10, Relaxed {}) != 250 {
+        bad = 1;
+    }
+    if a.load(Relaxed {}) != 4 {
+        bad = 2;
+    }
+    if a.fetch_sub(5, AcqRel {}) != 4 {
+        bad = 3;
+    }
+    if a.load(Acquire {}) != 255 {
+        bad = 4;
+    }
+    if a.fetch_and(0x3c, SeqCst {}) != 255 {
+        bad = 5;
+    }
+    if a.fetch_or(0x41, Release {}) != 0x3c {
+        bad = 6;
+    }
+    if a.fetch_xor(0xff, Acquire {}) != 0x7d {
+        bad = 7;
+    }
+    if a.fetch_max(0x90, Relaxed {}) != 0x82 {
+        bad = 8;
+    }
+    if a.fetch_min(7, Relaxed {}) != 0x90 {
+        bad = 9;
+    }
+    match a.compare_exchange(8, 9, AcqRel {}, Relaxed {}) {
+        Ok(_x) => {
+            bad = 10;
+        },
+        Err(x) => {
+            if x != 7 {
+                bad = 11;
             }
-            if a.load(Relaxed {}) != 4 {
-                bad = 2;
-            }
-            if a.fetch_sub(5, AcqRel {}) != 4 {
-                bad = 3;
-            }
-            if a.load(Acquire {}) != 255 {
-                bad = 4;
-            }
-            if a.fetch_and(0x3c, SeqCst {}) != 255 {
-                bad = 5;
-            }
-            if a.fetch_or(0x41, Release {}) != 0x3c {
-                bad = 6;
-            }
-            if a.fetch_xor(0xff, Acquire {}) != 0x7d {
-                bad = 7;
-            }
-            if a.fetch_max(0x90, Relaxed {}) != 0x82 {
-                bad = 8;
-            }
-            if a.fetch_min(7, Relaxed {}) != 0x90 {
-                bad = 9;
-            }
-            match a.compare_exchange(8, 9, AcqRel {}, Relaxed {}) {
-                Ok(_x) => {
-                    bad = 10;
-                },
-                Err(x) => {
-                    if x != 7 {
-                        bad = 11;
-                    }
-                },
-            }
-            match a.compare_exchange(7, 9, SeqCst {}, SeqCst {}) {
-                Ok(x) => {
-                    if x != 7 {
-                        bad = 12;
-                    }
-                },
-                Err(_x) => {
-                    bad = 13;
-                },
-            }
-            if a.swap(77, SeqCst {}) != 9 {
-                bad = 14;
-            }
-            a.store(78, SeqCst {});
-            a.store(79, Release {});
-            if a.into_inner() != 79 {
-                bad = 15;
-            }
-            bad
         },
     }
-}
-
-fn signed() -> u32 needs(&Heap, m: &mut Malloc) {
-    match Atomic::new(-3i64) {
-        Err(_v) => 1000,
-        Ok(a) => {
-            let mut bad: u32 = 0;
-            if a.fetch_max(-5, Relaxed {}) != -3 {
-                bad = 21;
+    match a.compare_exchange(7, 9, SeqCst {}, SeqCst {}) {
+        Ok(x) => {
+            if x != 7 {
+                bad = 12;
             }
-            if a.fetch_min(4, Relaxed {}) != -3 {
-                bad = 22;
-            }
-            if a.fetch_max(4, Relaxed {}) != -3 {
-                bad = 23;
-            }
-            if a.fetch_min(-9, Relaxed {}) != 4 {
-                bad = 24;
-            }
-            if a.fetch_add(10, Relaxed {}) != -9 {
-                bad = 25;
-            }
-            if a.into_inner() != 1 {
-                bad = 26;
-            }
-            bad
+        },
+        Err(_x) => {
+            bad = 13;
         },
     }
+    if a.swap(77, SeqCst {}) != 9 {
+        bad = 14;
+    }
+    a.store(78, SeqCst {});
+    a.store(79, Release {});
+    if a.into_inner() != 79 {
+        bad = 15;
+    }
+    bad
 }
 
-fn flag() -> u32 needs(&Heap, m: &mut Malloc) {
-    match Atomic::new(false) {
-        Err(_v) => 1000,
-        Ok(a) => {
-            let mut bad: u32 = 0;
-            if a.swap(true, Acquire {}) {
-                bad = 31;
-            }
-            match a.compare_exchange(true, false, AcqRel {}, Acquire {}) {
-                Ok(_x) => {},
-                Err(_x) => {
-                    bad = 32;
-                },
-            }
-            if a.into_inner() {
-                bad = 33;
-            }
-            bad
+fn signed() -> u32 {
+    let a = Atomic::new(-3i64);
+    let mut bad: u32 = 0;
+    if a.fetch_max(-5, Relaxed {}) != -3 {
+        bad = 21;
+    }
+    if a.fetch_min(4, Relaxed {}) != -3 {
+        bad = 22;
+    }
+    if a.fetch_max(4, Relaxed {}) != -3 {
+        bad = 23;
+    }
+    if a.fetch_min(-9, Relaxed {}) != 4 {
+        bad = 24;
+    }
+    if a.fetch_add(10, Relaxed {}) != -9 {
+        bad = 25;
+    }
+    if a.into_inner() != 1 {
+        bad = 26;
+    }
+    bad
+}
+
+fn flag() -> u32 {
+    let a = Atomic::new(false);
+    let mut bad: u32 = 0;
+    if a.swap(true, Acquire {}) {
+        bad = 31;
+    }
+    match a.compare_exchange(true, false, AcqRel {}, Acquire {}) {
+        Ok(_x) => {},
+        Err(_x) => {
+            bad = 32;
         },
     }
+    if a.into_inner() {
+        bad = 33;
+    }
+    bad
 }
 
-fn main() -> u32 needs(Heap) {
-    let mut _m = Malloc {};
+fn main() -> u32 {
     let a = unsigned();
     if a != 0 {
         return a

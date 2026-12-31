@@ -1,29 +1,22 @@
-// A value that threads read and write without a lock (`std.sync.own`): the
+// A value that threads read and write without a lock (`std.cell.atomic`): the
 // spec. The bodies are in atomic_impl.prvb.
 //
-// An `Atomic<T>` is a handle to a `T` in a place of its own on the heap,
-// so a `&Atomic<T>` is enough to change it. Each method is one atomic step
-// with the order that the caller names; an order that such a step can't have
-// is a compile error. What a step finds is up to all threads, so the methods
-// say nothing about it.
+// An `Atomic<T>` holds its `T` in place, and a `&Atomic<T>` is enough to
+// change it. Each method is one atomic step with the order that the caller
+// names; an order that such a step can't have is a compile error. What a step
+// finds is up to all threads, so the methods say nothing about it.
 
 use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
-use foundation::marker::Typed;
-use std::alloc::Malloc;
-use std::perm::Heap;
 
-// Linear until `Drop` may take `needs` (RFC 0049).
-#[derive(!Discard)]
-pub struct Atomic<T: Atom + Copy + Typed> {
+pub struct Atomic<T: Atom + Copy> {
     ..,
 }
 
-impl<T: Atom + Copy + Typed> Atomic<T> {
-    // `v` in a place of its own, or `v` back if there is no memory.
-    pub fn new(v: T) -> (r: Result<Atomic<T>, T>) needs(&Heap, m: &mut Malloc);
+impl<T: Atom + Copy> Atomic<T> {
+    pub fn new(v: T) -> Atomic<T>;
 
-    // The last value. Whoever has the handle is the only one left.
-    pub fn into_inner(self) -> T needs(&Heap, m: &mut Malloc);
+    // The last value. Whoever has the atomic itself is the only one left.
+    pub fn into_inner(self) -> T;
 
     pub fn load<O: LoadOrder>(&self, order: O) -> T;
 
@@ -51,7 +44,7 @@ impl<T: Atom + Copy + Typed> Atomic<T> {
         );
 }
 
-impl<T: Atom + Counter + Copy + Typed> Atomic<T> {
+impl<T: Atom + Counter + Copy> Atomic<T> {
     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
     pub fn fetch_add<O: StepOrder>(&self, n: T, order: O) -> T;
 
