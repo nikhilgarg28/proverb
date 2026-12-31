@@ -13,6 +13,7 @@ only the current rules; the history lives here.
 - The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
 - A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
 - The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
 ### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
 
 - `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
