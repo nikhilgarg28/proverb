@@ -759,7 +759,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
       ErasedBody (.case o h arms)
   | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
       ErasedBody (.casePlace e p h arms)
-  | select {p v t s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t s)
+  | select {p v t h s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t h s)
   | selectVal {o v t h xs s} : o.noStatic = true → ErasedBody s →
       ErasedBody (.selectVal o v t h xs s)
   | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
@@ -781,7 +781,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
@@ -801,7 +801,7 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -960,6 +960,16 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
       logic := S1.logic ++ armFacts K T t h v Us }
 
+/-- The state where the enum or union at the place `rp` is known to be its
+variant `v`: the payload `p@V` is the payload's names (`core.check.case`,
+`core.check.select`). -/
+def inVariant (S : State Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (t : Tm) (h v : String)
+    (Us : List (CTy Tm LT)) : State Tm LT :=
+  let S2 := S.addLogic (armFacts K T t h v Us)
+  { S2 with
+    known := (rp, v) :: S2.known
+    payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) :: S2.payloads }
+
 /-- The declared field type at the values currently in the open record.
 An absent sibling must never resolve to an unrelated ambient variable. -/
 def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
@@ -1114,18 +1124,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (if ex then S.canWrite K rp else S.canRead K rp) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        let S2 := S.addLogic (armFacts K T t h a.1 Us)
-        Checks J { S2 with
-          known := (rp, a.1) :: S2.known
-          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
-            S2.payloads } a.2) →
+        Checks J (inVariant K S rp T t h a.1 Us) a.2) →
       Checks J S (.casePlace ex p h arms)
-  /-- `core.check.select`: there is no `case` on a union. -/
-  | select {J S p rp T t vs v pr s} :
-      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant T t v) →
-      Checks J { S with known := (rp, v) :: S.known } s →
-      Checks J S (.select p v pr s)
+  /-- `core.check.select`: there is no `case` on a union. What follows knows
+  what the arm of a `case` on the tag of a place does. -/
+  | select {J S p rp T t vs v Us pr h s} :
+      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y) →
+      Checks J (inVariant K S rp T t h v Us) s →
+      Checks J S (.select p v pr h s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;
   `h` names the payload as in that arm. -/

@@ -1272,6 +1272,7 @@ impl Fx<'_, '_> {
         self.arg(CMode::Val, t, a, &mut out)?;
         match out.as_slice() {
             [Arg::Value(o)] => Ok(o.clone()),
+            [Arg::Moved(p)] => Ok(Operand::Read(p.clone())),
             _ => Err(unsupported("an argument with no runtime value")),
         }
     }

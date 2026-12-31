@@ -1,0 +1,23 @@
+//~ exit 42
+// The payload of a matched enum, matched out of a field of a larger
+// value. The callee overwrites its parameter. Erasure copies the
+// payload into a fresh local before the call, and only a move of a
+// whole local is lent, so the caller's holder keeps its first field.
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+enum E { Has(Big), None }
+
+struct Holder { n: u64, e: E }
+
+fn clobber(mut b: Big, k: u32) -> u64 {
+    if k < 2 { let v = b.n; b.n = 999; b.a[0] = 999; v } else { let v = clobber(b, k - 1); clobber(Big { a: [0; 64], n: 0 }, k - 2) }
+}
+
+fn main() -> u32 {
+    let mut h = Holder { n: 7, e: E::Has(Big { a: [1; 64], n: 5 }) };
+    let r = match h.e {
+        E::Has(b) => clobber(b, 0),
+        E::None => 0,
+    };
+    if r == 5 && h.n == 7 { 42 } else { 0 }
+}

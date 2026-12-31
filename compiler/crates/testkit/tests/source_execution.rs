@@ -8,6 +8,55 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_large_move_lent_twice_keeps_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/large-move-same-twice.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-self-assign.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_in_a_loop_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-in-loop.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_on_one_path_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-one-path.prvb"));
+}
+
+#[test]
+fn a_large_field_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-field.prvb"));
+}
+
+#[test]
+fn a_large_element_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-element.prvb"));
+}
+
+#[test]
+fn a_large_enum_payload_is_copied_into_a_fresh_local_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-enum-payload.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_borrowed_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-borrowed-destination.prvb"
+    ));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_field_keeps_a_temporary() {
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-field-destination.prvb"
+    ));
+}
+
+#[test]
 fn standard_clone_for_a_primitive_is_in_the_prelude() {
     source::compare(
         "fn main() -> u32 {
@@ -373,7 +422,7 @@ use std::alloc::Raw;
 use std::heap::{Bytes, Receipt};
 
 fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
-    needs(@(ptr.loc() === a), @(ticket.align() === bytes.block_align()))
+    needs(@(ptr.loc() === a), @(snap!(ticket).align() === snap!(bytes).block_align()))
 {
     Raw { ptr, at: _, bytes, ticket, paired: _ }
 }
@@ -384,7 +433,10 @@ fn main() {}
         proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
     };
     check(source).unwrap();
-    let missing = source.replace(", @(ticket.align() === bytes.block_align())", "");
+    let missing = source.replace(
+        ", @(snap!(ticket).align() === snap!(bytes).block_align())",
+        "",
+    );
     let error = check(&missing).unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
 }
@@ -1003,6 +1055,12 @@ fn a_logic_match_reads_an_enum_that_holds_a_record() {
     assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
 }
 
+/// The drop of a whole value takes a type of any level (`core.ctx.drop`).
+#[test]
+fn a_generic_value_that_holds_a_record_is_dropped() {
+    assert_source_returns_42(include_str!("source-runs/drop-values-with-records.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
@@ -1154,6 +1212,57 @@ fn a_match_on_two_enums_proves_each_answer() {
 #[test]
 fn a_derived_eq_on_an_enum_tells_its_variants_apart() {
     assert_source_returns_42(include_str!("source-runs/derived-enum-equality.prvb"));
+}
+
+#[test]
+fn a_derived_relation_compares_variants_before_fields() {
+    assert_source_returns_42(include_str!("source-runs/derived-relations-by-number.prvb"));
+}
+
+#[test]
+fn a_derived_relation_proves_nothing_false() {
+    use proverb_testkit::litmus;
+
+    for (claim, holds) in [
+        ("K::A(x) == K::A(y) <==> x === y", true),
+        ("K::A(x) == K::A(y)", false),
+        ("K::A(x) == K::B(x)", false),
+        ("K::C == K::D", false),
+        ("K::C == K::A(x)", false),
+        ("!(K::A(x) == K::A(y))", false),
+    ] {
+        let text = format!(
+            "use std::logical::PartialEquiv;
+#[derive(Copy, Model(derive(PartialEquiv)))]
+enum K {{ A(u8), B(u8), C, D }}
+fn claim(x: u8, y: u8) gives(@({claim})) {{}}"
+        );
+        let report = litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        if holds {
+            assert!(errors.is_empty(), "{claim}: {errors:?}");
+        } else {
+            assert_eq!(errors, ["P0312"], "{claim}");
+        }
+    }
+}
+
+/// An arm for each pair of variants would be 40,000 of them in each of the
+/// relation, its laws and `eq`.
+#[test]
+fn a_derived_eq_takes_an_enum_of_200_variants() {
+    let variants: Vec<String> = (0..200).map(|i| format!("V{i}")).collect();
+    assert_source_returns_42(&format!(
+        "use std::cmp::{{Eq, PartialEq}};
+use std::logical::{{Equiv, PartialEquiv}};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+enum Kind {{ {} }}
+fn main() -> u32 {{
+    let (a, b, c) = (Kind::V7, Kind::V199, Kind::V199);
+    if b == c && a != b {{ 42 }} else {{ 1 }}
+}}",
+        variants.join(", ")
+    ));
 }
 
 #[test]
@@ -2049,4 +2158,34 @@ fn trait_value_patterns_preserve_the_opened_evidence() {
 #[test]
 fn trait_values_with_associated_outputs() {
     assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
+}
+
+#[test]
+fn three_disjoint_large_locals_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-three.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_break_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-break.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_continue_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-continue.prvb"));
+}
+
+#[test]
+fn a_large_local_read_on_an_early_return_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-return.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_question_mark_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-try.prvb"));
+}
+
+#[test]
+fn large_locals_dropped_at_exits_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
 }

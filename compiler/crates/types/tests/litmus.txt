@@ -26,8 +26,8 @@ conservative-extern/ordinary-type.reject.prvb: P0221
 core-case-consume/linear-payload-not-dropped.reject.prvb: P0225
 core-semantics/incomplete-whole.reject.prvb: P0205
 core-semantics/integer-out-of-range.reject.prvb: P0207
-fn-accessor/accessor-no-yield-fact.reject.prvb: P0230 P0203
-fn-accessor/accessor-write-updates-model.accept.prvb: P0230 P0203
+fn-accessor/accessor-no-yield-fact.reject.prvb: P0203
+fn-accessor/accessor-write-updates-model.accept.prvb: P0203
 fn-accessor/shared-accessors-generic-records-variant-2.reject.prvb: P0210 P0210
 fn-closure/for-filter-captures-ref.accept.prvb: P0203
 fn-contract/contract-lookup-order-variant-2.accept.prvb: P0201 P0201 P0201 P0201
@@ -53,6 +53,7 @@ fn-result/key-left-out.reject.prvb: P0200
 fn-result/key-of-member-left-out.reject.prvb: P0200
 fn-result/key-of-other-call.reject.prvb: P0200 P0200
 gen-assoc/abstract-in-generic.reject.prvb: P0200
+gen-assoc/bound-with-own-parameter.reject.prvb: P0225
 gen-assoc/copy-item-not-copy.reject.prvb: P0225
 gen-assoc/definition-names-itself.reject.prvb: P0236
 gen-assoc/definitions-name-each-other.reject.prvb: P0236 P0236
@@ -128,6 +129,11 @@ logic-call-infer/bound-variable.reject.prvb: P0281
 logic-call-infer/expected-type-unused.reject.prvb: P0281
 logic-call-infer/hole-argument-finds-nothing.reject.prvb: P0281
 logic-call-infer/written-form-only.reject.prvb: P0281
+logic-capture/argument-not-switched.reject.prvb: P0200
+logic-capture/comparison-not-switched.reject.prvb: P0200
+logic-capture/field-not-switched.reject.prvb: P0200
+logic-capture/model-method-hidden.reject.prvb: P0203
+logic-capture/receiver-not-switched.reject.prvb: P0200
 logic-decide/derived-over-a-field-without-it.reject.prvb: P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
@@ -246,6 +252,26 @@ ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
+partial/array-of-structs.accept.prvb: P0203
+partial/array-of-structs.reject.prvb: P0203
+partial/derive-with-enum-field.accept.prvb: P0203
+partial/drop-array.accept.prvb: P0203
+partial/drop.accept.prvb: P0203
+partial/finish-array.accept.prvb: P0203
+partial/finish-array.reject.prvb: P0203
+partial/finish-borrowed.accept.prvb: P0203 P0202
+partial/finish-box.accept.prvb: P0203 P0230
+partial/finish-empty.accept.prvb: P0203
+partial/finish-slice.accept.prvb: P0203
+partial/finish.accept.prvb: P0203
+partial/finish.reject.prvb: P0203
+partial/generic.reject.prvb: P0203
+partial/nested.accept.prvb: P0203
+partial/nested.reject.prvb: P0203
+partial/spare-left.reject.prvb: P0203
+partial/spare-not-ended.reject.prvb: P0203
+partial/spare.accept.prvb: P0203
+partial/spare.reject.prvb: P0203
 perm-charter/charter-assets-carrier-variant-2.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-3.reject.prvb: P0200
 perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
@@ -454,17 +480,12 @@ unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
-values-alias/alias-read-keeps-root-readable.accept.prvb: P0230
-values-alias/alias-returned-final.accept.prvb: P0230 P0203 P0230 P0203
-values-alias/alias-root-read-in-proof.reject.prvb: P0230
-values-alias/alias-root-used.reject.prvb: P0230
-values-alias/alias-slice.accept.prvb: P0230
+values-alias/alias-returned-final.accept.prvb: P0203 P0203
 values-drop/drop-concrete-argument.reject.prvb: P0259
 values-drop/drop-extra-bound.reject.prvb: P0259
 values-drop/drop-missing-bound.reject.prvb: P0259
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
-values-exclusive/two-mut-vec-elements.reject.prvb: P0230 P0230
 values-fresh-field/assigned.reject.prvb: P0220
 values-fresh-field/lent-mut.reject.prvb: P0220
 values-fresh-field/lent.reject.prvb: P0220

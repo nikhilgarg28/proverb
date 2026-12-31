@@ -1357,10 +1357,14 @@ pub enum Stmt {
         h: String,
         arms: Vec<(String, Stmt)>,
     },
+    /// `select p as V using t as h; s`: `t` fixes that the union at `p` is
+    /// `V`, and `h` names its payload as an arm of a `case` on the tag of a
+    /// place does.
     Select {
         p: Place,
         v: String,
         proof: Tm,
+        h: String,
         #[serde(with = "block::rest_of_block")]
         rest: Box<Stmt>,
     },
