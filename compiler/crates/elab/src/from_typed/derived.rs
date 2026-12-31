@@ -533,14 +533,12 @@ impl Shape {
         )
     }
 
-    /// The prelude's `Variant.name` for this type, at its `tag`, `fields` and
-    /// `pick`, and at the type of the answer and the answer no.
+    /// The prelude's `name` for this type, at its `tag`, `fields` and `pick`.
     fn variant(&self, name: &str) -> Tm {
         let [tag, fields, pick] = ["tag", "fields", "pick"].map(|part| self.compared(part));
-        let answer = [self.answer.ty(), self.answer.no()];
         apps(
             at_levels(name, vec![self.sort.clone()]),
-            [self.whole(), tag, fields, pick].into_iter().chain(answer),
+            [self.whole(), tag, fields, pick],
         )
     }
 
@@ -555,7 +553,7 @@ impl Shape {
             out.push(self.fields(&part("fields"))?);
             out.push(self.pick(&part("pick"))?);
         }
-        let check = self.variant(CHECK);
+        let check = apps(self.variant(CHECK), [self.answer.ty(), self.answer.no()]);
         let compares = |_: Tm| to(whole.clone(), self.answer.ty());
         let value = self.recursor(1, &compares, var("$a"), &|i, fs| {
             // a field of the type itself is compared by its hypothesis
@@ -675,7 +673,7 @@ impl Shape {
         let here = app(p.clone(), self.ctor(i, &names(y, fields)));
         let says = to(numbers.clone(), to(holds.clone(), here)?)?;
         let proof = lam("$h", numbers, lam(h, holds, proof)?)?;
-        // `Variant.Lift` of it
+        // `Variant.Proves` of it
         let unit = || c("PUnit", &[1]);
         let proof = apps(
             c("PSigma.mk", &[1, 0]),
@@ -686,18 +684,13 @@ impl Shape {
                 proof,
             ],
         );
-        let no = self.answer.no();
-        let answer = lam("$t", self.answer.ty(), self.answer.holds(var("$t")))?;
-        let never = lam(
-            "$h",
-            self.answer.holds(no),
-            absurd(c("False", &[]), var("$h")),
-        )?;
+        let sound = match self.answer {
+            Answer::Bool => "Variant.sound.bool",
+            Answer::Prop => "Variant.sound.prop",
+        };
         Some(apps(
-            self.variant("Variant.sound"),
+            self.variant(sound),
             [
-                answer,
-                never,
                 number,
                 self.over_case(fields, y, test, lam)?,
                 p,
@@ -749,6 +742,12 @@ impl Shape {
         );
         lam("$a", whole.clone(), lam("$b", whole.clone(), proof)?)
     }
+}
+
+/// Whether `f` is a law of a relation that a derive writes.
+pub(super) fn is_law(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+    let member = d.path_of(d.path).rsplit("::").next();
+    f.attrs.structural_comparison && f.body.is_some() && member.and_then(Law::named).is_some()
 }
 
 impl Types<'_> {

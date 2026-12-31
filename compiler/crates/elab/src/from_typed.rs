@@ -2847,13 +2847,16 @@ impl<'a> DeclarationIndex<'a> {
 
     /// The logic fns in rounds, each after those it names, but for a cycle's:
     /// it is in the first round after theirs. The order within a round
-    /// depends on the names alone.
+    /// depends on the names alone. The laws that derives write are last: each
+    /// is written from the definition of its relation, which it names only
+    /// through the trait.
     fn dependency_rounds(&self) -> Vec<Vec<(&'a t::TypedDecl, &'a t::FnDecl)>> {
         let index = &self.logic;
         let mut seen = vec![false; self.functions.len()];
         // the round of each fn all of whose uses have been visited
         let mut round = vec![None; self.functions.len()];
-        let mut out = vec![];
+        let mut out: Vec<Vec<_>> = vec![];
+        let mut laws = vec![];
         let mut stack = Vec::new();
         for &root in index.values() {
             if seen[root] {
@@ -2865,6 +2868,11 @@ impl<'a> DeclarationIndex<'a> {
             while let Some((i, next, at)) = stack.last_mut() {
                 let (d, f) = self.functions[*i];
                 let Some(p) = d.paths.get(*next) else {
+                    if derived::is_law(d, f) {
+                        laws.push((d, f));
+                        stack.pop();
+                        continue;
+                    }
                     if out.len() <= *at {
                         out.resize_with(*at + 1, Vec::new);
                     }
@@ -2888,6 +2896,7 @@ impl<'a> DeclarationIndex<'a> {
                 *next += 1;
             }
         }
+        out.push(laws);
         out
     }
 }

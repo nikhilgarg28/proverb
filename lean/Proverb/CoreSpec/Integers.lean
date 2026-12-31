@@ -974,8 +974,8 @@ def definitions : List ProofKernel.Definition :=
    refute "Int.ble" int (fun a b => ap (.c "Int.le") [a, b]),
    refute "Int.blt" int (fun a b => ap (.c "Int.lt") [a, b]), notEq true, notEq false,
    eqNe true, eqNe false, ofBits] ++
-  classicalLemmas ++ VariantLemmas.definitions ++
-   Exported.merge BoolLemmas.definitions (Exported.merge NatLemmas.definitions LinLemmas.definitions)
+  classicalLemmas ++
+   Exported.merge BoolLemmas.definitions (Exported.merge VariantLemmas.definitions <| Exported.merge NatLemmas.definitions LinLemmas.definitions)
 
 /-- A program with integer order and arithmetic. -/
 def withIntegers (P : Program) : Program :=
