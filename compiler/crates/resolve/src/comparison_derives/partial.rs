@@ -13,15 +13,15 @@ fn visibility(n: Node<'_>, input: &Input<'_>) -> Tokens {
         .unwrap_or_default()
 }
 
-fn derived(world: &World, file: FileId, ty: Node<'_>) -> bool {
+fn derived(world: &World, file: FileId, ty: Node<'_>) -> Option<crate::ItemId> {
     if ty.kind() != K::PathType {
-        return false;
+        return None;
     }
     let Some(Def::Item(id)) = crate::resolve::derive_paths(world, file, &[ty])
         .first()
         .copied()
     else {
-        return false;
+        return None;
     };
     let item = world.item(id);
     let decl = world.file(item.file).parsed.tree.node(item.node);
@@ -35,6 +35,64 @@ fn derived(world: &World, file: FileId, ty: Node<'_>) -> bool {
     crate::resolve::derive_paths(world, item.file, &requests)
         .into_iter()
         .any(|d| matches!(d, Def::Item(i) if Some(i) == partible))
+        .then_some(id)
+}
+
+// Preserve path qualification and generic arguments. The companion
+// changes only the last type name, never the arguments' names.
+fn companion_path(ty: Node<'_>, input: &Input<'_>, constructor: bool) -> Option<Tokens> {
+    let segment = ty.children().filter(|n| n.kind() == K::PathSeg).last()?;
+    let name = segment.child(K::Ident)?;
+    let args = segment.child(K::GenericArgs).map(|n| n.index());
+    Some(Tokens::capture_with(ty, input, |index| {
+        if constructor && Some(index) == args {
+            return Some(Tokens::default());
+        }
+        (index == name.index()).then(|| Tokens::ident(format!("{}Partial", name.text(input))))
+    }))
+}
+
+// A call only supplies the equalities it declares. Expose the same leaf
+// contracts through an enclosing struct, so writing p.a.x and calling
+// p.a.finish() use the same evidence as writing and finishing a directly.
+fn nested_empty(
+    world: &World,
+    id: crate::ItemId,
+    path: &Tokens,
+    needs: &mut Tokens,
+    guarantees: &mut Tokens,
+    visiting: &mut Vec<crate::ItemId>,
+) -> Option<Tokens> {
+    if visiting.contains(&id) {
+        return None;
+    }
+    visiting.push(id);
+    let item = world.item(id);
+    let file = world.file(item.file);
+    let input = file.input(item.file);
+    let decl = file.parsed.tree.node(item.node);
+    let mut fields = Tokens::default();
+    for f in decl
+        .child(K::FieldList)?
+        .children()
+        .filter(|f| f.kind() == K::Field)
+    {
+        let ty = f.children().find(|n| n.kind().is_type_node())?;
+        let name = Tokens::capture(f.child(K::Ident)?, &input);
+        let leaf = quote!([path] "." [name]);
+        let init = if let Some(child) = derived(world, item.file, ty) {
+            let partial = companion_path(ty, &input, true)?;
+            let empty = nested_empty(world, child, &leaf, needs, guarantees, visiting)?;
+            quote!([partial] "{" [empty] "}")
+        } else {
+            needs.splice(&quote!("@(matches!(self." [leaf] ", std::partial::Slot::Init(_))),"));
+            guarantees.splice(&quote!("@(p." [leaf] "=== std::partial::Slot::Uninit),"));
+            quote!("std::partial::Slot::Uninit")
+        };
+        fields.splice(&quote!([name] ":" [init] ","));
+    }
+    visiting.pop();
+    Some(fields)
 }
 
 pub(super) fn expand(
@@ -70,6 +128,7 @@ pub(super) fn expand(
     let mut value = Tokens::default();
     let mut parts = Vec::new();
     let mut equations = Tokens::default();
+    let mut full_fields = Tokens::default();
     let mut close_args = Tokens::default();
     let mut finish_args = Tokens::default();
     let mut moves = Tokens::default();
@@ -102,35 +161,37 @@ pub(super) fn expand(
         let part = Tokens::ident(format!("part{}", parts.len()));
         let slot;
         let image;
-        if derived(world, id, ty) {
+        let forward;
+        finish_args.splice(&quote!([evidence] ","));
+        if let Some(child) = derived(world, id, ty) {
             // Name a local companion directly. An unresolved associated
             // projection can otherwise include this very struct among its
             // potential representations during the size-cycle check.
-            slot = if ty
-                .text(input)
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_')
-            {
-                Tokens::ident(format!("{}Partial", ty.text(input)))
-            } else {
-                quote!("std::partial::Partial<" [t] ">")
-            };
-            finish_args.splice(&quote!("std::logical::sym(" [evidence] "),"));
+            slot = companion_path(ty, input, false)?;
+            let constructor = companion_path(ty, input, true)?;
             image = quote!([t] "::opened(v." [field] ")");
-            needs.splice(&quote!("@(" [t] "::full(self." [field] ")),"));
-            close_args.splice(&quote!("std::logical::sym(" [t] "::closes(p." [field] ",_)),"));
-
+            let nested = nested_empty(
+                world,
+                child,
+                &field,
+                &mut needs,
+                &mut guarantees,
+                &mut Vec::new(),
+            )?;
+            let ready = Tokens::ident(format!("ready{}", parts.len()));
+            full_fields.splice(&quote!("let" [ready] ": @(" [t] "::full(p." [field] ")) = _;"));
+            close_args.splice(&quote!([t] "::closes(p." [field] "," [ready] "),"));
+            equations.splice(&quote!([evidence] ": @(" [image] "=== p." [field] "),"));
+            forward = quote!("std::logical::sym(" [evidence] ")");
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
-            empty.splice(&quote!([field] ":" [t] "::uninit(),"));
+            empty.splice(&quote!([field] ":" [constructor] "{" [nested] "},"));
             nothing.splice(&quote!([field] ":" [t] "::nothing(),"));
             full.splice(&quote!([t] "::full(p." [field] ")"));
             opened.splice(&quote!([field] ":" [t] "::opened(v." [field] "),"));
-            value.splice(&quote!([field] ":" [t] "::value(p." [field] ", _),"));
+            value.splice(&quote!([field] ":" [t] "::value(p." [field] "," [ready] "),"));
             moves.splice(&quote!("let" [part] "# (" [evidence] ") = self." [field] ".finish();"));
-            guarantees.splice(&quote!("@(snap!(p." [field] ") ===" [t] "::nothing()),"));
         } else {
             slot = quote!("std::partial::Slot<" [t] ">");
-            finish_args.splice(&quote!([evidence] ","));
             image = quote!("std::partial::Slot::Init(v." [field] ")");
             needs.splice(&quote!("@(matches!(self." [field] ", std::partial::Slot::Init(_))),"));
             close_args.splice(&quote!("std::partial::recover<" [t] ">(p." [field] ", _),"));
@@ -142,10 +203,11 @@ pub(super) fn expand(
             value.splice(&quote!([field] ": std::partial::slot_value<" [t] ">(p." [field] ", _),"));
             moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::into_value(self." [field] ");"));
             guarantees.splice(&quote!("@(p." [field] "=== std::partial::Slot::Uninit),"));
+            equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
+            forward = evidence;
         }
-        equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
         finish.splice(&quote!([field] ":" [part] ","));
-        parts.push((field, slot, image, evidence));
+        parts.push((field, slot, image, forward));
     }
     // Rebuild the original one equality at a time. Each substitution
     // changes one field of the partial snapshot. The first and last
@@ -191,10 +253,10 @@ pub(super) fn expand(
         "open logic fn nothing() -> Snap<" [companion] [args] "> {" [companion] "{" [nothing] "} }"
         "open logic fn full(p: Snap<" [companion] [args] ">) -> Prop {" [full] "}"
         "open logic fn opened(v: Snap<Self>) -> Snap<" [companion] [args] "> {" [companion] "{" [opened] "} }"
-        "open logic fn value(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> Snap<Self> {" [original] "{" [value] "} }"
+        "open logic fn value(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> Snap<Self> {" [full_fields] [original] "{" [value] "} }"
         "logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v))) { _ }"
         "logic fn closes(p: Snap<" [companion] [args] ">, h: @(Self::full(p))) -> @(Self::opened(Self::value(p,h)) === p) {"
-        [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
+        [full_fields] [companion] [args] "::restore(p, Self::value(p,h)," [close_args] ") }"
         "logic fn returns(v: Snap<Self>) -> @(Self::value(Self::opened(v), Self::opens(v)) === v) { _ }"
         "}"
         "impl" [written] [companion] [args] "{"
