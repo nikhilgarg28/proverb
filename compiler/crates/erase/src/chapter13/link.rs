@@ -1469,7 +1469,10 @@ impl Linker<'_, '_> {
                     let s = self.program.structs.len();
                     let id = self.reserve(t, Type::Struct(s));
                     let align = self.cx.declared_align(&ty);
-                    let shared_writes = self.cx.static_mut_of(&ty).is_some();
+                    // Trial of RFC 0217: the one type with atomic cells inside.
+                    let shared_writes = self.cx.static_mut_of(&ty).is_some()
+                        || (name.to_string().ends_with("sync::node::Links")
+                            && std::env::var_os("TRIAL_READONLY").is_none());
                     self.image().structs.push(Struct {
                         name: t.to_string(),
                         // A checked C layout survives direct Core erasure.

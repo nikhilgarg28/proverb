@@ -512,7 +512,13 @@ impl Program {
 
     /// Whether the bytes of a `t` change behind a `&`.
     pub fn shared_writes(&self, t: TypeId) -> bool {
-        matches!(self.types[t.0], Type::Struct(i) if self.structs[i].shared_writes)
+        match self.types[t.0] {
+            Type::Struct(i) => {
+                let s = &self.structs[i];
+                s.shared_writes || s.fields.iter().any(|f| self.shared_writes(f.ty))
+            }
+            _ => false,
+        }
     }
 
     /// The width in bits of the target's pointers and of `usize`.

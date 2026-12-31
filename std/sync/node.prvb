@@ -228,3 +228,70 @@ fn place<T, a: Loc>(q: Ptr<T>, value: T) needs(@(q.loc() === a)) {
     let g = init(q, conjured_cell<T, a>(snap!(Slot::Uninit)), value);
     trial_gone_cell(g);
 }
+
+// ---------------------------------------------------------------------
+// The other form: a row of cells as a field of any struct
+// ---------------------------------------------------------------------
+
+// The cells 0 to `top` as the last field of a struct. The struct's size counts
+// the first cell; the others lie behind it.
+pub struct Links<R: ?Send, top: Nat> { zero: u64 }
+
+impl<k: Lifetime, T> Known for Ref<k, T> {}
+
+impl<k: Lifetime, T> Handle for Ref<k, T> {
+    logic fn place(_v: Snap<Self>) -> Word {
+        Word::Bits(0)
+    }
+}
+
+// Where a borrowed row lies.
+fn spot<k: Lifetime, R: Cells, top: Nat>(row: &Links<R, top>) -> Ptr<u8> needs(&Alive<k>) {
+    lend_shared<k, Links<R, top>>(&row).address().cast<u8>()
+}
+
+impl<R: Cells, top: Nat> Links<R, top> {
+    pub fn empty() -> Links<R, top> { Links { zero: 0 } }
+
+    pub fn load<k: Lifetime, O: LoadOrder>(&self, i: usize, order: O) -> R::At<{ i }>
+        needs(@(i <= top), &Alive<k>)
+    {
+        trial_load<R::At<{ i }>, O>(
+            beside(spot<k, R, top>(&self), i.wrapping_mul(8)).cast<R::At<{ i }>>(),
+            order,
+        )
+    }
+
+    pub fn store<k: Lifetime, O: StoreOrder>(&self, i: usize, v: R::At<{ i }>, order: O)
+        needs(@(i <= top), &Alive<k>)
+    {
+        trial_store<R::At<{ i }>, O>(
+            beside(spot<k, R, top>(&self), i.wrapping_mul(8)).cast<R::At<{ i }>>(),
+            v,
+            order,
+        )
+    }
+}
+
+// The same node, known to have fewer links. Which `B` are right is open.
+pub fn shorter<k: Lifetime, A, B>(r: Ref<k, A>) -> Ref<k, B> needs(&Alive<k>) {
+    let q = r.address().cast<B>();
+    there<k, B, { q.loc() }>(q)
+}
+
+impl Pool {
+    // A block for a struct that ends in the cells 0 to `top`.
+    pub fn put<k: Lifetime, T, R: Cells>(&mut self, value: T, top: usize) -> Option<Ref<k, T>>
+        needs(&Alive<k>)
+    {
+        let start = size_of<T>().wrapping_sub(8);
+        let taken = self.take(size_of<T>().wrapping_add(top.wrapping_mul(8)));
+        if let Option::Some(p) = taken {
+            let q = p.cast<T>();
+            place<T, { q.loc() }>(q, value);
+            clear<R>(beside(p, start), top);
+            return Option::Some(there<k, T, { q.loc() }>(q));
+        }
+        Option::None
+    }
+}

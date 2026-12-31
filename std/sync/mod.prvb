@@ -6,7 +6,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
 pub use std::sync::mutex::Mutex;
-pub use std::sync::node::{Cell, Cells, Const, Place, Pool, Row, Shape};
+pub use std::sync::node::{Cell, Cells, Const, Links, Place, Pool, Row, Shape, shorter};
 
 #[path = "atomic.prvb"]
 pub spec mod atomic;
