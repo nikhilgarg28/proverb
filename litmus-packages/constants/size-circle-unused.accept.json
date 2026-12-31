@@ -1,7 +1,7 @@
 {
   "question": "Is a type accepted whose size would need itself, if nothing names the type at those arguments?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",

@@ -1,7 +1,7 @@
 {
   "question": "May an implementation give a type that is sized by its own constant?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",

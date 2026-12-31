@@ -234,6 +234,8 @@ with its limit: each declaration with its parameters unknown, and then whatever
 it names, at the arguments that it gives. For this rule logic fns, laws,
 contracts, types and the members of an implementation are such declarations too.
 
+- Where a trait value is made, the associated types that its member tables and type records lead to are
+  named, and so are those of the types given to a method's own type parameters where it is called through a trait value.
 - Where a trait value is made, every constant of the implementations that it
   hides is named, and of those that they lead to through a supertrait or a bound
   on an associated type. Where a method with type parameters of its own is called
@@ -695,22 +697,13 @@ r[core.check.const.value]
 A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
 core gets the values in a table, from a constant and its arguments to the value. For each entry the
 kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
-needs is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. This happens after
-`core.check.const.order` has accepted the program, so it
-ends. Nothing that a program proves counts until its walk and every entry have passed. A constant that is not in the table is the same only as itself, and an instance that needs its value is refused, as for a hidden
-type (`types.arg.const.hidden`).
+needs, itself included, is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. A constant
+has one entry at most for the same arguments, and nothing that a program proves counts until every entry has passed. So the values in the table satisfy all definitions at once, also if constants need each
+other in a circle (`const.eval.order`) that was not found.
 
-r[core.check.const.order]
-The core judges `const.eval.order` itself, on every declaration that a program or its libraries have, if one of them has a constant as a const argument.
-What a declaration names, what it needs, where the walk starts, which arguments count and which declarations are not followed is as that rule says. In particular, the walk follows
-what stands behind a pointer, but a pointer needs nothing. These points are added:
-
-- The proofs in a declaration are those that the core checks, so a proof that a search has found is among them.
-- A constant as a const argument is named and needed, also where its value is known. Instances are told apart by its value in the table, as
-  [gen.recursion](17-generic-declarations.md) says.
-- An unknown type is known by every equality that the core's comparison of types uses there.
-- `const.eval.order` is revised in one point: where a trait value is made, the associated types that its member tables and type records lead to are
-  named as well. So are those of the types given to a method's own type parameters where it is called through a trait value.
+A constant at such arguments that is not in the table has no term: a proof, a size or an instance that needs its value is refused, as for a hidden
+type (`types.arg.const.hidden`). Where an argument names a parameter, the constant is its model at these arguments, unless that leads back to the
+same constant at the same arguments or through more than 64 constants. Then it has no term either.
 
 ```
 trait Int { const LEN: usize; type Unsigned: Int; }

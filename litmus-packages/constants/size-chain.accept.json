@@ -1,7 +1,7 @@
 {
   "question": "May a size need a constant that is made from the size of another type?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",

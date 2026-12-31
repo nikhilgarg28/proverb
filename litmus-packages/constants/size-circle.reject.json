@@ -1,7 +1,7 @@
 {
   "question": "May the size of a type need a constant that is made from that size, through an associated type?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",

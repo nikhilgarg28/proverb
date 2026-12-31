@@ -1,7 +1,7 @@
 {
   "question": "May a type hold a pointer to itself and an array whose length is a constant of its parameter?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",

@@ -1,7 +1,7 @@
 {
   "question": "Is a circle between a size and a constant rejected if only a generic method of a trait value can reach it?",
   "spec": [
-    "core.check.const.order",
+    "core.check.const.value",
     "const.eval.order"
   ],
   "rfc": "0213",
