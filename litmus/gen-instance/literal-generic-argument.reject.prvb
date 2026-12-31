@@ -1,0 +1,11 @@
+//~ question: Must a generic function ask for the class that a struct it makes asks for?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Sent<T: Copy> { x: T }
+
+fn wrap<T>(x: T) {
+    let _s = Sent { x }; //~ error[P0225]: nothing says that T is Copy
+}
+
+fn main() { wrap(1u32); }

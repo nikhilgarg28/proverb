@@ -1,0 +1,12 @@
+//~ question: Is a type argument checked against its parameter's class where the type also has a logical parameter?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Plain { n: u32 }
+struct Has<T: Copy, n: Nat> { x: T }
+
+fn mk(x: Plain) -> Has<Plain, 3> { //~ error[P0225]: Plain is not Copy
+    Has { x }
+}
+
+fn main() {}

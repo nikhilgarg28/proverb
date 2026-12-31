@@ -1,0 +1,14 @@
+//~ question: Is an associated type's value checked against its own parameters' classes?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Plain { n: u32 }
+struct Sent<T: Copy> { x: T }
+
+trait Go { type Out; }
+
+impl Go for u32 {
+    type Out = Sent<Plain>; //~ error[P0225]: Plain is not Copy
+}
+
+fn main() {}

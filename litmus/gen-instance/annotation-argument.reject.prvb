@@ -1,0 +1,10 @@
+//~ question: Is a type written on a variable checked against its own parameters' classes, also inside another type?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Plain { n: u32 }
+struct Sent<T: Copy> { x: T }
+
+fn main() {
+    let _s: Option<Sent<Plain>> = None; //~ error[P0225]: Plain is not Copy
+}

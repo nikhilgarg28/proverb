@@ -4493,17 +4493,20 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let (mut s, mut st, mut n) = (s, st, 0u32);
         loop {
             {
-                let mut ok = true;
+                let mut ok = Ok(());
                 super::consts::written_here(st, &mut |w| {
-                    if let super::consts::Written::Ty(t) = w {
-                        ok = ok && self.k.type_levels_in(self.st, t, &s.logic);
+                    use super::consts::Written;
+                    if ok.is_err() {
+                        return;
                     }
+                    ok = match w {
+                        Written::Ty(t) => self.k.written_type(self.st, t, &s.logic),
+                        // the call asks for the level of the argument itself
+                        Written::Argument(_, _, t) => self.k.written_classes(self.st, t),
+                        Written::Const(_) => Ok(()),
+                    };
                 });
-                need!(
-                    ok,
-                    Rule::LevelCheck,
-                    "an argument of a type has the wrong level"
-                );
+                ok?;
             }
             match self.step(sig, j, s, st) {
                 Ok(Some((s1, rest))) => (s, st, n) = (s1, rest, n + 1),
@@ -6000,11 +6003,24 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 Rule::Level,
                 "a member cannot introduce a level parameter"
             );
+            // a call gives the classes that the default asks beyond the
+            // trait's, also one that reaches an override (`member_bounds`)
+            let mut scope = lead.clone();
+            if let Some(f) = lookup(&t.defaults, m.as_str())
+                && let Some(default) = k.sig(st, &super::Callee::Fn { g: *f }, &[])
+            {
+                for (q, asked) in scope.iter_mut().zip(&default.type_params) {
+                    q.copy = asked.copy;
+                    q.maybe_linear = asked.maybe_linear;
+                    q.maybe_local = asked.maybe_local;
+                }
+            }
+            scope.extend(sig.type_params.iter().cloned());
             signature_levels(
                 k,
                 st,
                 m,
-                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
+                &scope,
                 &t.indices,
                 sig,
             )?;
@@ -9653,13 +9669,7 @@ fn signature_levels(
             l.extend(sig.needs.iter().map(|q| (q.name.clone(), q.ty.clone())));
             l.extend(sig.gives.iter().take(sig.results).cloned());
         }
-        if !under.type_levels_in(st, t, &l) {
-            return Err(CoreError::new(
-                Rule::LevelCheck,
-                "an argument of a type has the wrong level",
-            )
-            .in_decl(name));
-        }
+        (under.written_type(st, t, &l)).map_err(|e| e.in_decl(name))?;
         if let Some((x, _)) = sig.params.get(i) {
             l.push((x.clone(), under.snap(st, t)));
         }
@@ -9732,13 +9742,7 @@ fn declaration_checks(
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
             for (x, t) in &d.fields {
-                if !under.type_levels_in(st, t, &l) {
-                    return Err(CoreError::new(
-                        Rule::LevelCheck,
-                        "an argument of a type has the wrong level",
-                    )
-                    .in_decl(&d.name));
-                }
+                (under.written_type(st, t, &l)).map_err(|e| e.in_decl(&d.name))?;
                 l.push((x.clone(), under.snap(st, t)));
             }
         }

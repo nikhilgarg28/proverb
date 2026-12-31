@@ -1,0 +1,12 @@
+//~ question: May a generic function make a struct whose class it asks for itself?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+struct Sent<T: Copy> { x: T }
+
+fn wrap<T: Copy>(x: T) -> T {
+    let s: Sent<T> = Sent { x };
+    s.x
+}
+
+fn main() -> u32 { wrap(7u32) }

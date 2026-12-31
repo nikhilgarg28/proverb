@@ -63,6 +63,33 @@ impl Fcx<'_, '_> {
         }
     }
 
+    /// Keep the type `ty`, which the body writes or makes a value of at
+    /// `span`, for [`Self::body_applications`]. Logic takes a type for its
+    /// model, which every value has, whatever its class.
+    pub(super) fn applies(&mut self, ty: Ty, span: Span) {
+        if self.logic || self.f.logic {
+            return;
+        }
+        if !matches!(self.tys.kind(ty), Kind::Adt(_, l) if self.tys.len(l) == 0) {
+            self.applied.push((ty, span));
+        }
+    }
+
+    /// The types that the body writes and makes values of, now that their
+    /// arguments are known: each argument must meet the bounds of the
+    /// parameter that it is given for (`core.check.instance`).
+    pub(super) fn body_applications(&mut self) {
+        let mut visited = Vec::new();
+        for (ty, span) in std::mem::take(&mut self.applied) {
+            let ty = self.final_type(ty);
+            let mut open = Vec::new();
+            self.open_parts(ty, &mut open);
+            if open.is_empty() {
+                self.type_application(ty, span, &mut visited);
+            }
+        }
+    }
+
     pub(super) fn type_application(&mut self, ty: Ty, span: Span, visited: &mut Vec<Ty>) {
         let kind = self.tys.kind(ty);
         let list = match kind {
@@ -110,9 +137,7 @@ impl Fcx<'_, '_> {
         if data.generics.len() == self.tys.len(list) {
             self.logical_arguments(data, list, span);
         }
-        if data.generics.len() != self.tys.len(list)
-            || data.generics.iter().any(|p| p.kind == GenericKind::Logical)
-        {
+        if data.generics.len() != self.tys.len(list) {
             return;
         }
         let actual = self.tys.list(list).to_vec();

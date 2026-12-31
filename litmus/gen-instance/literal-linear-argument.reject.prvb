@@ -1,0 +1,14 @@
+//~ question: Is a linear value rejected in a literal of a struct whose parameter does not say ?Discard?
+//~ spec: core.check.instance
+//~ rfc: 0007
+
+#[derive(!Discard)]
+struct Once { n: u32 }
+
+struct Sent<T> { x: T }
+
+fn main() {
+    let s = Sent { x: Once { n: 1 } }; //~ error[P0225]: Once is not Discard, which a plain parameter asks for
+    let Sent { x } = s;
+    let Once { n: _n } = x;
+}

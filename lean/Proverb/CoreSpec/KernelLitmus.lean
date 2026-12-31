@@ -3373,7 +3373,64 @@ def classCases : List TraitCase :=
         (.call { callee := .member "Last" [A] "last", evidence := [.impl "last_it" [] [] []] } [.val (take A)] [] [] [])
         (.ret (match take A with | .copy _ => .copy (loc "r") | _ => .move (loc "r")) [])), expect }
   let any : TyParam := { name := "T", maybeLinear := true, maybeLocal := true }
-  [ at_ "a type parameter at a type with Send" send .bool "ok",
+  let copied : TyParam := { name := "T", copy := true }
+  -- `impl<T> Give for Loose<T> { type Out = bool; }`, for no `T` that is linear
+  let loosely : Impl :=
+    { name := "give_loose", typeParams := ps, ty := s1 "Loose" T, trait := "Give", witness := star
+      assocTys := [("Out", .bool)], members := [("get", "loose_get")] }
+  let outOfLoose (A : Ty) : Ty := .named "OutOf" [s1 "Loose" A] [] [.impl "give_loose" [A] [] []]
+  -- `struct Twice<T: Copy> { v: T }` and `struct Loose<T: ?Discard> { v: T }`
+  let bounded : List StructDecl :=
+    [ { name := "Twice", typeParams := [copied], fields := [("v", T)], plain := true },
+      { name := "Loose", typeParams := [{ name := "T", maybeLinear := true }], fields := [("v", T)], plain := true } ]
+  let within (name : String) (A : Ty) (expect : String) (scope : List TyParam := []) : TraitCase :=
+    let t := at_ name any A expect scope
+    { t with structs := t.structs ++ bounded }
+  let met (name : String) (A : Ty) (expect : String) : TraitCase :=
+    let t := at_ name any (outOfLoose A) expect (impls := [flagImpl, loosely])
+    { t with structs := t.structs ++ bounded
+             fns := t.fns ++ [("loose_get", { typeParams := ps, params := [("x", .shr, s1 "Loose" T)], ret := .owned .bool })]
+             bodies := t.bodies ++ [("loose_get", retBool true)] }
+  -- `fn main() -> bool { let x: A; true }`
+  let local_ (name : String) (A : Ty) (expect : String) : TraitCase :=
+    { name, structs := structs ++ bounded, enums, oneThread := some "OneThread"
+      sig := callerSig, body := .var "x" A (retBool true), expect }
+  -- `trait Keep { fn keep(x: &Hold<Self>) -> bool where Self: Discard { true } }`,
+  -- where the default says what the member asks of `Self`
+  let keeps (name : String) (default : Option Bool) (expect : String) : TraitCase :=
+    let S : Ty := .param "Self"
+    let params : List (String × Mode × Ty) := [("x", .shr, s1 "Hold" S)]
+    let self (maybeLinear : Bool) : TyParam := { name := "Self", bounds := ["Keep"], maybeLinear }
+    { name, structs, enums, oneThread := some "OneThread", impls := [], sig := callerSig, body := retBool true, expect
+      traits := [{ name := "Keep", interface := .lam (.sort 1) boolTy, members := [("keep", { params, ret := .owned .bool })]
+                   defaults := if default.isSome then [("keep", "dflt_keep")] else [] }]
+      fns := default.toList.map fun l => ("dflt_keep", { typeParams := [self l], params, ret := .owned .bool })
+      bodies := default.toList.map fun _ => ("dflt_keep", retBool true) }
+  -- `Any<|S| D<S>>`
+  let anyOf (D : String) (marks : BinderMarks) : Ty := .any [([], marks)] [] (s1 D (.param (anyBinder 0 0)))
+  [ within "a struct's Copy parameter at a Copy type" (s1 "Twice" .bool) "ok",
+    within "a struct's Copy parameter at a type that isn't Copy" (s1 "Twice" tok) no,
+    within "a struct's Copy parameter at a linear type" (s1 "Twice" linTok) no,
+    within "a struct's Copy parameter at a type parameter that isn't Copy" (s1 "Twice" T) no [send],
+    within "a struct's Copy parameter at a Copy type parameter" (s1 "Twice" T) "ok" [copied],
+    within "a struct's parameter at a linear type" (s1 "Hold" linTok) no,
+    within "a struct's parameter marked ?Discard at a linear type" (s1 "Loose" linTok) "ok",
+    within "a struct's parameter at a type without Send" (s1 "Hold" stay) no,
+    within "an enum's parameter at a linear type" (s1 "Maybe" linTok) no,
+    within "a pointer to a struct whose argument isn't Copy" (.ptr (s1 "Twice" tok)) no,
+    within "a tuple with a struct whose argument isn't Copy" (.tuple [.bool, s1 "Twice" tok]) no,
+    within "a struct's argument whose own argument isn't Copy" (s1 "Loose" (s1 "Twice" tok)) no,
+    met "a struct's bound met by an implementation for types with Discard" .bool "ok",
+    met "a struct's bound met by an implementation at a linear type" linTok no,
+    within "a hidden type that isn't Copy as a struct's argument" (anyOf "Twice" {}) no,
+    local_ "a hidden type as a struct's argument" (anyOf "Hold" {}) "ok",
+    within "a hidden type that may be linear as a struct's argument" (anyOf "Hold" { maybeLinear := true }) no,
+    local_ "a variable of a struct whose argument is Copy" (s1 "Twice" .bool) "ok",
+    local_ "a variable of a struct whose argument isn't Copy" (s1 "Twice" tok) no,
+    keeps "a member's struct at Self, whose default asks Self for Discard" (some false) "ok",
+    keeps "a member's struct at Self, whose default asks nothing of Self" (some true) no,
+    keeps "a member's struct at Self, with no default" none no,
+    at_ "a type parameter at a type with Send" send .bool "ok",
     at_ "a type parameter at OneThread" send one no,
     at_ "a type parameter at a struct that holds a OneThread" send stay no,
     at_ "a type parameter marked ?Send at a struct that holds a OneThread" lent stay "ok",
