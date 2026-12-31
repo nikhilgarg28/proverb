@@ -6781,6 +6781,11 @@ impl<'p> Kernel<'p> {
             }
         }
         params.reverse();
+        let mut level = 1;
+        for &(_, s) in &variants {
+            let ty = mk::shape_ty(st, s);
+            level = level.max(k.level_at_ordinary(st, ty)?);
+        }
         Some(SnapDecl {
             name: name.to_string(),
             params,
@@ -6788,7 +6793,17 @@ impl<'p> Kernel<'p> {
             variants,
             group: vec![],
             recursive: false,
+            level,
         })
+    }
+
+    /// The universe of the type `t` where every type parameter in scope is an
+    /// ordinary type.
+    fn level_at_ordinary(&self, st: &mut Store, t: Tm) -> Option<u32> {
+        let u = self.type_level(st, t)?;
+        let ordinary = vec![1; 2 * self.level_vars(st).len()];
+        let ordinary = st.list(&ordinary);
+        st.level_at(u, ordinary).ok()
     }
 
     /// The snapshot types the program declares.
@@ -7012,7 +7027,17 @@ impl<'p> Kernel<'p> {
                     }
                     Some(level)
                 }
-                ShapeView::Named { .. } => Some(1),
+                ShapeView::Named { name, args } => {
+                    let Some(d) = declared(&self.program.snaps, st.name(name)) else {
+                        return Some(1);
+                    };
+                    let args = st.tms_items(args).to_vec();
+                    let mut us = vec![];
+                    for (i, _) in d.level_slots(st) {
+                        us.push(self.type_level(st, *args.get(i)?)?);
+                    }
+                    d.level_at(st, us).ok()
+                }
             },
             View::Const { name, levels } => {
                 let name = st.name(name);

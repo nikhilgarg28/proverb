@@ -1701,6 +1701,14 @@ def selfFactCases : List TraitCase :=
   let same (T : Ty) (name : String) (structs : List StructDecl := []) (enums : List EnumDecl := []) : TraitCase :=
     case T [(U8, .field x "v", .field x "v")] "core.check.join" name structs enums
   let nat := c "Nat"
+  let records (T : Ty) (expect name : String) (structs : List (String × List (String × Ty))) : TraitCase :=
+    { case T [(U8, .field x "v", .field x "v")] expect name
+        ({ name := "Note", fields := [("seen", .logical (.ty (c "Big")) .plain)] } ::
+          structs.map fun (n, fields) => { name := n, fields })
+        [{ name := "Carry", variants := [("No", []), ("Yes", [one "Note"])] },
+         { name := "Wide", typeParams := [{ name := "T", anyLevel := true }], variants := [("None", []), ("Some", [.param "T"])] }] with
+      inductives := [{ name := "Big", params := 0, type := .sort 2
+                       ctors := [{ name := "Big.mk", type := .pi (.sort 1) (.constant "Big" []) }] }] }
   [case (one "Chain") [(U8, .field (link (byte 3) last) "v", byte 3), (.shapeTy maybeChain, .field (link (byte 3) last) "next", last),
        (.shapeTy maybeChain, .field (link (byte 3) (.field x "next")) "next", .field x "next")]
      "ok" "the fields of a value of a list",
@@ -1735,7 +1743,17 @@ def selfFactCases : List TraitCase :=
         fields := [("v", u8), ("next", maybe (held (one "BadProof"))),
           ("h", .logical (.ty (eq (.shapeTy (shapeOf "Maybe" [.shapeTy (heldOf (.shapeTy (shapeOf "BadProof")))])) (v "next") (v "next"))) .plain)] }],
    same (one "BadFn") "a fact about a struct with a function that takes it"
-     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }]]
+     [{ name := "BadFn", fields := [("v", u8), ("f", .logical (.ty (.pi (.shapeTy (shapeOf "BadFn")) nat)) .plain)] }],
+   -- `Big` is one level above ordinary types, and so is all that holds one
+   records (one "Env") "ok" "a fact about a struct that holds another with a record"
+     [("Env", [("v", u8), ("note", one "Note")])],
+   records (one "Far") "ok" "a fact about a struct that holds a record two structs further in"
+     [("Env", [("v", u8), ("note", one "Note")]), ("Far", [("v", u8), ("env", one "Env"), ("pair", .tuple [u8, one "Note"])])],
+   records (one "Env") "ok" "a fact about a struct that holds enums with a record"
+     [("Env", [("v", u8), ("some", .named "Wide" [one "Note"] [] []), ("own", one "Carry")])],
+   -- the kernel admits no large type inside another type's parameter
+   records (one "Log") "core.check.join" "a fact about a list with a record in each part"
+     [("Log", [("v", u8), ("note", one "Note"), ("next", maybe (held (one "Log")))])]]
 
 /-- Facts about values of types that contain each other (`types.group`),
 whose snapshot types are declared together.
