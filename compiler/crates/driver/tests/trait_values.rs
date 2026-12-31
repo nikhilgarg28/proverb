@@ -104,7 +104,7 @@ fn eat<T>(_v: T) {}
         ("let x = one(); let a = [x; 2];", "P0225"),
         ("let _x = linear();", "P0311"),
         ("linear();", "P0289"),
-        ("let y = (linear(), 1u32); let (_, z) = y;", "P0311"),
+        ("let y = (linear(), 1u32); let (_, z) = y;", "P0245"),
         ("let _ = linear();", "P0245"),
         ("let mut x = linear(); x = linear();", "P0311"),
         ("let _x: Some<|T: Show + ?Discard| -> T> = 1u32;", "P0311"),
@@ -586,7 +586,7 @@ fn opaque_enum_ownership_follows_the_active_variant() {
             ),
             (
                 "let x = Slot::Full(make()); match x { Slot::Full(_) => {}, Slot::Empty => {} }",
-                "P0311",
+                "P0245",
             ),
             (
                 "let x = Outer { a: L { v: make(), n: 1 }, n: 2 }; if c { let p = x.a; stop(p.v); } else { stop(x.a.v); }",

@@ -1802,19 +1802,20 @@ partial def linearTy (t : Ty) : B Bool := do
 
 mutual
 /-- The first linear part a by-value pattern leaves under `_` or `..`
-(`ops.pat.linear`): where. -/
-partial def droppedPart (p : Nat) (t : Ty) : B (Option Nat) := do
+(`ops.pat.linear`): where. A wildcard for the whole of a place that keeps its
+value (`whole` not set) ignores no part. -/
+partial def droppedPart (p : Nat) (t : Ty) (whole : Bool := true) : B (Option Nat) := do
   let f ← file
   let subs := patternsIn f p
   match f.kind p with
-  | "WildPat" => return if ← linearTy t then some p else none
+  | "WildPat" => return if whole && (← linearTy t) then some p else none
   | "ParenPat" | "WitnessPat" =>
     match subs[0]? with
-    | some s => droppedPart s t
+    | some s => droppedPart s t whole
     | none => return none
   | "OrPat" =>
     for s in subs do
-      if let some at_ ← droppedPart s t then return some at_
+      if let some at_ ← droppedPart s t whole then return some at_
     return none
   | "TuplePat" =>
     let .tuple parts ← shallow t | return none
@@ -1964,12 +1965,12 @@ def bindsOwned (p : Nat) : B Bool := do
         if !(← copyTy l.ty) then return true
   return false
 
-/-- A pattern that consumes its scrutinee leaves no linear part under `_`
-or `..` (`ops.pat.linear`). -/
+/-- A by-value pattern leaves no linear part under `_` or `..`, also where the
+part would stay in its place (`ops.pat.linear`). -/
 def requireKept (p : Nat) (t : Ty) (consumed : Bool) : B Unit := do
   -- logical values are models, copied and dropped freely
-  if !consumed || (← get).logic then return
-  if let some at_ ← droppedPart p t then report "P0245" at_
+  if (← get).logic then return
+  if let some at_ ← droppedPart p t consumed then report "P0245" at_
 
 /-- Whether some value of `t` does not match `p`; `none` when the type has
 no shape here or the pattern has an error. -/
