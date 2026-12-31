@@ -50,7 +50,9 @@ impl Callbacks for Ask {
         let (shim, files) = print::print(&found);
         // This crate names each of them as `pub extern crate`, and the library
         // has them under the same names.
-        let shim = shim.replace("crate::rust_std::", "std::").replace("crate::", "");
+        let shim = shim
+            .replace("crate::rust_std::", "std::")
+            .replace("crate::", "");
         write(&self.to.join("shim/src/lib.rs"), &shim);
         for (path, text) in files {
             write(&self.to.join("proverb").join(path), &text);
@@ -66,7 +68,9 @@ fn main() {
         eprintln!("the Proverb compiler runs this program");
         exit(2);
     };
-    let asked = args.windows(2).any(|a| a[0] == "--crate-name" && a[1] == ASKED);
+    let asked = args
+        .windows(2)
+        .any(|a| a[0] == "--crate-name" && a[1] == ASKED);
     if !asked {
         let status = Command::new(rustc).args(&args[2..]).status();
         exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
@@ -95,6 +99,8 @@ fn write(path: &Path, text: &str) {
 #[macro_export]
 macro_rules! named {
     ($e:expr) => {
-        rustc_middle::ty::print::with_no_trimmed_paths!(rustc_middle::ty::print::with_crate_prefix!($e))
+        rustc_middle::ty::print::with_no_trimmed_paths!(
+            rustc_middle::ty::print::with_crate_prefix!($e)
+        )
     };
 }

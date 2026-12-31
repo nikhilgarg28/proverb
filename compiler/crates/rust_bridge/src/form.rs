@@ -12,18 +12,37 @@ pub enum Form {
     Float(u8),
     /// `&str`, or `&[T]` for the element. With a key it is a value, `Str<k>`;
     /// without one it is how a parameter or a result is passed.
-    Text { of: Option<Element>, key: Option<String>, exclusive: bool },
+    Text {
+        of: Option<Element>,
+        key: Option<String>,
+        exclusive: bool,
+    },
     /// A value that stays Rust's, behind a pointer. `rust` is its Rust type.
-    Own { name: String, keys: Vec<String>, rust: String },
+    Own {
+        name: String,
+        keys: Vec<String>,
+        rust: String,
+    },
     /// A reference to such a value.
-    Lent { name: String, keys: Vec<String>, rust: String, key: Option<String>, exclusive: bool },
+    Lent {
+        name: String,
+        keys: Vec<String>,
+        rust: String,
+        key: Option<String>,
+        exclusive: bool,
+    },
     /// `&u32`: the value is copied.
     Copied(Box<Form>),
     Option(Box<Form>),
     Result(Box<Form>, Box<Form>),
     Tuple(Vec<Form>),
     /// A struct or enum with nothing hidden and nothing to free, copied field by field.
-    Mirror { name: String, rust: String, variants: Vec<Variant>, is_enum: bool },
+    Mirror {
+        name: String,
+        rust: String,
+        variants: Vec<Variant>,
+        is_enum: bool,
+    },
 }
 
 /// What a slice may hold: its name in both languages, and in C.
@@ -130,9 +149,17 @@ impl Form {
             Form::Option(x) => [vec![BOOL], x.wires()].concat(),
             Form::Result(x, y) => [vec![BOOL], x.wires(), y.wires()].concat(),
             Form::Tuple(xs) => xs.iter().flat_map(Form::wires).collect(),
-            Form::Mirror { variants, is_enum, .. } => {
-                let fields = variants.iter().flat_map(|v| v.fields.iter().flat_map(|(_, f)| f.wires()));
-                if *is_enum { std::iter::once(TAG).chain(fields).collect() } else { fields.collect() }
+            Form::Mirror {
+                variants, is_enum, ..
+            } => {
+                let fields = variants
+                    .iter()
+                    .flat_map(|v| v.fields.iter().flat_map(|(_, f)| f.wires()));
+                if *is_enum {
+                    std::iter::once(TAG).chain(fields).collect()
+                } else {
+                    fields.collect()
+                }
             }
         }
     }
@@ -144,17 +171,31 @@ impl Form {
             Form::Scalar(t, _) => t.to_string(),
             Form::Char => "char".into(),
             Form::Float(n) => format!("f{n}"),
-            Form::Text { of, key, .. } => format!("{}<{}>", lent(*of), key.as_deref().unwrap_or("?")),
+            Form::Text { of, key, .. } => {
+                format!("{}<{}>", lent(*of), key.as_deref().unwrap_or("?"))
+            }
             Form::Own { name, keys, .. } => applied(name, keys),
-            Form::Lent { name, keys, key, exclusive, .. } => {
+            Form::Lent {
+                name,
+                keys,
+                key,
+                exclusive,
+                ..
+            } => {
                 let name = format!("{name}{}", if *exclusive { "Mut" } else { "Ref" });
-                applied(&name, &[vec![key.clone().unwrap_or("?".into())], keys.clone()].concat())
+                applied(
+                    &name,
+                    &[vec![key.clone().unwrap_or("?".into())], keys.clone()].concat(),
+                )
             }
             Form::Copied(x) => x.proverb(),
             Form::Option(x) => format!("Option<{}>", x.proverb()),
             Form::Result(x, y) => format!("Result<{}, {}>", x.proverb(), y.proverb()),
             Form::Tuple(xs) => {
-                format!("({})", xs.iter().map(Form::proverb).collect::<Vec<_>>().join(", "))
+                format!(
+                    "({})",
+                    xs.iter().map(Form::proverb).collect::<Vec<_>>().join(", ")
+                )
             }
             Form::Mirror { name, .. } => name.clone(),
         }
@@ -195,7 +236,9 @@ impl Form {
                 Rust => format!("Box::into_raw(Box::new({value})).cast::<c_void>()"),
                 Proverb => format!("{value}.give_up()"),
             },
-            Form::Lent { rust, exclusive, .. } => match lang {
+            Form::Lent {
+                rust, exclusive, ..
+            } => match lang {
                 Rust if *exclusive => format!("({value} as *mut {rust}).cast::<c_void>()"),
                 Rust => format!("({value} as *const {rust}).cast_mut().cast::<c_void>()"),
                 Proverb => format!("{value}.raw"),
@@ -210,28 +253,63 @@ impl Form {
             }
             Form::Result(x, y) => {
                 let v = fresh(n);
-                let ok = list(lang, "true", &[(x, v.clone(), true), (y, String::new(), false)], n);
-                let err = list(lang, "false", &[(x, String::new(), false), (y, v.clone(), true)], n);
+                let ok = list(
+                    lang,
+                    "true",
+                    &[(x, v.clone(), true), (y, String::new(), false)],
+                    n,
+                );
+                let err = list(
+                    lang,
+                    "false",
+                    &[(x, String::new(), false), (y, v.clone(), true)],
+                    n,
+                );
                 format!("match {value} {{ Ok({v}) => {ok}, Err({v}) => {err} }}")
             }
             Form::Tuple(xs) => {
                 let names: Vec<_> = xs.iter().map(|_| fresh(n)).collect();
-                let parts: Vec<_> = xs.iter().zip(&names).map(|(x, v)| (x, v.clone(), true)).collect();
-                format!("{{ let ({}) = {value}; {} }}", names.join(", "), list(lang, "", &parts, n))
+                let parts: Vec<_> = xs
+                    .iter()
+                    .zip(&names)
+                    .map(|(x, v)| (x, v.clone(), true))
+                    .collect();
+                format!(
+                    "{{ let ({}) = {value}; {} }}",
+                    names.join(", "),
+                    list(lang, "", &parts, n)
+                )
             }
-            Form::Mirror { name, rust, variants, is_enum } => {
+            Form::Mirror {
+                name,
+                rust,
+                variants,
+                is_enum,
+            } => {
                 let mut arms = Vec::new();
                 for (i, v) in variants.iter().enumerate() {
                     let names: Vec<_> = v.fields.iter().map(|_| fresh(n)).collect();
                     let mut parts = Vec::new();
                     for (j, other) in variants.iter().enumerate() {
                         for (k, (_, f)) in other.fields.iter().enumerate() {
-                            parts.push(if i == j { (f, names[k].clone(), true) } else { (f, String::new(), false) });
+                            parts.push(if i == j {
+                                (f, names[k].clone(), true)
+                            } else {
+                                (f, String::new(), false)
+                            });
                         }
                     }
-                    let tag = if *is_enum { i.to_string() } else { String::new() };
+                    let tag = if *is_enum {
+                        i.to_string()
+                    } else {
+                        String::new()
+                    };
                     let of = if lang == Rust { rust } else { name };
-                    arms.push(format!("{} => {}", v.build(lang, of, *is_enum, &names), list(lang, &tag, &parts, n)));
+                    arms.push(format!(
+                        "{} => {}",
+                        v.build(lang, of, *is_enum, &names),
+                        list(lang, &tag, &parts, n)
+                    ));
                 }
                 format!("match {value} {{ {} }}", arms.join(", "))
             }
@@ -248,7 +326,12 @@ impl Form {
             Form::Float(n) => format!("f{n}::from_bits({})", w[0]),
             Form::Text { of, key, exclusive } => match lang {
                 Rust if *exclusive => format!("std::slice::from_raw_parts_mut({}, {})", w[0], w[1]),
-                Rust => format!("super_{}({}, {})", if of.is_some() { "slice" } else { "text" }, w[0], w[1]),
+                Rust => format!(
+                    "super_{}({}, {})",
+                    if of.is_some() { "slice" } else { "text" },
+                    w[0],
+                    w[1]
+                ),
                 Proverb if key.is_some() => {
                     format!("{} {{ ptr: {}, len: {} }}", lent(*of), w[0], w[1])
                 }
@@ -258,7 +341,12 @@ impl Form {
                 Rust => format!("*Box::from_raw({}.cast::<{rust}>())", w[0]),
                 Proverb => format!("make_{name}({}, true)", w[0]),
             },
-            Form::Lent { name, rust, exclusive, .. } => match lang {
+            Form::Lent {
+                name,
+                rust,
+                exclusive,
+                ..
+            } => match lang {
                 Rust if *exclusive => format!("&mut *{}.cast::<{rust}>()", w[0]),
                 Rust => format!("&*{}.cast::<{rust}>()", w[0]),
                 Proverb => {
@@ -269,11 +357,20 @@ impl Form {
             Form::Copied(x) if lang == Rust => format!("&{{ {} }}", x.lift(lang, w)),
             Form::Copied(x) => x.lift(lang, w),
             Form::Option(x) => {
-                format!("if {} {{ Some({}) }} else {{ None }}", w[0], x.lift(lang, &w[1..]))
+                format!(
+                    "if {} {{ Some({}) }} else {{ None }}",
+                    w[0],
+                    x.lift(lang, &w[1..])
+                )
             }
             Form::Result(x, y) => {
                 let at = 1 + x.wires().len();
-                format!("if {} {{ Ok({}) }} else {{ Err({}) }}", w[0], x.lift(lang, &w[1..at]), y.lift(lang, &w[at..]))
+                format!(
+                    "if {} {{ Ok({}) }} else {{ Err({}) }}",
+                    w[0],
+                    x.lift(lang, &w[1..at]),
+                    y.lift(lang, &w[at..])
+                )
             }
             Form::Tuple(xs) => {
                 let mut rest = w;
@@ -285,7 +382,12 @@ impl Form {
                 }
                 format!("({})", out.join(", "))
             }
-            Form::Mirror { name, rust, variants, is_enum } => {
+            Form::Mirror {
+                name,
+                rust,
+                variants,
+                is_enum,
+            } => {
                 let of = if lang == Rust { rust } else { name };
                 let mut rest = if *is_enum { &w[1..] } else { w };
                 let mut out = Vec::new();
@@ -297,9 +399,17 @@ impl Form {
                         rest = next;
                     }
                     let built = v.build(lang, of, *is_enum, &fields);
-                    out.push(if i + 1 == variants.len() { format!("{{ {built} }}") } else { format!("if {} == {i} {{ {built} }}", w[0]) });
+                    out.push(if i + 1 == variants.len() {
+                        format!("{{ {built} }}")
+                    } else {
+                        format!("if {} == {i} {{ {built} }}", w[0])
+                    });
                 }
-                if out.len() == 1 { out.remove(0) } else { out.join(" else ") }
+                if out.len() == 1 {
+                    out.remove(0)
+                } else {
+                    out.join(" else ")
+                }
             }
         }
     }
@@ -309,12 +419,21 @@ impl Variant {
     fn build(&self, lang: Lang, of: &str, is_enum: bool, values: &[String]) -> String {
         // `Range<usize> { .. }` is no pattern in Rust, and `Range { .. }` is
         let of = of.split('<').next().unwrap();
-        let name = if is_enum { format!("{of}::{}", self.name) } else { of.to_string() };
+        let name = if is_enum {
+            format!("{of}::{}", self.name)
+        } else {
+            of.to_string()
+        };
         match self.named {
             None => name,
             // a variant's fields have no names in Proverb
             Some(true) if lang == Rust || !is_enum => {
-                let fields: Vec<_> = self.fields.iter().zip(values).map(|((f, _), v)| format!("{f}: {v}")).collect();
+                let fields: Vec<_> = self
+                    .fields
+                    .iter()
+                    .zip(values)
+                    .map(|((f, _), v)| format!("{f}: {v}"))
+                    .collect();
                 format!("{name} {{ {} }}", fields.join(", "))
             }
             Some(_) => format!("{name}({})", values.join(", ")),
@@ -325,7 +444,10 @@ impl Variant {
 /// Several values as one flat list, each present or not.
 fn list(lang: Lang, first: &str, parts: &[(&Form, String, bool)], n: &mut usize) -> String {
     let mut before = String::new();
-    let mut out: Vec<String> = (!first.is_empty()).then(|| first.to_string()).into_iter().collect();
+    let mut out: Vec<String> = (!first.is_empty())
+        .then(|| first.to_string())
+        .into_iter()
+        .collect();
     for (form, value, present) in parts {
         let wires = form.wires();
         if !present {
@@ -341,8 +463,16 @@ fn list(lang: Lang, first: &str, parts: &[(&Form, String, bool)], n: &mut usize)
         }
         out.extend(names);
     }
-    let all = if out.len() == 1 { out.remove(0) } else { format!("({})", out.join(", ")) };
-    if before.is_empty() { all } else { format!("{{ {before}{all} }}") }
+    let all = if out.len() == 1 {
+        out.remove(0)
+    } else {
+        format!("({})", out.join(", "))
+    };
+    if before.is_empty() {
+        all
+    } else {
+        format!("{{ {before}{all} }}")
+    }
 }
 
 pub fn fresh(n: &mut usize) -> String {
@@ -351,5 +481,9 @@ pub fn fresh(n: &mut usize) -> String {
 }
 
 pub fn applied(name: &str, args: &[String]) -> String {
-    if args.is_empty() { name.into() } else { format!("{name}<{}>", args.join(", ")) }
+    if args.is_empty() {
+        name.into()
+    } else {
+        format!("{name}<{}>", args.join(", "))
+    }
 }
