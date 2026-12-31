@@ -193,8 +193,12 @@ block, for a parameter or for a reference in the result, and in a proof that the
 
 When a borrow of a place ends, the place holds what the reference had when it was given up, if the function can see
 that it is the same reference: since the borrow it was in a local, or in a field, a variant or a tuple that was taken apart by name. That is lost if the place where the reference lies
-is itself borrowed exclusively, as in `swap(&mut a, &mut b)` for two references `a` and `b`, or if branches that meet leave different references there. For such a reference, for one that went into a collection, and for one that went to a function
+is itself borrowed exclusively by a function that may change it, as in `swap(&mut a, &mut b)` for two references `a` and `b`, or if branches that meet leave different references there. For such a reference, for one that went into a collection, and for one that went to a function
 whose contract doesn't say, nothing is known of the place. Equal values never show that two references are the same.
+
+A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
+reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. Nothing is known in this way
+after a call of a trait's method or of a function pointer, or in a group of functions that call each other.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up

@@ -8,7 +8,7 @@
 ## Question
 
 [RFC 0227](../design/rfcs/0227-references-with-lifetimes.md) gives Proverb one kind of reference, `&'a T` and `&'a mut T`, with
-Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Four choices in it are open. The RFC's text follows
+Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Five choices in it are open. The RFC's text follows
 the recommended option of each.
 
 ## Options
@@ -24,6 +24,8 @@ the recommended option of each.
 4. **What a borrow ends with.** *Recommended:* a permission that comes to exist when the reference is given up (`refs.final.rules`), in place of
    `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
    term that depends on a final value. Without either, nothing is known of a place after a stored `&mut` to it.
+5. **Still the same reference.** *Recommended:* the compiler sees from a function's body that it leaves a stored `&mut` alone, and adds that to the function's interface (`refs.final`). The core checks it. Then a place
+   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. The alternative is a promise that the author writes in `gives`, on nearly every method of such a type.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
 
@@ -86,3 +88,8 @@ Nobody has reviewed these changes. No option above was decided.
 Of the 11 problems it found six fixed and five partly, and ten more points in the new rules. The serious ones: a result with a shorter lifetime didn't keep the longer one going, so `r = v.get(); n = 2; *r` was accepted; *Split* was false for a struct
 whose fields depend on each other; letting a plain reference go after its lifetime needed a permission that was gone; and two rules were missing without which a method can't return a part reached through a stored `&mut`. All ten are
 changed in the text, or named there as a limit. Nobody has reviewed these changes. The largest limit that this look named: after a `&mut self` method on a value that holds a `&mut`, nothing is known of the borrowed place.
+
+### 2026-12-31, first trials of the risky parts
+
+Final values with origins work by hand for two borrows at once, for methods on what holds a reference, and for a returned part. Choice 5 came from this, and removes the largest limit above. The rule for joins was put in a copy of the Lean model, with
+22 programs, and proved sound there for a small language. The RFC's section "What has been run" has the details. Nobody has reviewed these changes, and no option was decided.

@@ -11,12 +11,13 @@ They could be stored, returned and captured. A borrow would end after its last u
 would be needed for it. Proofs would know what a place holds after an exclusive borrow, however the reference travelled.
 
 **The owner agreed on 2026-12-31 to one kind of reference, with no public `Ref` for now, and asked for this text.** The RFC itself isn't
-accepted. Four choices are **open**. The first two change the core, and the last adds trusted library rules. They are listed in [the issue](../../issues/references-with-lifetimes.md):
+accepted. Five choices are **open**. The first two change the core, and the fourth adds trusted library rules. They are listed in [the issue](../../issues/references-with-lifetimes.md):
 
 1. a rule in the core about holds at a join;
 2. a rule in the core for function pointers with lifetimes;
 3. a permission that generic functions and the methods of traits borrow without saying so;
-4. new trusted rules of `std::lifetime` for the value that a borrow ends with.
+4. new trusted rules of `std::lifetime` for the value that a borrow ends with;
+5. a promise that the compiler adds to a function's interface: a `&mut` stored in a parameter is still the same one.
 
 The RFC would change many accepted rules. The [patch table](../../spec/227-proposed-references.md#applying-the-patch) lists them. The largest
 changes are that a borrow becomes a value (`values.second-class`), that a bare name of a reference is the reference and not the value
@@ -116,7 +117,8 @@ supertrait's methods, and that generic code couldn't let go a value whose `Drop`
 step that the compiler writes for each implementation.
 
 The cost is that every generic function has one more permission in its contract for each type parameter. It is erased. For types without lifetimes it is `()`.
-What it costs to check hasn't been measured.
+Written by hand as a bound with an associated type, it takes a small function with two type parameters and two generic calls from about 97 to 151 µs to check
+(40,000 such functions, best of ten runs). `std` has about 1,600 generic functions with 2,900 type parameters, by a rough count. So we expect a few percent more time for `std`. That is an estimate, and built into the compiler it may cost less.
 
 ### Closures and function pointers
 
@@ -225,8 +227,11 @@ error, as today.
 
 This is a change to the checker that everything else relies on. In the trial it took about 50
 lines there. The argument for it is short: after the join, the program has a hold less
-on every path, and the place is what those paths left. That isn't a proof. The Lean model would
-have the rule, and its proofs, before the compiler has.
+on every path, and the place is what those paths left.
+
+The rule has been tried in the Lean model of the core ([`spike/lean-join-release`](https://github.com/nikhilgarg28/proverb/tree/spike/lean-join-release/lean/Proverb/CoreSpec/JoinRelease.lean), not for merging). There the rule is proved sound for a small language with places, holds, known contents and joins:
+an accepted program writes no held place, uses no hold that has ended, and what it claims of a content is true. The same file shows that
+"some path released it" isn't enough. The small language has no loops, no parts of places and no holds through other holds. The full core has no such proof for any of its rules.
 
 Without it, a borrow that is used in one branch ends after the whole `if`. Then the
 `map.insert` above is refused, and the usual workarounds of Rust before 2018 come back.
@@ -269,8 +274,11 @@ The accepted rules `life.final` and `logic.final.pending` take another way: `fin
 be sound if the core tracks every term that depends on such a value, in every argument of every call, the predicate given to `witness` among them. The rules don't spell that out, and neither
 is built. The permission needs no tracking, and leaves the core as it is.
 
-It has limits. Nothing is known of a place whose reference went into a `Vec`, was swapped, or was chosen by a branch. The same is so after a call of a `&mut self` method on the value that holds the reference: after
-`w.write(1)` on a `Writer { buf: &mut v }`, the method might have put another reference in `buf`. That is the ordinary way to use such a type. A contract would have to be able to say "`buf` is still the same reference". How to write that is **undecided** too. And a loop that replaces a reference on each pass, as a
+**The same reference.** After `w.write(1)` on a `Writer { buf: &mut v }`, the method might have put another reference in `buf`. That is the ordinary way to use such a type, and nothing would be
+known of `v` any more. So the compiler looks at the body: if it leaves a stored reference alone, the function's interface promises that the origin is the same, and the core checks the promise like any other. A program doesn't write it. The price is that a change to
+a body can take a fact from its callers, as with the compiled form below. The alternative is a promise that the author writes. A trait's method has no body to look at, so nothing is known after it, and how to write the promise there is left for later.
+
+It has limits. Nothing is known of a place whose reference went into a `Vec`, was swapped, or was chosen by a branch. And a loop that replaces a reference on each pass, as a
 walk along a list does, needs an invariant that says how the rest of the list ends up. How to write that is **undecided**.
 
 ### Compiled form
@@ -325,20 +333,19 @@ So references are for what this RFC can check, and permissions for the rest. `Al
 | `refs.early` | `litmus-packages/references-with-lifetimes/choice-by-comparing.accept.json`, `litmus-packages/references-with-lifetimes/cursor-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/kept-from-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/kept-from-a-loop-local.accept.json`, `litmus-packages/references-with-lifetimes/largest-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/other-branch-writes.reject.json`, `litmus-packages/references-with-lifetimes/two-branches-exclusive.accept.json`, `litmus-packages/references-with-lifetimes/written-in-the-loop.reject.json` |
 | `refs.shorter` | `litmus-packages/references-with-lifetimes/caller-and-local.accept.json`, `litmus-packages/references-with-lifetimes/exclusive-as-shared.accept.json`, `litmus-packages/references-with-lifetimes/lookup-then-part.accept.json`, `litmus-packages/references-with-lifetimes/part-then-whole.accept.json`, `litmus-packages/references-with-lifetimes/shorter-from-a-field.accept.json`, `litmus-packages/references-with-lifetimes/shorter-returned.reject.json`, `litmus-packages/references-with-lifetimes/two-from-the-caller.accept.json`, `litmus-packages/references-with-lifetimes/two-parts.accept.json` |
 | `refs.part` | `litmus-packages/references-with-lifetimes/cursor-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/dependent-field.reject.json`, `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/kept-from-a-loop-local.accept.json`, `litmus-packages/references-with-lifetimes/lookup-then-part.accept.json`, `litmus-packages/references-with-lifetimes/part-behind-self-kept.accept.json`, `litmus-packages/references-with-lifetimes/part-behind-self.accept.json`, `litmus-packages/references-with-lifetimes/part-returned-then-whole.reject.json`, `litmus-packages/references-with-lifetimes/result-through-a-local.accept.json`, `litmus-packages/references-with-lifetimes/shared-behind-exclusive.reject.json`, `litmus-packages/references-with-lifetimes/two-parts-returned.accept.json` |
-| `refs.final` | `litmus-packages/references-with-lifetimes/accessor-writes-elsewhere.reject.json`, `litmus-packages/references-with-lifetimes/equal-values-are-not-one-borrow.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-struct.accept.json`, `litmus-packages/references-with-lifetimes/final-in-a-vector.reject.json`, `litmus-packages/references-with-lifetimes/final-is-the-last-write.reject.json`, `litmus-packages/references-with-lifetimes/final-of-a-part.accept.json`, `litmus-packages/references-with-lifetimes/final-of-a-payload.accept.json`, `litmus-packages/references-with-lifetimes/final-too-early.reject.json`, `litmus-packages/references-with-lifetimes/frozen.accept.json`, `litmus-packages/references-with-lifetimes/swapped-references.reject.json`, `litmus-packages/references-with-lifetimes/two-finals.accept.json` |
-| `refs.final.rules` | `litmus-packages/references-with-lifetimes/accessor-writes-elsewhere.reject.json`, `litmus-packages/references-with-lifetimes/dependent-field.reject.json`, `litmus-packages/references-with-lifetimes/equal-values-are-not-one-borrow.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-struct.accept.json`, `litmus-packages/references-with-lifetimes/final-is-the-last-write.reject.json`, `litmus-packages/references-with-lifetimes/final-of-a-payload.accept.json`, `litmus-packages/references-with-lifetimes/frozen.accept.json`, `litmus-packages/references-with-lifetimes/part-behind-self-kept.accept.json`, `litmus-packages/references-with-lifetimes/swapped-references.reject.json`, `litmus-packages/references-with-lifetimes/two-finals.accept.json` |
+| `refs.final` | `litmus-packages/references-with-lifetimes/accessor-writes-elsewhere.reject.json`, `litmus-packages/references-with-lifetimes/equal-values-are-not-one-borrow.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method-that-replaces.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method.accept.json`, `litmus-packages/references-with-lifetimes/final-after-a-struct.accept.json`, `litmus-packages/references-with-lifetimes/final-after-a-trait-s-method.reject.json`, `litmus-packages/references-with-lifetimes/final-in-a-vector.reject.json`, `litmus-packages/references-with-lifetimes/final-is-the-last-write.reject.json`, `litmus-packages/references-with-lifetimes/final-of-a-part.accept.json`, `litmus-packages/references-with-lifetimes/final-of-a-payload.accept.json`, `litmus-packages/references-with-lifetimes/final-too-early.reject.json`, `litmus-packages/references-with-lifetimes/frozen.accept.json`, `litmus-packages/references-with-lifetimes/swapped-references.reject.json`, `litmus-packages/references-with-lifetimes/two-finals.accept.json` |
+| `refs.final.rules` | `litmus-packages/references-with-lifetimes/accessor-writes-elsewhere.reject.json`, `litmus-packages/references-with-lifetimes/dependent-field.reject.json`, `litmus-packages/references-with-lifetimes/equal-values-are-not-one-borrow.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method-that-replaces.reject.json`, `litmus-packages/references-with-lifetimes/final-after-a-method.accept.json`, `litmus-packages/references-with-lifetimes/final-after-a-struct.accept.json`, `litmus-packages/references-with-lifetimes/final-after-a-trait-s-method.reject.json`, `litmus-packages/references-with-lifetimes/final-is-the-last-write.reject.json`, `litmus-packages/references-with-lifetimes/final-of-a-payload.accept.json`, `litmus-packages/references-with-lifetimes/frozen.accept.json`, `litmus-packages/references-with-lifetimes/part-behind-self-kept.accept.json`, `litmus-packages/references-with-lifetimes/swapped-references.reject.json`, `litmus-packages/references-with-lifetimes/two-finals.accept.json` |
 | `refs.lower` | `litmus-packages/references-with-lifetimes/called-as-today.accept.json`, `litmus-packages/references-with-lifetimes/other-parameter-is-free.accept.json`, `litmus-packages/references-with-lifetimes/result-through-a-local.accept.json` |
 | `core.check.join.release` | `litmus-packages/references-with-lifetimes/ends-in-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/ends-in-both-branches.accept.json` |
 | `core.check.fn-address.lifetime` | `litmus-packages/references-with-lifetimes/pointer-for-one-lifetime.reject.json`, `litmus-packages/references-with-lifetimes/pointer-to-an-accessor.accept.json`, `litmus-packages/references-with-lifetimes/pointer-with-a-view.accept.json` |
 
 `refs.type` has only accepted examples, because it says what a type means and refuses nothing itself. `refs.lower` has only accepted ones, since it may not refuse
 a program. So has `refs.alive`, since a program can't leave out what it doesn't write.
-**`core.check.join.release`, which changes what is trusted, has no refused example yet.** No source
-program can release a hold on one path only, since the compiler places the releases. Refused
-examples in the core's own form would come with the Lean model. The trial has five broken core
-programs, one of which only this rule refuses.
+**`core.check.join.release`, which changes what is trusted, has no refused example here.** No source
+program can release a hold on one path only, since the compiler places the releases. The trial in the Lean model has 22 programs in the core's own form,
+13 of them refused. They would come with the rule.
 
-All 83 examples are paper examples. `litmus-packages/loop-labels/lifetime.reject.json`, of
+All 85 examples are paper examples. `litmus-packages/loop-labels/lifetime.reject.json`, of
 [RFC 0097](0097-loop-labels.md), wants `'a` refused as a lifetime. That RFC isn't accepted, and its labels are
 told from lifetimes by the `:` after them.
 
@@ -361,7 +368,10 @@ Two trials, both with today's `Ref` in place of new syntax:
   compiler can't lend an `Alive` yet, so no whole program used it.
 - **The final value, by hand.** With `Last` as a permission, the owner proves what the place holds after the reference went through a call, a struct
   and an `Option`. A wrong value is refused. In this trial `Left` was missing: a trusted function stood in for *Give back* and *Agree*. One program that should pass
-  doesn't, because the proof search doesn't find the last step. **Not tried:** two borrows at once, origins, *Split*, *Freeze*, *Return*, *Through*, and `final!` in the source.
+  doesn't, because the proof search doesn't find the last step.
+- **Origins, by hand** ([`final-values`](https://github.com/nikhilgarg28/proverb/tree/spike/one-reference/spikes/one-reference/final-values)). With *Borrow*, *Give up*, *Give back* and *Agree* as trusted functions that name origins, the owners of two places borrowed at once both know their values. So does the owner after
+  two calls of a method that writes through a stored reference, given the promise that the origin is the same. Exchanged origins, exchanged values and a missing or false promise are all refused. A function that returns a part, by *Split* for one type, proves what the whole ends with.
+  Its caller stops at a missing feature of the compiler (P0300), and one more correct program at the proof search. **Not tried:** a loop, *Freeze*, *Return*, *Through*, and `final!` in the source.
 - **`Live`, by hand.** With one trait for `Live` and the permissions written out, a generic function runs over a struct with a reference, through a supertrait, and through an implementation for a
   `Pair<T>` with a bound on `T`. Leaving the permission out is refused. The step to an associated type's `Live` runs too. One program that uses it below a second generic type, and one that takes a part out of a tuple, stop with errors of the compiler
   itself (P0907), which haven't been looked into. A tuple whose parts come in another order can't be lent as one, so the rule has the step yield the parts separately. That hasn't been tried.
@@ -429,15 +439,15 @@ out lifetimes follow [Rust's](https://doc.rust-lang.org/reference/lifetime-elisi
 
 ## Unresolved questions
 
-For the owner, in [the issue](../../issues/references-with-lifetimes.md): the four choices named in the summary. They block the build, and don't block a
+For the owner, in [the issue](../../issues/references-with-lifetimes.md): the five choices named in the summary. They block the build, and don't block a
 review of this text.
 
-Left for later: `'static`, bounds between lifetimes that a signature writes out, a contract that says that a stored reference is still the same one, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
+Left for later: `'static`, bounds between lifetimes that a signature writes out, how a trait's method promises that a stored reference is still the same one, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
 
 If this is accepted, the build goes in this order. The first two steps can still change the design:
 
-1. The two core rules in the Lean model, with programs that they accept and refuse, and an argument there for `refs.final.rules`.
-2. *Give back* in a trial with several borrows, their origins, parts and a loop, and a cheaper form of a borrow, measured.
+1. The two core rules in the Lean model, with programs that they accept and refuse, and an argument there for `refs.final.rules`. The rule for joins has been tried there.
+2. *Give back* in a trial with a loop, and a cheaper form of a borrow, measured.
 3. The core checker's rules, and `Live`.
 4. The syntax, and the walk that ends borrows. Then groups, earlier starts and shorter lifetimes, with the examples here and the trials' programs as tests.
 5. Function pointers and closures.
