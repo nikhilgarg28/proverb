@@ -872,3 +872,35 @@ for `wrappers-direct` gave the following results.
 | 1,000 calls, one transparent pair | 387.1 | 293.3 | −23.44% | 0/21 |
 | Distinct wrappers | 585.1 | 467.1 | −21.26% | 0/21 |
 | Ordinary constructors | 282.0 | 290.9 | +1.65% | 8/21 |
+
+## Against main and PR 914, 2026-12-31
+
+This compares three release drivers: main at `29e9cc3810`, #994 at
+`ff001a3ab4`, which has that main merged in, and #914. Every run used one
+thread on one pinned processor. The compiler now does its work in a daemon,
+which isn't a child of the command, so the script measures elapsed time and
+ends the daemon with each command. Earlier sections measured processor time,
+so the two can't be compared.
+
+| Workload | Baseline | Before | After |
+|---|---|---:|---:|
+| Empty `main`, new daemon | main | 114.5 ms | 127.6 ms |
+| 1,000 ordinary functions, new daemon | main | 184 ms | 197 ms |
+| 8,000 ordinary functions, new daemon | main | 1,324 ms | 1,357 ms |
+| 1,000 ordinary functions, later check in a live daemon | main | 6.5 ms | 6.7 ms |
+| Cold std | main | 6.43 s | 7.14 s |
+| `chapter13-check`, 1,000 arrays of length 7 | #914 | 34 ms | 55 ms |
+| `chapter13-check`, arrays of lengths 1 through 1,000 | #914 | 81 ms | 136 ms |
+
+Main has no `coerce`, so the array rows use #914. That build is on an older
+main without the daemon, so its whole-command times include main's own
+changes. Only the stage that checks proofs is listed for it.
+
+A sampled profile of the varied lengths puts 23% of the whole command in
+checking the arguments of the calls. Substitution (11% of the command), type
+inference (12%) and the check of universe levels (6%) overlap with that, and
+no single function stands out. The profile didn't go further down, so which
+part of the goals grew since #914 isn't known.
+
+`ff001a3ab4` still asked Foundation which fields of a padded record to keep.
+Removing that step came after these measurements.

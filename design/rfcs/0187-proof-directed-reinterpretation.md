@@ -344,7 +344,24 @@ code. It went in this order:
    kept whole or refused. Both checkers have it, and a new kind of type
    doesn't compile until it has an entry.
 
-COMPILE_TIME
+Compile time, on one thread with release builds. An ordinary program is
+compared with main, and `coerce` with the build of RFC 0111 alone in PR 914:
+
+| Program | Before | After |
+|---|---:|---:|
+| 1,000 functions without a conversion | 184 ms | 197 ms |
+| 8,000 functions without a conversion | 1,324 ms | 1,357 ms |
+| A later check through a running daemon | 6.5 ms | 6.7 ms |
+| std from scratch | 6.43 s | 7.14 s |
+| Proof checking, 1,000 `coerce` calls on arrays of one length | 34 ms | 55 ms |
+| Proof checking, 1,000 `coerce` calls on arrays of 1,000 lengths | 81 ms | 136 ms |
+
+About 13 ms of the first row is the fixed cost of loading a larger library
+into a new daemon, and std takes 11% longer because it has more code. The
+array rows are a real slowdown, at up to 55 microseconds for each call. A profile shows the time spread over checking
+the proof arguments, without one place to fix. The
+[method and limits](../../spikes/representation-proofs/compile_time.md#against-main-and-pr-914-2026-12-31)
+are recorded with the script.
 
 ### What comes later
 
