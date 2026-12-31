@@ -1,0 +1,40 @@
+//~ question: Does an associated type keep an index that stands inside another type's argument?
+//~ spec: types.param.index
+enum Maybe<T> {
+    Some(T),
+    None,
+}
+
+struct Mark<n: Nat> {
+    id: u32,
+}
+
+trait Source {
+    type Out<n: Nat>;
+
+    fn give<n: Nat>(&self) -> Self::Out<n>;
+}
+
+struct Fixed {
+    id: u32,
+}
+
+impl Source for Fixed {
+    type Out<n: Nat> = Maybe<Mark<n>>;
+
+    fn give<n: Nat>(&self) -> Maybe<Mark<n>> {
+        Maybe::Some(Mark { id: self.id })
+    }
+}
+
+fn only<n: Nat>(m: Maybe<Mark<n>>) -> u32 {
+    match m {
+        Maybe::Some(x) => x.id,
+        Maybe::None => 0,
+    }
+}
+
+fn main() -> u32 {
+    let f = Fixed { id: 42 };
+    only<3>(f.give<3>())
+}
