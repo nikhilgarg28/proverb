@@ -87,19 +87,27 @@ impl During for Lock {
 
     type Holds = Wait;
 
+    type Kept = ();
+
     logic fn entered<k: Lifetime>(s: ModelOf<Self>, x: ModelOf<u32>) -> Prop {
         x === s.v
     }
 
-    fn enter<k: Lifetime>(&self) -> (x: u32)
-        needs(&Alive<k>, &Needs, &mut NeedsMut, &mut Holds)
-        gives(Body, @(x === self.v))
-    {
-        let l = Locked { _s: () };
-        self.v # (l, _)
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<()>) -> Prop {
+        true
     }
 
-    fn exit<k: Lifetime>(&self) needs(l: Body, @Dead(k), &Needs, &mut NeedsMut, &mut Holds) {
+    fn enter<k: Lifetime>(&self) -> (x: u32, kept: ())
+        needs(&Alive<k>, &Needs, &mut NeedsMut, &mut Holds)
+        gives(Body, @(x === self.v), @true)
+    {
+        let l = Locked { _s: () };
+        (self.v, ()) # (l, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs(l: Body, @Dead(k), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds)
+    {
         let Locked { _s } = l;
     }
 }
