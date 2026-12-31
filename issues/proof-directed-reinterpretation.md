@@ -947,3 +947,33 @@ destination's storage interpretation of the key with an unrelated
 one broke both image compositions. The production audit checked 112
 public theorems and rejected 34 mutations. Automatic discovery of the
 projections and the removal of the structural contract remain open.
+
+### 2026-12-31, producing both maps at an implicit call
+
+The [driver example](../compiler/crates/driver/tests/coerce/presentations.prvb)
+calls `coerce` and `coerce_ref` without writing any projections. It
+changes a nested record, wraps a field twice and unwraps it, and checks
+a function whose field is a reference at a lifetime parameter. The
+caller proves equations down to the innermost fields. The test returned
+42 in both profiles on C, Cranelift and LLVM. Exported Core replayed.
+
+The elaborator walks visible record declarations in order. At equal
+field types it keeps the whole value. At different field types it
+proposes child maps and checks both directions of each child image.
+The generated calls go to Foundation's existing `certify_image`,
+`coerce_with` and `coerce_ref_with`. Core still checks the field accesses,
+inverse laws, image proofs, ownership and shared alignment. No extra
+Core cases or trusted declarations. The conversion suite has 70 passing
+tests, including controls for a private inner constructor and a lost
+history. The explicit structural assumptions test failed before the
+elaborator preserved the caller's structural contract.
+
+This is a partial migration. The proposal is limited to plain records
+and scalar leaves, with a 128-node search limit. The caller receives
+equations for the specific builders. These cannot prove the opaque
+`same_parts` relation for an arbitrary pair of projections. Explicit
+proof arguments and direct uses of the structural contract for the same
+type pair still go through the original method. The selection happens
+before proof search and does not yet handle arbitrary indirect facts.
+Moving the selection into Foundation, unifying the result relation,
+and replacing the existing Core contract remain open.

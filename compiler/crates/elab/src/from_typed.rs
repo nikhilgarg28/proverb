@@ -72,6 +72,7 @@ mod model_params;
 mod no_snapshot;
 mod opening;
 mod order;
+mod presentation;
 mod projection;
 mod props;
 mod quotient;
@@ -12156,6 +12157,9 @@ impl<'a> Body<'a> {
             });
             self.end(&dst)?;
         }
+        let mut f = f;
+        let mut binds = binds;
+        self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -19884,6 +19888,8 @@ impl<'a> Body<'a> {
                         self.id(&c::TmTree::Hole { id })
                     })
                     .collect();
+                let mut f = f;
+                self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
                 let call = c::RVal::Call {
                     f,
                     args,

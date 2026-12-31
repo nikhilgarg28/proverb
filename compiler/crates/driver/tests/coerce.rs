@@ -1969,3 +1969,66 @@ fn main() -> u32 {
     let wrong = src.replace("=== snap!(x).point.x", "=== snap!(x).point.y");
     runs::refused(&wrong, "P0312", "cannot prove the function's guarantee");
 }
+
+#[test]
+fn nested_record_presentations_keep_the_fields_in_both_directions() {
+    let program = include_str!("coerce/presentations.prvb");
+    runs::runs(program);
+    let changed = program.replace("bits: u32,", "bits: u32, history: Nat,");
+    runs::refused(&changed, "P0312", "inner types");
+}
+
+#[test]
+fn an_existing_structural_contract_still_supplies_same_parts() {
+    runs::runs(
+        r#"
+use foundation::mem::{Coerce, coerces, takes, same_parts};
+
+#[repr(C)] struct Inner { n: u32 }
+#[repr(C)] struct Other { bits: u32 }
+#[repr(C)] struct Local { h: Inner }
+#[repr(C)] struct Wire { g: Other }
+fn change(x: Local) -> (y: Wire)
+    needs(@(coerces<Local, Wire>()), @(takes<Local, Wire>(snap!(x))))
+    gives(@(same_parts<Local, Wire>(snap!(x), snap!(y))))
+{
+    x.coerce()
+}
+fn main() -> u32 { 42 }
+"#,
+    );
+}
+
+#[test]
+fn a_record_projection_respects_the_inner_constructor_scope() {
+    let w = workspace::Workspace::new();
+    std::fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"app\"\n");
+    w.write(
+        "src/main.prvb",
+        r#"
+use foundation::mem::Coerce;
+use crate::gate::Inner;
+mod gate;
+
+#[repr(C)] struct Other { bits: u32 }
+#[repr(C)] struct Local { h: Inner }
+#[repr(C)] struct Wire { g: Other }
+
+fn change(x: Local) -> Wire { x.coerce() }
+fn main() {}
+"#,
+    );
+    for visibility in ["pub ", ""] {
+        w.write(
+            "src/gate.prvb",
+            format!("#[repr(C)] pub struct Inner {{ {visibility}n: u32 }}\n"),
+        );
+        let out = w.run(&["check", "--manifest-path", "Proverb.toml", "--offline"]);
+        let reason = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), !visibility.is_empty(), "{reason}");
+        if visibility.is_empty() {
+            assert!(reason.contains("P0312"), "{reason}");
+        }
+    }
+}
