@@ -607,7 +607,7 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
 /// order; the rest is written out. None where a part that mentions a
 /// binder has a form not given a kernel type yet: a logical binder, an
 /// index term, a logical type, or a const parameter.
-fn any_skeleton_at(st: &Store, k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
+fn any_skeleton_at(st: Option<&Store>, k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     // a const argument is no type to abstract
     if let Ty::Const { arg } = t {
         return match arg {
@@ -617,7 +617,7 @@ fn any_skeleton_at(st: &Store, k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<
     }
     if let Ty::Value { arg, .. } = t {
         return match &**arg {
-            ValueArg::Data { .. } => Some(ty_key(st, t)),
+            ValueArg::Data { .. } => st.map(|st| ty_key(st, t)),
             ValueArg::Param { .. } => None,
         };
     }
@@ -696,7 +696,7 @@ fn any_skeleton_at(st: &Store, k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<
 
 /// A binder's bounds as a skeleton reads them, the bounds' arguments `k`
 /// trait value types in.
-fn binder_key(st: &Store, k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
+fn binder_key(st: Option<&Store>, k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     let bounds =
         b.0.iter()
             .map(|super::AnyBound(i, args, bindings)| {
@@ -716,7 +716,7 @@ fn binder_key(st: &Store, k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Optio
 }
 
 fn any_skeleton_any(
-    st: &Store,
+    st: Option<&Store>,
     k: usize,
     bs: &[AnyBinder],
     body: &Ty,
@@ -733,6 +733,16 @@ fn any_skeleton_any(
 /// The skeleton of a trait value type and the parts it abstracts, in order
 /// (`core.any.kernel`).
 pub fn any_skeleton(st: &Store, t: &Ty) -> Option<(String, Vec<Ty>)> {
+    skeleton(Some(st), t)
+}
+
+/// [`any_skeleton`] where no store is at hand; none where it would name the
+/// value of a const argument.
+pub fn any_skeleton_without_values(t: &Ty) -> Option<(String, Vec<Ty>)> {
+    skeleton(None, t)
+}
+
+fn skeleton(st: Option<&Store>, t: &Ty) -> Option<(String, Vec<Ty>)> {
     match t {
         Ty::Any {
             binders,

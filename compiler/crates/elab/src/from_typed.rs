@@ -24634,6 +24634,7 @@ impl<'a> Body<'a> {
                     maybe_foreign: false,
                     name: x.as_str().into(),
                     r#const: false,
+                    ty: None,
                     phantom: false,
                     bounds: c::any::bounds_at(self.st, &cs, &[], &b.0),
                     maybe_linear: b.1.maybe_linear,

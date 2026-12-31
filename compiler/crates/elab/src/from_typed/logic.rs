@@ -7411,7 +7411,7 @@ impl Types<'_> {
             // another snapshot. Only free arguments contribute images.
             c::Ty::Any { .. } if u.is_logical() => scalar(t_::unit_ty()),
             c::Ty::Any { .. } => {
-                let Some((skeleton, holes)) = c::any::any_skeleton(u) else {
+                let Some((skeleton, holes)) = c::any::any_skeleton_without_values(u) else {
                     return unsupported(node, "the snapshot of this trait value");
                 };
                 let args = holes

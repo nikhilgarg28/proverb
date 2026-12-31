@@ -275,7 +275,7 @@ impl<'p> Consts<'p> {
             Ty::Any { binders, body, .. } => {
                 for b in binders {
                     for e in &b.0 {
-                        all(&e.1)?;
+                        e.types().try_for_each(|t| self.ty(st, scope, t))?;
                     }
                 }
                 self.ty(st, scope, body)?;
