@@ -1,0 +1,7 @@
+target/
+*/rust/shim/
+*/rust/lib/
+*/rust/Proverb.toml
+*/rust/src/*
+!*/rust/src/lib.rs
+Proverb.lock

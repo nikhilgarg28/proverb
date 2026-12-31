@@ -1,0 +1,937 @@
+//! What the Proverb program uses of its Rust crates, read from rustc, and how
+//! each function crosses.
+use crate::form::{Form, Variant};
+use rustc_hir::def::{CtorKind, DefKind, Res};
+use rustc_hir::def_id::{CrateNum, DefId, LOCAL_CRATE};
+use rustc_infer::infer::TyCtxtInferExt;
+use rustc_middle::ty::{self, GenericArg, GenericArgs, Ty, TyCtxt, TypeFoldable, TypeVisitableExt};
+use rustc_span::{Symbol, sym};
+use rustc_trait_selection::infer::InferCtxtExt;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+type Answer<T> = Result<T, String>;
+
+pub struct Param {
+    pub name: String,
+    pub form: Form,
+    /// `&`, `&mut`, or nothing. One with a key is a `Ref<k, T>`.
+    pub mode: &'static str,
+}
+
+/// A parameter that Rust calls: a closure, or a trait that the program implements.
+pub struct Callback {
+    pub param: String,
+    /// The Proverb trait, and its methods.
+    pub of: String,
+    pub methods: Vec<Method>,
+    /// `Some`: the Rust trait and how it is passed. `None`: a closure.
+    pub rust_trait: Option<(String, &'static str)>,
+    pub exclusive: bool,
+}
+
+pub struct Method {
+    pub name: String,
+    pub exclusive: bool,
+    pub params: Vec<Param>,
+    pub ret: Form,
+}
+
+pub enum Arg {
+    Plain(Param),
+    Call(Callback),
+}
+
+pub struct Function {
+    pub name: String,
+    /// The Rust function to call, with its type arguments.
+    pub rust: String,
+    pub args: Vec<Arg>,
+    pub ret: Form,
+    /// The first parameter is `self`.
+    pub method: bool,
+    /// Proverb's claims about lifetimes, for rustc to check.
+    pub check: String,
+}
+
+pub struct Handle {
+    pub name: String,
+    pub rust: String,
+    pub keys: Vec<String>,
+    pub send: bool,
+    /// Its destructor may read what it borrows.
+    pub drops: bool,
+    pub lent: BTreeSet<bool>,
+    pub functions: Vec<Function>,
+}
+
+#[derive(Default)]
+pub struct Facts {
+    pub handles: Vec<Handle>,
+    pub mirrors: Vec<(Form, Vec<Function>, bool)>,
+    pub functions: Vec<Function>,
+    /// The program's names, by module: `regex` has `Error` for `regex_Error`.
+    pub names: BTreeMap<String, Vec<(String, String)>>,
+    pub left_out: Vec<String>,
+}
+
+pub struct Reader<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    text: &'a str,
+    facts: Facts,
+    /// Types that were given a name, without their lifetimes.
+    named: HashMap<Ty<'tcx>, String>,
+    taken: BTreeMap<String, Ty<'tcx>>,
+    queue: VecDeque<Ty<'tcx>>,
+    lent: BTreeSet<(String, bool)>,
+    keys: Vec<(ty::Region<'tcx>, String)>,
+    /// Every public method counts as called, to see how much could cross.
+    everything: bool,
+}
+
+impl<'a, 'tcx> Reader<'a, 'tcx> {
+    pub fn new(tcx: TyCtxt<'tcx>, text: &'a str) -> Self {
+        Reader {
+            tcx,
+            text,
+            facts: Facts::default(),
+            named: HashMap::new(),
+            taken: BTreeMap::new(),
+            queue: VecDeque::new(),
+            lent: BTreeSet::new(),
+            keys: vec![],
+            everything: std::env::var_os("RUST_BRIDGE_SURVEY").is_some(),
+        }
+    }
+
+    pub fn run(mut self) -> Answer<Facts> {
+        let uses = uses(self.text);
+        // types first, so that a name of the program is the name of the type
+        let mut functions = Vec::new();
+        for (path, name) in &uses {
+            let id = self.find(path, name)?;
+            let module = path.join("::");
+            let known = match self.tcx.def_kind(id) {
+                DefKind::Struct | DefKind::Enum | DefKind::TyAlias => {
+                    let t = self.tcx.type_of(id).instantiate_identity().skip_norm_wip();
+                    let t = self.plain(t);
+                    if t.has_non_region_param() {
+                        return Err(format!("`{name}` has type parameters. Give one instance a name, with `pub type` in rust/src/lib.rs"));
+                    }
+                    self.name(t, Some(name))
+                }
+                DefKind::Fn => {
+                    functions.push((id, name.clone()));
+                    name.clone()
+                }
+                DefKind::Trait => name.clone(),
+                kind => return Err(format!("`{name}` is {}, which has no Proverb form", kind.descr(id))),
+            };
+            self.facts.names.entry(module).or_default().push((name.clone(), known));
+        }
+        for (id, name) in functions {
+            let args = self.tcx.mk_args(&[]);
+            self.function(id, args, &name, None).into_iter().for_each(|f| self.facts.functions.push(f));
+        }
+        while let Some(t) = self.queue.pop_front() {
+            // a survey is of the crates that the program names, not of all that they return
+            let krate = t.ty_adt_def().map(|d| self.tcx.crate_name(d.did().krate).to_string());
+            let everything = self.everything;
+            self.everything &= krate.is_some_and(|k| uses.iter().any(|(p, _)| p.first() == Some(&k)));
+            self.members(t);
+            self.everything = everything;
+        }
+        let mut rets = Vec::new();
+        for f in self.facts.functions.iter().chain(self.facts.handles.iter().flat_map(|h| &h.functions)) {
+            lends(&f.ret, &mut rets);
+        }
+        self.lent.extend(rets);
+        for h in &mut self.facts.handles {
+            h.lent = self.lent.iter().filter(|(n, _)| *n == h.name).map(|(_, x)| *x).collect();
+        }
+        self.facts.left_out.sort();
+        self.facts.left_out.dedup();
+        Ok(self.facts)
+    }
+
+    fn find(&self, path: &[String], name: &str) -> Answer<DefId> {
+        let first = path.first().map(String::as_str);
+        let krate: CrateNum = match first {
+            None => LOCAL_CRATE,
+            Some(first) => {
+                let first = if first == "rust_std" { "std" } else { first };
+                let mut all = self.tcx.crates(()).iter().copied();
+                all.find(|c| self.tcx.crate_name(*c).as_str() == first).ok_or_else(|| {
+                    format!("no crate `{first}`. Add it to rust/Cargo.toml, and `use {first} as _;` to rust/src/lib.rs")
+                })?
+            }
+        };
+        let mut here = krate.as_def_id();
+        for part in path.iter().skip(1).map(String::as_str).chain([name]) {
+            let children = match here.as_local() {
+                Some(local) => self.tcx.module_children_local(local),
+                None => self.tcx.module_children(here),
+            };
+            here = children
+                .iter()
+                .filter(|c| c.ident.as_str() == part)
+                .find_map(|c| match c.res {
+                    Res::Def(DefKind::Macro(_), _) => None,
+                    Res::Def(_, id) => Some(id),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("no `{part}` in `{}`", self.tcx.def_path_str(here)))?;
+        }
+        Ok(here)
+    }
+
+    /// Without its lifetimes: the shim forgets them, and Proverb keeps them.
+    fn plain(&self, t: Ty<'tcx>) -> Ty<'tcx> {
+        ty::fold_regions(self.tcx, t, |_, _| self.tcx.lifetimes.re_static)
+    }
+
+    fn rust(&self, t: Ty<'tcx>) -> String {
+        crate::named!(self.plain(t).to_string())
+    }
+
+    fn name(&mut self, t: Ty<'tcx>, wanted: Option<&str>) -> String {
+        let t = self.plain(t);
+        if let Some(name) = self.named.get(&t) {
+            return name.clone();
+        }
+        let own = self.short(t);
+        let mut name = wanted.map_or_else(|| own.clone(), String::from);
+        if self.taken.contains_key(&name) || ["Option", "Result", "Rust", "Str", "Bytes"].contains(&name.as_str()) {
+            let krate = t.ty_adt_def().map_or("rust".into(), |d| self.tcx.crate_name(d.did().krate).to_string());
+            name = format!("{krate}_{own}");
+        }
+        self.taken.insert(name.clone(), t);
+        self.named.insert(t, name.clone());
+        self.queue.push_back(t);
+        name
+    }
+
+    /// `HashMap<String, u32>` is `HashMap_String_u32`, unless the program names it.
+    fn short(&self, t: Ty<'tcx>) -> String {
+        match t.kind() {
+            ty::Adt(def, args) => {
+                let mut out = self.tcx.item_name(def.did()).to_string();
+                for x in self.shown_args(def.did(), *args) {
+                    out += "_";
+                    out += &self.short(x);
+                }
+                out
+            }
+            _ => t.to_string().chars().filter(|c| c.is_alphanumeric()).collect(),
+        }
+    }
+
+    fn shown_args(&self, owner: DefId, args: GenericArgs<'tcx>) -> Vec<Ty<'tcx>> {
+        let own = &self.tcx.generics_of(owner).own_params;
+        own.iter()
+            .filter_map(|p| {
+                let x = args[p.index as usize].as_type()?;
+                let default = p.default_value(self.tcx).map(|d| d.instantiate(self.tcx, args).skip_norm_wip());
+                (default != Some(GenericArg::from(x))).then_some(x)
+            })
+            .collect()
+    }
+
+    fn key(&self, r: ty::Region<'tcx>) -> Option<String> {
+        self.keys.iter().find(|(k, _)| *k == r).map(|(_, name)| name.clone())
+    }
+
+    /// How a type crosses. A lifetime without a key is only how a parameter is passed.
+    fn form(&mut self, t: Ty<'tcx>) -> Answer<Form> {
+        Ok(match t.kind() {
+            ty::Bool => Form::Scalar("bool", "bool"),
+            ty::Char => Form::Char,
+            ty::Int(i) => match i {
+                ty::IntTy::I8 => Form::Scalar("i8", "int8_t"),
+                ty::IntTy::I16 => Form::Scalar("i16", "int16_t"),
+                ty::IntTy::I32 => Form::Scalar("i32", "int32_t"),
+                ty::IntTy::I64 => Form::Scalar("i64", "int64_t"),
+                ty::IntTy::Isize => Form::Scalar("isize", "ptrdiff_t"),
+                ty::IntTy::I128 => return Err("`i128`, which C has no type for".into()),
+            },
+            ty::Uint(i) => match i {
+                ty::UintTy::U8 => Form::Scalar("u8", "uint8_t"),
+                ty::UintTy::U16 => Form::Scalar("u16", "uint16_t"),
+                ty::UintTy::U32 => Form::Scalar("u32", "uint32_t"),
+                ty::UintTy::U64 => Form::Scalar("u64", "uint64_t"),
+                ty::UintTy::Usize => Form::Scalar("usize", "size_t"),
+                ty::UintTy::U128 => return Err("`u128`, which C has no type for".into()),
+            },
+            ty::Float(ty::FloatTy::F32) => Form::Float(32),
+            ty::Float(ty::FloatTy::F64) => Form::Float(64),
+            ty::Tuple(xs) if xs.is_empty() => Form::Unit,
+            ty::Tuple(xs) => Form::Tuple(xs.iter().map(|x| self.form(x)).collect::<Answer<_>>()?),
+            ty::Ref(r, x, m) => match x.kind() {
+                ty::Str if m.is_not() => Form::Text { bytes: false, key: self.key(*r) },
+                ty::Slice(e) if m.is_not() && *e == self.tcx.types.u8 => Form::Text { bytes: true, key: self.key(*r) },
+                _ if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) => Form::Copied(Box::new(self.form(*x)?)),
+                ty::Adt(..) => match self.form(*x)? {
+                    Form::Own { name, keys, rust } => {
+                        Form::Lent { name, keys, rust, key: self.key(*r), exclusive: m.is_mut() }
+                    }
+                    // read through the reference, since nothing in it changes hands
+                    mirror @ Form::Mirror { .. } if m.is_not() => Form::Copied(Box::new(mirror)),
+                    _ => return Err(format!("the type `{t}`")),
+                },
+                _ => return Err(format!("the type `{t}`")),
+            },
+            ty::Adt(def, args) if self.tcx.is_diagnostic_item(sym::Option, def.did()) => {
+                Form::Option(Box::new(self.form(args.type_at(0))?))
+            }
+            ty::Adt(def, args) if self.tcx.is_diagnostic_item(sym::Result, def.did()) => {
+                Form::Result(Box::new(self.form(args.type_at(0))?), Box::new(self.form(args.type_at(1))?))
+            }
+            ty::Adt(..) => {
+                if let Some(mirror) = self.mirror(t) {
+                    return Ok(mirror);
+                }
+                let mut keys = Vec::new();
+                for r in t.walk().filter_map(|a| a.as_region()) {
+                    keys.push(match self.key(r) {
+                        Some(k) => k,
+                        None => return Err(format!("the lifetime `{r}` in `{t}`")),
+                    });
+                }
+                Form::Own { name: self.name(t, None), keys, rust: self.rust(t) }
+            }
+            _ => return Err(format!("the type `{t}`")),
+        })
+    }
+
+    /// A type with nothing hidden and nothing to free is the same type in Proverb.
+    fn mirror(&mut self, t: Ty<'tcx>) -> Option<Form> {
+        let ty::Adt(def, args) = t.kind() else { return None };
+        if def.is_union() || t.walk().any(|a| a.as_region().is_some()) || t.needs_drop(self.tcx, self.env()) {
+            return None;
+        }
+        // a program outside the crate can't write a private type or field
+        let hidden = !def.did().is_local() && !self.tcx.visible_parent_map(()).contains_key(&def.did());
+        if hidden || (!def.is_enum() && def.all_fields().any(|f| !f.vis.is_public())) {
+            return None;
+        }
+        let mut variants = Vec::new();
+        for v in def.variants() {
+            if v.is_field_list_non_exhaustive() || (!def.is_enum() && v.fields.is_empty()) {
+                return None;
+            }
+            let mut fields = Vec::new();
+            for f in &v.fields {
+                let x = f.ty(self.tcx, *args).skip_norm_wip();
+                let plain = x.is_integral() || x.is_bool() || x.is_floating_point() || (x.is_adt() && x != t && self.mirror(x).is_some());
+                if !plain {
+                    return None;
+                }
+                fields.push((f.name.to_string(), self.form(x).ok()?));
+            }
+            let named = match v.ctor_kind() {
+                Some(CtorKind::Const) => None,
+                Some(CtorKind::Fn) => Some(false),
+                None => Some(true),
+            };
+            variants.push(Variant { name: v.name.to_string(), named, fields });
+        }
+        // one that a later version may extend is still read as it is now
+        if variants.is_empty() || def.is_variant_list_non_exhaustive() {
+            return None;
+        }
+        Some(Form::Mirror { name: self.name(t, None), rust: self.rust(t), variants, is_enum: def.is_enum() })
+    }
+
+    fn env(&self) -> ty::TypingEnv<'tcx> {
+        ty::TypingEnv::fully_monomorphized()
+    }
+
+    fn implements(&self, of: DefId, t: Ty<'tcx>) -> bool {
+        let args = self.tcx.generics_of(of).own_params.iter().map(|_| GenericArg::from(t));
+        let (infcx, env) = self.tcx.infer_ctxt().build_with_typing_env(self.env());
+        infcx.type_implements_trait(of, args, env).must_apply_modulo_regions()
+    }
+
+    fn calls(&self, name: &str) -> bool {
+        if self.everything {
+            return true;
+        }
+        [".", ":"].iter().any(|dot| self.text.contains(&format!("{dot}{name}(")))
+    }
+
+    fn members(&mut self, t: Ty<'tcx>) {
+        // with its own lifetimes again
+        let ty::Adt(def, plain) = t.kind() else { return };
+        let mut of = 0;
+        let identity = ty::GenericArgs::identity_for_item(self.tcx, def.did());
+        let args = self.tcx.mk_args_from_iter(plain.iter().zip(identity).map(|(p, i)| if p.as_region().is_some() { i } else { p }));
+        let t = Ty::new_adt(self.tcx, *def, args);
+        self.keys.clear();
+        for r in args.regions() {
+            of += 1;
+            self.keys.push((r, letter(of)));
+        }
+        let own_keys = self.keys.clone();
+        let is_mirror = self.mirror(t);
+        let name = self.name(t, None);
+        let mut functions = Vec::new();
+        for imp in self.tcx.inherent_impls(def.did()).to_vec() {
+            let of = self.tcx.type_of(imp).instantiate_identity().skip_norm_wip();
+            let mut to = HashMap::new();
+            if !same(of, t, &mut to) {
+                continue;
+            }
+            for m in self.tcx.associated_item_def_ids(imp).to_vec() {
+                let name = self.tcx.item_name(m);
+                let public = self.tcx.visibility(m).is_public();
+                if self.tcx.def_kind(m) != DefKind::AssocFn || !public || !self.asked(name.as_str()) {
+                    continue;
+                }
+                if self.tcx.lookup_stability(m).is_some_and(|s| s.is_unstable()) {
+                    continue;
+                }
+                let around = ty::GenericArgs::identity_for_item(self.tcx, imp);
+                let around = self.tcx.mk_args_from_iter(around.iter().map(|a| *to.get(&a).unwrap_or(&a)));
+                self.keys = own_keys.clone();
+                functions.extend(self.function(m, around, name.as_str(), Some(t)));
+            }
+        }
+        // what traits of `std` give, by the methods' usual names
+        for (method, of) in [
+            ("clone", sym::Clone),
+            ("to_string", sym::Display),
+            ("next", sym::Iterator),
+            ("eq", sym::PartialEq),
+            ("text", sym::Deref),
+        ] {
+            if !self.calls(method) || functions.iter().any(|f: &Function| f.name == method) {
+                continue;
+            }
+            self.keys = own_keys.clone();
+            if let Some(f) = self.usual(t, method, of) {
+                functions.push(f);
+            }
+        }
+        if let Some(form) = is_mirror {
+            let copy = self.tcx.type_is_copy_modulo_regions(self.env(), t);
+            self.facts.mirrors.push((form, functions, copy));
+            return;
+        }
+        let whole = self.plain(t);
+        let crosses = |x: Symbol| self.tcx.get_diagnostic_item(x).is_some_and(|x| self.implements(x, whole));
+        let sync = self.tcx.lang_items().sync_trait().is_some_and(|x| self.implements(x, whole));
+        self.facts.handles.push(Handle {
+            name,
+            rust: self.rust(t),
+            keys: own_keys.iter().map(|(_, k)| k.clone()).collect(),
+            send: crosses(sym::Send) && sync,
+            drops: whole.needs_drop(self.tcx, self.env()),
+            lent: BTreeSet::new(),
+            functions,
+        });
+    }
+
+    /// Called by the program, or by a name with the type of an instance added.
+    fn asked(&self, name: &str) -> bool {
+        self.calls(name) || self.text.contains(&format!(".{name}_")) || self.text.contains(&format!("::{name}_"))
+    }
+
+    fn usual(&mut self, t: Ty<'tcx>, method: &str, of: Symbol) -> Option<Function> {
+        let id = match of {
+            sym::Iterator => self.tcx.get_diagnostic_item(sym::Iterator),
+            sym::PartialEq => self.tcx.lang_items().eq_trait(),
+            sym::Deref => self.tcx.lang_items().deref_trait(),
+            of => self.tcx.get_diagnostic_item(of),
+        }?;
+        if !self.implements(id, self.plain(t)) {
+            return None;
+        }
+        let rust = self.rust(t);
+        let me = self.form(t).ok()?;
+        let (mode, lent) = if method == "next" { ("&mut", true) } else { ("&", false) };
+        let this = |me: &Form| match me.clone() {
+            Form::Own { name, keys, rust } => Form::Lent { name, keys, rust, key: None, exclusive: lent },
+            other => other,
+        };
+        let mut args = vec![Arg::Plain(Param { name: "self".into(), form: this(&me), mode })];
+        let tcx = self.tcx;
+        let (path, ret, out) = match method {
+            "clone" => (format!("<{rust} as Clone>::clone"), me.clone(), t),
+            "to_string" => {
+                let string = self.tcx.type_of(self.tcx.lang_items().string()?).instantiate_identity().skip_norm_wip();
+                (format!("<{rust} as ToString>::to_string"), self.form(string).ok()?, string)
+            }
+            "eq" => {
+                args.push(Arg::Plain(Param { name: "other".into(), form: this(&me), mode }));
+                (format!("<{rust} as PartialEq>::eq"), Form::Scalar("bool", "bool"), tcx.types.bool)
+            }
+            "next" => {
+                let item = self.associated(id, t)?;
+                let some = Ty::new_option(tcx, item);
+                let item = match self.form(item) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        self.facts.left_out.push(format!("{}::next: {e}", self.short(t)));
+                        return None;
+                    }
+                };
+                (format!("<{rust} as Iterator>::next"), Form::Option(Box::new(item)), some)
+            }
+            _ => {
+                if self.associated(id, t)? != self.tcx.types.str_ {
+                    return None;
+                }
+                (format!("<{rust} as std::ops::Deref>::deref"), Form::Text { bytes: false, key: None }, Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, tcx.types.str_))
+            }
+        };
+        let by = if lent { Ty::new_mut_ref(tcx, tcx.lifetimes.re_erased, t) } else { Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, t) };
+        let check = self.check(&vec![by; args.len()], out, &path, method, &HashMap::new());
+        Some(Function { name: method.into(), rust: path, args, ret, method: true, check })
+    }
+
+    /// The one associated type of an implementation, for these lifetimes.
+    fn associated(&self, of: DefId, t: Ty<'tcx>) -> Option<Ty<'tcx>> {
+        let item = self.tcx.associated_item_def_ids(of).iter().copied().find(|m| self.tcx.def_kind(*m) == DefKind::AssocTy)?;
+        for imp in self.tcx.all_impls(of) {
+            let header = self.tcx.impl_trait_header(imp).trait_ref.instantiate_identity().skip_norm_wip();
+            let mut to = HashMap::new();
+            if !same(header.self_ty(), t, &mut to) || matches!(header.self_ty().kind(), ty::Param(_)) {
+                continue;
+            }
+            let args = ty::GenericArgs::identity_for_item(self.tcx, imp);
+            let args = self.tcx.mk_args_from_iter(args.iter().map(|a| *to.get(&a).unwrap_or(&a)));
+            let found = self.tcx.associated_items(imp).in_definition_order().find(|a| a.trait_item_def_id() == Some(item))?;
+            let found = self.tcx.type_of(found.def_id).instantiate(self.tcx, args).skip_norm_wip();
+            return (!found.has_non_region_param() && !found.has_aliases()).then_some(found);
+        }
+        None
+    }
+
+    /// The instances of a function that can cross: one, unless a type parameter
+    /// leaves a choice. Then the first has the function's name, and the others
+    /// have the type added.
+    fn function(&mut self, id: DefId, around: GenericArgs<'tcx>, name: &str, on: Option<Ty<'tcx>>) -> Vec<Function> {
+        let label = on.map_or(name.to_string(), |t| format!("{}::{name}", self.short(t)));
+        let before = self.keys.clone();
+        match self.instances(id, around, name, on) {
+            Ok(found) => found,
+            Err(e) => {
+                self.keys = before;
+                self.facts.left_out.push(format!("{label}: {e}"));
+                vec![]
+            }
+        }
+    }
+
+    fn instances(&mut self, id: DefId, around: GenericArgs<'tcx>, name: &str, on: Option<Ty<'tcx>>) -> Answer<Vec<Function>> {
+        let tcx = self.tcx;
+        let mut choices: Vec<(ty::GenericParamDef, Vec<Ty<'tcx>>)> = Vec::new();
+        let mut callbacks = HashMap::new();
+        let whole = ty::GenericArgs::for_item(tcx, id, |p, _| {
+            around.get(p.index as usize).unwrap_or_else(|| tcx.mk_param_from_def(p))
+        });
+        for p in &tcx.generics_of(id).own_params {
+            match p.kind {
+                ty::GenericParamDefKind::Lifetime => continue,
+                ty::GenericParamDefKind::Const { .. } => return Err("a const parameter".into()),
+                ty::GenericParamDefKind::Type { .. } => {}
+            }
+            let bounds: Vec<_> = tcx
+                .clauses_of(id)
+                .instantiate(tcx, whole)
+                .into_iter()
+                .map(|(c, _)| c.skip_norm_wip())
+                .filter(|c| match c.kind().skip_binder() {
+                    // also `K: Borrow<Q>`, which decides `Q`
+                    ty::ClauseKind::Trait(t) => t.trait_ref.args.types().any(|x| x.walk().any(|y| y.as_type().is_some_and(|y| y.is_param(p.index)))),
+                    ty::ClauseKind::Projection(t) => t.projection_term.self_ty().is_param(p.index),
+                    _ => false,
+                })
+                .collect();
+            if let Some(call) = self.closure(&bounds)? {
+                callbacks.insert(p.index, call);
+                continue;
+            }
+            // text that lives for the call. `'static` would let Rust keep it
+            let strings = Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, tcx.types.str_);
+            let me = Ty::new_param(tcx, p.index, p.name);
+            let kept = tcx.clauses_of(id).instantiate(tcx, whole).into_iter().any(|(c, _)| match c.skip_norm_wip().kind().skip_binder() {
+                ty::ClauseKind::TypeOutlives(o) => o.0 == me,
+                ty::ClauseKind::Trait(t) => t.trait_ref.args.types().any(|x| x == me) && free(t.trait_ref.args).next().is_some(),
+                _ => false,
+            });
+            let string = tcx.type_of(tcx.lang_items().string().unwrap()).instantiate_identity().skip_norm_wip();
+            let c = &tcx.types;
+            let some = [c.str_, strings, c.usize, c.u32, c.i32, c.u64, c.i64, c.f64, c.bool, string];
+            let fits = |t: &Ty<'tcx>| {
+                bounds.iter().all(|b| match b.kind().skip_binder() {
+                    ty::ClauseKind::Trait(of) => {
+                        let args = tcx.mk_args_from_iter(of.trait_ref.args.iter().map(|a| match a.as_type() {
+                            Some(x) => put(tcx, x, p.index, *t).into(),
+                            None => a,
+                        }));
+                        let args = tcx.erase_and_anonymize_regions(args);
+                        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(ty::TypingEnv::fully_monomorphized());
+                        !args.has_non_region_param() && infcx.type_implements_trait(of.def_id(), args, env).must_apply_modulo_regions()
+                    }
+                    _ => true,
+                })
+            };
+            let fit: Vec<_> = some.into_iter().filter(|t| !(kept && *t == strings)).filter(fits).collect();
+            if fit.is_empty() || bounds.len() < 2 {
+                return Err(format!("the type parameter `{}`, which nothing here decides", p.name));
+            }
+            choices.push((p.clone(), fit));
+        }
+        if choices.len() > 1 {
+            return Err("more than one type parameter".into());
+        }
+        let Some((p, fit)) = choices.pop() else {
+            return Ok(vec![self.instance(id, whole, name, on, callbacks)?]);
+        };
+        let mut out = Vec::new();
+        let before = self.keys.clone();
+        for (i, t) in fit.into_iter().enumerate() {
+            let shown = if t.is_ref() || t.is_str() { "str".into() } else { self.short(t) };
+            let name = if i == 0 { name.to_string() } else { format!("{name}_{shown}") };
+            if !self.calls(&name) {
+                continue;
+            }
+            let args = tcx.mk_args_from_iter(whole.iter().map(|a| if a.as_type().is_some_and(|x| x.is_param(p.index)) { t.into() } else { a }));
+            self.keys = before.clone();
+            out.push(self.instance(id, args, &name, on, HashMap::new())?);
+        }
+        Ok(out)
+    }
+
+    fn instance(
+        &mut self,
+        id: DefId,
+        args: GenericArgs<'tcx>,
+        name: &str,
+        on: Option<Ty<'tcx>>,
+        mut callbacks: HashMap<u32, (bool, Vec<Ty<'tcx>>, Ty<'tcx>)>,
+    ) -> Answer<Function> {
+        let tcx = self.tcx;
+        let sig = tcx.liberate_late_bound_regions(id, tcx.fn_sig(id).instantiate(tcx, args).skip_norm_wip());
+        if sig.safety().is_unsafe() {
+            return Err("`unsafe`, which needs a contract written by hand".into());
+        }
+        if tcx.asyncness(id).is_async() {
+            return Err("`async`".into());
+        }
+        // A lifetime is a key if a value has it. Otherwise it is a borrow for the call.
+        let output = sig.output();
+        let place = match output.kind() {
+            ty::Ref(r, x, _) if x.is_str() || matches!(x.kind(), ty::Slice(_)) => Some(*r),
+            _ => None,
+        };
+        let mut values = Vec::new();
+        for t in sig.inputs() {
+            let inside = if let ty::Ref(_, x, _) = t.kind() { *x } else { *t };
+            // an implementation from the program is borrowed for the call
+            if matches!(inside.kind(), ty::Dynamic(..)) {
+                continue;
+            }
+            values.extend(inside.walk().filter_map(|a| a.as_region()));
+        }
+        let mut lenders = 0;
+        for t in sig.inputs() {
+            lenders += usize::from(matches!(t.kind(), ty::Ref(r, ..) if place == Some(*r)));
+        }
+        let by_place = place.is_some_and(|r| !values.contains(&r) && (lenders == 1 || r.is_static()) && self.key(r).is_none());
+        if !by_place {
+            // a number behind a reference is copied, so its lifetime is not needed
+            let output = output.fold_with(&mut ty::BottomUpFolder {
+                tcx,
+                ty_op: |t| match t.kind() {
+                    ty::Ref(_, x, m) if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) => *x,
+                    _ => t,
+                },
+                lt_op: |r| r,
+                ct_op: |c| c,
+            });
+            values.extend(output.walk().filter_map(|a| a.as_region()));
+        }
+        // `V: Extend<&'a u32>` keeps what it is given, though no value has `'a`
+        for (clause, _) in tcx.clauses_of(id).instantiate(tcx, args) {
+            values.extend(free(clause.skip_norm_wip()).filter(|r| !r.is_erased() && !r.is_static()));
+        }
+        for t in sig.inputs() {
+            if let ty::Ref(r, ..) = t.kind() && r.is_static() {
+                return Err("a parameter that is borrowed for `'static`".into());
+            }
+        }
+        for r in values {
+            if self.key(r).is_none() {
+                if r.is_erased() {
+                    return Err("a result that keeps the text it was given".into());
+                }
+                if r.is_static() {
+                    return Err("`'static` in a value".into());
+                }
+                let name = letter(self.keys.len() + 1);
+                self.keys.push((r, name));
+            }
+        }
+        for clause in tcx.clauses_of(id).instantiate(tcx, args) {
+            if matches!(clause.0.skip_norm_wip().kind().skip_binder(), ty::ClauseKind::RegionOutlives(_)) {
+                return Err("a lifetime that has to outlive another".into());
+            }
+        }
+        let method = tcx.opt_associated_item(id).is_some_and(|a| a.is_method());
+        let names = tcx.fn_arg_idents(id);
+        let closures = callbacks.clone();
+        let mut out = Vec::new();
+        for (i, t) in sig.inputs().iter().enumerate() {
+            let name = names.get(i).copied().flatten().map_or(format!("p{i}"), |n| n.to_string());
+            let name = if i == 0 && method { "self".to_string() } else { clean(&name) };
+            if let ty::Param(p) = t.kind() {
+                let (exclusive, inputs, ret) = callbacks.remove(&p.index).ok_or("a type parameter")?;
+                let of = format!("{}Call", camel(&format!("{}_{}", on.map_or(String::new(), |t| self.short(t)), tcx.item_name(id))));
+                let call = Method { name: "call".into(), exclusive, params: self.given(&inputs)?, ret: self.returned(ret)? };
+                out.push(Arg::Call(Callback { param: name, of, methods: vec![call], rust_trait: None, exclusive }));
+                continue;
+            }
+            if let ty::Ref(_, x, m) = t.kind()
+                && let ty::Dynamic(bounds, ..) = x.kind()
+            {
+                let of = bounds.principal_def_id().ok_or("a `dyn` without a trait")?;
+                let methods = self.trait_methods(of)?;
+                let by = if m.is_mut() { "&mut " } else { "&" };
+                let path = crate::named!(tcx.def_path_str(of));
+                out.push(Arg::Call(Callback { param: name, of: tcx.item_name(of).to_string(), methods, rust_trait: Some((path, by)), exclusive: m.is_mut() }));
+                continue;
+            }
+            let form = match self.form(*t)? {
+                Form::Copied(x) if matches!(*x, Form::Mirror { .. }) => *x,
+                form => form,
+            };
+            let mode = match t.kind() {
+                ty::Ref(..) if matches!(form, Form::Copied(_)) => "",
+                ty::Ref(r, _, m) if self.key(*r).is_none() || matches!(form, Form::Mirror { .. }) => {
+                    if m.is_mut() { "&mut" } else { "&" }
+                }
+                _ => "",
+            };
+            if mode.is_empty() && !t.is_ref() && needs_value(&form) {
+                return Err(format!("the parameter `{t}`"));
+            }
+            out.push(Arg::Plain(Param { name, form, mode }));
+        }
+        let ret = self.form(output)?;
+        let path = crate::named!(tcx.def_path_str(id));
+        let own: Vec<_> = tcx.generics_of(id).own_params.iter().filter(|p| !matches!(p.kind, ty::GenericParamDefKind::Lifetime | ty::GenericParamDefKind::Type { synthetic: true, .. }))
+            .map(|p| args[p.index as usize].as_type().map_or("_".into(), |t| if t.has_non_region_param() { "_".to_string() } else { self.rust(t) }))
+            .collect();
+        let own = if own.is_empty() || own.iter().any(|x| x == "_") { String::new() } else { format!("::<{}>", own.join(", ")) };
+        let rust = match on {
+            Some(t) => format!("<{}>::{}{own}", self.rust(t), tcx.item_name(id)),
+            None => format!("{path}{own}"),
+        };
+        let check = self.check(sig.inputs(), output, &rust, tcx.item_name(id).as_str(), &closures);
+        Ok(Function { name: clean(name), rust, args: out, ret, method, check })
+    }
+
+    /// What Proverb is told about lifetimes, as a function in safe Rust that
+    /// makes the same call. It is never called: rustc accepts it only if what
+    /// Proverb is told is true. A borrow for the call has a lifetime of its own.
+    fn check(&self, inputs: &[Ty<'tcx>], output: Ty<'tcx>, rust: &str, name: &str, closures: &HashMap<u32, (bool, Vec<Ty<'tcx>>, Ty<'tcx>)>) -> String {
+        let tcx = self.tcx;
+        let returned: Vec<_> = free(output).collect();
+        let mut names: Vec<String> = Vec::new();
+        let mut write = |t: Ty<'tcx>| {
+            let t = t.fold_with(&mut ty::BottomUpFolder {
+                tcx,
+                ty_op: |t| t,
+                lt_op: |r| {
+                    if r.is_bound() {
+                        return r;
+                    }
+                    let name: String = match (self.key(r), returned.iter().position(|x| *x == r)) {
+                        (Some(k), _) => format!("'{k}"),
+                        (_, Some(i)) => format!("'c{i}"),
+                        _ => format!("'e{}", names.len()),
+                    };
+                    if !names.contains(&name) {
+                        names.push(name.clone());
+                    }
+                    let index = names.iter().position(|n| *n == name).unwrap() as u32;
+                    ty::Region::new_early_param(tcx, ty::EarlyParamRegion { index, name: Symbol::intern(&name) })
+                },
+                ct_op: |c| c,
+            });
+            crate::named!(t.to_string())
+        };
+        let mut params = Vec::new();
+        for (i, t) in inputs.iter().enumerate() {
+            let of = match t.kind() {
+                ty::Param(p) if let Some((exclusive, xs, ret)) = closures.get(&p.index) => {
+                    let xs: Vec<_> = xs.iter().map(|x| crate::named!(x.to_string()).replace("'_ ", "")).collect();
+                    let by = if *exclusive { "&mut dyn FnMut" } else { "&dyn Fn" };
+                    format!("{by}({}) -> {}", xs.join(", "), crate::named!(ret.to_string()))
+                }
+                _ => write(*t),
+            };
+            params.push(format!("a{i}: {of}"));
+        }
+        let ret = write(output);
+        let given: Vec<_> = (0..inputs.len()).map(|i| format!("a{i}")).collect();
+        let call = rust.replace("'static", "'_");
+        format!("fn check_{}<{}>({}) -> {ret} {{ {call}({}) }}", name, names.join(", "), params.join(", "), given.join(", "))
+    }
+
+    /// `FnMut(&A) -> B`: whether it may change what it captures, `A`s and `B`.
+    fn closure(&self, bounds: &[ty::Clause<'tcx>]) -> Answer<Option<(bool, Vec<Ty<'tcx>>, Ty<'tcx>)>> {
+        let lang = self.tcx.lang_items();
+        let mut found = None;
+        let mut ret = self.tcx.types.unit;
+        for b in bounds {
+            match b.kind().skip_binder() {
+                ty::ClauseKind::Trait(p) if self.tcx.is_fn_trait(p.def_id()) => {
+                    let ty::Tuple(xs) = p.trait_ref.args.type_at(1).kind() else { continue };
+                    found = Some((Some(p.def_id()) != lang.fn_trait(), xs.to_vec()));
+                }
+                ty::ClauseKind::Projection(p) if Some(p.def_id()) == lang.fn_once_output() => ret = p.term.expect_type(),
+                _ => {}
+            }
+        }
+        Ok(found.map(|(m, xs)| (m, xs, ret)))
+    }
+
+    /// What Rust gives a callback.
+    fn given(&mut self, inputs: &[Ty<'tcx>]) -> Answer<Vec<Param>> {
+        let mut out = Vec::new();
+        for (i, t) in inputs.iter().enumerate() {
+            let form = self.form(*t)?;
+            let ok = matches!(form, Form::Scalar(..) | Form::Text { key: None, .. });
+            if !ok {
+                return Err(format!("a callback that is given `{t}`"));
+            }
+            out.push(Param { name: format!("p{i}"), mode: if t.is_ref() { "&" } else { "" }, form });
+        }
+        Ok(out)
+    }
+
+    fn returned(&mut self, t: Ty<'tcx>) -> Answer<Form> {
+        match self.form(t)? {
+            f @ (Form::Scalar(..) | Form::Unit) => Ok(f),
+            _ => Err(format!("a callback that returns `{t}`")),
+        }
+    }
+
+    fn trait_methods(&mut self, of: DefId) -> Answer<Vec<Method>> {
+        let mut out = Vec::new();
+        for m in self.tcx.associated_item_def_ids(of).to_vec() {
+            if self.tcx.def_kind(m) != DefKind::AssocFn {
+                return Err(format!("the trait `{}`, which has more than methods", self.tcx.item_name(of)));
+            }
+            let sig = self.tcx.fn_sig(m).instantiate_identity().skip_norm_wip().skip_binder();
+            let ty::Ref(_, _, how) = sig.inputs()[0].kind() else {
+                return Err(format!("the trait `{}`, with a method that takes `self`", self.tcx.item_name(of)));
+            };
+            out.push(Method {
+                name: self.tcx.item_name(m).to_string(),
+                exclusive: how.is_mut(),
+                params: self.given(&sig.inputs()[1..])?,
+                ret: self.returned(sig.output())?,
+            });
+        }
+        Ok(out)
+    }
+}
+
+/// The references to Rust values that a result holds.
+fn lends(form: &Form, out: &mut Vec<(String, bool)>) {
+    match form {
+        Form::Lent { name, exclusive, .. } => out.push((name.clone(), *exclusive)),
+        Form::Option(x) => lends(x, out),
+        Form::Result(x, y) => {
+            lends(x, out);
+            lends(y, out);
+        }
+        Form::Tuple(xs) => xs.iter().for_each(|x| lends(x, out)),
+        _ => {}
+    }
+}
+
+/// A borrow inside a value needs a key.
+fn needs_value(form: &Form) -> bool {
+    match form {
+        Form::Text { key, .. } | Form::Lent { key, .. } => key.is_none(),
+        Form::Option(x) => needs_value(x),
+        Form::Result(x, y) => needs_value(x) || needs_value(y),
+        Form::Tuple(xs) => xs.iter().any(needs_value),
+        _ => false,
+    }
+}
+
+/// The lifetimes in `x`, but not those that a `for<'a>` inside it names.
+fn free<'tcx>(x: impl ty::TypeVisitable<TyCtxt<'tcx>>) -> impl Iterator<Item = ty::Region<'tcx>> {
+    struct All<'tcx>(Vec<ty::Region<'tcx>>);
+    impl<'tcx> ty::TypeVisitor<TyCtxt<'tcx>> for All<'tcx> {
+        fn visit_region(&mut self, r: ty::Region<'tcx>) {
+            if !r.is_bound() {
+                self.0.push(r);
+            }
+        }
+    }
+    let mut all = All(vec![]);
+    x.visit_with(&mut all);
+    all.0.into_iter()
+}
+
+/// `x` with a type in the place of one parameter.
+fn put<'tcx>(tcx: TyCtxt<'tcx>, x: Ty<'tcx>, index: u32, by: Ty<'tcx>) -> Ty<'tcx> {
+    x.fold_with(&mut ty::BottomUpFolder {
+        tcx,
+        ty_op: |t| if t.is_param(index) { by } else { t },
+        lt_op: |r| r,
+        ct_op: |c| c,
+    })
+}
+
+/// What the parameters in `a` stand for if it is `b`.
+fn same<'tcx>(a: Ty<'tcx>, b: Ty<'tcx>, to: &mut HashMap<GenericArg<'tcx>, GenericArg<'tcx>>) -> bool {
+    if let ty::Param(_) = a.kind() {
+        return *to.entry(a.into()).or_insert(b.into()) == b.into();
+    }
+    match (a.kind(), b.kind()) {
+        (ty::Adt(d, xs), ty::Adt(e, ys)) if d == e => xs.iter().zip(ys.iter()).all(|(x, y)| match (x.as_type(), y.as_type()) {
+            (Some(x), Some(y)) => same(x, y, to),
+            _ => {
+                to.insert(x, y);
+                true
+            }
+        }),
+        _ => a == b,
+    }
+}
+
+fn letter(n: usize) -> String {
+    format!("k{n}")
+}
+
+fn camel(s: &str) -> String {
+    s.split('_').map(|w| w[..w.len().min(1)].to_uppercase() + w.get(1..).unwrap_or("")).collect()
+}
+
+/// Words that Proverb keeps for itself.
+fn clean(name: &str) -> String {
+    let taken = ["using", "needs", "gives", "logic", "import", "export", "trusted", "snap", "prove", "final", "at"];
+    if taken.contains(&name) { format!("{name}_") } else { name.trim_start_matches("r#").trim_start_matches('_').to_string() }
+}
+
+/// Every `use rust::a::b::{C, D};`, as (`a::b`, `C`).
+fn uses(text: &str) -> Vec<(Vec<String>, String)> {
+    let mut out = BTreeSet::new();
+    for line in text.lines().filter_map(|l| l.trim_start_matches("pub ").strip_prefix("use rust::")?.strip_suffix(';')) {
+        let (path, names) = line.rsplit_once("::").unwrap_or(("", line));
+        let path: Vec<String> = path.split("::").filter(|p| !p.is_empty()).map(String::from).collect();
+        for name in names.trim_matches(['{', '}']).split(',').map(str::trim) {
+            if !name.is_empty() && !["Rust", "Str", "Bytes"].contains(&name) && !name.ends_with("Call") {
+                out.insert((path.clone(), name.to_string()));
+            }
+        }
+    }
+    out.into_iter().collect()
+}

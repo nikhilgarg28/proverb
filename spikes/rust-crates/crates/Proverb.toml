@@ -1,0 +1,6 @@
+manifest-version = 1
+[package]
+name = "crates"
+version = "0.1.0"
+[dependencies]
+rust = { path = "rust", trusted = "=0.0.0" }

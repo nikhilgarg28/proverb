@@ -1,0 +1,9 @@
+[package]
+name = "words_rust"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+wordbook = { path = "../../wordbook" }

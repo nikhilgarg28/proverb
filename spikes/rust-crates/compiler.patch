@@ -1,0 +1,28 @@
+diff --git a/compiler/crates/c_headers/src/lib.rs b/compiler/crates/c_headers/src/lib.rs
+index ed23a1e2b2..37a08397f2 100644
+--- a/compiler/crates/c_headers/src/lib.rs
++++ b/compiler/crates/c_headers/src/lib.rs
+@@ -541,6 +541,23 @@ impl Writer<'_> {
+             Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
+             Part::Several => false,
+         };
++        // SPIKE(rust-crates): a header that was generated with the import may name
++        // the struct as an exported function's header does (`foreign.names`).
++        if slots.len() > params + 1 {
++            let interner = &self.sigs.interner;
++            let named = match interner.global_kind(f.ret) {
++                Kind::Str => Some("Str".to_string()),
++                Kind::Slice(e) if f.ret_mode == Mode::Shr => match interner.global_kind(e) {
++                    Kind::Int(int) => Some(format!("Slice_{int:?}").to_lowercase().replacen('s', "S", 1)),
++                    _ => None,
++                },
++                _ => None,
++            };
++            if let Some(c) = named {
++                slots.truncate(params);
++                slots.push(Slot { c, span: at, written: String::new(), role: Role::Exact });
++            }
++        }
+         // Only an exported function returns these, in a struct that its
+         // generated header declares (`foreign.borrow.result`, `foreign.result`).
+         let refused = if slots.len() > params + 1 {
