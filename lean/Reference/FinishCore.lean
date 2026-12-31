@@ -17,8 +17,8 @@ def JoinSummary.shaped (j : JoinSummary T L) : List (String × Content T L) :=
   j.entry.locals.filterMap fun (x,l) => if isPartial l.content then some (x,l.content) else none
 
 theorem checkSplit {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K S j.listed j.unavailable))
-    (body : Checks K D h J (enterFlow K S j.listed j.unavailable) k)
+    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K D S j.listed j.unavailable))
+    (body : Checks K D h J (enterFlow K D S j.listed j.unavailable) k)
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
@@ -29,12 +29,12 @@ private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) 
 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
-private def shapedEntry (K : Logic T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
-  {j.entry with logic := s.logic ++ listedTypes K s j.listed ++ shapedTypes K j.shaped}
+private def shapedEntry (K : Logic T L) (D : Decls T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
+  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped}
 
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped (shapedEntry K S j))
-    (body : Checks K D h J (shapedEntry K S j) k)
+    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped (shapedEntry K D S j))
+    (body : Checks K D h J (shapedEntry K D S j) k)
     (rest : Checks K D h (("$join" ++ site,
       { listed := j.listed
         params := []
@@ -47,24 +47,24 @@ theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
 -- spec: core.check.loop
 theorem checkCycle {site b k} {top exit : JoinSummary T L}
     (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K S top.listed []))
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
     (leaving : Enters K D S exit.listed [] exit.unavailable exit.moved []
-      (enterFlow K S exit.listed exit.unavailable))
+      (enterFlow K D S exit.listed exit.unavailable))
     (body : Checks K D h
       (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := [], base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
-      (enterFlow K S top.listed []) b)
-    (rest : Checks K D h J (enterFlow K S exit.listed exit.unavailable) k) :
+      (enterFlow K D S top.listed []) b)
+    (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable) k) :
     Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
 theorem checkCycleNoExit {site b} {top : JoinSummary T L}
     (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
-    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K S top.listed []))
+    (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
     (leaving : Enters K D S [] (falseExit K site) [] [] [] (S.addLogic (falseExit K site)))
     (body : Checks K D h
       (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
        ("$loop" ++ site ++ ".exit",{listed := [], params := falseExit K site, base := S, unavailable := []}) :: J)
-      (enterFlow K S top.listed []) b)
+      (enterFlow K D S top.listed []) b)
     (proof : K.hasType (S.addLogic (falseExit K site)).logic (K.var (falseExitName site)) K.falseProp) :
     Checks K D h J S (cycleNoExit K site top b) :=
   .loop first entered leaving body (.absurd proof)
@@ -361,15 +361,15 @@ theorem enterAt {ls xs ms} {after : Flow T L}
         match xv.value with
         | none => vA.2 = K.snap ty
         | some t => K.hasType S.logic t (K.snap ty) ∧ vA.2 = K.defined (K.snap ty) t)
-      ls (listedTypes K S ls))
+      ls (listedTypes K D S ls))
     (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
     (logic : after.logic = S.logic)
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
-    (eq : enterFlow K S ls xs = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K S ls})
+    (eq : enterFlow K D S ls xs = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K D S ls})
     (holds : after.holds = S.holds)
     (base : after = {S with locals := after.locals, logic := after.logic}) :
-    Enters K D S ls [] xs ms [] (enterFlow K S ls xs) := by
-  refine ⟨listedTypes K S ls,[],after,by simpa using fresh,by simpa using names,
+    Enters K D S ls [] xs ms [] (enterFlow K D S ls xs) := by
+  refine ⟨listedTypes K D S ls,[],after,by simpa using fresh,by simpa using names,
     typed,written,logic,ok,by emptyMem,.nil,?_⟩
   rw [eq]
   have keep : ∀ {α : Type} (l : List α), l.filter (fun _ => true) = l := by
@@ -387,8 +387,11 @@ macro "enterProof" : tactic => `(tactic| (
   · eachMember freshId
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl⟩)
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
+                      Replace.part (.field rfl rfl (fun h => nomatch h) .nil),rfl⟩)
   · rfl
   · eachMember (first
       | exact ⟨Or.inr (by decideCore), by decideCore⟩
@@ -403,7 +406,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
         match xv.value with
         | none => vA.2 = K.snap ty
         | some t => K.hasType S.logic t (K.snap ty) ∧ vA.2 = K.defined (K.snap ty) t)
-      ls (listedTypes K S ls))
+      ls (listedTypes K D S ls))
     (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
     (logic : after.logic = S.logic)
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
@@ -418,7 +421,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
         | some c => (e.1, {e.2 with content := c})
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
-       logic := S.logic ++ listedTypes K S ls ++ shapedTypes K shaped ++ []
+       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ []
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>
@@ -461,8 +464,11 @@ macro "enterOwnedProof" : tactic => `(tactic| (
   · eachMember freshId
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl⟩)
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
+                  | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
+                      Replace.part (.field rfl rfl (fun h => nomatch h) .nil),rfl⟩)
   · rfl
   · eachMember (first
       | exact ⟨Or.inr (by decideCore), by decideCore⟩
@@ -475,9 +481,17 @@ macro "enterOwnedProof" : tactic => `(tactic| (
 macro "arriveProof" : tactic => `(tactic| (
   apply Exists.intro
   apply And.intro
-  · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
+  · repeat' first
+    | exact ListedWhole.nil
+    | (apply ListedWhole.cons
+       · borrowPlace
+       · exact True.intro)
   refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, ?_, rfl⟩
-  · eachMember (exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩)
+  · eachMember (first
+      | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩
+      | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.eq⟩
+      | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.fields rfl (by
+          eachMember (first | exact AgreeBut.listed (by decide) | exact AgreeBut.eq))⟩)
   · eachMember (exact ⟨_,rfl,rfl⟩)
   · eachMember (exact ⟨_,rfl,by coreReflexivity⟩)))
 

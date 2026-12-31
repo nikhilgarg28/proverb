@@ -67,7 +67,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
         (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
       BodyValid K rules w (p ++ ".next") names
-        {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
+        {s with flow := c.after, writes := (TypingCandidate.name names x,[])::s.writes} next plan →
       BodyValid K rules w p names s (.elements f x i j next)
         (.elements c (TypingCandidate.name names x) (TypingCandidate.name names i)
           (TypingCandidate.name names j) n plan)

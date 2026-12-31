@@ -88,16 +88,28 @@ theorem classify_agrees (site : JoinState.Site) (p : ArrivalMerge.Policy)
       exact JoinState.no_partial ok
   · contradiction
 
-def listedTypes (K : Logic T L) (base : Flow T L) (ls : List (Listed T)) :=
-  ls.map fun v => (v.var,K.snap (((base.lookup v.place).map Local.ty).getD (.tuple [])))
+def listedTypes (K : Logic T L) (D : Decls T L) (base : Flow T L) (ls : List (Listed T)) :=
+  ls.map fun v =>
+    let root := ((base.lookup v.place).map Local.ty).getD (.tuple [])
+    let ty := v.fields.foldl (fun t f => stepTy D t (.field f)) root
+    (v.var,K.snap ty)
 
-def enterFlow (K : Logic T L) (s : Flow T L) (ls : List (Listed T)) (xs : List String) :=
-  let written := ls.foldl (fun t v => (t.setContent v.place (.whole (K.var v.var))).forget (path v.place)) s
-  { written with locals := unlisted [] xs written, logic := s.logic ++ listedTypes K s ls }
+def enterFlow (K : Logic T L) (D : Decls T L) (s : Flow T L) (ls : List (Listed T)) (xs : List String) :=
+  let written := ls.foldl (fun t v =>
+    let content := match v.fields,t.lookup v.place with
+      | _::_,some ⟨ty,_,.whole old⟩ => withPath K D ty old (v.fields.map RProj.field) (K.var v.var)
+      | _,_ => K.var v.var
+    (t.setContent v.place (.whole content)).forget v.resolved) s
+  { written with locals := unlisted [] xs written, logic := s.logic ++ listedTypes K D s ls }
 
-def listedAt (p : String) (s : Flow T L) (writes xs : List String) : List (Listed T) :=
-  let names := (s.locals.map Prod.fst).filter (fun x => x ∈ writes && x ∉ xs)
-  names.map fun x => {place := x, var := "$at." ++ p ++ "." ++ x}
+def listedAt (p : String) (s : Flow T L) (writes : WrittenPlaces) (roots : List String) : List (Listed T) :=
+  roots.flatMap fun x =>
+    let paths := (writes.filterMap fun (y,fs) => if x == y then some fs else none).eraseDups
+    let paths := match s.lookup x with
+      | some ⟨_,_,.whole _⟩ => paths.filter fun (fs : List String) =>
+        !paths.any fun gs => gs.length < fs.length && gs.isPrefixOf fs
+      | _ => [[]]
+    paths.map fun fs => {place := x, fields := fs, var := "$at." ++ p ++ "." ++ ".".intercalate (x::fs)}
 
 -- A nested loop consumes only its own transfers. A transfer never
 -- supplies a predecessor to an ordinary join on the way out.
@@ -129,7 +141,7 @@ structure Context (T L : Type) where
   transfers : List (Transfer T L) := []
   flow : Flow T L
   joined : List String := []
-  writes : List String := []
+  writes : WrittenPlaces := []
   bindings : List (String × Binding) := []
 
 def Context.binding (s : Context T L) (x : String) : Binding :=
@@ -671,7 +683,7 @@ def bindName (rules : SourceRules T L) (w : World) (s : Context T L) (p x : Stri
   RuleSite.check .source p ["initialized local"] ⟨.bind x,w,s⟩ rules
 
 def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (site : JoinState.Site)
-    (old : Context T L) (edges : At (Flow T L)) (writes : List String) : Build (JoinSummary T L) := do
+    (old : Context T L) (edges : At (Flow T L)) (writes : WrittenPlaces) : Build (JoinSummary T L) := do
   let s := old.flow
   let node := Node.at .source p "values.open.join"
   if partialJoinMismatch refusedPartialJoin w s edges then
@@ -705,9 +717,9 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
         | some sh => decide ((sh = .moved) ↔ x ∈ xs)) then
     return ← RuleSite.modelError .lower p "join arrivals after cleanup"
   let .roots roots ← RuleSite.one .source p "listed roots"
-    ⟨.joinLocals writes (xs ++ shaped.map Prod.fst),w,old⟩ rules
+    ⟨.joinLocals (writes.map Prod.fst) (xs ++ shaped.map Prod.fst),w,old⟩ rules
     | return ← RuleSite.modelError .source p "listed roots"
-  let ls : List (Listed T) := roots.map fun x => {place := x, var := "$at." ++ p ++ "." ++ x}
+  let ls := listedAt p s writes roots
   let facts := h.needs.zipIdx.map fun (_,n) =>
     let x := "$h" ++ toString n
     (x,Origin.before x)
@@ -716,7 +728,7 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
     let contents := c.renameLeaves (K.var ∘ name) []
     let snapshots := (contents.wholePaths .bool []).map fun (fields,ty) => (name fields,K.snap ty)
     ((t.setContent x contents).forget (path x)).addLogic snapshots)
-    (enterFlow K s ls xs)
+    (enterFlow K (declarations K w) s ls xs)
   return {
     incoming := arrivals, unavailable := xs, listed := ls
     moved := xs.filter (fun x => arrivals.all fun (_,a) => moved a.after x)
@@ -1272,7 +1284,7 @@ def joinEdges (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
   let writes := changes a ++ changes b
   let j ← reconcile K rules w h p .ordinary s edges writes
   let bindingEdges := [a,b].filterMap fun t => if t.live then some t.bindings else none
-  return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map Listed.place ++ s.writes,
+  return (j,{s with flow := j.entry, joined := j.unavailable, writes := j.listed.map (fun v => (v.place,v.fields)) ++ s.writes,
                     bindings := joinedBindings s bindingEdges
                     transfers := a.transfers ++ b.transfers ++ s.transfers})
 
@@ -1363,7 +1375,7 @@ private def sourceEnum (K : Logic T L) (rules : SourceRules T L) (w : World)
     flow := join.entry
     transfers := transfers
     joined := join.unavailable
-    writes := join.listed.map Listed.place ++ s.writes
+    writes := join.listed.map (fun v => (v.place,v.fields)) ++ s.writes
     bindings := joinedBindings s histories}
   let (rest,out) ← next updated
   return (.matchEnum pick.op tag plans (some join) rest,out)
@@ -1382,14 +1394,16 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     RuleSite.check .source p ["loop target"] ⟨.transfer d,w,s⟩ rules
     return (.transfer d,
       {s with live := false, transfers := ⟨d,p,s.flow,s.bindings⟩ :: s.transfers})
-  | .loop writes body k =>
-    let .roots writes ← RuleSite.one .source p "loop writes" ⟨.loop writes,w,s⟩ rules
+  | .loop paths body k =>
+    let writes := paths.exit.getD []
+    let .roots roots ← RuleSite.one .source p "loop writes" ⟨.loop (paths.top.map Prod.fst),w,s⟩ rules
       | return ← RuleSite.modelError .source p "loop writes"
     let top := p ++ ".head"
-    let headWrites := writes.filter fun x =>
-      match s.flow.lookup x with | some ⟨_,_,.whole _⟩ => true | _ => false
-    let ls := listedAt top s.flow headWrites []
-    let start := enterFlow K s.flow ls []
+    let headWrites := paths.top.filter fun (x,_) =>
+      roots.contains x && match s.flow.lookup x with | some ⟨_,_,.whole _⟩ => true | _ => false
+    let names := (s.flow.locals.map Prod.fst).filter fun x => (headWrites.map Prod.fst).contains x
+    let ls := listedAt top s.flow headWrites names
+    let start := enterFlow K (declarations K w) s.flow ls []
     let (b,ts) ← loopBody p body s (s.bindings.length + 1)
       {s with flow := start, inLoop := true, transfers := []}
     let backs := ("entry",s.flow) :: addressed .again ts
@@ -1469,7 +1483,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
         focus K rules w {s with flow := v.after} p (some v.value) (.loc x) owner fields
     let steps ← storeSteps w p v (projected x fields) a
     let flow := (v.after.setContent x a.root).forget (fieldPath x fields)
-    let next := {s with flow,writes := x::rhs.written ++ s.writes}
+    let next := {s with flow,writes := (x,fields)::rhs.written ++ s.writes}
     let next := if fields.isEmpty then
         {next with joined := s.joined.filter (· != x)}.setBinding x {s.binding x with assigned := .onEveryPath}
       else next
@@ -1498,7 +1512,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     pure (a.wrap (.call c a.op rest),u)
   | .elements f x i j k =>
     Build.stage (indexedCall K rules w s p f x i j) fun (c,n) =>
-    Build.stage (k {s with flow := c.after, writes := x::s.writes}) fun (rest,u) =>
+    Build.stage (k {s with flow := c.after, writes := (x,[])::s.writes}) fun (rest,u) =>
     pure (.elements c x i j n rest,u)
   | .branch c yes no k =>
     discard (whole rules w s p c)

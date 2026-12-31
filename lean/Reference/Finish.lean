@@ -82,6 +82,33 @@ def status : Work.Outcome α → Status
   | .unspecified _ (.silent part) => some (.silent part)
   | .unspecified _ (.conflict part left right) => some (.conflict part left right)
 
+abbrev WrittenPlaces := List (String × List String)
+
+-- None means that no path arrives. The empty list is a reachable
+-- destination to which no path writes anything.
+structure Paths where
+  fall : Option WrittenPlaces := none
+  back : Option WrittenPlaces := none
+  leave : Option WrittenPlaces := none
+
+def combineWrites : Option WrittenPlaces → Option WrittenPlaces → Option WrittenPlaces
+  | some a, some b => some (a ++ b)
+  | a,b => a <|> b
+
+def Paths.either (a b : Paths) : Paths :=
+  ⟨combineWrites a.fall b.fall, combineWrites a.back b.back, combineWrites a.leave b.leave⟩
+
+def Paths.prepend (a : Paths) (ws : WrittenPlaces) : Paths :=
+  ⟨a.fall.map (ws ++ ·), a.back.map (ws ++ ·), a.leave.map (ws ++ ·)⟩
+
+def Paths.seq (a b : Paths) : Paths :=
+  match a.fall with
+  | none => a
+  | some ws => {a with fall := none : Paths}.either (b.prepend ws)
+
+def Paths.top (a : Paths) : WrittenPlaces := (combineWrites a.back a.fall).getD []
+def Paths.exit (a : Paths) : Option WrittenPlaces := a.leave.map (a.top ++ ·)
+
 -- One structural traversal supplies child continuations to node-local
 -- algebras. A continuation receives its own state, never the sibling's.
 inductive Layer (α : Type u) where
@@ -95,7 +122,7 @@ inductive Layer (α : Type u) where
   | call (f x : String) (k : α)
   | elements (f x i j : String) (k : α)
   | branch (c : String) (l r k : α)
-  | loop (written : List String) (body next : α)
+  | loop (written : Paths) (body next : α)
   | transfer (way : Direction)
   | tailIf (c : String) (l r : α)
   | matchEnum (root : String) (arms : List (EnumPattern × α)) (next : α)
@@ -111,48 +138,54 @@ def Atom.placePath : Atom → Option (String × List String)
   | .nested x fs => some (x,fs)
   | _ => none
 
-def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
+def writtenArguments (ms : List Mode) (args : List Atom) : WrittenPlaces :=
   (ms.zip args).filterMap fun (m,a) =>
-    if m == .mut then a.placePath.map Prod.fst else none
+    if m == .mut then a.placePath else none
 
 mutual
 -- Every place that evaluating an expression lends by `&mut`, however deep
 -- the call is.
-def Atom.written : Atom → List String
+def Atom.written : Atom → WrittenPlaces
   | .passing _ ms args => writtenArguments ms args ++ Atom.writtenArgs args
   | .callValue _ a | .annotated a _ => a.written
-  | .writeIndex x _ a => x :: a.written
+  | .writeIndex x _ a => (x,[]) :: a.written
   | .record _ fs => Atom.writtenFields fs
   | .variant _ _ args => Atom.writtenArgs args
   | _ => []
 termination_by structural a => a
 
-def Atom.writtenArgs : List Atom → List String
+def Atom.writtenArgs : List Atom → WrittenPlaces
   | [] => []
   | a::xs => a.written ++ writtenArgs xs
 termination_by structural children => children
 
-def Atom.writtenFields : List (String × Atom) → List String
+def Atom.writtenFields : List (String × Atom) → WrittenPlaces
   | [] => []
   | (_,a)::fs => a.written ++ writtenFields fs
 termination_by structural children => children
 end
 
 mutual
-def Tree.written : Tree → List String
-  | .elements _ x _ _ k => x :: k.written
-  | .branch _ a b k => a.written ++ b.written ++ k.written
-  | .loop a b | .tailIf _ a b | .matchPlace _ _ a b => a.written ++ b.written
-  | .matchEnum _ arms k => Tree.writtenArms arms ++ k.written
-  | .assign x a k _ => x :: a.written ++ k.written
-  | .bind _ a k _ | .statement a k => a.written ++ k.written
-  | .valueIf _ a b _ k => a.written ++ b.written ++ k.written
+def Tree.written : Tree → Paths
+  | .elements _ x _ _ k => k.written.prepend [(x,[])]
+  | .branch _ a b k => (a.written.either b.written).seq k.written
+  | .loop body k => Paths.seq {fall := body.written.exit} k.written
+  | .tailIf _ a b => a.written.either b.written
+  | .matchPlace _ _ a b => a.written.seq b.written
+  | .matchEnum _ arms k => (Tree.writtenArms arms).seq k.written
+  | .assign x a k fs => k.written.prepend ((x,fs) :: a.written)
+  | .bind _ a k _ | .statement a k => k.written.prepend a.written
+  | .valueIf _ a b _ k => k.written.prepend (a.written ++ b.written)
   | .letPlace _ _ k | .call _ _ k | .pending _ _ _ k => k.written
-  | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
+  | .afterTerminal t _ => t.written
+  | .transfer .again => {back := some []}
+  | .transfer .leave => {leave := some []}
+  | .done => {fall := some []}
+  | .ret _ | .implicitReturn => {}
 
-def Tree.writtenArms : List (EnumPattern × Tree) → List String
-  | [] => []
-  | (_,body)::rest => body.written ++ Tree.writtenArms rest
+def Tree.writtenArms : List (EnumPattern × Tree) → Paths
+  | [] => {}
+  | (_,body)::rest => body.written.either (Tree.writtenArms rest)
 end
 
 mutual
