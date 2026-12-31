@@ -939,6 +939,13 @@ fn records_inside_other_types_have_facts() {
     assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
 }
 
+/// A `match` in logic gives each arm an equation at the type matched on,
+/// whose universe is not always that of ordinary types (RFC 0159).
+#[test]
+fn a_logic_match_reads_an_enum_that_holds_a_record() {
+    assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
