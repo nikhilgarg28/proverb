@@ -1958,8 +1958,8 @@ impl Types<'_> {
                     // (`ops.match.named`)
                     Some(h) if refined.is_some() => {
                         let value = ctor_at(0);
-                        let ty = t_::eq(whole.clone(), value.clone(), value.clone());
-                        let refl = t_::apps(t_::c("Eq.refl", &[1]), [whole.clone(), value]);
+                        let ty = self.equal(whole.clone(), value.clone(), value.clone());
+                        let refl = self.refl(whole.clone(), value);
                         s.under(Some(h), |s| {
                             body_at(s, arm_goal.as_ref().map(|g| super::holes::shift(g, 1)))
                         })
@@ -2947,7 +2947,7 @@ impl Types<'_> {
                 values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
             };
             let mut minor = c::TmTree::Lam {
-                domain: Arc::new(c::tree::eq(
+                domain: Arc::new(self.equal(
                     super::holes::shift(&whole, nf),
                     super::holes::shift(&scrut, nf),
                     at,
@@ -2965,7 +2965,7 @@ impl Types<'_> {
         let motive = c::tree::lam(
             whole.clone(),
             c::TmTree::Pi {
-                domain: Arc::new(c::tree::eq(
+                domain: Arc::new(self.equal(
                     super::holes::shift(&whole, 1),
                     super::holes::shift(&scrut, 1),
                     c::TmTree::Bound { i: 0 },
@@ -2985,7 +2985,7 @@ impl Types<'_> {
                 s: Arc::new(shape),
                 arms: minors,
             },
-            c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
+            self.refl(whole, scrut),
         ))
     }
 
@@ -3088,8 +3088,8 @@ impl Types<'_> {
             s.goal = goal;
         } else {
             lets.push((
-                c::tree::eq(whole.clone(), scrut.clone(), written),
-                c::tree::apps(c::tree::c("Eq.refl", &[1]), [whole, scrut]),
+                self.equal(whole.clone(), scrut.clone(), written),
+                self.refl(whole, scrut),
             ));
             s.binders.push(None);
             s.goal = goal.map(|g| shift(&g, 1));
@@ -9107,7 +9107,7 @@ impl Types<'_> {
                 return unsupported_form();
             };
             let standing = &args[i];
-            let goal = c::tree::eq(ty.clone(), found[k].clone(), standing.clone());
+            let goal = self.equal(ty.clone(), found[k].clone(), standing.clone());
             let h = self.hole(node, goal, "", s)?;
             let close = |t: &c::TmTree| close_binders(t, n);
             let Some(body) =
@@ -9270,6 +9270,16 @@ impl Types<'_> {
                 )
             })
             .collect()
+    }
+
+    /// `a = b` at the type `ty`, in the universe of `ty`.
+    fn equal(&self, ty: c::TmTree, a: c::TmTree, b: c::TmTree) -> c::TmTree {
+        t_::apps(t_::at_levels("Eq", [self.scoped_level(&ty)]), [ty, a, b])
+    }
+
+    /// The proof of `a = a` at the type `ty`.
+    fn refl(&self, ty: c::TmTree, a: c::TmTree) -> c::TmTree {
+        t_::apps(t_::at_levels("Eq.refl", [self.scoped_level(&ty)]), [ty, a])
     }
 
     pub(super) fn scoped_level(&self, ty: &c::TmTree) -> proverb_core::proof_kernel::Level {
@@ -11798,7 +11808,7 @@ impl Types<'_> {
                     Sort::Other(ty) => self.logical_type(node, ty)?,
                     s => sort_type(s),
                 };
-                let p = t_::apps(t_::at_levels("Eq", [self.scoped_level(&ty)]), [ty, a, b]);
+                let p = self.equal(ty, a, b);
                 if matches!(op, O::Ne | O::StrictNe) {
                     t_::not_prop(p)
                 } else {
