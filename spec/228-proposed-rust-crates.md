@@ -5,23 +5,39 @@
 Nikhil accepts it.** The questions still open are on
 [rust-crates](../issues/rust-crates.md).
 
-A **Rust item** is an item written in Rust, in the package's Rust folder, in a crate it
-depends on, or in Rust's `std`. The **bridge** is what the compiler makes so that Proverb
+A **Rust item** is an item written in Rust, in a crate that the package lists or depends on
+through one, or in Rust's `std`. The **bridge** is what the compiler makes so that Proverb
 code can use one: C functions written in Rust, and a Proverb module that calls them as
 [RFC 0115](115-proposed-foreign-boundary.md) says.
 
-## The folder and names
+## Crates and names
 
 r[rust.package]
-The table `[rust]` of a package's manifest names a folder of the package in `path`. It
-holds one cargo package with a library, the package's **Rust folder**. Its `Cargo.toml` and
-`Cargo.lock` alone decide the Rust crates, their versions and their features. A package without the
-table uses no Rust item. Cargo's build scripts and procedural macros run when it is built.
+Each table of Proverb dependencies may hold a table `rust` that lists Rust crates: `dependencies.rust`,
+`dev-dependencies.rust`, and the same in the tables of a library, a binary, a test and a target. An entry is written
+as in Cargo's own `[dependencies]`, and a `path` is relative to the manifest. It has the scope that a Proverb dependency has
+in the same place. `rust` is the key of no Proverb dependency. A package's own Rust code
+is a crate that it lists by its path. A crate without a library can't be listed.
+
+r[rust.resolve]
+Cargo chooses the versions and features of the Rust crates, once for the whole program, from what all its
+packages list. Its lock file is kept as `Proverb.rust.lock` beside `Proverb.lock`. `--locked`, `--offline` and
+`--frozen` mean for it what they mean for `Proverb.lock`. A lock file of a listed crate isn't used. Cargo runs the build
+scripts and procedural macros of the crates when it builds them.
+
+r[rust.toolchain]
+Each release of Proverb names the one version of Rust that it uses. A build that needs a Rust crate downloads
+that version if Proverb doesn't have it yet, into a folder of Proverb's own. It uses no other installed Rust and
+changes none. A crate that asks for a newer Rust in its `rust-version` is an error. A build without Rust crates needs no Rust.
+
+r[rust.bridge]
+The bridge is made in the build directory and is made again when the crates or the names that the program uses
+change. It is no part of a package's source: nothing written into it is kept, and a program can't name its C functions. `proverb rust show <crate>` prints
+the declarations that Proverb code sees, and each item that is left out, with the reason.
 
 r[rust.names]
-In a package with a Rust folder, `rust` is a module. It has the public items of the folder's
-library, one module for each crate that its `Cargo.toml` lists, and `rust_std` for Rust's
-`std`. Only what is public in Rust can be named. A name
+In a package that lists Rust crates, `rust` is a module. It has one module for each crate in scope, by the key of its entry
+with `-` as `_`, with the public items of that crate, and `rust_std` for Rust's `std`. Only what is public in Rust can be named. A name
 that is a reserved word of Proverb gets an underscore at its end. A name in it that the bridge leaves out is an
 error that says why (`rust.unsupported`).
 
@@ -49,7 +65,7 @@ doesn't cross.
 
 r[rust.instances]
 Each instance of a generic Rust type is a type of its own, named by its arguments, as
-`HashMap_String_u32`, or by a `pub type` in the Rust folder. A generic function has one form
+`HashMap_String_u32`, or by a `pub type` in a Rust crate. A generic function has one form
 for each argument that its bounds allow among `&str`, `usize`, `u32`, `i32`, `u64`, `i64`, `f64`,
 `bool` and `String`. The first in this order has the function's name, and the others have the
 argument's name added, as `get_usize`. A type parameter that has no bound but `Sized` and isn't
@@ -85,7 +101,7 @@ They include `Host`, the root for every effect on the operating system that no o
 Each Rust function needs `&Rust`, which a caller has if it has each root.
 
 r[rust.rights.stated]
-A function of the Rust folder may have the attribute `#[proverb::needs(..)]`, which lists what a call of it needs in
+A function of a Rust crate may have the attribute `#[proverb::needs(..)]`, which lists what a call of it needs in
 place of `&Rust`: roots, or `Rust` for all of them but `Suspend`. A list without `Rust` has a reason, `why = ".."`. That the
 function uses no other root is then trusted, and is in the trust report. A method of a trait can't have the
 attribute. A function that takes a callback can't list less than `Rust`, and one whose result has a handle lists at least

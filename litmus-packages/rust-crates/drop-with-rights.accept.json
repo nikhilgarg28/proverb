@@ -6,9 +6,9 @@
   "rfc": "0228",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
-    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "use std::collections::BTreeMap;\n\n#[derive(Default)]\npub struct Book { words: BTreeMap<String, u32> }\n\nimpl Book {\n    pub fn new() -> Self { Self::default() }\n    pub fn add(&mut self, word: &str) { *self.words.entry(word.into()).or_default() += 1; }\n    pub fn len(&self) -> usize { self.words.len() }\n    pub fn iter(&self) -> Iter<'_> { Iter { inner: self.words.iter() } }\n}\n\npub struct Iter<'a> { inner: std::collections::btree_map::Iter<'a, String, u32> }\n\nimpl<'a> Iterator for Iter<'a> {\n    type Item = (&'a str, u32);\n    fn next(&mut self) -> Option<Self::Item> { self.inner.next().map(|(w, n)| (w.as_str(), *n)) }\n}\n",
-    "app/src/main.prvb": "use rust::{Book, Rust};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn end(b: Book) needs(&Rust) { }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    end(Book::new());\n    0\n}\n"
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::Book;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn end(b: Book) needs(&Rust) { }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    end(Book::new());\n    0\n}\n"
   }
 }

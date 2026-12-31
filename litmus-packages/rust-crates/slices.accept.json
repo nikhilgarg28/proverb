@@ -6,9 +6,9 @@
   "rfc": "0228",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
-    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub fn total(xs: &[u32]) -> u32 { xs.iter().sum() }\npub struct Table { cells: Vec<u32> }\n\nimpl Table {\n    pub fn new() -> Table { Table { cells: vec![1, 2, 3] } }\n    pub fn cells(&self) -> &[u32] { &self.cells }\n}\n",
-    "app/src/main.prvb": "use rust::{Table, total};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let t = Table::new();\n    let mut sum = 0;\n    using t.lend() as r {\n        let cells = Table::cells(r);\n        sum = total(cells.get());\n    }\n    if sum == 6 { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "use rust::helpers::{Table, total};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let t = Table::new();\n    let mut sum = 0;\n    using t.lend() as r {\n        let cells = Table::cells(r);\n        sum = total(cells.get());\n    }\n    if sum == 6 { 0 } else { 1 }\n}\n"
   }
 }

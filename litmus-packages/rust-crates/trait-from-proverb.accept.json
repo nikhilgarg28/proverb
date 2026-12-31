@@ -6,9 +6,9 @@
   "rfc": "0228",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[rust]\npath = \"rust\"\n",
-    "app/rust/Cargo.toml": "[package]\nname = \"app_rust\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub trait Keep { fn keep(&self, n: u32) -> bool; }\n\npub fn count(upto: u32, k: &dyn Keep) -> u32 { (0..upto).filter(|n| k.keep(*n)).count() as u32 }\n",
-    "app/src/main.prvb": "use rust::{Keep, Rust, count};\nuse std::ops::abort;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Below { n: u32 }\n\nimpl Keep for Below {\n    fn keep(&self, n: u32) -> bool needs(&Rust) { if n < 100 { n < self.n } else { abort() } }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let k = Below { n: 3 };\n   if count(10, &k) == 3 { 0 } else { 1 }\n}\n"
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{Keep, count};\nuse std::ops::abort;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Below { n: u32 }\n\nimpl Keep for Below {\n    fn keep(&self, n: u32) -> bool needs(&Rust) { if n < 100 { n < self.n } else { abort() } }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let k = Below { n: 3 };\n   if count(10, &k) == 3 { 0 } else { 1 }\n}\n"
   }
 }

@@ -16,7 +16,7 @@ Readable Rust printed from Proverb and mixed crates ([RFC 0226](https://github.c
 come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
-This draft proposes one answer to each question. Nikhil has decided the six choices in
+This draft proposes one answer to each question. Nikhil has decided the choices in
 [the issue](../../issues/rust-crates.md), two of them as a direction whose defaults may change. The RFC as a whole isn't accepted.
 It would change two accepted things:
 
@@ -39,9 +39,13 @@ check that we read them correctly.
 ### What it looks like
 
 ```toml
-# Proverb.toml                      # rust/Cargo.toml
-[rust]                              # [dependencies]
-path = "rust"                       # regex = "1"
+[dependencies.rust]
+regex = "1"
+tokio = { version = "1", features = ["net"] }
+helpers = { path = "rust/helpers" }
+
+[dev-dependencies.rust]
+tempfile = "3"
 ```
 
 ```proverb-loose
@@ -63,8 +67,11 @@ fn digits<r: Lifetime, h: Lifetime>(re: Ref<r, Regex>, text: Ref<h, str>) -> usi
 }
 ```
 
-`rust/src/lib.rs` is ordinary Rust. It holds what is easier to say there: a name for an instance, such as
-`pub type Counts = HashMap<String, u32>`, or a call to a macro. Often it is empty.
+An entry is written as in Cargo's `[dependencies]`, so a line from a crate's README can be copied. It has the scope of the
+table that it's in, as a Proverb dependency has, for tests, one binary or one target.
+
+`helpers` is ordinary Rust, in a folder of the package, and is listed like any other crate. It holds what is easier to say
+in Rust: a name for an instance, such as `pub type Counts = HashMap<String, u32>`, or a call to a macro. Many programs need none.
 
 ### What crosses
 
@@ -129,14 +136,14 @@ pub fn count(text: &str) -> usize { text.split(' ').count() }
 
 Proverb then has `fn count(text: &str) -> usize needs(&Heap)`. The reason is there because this is a trusted claim, like a `trusted`
 declaration for C, and is reported as one. A program can't edit a crate from crates.io, so it writes
-a wrapper in its own Rust folder, and calls that:
+a wrapper in a Rust crate of its own, and calls that:
 
 ```rust
 #[proverb::needs(Abort, Heap, Globals, Host, why = "it takes its lock with `try_lock` only")]
 pub fn is_match(re: &Regex, text: &str) -> bool { re.is_match(text) }
 ```
 
-The attribute comes from a small crate, `proverb`, which the Rust folder's `Cargo.toml` lists. For Rust alone it only adds a line of
+The attribute comes from a small crate, `proverb`, which that crate's `Cargo.toml` lists. For Rust alone it only adds a line of
 documentation, so cargo and editors work as before. **Checking the claims can come later** without a change to what people
 write. [An experiment](https://github.com/nikhilgarg28/proverb/pull/1194) that follows calls through rustc gave a full answer for 63 of 65 functions.
 
@@ -202,18 +209,41 @@ the name of no other dependency.
 
 ### Building
 
-Cargo builds the Rust folder, with its own lock file. It runs build scripts and macros, which are code of the crates. Proverb's
+`proverb build` does all of it:
+
+1. It gathers what the program's Proverb packages list and writes one cargo package in the build directory. **Cargo resolves the
+   versions** for all of them at once. So two packages that ask for compatible versions of `regex` share one, and its types are the
+   same type in both.
+2. Cargo's lock file is kept as `Proverb.rust.lock` beside `Proverb.lock`, and is checked in. It isn't called `Cargo.lock`, since the
+   folder may hold a cargo package of its own.
+3. It makes the **bridge** in the build directory, and has Cargo build it with the crates.
+
+Nobody edits the bridge or checks it in. An edit would be lost, and could make a lifetime wrong that rustc has checked. To change how
+something crosses, a program writes a wrapper in a Rust crate of its own. `proverb rust show regex` prints what Proverb code sees, and
+what was left out and why.
+
+Cargo runs build scripts and macros, which are code of the crates. Proverb's
 own packages run none. [Nikhil allows it](../decisions/cargo-may-run-the-code-of-crates-while-building.md), since much of crates.io needs it: `serde_json` has a build script.
 A package that uses Rust says so in its manifest, so a user can see it.
 
-The bridge asks rustc through its own library, which changes with each release. So [each release of Proverb fixes one version of
-Rust](../decisions/proverb-fixes-the-rust-version.md). Crates that need a newer one have to wait for the next release.
+### Which Rust
+
+rustc is needed twice: it compiles the crates, and the bridge asks its library about their types. That library changes with each release. So
+[each release of Proverb fixes one version of Rust](../decisions/proverb-fixes-the-rust-version.md), and nothing in a manifest names it. Crates that need a
+newer one have to wait for the next release.
+
+[Proverb downloads that version](../decisions/rust-crates-are-listed-in-the-manifest.md) at the first build that needs a Rust crate, into a folder of
+its own. The compiler, cargo and Rust's std take about 440 MB on disk on a Mac. A Rust that the user has installed is neither used nor
+changed.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `rust.package` | `litmus-packages/rust-crates/local-crate.accept.json`, `litmus-packages/rust-crates/no-table.reject.json` |
+| `rust.package` | `litmus-packages/rust-crates/development-crate-in-the-program.reject.json`, `litmus-packages/rust-crates/development-crate.accept.json`, `litmus-packages/rust-crates/local-crate.accept.json`, `litmus-packages/rust-crates/no-table.reject.json` |
+| `rust.resolve` | `litmus-packages/rust-crates/one-version-for-the-program.accept.json`, `litmus-packages/rust-crates/versions-that-exclude-each-other.reject.json` |
+| `rust.toolchain` | `litmus-packages/rust-crates/needs-a-newer-rust.reject.json`, `litmus-packages/rust-crates/needs-an-older-rust.accept.json` |
+| `rust.bridge` | `litmus-packages/rust-crates/bridge-functions-are-hidden.reject.json`, `litmus-packages/rust-crates/needs-an-older-rust.accept.json` |
 | `rust.names` | `litmus-packages/rust-crates/private-item.reject.json`, `litmus-packages/rust-crates/std-type.accept.json` |
 | `rust.types` | `litmus-packages/rust-crates/handle-has-no-fields.reject.json`, `litmus-packages/rust-crates/local-crate.accept.json`, `litmus-packages/rust-crates/used-after-given-away.reject.json` |
 | `rust.types.copied` | `litmus-packages/rust-crates/copied-types.accept.json` |
@@ -239,12 +269,12 @@ shows that a panic ends the program.
 
 ## What has been run
 
-The 36 examples were tried on the spike on 2026-12-31. It has no table `[rust]`, so the
-folder was given as a dependency for the trial.
+36 of the 43 examples were tried on the spike on 2026-12-31, with their Rust crate as the folder that the spike asks for. The table in the
+manifest came later, with the seven examples for tests, for versions and for the bridge, which weren't tried.
 
 - **33 behave as proposed.** Two of them are refused by rustc in the bridge, and so with an error in a file that the
   program's author didn't write: `private-item` and `callback-kept`.
-- **3 don't, since something is missing:** the table that names the folder, callbacks that need `&Rust`, and slices of anything but `u8`.
+- **3 don't, since something is missing:** the table in the manifest, callbacks that need `&Rust`, and slices of anything but `u8`.
 
 Async functions also ran in a larger program on Tokio, with a client, a server, a timeout and two threads that wait for each other.
 They ran on threads only, since the compiler has no fibers yet.
@@ -263,7 +293,7 @@ the C functions.
 | Contracts, logic and proofs | Rust gives no facts about values |
 | Ownership and permissions | A bundle of all roots for each call and each drop. Lifetimes are keys |
 | Erasure and runtime behavior | Each call is a call of a C function. A Rust value is on Rust's heap, so a function that returns a handle allocates |
-| Modules, compilation and caching | Asking rustc and printing the bridge took 0.2 to 0.3 s in the spike, and only when the Rust folder or the names used change |
+| Modules, compilation and caching | Asking rustc and printing the bridge took 0.2 to 0.3 s in the spike, and only when the crates or the names used change |
 | C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[T]`, which Nikhil supports for Rust, where the types guarantee that they are valid, and would rather not have for C, and floats and `char` are compared |
 | Diagnostics | A name that is left out gives its reason |
 | Trust model and Lean model | Trusted: the crates, rustc, the bridge's conversions, and each `#[proverb::needs(..)]` that lists less than `Rust`. The Lean model doesn't change |

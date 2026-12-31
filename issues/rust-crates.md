@@ -90,3 +90,8 @@ The bridge should translate them. The RFC now proposes `rust.async`: an async fu
 ### 2026-12-31 20:35Z, Nikhil put off the other direction
 
 [Rust code that calls a Proverb function that waits comes later](../design/decisions/rust-calls-waiting-proverb-later.md). The RFC doesn't cover it.
+
+### 2026-12-31 21:19Z, Nikhil decided how a program lists and builds Rust crates
+
+[In `Proverb.toml`](../design/decisions/rust-crates-are-listed-in-the-manifest.md), in the scopes that other dependencies have. This takes the place of the
+table `[rust]` with a folder. The RFC spells it `[dependencies.rust]` and `[dev-dependencies.rust]`. Nikhil also asked to start building.
