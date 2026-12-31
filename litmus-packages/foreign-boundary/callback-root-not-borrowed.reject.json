@@ -13,8 +13,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`each` may call `f`, so it borrows `&Abort` too"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`needs` in the type of an `extern fn` pointer awaits the parser"
   }
 }

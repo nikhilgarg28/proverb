@@ -477,7 +477,7 @@ private def readData (w : World) (key : String) : Build Unit := do
   -- a permission is over its type arguments (`types.owner`)
   let over : Proverb.Over := if hasClass w a.file a.node "Phantom" then .arguments else .nothing
   modify fun s => {s with program := {s.program with genericStructs := s.program.genericStructs ++ [{
-    oneThread := w.lang.get? "one_thread" == some key,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
+    oneThread := w.lang.get? "one_thread" == some key || a.tied,over,parameters := ps,indices,bounds := requirements,definition := {name := dataName key,fields,copy := a.copy,linear,drops}}]}}
 
 private partial def finish (w : World) : Build Unit := do
   let s ← get

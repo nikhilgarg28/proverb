@@ -3524,7 +3524,7 @@ partial def functionPointer (n last : Nat) (s : FnSig) (ext : Bool) (e : Ty) : B
     report "P0200" last
     return .error
   if s.logic || s.owner.isSome || s.traitOwner.isSome || unsaidContract (← read).w s ||
-      (ext && (df.has s.node "Needs" || df.has s.node "Gives")) || s.retMode != .val || s.generics.any (·.kind != .type) then
+      (ext && df.has s.node "Gives") || s.retMode != .val || s.generics.any (·.kind != .type) then
     report "P0226" last
     return .error
   -- `gen.any.fn-address`
@@ -8099,6 +8099,85 @@ def mixedResult (f : SFile) (decl : Nat) : Option Nat := do
   if parts.all (f.kind · == "RefType") then none
   parts.find? (f.kind · == "RefType")
 
+/-- A C object, or what points to one: the object, a `Foreign`, a pointer or
+a borrow of one, or a sequence of those (`foreign.caller`). -/
+partial def isCObject (w : World) : Ty → Bool
+  | .lent t _ | .slice t | .array t _ | .ptr t => isCObject w t
+  | .adt key args => (w.adts[key]?).any (·.foreignObject) ||
+      isLang w (.item key) "foreign" && args.length == 1 && args.all (isCObject w)
+  | _ => false
+
+/-- Whether the declarations leave open that a value of the type stays on one
+thread, where the trait solver does not answer. -/
+partial def mayLackSend (w : World) (generics : Array Generic) (seen : List Ty) (t : Ty) : Bool :=
+  if seen.contains t then false else
+  let next := mayLackSend w generics (t :: seen)
+  match t with
+  | .tuple ts => ts.any next
+  | .array t _ | .slice t | .ptr t => next t
+  | .param i => (generics[i]?).any (·.maybeLocal)
+  | .assoc .. => true
+  | .adt key args => isLang w (.item key) "one_thread" || (w.adts[key]?).any fun a =>
+      a.tied || (a.fields.toList.map (·.ty) ++ a.variants.toList.flatMap (·.2)).any
+        fun part => next (part.subst args.toArray)
+  | _ => false
+
+/-- The type in `t` that lacks `Send` where nothing keeps it on one thread.
+`bound`: the function that passes `t` borrows a `Current`. -/
+partial def leavesItsThread (w : World) (s : FnSig) (bound : Bool) : Ty → Bool
+  | .lent t _ => leavesItsThread w s bound t
+  | .tuple parts => parts.any (leavesItsThread w s bound)
+  | .fnPtr ps r true =>
+    let bare : Ty → Ty := fun
+      | .lent t _ => t
+      | t => t
+    let bound := ps.any fun
+      | .entry t _ => match bare t with
+        | .adt key _ => isLang w (.item key) "current"
+        | _ => false
+      | _ => false
+    (ps.map fun
+      | .entry t _ => bare t
+      | p => p).any (leavesItsThread w s bound) || leavesItsThread w s bound r
+  | t =>
+    let judged :=
+      let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner,
+                            traitContext := s.traitContext }
+      match Queries.checkRequirements w sc (boundsOf w sc)
+          [(t, {copy := false, discard := false, send := true})] #[] with
+      | .ok (some _) => true
+      | .ok none => false
+      | .error _ => mayLackSend w s.generics [] t
+    match t with
+    | .adt key args =>
+      if ["option", "result"].any (isLang w (.item key)) then
+        args.any (leavesItsThread w s bound)
+      else !bound && !["current", "suspend"].any (isLang w (.item key)) &&
+        !isCObject w t && judged
+    | _ => !bound && !isCObject w t && judged
+
+/-- `foreign.thread.send`: in the signature of a function that C knows, a type
+that lacks `Send` crosses only where the function borrows a `Current`. The
+place of the first that does not. -/
+def threadBoundError (w : World) (s : FnSig) : Option Nat := Id.run do
+  let f := w.files[s.file]!.src
+  if s.logic || ((f.child s.node "Extern").isNone && !isImported f s.node) then return none
+  let sc : TyScope := { file := s.file, generics := s.generics, selfTy := s.owner }
+  let needs := (((f.child s.node "Needs").map f.nodes).getD #[]).toList.filterMap fun item =>
+    if f.kind item != "ContractItem" then none else
+    ((f.nodes item).find? (fun t => isType (f.kind t))).map fun t => (item, (modeTy w sc t).2)
+  let bound := needs.any fun
+    | (_, .adt key _) => isLang w (.item key) "current"
+    | _ => false
+  let name := (f.child s.node "Ident").getD s.node
+  let ret := ((f.child s.node "Ret").bind fun n =>
+    (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))).getD name
+  let receiver := match s.receiver, s.owner with
+    | some _, some owner => [(name, owner)]
+    | _, _ => []
+  let parts := receiver ++ s.params.toList.map (fun p => (p.decl, p.ty)) ++ [(ret, s.ret)] ++ needs
+  return (parts.find? fun (_, t) => leavesItsThread w s bound t).map (·.1)
+
 /-- `t` with each opaque type of `key` at the scope's own parameters
 replaced by its type in `by_`. -/
 partial def hiddenAs (key : String) (by_ : Array Ty) : Ty → Ty
@@ -9874,6 +9953,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     if let some pos := exclusiveResultError w s then
       out := out.modify s.file fun r => { r with errors := r.errors.push ("P0332", f.line pos) }
     for pos in importedParameterErrors w s do
+      out := out.modify s.file fun r => { r with errors := r.errors.push ("P0221", f.line pos) }
+    for pos in [callbackRootsError w s, threadBoundError w s].filterMap id do
       out := out.modify s.file fun r => { r with errors := r.errors.push ("P0221", f.line pos) }
     -- a trait's method has one member table entry, so its own parameters
     -- are not specialized: none is `Closed` (`gen.any.closed`)

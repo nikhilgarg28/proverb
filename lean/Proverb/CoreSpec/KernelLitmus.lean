@@ -4795,11 +4795,14 @@ def foreignCases : List TraitCase :=
     { name, fields, plain := true, phantom := true, sealed := some "std" }
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
+     { right "Here" [("_seal", .tuple [])] with indices := [("t", .ty (c "Nat"))] },
      { right "Open" [("_open", .tuple [])] with sealed := none },
      { right "Claim" [("claim", .logical (.ty (c "False")) .plain)] with proofs := ["claim"] },
      { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] },
      { name := "Generic", typeParams := [{ name := "T" }], fields := [("value", .param "T")] }]
   let named (name : String) : Ty := .named name [] [] []
+  -- a right that names something, as a thread's `Current` does
+  let here : Ty := .named "Here" [] [c "Nat.zero"] []
   let taking (ps : List (Mode × Ty)) : Sig :=
     { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
   let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign")
@@ -4884,7 +4887,11 @@ def foreignCases : List TraitCase :=
     case_ "lent rights" (taking [(.shr, .slice u8), (.shr, named "Abort"), (.shr, named "Heap")])
       pair "ok",
     case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
-    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
+    -- `Suspend` is lent so, and Core does not tell it from another right
+    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]) (expect := "ok"),
+    case_ "a right that names something, lent" (taking [(.shr, here)]) pair "ok",
+    case_ "a right that names something, by value" (taking [(.val, here)]),
+    case_ "a right that names something, lent with `&mut`" (taking [(.mut, here)]),
     case_ "a right of its own" (taking [(.val, named "Abort"), (.shr, named "Heap")]) (expect := "ok"),
     case_ "a right of its own and lent" (taking [(.val, named "Abort"), (.shr, named "Abort")]),
     case_ "a right given back" { taking [(.val, named "Abort")] with ret := .owned (named "Abort") }

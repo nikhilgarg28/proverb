@@ -2070,6 +2070,9 @@ impl<'p> Fx<'_, 'p> {
                     let mut out = vec![Arg::Value(fp)];
                     let mut back = vec![];
                     for ((mode, t), a) in modes.iter().zip(params).zip(args) {
+                        if !self.rty(t)?.is_runtime() {
+                            continue;
+                        }
                         if address_behind(self.cx, *mode, t)? {
                             self.address_arg(*mode, t, a, &mut out, &mut back)?;
                         } else {
@@ -3430,6 +3433,10 @@ fn lower_foreign_call(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let mut taken = vec![];
     fx.param("$function", CMode::Val, t, &mut taken)?;
     for (i, (mode, t)) in modes.iter().zip(params).enumerate() {
+        // C passes nothing for a right (`foreign.callback.pointer`)
+        if !cx.rty(t)?.is_runtime() {
+            continue;
+        }
         let x = format!("${i}");
         if address_behind(cx, *mode, t)? {
             fx.address_param(&x, *mode, t, &mut taken)?;
