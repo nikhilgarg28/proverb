@@ -35,3 +35,5 @@ text. Nobody has reviewed these changes.
 
 A fresh session read both RFCs. For this one it found that an assignment wasn't among the places where a reference is followed, though Rust's usual list cursor needs it, and that neither text said what operators do with references. The first is changed
 in the text. The second is split: comparisons are in RFC 0227, and arithmetic is the second question above. Nobody has reviewed these changes.
+
+A second look found that a `let` may keep what a computed value leads to, as in `let p: &Point = &make();`, since the value now lasts to the end of the block, as in Rust. The example `computed-in-a-let` changed from refused to accepted.

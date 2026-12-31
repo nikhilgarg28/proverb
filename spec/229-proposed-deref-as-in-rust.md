@@ -36,7 +36,7 @@ The outermost constructor of `U` has to be known at that point. For an argument,
 is wanted with, then the arguments to the left, in this order. If `U` is a type parameter that none of these has determined, it becomes `T`, and nothing is
 followed. If `U` is known only in part, as `Box<_>`, the first type on the way that fits is taken. If `T` isn't known, nothing is followed. If no number of steps leads to a `U`, the error is the one for the value as it was written.
 
-An operand and a value that isn't a reference are never followed. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). Arithmetic on references is **open**. In `let p: &Point = &make();`, where `make` returns a box, the step is one from a computed value, which `ops.deref` doesn't let a `let` keep.
+An operand and a value that isn't a reference are never followed. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). Arithmetic on references is **open**. In `let p: &Point = &make();`, where `make` returns a box, the box lasts to the end of the block ([refs.value](https://github.com/nikhilgarg28/proverb/pull/1192)), so `p` may lead into it.
 
 r[ops.deref.limit]
 `ops.deref.auto` and `ops.deref.coerce` stop with an error when they meet a type a second time, or after 128 steps.
