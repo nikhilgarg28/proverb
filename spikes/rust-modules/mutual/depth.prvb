@@ -1,0 +1,39 @@
+use mutual::tokens::{Token, token_at};
+use std::logical::ModelOf;
+
+#[derive(Copy)]
+pub struct Place { pub at: usize }
+
+// The place is always inside the text, unless the text is empty.
+#[derive(Copy)]
+pub struct Found { pub level: usize, pub place: Place }
+
+// The deepest level of the parentheses, and where it is first reached. `None`
+// if they don't match.
+pub fn deepest(text: &[u8]) -> (r: Option<Found>)
+    gives(@(forall |f: ModelOf<Found>| r === Some(f) ==> f.place.at <= text.len()))
+{
+    let mut at = 0usize;
+    let mut level = 0usize;
+    let mut best = Found { level: 0, place: Place { at: 0 } };
+    let mut inside: @(level <= at && at <= text.len() && best.place.at <= text.len()) = _;
+    while at < text.len() {
+        let mut step: @(level <= at + 1 && at < text.len() && best.place.at <= text.len()) = _;
+        match token_at(&text, Place { at }) {
+            Token::Open => {
+                level = level + 1;
+                step = _;
+                if level > best.level { best = Found { level, place: Place { at } }; step = _; }
+            }
+            Token::Close => {
+                if level == 0 { return None; }
+                level = level - 1;
+                step = _;
+            }
+            _ => {}
+        }
+        at = at + 1;
+        inside = _;
+    }
+    if level == 0 { Some(best) } else { None }
+}

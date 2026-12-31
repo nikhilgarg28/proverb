@@ -1,0 +1,46 @@
+//! Only change terminal punctuation in comma-separated lists understood by
+//! the parser. In particular, (x,) and (x) have distinct syntax.
+use proverb_syntax::{Kind, Node};
+
+/// Index of the closing delimiter and optional trailing comma. Exclude
+/// singleton tuples, empty lists and forms with bespoke argument grammars.
+pub fn list_tail(n: Node) -> Option<(u32, Option<u32>)> {
+    match n.kind() {
+        Kind::Args | Kind::ValueArgs | Kind::Params | Kind::NamedRet | Kind::Needs | Kind::Gives
+        | Kind::NamedPerms | Kind::FieldList | Kind::TupleFieldList | Kind::VariantList
+        | Kind::ImportList | Kind::ArrayExpr | Kind::StructExpr | Kind::StructPat
+        | Kind::MatchExpr | Kind::GenericArgs | Kind::Generics | Kind::TupleExpr
+        | Kind::TupleType | Kind::TuplePat | Kind::TupleStructPat | Kind::SlicePat
+        | Kind::WitnessPat | Kind::PermBinds => {}
+        _ => return None,
+    }
+    let mut previous: Option<Node> = None;
+    let mut count = 0u32;
+    for child in n.children() {
+        let k = child.kind();
+        if child.end_index() == n.end_index()
+            && matches!(k, Kind::RParen | Kind::RBracket | Kind::RBrace | Kind::Gt | Kind::Pipe)
+        {
+            let last = match previous {
+                Some(last) => last,
+                None => return None,
+            };
+            let trailing = matches!(last.kind(), Kind::Comma);
+            let comma = if trailing { Some(last.index()) } else { None };
+            let only = if trailing { 1u32 } else { 0u32 };
+            if matches!(last.kind(), Kind::LParen | Kind::LBrace | Kind::LBracket | Kind::Lt | Kind::Pipe)
+                || (matches!(n.kind(), Kind::TupleExpr | Kind::TupleType | Kind::TuplePat)
+                    && count == only)
+            {
+                return None;
+            }
+            return Some((child.index(), comma));
+        }
+        // a node has fewer children than a `u32` counts
+        if matches!(k, Kind::Comma) {
+            count = count.saturating_add(1);
+        }
+        previous = Some(child);
+    }
+    None
+}
