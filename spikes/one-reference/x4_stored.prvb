@@ -1,0 +1,11 @@
+use std::lifetime::{Lifetime, RefMut, Alive, ends, one_end};
+struct End { w: u32, e: @(ends<u32>(w)) }
+struct Slot<k: Lifetime> { r: RefMut<k, u32> }
+fn f() -> (r: u32) gives(@(r === 42)) {
+    let mut x = 1u32;
+    let w = 42u32;
+    let End { w: v, e } = using x.lend_mut() as q { let mut s = Slot { r: q }; s.r.deref_mut() = 42; let Slot { r } = s; let h: @(model!(r) === 42) = _; r.done(); End { w: w, e: _ } };
+    one_end(&x, &v);
+    x
+}
+fn main() -> u32 { f() }

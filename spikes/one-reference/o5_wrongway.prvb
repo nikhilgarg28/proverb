@@ -1,0 +1,3 @@
+use std::lifetime::{Lifetime, Ref, Alive, shorten};
+fn f<a: Lifetime, b: Lifetime>(q: Ref<b, u32>, w: Ref<b, Alive<a>>) -> Ref<a, u32> needs(&Alive<b>) { shorten(q, w) }
+fn main() -> u32 { 42 }

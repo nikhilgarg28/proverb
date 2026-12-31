@@ -1,0 +1,4 @@
+use std::lifetime::{Lifetime, Ref, Alive, shorten};
+fn pick<k: Lifetime>(a: Ref<k, u32>, b: Ref<k, u32>) -> Ref<k, u32> needs(&Alive<k>) { if a.get() > b.get() { a } else { b } }
+fn f<a: Lifetime, b: Lifetime>(r: Ref<a, u32>, q: Ref<b, u32>, w: Ref<b, Alive<a>>) -> u32 needs(&Alive<b>) { pick(shorten(r, w), q).get() }
+fn main() -> u32 { 42 }
