@@ -1,0 +1,27 @@
+//~ question: May a type parameter or an associated type that is bound by `Phantom` be a permission, a proof or nothing?
+//~ spec: types.class.phantom
+
+trait Rule {
+    type Kept: Phantom;
+}
+
+#[derive(Phantom)]
+struct Token { _seal: () }
+
+struct ByToken {}
+struct ByNothing {}
+
+impl Rule for ByToken { type Kept = Token; }
+impl Rule for ByNothing { type Kept = (); }
+
+fn hand<R: Rule>(k: <R as Rule>::Kept) -> <R as Rule>::Kept { k }
+
+fn pass<D: Phantom>(d: D) -> D { d }
+
+fn main() -> u32 {
+    let _t = pass(hand<ByToken>(Token { _seal: () }));
+    hand<ByNothing>(());
+    3
+}
+
+//~ run: main() => 3
