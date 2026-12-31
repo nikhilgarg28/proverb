@@ -1350,6 +1350,22 @@ partial def formKey : Form KTm KTy → String
   | .parts fs => s!"(parts{String.join (fs.map fun f => " " ++ formKey f)})"
 end
 
+/-- A constant at its arguments, without the evidence and the logical
+arguments in them. Neither exists at run time, so one value serves them all. -/
+def constKey : ConstAt KTm KTy → String
+  | .mk g Ts _ =>
+    let bare (T : Ty) : Ty := T.mapAt (fun _ _ => .bound 0) (fun _ A => A) 0 fun _ e => e
+    String.intercalate " " (keyName g :: Ts.map fun T => tyKey (bare T))
+
+/-- Every logical argument in a type, outside its evidence. -/
+partial def logicalArgs : Ty → List KTm
+  | .ptr T | .static T | .slice T | .array T _ | .value T _ => logicalArgs T
+  | .tuple Ts _ => Ts.flatMap logicalArgs
+  | .named _ Ts is _ | .assoc _ _ Ts is _ => is ++ Ts.flatMap logicalArgs
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap logicalArgs
+  | .any bs _ body => logicalArgs body ++ bs.flatMap fun b => b.1.flatMap (·.2.flatMap logicalArgs)
+  | _ => []
+
 /-- What stands for something of `T` that no term is known for. It says
 which type, since a term that nothing is known of may still be compared as it
 is written: two such types never pass for one another. -/
@@ -1861,8 +1877,8 @@ structure Program where
   constants : List ConstDecl := []
   /-- Their values at known arguments (`core.check.const.value`). -/
   constValues : List ConstValue := []
-  /-- The constants whose terms are being worked out, with their arguments. -/
-  unfolding : List (String × List Ty) := []
+  /-- The constants whose terms are being worked out (`constKey`). -/
+  unfolding : List String := []
   /-- A `Merged` is the tuple of its sides, as at run time
   (`core.check.merged`): set where bodies are lowered, never where they are
   checked. -/
@@ -2666,28 +2682,27 @@ def modesNumber (ms : List Mode) : Nat :=
   ms.foldl (fun n m => 3 * n + (match m with | .val => 0 | .shr => 1 | .mut => 2)) 1
 
 
-mutual
-/-- A type names no type parameter and no const parameter, so a constant at
-such types has one value (`core.check.const.value`). -/
+/-- A type in its normal form is known: it names no parameter, no constant
+without a value and no type of the logic, whose terms may change where it is
+put to use. So the table may have the value of a constant at such types
+(`core.check.const.value`). -/
 partial def tyClosed : Ty → Bool
-  | .param _ => false
+  | .param _ | .logical .. => false
   | .ptr T | .static T | .slice T => tyClosed T
   | .array T n => tyClosed T && lenClosed n
   | .const n => lenClosed n
   | .value T a => tyClosed T && valueClosed a
   | .tuple Ts _ | .named _ Ts _ _ | .assoc _ _ Ts _ _ => Ts.all tyClosed
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all tyClosed
-  | .any bs _ body => tyClosed body && bs.all fun b => b.1.all (·.2.all tyClosed)
+  | .any bs ls body => ls.isEmpty && tyClosed body && bs.all fun b => b.1.all (·.2.all tyClosed)
   | _ => true
-partial def lenClosed : Len KTm KTy → Bool
-  | .lit _ => true
-  | .param _ => false
-  | .named (.mk _ Ts _) => Ts.all tyClosed
-partial def valueClosed : ValueArg KTm KTy → Bool
-  | .data _ => true
-  | .param _ => false
-  | .named (.mk _ Ts _) => Ts.all tyClosed
-end
+where
+  lenClosed : Len KTm KTy → Bool
+    | .lit _ => true
+    | _ => false
+  valueClosed : ValueArg KTm KTy → Bool
+    | .data _ => true
+    | _ => false
 
 mutual
 /-- Instantiate an associated type's declared bounds at a particular receiver. -/
@@ -2832,8 +2847,7 @@ table has one for them (`core.check.const.value`). -/
 partial def normConst (P : Program) (seen : List Ty) : ConstAt KTm KTy → ConstAt KTm KTy × Option Datum
   | .mk g ts es =>
     let ts := ts.map (normTyIn P seen)
-    let known := P.constValues.find? fun v => match v.const with
-      | .mk h us _ => h == g && us.map CTy.stripEv == ts.map CTy.stripEv
+    let known := P.constValues.find? (constKey ·.const == constKey (.mk g ts es))
     (.mk g ts es, known.map (·.value))
 
 partial def normLen (P : Program) (seen : List Ty) : Len KTm KTy → Len KTm KTy
@@ -3596,9 +3610,9 @@ partial def constUnfolded (P : Program) : ConstAt KTm KTy → KTm
     | none => .unrepresented "a constant that is not declared"
     | some d =>
       -- in generic code no table gives the value, so the way back is cut here
-      if P.unfolding.length ≥ fuel || P.unfolding.any (fun (h, us) => h == g && us.map CTy.stripEv == ts.map CTy.stripEv) then
+      if P.unfolding.length ≥ fuel || P.unfolding.contains (constKey (.mk g ts es)) then
         .unrepresented s!"the constant {g}, which needs itself," else
-      let P := { P with unfolding := (g, ts) :: P.unfolding }
+      let P := { P with unfolding := constKey (.mk g ts es) :: P.unfolding }
       let shape := shapeWithin P fuel
       let model := modelWithin P fuel
       let image (T : Ty) : KTm := imageWith P shape T
@@ -6625,6 +6639,16 @@ partial def namesAssoc : Ty → Bool
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesAssoc
   | _ => false
 
+/-- A const argument in the type is a constant's. Two implementations for
+types that differ only until its value is known would both apply. -/
+partial def namesConstant : Ty → Bool
+  | .const (.named _) | .value _ (.named _) | .array _ (.named _) => true
+  | .ptr T | .static T | .slice T | .array T _ => namesConstant T
+  | .tuple Ts .. | .named _ Ts _ _ => Ts.any namesConstant
+  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesConstant
+  | .any bs _ body => namesConstant body || bs.any fun b => b.1.any (·.2.any namesConstant)
+  | _ => false
+
 /-- The goals (receiver first) of the projections a type names, outermost. -/
 partial def assocGoals : Ty → List (List Ty)
   | .assoc _ _ Ts _ _ => [Ts]
@@ -6666,6 +6690,8 @@ def Program.foundedOk (P : Program) : Chk Unit := do
     let owner := (i.members.head?.map (·.2)).getD i.trait
     let bad (rule detail : String) : Chk Unit :=
       throw ((err rule s!"the implementation of {i.trait}: {detail}").orDecl owner)
+    if head.any namesConstant then
+      bad "core.check.impl.founded" "its type or arguments name a constant"
     if head.any namesAssoc then
       bad "core.check.impl.founded" "its type or arguments name an associated type"
     let vars := (i.typeParams.filter (!·.const)).map (·.name)
@@ -7494,12 +7520,12 @@ def Program.constantsOk (P : Program) : Chk Unit := do
     let under := { P with scope := d.typeParams }
     if let .error why := Kernel.check under [] d.value (.ty (image under d.type)) then bad why
 
-/-- Each value in the table is that of its constant at arguments that name no
-parameter, by computation in the kernel (`core.check.const.value`). A constant
-that this one needs is read from the table too, which is why
-`core.check.const.order` has to accept the program first. -/
+/-- Each value in the table is that of its constant at arguments that are
+known, by computation in the kernel (`core.check.const.value`). The logical
+arguments in them are variables, so the value is the same for all. A constant
+that this one needs, itself included, is read from the table too. -/
 def Program.constValuesOk (P : Program) : Chk Unit := do
-  let mut seen : List (String × List String) := []
+  let mut seen : List String := []
   for v in P.constValues do
     let .mk g ts es := v.const
     let bad (detail : String) : Chk Unit := throw { decl := g, rule := "core.check.const.value", detail }
@@ -7508,7 +7534,12 @@ def Program.constValuesOk (P : Program) : Chk Unit := do
     unless ts.all tyClosed do bad "a value at arguments that aren't known"
     unless ts.map (fun T => (normTy P T).stripEv) == ts.map CTy.stripEv do
       bad "a value at arguments that aren't in their normal form"
-    let at' := (g, ts.map tyKey)
+    let variables := (ts.flatMap logicalArgs).map fun
+      | .var x => some x
+      | _ => none
+    unless variables.all (·.isSome) && variables.eraseDups.length == variables.length do
+      bad "a value at logical arguments that aren't variables of their own"
+    let at' := constKey v.const
     if seen.contains at' then bad "two values of a constant at the same arguments"
     seen := at' :: seen
     unless canonical v.value do bad "a value that is not in the form that equal values share"
@@ -7684,13 +7715,13 @@ def Program.check (P : Program) : Chk Unit := do
   -- environment. Report a failed admission before using it for inference.
   P.argumentsOk (levels := true)
   P.constantsOk
-  P.constValuesOk
   -- termination by form (RFC 0044) and finite types (RFC 0045)
   for d in P.statics do
     unless levelsOk P [] [{ name := d.name }] [d.ty] do
       throw { decl := d.name, rule := "core.level.check", detail := "a static must have ordinary type" }
   P.foundedOk
   P.finiteOk
+  P.constValuesOk
   P.boundOk
   -- A Copy type has no cleanup: no `Drop` of its own, not `!Discard` (`types.class.copy`).
   for d in P.structs do
