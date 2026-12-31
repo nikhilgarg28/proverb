@@ -1223,11 +1223,13 @@ apart (the compiler's `Cx::lends_apart`): a `Merged`, what an implementation
 says that a member borrows (`gen.trait.perm.modes`), or a tuple with a cell in
 it, which is never at two places. A shared body takes the
 address of one tuple, and copying the places into one would make two places of
-each. -/
-def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
+each. `outer` binds the parameters of the trait of a trait's member. -/
+def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev)
+    (outer : List (String × Kernel.Ty) := []) : Bool :=
   match bindTypes' sig.typeParams types with
   | .error _ => false
-  | .ok s =>
+  | .ok own =>
+    let s := outer ++ own
     let at' (P : Kernel.Program) := (closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evidence)).1
     let parts := (sig.params.zip (at' P)).any fun ((_, mode, t), (_, _, u)) =>
       mode != .val && match u with
@@ -1359,19 +1361,21 @@ partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
 parameters are not known, needs what that function's shared body cannot
 give it: the member table of a bound at a type that is not a type parameter
 but mentions one (a shared body has static tables for concrete types and
-its caller's for its type parameters), or the shared body of a function in
-`forced`, at type arguments that mention a type parameter. -/
+its caller's for its type parameters), the shared body of a function in
+`forced`, at type arguments that mention a type parameter, or a member
+through a table that borrows places which can't become one tuple
+(`lendsApart`). -/
 def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
   let types := f.types.map (normTy P)
   -- the function called, its type arguments, and its type parameters with
   -- the substitution and the evidence its bounds are read under
   let called : Option (Option String × List Kernel.Ty × List Kernel.TyParam ×
-      List (String × Kernel.Ty) × List (String × List Kernel.Ev)) :=
+      List (String × Kernel.Ty) × List (String × List Kernel.Ev) × Bool) :=
     match f.callee with
     | .fn g => do
       let sig ← runtimeSig P g
       let s ← (bindTypes' sig.typeParams types).toOption
-      pure (some g, types, sig.typeParams, s, evidenceFor sig.typeParams f.evidence)
+      pure (some g, types, sig.typeParams, s, evidenceFor sig.typeParams f.evidence, false)
     | .member I args m _ =>
       let args := args.map (normTy P)
       match args.head? with
@@ -1380,20 +1384,23 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
         let (_, msig) ← ((runtimeMembers P I).toOption.getD []).find? (·.1 == m)
         let own ← (bindTypes' msig.typeParams types).toOption
         let s ← (traitSubst P I args).toOption
-        pure (none, types, msig.typeParams, s ++ own,
-          evidenceFor msig.typeParams (f.ownEvidence msig.typeParams))
+        let evs := f.ownEvidence msig.typeParams
+        -- the table's entry takes the address of one tuple
+        pure (none, types, msig.typeParams, s ++ own, evidenceFor msig.typeParams evs,
+          lendsApart P msig types evs s)
       | _ => do
         let (g, ts, es) ← (memberFn P I args m types f.evidence).toOption
         let sig ← runtimeSig P g
         let s ← (bindTypes' sig.typeParams ts).toOption
-        pure (some g, ts, sig.typeParams, s, evidenceFor sig.typeParams es)
+        pure (some g, ts, sig.typeParams, s, evidenceFor sig.typeParams es, false)
   match called with
   | none => false
-  | some (g, ts, params, s, evs) =>
+  | some (g, ts, params, s, evs, apart) =>
     let dynamic := ts.any mentionsParam
     let throughTable := g.isNone
     -- an atomic step is one machine operation at a known type and order
     let atomic := g.any fun g => (runtimeSig P g).any (·.intrinsic matches some (.atomic _))
+    apart ||
     (dynamic && (atomic || g.any forced.contains || ts.any (·.unsized))) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
       !(u matches .param _) &&

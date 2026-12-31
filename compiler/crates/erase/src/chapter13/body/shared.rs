@@ -4323,7 +4323,11 @@ fn requirement(cx: &Cx<'_>, name: &str) -> Option<Requirement> {
                             let (_, sig) = members.into_iter().find(|(n, _)| n == m)?;
                             let outer = trait_subst(cx, r#trait, &args).ok()?;
                             let own = target.own_evidence(&sig.type_params);
-                            needs_new_table(cx, &sig.type_params, &types, outer, own)
+                            // the table's entry takes the address of one tuple
+                            Some(
+                                cx.lends_apart_in(outer.clone(), sig, &types, own)
+                                    || needs_new_table(cx, &sig.type_params, &types, outer, own)?,
+                            )
                         };
                         needs.concrete |= new_table() == Some(true);
                         continue;

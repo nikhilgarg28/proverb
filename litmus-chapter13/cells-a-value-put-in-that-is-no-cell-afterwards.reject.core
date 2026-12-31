@@ -46,6 +46,16 @@ trait Mix<R> {
     fn mix(x: &Self, r: R) -> (result: val u32);
 }
 
+trait Put {
+    interface := fun _: Sort 1 => Bool;
+    fn put_both(t: &Self) -> (result: val ());
+}
+
+trait Visit {
+    interface := fun _: Sort 1 => Bool;
+    fn go<U: Put>(t: &U) -> (result: val ());
+}
+
 impl Val for u8 {
     witness := Bool.true;
     val = u8_val;
@@ -86,6 +96,16 @@ impl Big for u64 {
     witness := Bool.true;
 }
 
+impl Put for (Content<u32>, Content<u32>) {
+    witness := Bool.true;
+    put_both = put_first;
+}
+
+impl Visit for u8 {
+    witness := Bool.true;
+    go = visit;
+}
+
 #[intrinsic(cell_new)]
 fn odd<T: ?Discard>(c: T) -> (result: val T);
 
@@ -106,6 +126,24 @@ fn get<T: ?Discard>(c: &Content<T>, r: &Permission) -> (result: &T);
 
 #[intrinsic(cell_get_mut)]
 fn get_mut<T: ?Discard>(c: &Content<T>, r: &mut Permission) -> (result: &mut T);
+
+fn put_first(t: &(Content<u32>, Content<u32>)) -> (result: val ()) {
+    var s: ();
+    s := put_u32(&t.0, 9u32);
+    return (())
+}
+
+fn visit<U: Put>(t: &U) -> (result: val ()) {
+    var s: ();
+    s := Put<U>::put_both(&t);
+    return (())
+}
+
+fn through<X: Visit>(a: &Content<u32>, b: &Content<u32>) -> (result: val ()) {
+    var s: ();
+    s := Visit<X>::go<(Content<u32>, Content<u32>)>(&(a, b));
+    return (())
+}
 
 fn put<T>(c: &Content<T>, v: T) -> (result: val ()) {
     var p: Ptr<T>;
