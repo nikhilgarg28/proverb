@@ -43,8 +43,10 @@ private def overlapHead (binder : String) (receiver argument : Ty) : Impl :=
   {trait := "Relation", witness := .var "w", typeParams := [{name := binder}], ty := receiver, args := [argument]}
 
 -- Both declarations admit Relation<char, bool>, regardless of their order.
-#guard (overlapHead "T'" (.param "T'") .bool).overlaps (overlapHead "T" .char (.param "T"))
-#guard (overlapHead "T" .char (.param "T")).overlaps (overlapHead "T'" (.param "T'") .bool)
+run_cmd do
+  let P : Program := { env := ← Lean.getEnv }
+  let (i, j) := (overlapHead "T'" (.param "T'") .bool, overlapHead "T" .char (.param "T"))
+  unless i.overlaps P j && j.overlaps P i do throwError "one type has two implementations of Relation"
 
 private def u32Snaps : TypeDecls :=
   { snaps := [{ name := "Row", isStruct := true, variants := [("mk", .ofList [("value", .scalar (intTy 32 false))])] },
@@ -357,6 +359,13 @@ private def integerWidths (env : Lean.Environment) : Bool := Id.run do
       unless e.rule == "core.check.static" && e.detail == "invalid integer width for this target" do
         return false
   return true
+
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
 /-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
 private def sharedSupertraits (env : Lean.Environment) : Bool :=
   let decl (name : String) (parents : List String) : TraitDecl :=
@@ -386,6 +395,9 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
+    bad := bad + 1
   -- Three instantiations of B precede the edge that decides each case.
   let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }
   let bs : List Bound := ([.bool, .ptr .bool, .ptr (.ptr .bool)] : List Ty).map fun t =>

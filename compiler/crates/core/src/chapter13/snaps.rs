@@ -42,6 +42,11 @@ pub struct SnapDecl {
     pub group: Vec<String>,
     /// Whether a field's type mentions the type itself or one of its group.
     pub recursive: bool,
+    /// The universe that the fields need at ordinary type arguments: 2 where
+    /// one holds a record of typed memory, itself or through other
+    /// declarations, and else 1. At other arguments the type is in the
+    /// largest universe among this one and theirs ([`Self::level_at`]).
+    pub level: u32,
 }
 
 /// The kernel's name of the snapshot type of the struct, enum or union
@@ -153,7 +158,8 @@ impl SnapDecl {
     pub fn definition_names(&self, st: &Store) -> Vec<String> {
         let mut out = vec![];
         if self.recursive {
-            out.extend((0..2).map(|u| Eliminator::Cases.constant(&self.type_name(), &[], u).0));
+            let ty = self.type_name();
+            out.extend([true, false].map(|prop| Eliminator::Cases.name(&ty, prop)));
         }
         if self.is_struct {
             let fields = self.fields_at(st, 0).into_iter();
@@ -181,6 +187,16 @@ impl SnapDecl {
                 Some((i, *j))
             })
             .collect()
+    }
+
+    /// The universe of the type at arguments whose universes are `us`.
+    pub(super) fn level_at(
+        &self,
+        st: &mut Store,
+        us: impl IntoIterator<Item = u32>,
+    ) -> Result<u32, String> {
+        us.into_iter()
+            .try_fold(self.level, |u, v| st.level_max(u, v))
     }
 
     fn levels(&self, st: &mut Store) -> Vec<u32> {
@@ -339,8 +355,8 @@ impl SnapDecl {
     }
 
     /// The definitions of case analysis on a type that mentions itself or one
-    /// of its group, into `Sort 0` and `Sort 1`, from the type of its recursor
-    /// at each; none for another type (`SnapDecl.casesDef`).
+    /// of its group, into `Prop` and into any `Sort u` above it, from the type
+    /// of its recursor at each; none for another type (`SnapDecl.casesDef`).
     pub fn cases_defs(
         &self,
         st: &mut Store,
@@ -432,14 +448,17 @@ struct Cases {
 }
 
 impl Cases {
-    /// `by`, into `Sort 0` and `Sort 1`, from the type of the recursor at each.
+    /// `by`, into `Prop` and into any `Sort u` above it, from the type of the
+    /// recursor at each.
     fn definitions(
         &self,
         st: &mut Store,
         by: Eliminator,
         mut recursor: impl FnMut(&mut Store, u32) -> Result<Tm, String>,
     ) -> Result<Vec<Definition>, String> {
-        (0..2)
+        let above = st.level_param(self.levels.len() as u32)?;
+        [0, above]
+            .into_iter()
             .map(|u| {
                 let rec = recursor(st, u)?;
                 self.definition(st, by, u, rec)
@@ -509,7 +528,7 @@ impl Cases {
 
         let (trivial, star) = match u {
             0 => (mk::c(st, "True", &[]), mk::c(st, "True.intro", &[])),
-            _ => (mk::c(st, "PUnit", &[1]), mk::c(st, "PUnit.unit", &[1])),
+            _ => (mk::c(st, "PUnit", &[u]), mk::c(st, "PUnit.unit", &[u])),
         };
         let mut ty = rec;
         for p in bounds(st, n, depth) {
@@ -570,14 +589,8 @@ impl Cases {
         let body = mk::apps(st, head, all);
         let body = close(st, mk::lam, &binders, body);
         let value = close(st, mk::lam, &self.params, body);
-        let name = by.constant(&self.name, &self.levels, u).0;
-        Ok(definition(
-            st,
-            self.levels.len() as u32,
-            name,
-            r#type,
-            value,
-        ))
+        let (name, levels) = by.constant(&self.name, &self.levels, u);
+        Ok(definition(st, levels.len() as u32, name, r#type, value))
     }
 }
 
@@ -589,10 +602,11 @@ pub enum Eliminator {
     /// `T.rec`, where it has one motive. A case has an induction hypothesis
     /// for each field of the type itself.
     Recursor,
-    /// `T.induct#u`, the same as a definition by a recursor that has more
-    /// motives.
+    /// `T.induct#0` into `Prop` and `T.induct#1` into any `Sort u` above it,
+    /// the same as definitions by a recursor that has more motives.
     Induction,
-    /// `T.cases#u`, a definition whose cases have no hypotheses.
+    /// `T.cases#0` and `T.cases#1`, definitions whose cases have no
+    /// hypotheses.
     Cases,
 }
 
@@ -609,18 +623,25 @@ impl Eliminator {
     }
 
     /// Its name for the type `ty`, at the levels `us`, into `Sort u`, and its
-    /// levels there.
+    /// levels there. A level parameter stands for a level above `Prop`, so a
+    /// definition into `Prop` is one of its own and has no level for it.
     pub fn constant(self, ty: &str, us: &[u32], u: u32) -> (String, Vec<u32>) {
+        let name = self.name(ty, u == 0);
         let mut levels = us.to_vec();
-        let name = match self {
-            Eliminator::Recursor => {
-                levels.push(u);
-                format!("{ty}.rec")
-            }
-            Eliminator::Induction => format!("{ty}.induct#{u}"),
-            Eliminator::Cases => format!("{ty}.cases#{u}"),
-        };
+        if self.has_level(&name) {
+            levels.push(u);
+        }
         (name, levels)
+    }
+
+    /// The name of its constant for the type `ty`, into `Prop` or above it.
+    pub fn name(self, ty: &str, prop: bool) -> String {
+        let above = u32::from(!prop);
+        match self {
+            Eliminator::Recursor => format!("{ty}.rec"),
+            Eliminator::Induction => format!("{ty}.induct#{above}"),
+            Eliminator::Cases => format!("{ty}.cases#{above}"),
+        }
     }
 
     pub fn at(self, st: &mut Store, ty: &str, us: &[u32], u: u32) -> Tm {
@@ -628,17 +649,18 @@ impl Eliminator {
         mk::c(st, &name, &levels)
     }
 
-    /// The type's own levels, of the `levels` that its constant has.
-    pub fn own_levels(self, levels: &[u32]) -> Option<&[u32]> {
-        match self {
-            Eliminator::Recursor => levels.split_last().map(|(_, us)| us),
-            Eliminator::Induction | Eliminator::Cases => Some(levels),
-        }
+    /// Whether its constant `c` has the level it goes into as its last.
+    pub fn has_level(self, c: &str) -> bool {
+        !self.defined() || !c.ends_with("#0")
     }
 
-    /// Whether it goes into `Sort u`: a definition is into `Prop` or `Type`.
-    pub fn goes_into(self, u: u32) -> bool {
-        self == Eliminator::Recursor || u < 2
+    /// The type's own levels, of the `levels` that its constant `c` has, and
+    /// the `u` of the `Sort u` that `c` goes into there.
+    pub fn split_levels<'l>(self, c: &str, levels: &'l [u32]) -> Option<(&'l [u32], u32)> {
+        match self.has_level(c) {
+            true => levels.split_last().map(|(&u, own)| (own, u)),
+            false => Some((levels, 0)),
+        }
     }
 
     /// Whether a case has induction hypotheses.
@@ -725,13 +747,14 @@ pub fn mentions_group(i: &Inductive) -> bool {
 }
 
 /// The type of the recursor `rec` at the universe `u`, as `env` has it, over
-/// the level parameters of its type.
+/// the level parameters of its type and one more, which `u` may be.
 pub fn recursor_type(
     st: &mut Store,
     env: &mut CheckedLogicEnv,
     rec: &str,
     u: u32,
 ) -> Result<Tm, String> {
+    let u = crate::proof_kernel::Level::read(st, u);
     let ty = env.with_store(st, |env| env.recursor_type(rec, u))?;
     stored::intern(st, &ty).map(super::terms::TmId)
 }

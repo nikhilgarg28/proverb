@@ -25,8 +25,8 @@ pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
         ValueArg::Param { name } => return mk::var(st, name),
         ValueArg::Data { d } => d,
     };
-    match d {
-        Datum::Const { c } => match c {
+    if let Datum::Const { c } = d {
+        match c {
             Const::Int {
                 value,
                 width,
@@ -40,8 +40,7 @@ pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
                 return super::tree::id(st, &super::tree::char_const(u128::from(*scalar)));
             }
             Const::Unit | Const::Str { .. } => {}
-        },
-        _ => {}
+        }
     }
     let name = value_name(st, t, d);
     mk::c(st, &name, &[])
@@ -86,7 +85,9 @@ pub fn values_in<'t>(t: &'t Ty, out: &mut Vec<(&'t Ty, &'t Datum)>) {
         }
         Ty::Any { binders, body, .. } => {
             let bounds = binders.iter().flat_map(|b| &b.0);
-            bounds.for_each(|(_, ts)| all(ts, out));
+            bounds
+                .flat_map(|b| b.types())
+                .for_each(|t| values_in(t, out));
             values_in(body, out)
         }
         _ => {}
@@ -130,9 +131,9 @@ pub(super) fn names_in<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
             all(params, out)
         }
         Ty::Any { binders, body, .. } => {
-            for (name, ts) in binders.iter().flat_map(|b| &b.0) {
-                out.push(name);
-                all(ts, out);
+            for b in binders.iter().flat_map(|b| &b.0) {
+                out.push(&b.0);
+                b.types().for_each(|t| names_in(t, out));
             }
             names_in(body, out)
         }

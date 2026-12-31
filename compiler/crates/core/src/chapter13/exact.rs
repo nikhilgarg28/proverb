@@ -449,10 +449,10 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
             logicals,
             body,
         } => {
-            binders
-                .iter()
-                .any(|b| b.0.iter().any(|(_, args)| any(args)))
-                || logicals.iter().any(|a| a.any_var(st, &is))
+            binders.iter().any(|b| {
+                b.0.iter()
+                    .any(|b| b.types().any(|t| names_part(d, st, x, t)))
+            }) || logicals.iter().any(|a| a.any_var(st, &is))
                 || names_part(d, st, x, body)
         }
         _ => false,

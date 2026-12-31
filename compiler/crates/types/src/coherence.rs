@@ -126,21 +126,92 @@ fn resolved<'a>(mut p: &'a Pattern, bindings: &'a FastMap<usize, Pattern>) -> &'
     }
     p
 }
-fn occurs(n: usize, p: &Pattern, bindings: &FastMap<usize, Pattern>) -> bool {
+/// Whether the variable `n` stands in `p`. Where `logical` is not set, a type
+/// made by `Snap` or `ModelOf` is not looked into: it may not depend on what
+/// it is applied to, so `T` can be `Tag<ModelOf<S<T>>>`.
+fn occurs(n: usize, p: &Pattern, bindings: &FastMap<usize, Pattern>, logical: bool) -> bool {
     match resolved(p, bindings) {
         Pattern::Var(v) => n == *v,
-        Pattern::Node(_, args) => args.iter().any(|p| occurs(n, p, bindings)),
+        Pattern::Node(head, _) if !logical && head.of_type() => false,
+        Pattern::Node(_, args) => args.iter().any(|p| occurs(n, p, bindings, logical)),
     }
 }
+
+impl Head {
+    /// `Snap` or `ModelOf`, a type of the logic made from another type.
+    fn of_type(self) -> bool {
+        matches!(self, Head::Std(Std::Snap) | Head::StructuralModel)
+    }
+
+    /// Whether types with this head are types of the logic.
+    fn logical(self, sigs: &Sigs) -> bool {
+        match self {
+            Head::Nat | Head::LogicInt | Head::Prop | Head::Proof | Head::Arrow => true,
+            Head::Adt(id) => sigs.adts.get(&id).is_some_and(|a| a.logical),
+            _ => self.of_type(),
+        }
+    }
+}
+
+/// The type that `p` is to the logic, with `Snap` of a type that is known
+/// applied (`types.logical.snapshot`): `Snap<usize>` and `Snap<u64>` are one
+/// type where an address has 64 bits. A head names `ModelOf` only of a struct
+/// or enum whose model is a type of its own. A `Static<T>` has the snapshots
+/// of `T`.
+fn applied(sigs: &Sigs, p: &Pattern, bindings: &FastMap<usize, Pattern>) -> Pattern {
+    let p = resolved(p, bindings);
+    let Pattern::Node(snap @ Head::Std(Std::Snap), args) = p else {
+        return p.clone();
+    };
+    let arg = applied(sigs, &args[0], bindings);
+    match arg {
+        Pattern::Node(Head::Bool, _) => arg,
+        Pattern::Node(Head::Std(Std::Static), args) => {
+            applied(sigs, &Pattern::Node(*snap, args), bindings)
+        }
+        Pattern::Node(head, _) if head.logical(sigs) => arg,
+        Pattern::Node(Head::Int(int), _) => {
+            let same = |t: &IntTy| {
+                !matches!(t, IntTy::Usize | IntTy::Isize)
+                    && t.signed() == int.signed()
+                    && t.bits(sigs.target) == int.bits(sigs.target)
+            };
+            let int = IntTy::ALL.into_iter().find(same).unwrap_or(int);
+            Pattern::Node(*snap, vec![Pattern::Node(Head::Int(int), vec![])])
+        }
+        _ => Pattern::Node(*snap, vec![arg]),
+    }
+}
+
+/// Whether nothing is known yet of what an [`applied`] type is: it is `Snap`
+/// of a variable.
+fn open(p: &Pattern) -> bool {
+    matches!(p, Pattern::Node(Head::Std(Std::Snap), args) if matches!(args[..], [Pattern::Var(_)]))
+}
+
+/// Whether some types for the variables make both one, as the types are
+/// written.
 fn overlap(a: &[Pattern], b: &[Pattern]) -> bool {
+    meet(a, b, None)
+}
+
+/// Whether some types for the variables make both one, as types are compared
+/// (`gen.impl.coherence`).
+fn share_a_type(sigs: &Sigs, a: &[Pattern], b: &[Pattern]) -> bool {
+    meet(a, b, Some(sigs))
+}
+
+fn meet(a: &[Pattern], b: &[Pattern], sigs: Option<&Sigs>) -> bool {
     if a.len() != b.len() {
         return false;
     }
+    let snap = |head: &Head| sigs.is_some() && *head == Head::Std(Std::Snap);
     // Most disjoint concrete applications differ at an outer constructor.
     // Avoid allocating renamed equations for those pairs.
     if a.iter().zip(b).any(|(a, b)| {
         matches!((a,b),
-        (Pattern::Node(x,xs),Pattern::Node(y,ys)) if x != y || xs.len() != ys.len())
+        (Pattern::Node(x,xs),Pattern::Node(y,ys))
+            if (x != y || xs.len() != ys.len()) && !snap(x) && !snap(y))
     }) {
         return false;
     }
@@ -150,28 +221,53 @@ fn overlap(a: &[Pattern], b: &[Pattern]) -> bool {
         .map(|(a, b)| (scoped(a, 0), scoped(b, 1)))
         .collect();
     let mut bindings = FastMap::default();
-    while let Some((a, b)) = pending.pop() {
-        let a = resolved(&a, &bindings);
-        let b = resolved(&b, &bindings);
+    // the pairs with an open side, and how many variables were known when
+    // they were last looked at
+    let mut later: Vec<(Pattern, Pattern)> = vec![];
+    let mut known = 0;
+    loop {
+        let Some((a, b)) = pending.pop() else {
+            let Some(sigs) = sigs else { return true };
+            if known == bindings.len() {
+                // `Snap<T>` is every type of the logic for some `T`
+                return later.iter().all(|(a, b)| {
+                    [a, b].into_iter().all(|p| match p {
+                        Pattern::Node(head, _) => *head == Head::Bool || head.logical(sigs),
+                        Pattern::Var(_) => true,
+                    })
+                });
+            }
+            known = bindings.len();
+            pending.append(&mut later);
+            continue;
+        };
+        let at = |p: &Pattern| match sigs {
+            Some(sigs) => applied(sigs, p, &bindings),
+            None => resolved(p, &bindings).clone(),
+        };
+        let (a, b) = (at(&a), at(&b));
         if a == b {
             continue;
         }
         match (a, b) {
             (Pattern::Var(n), p) | (p, Pattern::Var(n)) => {
-                if occurs(*n, p, &bindings) {
+                if occurs(n, &p, &bindings, sigs.is_none()) {
                     return false;
                 }
-                bindings.insert(*n, p.clone());
+                // only a type of the logic can depend on the variable still
+                if !occurs(n, &p, &bindings, true) {
+                    bindings.insert(n, p);
+                }
             }
+            (a, b) if sigs.is_some() && (open(&a) || open(&b)) => later.push((a, b)),
             (Pattern::Node(n, xs), Pattern::Node(m, ys)) => {
                 if n != m || xs.len() != ys.len() {
                     return false;
                 }
-                pending.extend(xs.iter().cloned().zip(ys.iter().cloned()));
+                pending.extend(xs.into_iter().zip(ys));
             }
         }
     }
-    true
 }
 
 fn rigid(p: Pattern) -> Pattern {
@@ -227,7 +323,13 @@ pub(crate) fn candidates(
 pub(crate) fn receiver_may_match(sigs: &Sigs, store: &impl Store, head: Ty, actual: Ty) -> bool {
     match (pattern(sigs, store, head), pattern(sigs, store, actual)) {
         (Some(a), Some(b)) => overlap(&[a], &[rigid(b)]),
-        _ => true,
+        // an argument that is not known yet leaves the head as it is
+        _ => match (store.kind(head), store.kind(actual)) {
+            (Kind::Adt(a, _), Kind::Adt(b, _)) => a == b,
+            (Kind::Std(a, _), Kind::Std(b, _)) => a == b,
+            (Kind::Adt(..), Kind::Std(..)) | (Kind::Std(..), Kind::Adt(..)) => false,
+            _ => true,
+        },
     }
 }
 
@@ -351,18 +453,19 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         generic: Vec<usize>,
     }
     impl Group {
-        /// The heads whose receiver may be `receiver`.
-        fn candidates(&self, receiver: &Pattern) -> impl Iterator<Item = &(usize, Vec<Pattern>)> {
-            let (all, some) = match receiver {
-                Pattern::Node(root, _) => (
+        /// The heads whose receiver may be one with the outer constructor
+        /// `root`, or any without one.
+        fn candidates(&self, root: Option<Head>) -> impl Iterator<Item = &(usize, Vec<Pattern>)> {
+            let (all, some) = match root {
+                Some(root) => (
                     &[][..],
                     self.roots
-                        .get(root)
+                        .get(&root)
                         .into_iter()
                         .flatten()
                         .chain(&self.generic),
                 ),
-                Pattern::Var(_) => (&self.heads[..], None.into_iter().flatten().chain(&[])),
+                None => (&self.heads[..], None.into_iter().flatten().chain(&[])),
             };
             all.iter().chain(some.map(|i| &self.heads[*i]))
         }
@@ -416,12 +519,17 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         else {
             continue;
         };
+        let receiver = applied(sigs, &parts[0], &FastMap::default());
+        let root = match &receiver {
+            Pattern::Node(root, _) if !open(&receiver) => Some(*root),
+            _ => None,
+        };
         // a done implementation's overlaps are with done ones, found then
         let earlier = |of: ItemId| {
             let group = groups.get(&of).filter(|_| !sigs.done(imp.file))?;
             group
-                .candidates(&parts[0])
-                .find(|(_, ps)| overlap(ps, &parts))
+                .candidates(root)
+                .find(|(_, ps)| share_a_type(sigs, ps, &parts))
                 .map(|(old, _)| (*old, of))
         };
         let same = earlier(*trait_id);
@@ -470,9 +578,9 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
         let group = groups.entry(*trait_id).or_default();
         let at = group.heads.len();
-        match &parts[0] {
-            Pattern::Node(root, _) => group.roots.entry(*root).or_default().push(at),
-            Pattern::Var(_) => group.generic.push(at),
+        match root {
+            Some(root) => group.roots.entry(root).or_default().push(at),
+            None => group.generic.push(at),
         }
         group.heads.push((index, parts));
     }

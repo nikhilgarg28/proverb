@@ -149,9 +149,9 @@ def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev
 
 /-- The type parameters a trait value's binders stand for once opened at
 `names`, with their bounds (`core.any.dyn`). -/
-def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty) × BinderMarks)) : List Kernel.TyParam :=
+def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty × List (String × Kernel.Ty)) × BinderMarks)) : List Kernel.TyParam :=
   (names.zip bs).map fun (x, (bounds, _)) =>
-    { name := x, bounds := bounds.map fun (I, args) => { trait := I, args } }
+    { name := x, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings } }
 
 /-- A const argument as the number it is at run time. -/
 def constValue (P : Kernel.Program) (fr : Frame) (n : Len KTm KTy) : M Nat :=

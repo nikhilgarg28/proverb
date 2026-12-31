@@ -20,7 +20,8 @@ use std::collections::BTreeSet;
 ///
 /// A declaration's parameters are what its fields mention, which are
 /// arguments for the parameters of the fields' own declarations. So the
-/// parameters start as none and grow until nothing changes, and a
+/// parameters start as none, and its level as an ordinary type's, and they
+/// grow until nothing changes, and a
 /// declaration with a field that has no snapshot type goes. Only those that
 /// name one which changed are looked at again.
 pub fn derive(
@@ -42,6 +43,7 @@ pub fn derive(
                 variants: vec![],
                 group: vec![],
                 recursive: false,
+                level: 1,
             })
         })
         .collect();
@@ -66,9 +68,11 @@ pub fn derive(
                     }
                 }
             }
-            // what it is at an instance follows from its parameters, and
-            // whether it is there; the fields matter to those that read them
-            let same = new.as_ref().is_some_and(|d| d.params == old.params);
+            // what it is at an instance follows from its parameters and its
+            // level, and whether it is there; the fields matter to those
+            // that read them
+            let same =
+                (new.as_ref()).is_some_and(|d| d.params == old.params && d.level == old.level);
             if !same {
                 next.insert(i);
             }

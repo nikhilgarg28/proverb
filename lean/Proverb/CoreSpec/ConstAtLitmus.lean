@@ -100,7 +100,7 @@ def blockStruct : StructDecl :=
 def blockOf (t : Ty) (e : Ev) : Ty := .named "Block" [t] [] [e]
 
 /-- `Any<|S: Flag| u8>`, and `fn reveal(a: Any<|S: Flag| u8>) -> usize { size_of::<<S as Flag>::Out>() }`. -/
-def anyFlag : Ty := .any [([("Flag", [])], false)] [] u8
+def anyFlag : Ty := .any [([("Flag", [], [])], false)] [] u8
 def reveal : String × KernelLitmus.Sig × Option S :=
   ("reveal", { params := [("a", .val, anyFlag)], ret := .owned usize },
     some <| .openAny (loc "a") anyFlag ["S"] [] <|

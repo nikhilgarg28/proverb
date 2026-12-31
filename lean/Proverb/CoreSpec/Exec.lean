@@ -45,7 +45,7 @@ partial def CTy.stripEv : CTy Tm LT → CTy Tm LT
   | .externFn ms ps r => .externFn ms (ps.map CTy.stripEv) r.stripEv
   | .assoc i n ts is _ => .assoc i n (ts.map CTy.stripEv) is []
   | .any bs ls b =>
-    .any (bs.map fun (bnds, m) => (bnds.map fun (i, as) => (i, as.map CTy.stripEv), m)) ls b.stripEv
+    .any (bs.map fun (bnds, m) => (bnds.map fun (i, as, eqs) => (i, as.map CTy.stripEv, eqs.map fun (n,t) => (n, t.stripEv)), m)) ls b.stripEv
   | .logical A f => .logical A f.stripEv
   | t => t
 
@@ -1913,7 +1913,7 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
       (err "core.any.open" "the declarations do not give an opened type its binder's bounds")
     let U := anyAt K Cs ts bodyTy
     let S1 ← writes K D O S rp (.anyOpen m t U (.whole (K.var e)))
-    inChild 0 <| checkStmt sig J (openedState K (S1.addLogic [(e, K.snap U)]) T binders ls names lnames) body
+    inChild 0 <| checkStmt sig J ((openedState K S1 T binders ls names lnames).addLogic [(e, K.snap U)]) body
   | .case o h arms => do
     let (T, t, S1) ← operand K D O S o
     let some vs := D.variants T | throw (err "core.check.case" "not an enum or a bool")

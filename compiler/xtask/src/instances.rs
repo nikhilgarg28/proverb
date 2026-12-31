@@ -4,8 +4,10 @@
 //! the error of a program that needs one at a type that nests too deep. The
 //! programs are those of `litmus-chapter13`, and source programs after all
 //! of std.
-use crate::chapter13_corpus::from_json;
-use proverb_core::chapter13::{self as c, Fixture, Program, terms};
+use proverb_core::chapter13::{
+    self as c, Fixture, Program,
+    terms::{self, from_json},
+};
 use proverb_core::generics::instances::{Instances, Library, RULES, Rejected};
 use proverb_store::terms::Store;
 use serde_json::Value as J;

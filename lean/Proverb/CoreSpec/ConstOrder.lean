@@ -74,7 +74,7 @@ partial def written (scope : List TyParam) (T : Ty) : List Node × List Node :=
   | .const n => ([], len n)
   | .value _ (.named k) => ([], [.const scope k])
   | .logical _ f => ((forms f).map ty, [])
-  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun e => e.2.map ty, [ty body])
+  | .any bs _ body => (bs.flatMap fun b => b.1.flatMap fun (_, args, eqs) => (args ++ eqs.map (·.2)).map ty, [ty body])
   | .int .. | .bool | .char | .float _ | .str | .never | .param _ | .value .. => ([], [])
 where
   forms : Form KTm KTy → List Ty

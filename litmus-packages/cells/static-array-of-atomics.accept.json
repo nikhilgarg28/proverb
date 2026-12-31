@@ -1,0 +1,14 @@
+{
+  "question": "Are the atomics of an array in a static different cells?",
+  "spec": [
+    "cell.bytes",
+    "cell.id"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstatic SLOTS: [Atomic<u64>; 2] = [0, 0];\n\nfn count(second: bool) -> u64 needs(&Globals) {\n    if second {\n        SLOTS[1].fetch_add(1, Relaxed)\n    } else {\n        SLOTS[0].fetch_add(1, Relaxed)\n    }\n}\n"
+  }
+}

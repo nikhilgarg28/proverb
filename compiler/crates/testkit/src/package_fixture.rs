@@ -22,7 +22,7 @@ pub fn observe_syntax(
     expectation: SyntaxExpectation<'_>,
 ) -> Result<SyntaxObservation, String> {
     let parsed = if explicit_modules {
-        proverb_syntax::parse_module(source)
+        proverb_syntax::parse_direct_captures(source)
     } else {
         proverb_syntax::parse(source)
     };
