@@ -1,4 +1,6 @@
 use crate::depth::{Place, deepest};
+#[cfg(test)]
+use crate::{depth::Reader, stack::Shape};
 
 macro_rules! tokens {
     ($($name:ident)*) => {
@@ -37,5 +39,15 @@ mod tests {
         assert_eq!(describe("plain"), "0 deep, first at 0");
         assert_eq!(describe("())"), "unbalanced");
         assert_eq!(describe("(()"), "unbalanced");
+    }
+
+    #[test]
+    fn proverb_uses_generic_rust_and_enums_with_data() {
+        let shape = |text: &str| Reader::new(10).shape(text.as_bytes());
+        assert_eq!(shape("(a)(b)"), Shape::Closed);
+        assert_eq!(shape("a))"), Shape::Extra(1));
+        assert_eq!(shape("(a(b)(("), Shape::Open(6, 3));
+        // it reads no further than its limit
+        assert_eq!(Reader::new(3).shape(b"(a))"), Shape::Closed);
     }
 }

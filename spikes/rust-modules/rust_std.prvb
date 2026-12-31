@@ -1,0 +1,22 @@
+// file: rust_std/string/mod.prvb
+// Types of Rust's `std`, written by hand: rustdoc's JSON for `std` comes with
+// nightly Rust only. Like the generated facade, it claims nothing but types.
+pub struct String { opaque: u64 }
+// file: rust_std/vec/mod.prvb
+pub struct Vec<T> { opaque: u64 }
+impl<T> Vec<T> {
+    pub fn new() -> Vec<T> { loop {} }
+    pub fn len(&self) -> usize { loop {} }
+    pub fn push(&mut self, value: T) { loop {} }
+    pub fn as_slice(&self) -> &[T] { loop {} }
+    // `v[i]`, which panics if `i` is out of range. No proof is asked.
+    pub fn at(&self, i: usize) -> &T { loop {} }
+    pub fn at_mut(&mut self, i: usize) -> &mut T { loop {} }
+}
+// file: rust_std/collections/mod.prvb
+pub struct BTreeSet<T> { opaque: u64 }
+impl<T> BTreeSet<T> {
+    pub fn new() -> BTreeSet<T> { loop {} }
+    pub fn insert(&mut self, value: T) -> bool { loop {} }
+    pub fn is_disjoint(&self, other: &BTreeSet<T>) -> bool { loop {} }
+}

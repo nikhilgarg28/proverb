@@ -74,7 +74,11 @@ impl Cx<'_> {
                 let krate = if first == own {
                     "crate"
                 } else {
-                    first.unwrap_or_default()
+                    // the facade of Rust's `std`
+                    match first {
+                        Some("rust_std") => "std",
+                        first => first.unwrap_or_default(),
+                    }
                 };
                 let inside: Vec<_> = inside.split("::").map(ident).collect();
                 self.uses.name(&format!("{krate}::{}", inside.join("::")))

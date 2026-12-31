@@ -9,13 +9,17 @@ the signatures of the Rust code that it uses.
 
 ## Answer
 
-Yes, for the two small modules tried, one of which is in a cycle with a Rust
-module. References, generics and `impl` blocks are not covered.
+Yes, for the three modules tried. References inside types, traits, bounds on
+type parameters, and closures passed to Rust are not covered.
 
 | Module | Calls | Result |
 |---|---|---|
 | [commas.prvb](commas.prvb), for `commas.rs` of the compiler's formatter | Two Rust files call it; it calls the parser's crate | The 20 tests of `proverb-fmt` pass before and after |
-| [mutual/depth.prvb](mutual/depth.prvb) | It and `tokens.rs` use each other's types and functions | Its Rust test passes |
+| [flow.prvb](flow.prvb), for `flow.rs` of `proverb-unify` | The type checker calls it; it uses an enum with data, `Vec`, `BTreeSet` and `clone` | Its tests pass, and it agrees with the old module on 40,000 pseudo-random inputs. The tests of `proverb-types`, which uses it, give the same results before and after: 178 pass, and `the_litmus_programs_check_as_recorded` fails in both, with the same output |
+| [mutual/depth.prvb](mutual/depth.prvb) | It and `tokens.rs` use each other's types and functions; it uses a generic Rust type | Its two Rust tests pass |
+
+`flow.prvb` has 100 lines, against 107 of `flow.rs` without its tests, and
+needs 10 lines of Rust beside it ([flow_rust.rs](flow_rust.rs)).
 
 ## How it works
 
@@ -29,6 +33,17 @@ module. References, generics and `impl` blocks are not covered.
    into Proverb declarations. The compiler checks the module against them, and
    `to-rust module` prints the real Rust.
 4. **Build.** cargo builds the crate as usual.
+
+Three things make ordinary Rust code fit:
+
+- **`std`.** [rust_std.prvb](rust_std.prvb) describes Rust's `Vec`, `String`
+  and `BTreeSet`, by hand, because rustdoc's JSON for `std` comes with nightly
+  Rust only. These are not the types of Proverb's `std`: there, `push` takes
+  an allocator and can fail.
+- **Indexing.** `v.at(i)` and `v.at_mut(i)` are printed as `v[i]`. They ask for
+  no proof, and panic as in Rust.
+- **Rust's derives.** `// rust: #[derive(Hash)]` above a type is copied to the
+  generated Rust. It is a comment, so that the spike adds no syntax.
 
 The generated Rust calls the Rust functions directly. There is no wrapper and
 no `extern "C"`.
@@ -44,6 +59,7 @@ release, so no nightly is needed, but its format changes between releases.
 | Ask Rust | 0.2 s | 2.5 s |
 | Check, with the generated Rust | 0.3 s | 4.5 s |
 
+The outline and rustdoc times depend mostly on what is already built.
 `proverb-fmt` was measured in the Linux machine, where the check took 1.5 s on
 the Mac. Each number is one run with the tool in a development build.
 
@@ -60,33 +76,53 @@ to the crate's Rust; whether Proverb's check can then be skipped was not tried.
   new signature.
 - A Rust variant was renamed: refused, but the message says that the compiler
   doesn't support the pattern.
+- Three wrong versions of the generated `flow.rs`, each with one changed
+  condition: the comparison with the old module fails.
 - A `commas.prvb` with one wrong comparison passes Proverb, which was given no
   contract to check, and fails the formatter's tests.
 
 ## What got in the way
 
-- **`==` on a large enum.** Deriving equality for the parser's `Kind`, which
-  has 259 variants, did not finish in two minutes. 32 variants take 0.3 s and
-  64 take 1.5 s. The facade leaves `==` out, and the module uses `matches!`.
+- **`==` on a large enum.** Checking the derived equality of an enum takes
+  0.4 s with 16 variants, 0.5 s with 32, 1.7 s with 64 and 15.4 s with 128.
+  With 259, as the parser's `Kind` has, it did not finish in two minutes.
+  With a release compiler in the Linux machine, 128 variants take 8.6 s, and
+  259 run out of memory at a limit of 4 GiB.
+  [large_enum_eq.prvb](large_enum_eq.prvb) shows it: `proverb check` it. The
+  facade leaves `==` out, and `commas.prvb` uses `matches!`.
 - **Lifetimes.** `Node<'t>` is `Node` in Proverb, so Proverb doesn't see that
   it borrows. rustc still checks the generated code, but reports an error
   there and not in the `.prvb` file.
-- **References in types and results.** The facade refuses `Option<&T>`, a
-  result `&T`, type parameters, and enums whose variants have fields.
-- **Outlines.** `impl` and `trait` are refused, and private types are copied
-  as they are.
+- **References in types and results.** The facade refuses `Option<&T>` and a
+  result `&T`.
+- **Closures.** `flow.rs` passes a closure that changes `root` to
+  `graph::components`. Proverb turns a closure into a type that implements one
+  of its own traits, which isn't Rust's `FnMut`, and the generator refuses it.
+  `flow_rust.rs` has the closure, and Proverb calls that.
+- **Bounds.** The facade refuses `T: Bound`, `where` and `impl Trait`
+  parameters. Leaving a bound out would let Proverb pass a type that Rust
+  refuses. Proverb has no form for a variant whose fields have names, so that
+  is refused too.
+- **`==`.** Rust's derived `==` is the method `a.eq(b)` in Proverb. The
+  operator needs a law about what it decides, which Rust's signature doesn't
+  give.
+- **Outlines.** `impl` of a trait, and `trait`, are refused. Private types are
+  copied as they are.
 - **Rewriting by hand.** The Proverb names each variant as `Kind::Args`, and
   writes out what Rust's `previous?` and `bool::then` do; whether Proverb's own
   `?` would do was not tried. `count += 1` needs a proof or a saturating add.
-  The module has 46 lines, against 35.
+  The module has 46 lines, against 35. `flow.prvb` has `for` loops over indices
+  where the Rust has chains of iterators.
 - **Modules.** The checked example has a directory for each module, where Rust
   has a file.
 
 ## What is trusted
 
-The generator (about 2,600 lines), the facade (about 230) and rustdoc. A
+The generator (about 2,700 lines), the facade (about 270) and rustdoc. A
 facade function has the body `loop {}`, which is accepted at any signature and
 claims nothing more than the signature.
+
+`rust_std.prvb` is trusted too, and claims only types.
 
 A `needs` proof on a public function becomes a comment. The generated code has
 no `unsafe`, so a Rust caller that breaks it can get a panic or a wrong answer,
@@ -97,6 +133,7 @@ but not undefined behavior.
 ```
 spikes/rust-modules/run.sh mutual
 spikes/rust-modules/run.sh fmt
+spikes/rust-modules/run.sh unify
 ```
 
 `tool/` started as a copy of `spikes/verified-stages/rust`, brought up to date

@@ -13,9 +13,14 @@ Only what the module names is looked up. An item that has no Proverb form is
 left out, with the reason on standard error.
 """
 import json, re, sys
+from pathlib import Path
 
 SAME = {"bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize",
         "i8", "i16", "i32", "i64", "i128", "isize"}
+
+
+# where `rust_std.prvb` has a type of Rust's `std`
+RUST_STD = {"Vec": "vec", "String": "string", "BTreeSet": "collections"}
 
 
 class NoForm(Exception):
@@ -93,6 +98,9 @@ class Facade:
         if full[0] in ("core", "alloc", "std"):
             if full[-1] in ("Option", "Result"):
                 return full[-1]
+            if full[-1] in RUST_STD:
+                self.file(here)[0].add(f"use rust_std::{RUST_STD[full[-1]]}::{full[-1]};")
+                return full[-1]
             raise NoForm(f"`{'::'.join(full)}`")
         # a type of a Proverb module is the real one, not a copy
         if full[0] == self.own and "::".join(full[1:-1]) in self.proverb:
@@ -115,8 +123,8 @@ class Facade:
             return "(" + ", ".join(self.ty(crate, p, here) for p in v) + ")"
         if kind == "slice":
             return f"[{self.ty(crate, v, here)}]"
-        if kind == "generic" and v == "Self":
-            return "Self"
+        if kind == "generic":
+            return v
         if kind == "resolved_path":
             args = (v["args"] or {}).get("angle_bracketed", {}).get("args", [])
             # lifetimes are left to rustc, which checks the generated code
@@ -132,8 +140,7 @@ class Facade:
         fn, name = f["inner"]["function"], f["name"]
         if fn["header"]["is_unsafe"] or fn["header"]["is_async"]:
             raise NoForm("`unsafe` or `async`")
-        if any("lifetime" not in p["kind"] for p in fn["generics"]["params"]):
-            raise NoForm("type parameters")
+        generics = self.generics(fn["generics"])
         params = []
         for p, t in fn["sig"]["inputs"]:
             text = self.ty(crate, t, here, mode=True)
@@ -145,7 +152,30 @@ class Facade:
             ret = " -> " + self.iterator(crate, ret["impl_trait"], here, f"{owner}_{name}")
         else:
             ret = " -> " + self.ty(crate, ret, here)
-        return f"pub fn {name}({', '.join(params)}){ret} {{ loop {{}} }}"
+        return f"pub fn {name}{generics}({', '.join(params)}){ret} {{ loop {{}} }}"
+
+    def generics(self, g):
+        """Type parameters. A bound says what a type must have, so leaving
+        one out would let Proverb pass a type that Rust refuses."""
+        names = []
+        for p in g["params"]:
+            if "lifetime" in p["kind"]:
+                continue
+            if "type" not in p["kind"] or p["kind"]["type"]["bounds"] or p["kind"]["type"]["is_synthetic"]:
+                raise NoForm("a type parameter with a bound, or an `impl Trait` parameter")
+            names.append(p["name"])
+        if g["where_predicates"]:
+            raise NoForm("a `where` clause")
+        return f"<{', '.join(names)}>" if names else ""
+
+    def variant(self, crate, x, here):
+        kind = x["inner"]["variant"]["kind"]
+        if kind == "plain":
+            return x["name"]
+        if "struct" in kind:
+            raise NoForm(f"the variant `{x['name']}`, whose fields have names")
+        fields = [crate.index[str(i)]["inner"]["struct_field"] for i in kind["tuple"]]
+        return f"{x['name']}({', '.join(self.ty(crate, t, here) for t in fields)})"
 
     def iterator(self, crate, bounds, here, name):
         """`impl Iterator<Item = T>` is an iterator of a type of its own."""
@@ -167,23 +197,24 @@ class Facade:
             return
         if kind not in ("struct", "enum"):
             raise NoForm(f"`{name}`, a {kind}")
-        if any("lifetime" not in p["kind"] for p in v["generics"]["params"]):
-            raise NoForm(f"`{name}`, which has type parameters")
+        generics = self.generics(v["generics"])
         impls = [crate.index[str(i)]["inner"]["impl"] for i in v["impls"]]
         has = {i["trait"]["path"] for i in impls if i["trait"] and i["blanket_impl"] is None}
         derive = ["Copy"] if "Copy" in has else []
         if kind == "enum":
             variants = [crate.index[str(i)] for i in v["variants"]]
-            if any(x["inner"]["variant"]["kind"] != "plain" for x in variants):
-                raise NoForm(f"`{name}`, whose variants have fields")
             # `==` is left out: deriving it takes over two minutes to check for the
             # 259 variants of `proverb_syntax::Kind`. `matches!` needs no trait.
-            body = "enum " + name + " { " + ", ".join(x["name"] for x in variants) + " }"
+            body = f"enum {name}{generics} {{ {', '.join(self.variant(crate, x, module) for x in variants)} }}"
         else:
             # nothing is known of its fields, so no two are proved equal
-            body = f"struct {name} {{ opaque: u64 }}"
+            body = f"struct {name}{generics} {{ opaque: u64 }}"
         items.append((f"#[derive({', '.join(derive)})]\n" if derive else "") + f"pub {body}")
         methods = []
+        # a derived trait's method, as a method of the type
+        for trait, text in (("Clone", "clone(&self) -> Self"), ("PartialEq", "eq(&self, other: &Self) -> bool")):
+            if trait in has and f".{text.split('(')[0]}(" in self.text:
+                methods.append(f"    pub fn {text} {{ loop {{}} }}")
         for i in impls:
             for m in i["items"] if i["trait"] is None else []:
                 m = crate.index[str(m)]
@@ -194,7 +225,7 @@ class Facade:
                 except NoForm as e:
                     print(f"left out {name}::{m['name']}: {e}", file=sys.stderr)
         if methods:
-            items.append(f"impl {name} {{\n" + "\n".join(methods) + "\n}")
+            items.append(f"impl{generics} {name}{generics} {{\n" + "\n".join(methods) + "\n}")
 
 
 ITERATOR = """pub struct NAME { opaque: u64 }
@@ -222,7 +253,11 @@ def main():
     module, own, *proverb = sys.argv[1:cut]
     crates = {c.name: c for c in map(Crate, sys.argv[cut + 1:])}
     try:
-        sys.stdout.write(Facade(open(module).read(), own, set(proverb), crates).run())
+        text = open(module).read()
+        facade = Facade(text, own, set(proverb), crates).run()
+        sys.stdout.write(facade)
+        if "rust_std::" in text + facade:
+            sys.stdout.write((Path(__file__).parent / "rust_std.prvb").read_text())
     except NoForm as e:
         sys.exit(f"{module}: no Proverb form for {e}")
 

@@ -419,7 +419,9 @@ impl Source<'_> {
                 lines.push(String::new());
             }
             let comment = &self.text[start..end];
-            if !comment.starts_with("//~") {
+            if let Some(attribute) = comment.strip_prefix("// rust: ") {
+                lines.push(attribute.into());
+            } else if !comment.starts_with("//~") {
                 let doc = touches && !comment.starts_with("///");
                 lines.push(format!("{}{comment}", if doc { "/" } else { "" }));
             }

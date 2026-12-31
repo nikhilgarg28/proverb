@@ -1,3 +1,4 @@
+use mutual::stack::{Shape, Stack, larger};
 use mutual::tokens::{Token, token_at};
 use std::logical::ModelOf;
 
@@ -36,4 +37,33 @@ pub fn deepest(text: &[u8]) -> (r: Option<Found>)
         inside = _;
     }
     if level == 0 { Some(best) } else { None }
+}
+
+// Reads at most `limit` bytes.
+pub struct Reader { limit: usize }
+
+impl Reader {
+    pub fn new(limit: usize) -> Reader { Reader { limit } }
+
+    pub fn shape(&self, text: &[u8]) -> Shape {
+        let mut open: Stack<Place> = Stack::new();
+        let mut count = 0usize;
+        let end = larger(text.len(), self.limit, text.len() < self.limit);
+        for at in 0..end {
+            match token_at(&text, Place { at }) {
+                Token::Open => { open.push(Place { at }); count = count.wrapping_add(1); }
+                Token::Close => {
+                    match open.pop() {
+                        Some(_) => { count = count.wrapping_sub(1); }
+                        None => return Shape::Extra(at),
+                    }
+                }
+                _ => {}
+            }
+        }
+        match open.pop() {
+            Some(last) => Shape::Open(last.at, count),
+            None => Shape::Closed,
+        }
+    }
 }

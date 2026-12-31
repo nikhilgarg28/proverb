@@ -382,6 +382,10 @@ impl<'c, 'w> Code<'c, 'w> {
         match &e.kind {
             ExprKind::Local(l) if self.reference(*l).is_some() => Ok(Text::atom(self.name(*l))),
             ExprKind::Borrow { place, .. } => self.refer(place, mode),
+            ExprKind::Call { callee, args, .. } if self.indexes(callee) => Ok(Text(
+                format!("{}{}", sigil(mode), self.element(args)?.0),
+                Binds::Prefix,
+            )),
             ExprKind::Call { callee, args, .. } if self.yields_place(callee) => {
                 self.call(e, callee, args)
             }
@@ -428,6 +432,7 @@ impl<'c, 'w> Code<'c, 'w> {
                 Text::atom(format!("{}[{range}]", self.receiver(base)?))
             }
             ExprKind::Deref(base) => Text(format!("*{}", self.receiver(base)?), Binds::Prefix),
+            ExprKind::Call { callee, args, .. } if self.indexes(callee) => self.element(args)?,
             ExprKind::Call { callee, args, .. } if self.yields_place(callee) => Text(
                 format!("*{}", self.call(e, callee, args)?.at(Binds::Prefix)),
                 Binds::Prefix,
@@ -443,11 +448,25 @@ impl<'c, 'w> Code<'c, 'w> {
             ExprKind::Local(l) => Ok(self.name(*l)),
             ExprKind::Borrow { place, .. } | ExprKind::Use { place, .. } => self.receiver(place),
             ExprKind::Deref(base) => self.receiver(base),
+            ExprKind::Call { callee, args, .. } if self.indexes(callee) => {
+                Ok(self.element(args)?.0)
+            }
             ExprKind::Call { callee, args, .. } if self.yields_place(callee) => {
                 Ok(self.call(e, callee, args)?.at(Binds::Postfix))
             }
             _ => Ok(self.freely(|c| c.place(e))?.at(Binds::Postfix)),
         }
+    }
+
+    /// `at` and `at_mut` of `rust_std.prvb`, which are Rust's `v[i]`.
+    fn indexes(&self, callee: &Callee) -> bool {
+        let path = self.cx.path(callee.item);
+        path.starts_with("rust_std::") && (path.ends_with("::at") || path.ends_with("::at_mut"))
+    }
+
+    fn element(&mut self, args: &[Expr]) -> R<Text> {
+        let index = self.with_free(false, |c| c.value(&args[1]))?.0;
+        Ok(Text::atom(format!("{}[{index}]", self.receiver(&args[0])?)))
     }
 
     /// The matched expression: a reference if a binding is one.
@@ -515,6 +534,7 @@ impl<'c, 'w> Code<'c, 'w> {
             | ExprKind::IndexRange { .. }
             | ExprKind::Deref { .. }
             | ExprKind::Use { .. } => self.place(e)?,
+            ExprKind::Call { callee, args, .. } if self.indexes(callee) => self.element(args)?,
             ExprKind::Call { callee, args, .. } if self.yields_place(callee) => Text(
                 format!("*{}", self.call(e, callee, args)?.at(Binds::Prefix)),
                 Binds::Prefix,
@@ -1090,7 +1110,18 @@ impl<'c, 'w> Code<'c, 'w> {
             let owner = self.cx.item(&owner)?;
             format!("<{of} as {owner}{args}>::{name}")
         } else if self.cx.world.type_decl(&owner).is_some() {
-            format!("{}::{name}{}", self.cx.type_name(&owner)?, own_types(self)?)
+            // the types that the call names are the owner's first
+            let of_owner = match self.cx.world.type_decl(&owner).map(|d| &d.kind) {
+                Some(DeclKind::Struct(s)) => s.type_params.len(),
+                Some(DeclKind::Enum(e)) => e.type_params.len(),
+                _ => 0,
+            };
+            if of_owner > 0 && callee.types.len() == of_owner {
+                let types = self.cx.ty_args(&callee.types)?;
+                format!("{}::{types}::{name}", self.cx.type_name(&owner)?)
+            } else {
+                format!("{}::{name}{}", self.cx.type_name(&owner)?, own_types(self)?)
+            }
         } else {
             format!("{}{}", self.cx.item(&path)?, own_types(self)?)
         };

@@ -1,0 +1,100 @@
+// Finite instantiation over parameter flow graphs, independent of
+// the syntax used to collect calls and type applications.
+use proverb_unify::flow_rust::component_roots;
+use proverb_unify::{Pattern, solve_observed};
+use rust_std::collections::BTreeSet;
+use rust_std::vec::Vec;
+
+fn contains(part: &Pattern, whole: &Pattern) -> bool {
+    if part.eq(&whole) { return true; }
+    match whole {
+        Pattern::Variable(_) => false,
+        Pattern::Constructor(_, cs) => {
+            for i in 0..cs.len() {
+                if contains(&part, &cs.at(i)) { return true; }
+            }
+            false
+        }
+    }
+}
+
+fn variables(p: &Pattern, out: &mut BTreeSet<usize>) {
+    match p {
+        Pattern::Variable(v) => { let _ = out.insert(v); }
+        Pattern::Constructor(_, cs) => {
+            for i in 0..cs.len() { variables(&cs.at(i), &mut out); }
+        }
+    }
+}
+
+// Only local parameter positions participate in unification. Never
+// cache a program index, a call location or a cycle verdict.
+// rust: #[derive(Hash, PartialEq, Eq)]
+pub struct Query {
+    pub actual: Vec<Pattern>,
+    pub formal: Vec<Pattern>,
+    pub callers: usize,
+    pub callees: usize,
+    pub unknown: bool,
+}
+
+pub fn variable(i: usize, side: usize) -> Pattern {
+    Pattern::Variable(i.wrapping_mul(2).wrapping_add(side))
+}
+
+impl Query {
+    // Unify a call and candidate together. A strict subterm decreases,
+    // disjoint variables have no dependency, and projections can grow.
+    pub fn solve(&self) -> Vec<(usize, usize, bool)> {
+        let mut wanted: Vec<Pattern> = Vec::new();
+        for i in 0..self.callers { wanted.push(variable(i, 0)); }
+        for i in 0..self.callees { wanted.push(variable(i, 1)); }
+        let mut equations: Vec<(Pattern, Pattern)> = Vec::new();
+        for i in 0..self.actual.len() {
+            if i >= self.formal.len() { break; }
+            equations.push((self.actual.at(i).clone(), self.formal.at(i).clone()));
+        }
+        let mut edges: Vec<(usize, usize, bool)> = Vec::new();
+        let observed = match solve_observed(equations, &wanted.as_slice()) {
+            Some(observed) => observed,
+            None => return edges,
+        };
+        for a in 0..self.callers {
+            for b in 0..self.callees {
+                let callee = self.callers.wrapping_add(b);
+                if self.unknown {
+                    edges.push((a, b, true));
+                } else if contains(&observed.at(callee), &observed.at(a)) {
+                    edges.push((a, b, false));
+                } else {
+                    let mut av: BTreeSet<usize> = BTreeSet::new();
+                    let mut bv: BTreeSet<usize> = BTreeSet::new();
+                    variables(&observed.at(a), &mut av);
+                    variables(&observed.at(callee), &mut bv);
+                    if !av.is_disjoint(&bv) { edges.push((a, b, true)); }
+                }
+            }
+        }
+        edges
+    }
+}
+
+// Every growing edge on a cycle, in the order of `flows`, after the
+// component of each parameter, which is empty when no edge grows.
+pub fn growing_edges(count: usize, flows: &[(usize, usize, bool)]) -> (Vec<usize>, Vec<usize>) {
+    let mut grows = false;
+    for i in 0..flows.len() { if flows[i].2 { grows = true; } }
+    if !grows { return (Vec::new(), Vec::new()); }
+    let mut adjacency: Vec<Vec<usize>> = Vec::new();
+    for _ in 0..count { adjacency.push(Vec::new()); }
+    for i in 0..flows.len() { adjacency.at_mut(flows[i].0).push(flows[i].1); }
+    // An edge has a path back precisely when both ends belong to
+    // one component. Choose in source order, independent of DFS order.
+    let root = component_roots(&adjacency.as_slice());
+    let mut edges: Vec<usize> = Vec::new();
+    for i in 0..flows.len() {
+        let (a, b, grows) = flows[i];
+        if grows && root.at(a) == root.at(b) { edges.push(i); }
+    }
+    (root, edges)
+}

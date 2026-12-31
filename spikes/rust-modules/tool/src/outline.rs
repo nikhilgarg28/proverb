@@ -13,7 +13,19 @@ pub fn outline(own: &str, text: &str) -> Result<String, String> {
     }
     let mut out = String::from("#![allow(unused)]\n");
     for item in parsed.tree.root().children() {
-        out.push_str(&self::item(own, item, text)?);
+        let rust = self::item(own, item, text)?;
+        // `// rust: #[..]` above an item is an attribute that only Rust reads
+        for line in text[..item.span().start as usize].lines().rev() {
+            match line.trim().strip_prefix("// ") {
+                Some(comment) => {
+                    if let Some(attribute) = comment.strip_prefix("rust: ") {
+                        out.push_str(&format!("{attribute}\n"));
+                    }
+                }
+                None => break,
+            }
+        }
+        out.push_str(&rust);
     }
     Ok(out)
 }
@@ -25,7 +37,9 @@ fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
             if line.contains("std::logical") || line.contains("std::perm") {
                 return Ok(String::new());
             }
-            line.replace(&format!("use {own}::"), "use crate::") + "\n"
+            line.replace(&format!("use {own}::"), "use crate::")
+                .replace("use rust_std::", "use std::")
+                + "\n"
         }
         Kind::FnItem => function(item, text)?,
         Kind::StructItem | Kind::EnumItem => {
@@ -53,16 +67,33 @@ fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
             let derive = if copy { "#[derive(Clone, Copy)]\n" } else { "" };
             format!("{derive}{}\n", words.join(" "))
         }
-        // members are left out of the prototype, and so is all that only
-        // proofs use
-        Kind::ImplItem | Kind::TraitItem => return Err("an outline of `impl` or `trait`".into()),
+        Kind::ImplItem => {
+            let mut words = Vec::new();
+            for part in item.children() {
+                match part.kind() {
+                    Kind::Attr | Kind::Bounds => {}
+                    Kind::For => return Err("an outline of the `impl` of a trait".into()),
+                    Kind::ItemList => {
+                        words.push("{\n".into());
+                        for member in part.children().filter(|m| m.kind() == Kind::FnItem) {
+                            words.push(function(member, text)?);
+                        }
+                        words.push("}\n".into());
+                    }
+                    _ => words.push(part.text(text).to_string()),
+                }
+            }
+            words.join(" ")
+        }
+        Kind::TraitItem => return Err("an outline of a `trait`".into()),
+        // the rest is for proofs
         _ => String::new(),
     })
 }
 
 fn function(item: Node<'_>, text: &str) -> Result<String, String> {
     // a private function is nobody else's business
-    if item.child(Kind::Vis).is_none() {
+    if item.child(Kind::Vis).is_none() || item.child(Kind::Logic).is_some() {
         return Ok(String::new());
     }
     let mut out = Vec::new();
