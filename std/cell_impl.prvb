@@ -94,6 +94,13 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         lay(b, mine);
     }
 
+    fn get_atomic_mut<i: CellId>(&self, r: &mut AtomicRight<i, Free>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i))
+    {
+        let out = &mut hold_atomic(&self.held, &mut r);
+        out
+    }
+
     fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i))
     {
@@ -243,6 +250,13 @@ impl<T: Copy + ?Send> PrimitiveCell<T> {
 }
 
 // The content under a claim that nobody else has: nothing is known of it.
+#[attr(Lang { item: "mem.cell_get_mut" })]
+fn hold_atomic<T: ?Discard + ?Send, i: CellId, j: CellId>(
+    held: &Content<i, T>,
+    right: &mut AtomicRight<j, Free>,
+) -> (place: &mut T)
+    needs(@(i === j));
+
 #[attr(Lang { item: "mem.cell_get_mut" })]
 fn hold<T: ?Discard + ?Send, i: CellId, j: CellId>(
     held: &Content<i, T>,

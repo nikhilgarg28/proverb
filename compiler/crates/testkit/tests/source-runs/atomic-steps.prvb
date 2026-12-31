@@ -90,7 +90,7 @@ fn signed() -> u32 {
 }
 
 fn flag() -> u32 {
-    let a = Atomic::new(false);
+    let mut a = Atomic::new(false);
     let mut bad: u32 = 0;
     if a.swap(true, Acquire {}) {
         bad = 31;
@@ -101,7 +101,8 @@ fn flag() -> u32 {
             bad = 32;
         },
     }
-    if a.into_inner() {
+    a.get_mut() = true;
+    if !a.into_inner() {
         bad = 33;
     }
     bad

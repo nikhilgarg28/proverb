@@ -21,6 +21,11 @@ impl<T: Atom + Copy> Atomic<T> {
         cell.into_inner()
     }
 
+    fn get_mut(&mut self) -> (place: &mut T) {
+        let out = &mut self.cell.get_atomic_mut(&mut self.right) # (self.is);
+        out
+    }
+
     fn load<O: LoadOrder>(&self, order: O) -> T {
         self.cell.load(order, &self.right) # (self.is)
     }

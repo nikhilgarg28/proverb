@@ -9947,9 +9947,13 @@ fn primitive_ok(
     }
     let under = k.scoped(sig.type_params.clone());
     let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref(), &|t| {
-        under.cell_of(t)
-    }) {
+    if !intrinsic_ok(
+        i,
+        sig,
+        &mut |t| under.phantom(st, t),
+        static_mut.as_ref(),
+        &|t| under.cell_of(t),
+    ) {
         return fail("the signature is not the primitive operation's");
     }
     if i.proved() {

@@ -18,6 +18,9 @@ impl<T: Atom + Copy> Atomic<T> {
     // The last value. Whoever has the atomic itself is the only one left.
     pub fn into_inner(self) -> T;
 
+    // The value, without a step: nobody else can use it for as long.
+    pub fn get_mut(&mut self) -> (place: &mut T);
+
     pub fn load<O: LoadOrder>(&self, order: O) -> T;
 
     pub fn store<O: StoreOrder>(&self, v: T, order: O);

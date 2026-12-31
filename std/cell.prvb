@@ -62,6 +62,10 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     )
         needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j));
 
+    // The content, for whoever has the claim to atomic steps to themselves.
+    pub fn get_atomic_mut<i: CellId>(&self, r: &mut AtomicRight<i, Free>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i));
+
     // The content, for whoever has the claim to themselves.
     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i));
