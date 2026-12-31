@@ -2913,7 +2913,7 @@ impl Types<'_> {
                     );
                 }
                 let covers = match &a.pat.kind {
-                    t::PatKind::Wild => true,
+                    t::PatKind::Wild | t::PatKind::Bind { sub: None, .. } => true,
                     t::PatKind::Variant { variant: v, .. } => v == variant,
                     _ => return unsupported(a.pat.node, "this pattern of a snapshot in logic"),
                 };
@@ -2941,14 +2941,30 @@ impl Types<'_> {
             // explicit match)
             s.binders.push(None);
             let nf = fields.len() as u32;
-            s.goal = proves.then(|| super::holes::shift(&result, nf + 1));
-            let body = self.term(&arm.body, s);
-            s.binders.truncate(base);
             let at = c::TmTree::Variant {
                 s: Arc::new(shape.clone()),
                 v: variant.clone(),
                 values: (0..nf).rev().map(|i| c::TmTree::Bound { i }).collect(),
             };
+            // `x => body`: `x` is the variant at the payload
+            let bound = match &arm.pat.kind {
+                t::PatKind::Bind { local, .. } => Some(*local),
+                _ => None,
+            };
+            let under = nf + 1 + u32::from(bound.is_some());
+            s.goal = proves.then(|| super::holes::shift(&result, under));
+            let body = match bound {
+                Some(x) => {
+                    self.bind_fields(scrutinee.ty, &[Some(x)], s);
+                    self.term(&arm.body, s).map(|body| c::TmTree::LetE {
+                        ty: Arc::new(super::holes::shift(&whole, nf + 1)),
+                        value: Arc::new(super::holes::shift(&at, 1)),
+                        body: Arc::new(body),
+                    })
+                }
+                None => self.term(&arm.body, s),
+            };
+            s.binders.truncate(base);
             let mut minor = c::TmTree::Lam {
                 domain: Arc::new(self.equal(
                     super::holes::shift(&whole, nf),

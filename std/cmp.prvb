@@ -4,7 +4,7 @@
 
 // `PartialEq` and `Eq` are declared in `foundation` (RFC 0085
 // `mod.foundation.basics`); the orders are declared here.
-pub use foundation::cmp::{PartialEq, Eq};
+pub use foundation::cmp::{PartialEq, Eq, Structural};
 use foundation::option::Option;
 use std::logical::{False, ModelOf, TotalOrder};
 

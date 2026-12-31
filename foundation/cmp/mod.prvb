@@ -19,6 +19,17 @@ pub trait PartialEq: ?Send + Model where ModelOf<Self>: PartialEquiv {
 #[attr(Lang { item: "cmp.eq" })]
 pub trait Eq: ?Send + PartialEq where ModelOf<Self>: Equiv {}
 
+// Two values with equal models are the same value, part for part
+// (`types.class.structural`, RFC 0052).
+#[attr(Lang { item: "cmp.structural" })]
+pub trait Structural: ?Send + Eq {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b);
+}
+
 // `bool` and `char` implement equality, so generic code with `T: PartialEq`
 // runs at them, as at the integers (whose impls are in `int`). Each body is
 // the primitive comparison.
@@ -30,6 +41,16 @@ impl PartialEq for bool {
 
 impl Eq for bool {}
 
+impl Structural for bool {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl PartialEq for char {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -37,5 +58,27 @@ impl PartialEq for char {
 }
 
 impl Eq for char {}
+
+impl Structural for char {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
+// Tuples with components wait for logical code that reads a tuple's
+// snapshot (`types.class.structural`).
+impl Structural for () {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 // `PartialEq` and `Eq` for each integer type are in `int.prvb`, generated.

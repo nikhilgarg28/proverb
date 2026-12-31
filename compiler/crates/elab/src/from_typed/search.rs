@@ -3234,6 +3234,12 @@ fn solve_reporting(
         // before the steps that search a larger scope again
         .or_else(|| side(st, Sides::Near))
         .or_else(|| forward_step(k, st, l, a))
+        // two bounded integers are equal when their values are
+        // (`types.logical.snapshot.int`)
+        .or_else(|| {
+            let sides = bounded_sides(st, goal)?;
+            by_values(k, st, l, l, sides)
+        })
 }
 
 /// [`solve_reporting`] for the goal of a hole.
@@ -3560,10 +3566,57 @@ fn bounded_value(st: &mut Store, a: Tm, b: Tm, t: Tm) -> Tm {
 /// An equation between a bounded integer and a numeral of its type: the
 /// type, its parts and the two sides.
 fn bounded_equation(st: &Store, t: Tm) -> Option<[Tm; 5]> {
+    bounded_sides(st, t).filter(|&[_, _, _, x, y]| {
+        bounded_numeral(st, x).is_some() || bounded_numeral(st, y).is_some()
+    })
+}
+
+/// An equation between bounded integers: the type, its parts and the two
+/// sides.
+fn bounded_sides(st: &Store, t: Tm) -> Option<[Tm; 5]> {
     let [ty, x, y] = eq_parts(st, t)?;
     let (a, b) = bounded_parts(st, ty)?;
-    (bounded_numeral(st, x).is_some() || bounded_numeral(st, y).is_some())
-        .then_some([ty, a, b, x, y])
+    Some([ty, a, b, x, y])
+}
+
+/// The equation of the values of two bounded integers.
+fn bounded_values(st: &mut Store, [_, a, b, x, y]: [Tm; 5]) -> Tm {
+    let (x, y) = (bounded_value(st, a, b, x), bounded_value(st, a, b, y));
+    tm!(st, ["Eq" @[1] a x y])
+}
+
+/// `x === y` at a bounded type, from the values' equation `h`, which search
+/// finds in `inner`:
+/// `Eq.rec (fun v _ => forall q: B v, x = mk v q) (fun q => refl x) h (snd y)`,
+/// which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance.
+fn by_values(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    inner: &[(String, c::LogicalTy)],
+    sides: [Tm; 5],
+) -> Option<Tm> {
+    let sub = bounded_values(st, sides);
+    let h = solve_grown(k, st, l, inner, sub)?;
+    let [ty, a, b, x, y] = sides;
+    let (y_value, y_proof) = bounded_numeral(st, y).unwrap_or_else(|| {
+        (
+            tm!(st, ["PSigma.fst" @[1, 0] a b y]),
+            tm!(st, ["PSigma.snd" @[1, 0] a b y]),
+        )
+    });
+    let body = {
+        let domain = shift(st, b, 2);
+        let [ty, a, b, x] = [ty, a, b, x].map(|t| shift(st, t, 3));
+        tm!(st, [pi [domain {1}] ["Eq" @[1] ty x ["PSigma.mk" @[1, 0] a b {2} {0}]]])
+    };
+    let x_value = tm!(st, ["PSigma.fst" @[1, 0] a b x]);
+    let base = {
+        let [ty, x] = [ty, x].map(|t| shift(st, t, 1));
+        tm!(st, [fun [b x_value] ["Eq.refl" @[1] ty x]])
+    };
+    let p = Along::new(a, x_value, y_value, h).forward(st, body, base);
+    Some(mk::app(st, p, y_proof))
 }
 
 /// Proof search's fact on bounded integers (`types.logical.snapshot.int`):
@@ -3578,11 +3631,6 @@ fn bounded_numerals(
     goal: Tm,
 ) -> Option<Option<Tm>> {
     const PREFIX: &str = "$bounded";
-    // the equation of the values
-    let values = |st: &mut Store, [_, a, b, x, y]: [Tm; 5]| {
-        let (x, y) = (bounded_value(st, a, b, x), bounded_value(st, a, b, y));
-        tm!(st, ["Eq" @[1] a x y])
-    };
     // each fact `x === y` at a bounded type, a side a numeral: the values'
     // equation, by `Eq.rec` along it
     let mut moved: Vec<(String, Tm, Tm)> = vec![];
@@ -3594,7 +3642,7 @@ fn bounded_numerals(
         let Some(sides) = prop_of(t).and_then(|t| bounded_equation(st, t)) else {
             continue;
         };
-        let stated = values(st, sides);
+        let stated = bounded_values(st, sides);
         let [ty, a, b, lhs, rhs] = sides;
         let h = mk::var(st, x);
         // at `v`, `fst lhs = fst v`
@@ -3610,35 +3658,8 @@ fn bounded_numerals(
     }
     let mut inner = l.to_vec();
     inner.extend(moved.iter().map(|(x, f, _)| (x.clone(), prop(*f))));
-    // a goal `x === y` at a bounded type, a side a numeral: from the
-    // values' equation `h`,
-    // `Eq.rec (fun v _ => forall q: B v, x = mk v q) (fun q => refl x) h (snd y)`,
-    // which is `x = y` by pair eta, and `q` is `snd x` by proof irrelevance
     if let Some(sides) = bounded_equation(st, goal) {
-        let sub = values(st, sides);
-        let Some(h) = solve_grown(k, st, l, &inner, sub) else {
-            return Some(None);
-        };
-        let [ty, a, b, x, y] = sides;
-        let (y_value, y_proof) = bounded_numeral(st, y).unwrap_or_else(|| {
-            (
-                tm!(st, ["PSigma.fst" @[1, 0] a b y]),
-                tm!(st, ["PSigma.snd" @[1, 0] a b y]),
-            )
-        });
-        let body = {
-            let domain = shift(st, b, 2);
-            let [ty, a, b, x] = [ty, a, b, x].map(|t| shift(st, t, 3));
-            tm!(st, [pi [domain {1}] ["Eq" @[1] ty x ["PSigma.mk" @[1, 0] a b {2} {0}]]])
-        };
-        let x_value = tm!(st, ["PSigma.fst" @[1, 0] a b x]);
-        let base = {
-            let [ty, x] = [ty, x].map(|t| shift(st, t, 1));
-            tm!(st, [fun [b x_value] ["Eq.refl" @[1] ty x]])
-        };
-        let p = Along::new(a, x_value, y_value, h).forward(st, body, base);
-        let p = mk::app(st, p, y_proof);
-        return Some(lets(st, p, &moved));
+        return Some(by_values(k, st, l, &inner, sides).and_then(|p| lets(st, p, &moved)));
     }
     if moved.is_empty() {
         return None;

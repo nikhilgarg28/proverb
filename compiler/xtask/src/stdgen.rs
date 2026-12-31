@@ -83,8 +83,8 @@ pub fn render(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     Ok(generated)
 }
 
-/// `foundation/cmp/int.prvb`: `PartialEq` and `Eq` for each integer type,
-/// so that code generic in `T: PartialEq` runs at them. Each body is the
+/// `foundation/cmp/int.prvb`: `PartialEq`, `Eq` and `Structural` for each
+/// integer type, so that code generic in `T: PartialEq` runs at them. Each body is the
 /// primitive comparison (`ops.trait.compare`): `a == b` on two integers never
 /// calls these. The orders are in `std/prim.prvb`, from `int.template`.
 fn integer_equality() -> String {
@@ -105,7 +105,17 @@ fn integer_equality() -> String {
              \x20   }}\n\
              }}\n\
              \n\
-             impl cmp::Eq for {name} {{}}\n"
+             impl cmp::Eq for {name} {{}}\n\
+             \n\
+             impl cmp::Structural for {name} {{\n\
+             \x20   logic fn identical(\n\
+             \x20       a: Snap<Self>,\n\
+             \x20       b: Snap<Self>,\n\
+             \x20       h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),\n\
+             \x20   ) -> @(a === b) {{\n\
+             \x20       _\n\
+             \x20   }}\n\
+             }}\n"
         ));
     }
     out

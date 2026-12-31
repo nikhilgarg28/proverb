@@ -2265,17 +2265,22 @@ impl Env {
         // of whose members does not lower has no interface, and the member
         // reports why.
         // A trait is built after the traits of its `where` bounds, whose
-        // interfaces its own names (`gen.trait.where`).
-        for (d, _) in order::rounds(
-            &traits,
-            |(d, _)| d.path_of(d.path),
-            |(d, tr)| {
-                tr.wheres
-                    .iter()
-                    .map(|w| d.path_of(w.bound.r#trait))
-                    .collect()
+        // interfaces its own names (`gen.trait.where`), and after its
+        // supertraits, whose bounds its laws may use.
+        let numbered: Vec<_> = traits.iter().enumerate().collect();
+        let order = order::rounds(
+            &numbered,
+            |(_, (d, _))| d.path_of(d.path),
+            |(_, (d, tr))| {
+                let supers = env.simple_supers.get(d.path_of(d.path));
+                let supers = supers.into_iter().flatten().map(String::as_str);
+                let bounds = tr.wheres.iter().map(|w| d.path_of(w.bound.r#trait));
+                bounds.chain(supers).collect()
             },
-        ) {
+        );
+        let order: Vec<usize> = order.into_iter().map(|(i, _)| i).collect();
+        for i in order {
+            let d = traits[i].0;
             if let Some(i) = build_interface(&mut env, d, &inputs) {
                 env.interfaces.insert(d.path_of(d.path).to_string(), i);
             }

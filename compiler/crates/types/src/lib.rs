@@ -3077,6 +3077,35 @@ fn copy_parameters<'s>(
         .collect()
 }
 
+/// `#[derive(Structural)]` proves its law from the structural model, so a
+/// type with a hand-written one implements the trait itself
+/// (`types.class.structural`, P0261).
+fn derived_structural(reader: &Reader<'_>, sigs: &Sigs, imp: &ImplSig) -> Option<Diagnostic> {
+    let structural = reader.std().lang_item("cmp.structural")?;
+    let written = reader.std().file(imp.file).expansion.as_ref()?.written;
+    let derived = reader.node(imp.file, imp.node).span().start >= written;
+    if !derived || imp.application()?.interface != structural {
+        return None;
+    }
+    if !projection::replaced_model(sigs, &sigs.interner, imp.self_ty) {
+        return None;
+    }
+    let Kind::Adt(id, _) = sigs.interner.global_kind(imp.self_ty) else {
+        return None;
+    };
+    let ty = reader.item(id);
+    let name = &ty.name;
+    Some(
+        Diagnostic::new(
+            codes::WRITTEN_MODEL,
+            format!("the model of `{name}` is written by hand"),
+            ty.name_span,
+            "`Structural` is derived for this type",
+        )
+        .help("implement `Structural` and prove its law"),
+    )
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let (adts, traits, impls) = (
         sigs.pending_adts(),
@@ -3091,6 +3120,11 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         .chain(impls.map(|i| (i.file, &i.generics)))
         .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     let mut out = copy_parameters(reader, lists);
+    for i in sigs.pending_impls() {
+        let _row = sigs.report_reads.note(Row::Impl(i));
+        let imp = &sigs.impls[i];
+        out.extend(derived_structural(reader, sigs, imp).map(|d| (imp.file, d)));
+    }
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         out.extend(phantom_parts(reader, sigs, adt));

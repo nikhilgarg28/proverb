@@ -14,6 +14,16 @@ impl cmp::PartialEq for u8 {
 
 impl cmp::Eq for u8 {}
 
+impl cmp::Structural for u8 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for u16 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -21,6 +31,16 @@ impl cmp::PartialEq for u16 {
 }
 
 impl cmp::Eq for u16 {}
+
+impl cmp::Structural for u16 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 impl cmp::PartialEq for u32 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
@@ -30,6 +50,16 @@ impl cmp::PartialEq for u32 {
 
 impl cmp::Eq for u32 {}
 
+impl cmp::Structural for u32 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for u64 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -37,6 +67,16 @@ impl cmp::PartialEq for u64 {
 }
 
 impl cmp::Eq for u64 {}
+
+impl cmp::Structural for u64 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 impl cmp::PartialEq for u128 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
@@ -46,6 +86,16 @@ impl cmp::PartialEq for u128 {
 
 impl cmp::Eq for u128 {}
 
+impl cmp::Structural for u128 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for usize {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -53,6 +103,16 @@ impl cmp::PartialEq for usize {
 }
 
 impl cmp::Eq for usize {}
+
+impl cmp::Structural for usize {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 impl cmp::PartialEq for i8 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
@@ -62,6 +122,16 @@ impl cmp::PartialEq for i8 {
 
 impl cmp::Eq for i8 {}
 
+impl cmp::Structural for i8 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for i16 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -69,6 +139,16 @@ impl cmp::PartialEq for i16 {
 }
 
 impl cmp::Eq for i16 {}
+
+impl cmp::Structural for i16 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 impl cmp::PartialEq for i32 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
@@ -78,6 +158,16 @@ impl cmp::PartialEq for i32 {
 
 impl cmp::Eq for i32 {}
 
+impl cmp::Structural for i32 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for i64 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -85,6 +175,16 @@ impl cmp::PartialEq for i64 {
 }
 
 impl cmp::Eq for i64 {}
+
+impl cmp::Structural for i64 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
 
 impl cmp::PartialEq for i128 {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
@@ -94,6 +194,16 @@ impl cmp::PartialEq for i128 {
 
 impl cmp::Eq for i128 {}
 
+impl cmp::Structural for i128 {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}
+
 impl cmp::PartialEq for isize {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         self == other
@@ -101,3 +211,13 @@ impl cmp::PartialEq for isize {
 }
 
 impl cmp::Eq for isize {}
+
+impl cmp::Structural for isize {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        _
+    }
+}

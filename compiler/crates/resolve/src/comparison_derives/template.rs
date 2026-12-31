@@ -6,6 +6,8 @@ use proverb_syntax::{
     quote,
 };
 
+use super::STRUCTURAL;
+
 pub(super) struct Declaration<'a> {
     decl: Node<'a>,
     text: &'a Input<'a>,
@@ -253,7 +255,7 @@ impl<'a> Declaration<'a> {
     /// Whether a law of the language item `relation` compares two different
     /// variants, and so names [`Laws::refute`].
     pub(super) fn refutes(&self, relation: &str) -> bool {
-        matches!(relation, "logic.partial_equiv" | "logic.exact_equiv")
+        matches!(relation, "logic.partial_equiv" | "logic.exact_equiv" | STRUCTURAL)
             && self
                 .decl
                 .child(K::VariantList)
@@ -305,6 +307,14 @@ impl<'a> Declaration<'a> {
             "logic.exact_equiv" => {
                 let exact = law(decl, text, laws, path, Law::Exact);
                 quote!("logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {" [exact] "}")
+            }
+            STRUCTURAL => {
+                let identical = law(decl, text, laws, path, Law::Identical);
+                let model = |x: &str| modelled(&quote!("Self"), laws, Tokens::ident(x));
+                quote!(
+                    "logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @(" [model("a")] "==" [model("b")] "))"
+                    "-> @(a === b) {" [identical] "}"
+                )
             }
             _ => Tokens::default(),
         };
@@ -509,11 +519,12 @@ fn fields_of(variant: Node<'_>) -> usize {
         .map_or(0, |t| t.children().filter(|c| !c.is_token()).count())
 }
 
-/// How a derived law proof names what it uses: std's `refute`, and for a
-/// model's relation the `ModelOf` alias, at which each part's own law is
-/// read.
+/// How a derived law proof names what it uses: std's `refute` and `Model`,
+/// and for a model's relation the `ModelOf` alias, at which each part's own
+/// law is read.
 pub(super) struct Laws<'a> {
     pub(super) refute: &'a Tokens,
+    pub(super) model: &'a Tokens,
     pub(super) model_of: Option<&'a Tokens>,
 }
 
@@ -527,6 +538,8 @@ enum Law {
     Trans,
     /// `ExactEquiv::exact`: `a == b` makes `a === b`
     Exact,
+    /// `Structural::identical`: `model(a) == model(b)` makes `a === b`
+    Identical,
 }
 
 impl Law {
@@ -534,19 +547,19 @@ impl Law {
     fn sides(self) -> &'static [&'static str] {
         match self {
             Law::Refl => &["a"],
-            Law::Symm | Law::Exact => &["a", "b"],
+            Law::Symm | Law::Exact | Law::Identical => &["a", "b"],
             Law::Trans => &["a", "b", "c"],
         }
     }
 
     /// The relations the law assumes, each with its proof, then the one it
-    /// proves: for `exact`, none, since it proves `===`.
+    /// proves: for the last two, none, since they prove `===`.
     fn relations(self) -> (&'static [Assumed], Option<(&'static str, &'static str)>) {
         match self {
             Law::Refl => (&[], Some(("a", "a"))),
             Law::Symm => (&[("a", "b", "h")], Some(("b", "a"))),
             Law::Trans => (&[("a", "b", "h1"), ("b", "c", "h2")], Some(("a", "c"))),
-            Law::Exact => (&[("a", "b", "h")], None),
+            Law::Exact | Law::Identical => (&[("a", "b", "h")], None),
         }
     }
 
@@ -564,6 +577,7 @@ impl Law {
             Law::Symm => quote!("<" [ty] "as" [path] ">::symm(" [args] ", _)"),
             Law::Trans => quote!("<" [ty] "as" [path] ">::trans(" [args] ", _, _)"),
             Law::Exact => quote!("<" [ty] "as" [path] ">::exact(" [args] ", _)"),
+            Law::Identical => quote!("<" [ty] "as" [path] ">::identical(" [args] ", _)"),
         }
     }
 }
@@ -577,15 +591,31 @@ fn related(x: &str, y: &str, n: usize, part: &dyn Fn(&str, usize) -> Tokens) -> 
 
 /// The assumed relations, each as what it says of the parts:
 /// `let _h: @(a.x == b.x && ..) = h;`. A derived relation computes
-/// (`gen.derive.model.relations`), so its proof is one of that.
-fn opened(assumed: &[Assumed], n: usize, part: &dyn Fn(&str, usize) -> Tokens) -> Tokens {
+/// (`gen.derive.model.relations`), so its proof is one of that. In an arm
+/// of a `match` on snapshots, whose facts still name the value matched, the
+/// proof is `searched` for: the arm's equation leads to it.
+fn opened(
+    assumed: &[Assumed],
+    n: usize,
+    part: &dyn Fn(&str, usize) -> Tokens,
+    searched: bool,
+) -> Tokens {
     let mut out = Tokens::default();
     for (x, y, h) in assumed {
-        let (name, h) = (Tokens::ident(format!("_{h}")), Tokens::ident(*h));
+        let name = Tokens::ident(format!("_{h}"));
+        let h = match searched {
+            true => quote!("_"),
+            false => Tokens::ident(*h),
+        };
         out.splice(&quote!("let" [name] ": @(" [related(x, y, n, part)] ") =" [h] ";"));
     }
     out.splice(&prefixes(assumed, n, part));
     out
+}
+
+/// The model of the snapshot `x` of a value of type `ty`.
+fn modelled(ty: &Tokens, laws: &Laws<'_>, x: Tokens) -> Tokens {
+    quote!("<" [ty] "as" [laws.model] ">::model(" [x] ")")
 }
 
 /// The type at which a part's law is read: the part's own type, or for a
@@ -647,7 +677,11 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
         for (tag, types) in &variants {
             // the same variant on every side: each payload's law
             let part = |x: &str, i: usize| Tokens::ident(format!("{x}{i}"));
-            let mut same = opened(assumed, types.len(), &part);
+            let said = |x: &str, i: usize| match l {
+                Law::Identical => modelled(&types[i], laws, part(x, i)),
+                _ => part(x, i),
+            };
+            let mut same = opened(assumed, types.len(), &said, matches!(l, Law::Identical));
             for (i, ty) in types.iter().enumerate() {
                 let xs: Vec<Tokens> = sides
                     .iter()
@@ -674,7 +708,16 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
                     } else {
                         quote!("unreachable(" [laws.refute] "(" [h] "))")
                     };
-                    other = quote!("_ =>" [proof] ",");
+                    other = match l {
+                        // the snapshot of the other variant, as `_w`
+                        Law::Identical => {
+                            let model = |x| modelled(&quote!("Self"), laws, x);
+                            let at = model(pattern(tag, types.len(), sides[0]));
+                            let other = model(quote!("_w"));
+                            quote!("_w => { let _h: @(" [at] "==" [other] ") = _; unreachable(" [laws.refute] "(_h)) },")
+                        }
+                        _ => quote!("_ =>" [proof] ","),
+                    };
                 }
                 let side_t = Tokens::ident(*side);
                 arm = quote!("match" [side_t] "{" [pattern(tag, types.len(), side)] "=>" [arm] "," [other] "}");
@@ -705,10 +748,10 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
             Some((key(i, *f), part_type(laws, Tokens::capture(ty, text))))
         })
         .collect();
-    // `exact` matches each side on its one constructor, since `===` of two
+    // `exact` and `identical` match each side on its one constructor, since `===` of two
     // structs is read through constructions, and a struct value is not one
     // until it is matched; the other laws read the fields
-    let bound = matches!(l, Law::Exact);
+    let bound = matches!(l, Law::Exact | Law::Identical);
     let part = |x: &str, i: usize| {
         if bound {
             Tokens::ident(format!("{x}{i}"))
@@ -717,7 +760,11 @@ fn law(decl: Node<'_>, text: &Input<'_>, laws: &Laws<'_>, path: &Tokens, l: Law)
             quote!([x] "." [key])
         }
     };
-    let mut out = opened(assumed, fields.len(), &part);
+    let said = |x: &str, i: usize| match l {
+        Law::Identical => modelled(&fields[i].1, laws, part(x, i)),
+        _ => part(x, i),
+    };
+    let mut out = opened(assumed, fields.len(), &said, false);
     for (i, (_, ty)) in fields.iter().enumerate() {
         let xs: Vec<Tokens> = l.sides().iter().map(|s| part(s, i)).collect();
         let e = Tokens::ident(format!("_e{i}"));

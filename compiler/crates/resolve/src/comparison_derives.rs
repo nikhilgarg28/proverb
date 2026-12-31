@@ -13,6 +13,9 @@ pub(super) const PREFIX: &str = "ProverbComparison";
 /// The language item `foundation::logical::DecidableEq`.
 const DECIDABLE_EQ: &str = "logic.decidable_eq";
 
+/// The language item `foundation::cmp::Structural`.
+const STRUCTURAL: &str = "cmp.structural";
+
 /// The language item `foundation::perm::Fungible`.
 const FUNGIBLE: &str = "fungible";
 
@@ -138,7 +141,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
                     .model_relation(id)
                     .filter(|k| *k != "logic.total_order")
                     .or_else(|| {
-                        ["cmp.partial_eq", "cmp.eq", FUNGIBLE, DROP]
+                        ["cmp.partial_eq", "cmp.eq", STRUCTURAL, FUNGIBLE, DROP]
                             .into_iter()
                             .find(|key| world.is_lang(id, key))
                     })
@@ -174,6 +177,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         // The names of `foundation::logical` that a derived item uses, each under its alias.
         let std_name = |name: &str| Tokens::ident(format!("{prefix}{name}"));
         let (model_of, refute) = (std_name("ModelOf"), std_name("refute"));
+        let model_trait = std_name("Model");
         let use_model_of = || quote!("use foundation::logical::ModelOf as" [model_of] ";");
         if direct
             .iter()
@@ -226,8 +230,15 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             }
             let laws = template::Laws {
                 refute: &refute,
+                model: &model_trait,
                 model_of: None,
             };
+            if relation == STRUCTURAL {
+                imports.insert(
+                    "structural",
+                    quote!("use foundation::logical::Model as" [model_trait] ";"),
+                );
+            }
             let numbers = (numbered && relation == "cmp.partial_eq").then_some(&numbers);
             if numbers.is_some() {
                 imports.insert(
@@ -269,6 +280,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
             };
             let laws = template::Laws {
                 refute: &refute,
+                model: &model_trait,
                 model_of: Some(&model_of),
             };
             let item = input.expand(relation, &path, &target, &bound, &laws, None);
