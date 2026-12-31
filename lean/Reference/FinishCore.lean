@@ -164,6 +164,7 @@ macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.const (ConstOk.unsigned (by decide) (by decide))
   | exact OperandOk.const (ConstOk.signed (by decide) (by decide) (by decide))
   | exact OperandOk.copy (PlaceOk.loc rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
+  | exact OperandOk.copy (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
       rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
@@ -582,7 +583,7 @@ elab "coreBodyProof" : tactic => withMainContext do
       match head with
       | some ``Stmt.ret | some ``Stmt.jump | some ``Stmt.break | some ``Stmt.continue =>
         closedOperands body false
-      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.clear | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
+      | some ``Stmt.assign | some ``Stmt.var | some ``Stmt.endE | some ``Stmt.unpack | some ``Stmt.case | some ``Stmt.pack =>
         closedOperands body true
       | _ => pure body
   let args := ((((args.set! i state).set! (i-1) joins).set! (i-2) signature).set! (i+1) body)
@@ -666,16 +667,6 @@ elab "coreBodyProof" : tactic => withMainContext do
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
         · exact ⟨by emptyMem, rfl, trivial⟩
-        · ownedWrite))
-    | some ``Stmt.clear => `(tactic| (
-        apply Checks.clear
-        · ownedPlace
-        · rfl
-        · first
-          | (apply Discardable.plain; plainProof)
-          | exact Discardable.opened (by plainProof)
-              (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
-        · exact ⟨by emptyMem,rfl,trivial⟩
         · ownedWrite))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"

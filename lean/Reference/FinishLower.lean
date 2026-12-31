@@ -279,8 +279,8 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
 
 def constructionNames (steps : List (Construction T L)) : List String :=
   steps.filterMap fun
-    | .clearPart .. | .dropSaved .. | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
-    | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
+    | .dropSaved .. | .unpack _ | .openPart .. | .closePart .. | .putPart .. => none
+    | .exchange x .. | .invoke x .. | .save x .. | .record x .. | .variant x .. => some x
 
 private def replaceAt (p tmp : String) (place : Place T L) (ty : CTy T L) (op : Operand T L)
     (dropFn : Option String) (rest : Body T L) : Build (Body T L) := do
@@ -299,7 +299,9 @@ def constructAt (p : String) (body : Body T L) : List (Construction T L) → Bui
       (Stmt.var x ty (.assign (.loc x) rhs rest))
     match step with
     | .unpack x => Build.act (coreAt p "core.check.unpack") (.unpack (.loc x) rest)
-    | .clearPart q => Build.act (coreAt p "core.check.clear") (.clear q rest)
+    | .exchange x ty q value =>
+      let op ← operand p value
+      put x ty (← Build.act (coreAt p "core.check.replace") (.replace q op))
     | .dropSaved x target => call p target [.val (.move (.loc x))] [] [] rest (x ++ ".drop")
     | .openPart q => Build.act (coreAt p "core.check.unpack") (.unpack q rest)
     | .closePart q => Build.act (coreAt p "core.check.pack") (.pack q [] rest)

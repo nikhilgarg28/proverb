@@ -686,7 +686,7 @@ def reconcile (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header)
 -- Evaluate children before packing. A saved operand is consumed exactly
 -- once, even when its field occurs out of declaration order.
 inductive Construction (T L : Type) where
-  | clearPart (place : Place T L)
+  | exchange (name : String) (ty : CTy T L) (place : Place T L) (value : Operand T L)
   | dropSaved (name target : String)
   | openPart (place : Place T L)
   | closePart (place : Place T L)
@@ -871,9 +871,34 @@ private def dropOnReplace (w : World) (ty : CTy T L) : Option String :=
   | .named t [] [] [] => if w.cleanup ty then some (glue t) else none
   | _ => none
 
--- Core replace requires a whole destination. For an open destination,
--- move out just the parts needing cleanup, then clear the discardable
--- remainder. The saved parts drop only after the new value is installed.
+-- Core replace requires a whole destination. Split the saved RHS along
+-- the open nodes of the old value. Each initialized leaf is exchanged
+-- into a slot, each moved leaf is filled, and all packs precede any drop.
+private def displaced (p : String) (path : List String) :=
+  "$old." ++ p ++ "." ++ String.intercalate "." path
+
+mutual
+private def refill (w : World) (p : String) (dest rhs : Place T L) (path : List String)
+    (ty : CTy T L) (old : Content T L) : Build (List (Construction T L)) := do
+  let op := if w.copies ty then Operand.copy rhs else Operand.move rhs
+  match old with
+  | .moved => return [.putPart dest ty op none]
+  | .whole _ => return [.exchange (displaced p path) ty dest op]
+  | .opened fields _ =>
+    let parts ← refillFields w p dest rhs path fields
+    return [.openPart rhs] ++ parts ++ [.closePart dest]
+  | _ => .blocked (src p "values.open.assign") "assignment to non-record open content"
+termination_by structural old
+
+private def refillFields (w : World) (p : String) (dest rhs : Place T L) (path : List String) :
+    List (String × CTy T L × Content T L) → Build (List (Construction T L))
+  | [] => pure []
+  | (f,ty,c)::rest => do
+    let steps ← refill w p (.field dest f) (.field rhs f) (path ++ [f]) ty c
+    return steps ++ (← refillFields w p dest rhs path rest)
+termination_by structural fields => fields
+end
+
 private def storeSteps (w : World) (p : String) (v : Selected T L) (place : Place T L)
     (a : Focus T L) : Build (List (Construction T L)) := do
   let put := fun op old => Construction.putPart place a.ty op old
@@ -884,15 +909,10 @@ private def storeSteps (w : World) (p : String) (v : Selected T L) (place : Plac
     return v.steps ++ a.before ++ [put v.op old] ++ a.after
   | .opened .. =>
     let rhs := "$rhs." ++ p
-    let mut steps := v.save rhs ++ a.before
-    let mut drops := []
-    for ((fields,target),i) in (partDrops w a.ty a.old).zipIdx do
-      let some ty := fields.foldlM (fun t f => do (← w.fields t).lookup f) a.ty
-        | return ← RuleSite.modelError .source p "old field type"
-      let name := "$old." ++ p ++ "." ++ toString i
-      steps := steps ++ [.save name ty (.move (fields.foldl Place.field place))]
-      drops := drops ++ [Construction.dropSaved name target]
-    return steps ++ [.clearPart place,put (savedChild w a.ty rhs) none] ++ a.after ++ drops
+    let replacements ← refill w p place (.loc rhs) [] a.ty a.old
+    let drops := (partDrops w a.ty a.old).map fun (fields,target) =>
+      Construction.dropSaved (displaced p fields) target
+    return v.save rhs ++ a.before ++ replacements ++ a.after ++ drops
   | _ => .blocked (src p "values.open.assign") "assignment to non-record open content"
 
 mutual

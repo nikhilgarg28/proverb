@@ -152,7 +152,7 @@ core.check.place-tuple.proofs	outside the fragment
 core.check.prim	outside the fragment
 core.check.put	outside the fragment
 core.check.release	outside the fragment
-core.check.replace	partly	Reference.Shared.lowerWith	Replacing an initialized owned plain local.
+core.check.replace	partly	Reference.Shared.constructAt	Exchange of whole owned locals and fields. For partial stores, drop saved fields after packing.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
 core.check.select	outside the fragment
