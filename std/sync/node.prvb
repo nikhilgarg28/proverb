@@ -352,3 +352,17 @@ impl Pool {
         none
     }
 }
+
+// Trial: what a `Ref` in a cell would be. It doesn't name the type it leads
+// to, since the compiler refuses a node type inside its own links (P0907).
+#[derive(Copy)]
+pub struct Far<k: Lifetime> { at: Ptr<u8> }
+
+impl<k: Lifetime> Far<k> {
+    pub fn of<T>(r: Ref<k, T>) -> Far<k> { Far { at: r.address().cast<u8>() } }
+
+    pub fn get<T>(self) -> Ref<k, T> needs(&Alive<k>) {
+        let q = self.at.cast<T>();
+        there<k, T, { q.loc() }>(q)
+    }
+}

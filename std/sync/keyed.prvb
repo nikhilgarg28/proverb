@@ -104,11 +104,11 @@ impl<g: GroupId> Group<g> {
 
 // The cell's right, deposited under the key.
 #[derive(Phantom)]
-struct Kept<K: ?Send + ?Discard, T, a: Loc> {
+struct Kept<K: ?Send + ?Discard, T: ?Discard, a: Loc> {
     _seal: (),
 }
 
-pub struct RefCell<K: ?Send + ?Discard, T> {
+pub struct RefCell<K: ?Send + ?Discard, T: ?Discard> {
     value: T,
     a: Loc,
     right: Kept<K, T, a>,
@@ -116,13 +116,13 @@ pub struct RefCell<K: ?Send + ?Discard, T> {
 
 #[attr(Erase)]
 trusted "Trial"
-fn trial_right<K: ?Send + ?Discard, T>() -> (a: Loc, r: Kept<K, T, a>);
+fn trial_right<K: ?Send + ?Discard, T: ?Discard>() -> (a: Loc, r: Kept<K, T, a>);
 
 #[attr(Erase)]
 trusted "Trial: a cell lies where its id says"
-fn trial_at<T, l: Loc, a: Loc>() -> (s: Snap<Full<T>>, ok: @(l === value_at<T>(a)));
+fn trial_at<T: ?Discard, l: Loc, a: Loc>() -> (s: Snap<Full<T>>, ok: @(l === value_at<T>(a)));
 
-fn spot<K: ?Send + ?Discard, T>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
+fn spot<K: ?Send + ?Discard, T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
     let (k, alive) = trial_alive();
     let r = lend_shared<k, T>(&c.value) # (&alive);
     let p = r.address();
@@ -130,7 +130,7 @@ fn spot<K: ?Send + ?Discard, T>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
     p
 }
 
-impl<K: ?Send + ?Discard + Fungible + Key, T> RefCell<K, T> {
+impl<K: ?Send + ?Discard + Fungible + Key, T: ?Discard> RefCell<K, T> {
     pub fn new(value: T) -> RefCell<K, T> {
         let (a, right) = trial_right<K, T>();
         RefCell { value, a, right }
