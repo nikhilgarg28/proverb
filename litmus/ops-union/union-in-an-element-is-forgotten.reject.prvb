@@ -1,0 +1,16 @@
+//~ question: Is what a match told of an element still known after a write to one that may be the same?
+//~ spec: ops.union, core.check.select
+
+union Slot { Empty, Full(u32) }
+
+fn element(a: &mut [Slot; 4], i: usize, j: usize)
+    needs(@(i < 4), @(j < 4), @(a[i] === Slot::Full(3)))
+{
+    match a[i] {
+        Slot::Full(_) => {
+            a[j] = Slot::Empty;
+            prove!(a[i] === Slot::Full(3)); //~ error[P0312]: cannot prove
+        }
+        Slot::Empty => unreachable(_),
+    }
+}

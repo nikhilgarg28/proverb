@@ -104,8 +104,8 @@ fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
             abort()
         }
         let (raw, _global) = arena.finish_in<b, 1048576>();
-        let issued: @(raw.ticket.issuer() === Issuer::Direct(f)) = logical::trans(_, source);
-        let aligned: @(raw.bytes.block_align() === 4096) = logical::trans(_, whole);
+        let issued: @(snap!(raw.ticket).issuer() === Issuer::Direct(f)) = logical::trans(_, source);
+        let aligned: @(snap!(raw.bytes).block_align() === 4096) = logical::trans(_, whole);
         let (_q, back) =
             raw
                 .release<

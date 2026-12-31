@@ -4754,11 +4754,14 @@ def foreignCases : List TraitCase :=
     { name, fields, plain := true, phantom := true, sealed := some "std" }
   let rights : List StructDecl :=
     [right "Abort" [("_seal", .tuple [])], right "Heap" [("_seal", .tuple [])],
+     { right "Here" [("_seal", .tuple [])] with indices := [("t", .ty (c "Nat"))] },
      { right "Open" [("_open", .tuple [])] with sealed := none },
      { right "Claim" [("claim", .logical (.ty (c "False")) .plain)] with proofs := ["claim"] },
      { name := "Table", fields := [("first", .bool), ("other", .bool), ("group", .tuple [.bool])] },
      { name := "Generic", typeParams := [{ name := "T" }], fields := [("value", .param "T")] }]
   let named (name : String) : Ty := .named name [] [] []
+  -- a right that names something, as a thread's `Current` does
+  let here : Ty := .named "Here" [] [c "Nat.zero"] []
   let taking (ps : List (Mode × Ty)) : Sig :=
     { externalSig with params := ps.mapIdx fun i p => (s!"a{i}", p) }
   let case_ (name : String) (sig : Sig) (record := pair) (expect := "core.check.foreign")
@@ -4842,7 +4845,11 @@ def foreignCases : List TraitCase :=
     case_ "lent rights" (taking [(.shr, .slice u8), (.shr, named "Abort"), (.shr, named "Heap")])
       pair "ok",
     case_ "a right lent twice" (taking [(.shr, named "Abort"), (.shr, named "Abort")]),
-    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]),
+    -- `Suspend` is lent so, and Core does not tell it from another right
+    case_ "a right lent with `&mut`" (taking [(.mut, named "Abort")]) (expect := "ok"),
+    case_ "a right that names something, lent" (taking [(.shr, here)]) pair "ok",
+    case_ "a right that names something, by value" (taking [(.val, here)]),
+    case_ "a right that names something, lent with `&mut`" (taking [(.mut, here)]),
     case_ "a right of its own" (taking [(.val, named "Abort"), (.shr, named "Heap")]) (expect := "ok"),
     case_ "a right of its own and lent" (taking [(.val, named "Abort"), (.shr, named "Abort")]),
     case_ "a right given back" { taking [(.val, named "Abort")] with ret := .owned (named "Abort") }
@@ -6261,10 +6268,12 @@ def slotDecl (plain : Bool) : EnumDecl :=
     plain, union := true }
 def slot (t : Ty) : Ty := .named "Slot" [t] [] []
 
+def slotShape (A : KTm) : Shape := .named "Slot" (.ofList [A])
+
 /-- `@(s === Full(..))` at a `Slot` of payload snapshot type `A`: its
 `cases` into `Bool` is `true` (`isVariant`). -/
 def slotIs (A : KTm) (s : KTm) (want : String) : KTy :=
-  let shape : Shape := .named "Slot" (.ofList [A])
+  let shape := slotShape A
   let arm (w : String) (fields : List KTm) : KTm :=
     fields.foldr (fun d body => .lam d body) (c (if w == want then "Bool.true" else "Bool.false"))
   .ty (eq (c "Bool") (.cases shape s (.lam (.shapeTy shape) (c "Bool")) 1 (.ofList [arm "Empty" [], arm "Full" [.shapeTy (.scalar A)]]))
@@ -6548,11 +6557,18 @@ def unionCases : List TraitCase :=
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
   [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
-      (.select (loc "s") "Full" (v "h") read) "ok",
+      (.select (loc "s") "Full" (v "h") "g" read) "ok",
+    case_ "what a union in place holds, known from the select" (slotDecl true)
+      { readSig "Full" with gives := [("k", .ty (eq (.shapeTy (slotShape boolTy)) (v "s")
+          (.variant (slotShape boolTy) "Full" (.ofList [v "result"]))))] }
+      (.select (loc "s") "Full" (v "h") "g"
+        (.ret (.copy (.field (.payload (loc "s") "Full") "0")) [.term (v "g")])) "ok",
+    case_ "a select in place that names its fact as another" (slotDecl true) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") "h" read) "core.check.select",
     case_ "a union's payload read with no variant fixed" (slotDecl true) (readSig "Full") read
       "core.check.select",
     case_ "a union's variant fixed by a proof of another variant" (slotDecl true) (readSig "Empty")
-      (.select (loc "s") "Full" (v "h") read) "core.check.select",
+      (.select (loc "s") "Full" (v "h") "g" read) "core.check.select",
     case_ "a case on a union" (slotDecl true) (readSig "Full")
       (.case (.move (loc "s")) "g" [("Empty", none, retBool true), ("Full", some ["x"], retBool true)])
       "core.check.case",
@@ -6570,7 +6586,7 @@ def unionCases : List TraitCase :=
       "core.check.select",
     case_ "a union with a payload that is not plain dropped" (slotDecl true)
       { takeSig with ret := .owned (.tuple []) }
-      (.select (loc "s") "Full" (v "h") (.var "u" (.tuple [])
+      (.select (loc "s") "Full" (v "h") "g" (.var "u" (.tuple [])
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
