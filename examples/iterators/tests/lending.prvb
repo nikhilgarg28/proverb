@@ -228,8 +228,14 @@ fn projected_cursor_keeps_progress_and_leaves_sibling_free() needs(Abort) {
 fn mapper_captures_a_scoped_reference() needs(Abort) {
     let mut offset = 19u32;
     let xs = 1u32..3u32;
-    let total = using offset.lend() as r {
-        xs.iter().map([r] |x| x.wrapping_add(r.get())).sum()
+    let total = using <k> offset.lend() as r {
+        xs.iter()
+            .map(
+                [r] |x| needs(&Alive<k>) {
+                    x.wrapping_add(r.get())
+                },
+            )
+            .sum()
     };
     assert(total == 41u32);
     assert(bump(&mut offset) == 20u32);
@@ -240,8 +246,14 @@ fn lazy_source_and_mapper_borrow_different_owners() needs(Abort) {
     let base = 20u32;
     let offset = 22u32;
     using base.lend() as a {
-        using offset.lend() as b {
-            let mut mapped = once(a).copied().map([b] |x| x.wrapping_add(b.get()));
+        using <k> offset.lend() as b {
+            let mut mapped =
+                once(a).copied()
+                    .map(
+                        [b] |x| needs(&Alive<k>) {
+                            x.wrapping_add(b.get())
+                        },
+                    );
             assert(mapped.next() == Some(42u32));
             assert(mapped.next() == None);
         }
@@ -251,8 +263,17 @@ fn lazy_source_and_mapper_borrow_different_owners() needs(Abort) {
 #[test]
 fn source_and_mapper_share_one_permission() needs(Abort) {
     let n = 21u32;
-    using n.lend() as r {
-        assert(once(r).copied().map([r] |x| x.wrapping_add(r.get())).sum() == 42u32);
+    using <k> n.lend() as r {
+        assert(
+            once(r).copied()
+                .map(
+                    [r] |x| needs(&Alive<k>) {
+                        x.wrapping_add(r.get())
+                    },
+                )
+                .sum()
+                == 42u32,
+        );
     }
 }
 
@@ -261,10 +282,20 @@ fn chained_maps_keep_each_live_permission() needs(Abort) {
     let xs = 1u32..3u32;
     let a = 10u32;
     let b = 9u32;
-    using a.lend() as r {
-        using b.lend() as s {
+    using <k> a.lend() as r {
+        using <j> b.lend() as s {
             let total =
-                xs.iter().map([r] |x| x.wrapping_add(r.get())).map([s] |x| x.wrapping_add(s.get()))
+                xs.iter()
+                    .map(
+                        [r] |x| needs(&Alive<k>) {
+                            x.wrapping_add(r.get())
+                        },
+                    )
+                    .map(
+                        [s] |x| needs(&Alive<j>) {
+                            x.wrapping_add(s.get())
+                        },
+                    )
                     .map(|x| x)
                     .sum();
             assert(total == 41u32);
@@ -276,10 +307,15 @@ fn chained_maps_keep_each_live_permission() needs(Abort) {
 fn one_mapper_reads_two_references() needs(Abort) {
     let a = 19u32;
     let b = 20u32;
-    using a.lend() as r {
-        using b.lend() as s {
+    using <k> a.lend() as r {
+        using <j> b.lend() as s {
             let mut mapped =
-                once(3u32).map([r, s] |x| x.wrapping_add(r.get()).wrapping_add(s.get()));
+                once(3u32)
+                    .map(
+                        [r, s] |x| needs(&Alive<k>, &Alive<j>) {
+                            x.wrapping_add(r.get()).wrapping_add(s.get())
+                        },
+                    );
             assert(mapped.next() == Some(42u32));
             assert(mapped.next() == None);
         }
