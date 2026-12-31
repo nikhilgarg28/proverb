@@ -9,7 +9,7 @@ fn twice(f: Field) -> (Field, Field) { (f, f) }
 
 fn offsets() -> u32 {
     let (a, b) = twice(Field { name: "len", offset: 8 });
-    a.offset + b.offset
+    a.offset.wrapping_add(b.offset)
 }
 
 //~ run: offsets() => 16

@@ -2,7 +2,7 @@
 //! passes it on, and the interface that its parameter then declares.
 use super::{Edit, K, Node, Round, Tokens, item_path};
 use proverb_resolve::{Def, FileId, Resolved};
-use proverb_syntax::expansion::closure_parameter;
+use proverb_syntax::{Tree, expansion::closure_parameter};
 use proverb_types::{
     Body, BodyCall, FnSig, Selected, closure_inputs, implied_places, takes_closure,
 };
@@ -39,6 +39,13 @@ pub(super) fn lower(round: Round<'_>, f: &FnSig) -> Option<Edit> {
         Some(_) => (at, function, Tokens::default()),
         None => (at, function, interface),
     })
+}
+
+/// Whether a declaration names a key of a `using` block, which a closure
+/// uses without listing it (`fn.capture.all`).
+pub(super) fn is_key(tree: &Tree, declaration: u32) -> bool {
+    let around = std::iter::successors(tree.node(declaration).parent(), |n| n.parent());
+    (around.take_while(|n| n.kind() != K::Block)).any(|n| n.kind() == K::UsingKey)
 }
 
 pub(super) fn has_loans(c: Node<'_>) -> bool {

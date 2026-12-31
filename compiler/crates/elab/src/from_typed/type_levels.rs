@@ -650,7 +650,7 @@ impl<'a> Visit<'a> for Walk<'a, '_> {
                 self.expr(value);
             }
             K::FreshField { value, .. } | K::Repeat { value, .. } => self.expr(value),
-            K::PlaceTuple { places, .. } => self.exprs(places),
+            K::PlaceTuple { parts, .. } => self.exprs(parts),
             K::Closure(c) => {
                 self.expr(&c.body);
             }
