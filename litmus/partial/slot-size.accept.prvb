@@ -1,0 +1,10 @@
+//~ question: Is a slot known to be as large as its payload, for any type?
+//~ spec: partial.slot.layout
+//~ rfc: 0216
+
+use std::mem::layout_size;
+use std::partial::Slot;
+
+fn f<T>() {
+    prove!(layout_size<Slot<T>>() === layout_size<T>());
+}
