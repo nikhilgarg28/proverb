@@ -1,15 +1,5 @@
 use super::*;
 
-/// Whether `t` is an array, at any depth, of a union without a run-time tag.
-fn union_array(p: &Program, t: TypeId) -> bool {
-    match p.types[t.0] {
-        Type::Array(elem, _) => {
-            matches!(p.types[elem.0], Type::Enum(e) if p.enums[e].untagged) || union_array(p, elem)
-        }
-        _ => false,
-    }
-}
-
 struct Emit<'p> {
     p: &'p Program,
     f: &'p Function,
@@ -730,6 +720,15 @@ impl Emit<'_> {
                 self.operand(n)
             )),
         }
+    }
+}
+/// Whether `t` is an array, at any depth, of a union without a run-time tag.
+fn union_array(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Array(elem, _) => {
+            matches!(p.types[elem.0], Type::Enum(e) if p.enums[e].untagged) || union_array(p, elem)
+        }
+        _ => false,
     }
 }
 pub(super) fn function(p: &Program, id: usize) -> String {

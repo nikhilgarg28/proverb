@@ -7,6 +7,16 @@ enum Cell { Empty, Full(Name), Gone() }
 
 union Slot<T> { Uninit, Init(T) }
 
+struct Row<T> { before: u32, slots: [Slot<T>; 3], after: u32 }
+
+fn held<T>() -> Row<T> {
+    Row { before: 2, slots: [Slot::Uninit; 3], after: 5 }
+}
+
+fn nested() -> [[Slot<Name>; 4]; 1] {
+    [[Slot::Uninit; 4]; 1]
+}
+
 impl Cell {
     fn row() -> [Cell; 3] {
         [Cell::Empty; 3]
@@ -45,7 +55,16 @@ fn main() -> u32 {
     let _one: @(s[299] === Slot::Uninit) = empty(299, _);
     s[7] = Slot::Init(Name { id: 6 });
     s[7] = Slot::Uninit;
+    let none = cells<Name, 0>();
+    let bare = slots<Name, 0>();
+    if none.len() != 0 || bare.len() != 0 { return 1; }
+    let grid = nested();
+    if grid[0].len() != 4 { return 2; }
+    let some: Option<[Slot<Name>; 3]> = Some([Slot::Uninit; 3]);
+    let there = match &some { Some(_) => 0, None => 100 };
+    let Row { before, slots: _slots, after } = held<Name>();
     let kept = weight(&row[0]).wrapping_add(weight(&row[2])).wrapping_add(weight(&alias[3]));
     let gone = weight(&gone[0]).wrapping_add(weight(&gone[1]));
-    kept.wrapping_add(gone).wrapping_add(first).wrapping_add(last).wrapping_add(7)
+    kept.wrapping_add(gone).wrapping_add(first).wrapping_add(last)
+        .wrapping_add(before).wrapping_add(after).wrapping_add(there)
 }
