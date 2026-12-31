@@ -7,6 +7,7 @@ pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
 pub use std::sync::mutex::Mutex;
 pub use std::sync::inplace::InMutex;
+pub use std::sync::keyed::{Group, GroupId, Local, ReadOnly, RefCell, group};
 pub use std::sync::node::{Cell, Cells, Const, Links, Place, Pool, Row, Shape, TailRef, shorter};
 
 #[path = "atomic.prvb"]
@@ -61,6 +62,8 @@ mod locking;
 mod tying;
 
 pub mod inplace;
+
+mod keyed;
 
 mod housing;
 

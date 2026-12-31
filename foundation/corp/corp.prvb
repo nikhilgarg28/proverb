@@ -2215,3 +2215,27 @@ fn conjured<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send,
 #[attr(Erase)]
 pub trusted "Trial"
 fn thrown<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(c: Claim<K, I, G, i>);
+
+// Trial of RFC 0217: the one right to borrow the cells under a key.
+#[derive(Phantom)]
+pub struct Turn {
+    _seal: (),
+}
+
+#[attr(Erase)]
+pub trusted "Trial"
+fn trial_turn() -> Turn;
+
+#[attr(Erase)]
+pub trusted "Trial"
+fn trial_opened<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(key: &Turn, state: Snap<G>) -> (
+    c: &Claim<K, I, G, i>,
+)
+    gives(@(c.state === state));
+
+#[attr(Erase)]
+pub trusted "Trial"
+fn trial_opened_mut<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(key: &mut Turn, state: Snap<G>) -> (
+    c: &mut Claim<K, I, G, i>,
+)
+    gives(@(c.state === state));

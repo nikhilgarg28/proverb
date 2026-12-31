@@ -99,6 +99,14 @@ impl<k: Lifetime, T: ?Discard + ?Send> Ref<k, T> {
 trusted "New makes a lifetime no other value names, and its one capability"
 fn new() -> (key: Lifetime) gives(alive: Alive<key>);
 
+#[attr(Erase)]
+pub(crate) trusted "Trial of RFC 0217"
+fn trial_alive() -> (k: Lifetime, alive: Alive<k>);
+
+#[attr(Erase)]
+pub(crate) trusted "Trial of RFC 0217"
+fn trial_dead<k: Lifetime>(alive: Alive<k>);
+
 trusted "End consumes the capability, and nothing is lent for the lifetime any more"
 fn end<k: Lifetime>() needs(alive: Alive<k>) gives(@Dead(k));
 
