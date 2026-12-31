@@ -10,9 +10,9 @@ pub enum Form {
     Char,
     /// `f32` or `f64`, as its bits: the compiler can't compare one with a C header yet.
     Float(u8),
-    /// `&str`, or `&[u8]`. With a key it is a value, `Str<k>`; without one it is
-    /// how a parameter or a result is passed.
-    Text { bytes: bool, key: Option<String> },
+    /// `&str`, or `&[T]` for the element. With a key it is a value, `Str<k>`;
+    /// without one it is how a parameter or a result is passed.
+    Text { of: Option<Element>, key: Option<String>, exclusive: bool },
     /// A value that stays Rust's, behind a pointer. `rust` is its Rust type.
     Own { name: String, keys: Vec<String>, rust: String },
     /// A reference to such a value.
@@ -24,6 +24,32 @@ pub enum Form {
     Tuple(Vec<Form>),
     /// A struct or enum with nothing hidden and nothing to free, copied field by field.
     Mirror { name: String, rust: String, variants: Vec<Variant>, is_enum: bool },
+}
+
+/// What a slice may hold: its name in both languages, and in C.
+pub type Element = (&'static str, &'static str);
+
+/// The type that Proverb code writes for a slice or text that is passed.
+pub fn slice(of: Option<Element>) -> String {
+    of.map_or("str".into(), |(t, _)| format!("[{t}]"))
+}
+
+/// The type of one that Rust lends, as a value.
+pub fn lent(of: Option<Element>) -> String {
+    match of {
+        None => "Str".into(),
+        Some(("u8", _)) => "Bytes".into(),
+        Some((t, _)) => format!("Slice_{t}"),
+    }
+}
+
+/// What the helpers for it are called.
+pub fn helper(of: Option<Element>) -> &'static str {
+    match of {
+        None => "str",
+        Some(("u8", _)) => "bytes",
+        Some((t, _)) => t,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,49 +71,50 @@ use Lang::*;
 #[derive(Clone, Copy, PartialEq)]
 pub enum Wire {
     Scalar(&'static str, &'static str),
-    /// an address of bytes
-    Bytes,
+    /// an address of elements
+    Slice(Element),
     /// an address of a Rust value
     Value,
 }
 
 impl Wire {
-    pub fn rust(self) -> &'static str {
+    pub fn rust(self) -> String {
         match self {
-            Wire::Scalar(t, _) => t,
-            Wire::Bytes => "*mut u8",
-            Wire::Value => "*mut c_void",
+            Wire::Scalar(t, _) => t.into(),
+            Wire::Slice((t, _)) => format!("*mut {t}"),
+            Wire::Value => "*mut c_void".into(),
         }
     }
-    pub fn proverb(self) -> &'static str {
+    pub fn proverb(self) -> String {
         match self {
-            Wire::Scalar(t, _) => t,
-            Wire::Bytes => "Ptr<u8>",
-            Wire::Value => "Ptr<c_void>",
+            Wire::Scalar(t, _) => t.into(),
+            Wire::Slice((t, _)) => format!("Ptr<{t}>"),
+            Wire::Value => "Ptr<c_void>".into(),
         }
     }
-    pub fn c(self) -> &'static str {
+    pub fn c(self) -> String {
         match self {
-            Wire::Scalar(_, c) => c,
-            Wire::Bytes => "uint8_t *",
-            Wire::Value => "void *",
+            Wire::Scalar(_, c) => c.into(),
+            Wire::Slice((_, c)) => format!("{c} *"),
+            Wire::Value => "void *".into(),
         }
     }
     /// What stands where there is no value. Proverb never looks at it.
-    fn nothing(self, lang: Lang) -> &'static str {
+    fn nothing(self, lang: Lang) -> String {
         match (self, lang) {
-            (Wire::Scalar("bool", _), _) => "false",
-            (Wire::Scalar(..), _) => "0",
-            (Wire::Bytes, Rust) => "std::ptr::dangling_mut::<u8>()",
-            (Wire::Value, Rust) => "std::ptr::dangling_mut::<u8>().cast()",
-            (Wire::Bytes, Proverb) => "raw::no_bytes()",
-            (Wire::Value, Proverb) => "raw::no_value()",
+            (Wire::Scalar("bool", _), _) => "false".into(),
+            (Wire::Scalar(..), _) => "0".into(),
+            (Wire::Slice((t, _)), Rust) => format!("std::ptr::dangling_mut::<{t}>()"),
+            (Wire::Value, Rust) => "std::ptr::dangling_mut::<u8>().cast()".into(),
+            (Wire::Slice(of), Proverb) => format!("raw::no_{}()", helper(Some(of))),
+            (Wire::Value, Proverb) => "raw::no_value()".into(),
         }
     }
 }
 
 const BOOL: Wire = Wire::Scalar("bool", "bool");
 const TAG: Wire = Wire::Scalar("u32", "uint32_t");
+const BYTE: Element = ("u8", "uint8_t");
 const USIZE: Wire = Wire::Scalar("usize", "size_t");
 
 impl Form {
@@ -97,7 +124,7 @@ impl Form {
             Form::Scalar(t, c) => vec![Wire::Scalar(t, c)],
             Form::Char | Form::Float(32) => vec![TAG],
             Form::Float(_) => vec![Wire::Scalar("u64", "uint64_t")],
-            Form::Text { .. } => vec![Wire::Bytes, USIZE],
+            Form::Text { of, .. } => vec![Wire::Slice(of.unwrap_or(BYTE)), USIZE],
             Form::Own { .. } | Form::Lent { .. } => vec![Wire::Value],
             Form::Copied(x) => x.wires(),
             Form::Option(x) => [vec![BOOL], x.wires()].concat(),
@@ -117,10 +144,7 @@ impl Form {
             Form::Scalar(t, _) => t.to_string(),
             Form::Char => "char".into(),
             Form::Float(n) => format!("f{n}"),
-            Form::Text { bytes, key } => {
-                let name = if *bytes { "Bytes" } else { "Str" };
-                format!("{name}<{}>", key.as_deref().unwrap_or("?"))
-            }
+            Form::Text { of, key, .. } => format!("{}<{}>", lent(*of), key.as_deref().unwrap_or("?")),
             Form::Own { name, keys, .. } => applied(name, keys),
             Form::Lent { name, keys, key, exclusive, .. } => {
                 let name = format!("{name}{}", if *exclusive { "Mut" } else { "Ref" });
@@ -157,13 +181,13 @@ impl Form {
             Form::Char if lang == Rust => format!("({value} as u32)"),
             Form::Char => format!("({value} as u32)"),
             Form::Float(_) => format!("{value}.to_bits()"),
-            Form::Text { bytes, .. } => match lang {
+            Form::Text { of, .. } => match lang {
                 Rust => {
                     let x = fresh(n);
                     format!("{{ let {x} = {value}; ({x}.as_ptr().cast_mut(), {x}.len()) }}")
                 }
                 Proverb => {
-                    let of = if *bytes { "bytes" } else { "str" };
+                    let of = helper(*of);
                     format!("(raw::{of}_ptr(&{value}), {value}.len())")
                 }
             },
@@ -222,12 +246,13 @@ impl Form {
             Form::Char if lang == Rust => format!("char::from_u32({}).unwrap()", w[0]),
             Form::Char => format!("raw::to_char({})", w[0]),
             Form::Float(n) => format!("f{n}::from_bits({})", w[0]),
-            Form::Text { bytes, key } => match lang {
-                Rust => format!("super_{}({}, {})", if *bytes { "bytes" } else { "text" }, w[0], w[1]),
+            Form::Text { of, key, exclusive } => match lang {
+                Rust if *exclusive => format!("std::slice::from_raw_parts_mut({}, {})", w[0], w[1]),
+                Rust => format!("super_{}({}, {})", if of.is_some() { "slice" } else { "text" }, w[0], w[1]),
                 Proverb if key.is_some() => {
-                    format!("{} {{ ptr: {}, len: {} }}", if *bytes { "Bytes" } else { "Str" }, w[0], w[1])
+                    format!("{} {{ ptr: {}, len: {} }}", lent(*of), w[0], w[1])
                 }
-                Proverb => format!("raw::{}_view({}, {})", if *bytes { "bytes" } else { "str" }, w[0], w[1]),
+                Proverb => format!("raw::{}_view({}, {})", helper(*of), w[0], w[1]),
             },
             Form::Own { name, rust, .. } => match lang {
                 Rust => format!("*Box::from_raw({}.cast::<{rust}>())", w[0]),
@@ -304,7 +329,7 @@ fn list(lang: Lang, first: &str, parts: &[(&Form, String, bool)], n: &mut usize)
     for (form, value, present) in parts {
         let wires = form.wires();
         if !present {
-            out.extend(wires.iter().map(|w| w.nothing(lang).to_string()));
+            out.extend(wires.iter().map(|w| w.nothing(lang)));
             continue;
         }
         let lowered = form.lower(lang, value, n);

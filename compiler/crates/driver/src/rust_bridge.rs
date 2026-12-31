@@ -298,7 +298,9 @@ impl Bridge {
         let native = fs::read_to_string(&native).unwrap_or_default();
         // A Proverb program is linked to these in any case.
         let ours = ["-lSystem", "-lc", "-lm"];
-        let native = native.split_whitespace().filter(|name| !ours.contains(name));
+        let native = native
+            .split_whitespace()
+            .filter(|name| !ours.contains(name));
         arguments.extend(native.map(String::from));
         Ok(arguments)
     }

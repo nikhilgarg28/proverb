@@ -190,8 +190,11 @@ impl<'tcx> Reader<'tcx> {
                     self.name(t, Some(name))
                 }
                 DefKind::Fn => {
-                    functions.push((id, name.clone()));
-                    name.clone()
+                    // two crates may have a function of one name
+                    let same = functions.iter().any(|(_, known, _)| known == name);
+                    let known = if same { whole.replace("::", "_") } else { name.clone() };
+                    functions.push((id, known.clone(), whole.clone()));
+                    known
                 }
                 DefKind::Trait => {
                     self.traits.push(id);
@@ -205,9 +208,15 @@ impl<'tcx> Reader<'tcx> {
             };
             self.facts.names.entry(module).or_default().push((name.clone(), known));
         }
-        for (id, name) in functions {
+        for (id, name, whole) in functions {
             let args = self.tcx.mk_args(&[]);
-            self.function(id, args, &name, None).into_iter().for_each(|f| self.facts.functions.push(f));
+            let before = self.facts.left_out.len();
+            let found = self.function(id, args, &name, None);
+            if found.is_empty() {
+                let why = self.facts.left_out[before..].first().cloned().unwrap_or("it has no Proverb form".into());
+                self.facts.wrong.push(format!("{whole}\t{why}"));
+            }
+            self.facts.functions.extend(found);
         }
         self.needs_on_traits();
         while let Some(t) = self.queue.pop_front() {
@@ -354,8 +363,12 @@ impl<'tcx> Reader<'tcx> {
             ty::Tuple(xs) if xs.is_empty() => Form::Unit,
             ty::Tuple(xs) => Form::Tuple(xs.iter().map(|x| self.form(x)).collect::<Answer<_>>()?),
             ty::Ref(r, x, m) => match x.kind() {
-                ty::Str if m.is_not() => Form::Text { bytes: false, key: self.key(*r) },
-                ty::Slice(e) if m.is_not() && *e == self.tcx.types.u8 => Form::Text { bytes: true, key: self.key(*r) },
+                ty::Str if m.is_not() => Form::Text { of: None, key: self.key(*r), exclusive: false },
+                // one that Rust lends for longer than a call has no form
+                ty::Slice(e) if e.is_integral() && (m.is_not() || self.key(*r).is_none()) => match self.form(*e)? {
+                    Form::Scalar(t, c) => Form::Text { of: Some((t, c)), key: self.key(*r), exclusive: m.is_mut() },
+                    _ => return Err(format!("the type `{t}`")),
+                },
                 _ if m.is_not() && (x.is_numeric() || x.is_bool() || x.is_char()) => Form::Copied(Box::new(self.form(*x)?)),
                 ty::Adt(..) => match self.form(*x)? {
                     Form::Own { name, keys, rust } => {
@@ -642,7 +655,7 @@ impl<'tcx> Reader<'tcx> {
                 if self.associated(id, t)? != self.tcx.types.str_ {
                     return None;
                 }
-                (format!("<{rust} as std::ops::Deref>::deref"), Form::Text { bytes: false, key: None }, Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, tcx.types.str_))
+                (format!("<{rust} as std::ops::Deref>::deref"), Form::Text { of: None, key: None, exclusive: false }, Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, tcx.types.str_))
             }
         };
         let by = if lent { Ty::new_mut_ref(tcx, tcx.lifetimes.re_erased, t) } else { Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, t) };

@@ -1,7 +1,7 @@
 //! The two sides of the bridge: `shim.rs` in Rust, and a Proverb package.
 use crate::facts::{Arg, Callback, Facts, Function, Method};
-use crate::form::{Form, Lang, Wire, applied, fresh};
-use std::collections::BTreeMap;
+use crate::form::{Element, Form, Lang, Wire, applied, fresh, helper, lent, slice};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -114,6 +114,7 @@ impl{declared} {of} {{
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
+    out.slices(facts);
     // a trait that the program names only for its methods
     for name in &facts.traits {
         out.traits.entry(name.clone()).or_insert_with(|| format!("pub trait {name} {{}}\n\n"));
@@ -146,6 +147,9 @@ impl{declared} {of} {{
     let suspend = |text: &str| if text.contains("&mut Suspend") { "use std::thread::Suspend;\n" } else { "" };
     files.insert("src/lib.prvb".into(), {
         let mut api = API.to_string();
+        if !out.api.contains("c_void") {
+            api = api.replace("use std::ffi::c_void;\n", "");
+        }
         for name in ["RefMut", "Ref"] {
             if ![" ", "<", "("].iter().any(|before| out.api.contains(&format!("{before}{name}<"))) {
                 api = api.replace(&format!(", {name}}}"), "}").replace(&format!(", {name},"), ",");
@@ -188,6 +192,53 @@ fn declare(keys: &[String]) -> String {
 }
 
 impl Out {
+    /// What the slices that cross need, for each type of element. Text has
+    /// the address of bytes.
+    fn slices(&mut self, facts: &Facts) {
+        let mut all: BTreeSet<Element> = BTreeSet::from([("u8", "uint8_t")]);
+        let functions = facts.handles.iter().flat_map(|h| &h.functions).chain(&facts.functions);
+        for f in functions.chain(facts.mirrors.iter().flat_map(|m| &m.1)) {
+            let params = f.args.iter().filter_map(|a| if let Arg::Plain(p) = a { Some(&p.form) } else { None });
+            for wire in params.chain([&f.ret]).flat_map(Form::wires) {
+                if let Wire::Slice(of) = wire {
+                    all.insert(of);
+                }
+            }
+        }
+        for of in all {
+            let (t, c) = of;
+            let name = helper(Some(of));
+            let _ = write!(self.header, "typedef struct Slice_{t} {{ const {c} *ptr; size_t len; }} Slice_{t};
+Slice_{t} {name}_view({c} *p, size_t n);
+{c} *{name}_ptr(const {c} *s, size_t n);
+{c} *no_{name}(void);
+");
+            let _ = write!(self.imports, "    pub trusted \"the same address and length\"
+    fn {name}_view(p: Ptr<{t}>, n: usize) -> &[{t}];
+    pub trusted \"the address\"
+    fn {name}_ptr(s: &[{t}]) -> Ptr<{t}>;
+    pub trusted \"an address that nothing reads\"
+    fn no_{name}() -> Ptr<{t}>;
+");
+            let _ = write!(self.rust, "#[unsafe(no_mangle)]
+pub extern \"C\" fn {name}_view(p: *mut {t}, n: usize) -> View<{t}> {{ View {{ ptr: p, len: n }} }}
+#[unsafe(no_mangle)]
+pub extern \"C\" fn {name}_ptr(p: *mut {t}, _: usize) -> *mut {t} {{ p }}
+#[unsafe(no_mangle)]
+pub extern \"C\" fn no_{name}() -> *mut {t} {{ std::ptr::dangling_mut::<{t}>() }}
+");
+            let name = (lent(Some(of)), name);
+            let _ = write!(self.api, "
+// Elements that Rust lends, as a value.
+#[derive(Copy)]
+pub struct {0}<k: Lifetime> {{ ptr: Ptr<{t}>, len: usize }}
+impl<k: Lifetime> {0}<k> {{
+    pub fn get(&self) -> &[{t}] needs(&Alive<k>) {{ raw::{1}_view(self.ptr, self.len) }}
+}}
+", name.0, name.1);
+        }
+    }
+
     fn function(&mut self, f: &Function, on: Option<(&str, &[String], bool)>) -> String {
         let (_, own, through) = on.unwrap_or(("", &[], false));
         // the second one of a pair calls the same function of the shim
@@ -224,7 +275,7 @@ impl Out {
                         }
                     } else {
                         let of = match &p.form {
-                            Form::Text { bytes, .. } => Some(if *bytes { "[u8]".to_string() } else { "str".into() }),
+                            Form::Text { of, .. } => Some(slice(*of)),
                             Form::Lent { name, keys, .. } => Some(applied(name, keys)),
                             _ => None,
                         };
@@ -244,12 +295,13 @@ impl Out {
                             }
                         }
                     };
-                    if let Form::Text { bytes, .. } = &p.form {
+                    if let Form::Text { of, exclusive, .. } = &p.form {
                         // a slice is a pointer and a length there already
-                        raw.push(format!("{name}: &{}", if *bytes { "[u8]" } else { "str" }));
-                        c.push(format!("const {} *{name}, size_t {name}_len", if *bytes { "uint8_t" } else { "char" }));
-                        rust.push(format!("{name}: *mut u8, {name}_len: usize"));
-                        calls.push(format!("&{value}"));
+                        let by = if *exclusive { "&mut " } else { "&" };
+                        raw.push(format!("{name}: {by}{}", slice(*of)));
+                        c.push(format!("{}{} *{name}, size_t {name}_len", if *exclusive { "" } else { "const " }, of.map_or("char", |of| of.1)));
+                        rust.push(format!("{name}: {}, {name}_len: usize", p.form.wires()[0].rust()));
+                        calls.push(format!("{by}{value}"));
                         given.push(p.form.lift(Lang::Rust, &[name.clone(), format!("{name}_len")]));
                         continue;
                     }
@@ -327,7 +379,9 @@ impl Out {
             }
         };
         let _ = writeln!(self.header, "{c_ret} {shim}({});", if c.is_empty() { "void".into() } else { c.join(", ") });
-        let _ = writeln!(self.imports, "    pub trusted \"{}\"\n    fn {}({}){raw_ret} needs({});", trusted.replace('"', "'"), applied(&shim, &raw_generics), raw.join(", "), needs.join(", "));
+        // what a callback may lend is listed as the callback lists it
+        let raw_needs = if raw.iter().any(|r| r.contains("extern fn")) { needs.join(", ").replace("&Rust", EACH) } else { needs.join(", ") };
+        let _ = writeln!(self.imports, "    pub trusted \"{}\"\n    fn {}({}){raw_ret} needs({raw_needs});", trusted.replace('"', "'"), applied(&shim, &raw_generics), raw.join(", "));
         let give = match wires.len() {
             0 => String::new(),
             1 => "a0".into(),
@@ -346,7 +400,7 @@ impl Out {
         );
         let ret = match &f.ret {
             Form::Unit => String::new(),
-            Form::Text { bytes, key: None } => format!(" -> &{}", if *bytes { "[u8]" } else { "str" }),
+            Form::Text { of, key: None, .. } => format!(" -> &{}", slice(*of)),
             _ => format!(" -> {}", through_ret.proverb()),
         };
         let call = format!("raw::{shim}({})", calls.join(", "));
@@ -381,19 +435,19 @@ impl Out {
             let (p_types, c_types, r_types) = wire_types(m);
             let ps: Vec<_> = p_types.iter().enumerate().map(|(i, t)| format!("p{i}: {t}")).collect();
             let uses: Vec<_> = m.params.iter().enumerate().map(|(i, p)| format!("{}p{i}", if p.mode == "&" { "&" } else { "" })).collect();
-            let _ = writeln!(methods, "    fn {}({by}self{}){};", m.name, more(&ps), ret(m.ret.proverb()));
+            let _ = writeln!(methods, "    fn {}({by}self{}){} needs(&Rust);", m.name, more(&ps), ret(m.ret.proverb()));
             let tramp = format!("call_{}_{}", call.of.to_lowercase(), m.name);
             // one that takes `&self` is called through `&`, whatever the others do
             let _ = c_types;
-            raw.push(format!("{f}: extern fn({by}{g}{}){}", more(&p_types), ret(m.ret.proverb())));
-            let c_ret = m.ret.wires().first().map_or("void", |w| w.c());
+            raw.push(format!("{f}: extern fn({by}{g}{}){} needs({EACH})", more(&p_types), ret(m.ret.proverb())));
+            let c_ret = m.ret.wires().first().map_or("void".into(), |w| w.c());
             c.push(format!("{c_ret} (*{f})({}void *{})", if m.exclusive { "" } else { "const " }, more(&c_types)));
-            rust.push(format!("{f}: extern \"C\" fn(*mut c_void{}){}", more(&r_types), ret(m.ret.wires().first().map_or("()", |w| w.rust()).into())));
+            rust.push(format!("{f}: extern \"C\" fn(*mut c_void{}){}", more(&r_types), ret(m.ret.wires().first().map_or("()".into(), |w| w.rust()))));
             calls.push(tramp.clone());
             self.traits.insert(
                 format!("{}~{}", call.of, m.name),
                 format!(
-                    "extern fn {tramp}<C: {} + Closed>(c: {by}C{}){} {{ c.{}({}) }}\n\n",
+                    "extern fn {tramp}<C: {} + Closed>(c: {by}C{}){} needs({EACH}) {{ c.{}({}) }}\n\n",
                     call.of,
                     more(&ps),
                     ret(m.ret.proverb()),
@@ -438,16 +492,16 @@ fn wire_types(m: &Method) -> (Vec<String>, Vec<String>, Vec<String>) {
     let (mut p, mut c, mut r) = (vec![], vec![], vec![]);
     for x in &m.params {
         match &x.form {
-            Form::Text { bytes, .. } => {
-                p.push(if *bytes { "&[u8]".into() } else { "&str".to_string() });
-                c.push(if *bytes { "const uint8_t *, size_t".into() } else { "const char *, size_t".to_string() });
-                r.push("*const u8, usize".into());
+            Form::Text { of, .. } => {
+                p.push(format!("&{}", slice(*of)));
+                c.push(format!("const {} *, size_t", of.map_or("char", |of| of.1)));
+                r.push(format!("*const {}, usize", of.map_or("u8", |of| of.0)));
             }
             f => {
                 let w: Wire = f.wires()[0];
                 p.push(f.proverb());
-                c.push(w.c().into());
-                r.push(w.rust().into());
+                c.push(w.c());
+                r.push(w.rust());
             }
         }
     }
@@ -457,8 +511,8 @@ fn wire_types(m: &Method) -> (Vec<String>, Vec<String>, Vec<String>) {
 fn rust_type(f: &Form) -> String {
     match f {
         Form::Unit => "()".into(),
-        Form::Text { bytes, .. } => if *bytes { "&[u8]".into() } else { "&str".into() },
-        f => f.wires()[0].rust().into(),
+        Form::Text { of, .. } => format!("&{}", slice(*of)),
+        f => f.wires()[0].rust(),
     }
 }
 
@@ -470,7 +524,7 @@ fn rename(f: &Form, from: &str) -> Form {
     let to = |k: &Option<String>| k.as_ref().map(|k| if k == from { "k0".to_string() } else { k.clone() });
     let all = |ks: &[String]| ks.iter().map(|k| if k == from { "k0".to_string() } else { k.clone() }).collect::<Vec<_>>();
     match f {
-        Form::Text { bytes, key } => Form::Text { bytes: *bytes, key: to(key) },
+        Form::Text { of, key, exclusive } => Form::Text { of: *of, key: to(key), exclusive: *exclusive },
         Form::Own { name, keys, rust } => Form::Own { name: name.clone(), keys: all(keys), rust: rust.clone() },
         Form::Lent { name, keys, rust, key, exclusive } => {
             Form::Lent { name: name.clone(), keys: all(keys), rust: rust.clone(), key: to(key), exclusive: *exclusive }
@@ -493,6 +547,9 @@ fn bind(form: &Form, lang: Lang, value: &str, names: &[String], n: &mut usize) -
     }
 }
 
+/// `&Rust` one by one: C code can lend only roots.
+const EACH: &str = "&Abort, &Heap, &Globals, &Spawn, &Deadlock";
+
 const MADE: &str = "// Printed by the Proverb compiler from what rustc says. Do not edit.\n";
 
 const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
@@ -502,21 +559,15 @@ use std::ffi::c_void;
 unsafe fn super_text(p: *mut u8, n: usize) -> &'static str {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n)) }
 }
-unsafe fn super_bytes(p: *mut u8, n: usize) -> &'static [u8] {
+unsafe fn super_slice<T>(p: *mut T, n: usize) -> &'static [T] {
     unsafe { std::slice::from_raw_parts(p, n) }
 }
 #[repr(C)]
-pub struct View { ptr: *mut u8, len: usize }
+pub struct View<T> { ptr: *mut T, len: usize }
 #[unsafe(no_mangle)]
-pub extern \"C\" fn str_view(p: *mut u8, n: usize) -> View { View { ptr: p, len: n } }
-#[unsafe(no_mangle)]
-pub extern \"C\" fn bytes_view(p: *mut u8, n: usize) -> View { View { ptr: p, len: n } }
+pub extern \"C\" fn str_view(p: *mut u8, n: usize) -> View<u8> { View { ptr: p, len: n } }
 #[unsafe(no_mangle)]
 pub extern \"C\" fn str_ptr(p: *mut u8, _: usize) -> *mut u8 { p }
-#[unsafe(no_mangle)]
-pub extern \"C\" fn bytes_ptr(p: *mut u8, _: usize) -> *mut u8 { p }
-#[unsafe(no_mangle)]
-pub extern \"C\" fn no_bytes() -> *mut u8 { std::ptr::dangling_mut::<u8>() }
 #[unsafe(no_mangle)]
 pub extern \"C\" fn no_value() -> *mut c_void { std::ptr::dangling_mut::<u8>().cast() }
 ";
@@ -556,12 +607,8 @@ const HEADER: &str = "// Printed by the Proverb compiler. Do not edit.
 #include <stddef.h>
 #include <stdint.h>
 typedef struct Str { const char *ptr; size_t len; } Str;
-typedef struct Slice_u8 { const uint8_t *ptr; size_t len; } Slice_u8;
 Str str_view(uint8_t *p, size_t n);
-Slice_u8 bytes_view(uint8_t *p, size_t n);
 uint8_t *str_ptr(const char *s, size_t n);
-uint8_t *bytes_ptr(const uint8_t *s, size_t n);
-uint8_t *no_bytes(void);
 void *no_value(void);
 ";
 
@@ -572,14 +619,8 @@ use std::mem::Ptr;
 import c \"shim.h\" {
     pub trusted \"the same address and length\"
     fn str_view(p: Ptr<u8>, n: usize) -> &str;
-    pub trusted \"the same address and length\"
-    fn bytes_view(p: Ptr<u8>, n: usize) -> &[u8];
     pub trusted \"the address\"
     fn str_ptr(s: &str) -> Ptr<u8>;
-    pub trusted \"the address\"
-    fn bytes_ptr(s: &[u8]) -> Ptr<u8>;
-    pub trusted \"an address that nothing reads\"
-    fn no_bytes() -> Ptr<u8>;
     pub trusted \"an address that nothing reads\"
     fn no_value() -> Ptr<c_void>;
 ";
@@ -601,13 +642,6 @@ pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
 pub struct Str<k: Lifetime> { ptr: Ptr<u8>, len: usize }
 impl<k: Lifetime> Str<k> {
     pub fn get(&self) -> &str needs(&Alive<k>) { raw::str_view(self.ptr, self.len) }
-}
-
-// Bytes that Rust lends, as a value.
-#[derive(Copy)]
-pub struct Bytes<k: Lifetime> { ptr: Ptr<u8>, len: usize }
-impl<k: Lifetime> Bytes<k> {
-    pub fn get(&self) -> &[u8] needs(&Alive<k>) { raw::bytes_view(self.ptr, self.len) }
 }
 
 ";
