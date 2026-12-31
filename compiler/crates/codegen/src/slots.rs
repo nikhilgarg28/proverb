@@ -12,6 +12,7 @@ pub struct Plan {
 enum Edit {
     Keep,
     Omit,
+    Empty(LocalId),
     Write(Box<Stmt>),
 }
 
@@ -20,7 +21,7 @@ static SKIP: Stmt = Stmt::Block(vec![]);
 impl Plan {
     pub fn statement<'a>(&'a self, f: &'a Function, id: StmtId) -> &'a Stmt {
         match self.edits.get(id.0) {
-            Some(Edit::Omit) => &SKIP,
+            Some(Edit::Omit | Edit::Empty(_)) => &SKIP,
             Some(Edit::Write(s)) => s,
             _ => &f.statements[id.0],
         }
@@ -29,6 +30,14 @@ impl Plan {
     /// A temporary whose only assignment and only read both disappeared.
     pub fn unused(&self, i: usize) -> bool {
         self.unused.get(i).copied().unwrap_or(false)
+    }
+
+    /// An empty local which still flows by value, e.g. into a return.
+    pub fn empty_value(&self, id: StmtId) -> Option<LocalId> {
+        match self.edits.get(id.0) {
+            Some(Edit::Empty(x)) => Some(*x),
+            _ => None,
+        }
     }
 
     fn omit(&mut self, id: StmtId) {
@@ -95,6 +104,30 @@ impl Plan {
                 }
             }
         }
+        // C needs to distinguish a whole indeterminate aggregate from
+        // storage that is only borrowed or indexed. Reuse the counts.
+        reads.fill(0);
+        for i in 0..f.statements.len() {
+            plan.statement(f, StmtId(i)).for_each_operand(|o| {
+                if let Operand::Read(q) = o
+                    && let Some(x) = q.as_local()
+                {
+                    reads[x.0] += 1;
+                }
+            });
+        }
+        for (edit, s) in plan.edits.iter_mut().zip(&f.statements) {
+            if matches!(edit, Edit::Omit)
+                && let Stmt::Assign(
+                    dst,
+                    Value::Enum(..) | Value::Array(_) | Value::ArrayRepeat(_) | Value::Use(_),
+                ) = s
+                && let Some(x) = dst.as_local()
+                && reads[x.0] != 0
+            {
+                *edit = Edit::Empty(x);
+            }
+        }
         plan
     }
 
@@ -154,6 +187,7 @@ impl Plan {
                     && let Edit::Write(write) = &self.edits[prev.0]
                     && let Stmt::Assign(field, value) = &**write
                     && field.root == src.root
+                    && field.path.len() == 1
                 {
                     let to = dst.clone().then(field.path[0]);
                     let write = Stmt::Assign(to, value.clone());

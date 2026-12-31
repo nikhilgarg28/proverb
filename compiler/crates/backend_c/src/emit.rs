@@ -483,6 +483,16 @@ impl Emit<'_> {
         }
     }
     fn stmt(&mut self, id: StmtId) {
+        // A returned empty aggregate still needs a C value. An empty
+        // output constraint gives GCC and Clang arbitrary object bytes
+        // without generating a store or reading an uninitialized local.
+        if let Some(x) = self.slots.empty_value(id)
+            && !self.p.zero_sized(self.f.locals[x.0].ty)
+        {
+            self.line("#if defined(__GNUC__) || defined(__clang__)");
+            self.line(format!(r#"__asm__("" : "=m"(pv_l{}));"#, x.0));
+            self.line("#endif");
+        }
         let s = self.slots.statement(self.f, id);
         match s {
             Stmt::Block(ss) => {

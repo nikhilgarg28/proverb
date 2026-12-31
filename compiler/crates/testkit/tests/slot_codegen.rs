@@ -168,20 +168,11 @@ fn a_tag_is_stored_even_when_its_payload_is_empty() {
 
 #[test]
 fn replace_preserves_a_live_old_payload() {
-    let source = "
-use std::heap::Slot;
-use std::mem::replace;
-fn main() -> u32 {
-    let mut s: Slot<u32> = Slot::Init(17);
-    let old = replace(&mut s, Slot::Init(25));
-    let x = match old { Slot::Init(v) => v, Slot::Uninit => unreachable(_) };
-    let y = match s { Slot::Init(v) => v, Slot::Uninit => unreachable(_) };
-    x.wrapping_add(y)
-}";
+    let source = include_str!("source-runs/union-match-proof.prvb");
     for optimize in [false, true] {
         let ir = kernel(source, optimize);
         let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
-        let harness = "\nint main(void) { return probe() != 42; }\n";
+        let harness = "\nint main(void) { return probe() != 7; }\n";
         assert_eq!(
             proverb_testkit::run_c(&(c + harness), optimize, true).unwrap(),
             ""
