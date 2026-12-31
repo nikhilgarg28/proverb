@@ -1,7 +1,9 @@
 # 212. Proposed: spare values, small tags and the order of fields (RFC 0212)
 
 **Every rule in this chapter is from
-[RFC 0212](../design/rfcs/0212-spare-values.md), which the owner accepted on 2026-12-30. None is built.** It
+[RFC 0212](../design/rfcs/0212-spare-values.md), which the owner accepted on 2026-12-30, and [RFC 0219](../design/rfcs/0219-niches-from-proofs.md) (proposed)
+changes `layout.spare` and has `layout.spare.read` in the place of `layout.spare.declare` and
+`layout.spare.param`. None is built.** It
 builds on `mach.value.size` in [chapter 82](82-proposed-machine-model.md),
 which it revises. The plan for the build is
 [spare-values-build](../issues/spare-values-build.md).
@@ -29,51 +31,97 @@ at one offset, with a count of spare values:
 | `char` | itself | the 2^32 - 0x110000 above the last character. The surrogates do not count |
 | `Ptr<T>`, a function pointer, `Static<T>` | the address | 1, null |
 | `Static<[T]>`, `Static<str>`, a reference to a slice or a text | the address in it | 1, null |
-| an integer, a float | | none |
+| an integer, a float | | none, but a field of a struct may have some (`layout.spare.read`) |
 | an array with elements | that of element 0 | those of the element type |
-| a struct, a tuple | that of one field, by `layout.order` | those of the field, or those declared (`layout.spare.declare`) |
+| a struct, a tuple | that of one field, by `layout.order` | those of the field |
 | an enum | `layout.enum`, `layout.enum.spare` | what the enum leaves |
 | a union, a trait value, a `StaticMut<T>`, a type without bytes | | none |
 
-r[layout.spare.declare]
-`#[spare(f = r)]` before a struct, at most once, declares values of its field
-`f` that no value of the struct has. `f` has an integer type, and `r` is one
-constant of that type or a range of them, `a..=b`, `a..b`, `a..` or `..=b`,
-that mentions no parameter of the struct. A field of a tuple struct is named
-by its position, as in `#[spare(0 = 5)]`.
-It holds at least one value and not every value of the type. The struct is
-accepted only if it is proved, for every value `s` of the struct, that `s.f`
-is not in `r`. The proof is found as for a hole `_`, with the struct's proof
-fields as facts. The field `f` then has as many spare values as `r` has
-values. The declaration never changes the size of the struct itself, only perhaps
-the order of its fields, and it may stand beside a `repr`. In a `spec mod` it
-is on the spec's struct if that lists `f`, and otherwise on the
-implementation's. Without it a proof field gives no spare values.
+While a value is lent with `&`, no thread changes its bytes
+(`types.borrow.still`), so reading the variant of an enum never meets a write.
+A rule that exempts a type from this, such as an atomic number stored in place,
+has to give that type no spare values, whatever it holds. A type around it then
+uses its other fields only.
+
+r[layout.spare.read]
+A field `f` of a struct gets spare values from the
+struct's proof fields, also where the struct has a `repr`. A component of a
+tuple or of a variant gets none this way. The declared type of `f` is an
+integer type, or a type parameter whose argument is one. A proof field whose
+type is written `@(P)` is read as it is written, and nothing is unfolded or
+searched for. Parentheses never matter, an alias, or an associated
+type that is known where the struct is declared, is the type that it stands for, and a member is meant however its path is written.
+
+- `A && B` is read as `A` and as `B`, and a chain of comparisons
+  (`ops.compare.chain`) as its comparisons.
+- A comparison of `f` with a bound, on either side, by `<`, `<=`, `>`, `>=`,
+  `==`, `===`, `!=` or `!==`, rules out the values of `f`'s type for which it
+  is false. `!C`, for one such comparison `C`, rules out those for which
+  `C` is true.
+- Anything else rules out nothing.
+
+A *bound* is one of these, and nothing else is one:
+
+- an integer literal, or a byte character such as `b'0'`;
+- a constant (`const.item`) whose declared type is an integer type, if its path
+  neither names nor leaves out a type parameter or a logical parameter of the
+  struct, also not by `Self`;
+- a const parameter of the struct whose type is an integer type;
+- `-` before a bound, and `+`, `-`, `*`, `/`, `%` or `<<` between two bounds;
+- `T::zero_value()` of `std::num::Zeroable`, where `T` is the declared type of `f`. It is 0.
+
+Each operator in a bound means what it means in the proposition. There nothing
+overflows, `a / 0` is 0 (`logic.ops.total`), and on `Nat`, the model of the
+unsigned types, `5 - 10` is 0. Only the results are compared as integers. A bound may lie outside the type
+of `f`. If its absolute value, or that of a part of it, is over 2^128, the
+comparison is not read. Neither is it if a shift in the bound is by more than
+128, whatever is shifted, so no such shift is computed. While a const parameter
+named in a comparison that is read, or the argument for the type of `f`, is
+not known, the spare values of `f` aren't either. The record that shared code
+gets of a type says which integer type it is, if any.
+
+No logical argument and no hidden type of a trait value has a part in this,
+so `gen.any.layout` stays as it is. A struct needs the constants that stand in
+its bounds (`const.eval.order`), also in one that is over the limit.
+
+The spare values of `f` are the longest run of consecutive values that are
+ruled out by some comparison, where the type's smallest value follows its
+largest. Of runs of equal length it is the one that starts with the smallest
+number. If every value is ruled out, `f` has none.
 
 ```
-#[spare(nanos = 1_000_000_000..)]
 struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }   // Option<Nanos> has 4 bytes
-
-#[spare(n = 2)]
-struct Even { n: u32, h: @(n % 2 === 0) }                   // reject: 2 is even
+struct Digit { d: u8, ok: @(48 <= d <= 57) }                // 246 spare values: 58 to 255, and 0 to 47
+struct Even { n: u32, even: @(n % 2 === 0), odd: @(n != 1) }    // one, by `odd`
+struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logical
 ```
 
-r[layout.spare.param]
-The field `f` of `layout.spare.declare` may have a type parameter `T` as its
-type, and `r` is then a literal or a range of literals. The declaration
-is checked once, where the struct is declared, for each integer type that is
-known there to meet `T`'s bounds for every choice of the struct's other
-parameters: `r` must be in the type, and the proof is found with that type
-for `T` and the other parameters unknown. The declaration counts where the
-argument for `T` is one of the types that were checked, and says nothing at
-any other argument, such as an integer type that meets the bounds only by an
-`impl` for one choice of another parameter. In generic code, whether it
-counts is not known.
+r[core.check.spare]
+A struct declaration in the core lists *conditions* for
+its fields of an integer type. A condition is one of `<`, `<=`, `>`, `>=`, `=`
+and `!=`, and a bound. The elaborator lists one for each comparison that
+`layout.spare.read` reads, with the opposite sign for `!C`. The bound is the
+expression as it was written. A constant without parameters stands in it as its
+value. Any other constant, also one that a trait has for a known type, stands
+in it by name with its arguments (`core.syntax.const.item`).
 
-```
-#[spare(value = 0)]
-pub struct NonZero<T: Copy + Zeroable> { value: T, nonzero: @(!(value === T::zero_value())) }
-```
+With each condition comes a proof that the field meets it in every value of the
+struct, where both sides are compared as integers. The kernel checks these
+proofs with the declaration. For a field whose type is a type parameter, there
+is a list for each integer type that meets the parameter's bounds, and the one
+for the argument counts. With any other argument there is none.
+
+The kernel works out the spare values itself, from the same term that the proof
+is about. A value of the field's type is
+ruled out if it fails a condition, and the run is chosen as in
+`layout.spare.read`. At arguments for which a bound is over the limit
+of that rule, its condition is ignored. A field of an integer type without conditions
+has no spare values, and a field of any other type has those of its type.
+
+So a wrong list can give a type another size than `layout.spare.read` says, but
+no value of the struct is ever a spare one. A layout that depends on a constant
+that stands by name is not known until the table of `core.check.const.value`
+has its value.
 
 ## The order of fields
 
