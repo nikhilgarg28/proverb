@@ -68,13 +68,13 @@ What the owner chose, and what follows from calling the design ready:
 | How `finish` works | PR 994's conversion and one rule for `Slot`, not the special rule of PR 233 |
 | What is partial | The value, not one permission per field (PR 258) |
 | A `Vec`'s spare space | Part of this work, as the last library step |
-| Whether `Filling` owns its array or borrows slots | Not answered. It owns the array in Step 7; Step 8 may add a borrowing form over the same proofs |
+| Whether `Filling` owns its array or borrows slots | Not answered. It owns the array in piece G; H may add a borrowing form over the same proofs |
 
 ## Do not change
 
 - `Slot`'s two variants, `Grant`, and the rest of main's heap. The heap needs no
   new permission: `Grant<Partial<T>, ..>` describes a partly built object.
-- The trusted core. Step 6 adds one trusted function to `std`, and no conversion rule. Do not port the special
+- The trusted core, but for piece C, which RFC 0216 asks for: two layouts known to be equal. Piece B adds one trusted function to `std`, and no conversion rule. Do not port the special
   `finish` of PR 233, its `Fullness` relation or its heap code.
 - PR 994's own rules. If one of them stands in the way, stop and say so there.
 - The files that the work on proofs about arrays changes: `core/src/proof_kernel*`,
@@ -95,7 +95,7 @@ it, and do not merge it.
 | `issues/partial-milestones.md`, `litmus-packages` and `elab/tests` on partial values | The list of cases to cover, and the tests |
 | Its commits "Skip stores and repeats of empty untagged constructors" and `a4432de1f` | How the native backends skip `Uninit` and drop needless copies |
 | `perf/runtime/candidates/slot-array.prvb`, `zero-array.prvb`, `compare_slot_array.py`, `SLOTS.md` | The measurement method, and controls |
-| `lean/Proverb/Partial.lean` | A source of statements for Step 6 only |
+| `lean/Proverb/Partial.lean` | A source of statements for piece B only |
 
 PR 230 has the older design text (its RFC numbers 0075 to 0077 are taken by
 others now). PR 258's Corp experiment is not used.
@@ -169,7 +169,7 @@ Waits for: Steps 2 and 3, and the accepted RFC.
 May be two pull requests: `Slot`'s methods first, then the trait and the derive.
 In this step `finish` of a struct moves its fields, which needs nothing from
 PR 994. `Partible` gets all members of `partial.trait` but `converts`, which needs
-`reinterprets` and comes with Step 6. Cover generic and nested structs. A tuple is one
+`reinterprets` and comes with piece D. Cover generic and nested structs. A tuple is one
 slot, and a struct with a field that can be named in fewer places than the struct is
 refused (`partial.derive.reject`). A trait whose associated type nests (`Partible` for
 an array of arrays) is not supported on main today: fix that or report what it takes.
@@ -178,58 +178,135 @@ Checked by: the ported cases of PR 233; `finish` with one slot unwritten, which 
 rejected with an error that names the field; and a helper that takes
 `&mut PointPartial` and promises which fields it filled.
 
-### Step 6. The trusted fact about `Slot`
+### Steps 6 to 8, in pieces
 
-Waits for: PR 994, and the accepted RFC.
+Rewritten on 2026-12-31 after trials on the branch of PR 994 at `ff001a3ab4`
+([programs and results](../spikes/partial-values/README.md)). Most of what these
+steps need works there: a trusted function in `std` can give proofs of
+`reinterprets`, and slots, `repr(C)` structs, arrays of any length and slices
+convert, by value and borrowed. A viewed slice keeps its count.
 
-The one step that adds something trusted: the erased function
-`slot_image` in `std::partial`, as `partial.slot.convert` of RFC 0216 writes it. The
-core gets no conversion rule. `never_wraps` in
-`std/sync/counting.prvb` is the model for such a function. PR 994 has a
-[list of what this needs](https://github.com/nikhilgarg28/proverb/pull/994#pullrequestreview-6567403609)
-(its items 4 to 8, and finding 2). By value, this step needs items 4, 6 and 8 and finding 2. If PR 994 turns out not to take proofs from such a
-function, stop and say so. First the statement
-and its proof in Lean, then the function. A `Slot<T>` known to be `Init(x)` converts to `x`; `x` always
-converts to `Init(x)`. The compiler must also know that `Slot<T>` and `T` have the
-same size and alignment for a generic `T`, and that a derived partial struct has
-the field order of its original.
+| Piece | Waits for | Can run beside |
+|---|---|---|
+| A. The layout of a slot | nothing: start now | all |
+| B. `slot_image` | PR 994 on `main` | A, C, H1 |
+| C. The layout of a derived partial struct | PR 994, and PR 1132 for the derive | A, B, H1 |
+| D. `finish` for structs | A, B, C, PR 1132 | E, F |
+| E. `finish` for arrays and slices, and `[T::uninit(); N]` | A, B | C, D, F |
+| F. `finish_box` | B, and the change of PR 994's "What comes later" for `Box` | D, E |
+| G. `Filling<T, N>` | E, and the answer on `forget_empty` | F, H1 |
+| H1. `Vec::reserve` | nothing: start now | all |
+| H2. `Vec::spare` | B, E, H1, and a decision below | F, G |
 
-Checked by: Lean against Rust on accepted and rejected programs
-(`diff-programs`); rejections for an `Uninit` slot, for `&mut T` to
-`&mut Partial<T>`, and for two structs with other field orders; and an
-adversarial review by an agent that did not write it, before it is ready.
+Three things that every piece meets:
 
-### Step 7. Arrays, borrows and boxes without a loop
+- `_` doesn't replace a slot by `Init(v)` inside `reinterprets`. Use `subst`, as
+  `full_image` does in the trials.
+- The rule for the fields of a struct runs only on the condition of a call. A `let`,
+  a `gives` or a `logic fn` with the same proposition is refused. Pass the claim
+  through an erased function that needs it and gives it back, as `show` does in
+  `struct-for-all-values`.
+- There is no function from every `Slot<T>` to `T`, so `map_array` and `map_slice`
+  can't make the finished array. Name the finished value and prove each element.
 
-Waits for: Steps 4, 5 and 6.
+#### A. The layout of a slot
 
-`finish` for `[Slot<T>; N]`, for `&` and `&mut` of a full partial value, and for
-`Box<Partial<T>>` in the same allocation. The `&mut` form waits for item 5 of the list
-in Step 6. The forms for slices, `&[Slot<T>]` and `&mut [Slot<T>]`, wait for item 7: a
-view of a slice that keeps its count. Without it `finish_mut` would divide the length
-of a `[Slot<[u8; 3]>]` by 3. Leave them out until then, and don't relax the check that
-refuses them. With them come run-time tests at `[u8; 3]` and `[(); 3]`. Change the struct `finish` of Step 5 to
-the conversion. Then `Filling<T, N>`, with `push` and `finish`.
+`partial.slot.layout`. For a `T` that is not known, prove in Lean, from the
+definitions of `Layout`, that `Slot<T>` and `T` have equal `layout_size` and
+`layout_align`, and that `layout_fits` carries over in both directions. Not that the
+layouts are the same term: `T` may be marked as a pointer, and its slot isn't. Then
+the same for a struct and an array whose parts have equal sizes and alignments. This
+needs no trust.
 
-Checked by: the generated code of each `finish` is empty, or a plain return; a
-drop test that counts destructors when filling stops halfway.
+Test: `slot-size.accept`, `slot-size.reject` and `open-layout-of-generic-slot`;
+a generic struct with a `T` field against the same with a `Slot<T>` field; and the
+Lean comparison of layouts.
 
-### Step 8. A `Vec`'s spare space
+#### B. `slot_image`
 
-Waits for: Step 7.
+`partial.slot.convert`: the one trusted function, in `std::partial`. First its
+statement and proof in Lean over PR 994's model, then the function and its row in
+`design/TRUST.md`.
 
-`v.reserve(n)` makes room and can fail like `push`. `v.spare()` lends the unused
-capacity as `&mut [Slot<T>]` and never allocates, and `commit(k)` keeps the first `k`,
-proved `Init` (`partial.spare`). Use the fact about the filled
-prefix that `Vec` keeps already, and share it with `Filling`.
+Test: the trials `finish-array` and `lend-slot` without their assumed facts; a slot
+that is `Uninit` or unknown is refused; `&mut T` as `&mut Slot<T>` is refused; Lean
+against Rust (`diff-programs`) on accepted and rejected programs; and an adversarial
+review by an agent that did not write it, before it is ready.
 
-Checked by: PR 233's rejected cases (no prefix, no empty suffix, no bound, another
-reservation's proof), and `Vec::extend_from_slice` written with it, against
-today's in the benchmark suite.
+#### C. The layout of a derived partial struct
+
+`partial.derive.layout`. PR 994 opens a struct only if its layout is fixed. The derive
+records that `SPartial` has the layout of `S`, and the checkers in Rust and Lean open
+the two without `repr(C)` for that pair only. This changes the core (`protection.rs`)
+and its Lean twin. Until then, D works for structs with `repr(C)`.
+
+Test: `open-struct-without-repr-c` with a derived partial struct passes, with a
+hand-written one it is refused (`lookalike.reject`); two different structs with one
+partial form each don't convert into each other; field offsets of both at run time.
+
+#### D. `finish` for structs
+
+`Partible` gets `converts`, and the derive writes it. `finish`, `open`, `finish_ref`,
+`open_ref` and `finish_mut` replace the moves of Step 5. `finish_mut` uses
+`view_mut_from`. Its premise `one`, that two values with one opened form are equal, is
+not found by `_` for a struct: prove it from `Partible::returns`.
+
+Test: `finish.accept` and `finish.reject`, `finish-borrowed`, `finish-empty`,
+`generic`, `nested`, `open-borrowed.reject`, a field with a destructor, and generated
+code without a copy beside the move.
+
+#### E. Arrays and slices, and `[T::uninit(); N]`
+
+`from_slots` of the trial `uninit-array` finishes the loop that builds
+`[T::uninit(); N]`. Then `finish` for `[Slot<T>; N]`, for `[Partial<T>; N]`, and the
+borrowed forms for arrays and slices. `Partible` for `[T; N]` needs
+`value(p, h)`: a map over an array that also gets the proof for each element. Write
+it beside `map_array` in `foundation::mem`, where `array_of` is visible.
+
+Test: `finish-array.accept` and `finish-array.reject`, `finish-slice`,
+`array-of-structs`, `repeat`; lengths 0, 1 and 4,096; at run time the counts of slices
+at `[u8; 3]` and `[(); 3]`, on all three backends; a write through
+`&mut [T]` that the owner sees as `Init`; and no loop in the generated `finish`.
+
+#### F. `finish_box`
+
+Refused today, since `coerce_cells` asks for `coerces`. It needs a form that takes
+the proof of `reinterprets` for each full cell. PR 994 lists the same for a `Box` or
+`Vec` of records, so build it once, there or here.
+
+Test: `finish-box.accept`, `open-box`; a box of an `Uninit` slot is refused; the
+address stays the same; the allocation is freed once, with the right size.
+
+#### G. `Filling<T, N>`
+
+`push` and `finish`, over the loop facts of
+[the comment on PR 1168](https://github.com/nikhilgarg28/proverb/pull/1168#issuecomment-8253002822).
+Letting go of one that is part full gives up an empty array, which is what
+`forget_empty` is for.
+
+Test: destructors counted when filling stops halfway, at 0, some and all elements; a
+`push` on a full one is refused.
+
+#### H. A `Vec`'s spare space
+
+H1 is `v.reserve(n)`, which can fail like `push`. It is ordinary library code.
+
+H2 is `spare`, `slots` and `commit(k)` (`partial.spare`).
+
+**To decide first:** the unused cells of a `Vec<T>` are empty cells of type `T`. The
+loan needs cells of type `Slot<T>` that hold `Uninit`. `slot_image` says nothing of
+`Uninit`, so it doesn't give this. Either a loop writes `Uninit` to each cell, which
+stores nothing but may leave an empty loop in debug builds, or a second trusted fact
+about empty cells is needed. Try the loop first.
+
+Test: `spare.accept`, `spare.reject`, `spare-left.reject`, `spare-not-ended.reject`;
+PR 233's rejected cases (no prefix, no empty suffix, no bound, another reservation's
+proof); and `Vec::extend_from_slice` written with it, against today's in the
+benchmark suite.
 
 ### Step 9. The final measurement
 
-Waits for: Step 7 for arrays, Step 8 for `Vec`.
+Waits for: Piece E for arrays, H2 for `Vec`.
 
 Write the Proverb kernels of Step 1 with slots, and add one that reads into a
 `Vec`'s spare space. Keep the zeroed versions as controls.
@@ -278,7 +355,8 @@ record the time to check:
 ## Order
 
 Steps 1, 2 and 3 can begin at once, side by side. Step 4 follows 2. Step 5 can
-begin as soon as the RFC is accepted, and 6 once PR 994 has landed.
+begin as soon as the RFC is accepted. Pieces A and H1 can begin now, and B and C once
+PR 994 has landed. After A and B, piece E gives most of the use for the least work.
 
 ## Log
 
@@ -287,3 +365,11 @@ begin as soon as the RFC is accepted, and 6 once PR 994 has landed.
 An audit compared PRs 230, 233 and 258 with main at `219220a77f` and PR 994 at
 `cb231702f4`. The owner then called the design ready for implementation and added
 the goal about arrays, the benchmark suite and the generated assembly.
+
+### 2026-12-31, project thread on `Partible` and partial values
+
+Steps 6 to 8 were tried on the branch of PR 994 at `ff001a3ab4` and split into
+pieces. Items 5, 6 and 7 of the list that this work had sent to PR 994 are built
+there: exclusive views from a starting value, element layouts by proof, and the
+count of a viewed slice. Item 8, two structs known to have one layout, is piece C.
+Records inside a `Box` are listed there as a later change, which piece F needs.
