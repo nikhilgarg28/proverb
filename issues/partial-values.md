@@ -289,7 +289,77 @@ Test: destructors counted when filling stops halfway, at 0, some and all element
 
 #### H. A `Vec`'s spare space
 
-H1 is `v.reserve(n)`, which can fail like `push`. It is ordinary library code.
+##### H1. The brief for `Vec::reserve`
+
+Ordinary library code in `std/vec.prvb` and `std/vec_impl.prvb`: no core change and
+nothing trusted. It touches the same files as PR 1168, so it starts after that one.
+
+```proverb-loose
+// How many more elements fit without allocating.
+pub logic fn room(self: Snap<Self>) -> Nat;
+
+// Makes room for `additional` more elements, or changes nothing if the
+// allocator has no room for them.
+pub fn reserve(&mut self, additional: usize) -> (r: Result<(), ()>)
+    needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
+    gives(
+        @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+        @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+        @(matches!(snap!(r), Ok(_)) ==> additional <= Self::room(snap!(final!(self)))),
+    );
+```
+
+- `room` is the private field `spare`, which `split` ties to the capacity. Without it
+  a caller learns nothing from `Ok`. H2 needs it too: `spare()` lends `room` slots.
+- `capacity` also promises `n === len(elems) + room`, in place of `len(elems) <= n`,
+  which follows from it.
+- The body is the start of `extend_from_slice`: refuse if `len + additional` is over
+  `usize::MAX`, else `reserve_to(end)`, which exists and promises `end <= c`. Turn that
+  into `room` through `split` and `counted`. Then let `extend_from_slice` call
+  `reserve`, so that the overflow check is written once.
+- "Changes nothing" on `Err` is about the elements and the block. `reserve_to` already
+  leaves the vector alone when the allocator refuses.
+- Leave `push` as it is. That a `push` with `room` can't fail is a useful promise, but
+  a separate change.
+
+Compare with [`Vec::try_reserve`](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.try_reserve)
+in Rust. The contract is meant to be the same: at least that many more, no work if they
+fit already, the elements kept on failure, and an error if the size overflows. Two
+differences to keep in mind:
+
+- A first `reserve(1)` gives a capacity of 1 here, since only `push` starts at 4. Rust
+  starts small elements at 4 or 8. Say in the pull request whether you change it; if
+  so, change `reserve_to`, so that `extend_from_slice` gets it too.
+- An element without bytes has a capacity of `usize::MAX` in both, so `reserve`
+  succeeds without an allocation until `len + additional` overflows.
+
+Tests, as run-time programs in `testkit/tests/source-runs` on all three backends:
+
+1. `reserve(10)` on an empty vector, then 10 pushes. `capacity()` doesn't change
+   between them, and an allocator that counts sees one allocation.
+2. `reserve` when the room is there: no allocation, the same capacity.
+3. `reserve(0)` on an empty vector: `Ok`, no allocation.
+4. `reserve` on a full vector of `Box`es keeps the elements in order, frees the old
+   block once, and drops no element.
+5. An allocator that refuses: `Err`, the elements and the capacity as before, and the
+   vector can still be read, popped and dropped.
+6. `reserve(usize::MAX)` on a vector with one element: `Err`, without a call to the
+   allocator. The same with a count whose size in bytes overflows, such as
+   `usize::MAX / 2` elements of `u32`.
+7. `()` elements: `reserve(1000)` is `Ok` without an allocation.
+8. 1,000 rounds of `reserve(1)` and `push`: at most 11 allocations, so growth doubles.
+
+Checked programs: one that proves `additional <= room` after `Ok`; one that claims it
+without looking at the result, which is refused; one that claims a changed element,
+which is refused.
+
+In the runtime benchmark suite: 1,000,000 pushes of a `u32` after one `reserve`,
+beside the same without it, and Rust's `try_reserve` followed by `push`. Record the
+three times. There is no target: `push` checks the capacity each time in both
+languages, so the gain is the copies that are not made. Also record the time to check
+`std/vec_impl.prvb` before and after.
+
+##### H2. The loan
 
 H2 is `spare`, `slots` and `commit(k)` (`partial.spare`).
 
