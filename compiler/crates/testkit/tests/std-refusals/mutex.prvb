@@ -38,8 +38,8 @@ fn waiting_shows_in_the_signature(a: &Mutex<u32>) {
     }
 }
 
-fn a_value_that_must_be_ended_is_not_dropped_with_its_lock() {
-    let _a = Mutex::new(Must {}); //~ error[P0311]
+fn a_value_that_must_be_ended_is_not_dropped_with_its_lock() { //~ error[P0311]
+    let _a = Mutex::new(Must {});
 }
 
 fn a_borrowed_mutex_is_not_opened_without_the_lock(a: &Mutex<u32>) {
