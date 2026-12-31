@@ -287,6 +287,18 @@ fn float_abi_limitation_is_reported_at_the_declaration() {
     success(w.run(&["check", "main.prvb"]));
 }
 
+/// The contract of `len` states `length(model!(v))` with the element's model
+/// function substituted, and proof search reads it as a goal does.
+#[test]
+fn a_length_of_elements_with_mixed_models_is_one_atom() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        include_str!("element-model-of-mixed-fields.prvb"),
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
 #[test]
 fn float_bit_conversions_preserve_nan_payloads_and_signed_zero() {
     let w = Workspace::new();
