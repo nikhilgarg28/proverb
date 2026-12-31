@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let mut x = 1u32; let c = x == 1; { let e = x.lend_mut(); let mut cur = None; if c { cur = Some(e); } match cur { Some(mut r) => { r.deref_mut() = 42; }, None => {} } } x }

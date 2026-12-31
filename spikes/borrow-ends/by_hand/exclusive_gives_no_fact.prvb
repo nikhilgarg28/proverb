@@ -1,0 +1,4 @@
+// expect: P0312
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let mut x = 1u32; using x.lend_mut() as mut r { r.deref_mut() = 42; } let p: @(x === 42) = _; x }

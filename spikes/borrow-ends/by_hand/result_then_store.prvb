@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+fn longest(a: &u32, b: &u32) -> &u32 { if a > b { a } else { b } }
+fn main() -> u32 { let mut x = 42u32; let y = 1u32; let mut out = 0u32; { let e = longest(&x, &y).lend(); let v = Some(e); out = match v { Some(q) => q.get(), None => 0 }; x = 1; } out }

@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+fn f(x: &u32) -> u32 { let e = x.lend(); let v = Some(e); match v { Some(q) => q.get(), None => 0 } }
+fn main() -> u32 { let x = 42u32; f(&x) }

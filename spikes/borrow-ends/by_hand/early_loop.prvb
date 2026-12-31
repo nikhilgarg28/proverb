@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let x = [3u32, 42u32, 5u32]; let c = 0usize; using x.lend() as e { let mut best = None; let mut i = 0usize; while i < 3 { if i == 1 { best = Some(e); } i = i + 1; } match best { Some(r) => r.deref()[1], None => 0 } } }

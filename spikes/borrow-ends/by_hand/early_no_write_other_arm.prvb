@@ -1,0 +1,4 @@
+// expect: P0307
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let mut x = 42u32; let c = x == 41; let mut out = 0u32; { let e = x.lend(); let mut best = None; if c { best = Some(e); } else { x = 7; } out = match best { Some(r) => r.get(), None => 0 }; } out }

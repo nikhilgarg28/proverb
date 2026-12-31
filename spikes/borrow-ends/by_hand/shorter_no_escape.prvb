@@ -1,0 +1,5 @@
+// expect: P0234
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn f<a: Lifetime>(m: Ref<a, u32>) -> Ref<a, u32> needs(&Alive<a>) { using m.deref().lend() as p { p } }
+fn main() -> u32 { let x = 42u32; using x.lend() as e { f(e).get() } }

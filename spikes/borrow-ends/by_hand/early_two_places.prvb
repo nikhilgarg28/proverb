@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let x = 42u32; let y = 7u32; let c = x == 42; using (x.lend(), y.lend()) as (ex, ey) { let mut r = ey; if c { r = ex; } r.get() } }

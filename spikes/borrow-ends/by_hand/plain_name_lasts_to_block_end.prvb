@@ -1,0 +1,4 @@
+// expect: P0307
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn main() -> u32 { let mut x = 42u32; let s = &mut x; s = 41; x = x + 1; x }

@@ -1,0 +1,2 @@
+// expect: P0307
+fn main() -> u32 { let mut x = 1u32; let c = x == 1; let mut out = 0u32; { let e = x.lend(); let mut best = None; if c { x = 42; best = Some(e); } out = match best { Some(r) => r.get(), None => 0 }; } out }

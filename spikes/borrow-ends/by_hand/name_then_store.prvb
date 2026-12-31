@@ -1,0 +1,3 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+fn main() -> u32 { let mut x = 42u32; let mut out = 0u32; { let r = &x; { let e = r.lend(); let v = Some(e); out = match v { Some(q) => q.get(), None => 0 }; } } x = 1; out }

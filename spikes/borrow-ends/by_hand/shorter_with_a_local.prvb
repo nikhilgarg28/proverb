@@ -1,0 +1,6 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive, Part, project_ref};
+use std::vec::Vec;
+fn pick<k: Lifetime>(a: Ref<k, u32>, b: Ref<k, u32>) -> Ref<k, u32> needs(&Alive<k>) { if a.get() > b.get() { a } else { b } }
+fn f<a: Lifetime>(name: Ref<a, u32>) -> u32 needs(&Alive<a>) { let mut loc = 7u32; let mut out = 0u32; { using (name.deref().lend(), loc.lend()) as (p, q) { out = pick(p, q).get(); } } loc = 1; out + 0 }
+fn main() -> u32 { let x = 42u32; using x.lend() as e { f(e) } }
