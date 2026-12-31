@@ -2194,6 +2194,27 @@ fn declared_types(
     Ok(env)
 }
 
+/// The environment of a stored library, which was checked when it was
+/// built: neither its definitions nor its types' universes are checked
+/// again.
+fn admit_stored(st: &mut Store, library: &Program) -> Result<CheckedLogicEnv, Unadmitted> {
+    let mut env = CheckedLogicEnv::with_stored_inductives_in(st, library.inductives.iter())
+        .map_err(Unadmitted::inductive)?;
+    env.reserve(library.reserved.iter());
+    env.with_store(st, |env| {
+        for d in &library.definitions.0 {
+            env.admit_checked_shared(d.clone())
+                .map_err(|e| Unadmitted::definition(&d.name, e, None))?;
+            env.admit_following().map_err(Unadmitted::inductive)?;
+        }
+        Ok::<(), Unadmitted>(())
+    })?;
+    env.all_inductives_admitted()
+        .map_err(Unadmitted::inductive)?;
+    env.end_stored();
+    Ok(env)
+}
+
 /// Admit all definitions after the checked prefix.
 fn admit_after(
     st: &mut Store,
@@ -2322,7 +2343,7 @@ impl LibraryKernel {
             founded: Default::default(),
             body_types: Default::default(),
             env: {
-                let mut env = admit_after(st, library, library.definitions.len())?;
+                let mut env = admit_stored(st, library)?;
                 env.share();
                 env
             },
