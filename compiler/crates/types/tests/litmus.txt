@@ -246,12 +246,15 @@ ops-using/tuple-of-values-is-no-scope.reject.prvb: P0225
 ops-using/using-block-value.accept.prvb: P0200
 ops-using/using-enter-called.reject.prvb: P0229
 ops-using/using-in-loop.accept.prvb: P0203
+partial/array-of-structs.accept.prvb: P0225
+partial/array-of-structs.reject.prvb: P0225
 partial/derive-dependent-field.reject.prvb: P0225
 partial/derive-on-enum.reject.prvb: P0225
 partial/derive-with-drop.reject.prvb: P0225
 partial/derive-with-permission.reject.prvb: P0225
 partial/derive-with-phantom.reject.prvb: P0225
 partial/derive-with-proof.reject.prvb: P0225
+partial/drop-array.accept.prvb: P0225
 partial/finish-array.accept.prvb: P0203
 partial/finish-array.reject.prvb: P0203
 partial/finish-borrowed.accept.prvb: P0202
@@ -261,6 +264,7 @@ partial/finish-slice.accept.prvb: P0203
 partial/generic.accept.prvb: P0225
 partial/open-borrowed.reject.prvb: P0200
 partial/private-field.reject.prvb: P0225
+partial/repeat.reject.prvb: P0225
 partial/slot-discard.reject.prvb: P0225
 partial/slot-get-mut.accept.prvb: P0203
 partial/slot.accept.prvb: P0203

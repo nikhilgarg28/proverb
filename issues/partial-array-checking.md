@@ -92,3 +92,23 @@ per field. Job 921 checked the same 8, 32 and 128 field builders in
 faster than linearly. They include type checking and proof checking.
 The source size test measures only the generated proof. No change was
 made to array proof search or the implementation of indexed writes.
+
+### 2026-12-31, separate repeat, indexing and cleanup failures in #1132
+
+Jobs 1063 and 1068 checked the stack joined with main at 1dc0a15eb5.
+Keep the following cases separate when removing the corresponding entries
+from the driver's single-file gap list.
+
+- In `partial/repeat.accept.prvb`, returning the array of 100 empty slots
+  succeeds. Letting it go at scope exit fails P0311. Implement the array
+  case of `partial.drop` for linear payloads. Test a nonempty linear
+  element as the negative control.
+- In `partial/drop-array.accept.prvb`, checking the file directly reports
+  P0225 on `[Trip::uninit(); 8]`. This needs one call per element under
+  `partial.slot.repeat`, independently of RFC 0222's fieldless variants.
+  The same applies to both `array-of-structs` examples. Keep the rejection
+  for an unwritten field when the repeated calls work.
+- Returning the slots after the three writes in `partial/finish-array.accept.prvb`
+  succeeds. Separately, for seven empty slots of u32, assigning
+  `slots[6] = Slot::Init(42)` and matching `slots[6]` still reports P0312
+  at the Init arm. The repeat in this control uses a Copy payload.
