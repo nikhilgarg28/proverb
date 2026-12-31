@@ -2095,7 +2095,8 @@ def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
 /-- An implementation's head may name an associated type nowhere, also not in
-a trait value type or in what a type of the logic says of itself. `Named` gives
+a trait value type or in what a type of the logic says of itself. And two heads
+are compared as types are, not as they are written. `Named` gives
 each type a number, and `W<T; i>` holds a proof that `i` is `T`'s. With two
 implementations that both turn out to be for `Any<|S: Flag| -> (Ptr<S>, bool)>`,
 a `W` made by one is read by the other. -/
@@ -2126,15 +2127,18 @@ def projectedHeadCases : List TraitCase :=
   let out : Ty := .assoc "Tr" "Out" [u8] [] [.impl "tr_u8" [] [] []]
   let hides (T : Ty) : Ty := .any [([("Flag", [], [])], false)] [] (.tuple [.ptr (.param (anyBinder 0 0)), T])
   let asks (T : Ty) : Ty := .any [([("Into", [T], [])], false)] [] (.ptr (.param (anyBinder 0 0)))
-  let says (T : Ty) : Ty := .named "Says" [.logical (.ty boolTy) (.snap T)] [] []
+  let of (L : Ty) : Ty := .named "Says" [L] [] []
+  let snap (A : KTm) (T : Ty) : Ty := of (.logical (.ty A) (.snap T))
+  let says (T : Ty) : Ty := snap boolTy T
   let impl (name : String) (ty : Ty) (n : Nat) : Impl := { name, ty, trait := "Named", witness := .nat n }
-  let one (name : String) (head X : Ty) (more : List Impl) (made : String) (n : Nat) (expect : String) : TraitCase :=
-    { name, expect, traits := [named, tr], impls := [flagImpl, trI, impl "first" head 1] ++ more, structs := [w, tag]
+  let one (name : String) (head X : Ty) (more : List Impl) (made : String) (n : Nat) (expect : String)
+      (types : List Ty := []) (traits : List TraitDecl := []) : TraitCase :=
+    { name, expect, traits := [named, tr] ++ traits, impls := [flagImpl, trI, impl "first" head 1] ++ more, structs := [w, tag]
       fns := [("pair_get", pairGetSig), ("make", make), ("read", read)]
       bodies := [("pair_get", pairGetBody), ("make", makeBody), ("read", readBody)]
       sig := { ret := .owned .bool, gives := [("h", .ty (apps (c "Eq" [1]) [nat, .nat 1, .nat n]))] }
-      body := .var "r" (W X (.impl made [] [] []) (.nat n)) <|
-        .assign (loc "r") (.call { callee := .fn "make", types := [X], evidence := [.impl made [] [] []] } [] [] [] []) <|
+      body := .var "r" (W X (.impl made types [] []) (.nat n)) <|
+        .assign (loc "r") (.call { callee := .fn "make", types := [X], evidence := [.impl made types [] []] } [] [] [] []) <|
         .var "s" .bool <|
         .assign (loc "s") (.call { callee := .fn "read", types := [X], evidence := [.impl "first" [] [] []], indices := [.nat n] }
           [.shr (loc "r")] [] ["pf"] []) <|
@@ -2143,12 +2147,44 @@ def projectedHeadCases : List TraitCase :=
   let ofHidden : Ty := .any [([("Tr", [], [])], false)] [] <| .tuple [.ptr S,
     .named "Says" [.logical (.ty (v (assocName (anyBinder 0 0) "Tr" "Out"))) (.snap (.assoc "Tr" "Out" [S] [] [.bound S 0 []]))] [] []]
   let refused := "core.check.impl.founded"
+  let u64 : Ty := .int 64 false false
+  let u32 : Ty := .int 32 false false
+  let n64 := intTy 64 false
+  let two (name : String) (head X : Ty) (second : Impl) (types : List Ty := []) : TraitCase :=
+    one name head X [second] "second" 2 "core.check.trait" (types := types)
+  let logical (t : KTm) : Ty := of (.logical (.ty t) .plain)
+  let src : TraitDecl :=
+    { name := "Src", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Item"], assocBounds := [("Item", { trait := "Src" })] }
+  let every : Impl := { name := "tr_every", typeParams := [{ name := "X" }], ty := .param "X", trait := "Tr", witness := star, assocTys := [("Out", .bool)] }
+  let item (T : Ty) : Ty := .assoc "Src" "Item" [T] [] [.bound T 0 []]
+  let deep : Ty := .any [([("Src", [], [])], false)] [] <|
+    .tuple [.ptr S, .assoc "Tr" "Out" [item (item S)] [] [.impl "tr_every" [item (item S)] [] []]]
   [ one "an implementation for a trait value type" (hides .bool) (hides .bool) [] "first" 1 "ok",
     one "two implementations that are for one trait value type" (hides out) (hides .bool) [impl "second" (hides .bool) 2] "second" 2 refused,
     one "an implementation for a trait value type whose bound names an associated type" (asks out) (asks out) [] "first" 1 refused,
     one "two implementations that are for one snapshot type" (says out) (says .bool) [impl "second" (says .bool) 2] "second" 2 refused,
     one "an implementation for a trait value type that names a hidden type's associated type"
-      ofHidden ofHidden [] "first" 1 "ok" ]
+      ofHidden ofHidden [] "first" 1 "ok",
+    { one "an implementation for a trait value type that names an associated type of a hidden type's associated types"
+        deep deep [] "first" 1 refused (traits := [src]) with
+      impls := [flagImpl, every, impl "first" deep 1] },
+    -- `usize` is the integer type of the target's width to proofs
+    two "two implementations for the snapshot types of usize and u64" (snap n64 u64) (snap n64 u64)
+      (impl "second" (snap n64 (.int 64 false true)) 2),
+    two "two implementations for the snapshot types of a static and of what it leads to" (snap n64 u64) (snap n64 u64)
+      (impl "second" (snap n64 (.static u64)) 2),
+    two "two implementations for bool in the logic and its snapshot type" (says .bool) (says .bool)
+      (impl "second" (logical boolTy) 2),
+    two "two implementations for a type of the logic written in two ways" (logical boolTy) (logical boolTy)
+      (impl "second" (logical (.app (.lam (.sort 1) (.bound 0)) boolTy)) 2),
+    two "two implementations for a model type and the type that it is" (logical (c "Nat")) (logical (c "Nat"))
+      (impl "second" (of (.logical (.ty (c "Nat")) (.model u8))) 2),
+    two "two implementations for a snapshot type and every snapshot type" (snap n64 u64) (snap n64 u64)
+      { impl "second" (snap (v "T") (.param "T")) 2 with typeParams := [{ name := "T" }] } (types := [u64]),
+    one "two implementations for the snapshot types of u32 and u64" (snap n64 u64) (snap n64 u64)
+      [impl "second" (snap (intTy 32 false) u32) 2] "first" 1 "ok",
+    one "two implementations for two types of the logic" (logical boolTy) (logical boolTy)
+      [impl "second" (logical (c "Nat")) 2] "first" 1 "ok" ]
 
 def traitCases : List TraitCase := openedBoundCases ++ projectedHeadCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
