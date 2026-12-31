@@ -18,6 +18,27 @@ impl<T: ?Discard + ?Send> Slot<T> {
             Slot::Uninit => unreachable(_),
         }
     }
+
+    pub fn get(&self) -> (x: &T)
+        needs(@(matches!(self, Slot::Init(_))))
+        gives(@(self === Slot::Init(x)))
+    {
+        match &self {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    pub fn get_mut(&mut self) -> (x: &mut T)
+        needs(@(matches!(self, Slot::Init(_))))
+        gives(@(self === Slot::Init(x)), @(final!(self) === Slot::Init(final!(x))),
+              @(matches!(final!(self), Slot::Init(_))))
+    {
+        match &mut self {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
 }
 
 // Internal support for compiler-generated Partible implementations.
