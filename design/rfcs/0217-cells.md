@@ -27,10 +27,10 @@ stays the same, and that everything a proof can say about the value stays true.
 
 **State of this draft.** It is to be read and commented on. A fresh reader has reviewed the first version, found the
 idea sound and eight places where the text was too weak or said too little. A second reading found three more, and a
-third one five, two of which allowed a data race. This version has a repair for each, and the last ones are to be read
-again. It has no `RefCell`, which is left for later. Four small Lean models are proved, and a skip list with stand-ins
-for the trusted parts has run (see *What has been tried*). No `Mutex` with the new type `PrimitiveCell` has been built,
-but a trial of one in place has run.
+third one five, two of which allowed a data race. A fourth checked those repairs and asked for two changes to what a
+load and a store may do. This version has them all. It has no `RefCell`, which is left for later. Four small Lean models
+are proved, and a skip list with stand-ins for the trusted parts has run (see *What has been tried*). A `Mutex` made of
+two cells has run on three backends.
 
 ## Motivation
 
@@ -115,7 +115,9 @@ read but not write. And a `&Right` promises that the content stays the same. So 
 ```proverb
 pub trait Protocol<T> {
     type Deposit: ?Send;                                      // what may lie with a value, has no bytes
+    type Shown: Copy;                                         // what a load may bring back of it, has no bytes
     logic fn brings(v: Snap<T>, d: Self::Deposit) -> Prop;    // which deposit goes with which value
+    fn show(d: &Self::Deposit) -> Self::Shown;                // erased
     ..                                                        // the proofs of `mach.atomic.step`
 }
 ```
@@ -126,9 +128,11 @@ A protocol says which values may be there and what lies with each of them, as a 
 - While others may make steps on a cell, nobody has its `Right`, because giving it to the protocol uses it up. So a protocol
   can hand out rights to other cells, as a lock does, and never to its own.
 - A deposit is moved, not copied. A step that reads and writes takes out the old one and puts in a new one. A load only
-  looks, so it can bring back something that is `Copy` and nothing else. Loading "free" from a lock's word gives no right.
-- The value at the cell has limits of its own. `load` needs `T: Copy`, `store` a `T` that can be dropped without a
-  permission, and links need orders that acquire and release. These hold for every step with a claim, not only for std's
+  looks. It brings back what the protocol shows of the deposit, which is `Copy`: nothing for a lock, so loading "free"
+  gives no right. That isn't up to the caller, since a load may see an older write whose deposit somebody has taken
+  since.
+- The value at the cell has limits of its own. `load` needs `T: Copy`, `store` a `T` for which being dropped does
+  nothing, and links need orders that acquire and release. These hold for every step with a claim, not only for std's
   `Atomic`.
 - `AtomicRight<i, P>` has `Send` only if the deposit has. Otherwise a `LocalRight` left at a word would reach another thread.
 - A deposit holds nothing that must be ended, because a cell and its claims can be dropped at any time. A lock doesn't
@@ -168,8 +172,8 @@ let id = NEXT.fetch_add(1, Relaxed);
 size, as today. Rust has one type for each case instead. Two bounds go beyond Rust, because here `T` can carry rights. They
 belong to the steps themselves, so they also hold for a protocol of one's own:
 
-- `load` needs `T: Copy`. `store` needs a `T` that can be dropped without a permission, since it overwrites one and lists
-  none. `swap` needs neither.
+- `load` needs `T: Copy`. `store` needs a `T` for which being dropped does nothing, since it overwrites one that nobody
+  sees. `swap` needs neither.
 - If `T` isn't a plain number, `load` and `swap` need an order that acquires, and `store` and `swap` one that releases.
   Otherwise a thread could follow a `Ref` to a node whose key it can't see yet, which is a data race. So
   `next.load(Relaxed)` of a link is an error in the types of the call. LevelDB's writer uses relaxed loads of links it
@@ -243,7 +247,8 @@ A channel keeps its block.
 
 `Once` and `Lazy` are stored in place. The right to the value lies at the word while the word says "empty". Whoever
 changes it to "running" takes the right out, sets the value, freezes the right, and leaves the `FrozenRight` there with
-"set". Every `get` that loads "set" brings back a copy, and reads the value with it.
+"set". Every
+`get` that loads "set" with `Acquire` is shown a copy, and reads the value with it.
 
 `RwLock` is not covered. Its word counts readers who each need a part of the right, and a deposit can't say that. It keeps a
 block of its own until there is a claim that can be divided.
@@ -330,7 +335,7 @@ are on paper, since nothing of this is built.
 | `cell.id` | `litmus-packages/cells/cell-that-moves.accept.json`, `litmus-packages/cells/content-from-the-cell-alone.reject.json`, `litmus-packages/cells/right-of-another-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/two-loans-of-one-cell.reject.json` |
 | `cell.right` | `litmus-packages/cells/cell-without-a-right.reject.json`, `litmus-packages/cells/mutex-moved-while-locked.reject.json`, `litmus-packages/cells/right-of-another-cell.reject.json`, `litmus-packages/cells/write-through-a-shared-loan.accept.json`, `litmus-packages/cells/write-with-a-shared-right.reject.json` |
 | `cell.right.shared` | `litmus-packages/cells/atomic-field.accept.json`, `litmus-packages/cells/cell-counts.accept.json`, `litmus-packages/cells/cell-in-two-threads.reject.json`, `litmus-packages/cells/claim-back-from-a-loan.reject.json`, `litmus-packages/cells/claim-given-back.accept.json`, `litmus-packages/cells/deposit-that-stays-on-its-thread.reject.json`, `litmus-packages/cells/get-mut-of-an-atomic.accept.json`, `litmus-packages/cells/right-after-giving-it-away.reject.json` |
-| `cell.right.step` | `litmus-packages/cells/load-of-a-free-lock.reject.json`, `litmus-packages/cells/load-of-what-is-not-copy.reject.json`, `litmus-packages/cells/local-word-that-shares-a-value.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
+| `cell.right.step` | `litmus-packages/cells/content-after-a-relaxed-load.reject.json`, `litmus-packages/cells/load-of-a-free-lock.reject.json`, `litmus-packages/cells/load-of-what-is-not-copy.reject.json`, `litmus-packages/cells/local-word-that-shares-a-value.accept.json`, `litmus-packages/cells/relaxed-load-of-a-link.reject.json` |
 | `cell.right.frozen` | `litmus-packages/cells/frozen-value-read-by-many.accept.json`, `litmus-packages/cells/local-word-that-shares-a-value.accept.json`, `litmus-packages/cells/write-after-freezing.reject.json` |
 | `cell.holds` | `litmus-packages/cells/content-from-the-cell-alone.reject.json`, `litmus-packages/cells/field-beside-a-cell.accept.json`, `litmus-packages/cells/insert-behind-a-node.accept.json`, `litmus-packages/cells/write-through-a-shared-loan.accept.json` |
 | `cell.bytes` | `litmus-packages/cells/bytes-of-a-cell-behind-mut.reject.json`, `litmus-packages/cells/cell-turned-into-its-bytes.reject.json`, `litmus-packages/cells/constant-with-a-cell.reject.json`, `litmus-packages/cells/static-array-of-atomics.accept.json`, `litmus-packages/cells/static-with-a-cell.accept.json` |
@@ -376,12 +381,19 @@ static holds has `Send`.
   cells' id and first rights. With LLVM, 50 million locks took 0.72 s against 0.68 s for the one in a heap block, and
   four threads with 2 million each 0.36 s against 0.30 s. Each is one run on a busy machine, so they show no more than
   that neither is far off.
-- The same `Mutex` compiled with `readonly` on its `&`, as for other types, gave a wrong result in a release build: a
-  function that read through one `&`, wrote through another and read again got the old value.
-- In that trial, `Copy` for a struct with the `Mutex` in it, `==` on it, and a constant of its type were refused.
+- A cell type whose snapshot has only an id, in the core and the backends. A proof learned the content through the right
+  and followed a write through another `&` to the same cell. Refused were using the right of another cell, claiming that
+  a value read before a write is still there after it, and a claim about the content that the right doesn't make.
+- A `Mutex` made of two such cells gave the right results too: moved, lent twice at once, and locked by four threads, on
+  the C, Cranelift and LLVM backends. With LLVM it was as fast as the one in a heap block, within what the machine
+  varies: 0.72 s against 0.73 s on one thread, and 0.44 to 0.46 s for both with four threads.
+- Both programs compiled with `readonly` on `&`, as for other types, gave wrong results in a release build. In the first
+  of them the right result was proven, so leaving out that mark is part of what has to be trusted.
+- `Copy` for a struct with a cell or a `Mutex` in it, `==` on either, and a constant of a `Mutex` type were refused.
 
-Not tried: transmute and byte views, which have no accepted rule yet, spare values, and proofs that may look inside the
-struct. Those still see a value that changes, since the trial has no type whose snapshot is an id.
+Stand-ins in that trial: that a cell lies where its right says, and the claims to the lock's word, which this RFC makes
+from the word's right. Its cells can't be dropped yet, only taken apart. Not tried: transmute and byte views, which have
+no accepted rule yet, and spare values.
 
 These are models of the rules, not proofs about the compiler, and they don't cover the C++ memory model's weak orders.
 

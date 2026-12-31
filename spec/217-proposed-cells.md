@@ -46,9 +46,10 @@ claim by value, so it uses it up. The cell may be lent in any mode, since nobody
 gives the right and the deposit of the value that is there. Under `Free`, whoever has both the cell and the
 claim with `&mut` may have the content as a place lent with `&mut`. That gives no right, and the claim stays.
 
-`P::Deposit` holds nothing linear and no Share, so it owns nothing (`corp.owns`), and both claims may be
-dropped. Then what lies at the cell is lost with them. An id is never retired: a use of the cell also
-needs a loan of the cell itself, and that is what keeps its bytes in place.
+`P::Deposit` holds nothing linear and no Share, and neither it nor a part of it implements `Drop`. So it
+owns nothing (`corp.owns`), and both claims may be dropped. Then what lies at the cell is lost with
+them. An id is never retired: a use of the cell also needs a loan of the cell itself, and that is what
+keeps its bytes in place.
 
 `Free` is the protocol that allows every value and has the deposit `()`.
 
@@ -60,18 +61,23 @@ orders of `mach.atomic.step`.
   a deposit `d2` with `brings(w, d2)` for the value `w` that it writes. The caller shows how `d` and what it
   sends make `d2` and what it takes, for every `v` and `d` with `brings(v, d)`.
 - A `store` puts in its own deposit and drops the one that lay there.
-- A step that only loads, such as a `compare_exchange` that fails, leaves the deposit. For the time of the
-  step it lends the deposit with `&` to an erased function of the caller's, which may give back only a `Copy`
-  value, and which gets the fact `brings(v, d)`. So a load can copy a deposit that is `Copy`, and no other.
+- A step that only loads, such as a `compare_exchange` that fails, leaves the deposit and gives `P::show(d)`
+  for some `d` with `brings(v, d)`. `show` is an erased function of the protocol, which gets the deposit
+  with `&` and nothing else. Its result has the type `P::Shown`, which is `Copy` and has no bytes. What it
+  gives counts as *taken* in the sense of `mach.atomic.step`: after a load that doesn't acquire, it can be
+  used only after a fence that does.
 
 What a step may be used for depends on `T`, whatever the protocol is:
 
 - A `load` needs `T: Copy`, since it leaves the value there.
-- A `store` needs a `T` that may be dropped without any permission, since it overwrites one.
+- A `store` needs a `T` for which being dropped does nothing, since it overwrites one that nobody sees:
+  `T` is not linear, and neither it nor a part of it implements `Drop`.
 - With an `AtomicRight`, if `T` is not an integer type or `bool`, a step that reads needs an order that
   acquires, and a step that writes one that releases.
-- `compare_exchange` exists for the integer types, `bool` and `Ptr<U>`. It compares bytes, and gives
-  `expected` itself back when they are equal, so nothing is claimed of the value that lay there.
+- `compare_exchange` exists for the integer types, `bool` and `Ptr<U>`. It compares bytes. When they are
+  equal, the caller learns for an integer type and `bool` that the value `v` was `expected`. For a
+  `Ptr<U>` equal bytes don't say that much. There it gets `expected` itself back, and nothing is claimed
+  of `v`.
 
 r[cell.right.frozen]
 A `Right<i, T>` may be used up to give a `FrozenRight<i, T>` with the same `value`. It is a sealed

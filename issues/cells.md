@@ -32,3 +32,6 @@ Two choices inside it:
 - 2026-12-31: a third reading found that a claim lent with `&mut` could be turned into a second right, and that the limits on
   loads and stores held only for std's `Atomic`. Both are repaired. New are `FrozenRight`, for values that are set once, an
   alignment rule, and *pointer-like* types for `Atom`. `RwLock` keeps its block for now.
+- 2026-12-31: a fourth reading confirmed those repairs and `FrozenRight`. What a load brings back is now up to the
+  protocol, not to the caller, and a `store` needs a type for which being dropped does nothing. A `Mutex` made of two
+  cells ran in a trial.

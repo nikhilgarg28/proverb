@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::cell::{AtomicRight, CellId, PrimitiveCell, Protocol, Right};\nuse std::sync::Acquire;\n\nfn peek<w: CellId, v: CellId, P: Protocol<u32, Deposit = Right<v, u64>>>(\n    word: &PrimitiveCell<u32>,\n    claim: &AtomicRight<w, P>,\n) -> u32 gives(Right<v, u64>) needs(@(word.id() === w)) {\n    let (now, right) = word.load(claim, Acquire);\n    now # (right)\n}\n"
+    "app/main.prvb": "use std::cell::{AtomicRight, CellId, PrimitiveCell, Protocol, Right};\nuse std::sync::Acquire;\n\nfn peek<w: CellId, v: CellId, P: Protocol<u32, Deposit = Right<v, u64>, Shown = ()>>(\n    word: &PrimitiveCell<u32>,\n    claim: &AtomicRight<w, P>,\n) -> u32 gives(Right<v, u64>) needs(@(word.id() === w)) {\n    let (now, right) = word.load(claim, Acquire);\n    now # (right)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
