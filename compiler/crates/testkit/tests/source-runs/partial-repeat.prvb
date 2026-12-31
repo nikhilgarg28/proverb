@@ -6,13 +6,17 @@ fn empty<T: ?Discard + ?Send, const N: usize>() -> [Slot<T>; N] {
     [Slot::Uninit; N]
 }
 
+fn use_one(s: &mut Slot<u32>) -> u32 {
+    s = Slot::Init(42);
+    match s {
+        Slot::Init(n) => n,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
 fn main() -> u32 {
     let zero = empty<u32, 0>();
     let mut slots = empty<u32, 7>();
     if zero.len() != 0 || slots.len() != 7 { return 1; }
-    slots[6] = Slot::Init(42);
-    match slots[6] {
-        Slot::Init(n) => n,
-        Slot::Uninit => unreachable(_),
-    }
+    use_one(&mut slots[6])
 }

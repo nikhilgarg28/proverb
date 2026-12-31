@@ -92,3 +92,29 @@ per field. Job 921 checked the same 8, 32 and 128 field builders in
 faster than linearly. They include type checking and proof checking.
 The source size test measures only the generated proof. No change was
 made to array proof search or the implementation of indexed writes.
+
+### 2026-12-31, indexed match in #1141
+
+In job 947 the Copy control below passed type checking of the repeat and
+failed P0312 on the `Slot::Init(n)` arm. The assignment is to the same
+constant index. This case does not need the fieldless repeat rule. Run
+against #1132 to exclude the pending borrowed match contracts in std.
+
+```proverb-loose
+use std::partial::Slot;
+
+fn empty<T: Copy, const N: usize>() -> [Slot<T>; N] {
+    [Slot::Uninit; N]
+}
+
+fn main() -> u32 {
+    let zero = empty<u32, 0>();
+    let mut slots = empty<u32, 7>();
+    if zero.len() != 0 || slots.len() != 7 { return 1; }
+    slots[6] = Slot::Init(42);
+    match slots[6] {
+        Slot::Init(n) => n,
+        Slot::Uninit => unreachable(_),
+    }
+}
+```
