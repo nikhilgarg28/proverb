@@ -26,3 +26,5 @@ Three choices inside it:
 - 2026-12-31: first draft. Three Lean models and a skip list were tried before it. Not reviewed yet.
 - 2026-12-31: an independent review found the idea sound and eight places to repair. The second draft gives a protocol a
   deposit type, refuses byte views in every mode, never counts a cell as copyable, and leaves `Arc` as it is.
+- 2026-12-31: a second reading asked for three more repairs. Rights and claims are never copyable either, a load gives
+  no deposit unless it is `Copy`, and a whole claim can be turned back into the right.

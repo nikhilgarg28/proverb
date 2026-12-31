@@ -16,8 +16,9 @@ moved. A new cell has an id that no cell had before. So the ids of two cells dif
 value, or both with `&mut` at the same time. Two loans with `&` may be of one cell, and nothing follows
 from there being two. Nothing else is known of an id. It has no bytes.
 
-A cell in memory is never *copyable* (`mach.model`), so no load and no bulk copy makes a second one
-with its id. It may be overwritten or lost where its content may be.
+A cell, a `Right`, an `AtomicRight` and a `LocalRight` in memory are never *copyable* (`mach.model`), so no
+load and no bulk copy makes a second one for the same id. A cell may be overwritten or lost where its
+content may be, and the other three always.
 
 r[cell.right]
 `Right<i, T>` is a sealed `Phantom` permission for the cell with the id `i`. It isn't `Copy`, may be
@@ -29,8 +30,8 @@ the second borrow ends, `value` is the snapshot of what is then in the cell.
 r[cell.right.shared]
 A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
 values the cell may have, and what lies with each: `brings(v, d)` holds when the deposit `d`, a value of
-the type `P::Deposit` that has no bytes, may lie with the value `v`. A step on the cell then follows
-`mach.atomic.step`, with the id in the place of the location. The right becomes one of two claims:
+the type `P::Deposit` that has no bytes, may lie with the value `v`. The right is used up, together with a
+deposit for the value that is in the cell, and gives one of two claims, which isn't `Copy`:
 
 - `AtomicRight<i, P>` allows atomic steps on the cell, also when it is only lent with `&`. It has
   `Send` where both `T` and `P::Deposit` have.
@@ -38,9 +39,20 @@ the type `P::Deposit` that has no bytes, may lie with the value `v`. A step on t
   read and the write. One more step swaps the contents of two cells, both under the protocol `Free`,
   and changes nothing if they are one cell. A `LocalRight` has a `OneThread`, so it lacks `Send`.
 
-Neither tells the content. While any part of one of them exists, there is no `Right` to the same cell,
-from the protocol either. A deposit may hold rights to other cells, and a protocol whose deposit could
-hold one to its own cell is an error.
+A step moves deposits as values, and the orders it needs are those of `mach.atomic.step`:
+
+- A step that reads and writes in one takes out the deposit `d` of the value `v` that it reads, and puts in
+  a deposit `d2` with `brings(w, d2)` for the value `w` that it writes. The caller shows how `d` and what it
+  sends make `d2` and what it takes, for every `v` and `d` with `brings(v, d)`.
+- A `store` puts in its own deposit and drops the one that lay there.
+- A step that only loads, such as a `compare_exchange` that fails, leaves the deposit. It gives a copy of it
+  if `P::Deposit` is `Copy`, and else only the fact that some deposit `d` has `brings(v, d)`.
+
+Neither claim tells the content. While one of them exists there is no `Right` to the same cell, since the
+only one is used up. A deposit may hold rights to other cells. Whoever has both the cell and the claim by
+value, or both with `&mut`, may turn the claim back into the right, and gets the deposit of the value that is
+there. Under `Free`, whoever has both with `&mut` may instead have the content as a place lent with `&mut`,
+and the claim stays.
 
 `P::Deposit` holds nothing linear and no Share, so it owns nothing (`corp.owns`), and both claims may be
 dropped. Then what lies at the cell is lost with them. An id is never retired: a use of the cell also
