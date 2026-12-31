@@ -1391,3 +1391,51 @@ fn main() {}
         }
     }
 }
+
+/// `<<S as Out>::X as Two>::Y` of a hidden `S` is stored as the witness has
+/// it, and the caller still knows it by its bounds only.
+#[test]
+fn projections_of_projections_of_hidden_types_are_stored() {
+    let w = Workspace::new();
+    let prelude = "
+trait Two { type Y: Copy; fn y(&self) -> Self::Y; }
+trait Out { type X: Two; fn x(&self) -> Self::X; }
+trait Top { type Z: Out; fn z(&self) -> Self::Z; }
+impl Two for u8 { type Y = (); fn y(&self) -> () { () } }
+impl Out for u16 { type X = u8; fn x(&self) -> u8 { 1 } }
+impl Top for u64 { type Z = u16; fn z(&self) -> u16 { 1 } }
+fn mk() -> Some<|S: Out| -> S> { 1u16 }
+fn top() -> Some<|S: Top| -> S> { 1u64 }
+fn at<T: Copy>(_t: T) -> Some<|S: Out| -> S> { 1u16 }
+fn last<T: Out>(a: T) -> <T::X as Two>::Y { a.x().y() }
+";
+    let bodies = [
+        ("let _x = mk().x().y();", None),
+        ("let a = mk().x(); let _x = a.y();", None),
+        ("let _x = last(mk());", None),
+        ("let _x = top().z().x().y();", None),
+        ("let _p = [Some(mk().x().y()), None];", None),
+        (
+            "let a: Some<|S: Out| -> S> = 1u16; let _x = a.x().y();",
+            None,
+        ),
+        ("let _x = at(1u32).x().y();", None),
+        ("let _x: () = mk().x().y();", Some("P0200")),
+        (
+            "let a = mk().x().y(); let b = mk().x().y(); prove!(a === b);",
+            Some("P0312"),
+        ),
+    ];
+    for (body, code) in bodies {
+        w.write("main.prvb", format!("{prelude}fn main() {{ {body} }}\n"));
+        let out = check_opaque(&w);
+        let err = String::from_utf8_lossy(&out.stderr);
+        match code {
+            None => assert!(out.status.success(), "{body}: {err}"),
+            Some(code) => assert!(
+                !out.status.success() && err.contains(code) && !err.contains("P09"),
+                "{body}: {err}"
+            ),
+        }
+    }
+}

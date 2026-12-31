@@ -1035,6 +1035,61 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// Whether `ty` is a hidden type or a projection from one, at any depth.
+    fn projects_hidden(&self, mut ty: Ty) -> bool {
+        loop {
+            match self.view.kind(ty) {
+                Kind::Opaque(..) => return true,
+                Kind::Param(i) => return self.body.let_hidden.iter().any(|p| p.0 == i),
+                Kind::Associated(_, _, l, _) => match self.view.list(l).first() {
+                    Some(&base) => ty = base,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+    }
+
+    /// The type `ty` with the witness in place of the hidden type that it is,
+    /// or that it projects from at any depth, as `<<S as Out>::X as Two>::Y`
+    /// does. `None` for any other type.
+    fn at_witness(&self, store: &mut crate::ty::Types<'_>, ty: Ty) -> Option<Ty> {
+        use crate::ty::Store;
+        match self.view.kind(ty) {
+            Kind::Opaque(f, k, l) => {
+                let hidden = self.sigs.hidden_type(f, k)?;
+                Some(store.subst(hidden, self.view.list(l)))
+            }
+            Kind::Param(i) => {
+                let found = self.body.let_hidden.iter().find(|p| p.0 == i)?;
+                Some(found.1)
+            }
+            Kind::Associated(item, member, l, own) => {
+                // Only normalize runtime storage. Logical types and
+                // permission projections must retain their public
+                // bounds even when the witness uses the unit type.
+                let tr = self.sigs.traits.get(&item)?;
+                let a = tr.associated.iter().find(|a| a.token == member)?;
+                if a.logical
+                    || crate::queries::fungible_projection(
+                        &crate::items::Reader::new(self.resolved),
+                        self.sigs,
+                        item,
+                        a,
+                    )
+                {
+                    return None;
+                }
+                let mut parts = self.view.list(l).to_vec();
+                let base = parts.first_mut()?;
+                *base = self.at_witness(store, *base)?;
+                let list = store.mk_list(&parts);
+                Some(store.mk(Kind::Associated(item, member, list, own)))
+            }
+            _ => None,
+        }
+    }
+
     /// The type the projection `ty` is by the implementations it goes
     /// through, `u8` for `<Wrap<Bytes> as Source>::Item`, where that names
     /// no associated type: elaboration then sees the classes the type
@@ -1771,55 +1826,17 @@ impl<'a> Emit<'a> {
             // `<T as Trait<..>>::Name`: the receiver first, then the trait's
             // arguments
             Kind::Associated(item, member, l, own) => {
-                let mut parts = self.view.list(l).to_vec();
+                let parts = self.view.list(l).to_vec();
                 // Resolve projections after substituting the witness, including
                 // projections nested inside a pattern or aggregate type.
-                if args.is_none()
-                    && let Some(base) = parts.first_mut()
-                {
-                    let hidden = match self.view.kind(*base) {
-                        Kind::Opaque(f, k, l) => {
-                            self.sigs.hidden_type(f, k).map(|ty| (ty, Some(l)))
-                        }
-                        Kind::Param(i) => self
-                            .body
-                            .let_hidden
-                            .iter()
-                            .find(|p| p.0 == i)
-                            .map(|p| (p.1, None)),
-                        _ => None,
-                    };
-                    // Only normalize runtime storage. Logical types and
-                    // permission projections must retain their public
-                    // bounds even when the witness uses the unit type.
-                    if let Some((hidden, params)) = hidden
-                        && let Some(a) = self
-                            .sigs
-                            .traits
-                            .get(&item)
-                            .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
-                        && !a.logical
-                        && !crate::queries::fungible_projection(
-                            &crate::items::Reader::new(self.resolved),
-                            self.sigs,
-                            item,
-                            a,
-                        )
+                if args.is_none() && self.projects_hidden(ty) {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    if let Some(projection) = self.at_witness(&mut store, ty)
+                        && projection != ty
                     {
-                        let mut store =
-                            crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
-                        *base = match params {
-                            Some(l) => {
-                                crate::ty::Store::subst(&mut store, hidden, self.view.list(l))
-                            }
-                            None => hidden,
-                        };
-                        let list = store.mk_list(&parts);
-                        let projection = store.mk(Kind::Associated(item, member, list, own));
                         self.read_more(at, store.into_local())?;
-                        if projection != ty {
-                            return self.ty_in(at, projection, None);
-                        }
+                        return self.ty_in(at, projection, None);
                     }
                 }
 
