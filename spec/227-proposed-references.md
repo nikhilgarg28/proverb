@@ -198,7 +198,8 @@ whose contract doesn't say, nothing is known of the place. Equal values never sh
 
 A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
 reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. A call of a trait's method on a type that the caller knows goes by the implementation's method. For a call on a type parameter, for a function pointer and in a group of functions that call each other,
-nothing is known in this way. There a `gives` block may promise it, as `same!(final!(self), self)`. For `a` and `b` of one type, or snapshots of it, `same!(a, b)` is the proposition that they hold references in the same positions, and that the origins of each two are equal. It says nothing of values.
+nothing is known in this way. There a `gives` block may promise it, as `alias!(final!(self), self)`. For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
+It says nothing of values, nor of `&` references. It is an error on a type that is known to hold no `&mut`.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up

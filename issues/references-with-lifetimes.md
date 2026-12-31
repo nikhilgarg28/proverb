@@ -25,7 +25,7 @@ the recommended option of each.
    `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
    term that depends on a final value. Without either, nothing is known of a place after a stored `&mut` to it.
 5. **Still the same reference.** *Recommended:* the compiler sees from a function's body that it leaves a stored `&mut` alone, and adds that to the function's interface (`refs.final`). The core checks it. Then a place
-   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `same!(final!(self), self)`. The alternatives: the author writes `same!` everywhere, on nearly every method of such a type; or a field is
+   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `alias!(final!(self), self)`. The alternatives: the author writes `alias!` everywhere, on nearly every method of such a type; or a field is
    declared fixed, so that no method can put another reference there. Then trait methods need no promise, but two such values can't be swapped or assigned whole, which Rust allows.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
@@ -110,3 +110,8 @@ Not done: a cheaper form of a borrow, and *Freeze*, *Return* and *Through*.
 
 The owner found `kept!` unclear, asked for one short word, and asked whether a logical binding is enough in place of a name for the origin. It is: a snapshot has the origin in it. `same!(a, b)` is the suggestion now. By hand, a loop with
 such a snapshot as its invariant is accepted, and refused if the loop swaps the reference. If the struct lies behind a `&mut`, today's proof search misses the step unless the struct is moved to a local first. That is to be looked into. Not decided: the word, and choice 5.
+
+### 2026-12-31, the owner picks `alias!`
+
+The owner prefers `alias!` to `same!`, since two exclusive references to one place can't both be usable. The text now has it, for the same borrow and not the same address, because of reborrows, values of size zero, and `&`. The owner had
+also assumed that the compiler finds the fact from a body without its being written, as recommended in choice 5. That was said in passing, so the choice stays listed until the owner accepts the RFC.
