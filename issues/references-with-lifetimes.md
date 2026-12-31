@@ -27,8 +27,8 @@ the recommended option of each.
 5. **Still the same reference.** *Recommended:* the compiler sees from a function's body that it leaves a stored `&mut` alone, and adds that to the function's interface (`refs.final`). The core checks it. Then a place
    is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `alias!(final!(self), self)`. The alternatives: the author writes `alias!` everywhere, on nearly every method of such a type; or a field is
    declared fixed, so that no method can put another reference there. Then trait methods need no promise, but two such values can't be swapped or assigned whole, which Rust allows.
-6. **Two places as one tuple.** *Recommended:* `(&mut a, &mut b)` may still be given where a `&mut (A, B)` is wanted (`values.place.tuple`). `std`'s functions on groups of arrays use it. In Rust it is a type error there, so no Rust program changes its meaning. Without it, such a
-   function takes a `(&mut A, &mut B)`, as in Rust.
+6. **Two places as one tuple.** *Recommended:* `(&mut a, &mut b)` is a tuple of two references, as in Rust, and is no longer taken where a `&mut (A, B)` is wanted (`values.place.tuple`). `std` never uses that form. Its use is in compiled closures, where the
+   compiler can go on making it. It can't work for every function: a stored `&mut (A, B)` is one address, and the two places lie apart. So adding a line that stores the parameter would break callers. This takes the written form out of RFC 0136 too, which is accepted and not built. About 30 example programs use it.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
 
@@ -124,4 +124,8 @@ The owner asked for a build plan, and for a deep review of the plan and the RFCs
 count as a write of the struct that holds it, so a proof in a sibling field stayed believed. And `final!(r)` of a reference that the function stored for its caller could be proved at the return, though the borrow went on. Three gaps would have stopped the build:
 no lifetime for a result that comes from a constant or a permission, `Alive` implied for logic fns and for functions that run after a lifetime, and two answers to what a `Drop` borrows. It also found missing rules: comparisons of references, `alias!` in a trait
 that a type without a `&mut` implements, assignments, temporaries. The review of the plan found `values.place.tuple` (choice 6), `ops.pat.modes`, `thread.scoped`, and the decision of 2026-12-19 on the model of `RefMut`, which this RFC reverses.
-All are changed in the text or named there. **Nobody has reviewed these changes.** The reviewer found nothing wrong with the join rule, the pointer rule, or final values as permissions.
+All are changed in the text or named there. The reviewer found nothing wrong with the join rule, the pointer rule, or final values as permissions.
+
+The same two sessions then read the changes. Two of the new rules were again false if read literally. A function could return one part of a reference, store another, and still promise the final value of the whole. And a borrow of "a literal" could have any lifetime, also a `&mut`, and
+also an array with a parameter in it. Both are fixed, with an example each. Also changed: the rule *Return* now covers calls whose result has no part of the reference, a scoped thread's lifetime is shorter than each that the job uses, a permission in a `needs` block is no reference, and choice 6 is
+now recommended as Rust has it, because `std` doesn't use the other form. **These last changes haven't been read by anyone else.**
