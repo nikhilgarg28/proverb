@@ -1,8 +1,10 @@
 // A value that can change behind `&` (`cell.primitive`): the spec. The bodies
 // are in cell_impl.prvb.
-use foundation::corp::atomic::{Atom, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::corp::atomic::{Bits, Counter, LoadOrder, StepOrder, StoreOrder};
+use foundation::mem::Ptr;
 use std::logical::{Nat, Snap};
 use std::marker::Phantom;
+use std::sync::atom::{Atom, Compare, may_read, may_write};
 use std::sync::lock::Guards;
 
 // Names a cell in proofs. A new cell has one that no cell had before, and it
@@ -181,7 +183,7 @@ fn step_take<T: Atom + Copy, O: StepOrder, i: CellId, P: Rests<T>>(
 // makes for `v`.
 #[attr(Lang { item: "atomic.compare_exchange" })]
 trusted "A backend makes one instruction of it, and nobody else gets what lay with the old value"
-fn step_take_if<T: Atom + Copy, O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+fn step_take_if<T: Bits + Copy, O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
     p: Ptr<T>,
     expected: T,
     v: T,
@@ -236,26 +238,6 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         )
         gives(@(<P as Protocol<T>>::brings(snap!(old), d)));
 
-    // Writes `v`, which may rest there alone, if `expected` is there. Then it
-    // gives what lay with `expected`, and otherwise nothing is known of `d`.
-    pub fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
-        &self,
-        r: &AtomicRight<i, P>,
-        expected: T,
-        v: T,
-        order: O,
-        failed: F,
-    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
-        needs(
-            @(Self::id(snap!(self)) === i),
-            @(<P as Rests<T>>::resting(snap!(v))),
-            @(O::acquires() === true),
-        )
-        gives(
-            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
-            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
-        );
-
     // Writes `v`, leaves `d` with it, and gives the value that was there.
     pub fn put<O: StepOrder, i: CellId, P: Protocol<T>>(
         &self,
@@ -285,15 +267,43 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         );
 
     pub fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i));
+        needs(@(Self::id(snap!(self)) === i), @(may_read<T, O>() === true));
 
     pub fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
-        needs(@(Self::id(snap!(self)) === i));
+        needs(@(Self::id(snap!(self)) === i), @(may_write<T, O>() === true));
 
     // Writes `v` and gives the value that was there.
     pub fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i));
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(may_read<T, O>() === true),
+            @(may_write<T, O>() === true),
+        );
+}
 
+impl<T: Bits + Copy> PrimitiveCell<T> {
+    // Writes `v`, which may rest there alone, if `expected` is there. Then it
+    // gives what lay with `expected`, and otherwise nothing is known of `d`.
+    pub fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        expected: T,
+        v: T,
+        order: O,
+        failed: F,
+    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Rests<T>>::resting(snap!(v))),
+            @(O::acquires() === true),
+        )
+        gives(
+            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+        );
+}
+
+impl<T: Compare + Copy> PrimitiveCell<T> {
     // Writes `v` if `expected` is there, and otherwise gives what is there.
     // The step then is only a load, with the order `failed`.
     pub fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
@@ -304,12 +314,17 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         order: O,
         failed: F,
     ) -> (r2: Result<T, T>)
-        needs(@(Self::id(snap!(self)) === i))
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(may_read<T, O>() === true),
+            @(may_write<T, O>() === true),
+            @(may_read<T, F>() === true),
+        )
         gives(
             @(
                 match snap!(r2) {
                     Result::Ok(x) => x === snap!(expected),
-                    Result::Err(x) => T::word(x) !== T::word(snap!(expected)),
+                    Result::Err(x) => T::differ(x, snap!(expected)),
                 }
             ),
         );
@@ -433,7 +448,8 @@ fn step_load<T: Atom + Copy, O: LoadOrder, i: CellId>(
     p: Ptr<T>,
     order: O,
     by: &AtomicRight<i, Free>,
-) -> T;
+) -> T
+    needs(@(may_read<T, O>() === true));
 
 #[attr(Lang { item: "atomic.store" })]
 trusted "A backend makes one instruction of it, which writes `v` and has this order"
@@ -442,7 +458,8 @@ fn step_store<T: Atom + Copy, O: StoreOrder, i: CellId>(
     v: T,
     order: O,
     by: &AtomicRight<i, Free>,
-);
+)
+    needs(@(may_write<T, O>() === true));
 
 #[attr(Lang { item: "atomic.swap" })]
 trusted "A backend makes one instruction of it, which writes `v` and has this order"
@@ -451,11 +468,12 @@ fn step_swap<T: Atom + Copy, O: StepOrder, i: CellId>(
     v: T,
     order: O,
     by: &AtomicRight<i, Free>,
-) -> T;
+) -> T
+    needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true));
 
 #[attr(Lang { item: "atomic.compare_exchange" })]
 trusted "A backend makes one instruction of it, which writes `v` if `expected` is there and has this order"
-fn step_exchange<T: Atom + Copy, O: StepOrder, F: LoadOrder, i: CellId>(
+fn step_exchange<T: Compare + Copy, O: StepOrder, F: LoadOrder, i: CellId>(
     p: Ptr<T>,
     expected: T,
     v: T,
@@ -463,7 +481,8 @@ fn step_exchange<T: Atom + Copy, O: StepOrder, F: LoadOrder, i: CellId>(
     failed: F,
     by: &AtomicRight<i, Free>,
 ) -> (done: bool, old: T)
-    gives(@(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))));
+    needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true), @(may_read<T, F>() === true))
+    gives(@(!snap!(done) ==> T::differ(snap!(old), snap!(expected))));
 
 #[attr(Lang { item: "atomic.fetch_add" })]
 trusted "A backend makes one instruction of it, which adds `n` and has this order"

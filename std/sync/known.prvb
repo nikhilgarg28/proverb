@@ -1,0 +1,4 @@
+// Seals the traits of atom.prvb: this module is private to it. The compiler has
+// to know the types that they hold of.
+
+pub trait Known {}

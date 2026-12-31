@@ -31,7 +31,7 @@ use foundation::corp::{
 };
 use foundation::corp::atomic::{
     Acquire,
-    Atom,
+    Bits,
     back,
     Counter,
     Relaxed,
@@ -2505,8 +2505,8 @@ logic fn moved_begin(
     y: Parts,
     e: @(l2 === l),
     h: @(begins<Counted, usize>(x, l, Word::Bits(1), d, y)),
-) -> @(begins<Counted, usize>(x, l2, <usize as Atom>::word(snap!(1usize)), d, y)) {
-    let w: @(<usize as Atom>::word(snap!(1usize)) === Word::Bits(1)) = _;
+) -> @(begins<Counted, usize>(x, l2, <usize as Bits>::word(snap!(1usize)), d, y)) {
+    let w: @(<usize as Bits>::word(snap!(1usize)) === Word::Bits(1)) = _;
     let a = subst(sym(e), |z: Loc| begins<Counted, usize>(x, z, Word::Bits(1), d, y), h);
     subst(sym(w), |z: Word| begins<Counted, usize>(x, l2, z, d, y), a)
 }
@@ -3092,7 +3092,7 @@ logic fn next_word(
     a: Snap<usize>,
     b: Snap<usize>,
     plus: @(usize::model(b) === usize::model(a) + 1),
-) -> @(<usize as Atom>::word(b) === Word::Bits(up(usize::model(a)))) {
+) -> @(<usize as Bits>::word(b) === Word::Bits(up(usize::model(a)))) {
     let m: @(<usize as Counter>::modulus() === usize::MAX + 1) = _;
     let b1: @(usize::model(b) <= usize::MAX) = _;
     let f: @(usize::model(a) + 1 < <usize as Counter>::modulus()) = _;
@@ -3229,11 +3229,11 @@ fn read_count<x: Parts>(p: Ptr<usize>, h: &Holding<Parts, Counted, x>) -> usize
 {
     let ok: @(
         forall |v: Snap<usize>|
-            loads<Counted>(p.loc(), x, nothing_there(), <usize as Atom>::word(v))
+            loads<Counted>(p.loc(), x, nothing_there(), <usize as Bits>::word(v))
     ) =
-        |v: Snap<usize>| loads_none(p.loc(), x, <usize as Atom>::word(v));
+        |v: Snap<usize>| loads_none(p.loc(), x, <usize as Bits>::word(v));
     let (c, d, n, more) # (came, seen) = load(p, Relaxed {}, &h, nothing_there());
-    let e: @(c === none()) = trans<Parts>(came, none_there(<usize as Atom>::word(snap!(n)), d));
+    let e: @(c === none()) = trans<Parts>(came, none_there(<usize as Bits>::word(snap!(n)), d));
     end_claim(acquired(more));
     n
 }
@@ -3275,7 +3275,7 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             ok,
             is,
             usize::model(snap!(old)),
-            <usize as Atom>::word(snap!(new)),
+            <usize as Bits>::word(snap!(new)),
             _,
             next,
         );
@@ -3288,8 +3288,8 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
             owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
             more_there(p.loc().addr().blk),
             nothing_there(),
-            <usize as Atom>::word(snap!(old)),
-            <usize as Atom>::word(snap!(new)),
+            <usize as Bits>::word(snap!(old)),
+            <usize as Bits>::word(snap!(new)),
         )
     ) =
         subst(
@@ -3302,16 +3302,16 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
                 owner_there(p.loc().addr().blk, lent(plan<T>(a, s))),
                 more_there(p.loc().addr().blk),
                 nothing_there(),
-                <usize as Atom>::word(snap!(old)),
-                <usize as Atom>::word(snap!(new)),
+                <usize as Bits>::word(snap!(old)),
+                <usize as Bits>::word(snap!(new)),
             ),
             k0,
         );
     let not: @(
         forall |u: Snap<usize>|
-            loads<Counted>(p.loc(), merge(x, z), nothing_there(), <usize as Atom>::word(u))
+            loads<Counted>(p.loc(), merge(x, z), nothing_there(), <usize as Bits>::word(u))
     ) =
-        |u: Snap<usize>| loads_none(p.loc(), merge(x, z), <usize as Atom>::word(u));
+        |u: Snap<usize>| loads_none(p.loc(), merge(x, z), <usize as Bits>::word(u));
     let sends: @(z === none() || Acquire::releases() === true) = _;
     let (g, l, c, d, done, seen, got, more, copy) # (_brings, same, other) =
         compare_exchange(
@@ -3332,8 +3332,8 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
         none_if(
             snap!(done),
             c,
-            nothing_there()(<usize as Atom>::word(snap!(seen)))(d),
-            none_there(<usize as Atom>::word(snap!(seen)), d),
+            nothing_there()(<usize as Bits>::word(snap!(seen)))(d),
+            none_there(<usize as Bits>::word(snap!(seen)), d),
             _,
             _,
         );
@@ -3341,7 +3341,7 @@ fn try_owner<T: ?Discard + ?Send, a: Loc, x: Parts>(
     end_claim(got);
     end_claim(acquired(copy));
     let yes: @(done ==> l === own(plan<T>(a, s), owner(lent(plan<T>(a, s))))) =
-        owner_came<T>(p.loc(), a, s, l, <usize as Atom>::word(snap!(seen)), d, at, snap!(done), _);
+        owner_came<T>(p.loc(), a, s, l, <usize as Bits>::word(snap!(seen)), d, at, snap!(done), _);
     (l, done, seen, acquired(more))
 }
 

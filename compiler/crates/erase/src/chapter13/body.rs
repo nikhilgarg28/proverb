@@ -1645,7 +1645,8 @@ impl<'p> Fx<'_, 'p> {
         let Some(Ty::Ptr { target }) = ins.first() else {
             return Err(unsupported("an atomic step without its place"));
         };
-        let known = match &**target {
+        let (inner, around) = self.word_in(target)?;
+        let known = match &inner {
             Ty::Int { width, .. } => *width <= 64,
             Ty::Bool => !matches!(op, A::Add | A::Sub | A::Min | A::Max),
             Ty::Ptr { .. } => matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange),
@@ -1678,7 +1679,12 @@ impl<'p> Fx<'_, 'p> {
                 "an atomic step on a pointer that is not read from a place",
             ));
         };
-        let at = p.then(Proj::Deref);
+        let unwrap = |p: Place| around.iter().fold(p, |p, _| p.then(Proj::Field(0)));
+        let at = unwrap(p.then(Proj::Deref));
+        let mut operands = operands.map(|o| match o {
+            Operand::Read(p) => Operand::Read(unwrap(p)),
+            o => o,
+        });
         let value = operands.next();
         if op == A::Store {
             self.emit(Stmt::Atomic {
@@ -1690,7 +1696,7 @@ impl<'p> Fx<'_, 'p> {
             });
             return self.atomic_result(ret, vec![]);
         }
-        let old = Place::local(self.temp(self.rty(target)?));
+        let old = Place::local(self.temp(self.rty(&inner)?));
         if let (A::CompareExchange, [_, failed], Some(expected), Some(new)) =
             (op, orders.as_slice(), value.clone(), operands.next())
         {
@@ -1704,6 +1710,7 @@ impl<'p> Fx<'_, 'p> {
                 expected,
                 new,
             });
+            let old = self.put_around(old, around);
             return self.atomic_result(ret, vec![Operand::Read(done), Operand::Read(old)]);
         }
         self.emit(Stmt::Atomic {
@@ -1713,7 +1720,39 @@ impl<'p> Fx<'_, 'p> {
             at,
             value,
         });
+        let old = self.put_around(old, around);
         self.atomic_result(ret, vec![Operand::Read(old)])
+    }
+
+    /// The one part of a value of type `t` that has a run-time form, and the
+    /// structs around it, the outermost first (`Erase.wordIn`). A `Ref` is a
+    /// pointer in a struct whose other fields are for proofs.
+    fn word_in(&self, t: &Ty) -> Result<(Ty, Vec<RTy>)> {
+        let mut inner = t.clone();
+        let mut around = vec![];
+        while let Ty::Named { .. } = &inner {
+            let mut parts = vec![];
+            for (_, f) in self.cx.struct_fields(&inner)? {
+                if self.rty(&f)?.is_runtime() {
+                    parts.push(f);
+                }
+            }
+            let [part] = parts.as_slice() else { break };
+            let part = part.clone();
+            around.push(self.rty(&inner)?);
+            inner = part;
+        }
+        Ok((inner, around))
+    }
+
+    /// The value in `p`, back in the structs around it (`Erase.putAround`).
+    fn put_around(&mut self, p: Place, around: Vec<RTy>) -> Place {
+        around.into_iter().rev().fold(p, |p, t| {
+            let whole = Place::local(self.temp(t.clone()));
+            let value = Value::Struct(self.type_id(t).0, vec![Operand::Read(p)]);
+            self.emit(Stmt::Assign(whole.clone(), value));
+            whole
+        })
     }
 
     /// What an atomic step gives: `parts` are the parts of `ret` that have a

@@ -1,0 +1,212 @@
+// What atomic steps read and write (`std.cell.atomic`).
+
+use foundation::corp::atomic::{Bits, StepOrder};
+use foundation::mem::Ptr;
+use std::lifetime::{Lifetime, Ref};
+use std::logical::Snap;
+use std::sync::atom::known::Known;
+
+#[path = "known.prvb"]
+mod known;
+
+// The types with atomic steps: integers, `bool`, and what leads to something
+// else, such as a `Ptr` or a `Ref`.
+pub trait Atom: Known {
+    // Whether a value is its bits and nothing else. What a pointer leads to
+    // was written before, perhaps by another thread, so the steps that carry
+    // one need an order that carries those writes too.
+    open logic fn is_bits() -> bool;
+}
+
+// Whether a step with the order `O` may read a `T`, or write one.
+pub open logic fn may_read<T: Atom, O: StepOrder>() -> bool {
+    if T::is_bits() { true } else { O::acquires() }
+}
+
+pub open logic fn may_write<T: Atom, O: StepOrder>() -> bool {
+    if T::is_bits() { true } else { O::releases() }
+}
+
+// The types with a `compare_exchange`. It compares bytes, and this is what
+// different bytes say.
+pub trait Compare: Atom {
+    open logic fn differ(a: Snap<Self>, b: Snap<Self>) -> Prop;
+}
+
+impl Known for u8 {}
+
+impl Atom for u8 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for u8 {
+    open logic fn differ(a: Snap<u8>, b: Snap<u8>) -> Prop {
+        <u8 as Bits>::word(a) !== <u8 as Bits>::word(b)
+    }
+}
+
+impl Known for u16 {}
+
+impl Atom for u16 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for u16 {
+    open logic fn differ(a: Snap<u16>, b: Snap<u16>) -> Prop {
+        <u16 as Bits>::word(a) !== <u16 as Bits>::word(b)
+    }
+}
+
+impl Known for u32 {}
+
+impl Atom for u32 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for u32 {
+    open logic fn differ(a: Snap<u32>, b: Snap<u32>) -> Prop {
+        <u32 as Bits>::word(a) !== <u32 as Bits>::word(b)
+    }
+}
+
+impl Known for u64 {}
+
+impl Atom for u64 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for u64 {
+    open logic fn differ(a: Snap<u64>, b: Snap<u64>) -> Prop {
+        <u64 as Bits>::word(a) !== <u64 as Bits>::word(b)
+    }
+}
+
+impl Known for usize {}
+
+impl Atom for usize {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for usize {
+    open logic fn differ(a: Snap<usize>, b: Snap<usize>) -> Prop {
+        <usize as Bits>::word(a) !== <usize as Bits>::word(b)
+    }
+}
+
+impl Known for i8 {}
+
+impl Atom for i8 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for i8 {
+    open logic fn differ(a: Snap<i8>, b: Snap<i8>) -> Prop {
+        <i8 as Bits>::word(a) !== <i8 as Bits>::word(b)
+    }
+}
+
+impl Known for i16 {}
+
+impl Atom for i16 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for i16 {
+    open logic fn differ(a: Snap<i16>, b: Snap<i16>) -> Prop {
+        <i16 as Bits>::word(a) !== <i16 as Bits>::word(b)
+    }
+}
+
+impl Known for i32 {}
+
+impl Atom for i32 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for i32 {
+    open logic fn differ(a: Snap<i32>, b: Snap<i32>) -> Prop {
+        <i32 as Bits>::word(a) !== <i32 as Bits>::word(b)
+    }
+}
+
+impl Known for i64 {}
+
+impl Atom for i64 {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for i64 {
+    open logic fn differ(a: Snap<i64>, b: Snap<i64>) -> Prop {
+        <i64 as Bits>::word(a) !== <i64 as Bits>::word(b)
+    }
+}
+
+impl Known for isize {}
+
+impl Atom for isize {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for isize {
+    open logic fn differ(a: Snap<isize>, b: Snap<isize>) -> Prop {
+        <isize as Bits>::word(a) !== <isize as Bits>::word(b)
+    }
+}
+
+impl Known for bool {}
+
+impl Atom for bool {
+    open logic fn is_bits() -> bool {
+        true
+    }
+}
+
+impl Compare for bool {
+    open logic fn differ(a: Snap<bool>, b: Snap<bool>) -> Prop {
+        <bool as Bits>::word(a) !== <bool as Bits>::word(b)
+    }
+}
+
+// A pointer to a block that is gone may have the address of one to a new
+// block, so equal bytes say nothing of what it leads to.
+impl<U: ?Discard> Known for Ptr<U> {}
+
+impl<U: ?Discard> Atom for Ptr<U> {
+    open logic fn is_bits() -> bool {
+        false
+    }
+}
+
+impl<U: ?Discard> Compare for Ptr<U> {
+    open logic fn differ(a: Snap<Ptr<U>>, b: Snap<Ptr<U>>) -> Prop {
+        a !== b
+    }
+}
+
+impl<k: Lifetime, U: ?Discard> Known for Ref<k, U> {}
+
+impl<k: Lifetime, U: ?Discard> Atom for Ref<k, U> {
+    open logic fn is_bits() -> bool {
+        false
+    }
+}

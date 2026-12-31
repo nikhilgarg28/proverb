@@ -176,27 +176,6 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         step_take(spot(&self.held), v, order, &r)
     }
 
-    fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
-        &self,
-        r: &AtomicRight<i, P>,
-        expected: T,
-        v: T,
-        order: O,
-        failed: F,
-    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
-        needs(
-            @(Self::id(snap!(self)) === i),
-            @(<P as Rests<T>>::resting(snap!(v))),
-            @(O::acquires() === true),
-        )
-        gives(
-            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
-            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
-        )
-    {
-        step_take_if(spot(&self.held), expected, v, order, failed, &r)
-    }
-
     fn put<O: StepOrder, i: CellId, P: Protocol<T>>(
         &self,
         r: &AtomicRight<i, P>,
@@ -230,23 +209,52 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
     }
 
     fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i))
+        needs(@(Self::id(snap!(self)) === i), @(may_read<T, O>() === true))
     {
         step_load(spot(&self.held), order, &r)
     }
 
     fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
-        needs(@(Self::id(snap!(self)) === i))
+        needs(@(Self::id(snap!(self)) === i), @(may_write<T, O>() === true))
     {
         step_store(spot(&self.held), v, order, &r)
     }
 
     fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i))
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(may_read<T, O>() === true),
+            @(may_write<T, O>() === true),
+        )
     {
         step_swap(spot(&self.held), v, order, &r)
     }
+}
 
+impl<T: Bits + Copy> PrimitiveCell<T> {
+    fn take_if<O: StepOrder, F: LoadOrder, i: CellId, P: Rests<T>>(
+        &self,
+        r: &AtomicRight<i, P>,
+        expected: T,
+        v: T,
+        order: O,
+        failed: F,
+    ) -> (done: bool, old: T, d: <P as Protocol<T>>::Deposit)
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(<P as Rests<T>>::resting(snap!(v))),
+            @(O::acquires() === true),
+        )
+        gives(
+            @(!snap!(done) ==> T::word(snap!(old)) !== T::word(snap!(expected))),
+            @(snap!(done) ==> <P as Protocol<T>>::brings(snap!(expected), d)),
+        )
+    {
+        step_take_if(spot(&self.held), expected, v, order, failed, &r)
+    }
+}
+
+impl<T: Compare + Copy> PrimitiveCell<T> {
     fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
         &self,
         r: &AtomicRight<i, Free>,
@@ -255,12 +263,17 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
         order: O,
         failed: F,
     ) -> (r2: Result<T, T>)
-        needs(@(Self::id(snap!(self)) === i))
+        needs(
+            @(Self::id(snap!(self)) === i),
+            @(may_read<T, O>() === true),
+            @(may_write<T, O>() === true),
+            @(may_read<T, F>() === true),
+        )
         gives(
             @(
                 match snap!(r2) {
                     Result::Ok(x) => x === snap!(expected),
-                    Result::Err(x) => T::word(x) !== T::word(snap!(expected)),
+                    Result::Err(x) => T::differ(x, snap!(expected)),
                 }
             ),
         )
