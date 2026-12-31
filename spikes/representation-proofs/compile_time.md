@@ -846,3 +846,29 @@ show the noise, particularly for the distinct lengths.
 All seven paired medians were within the target for this comparison.
 The repository instruction counts against the merge base are a
 separate gate, as described above.
+
+### Transparent moves, 2026-12-31
+
+Applying the two builders and their image proofs at every wrapper
+call was too expensive. Under the same protocol as `records-fe0d2e35`,
+the paired median CPU ratios for `wrappers-total` against #914 were
+1.905 for one repeated pair, 2.406 for distinct wrappers, 5.840 for
+a fixed array and 9.611 for distinct array lengths. That trial also
+lost an indexed equation on a slice result. It was discarded.
+
+For a move between a visible, single-field transparent wrapper and its
+exact field type, an ordinary checked constructor or field access is
+enough. There is no representation proof to replay on that path. The
+new replay test checks the actual body of both functions. Loans still
+need the image and restoration proofs. Sequences of wrappers were
+left on the original path in this run.
+
+With the same protocol restricted to the two affected scalar cases
+and the constructor control, the [samples](compile_time_samples.jsonl)
+for `wrappers-direct` gave the following results.
+
+| Input | #914 median ms | #994 median ms | Paired change | Over 5% |
+|---|---:|---:|---:|---:|
+| 1,000 calls, one transparent pair | 387.1 | 293.3 | −23.44% | 0/21 |
+| Distinct wrappers | 585.1 | 467.1 | −21.26% | 0/21 |
+| Ordinary constructors | 282.0 | 290.9 | +1.65% | 8/21 |

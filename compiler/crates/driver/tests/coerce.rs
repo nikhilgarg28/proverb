@@ -2185,3 +2185,32 @@ fn main() {}
         "cannot prove the target image",
     );
 }
+
+#[test]
+fn transparent_moves_use_the_field_and_loans_check_both_builders() {
+    let src = include_str!("coerce/transparent.prvb");
+    runs::runs(src);
+    let w = workspace::Workspace::new();
+    w.write("main.prvb", src);
+    let out = w.run(&["elab", "--core", "main.prvb"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let p: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let bodies = p["program"]["bodies"].as_array().unwrap();
+    let body = |name: &str| bodies.iter().find(|f| f[0] == name).unwrap()[1].to_string();
+    for name in ["main::wrap", "main::unwrap"] {
+        assert!(!body(name).contains("foundation::mem::"), "{name}");
+    }
+    assert!(body("main::borrow").contains("foundation::mem::coerce_ref_with"));
+    assert!(body("main::edit").contains("foundation::mem::view_mut_iso"));
+    w.write("accepted.json", &out.stdout);
+    let check = w.run(&["check", "--core", "accepted.json"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+}

@@ -465,19 +465,23 @@ impl Body<'_> {
         if a == b || !f.indices.is_empty() || !f.evidence.is_empty() || binds.len() != 1 {
             return Ok(());
         }
-        // Only pairs of records need a proposal here. Scalar newtypes
-        // and sequences of them retain their existing structural proof.
-        let endpoints = match (a, b) {
-            (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u })
-            | (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) => (&**t, &**u),
-            pair => pair,
-        };
-        for ty in [endpoints.0, endpoints.1] {
-            let c::Ty::Named { name, .. } = ty else {
-                return Ok(());
-            };
-            if declared(&self.tys.env.adts.0, name).is_none_or(|d| d.coerce_field.is_some()) {
-                return Ok(());
+        // A named proof output has the structural method's declared
+        // proposition. A builder equation is not a replacement for it.
+        if !callee.outputs.is_empty() {
+            return Ok(());
+        }
+        // A sequence of transparent wrappers promises equations at
+        // every index. A whole-array builder alone cannot supply them.
+        if let (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u })
+        | (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) = (a, b)
+        {
+            for ty in [t, u] {
+                let c::Ty::Named { name, .. } = &**ty else {
+                    return Ok(());
+                };
+                if declared(&self.tys.env.adts.0, name).is_none_or(|d| d.coerce_field.is_some()) {
+                    return Ok(());
+                }
             }
         }
         let p = match args {
@@ -579,6 +583,31 @@ impl Body<'_> {
 }
 
 impl Body<'_> {
+    /// A single transparent field needs no change to its interpretation.
+    /// Reuse ordinary construction and projection. Core still checks the
+    /// field's type, visibility and ownership at the place of use.
+    fn sole_payload(&mut self, ty: &c::Ty, field: &c::Ty) -> Option<String> {
+        let c::Ty::Named { name, indices, .. } = ty else {
+            return None;
+        };
+        let d = declared(&self.tys.env.adts.0, name)?;
+        if d.coerce_field != Some(0)
+            || d.fields.len() != 1
+            || !indices.is_empty()
+            || !d.plain
+            || d.linear
+            || d.phantom
+            || d.drop.is_some()
+            || d.align.is_some()
+            || !d.proofs.is_empty()
+            || !visible(d.sealed.as_deref(), &self.tys.d.module)
+        {
+            return None;
+        }
+        let (f, payload) = self.fields_of(ty).ok()?.pop()?;
+        (payload == *field).then_some(f)
+    }
+
     /// An owned pattern can consume the outer obligation. No image
     /// fact is produced, and nothing permits opening a borrowed value.
     pub(super) fn rebuild_owned(
@@ -607,6 +636,45 @@ impl Body<'_> {
         let [a, b] = &target.types[..] else {
             return Ok(None);
         };
+        if !needs.iter().all(|q| matches!(q, t::Entry::Hole))
+            || a == b
+            || !target.evidence.is_empty()
+            || binds.len() != 1
+            || target.indices.len() != usize::from(explicit)
+        {
+            return Ok(None);
+        }
+        if !explicit
+            && callee.outputs.is_empty()
+            && let [c::Arg::Val { o }] = args
+        {
+            if let Some(f) = self.sole_payload(b, a)
+                && !structural_contract(self.tys.d, src, dst)
+            {
+                return Ok(Some(c::RVal::Struct {
+                    ty: b.clone(),
+                    fields: vec![(f, o.clone())],
+                    logical: vec![],
+                }));
+            }
+            if let c::Operand::Copy { p } | c::Operand::Move { p } = o
+                && let Some(f) = self.sole_payload(a, b)
+                && !structural_contract(self.tys.d, src, dst)
+            {
+                let p = c::Place::Field {
+                    p: Box::new(p.clone()),
+                    f,
+                };
+                let o = if self.copy(b) {
+                    c::Operand::Copy { p }
+                } else if matches!(o, c::Operand::Move { .. }) {
+                    c::Operand::Move { p }
+                } else {
+                    return Ok(None);
+                };
+                return Ok(Some(c::RVal::Use { o }));
+            }
+        }
         let [
             c::Arg::Val {
                 o:
@@ -618,14 +686,6 @@ impl Body<'_> {
         else {
             return Ok(None);
         };
-        if !needs.iter().all(|q| matches!(q, t::Entry::Hole))
-            || a == b
-            || !target.evidence.is_empty()
-            || binds.len() != 1
-            || target.indices.len() != usize::from(explicit)
-        {
-            return Ok(None);
-        }
         for ty in [a, b] {
             let c::Ty::Named { name, indices, .. } = ty else {
                 return Ok(None);
