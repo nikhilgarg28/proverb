@@ -1,0 +1,14 @@
+{
+  "question": "Does a subtraction in a bound stop at 0, as in the proposition?",
+  "spec": [
+    "layout.spare.read",
+    "core.check.spare"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct Q<const N: u8> { n: u8, ok: @(n != N - 10) }\n\nlogic fn maybe() -> @(layout_size<Option<Q<5>>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

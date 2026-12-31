@@ -124,7 +124,7 @@ core.check.const.arg	outside the fragment
 core.check.const.item	outside the fragment
 core.check.const.order	outside the fragment
 core.check.const.value	outside the fragment
-core.check.construct	outside the fragment
+core.check.construct	partly	Proverb.CoreSpec.RValOk.struct	Monomorphic records and variants with runtime fields. Logical and dependent fields remain outside the fragment.
 core.check.copy	partly	Proverb.CoreSpec.OperandOk.copy	Certified in the emitted Core fragment.
 core.check.destruct	outside the fragment
 core.check.drop-def	outside the fragment		Only an empty Drop body is modelled. Core gives the body ownership of self, while Shared.initial still gives it a mutable loan.
@@ -155,17 +155,18 @@ core.check.literal	partly	Proverb.CoreSpec.OperandOk.const	Certified in the emit
 core.check.loop	partly	Proverb.CoreSpec.Checks.loop	Certified for covered loops and transfers. The source back-edge filter remains scoped.
 core.check.merged	outside the fragment
 core.check.move	partly	Proverb.CoreSpec.OperandOk.move	Certified in the emitted Core fragment.
-core.check.pack	outside the fragment
+core.check.pack	partly	Reference.Shared.lowerWith	Closes restored monomorphic record fields without index proofs.
 core.check.place-tuple.proofs	outside the fragment
 core.check.prim	outside the fragment
 core.check.put	outside the fragment
 core.check.release	outside the fragment
-core.check.replace	outside the fragment
+core.check.replace	partly	Reference.Shared.constructAt	Exchange of whole owned locals and fields. For partial stores, drop saved fields after packing.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
+core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
@@ -473,8 +474,7 @@ layout.enum.absent	outside the fragment
 layout.enum.spare	outside the fragment
 layout.order	outside the fragment
 layout.spare	outside the fragment
-layout.spare.declare	outside the fragment
-layout.spare.param	outside the fragment
+layout.spare.read	outside the fragment
 life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
@@ -495,6 +495,7 @@ logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
 logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
 logic.capture.perm	outside the fragment
+logic.capture.written	outside the fragment
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -553,6 +554,7 @@ logic.hole.ruled-out	outside the fragment
 logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to typecheck before lowering. Separate proof persistence is deferred.
 logic.if	outside the fragment
 logic.index.list	outside the fragment
+logic.index.list.known	outside the fragment
 logic.kept	outside the fragment
 logic.kept.deed	outside the fragment
 logic.kept.loop	outside the fragment
@@ -563,6 +565,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
+logic.method.lookup	outside the fragment
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment
@@ -797,23 +800,23 @@ ops.loop.label.continue	outside the fragment
 ops.loop.label.distinct	outside the fragment
 ops.loop.label.unused	outside the fragment
 ops.loop.named	outside the fragment
-ops.match.exhaustive	outside the fragment
+ops.match.exhaustive	partly	Reference.Shared.opsMatchExhaustive	Coverage of all variants in an unguarded match.
 ops.match.facts	outside the fragment
 ops.match.if-let	outside the fragment
 ops.match.let-else	outside the fragment
 ops.match.named	outside the fragment
 ops.match.named.let	outside the fragment
 ops.match.order	outside the fragment
-ops.match.unreachable	outside the fragment
+ops.match.unreachable	partly	Reference.Shared.opsMatchUnreachable	Repeated variant arms of an unguarded match.
 ops.match.while-let	outside the fragment
 ops.matches	outside the fragment
 ops.no-reinterpret	outside the fragment
 ops.no-test	outside the fragment
 ops.pat.bind	outside the fragment
 ops.pat.const	outside the fragment
-ops.pat.forms	outside the fragment
-ops.pat.let-place	applies, not modelled		The owned-place model is developed on PR #1035.
-ops.pat.linear	outside the fragment
+ops.pat.forms	partly	Reference.Shared.opsPatForms	Entry counts for tuple and enum patterns without rest.
+ops.pat.let-place	partly	Reference.Shared.opsPatLetPlace	Owned, one-level record and tuple patterns and whole wildcards. Temporary initializers clean up ignored parts.
+ops.pat.linear	partly	Reference.Shared.opsPatLinear	Ignored linear parts in owned patterns. General linear obligations remain outside the fragment.
 ops.pat.modes	outside the fragment
 ops.pat.or	outside the fragment
 ops.pat.range	outside the fragment
@@ -848,6 +851,7 @@ ops.using.as	outside the fragment
 ops.using.deed	outside the fragment
 ops.using.exclusive	outside the fragment
 ops.using.head	outside the fragment
+ops.using.kept	outside the fragment
 ops.using.key	outside the fragment
 ops.using.needs	outside the fragment
 ops.using.only	outside the fragment
@@ -865,6 +869,21 @@ overview.partial	not a checking rule
 overview.rule.signatures	not a checking rule
 overview.rule.traits	not a checking rule
 overview.sorts	not a checking rule
+partial.derive	outside the fragment
+partial.derive.layout	outside the fragment
+partial.derive.reject	outside the fragment
+partial.drop	outside the fragment
+partial.finish	outside the fragment
+partial.finish.mut	outside the fragment
+partial.slot	outside the fragment
+partial.slot.convert	outside the fragment
+partial.slot.discard	outside the fragment
+partial.slot.layout	outside the fragment
+partial.slot.repeat	outside the fragment
+partial.spare	outside the fragment
+partial.trait	outside the fragment
+partial.trait.array	outside the fragment
+partial.trait.std	outside the fragment
 perm.asset	outside the fragment
 perm.charter	outside the fragment
 perm.charter.empty	outside the fragment
@@ -1127,7 +1146,7 @@ types.class.phantom	outside the fragment
 types.class.send	outside the fragment
 types.class.structural	outside the fragment
 types.decl.finite	partly	Reference.Shared.typesDeclFinite	Checks inline containment of named records and arrays.
-types.enum	outside the fragment
+types.enum	partly	Reference.Shared.typesEnum	Declared payload count for variant construction.
 types.float.literal	outside the fragment
 types.float.model	outside the fragment
 types.float.opaque	outside the fragment
@@ -1180,7 +1199,7 @@ types.static.form	outside the fragment
 types.static.read	outside the fragment
 types.struct	partly	Reference.Shared.typesStruct	Access to copyable named fields. Full struct and field construction is deferred.
 types.struct.dependent	outside the fragment
-types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Aggregate packing is deferred.
+types.struct.literal	partly	Reference.Shared.typesStructLiteral	Field completeness and uniqueness. Children evaluate in written order before packing.
 types.target.proofs	partly	Reference.Shared.counter	Enforces the 64-bit unsigned range for candidate index counterexamples. Target-width proofs are absent.
 types.tuple	outside the fragment
 types.tuple.dependent	outside the fragment
@@ -1196,7 +1215,7 @@ values.alias.not-value	outside the fragment
 values.alias.result	outside the fragment
 values.alias.tuple	outside the fragment
 values.alias.whole	outside the fragment
-values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned record drops planned at scope exit and on splitting edges. General permissions and drop glue are deferred.
+values.drop	partly	Reference.Shared.valuesDropSource, Reference.Shared.valuesDrop	Whole owned drops and drops of initialized fields at the end of an open record.
 values.drop.before-gives	outside the fragment
 values.drop.call	partly	Reference.Shared.closeAt	Emits a drop-glue call for a whole record. Drop contracts and other exit kinds are deferred.
 values.drop.contract	outside the fragment
@@ -1214,11 +1233,11 @@ values.exclusive	partly	Reference.Shared.valuesExclusiveElements	Checks simultan
 values.exclusive.elements	partly	Reference.Shared.valuesExclusiveElements	Two mutable elements of a fixed array. Identical-index rejection is tracked in issues/identical-element-proof.md. Core uses a proof-bearing element read where the source postconditions use an unrepresented kernel projection. Agreement is deferred to milestone 5.
 values.exclusive.extent	partly	Reference.Shared.lower	The two element loans exist for one call and write back on return. Other borrow extents are deferred.
 values.exclusive.fields	outside the fragment
-values.local	partly	Reference.Shared.valuesLocal	Initialized immutable locals and scalar call initializers. Deferred initialization and mutable locals are deferred.
+values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initialization, and assignment histories at branches and loops.
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	outside the fragment
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
@@ -1229,16 +1248,16 @@ values.modes.syntax	partly	Reference.Shared.JsonInput.parameter	Reads value and 
 values.modes.where	partly	Reference.Shared.valuesModesCallSite	Checks value and mutable argument modes against parameters. Borrowed results and captures are deferred.
 values.moved	partly	Reference.Shared.valuesMoved	Approved wording in PR #951. Checks whole locals outside split joins.
 values.open	partly	Reference.Shared.Selected.wrap	Emits the opening for moving the sole ordinary field. General partially open places are deferred.
-values.open.assign	outside the fragment
+values.open.assign	partly	Reference.Shared.valuesOpenAssign	Reinitializes moved fields of open records. Nested refills pack initialized ancestors. Empty and moved roots remain gaps.
 values.open.borrowed	partly	Reference.Shared.Sample.checkedCore	The executable Core check requires borrowed parameters to be returned whole. Broader mutable borrow exits are deferred.
-values.open.close	applies, not modelled		A whole use after a partial move needs the closing check. General closing and partial values are absent.
+values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
-values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole/moved arrivals and use after a split. Partial shapes and holds are deferred.
-values.open.move	partly	Reference.Shared.valuesOpenMove	Moving the sole field of a record. Multi-field partial moves are deferred.
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole and moved arrivals, identical partial shapes at branch joins, and differing shapes of unborrowed plain locals.
+values.open.move	partly	Reference.Shared.valuesOpenMove	Moves of an owned record field preserve the remaining fields.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
 values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.
-values.open.use	applies, not modelled		A second use after a field move can reach an open place. Using the other initialized fields is absent.
+values.open.use	partly	Reference.Shared.valuesOpenUse	Opened records retain usable initialized fields. Moved fields cannot be read.
 values.place	partly	Reference.Shared.valuesPlace	Local variables, fields and their types. General place construction is deferred.
 values.place.fresh	outside the fragment
 values.place.fresh.known	outside the fragment

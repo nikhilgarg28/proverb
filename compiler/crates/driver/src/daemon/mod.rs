@@ -265,11 +265,11 @@ impl Place {
             Err(e) if wire::gone(&e) => return Ok(Exchange::Missed),
             sent => sent?,
         }
-        daemon.set_read_timeout(Some(Duration::from_secs(1)))?;
+        wire::wait_at_most(daemon, Some(Duration::from_secs(1)))?;
         let first = match Reply::receive(daemon) {
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 eprintln!("Waiting for another command in this workspace");
-                daemon.set_read_timeout(None)?;
+                wire::wait_at_most(daemon, None)?;
                 Reply::receive(daemon)?
             }
             first => first?,
@@ -279,7 +279,7 @@ impl Place {
             Some(Reply::Ended(outcome)) => return Ok(Exchange::Ended(outcome)),
             Some(Reply::Replaced) | None => return Ok(Exchange::Missed),
         }
-        daemon.set_read_timeout(None)?;
+        wire::wait_at_most(daemon, None)?;
         Ok(match Reply::receive(daemon)? {
             Some(Reply::Ended(outcome)) => Exchange::Ended(outcome),
             _ => Exchange::Crashed,

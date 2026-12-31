@@ -38,7 +38,7 @@ fn exact<'a>(
     let candidates = sigs.impls_of_trait.get(&id)?;
     // a type of one body alone is no implementation's receiver
     let kind = sigs.interner.shared_kind(receiver)?;
-    let mut matches = candidates.for_receiver(kind).filter_map(|i| {
+    let mut matches = candidates.matching(kind).filter_map(|i| {
         let imp = &impls[i.0 as usize];
         let same_head = || {
             let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
@@ -395,7 +395,7 @@ fn declared_model(
 /// The structural model of a type that no `Model` implementation replaces
 /// (`types.logical.model.structural`): `Nat` for an unsigned integer and a
 /// `char`, `Int` for a signed integer, the type itself for `bool`, a raw
-/// pointer and a logical type, part by part for a tuple, and std's `List` of the
+/// pointer and a logical type, that of `T` for a `Static<T>`, part by part for a tuple, and std's `List` of the
 /// elements' models for an array or a slice. `None` where it is not known
 /// here: a parameter, a projection, and a runtime struct or enum, whose
 /// model stays the projection `<S<A..> as Model>::M` over its runtime
@@ -443,6 +443,11 @@ fn structural_model(
         k if k.logical() => Some(t),
         // a raw pointer is read as itself: its address and its location
         Kind::Std(Std::Ptr, _) => Some(t),
+        // a handle's model is that of the value it leads to (`types.static`)
+        Kind::Std(Std::Static, l) => {
+            let target = Store::at(store, l, 0);
+            model_of(sigs, store, own, depth, member, target)
+        }
         _ => None,
     }
 }

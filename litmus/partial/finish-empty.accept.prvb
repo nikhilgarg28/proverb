@@ -1,0 +1,10 @@
+//~ question: Is an array of no slots full?
+//~ spec: partial.finish, partial.slot.repeat
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> [u32; 0] {
+    let a: [Slot<u32>; 0] = [Slot::Uninit; 0];
+    a.finish()
+}
