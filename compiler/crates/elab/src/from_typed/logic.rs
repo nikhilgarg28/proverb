@@ -3937,6 +3937,7 @@ impl Types<'_> {
                     .map(|n| self.assoc_term(node, &a, &i, source, n))
                     .collect::<R<Vec<_>>>()?,
             )
+            .chain(self.bound_reads(node, &a, &i, source, iface)?)
             .chain(iface.super_dicts_at(self.env, &a))
             .collect();
             let inst: Vec<(String, c::TmTree)> = iface
@@ -4047,6 +4048,7 @@ impl Types<'_> {
         // Keep associated types and their direct dictionaries together.
         let direct = self.direct_bound(node, ty, tr)?;
         let logical = iface.assocs.is_empty()
+            && iface.reads.is_empty()
             && matches!(self.d.ty(ty), t::Ty::Param(a)
                 if self.scope_params().iter().any(|q| q.name == *a && q.logical));
         if (!direct || logical)
@@ -4067,6 +4069,7 @@ impl Types<'_> {
                 .chain(w.assocs.iter().map(|n| c::TmTree::Var {
                     x: self.assoc_var(&a, &i, &super::where_assoc(k, n)),
                 }))
+                .chain(w.reads.iter().map(sub))
                 .chain(w.dicts.iter().map(sub))
                 .collect();
             let field = super::where_field(k);
@@ -4115,6 +4118,10 @@ impl Types<'_> {
             let mut args = vec![c::TmTree::Var {
                 x: self.model_var(a),
             }];
+            for _ in &iface.reads {
+                // the receiver's alone: there are no others
+                args.extend(self.type_read(node, ty)?);
+            }
             for (s, _) in &iface.supers {
                 args.push(self.witness_in_scope(node, s, &[], ty, interface)?.1);
             }
@@ -4130,6 +4137,7 @@ impl Types<'_> {
             // `Self::I::N` in the interface is `a::I::N` here.
             args.push(self.assoc_term(node, a, tr, targs, n)?);
         }
+        args.extend(self.bound_reads(node, a, tr, targs, iface)?);
         args.extend(iface.super_dicts_at(self.env, a));
         Ok((
             args,
@@ -4192,50 +4200,6 @@ impl Types<'_> {
         if let Some((s, m)) = super::super_assoc(n) {
             return self.assoc_term(node, a, s, &[], m);
         }
-        // a type argument's snapshot type, which the bound's argument fixes
-        if let Some(i) = super::argument_snapshot(n) {
-            let Some(&u) = args.get(i) else {
-                return unsupported(node, "a bound without its trait's arguments");
-            };
-            return self.snapshot_type(node, u);
-        }
-        // an associated type's snapshot type, which the bound's binding
-        // fixes, else Core's variable for it (`Kernel.shapeOfTy`)
-        if let Some(m) = super::assoc_snapshot(n) {
-            let fixed = self
-                .scope_params()
-                .iter()
-                .filter(|q| q.name == a)
-                .flat_map(|q| &q.bounds)
-                .filter(|b| self.d.path_of(b.r#trait) == tr && self.same_arguments(&b.args, args))
-                .flat_map(|b| &b.bindings)
-                .find(|(x, _)| x == m);
-            return match fixed {
-                Some((_, u)) => self.snapshot_type(node, *u),
-                None => Ok(c::TmTree::Var {
-                    x: k::assoc_name(
-                        a,
-                        &k::slot_trait(tr, self.bound_index(node, a, tr, args)?),
-                        m,
-                    ),
-                }),
-            };
-        }
-        // Core fixes the receiver snapshot to the runtime parameter
-        // itself (see `bound_on`). Projecting a fresh associated
-        // model here would give a forwarded postcondition a different
-        // dictionary type from the one used at the member call.
-        if n == super::RECEIVER_SNAPSHOT && (a == "Self" || !self.logic_generic(a)) {
-            return Ok(c::TmTree::Var { x: a.into() });
-        }
-        // a logical parameter is its own snapshot (`types.logical.snapshot`)
-        if n == super::RECEIVER_SNAPSHOT
-            && self.scope_params().iter().any(|q| q.name == a && q.logical)
-        {
-            return Ok(c::TmTree::Var {
-                x: self.model_var(a),
-            });
-        }
         match self.assoc_binding(a, tr, args, n) {
             Some(u) => self.image(node, u),
             None => Ok(c::TmTree::Var {
@@ -4246,6 +4210,50 @@ impl Types<'_> {
                 ),
             }),
         }
+    }
+
+    /// The snapshot types and the model functions that the interface `iface`
+    /// of the trait `tr` takes at a bound `a: tr<args..>` in scope
+    /// ([`super::Interface::reads`]).
+    fn bound_reads(
+        &self,
+        node: t::NodeId,
+        a: &str,
+        tr: &str,
+        args: &[t::TyId],
+        iface: &super::Interface,
+    ) -> R<Vec<c::TmTree>> {
+        let slot = |n: &str| -> R<String> {
+            let index = self.bound_index(node, a, tr, args)?;
+            Ok(k::assoc_name(a, &k::slot_trait(tr, index), n))
+        };
+        let own = a == "Self" || !self.logic_generic(a);
+        let mut out = vec![];
+        for r in &iface.reads {
+            out.extend(match r {
+                super::TypeRead::Receiver if own => read_vars(a),
+                super::TypeRead::Receiver => {
+                    let logical = |q: &t::TyParam| q.name == a && q.logical;
+                    match self.scope_params().iter().any(logical) {
+                        true => read_itself(self.model_var(a)),
+                        false => read_vars(&slot(RECEIVER_READ)?),
+                    }
+                }
+                super::TypeRead::Argument(i) => {
+                    let Some(&u) = args.get(*i) else {
+                        return unsupported(node, "a bound without its trait's arguments");
+                    };
+                    self.type_read(node, u)?
+                }
+                super::TypeRead::Assoc(n) => match self.assoc_binding(a, tr, args, n) {
+                    Some(u) => self.type_read(node, u)?,
+                    // Core's variables for it (`Kernel.shapeOfTy`)
+                    None if own => read_vars(&slot(n)?),
+                    None => read_itself(slot(n)?),
+                },
+            });
+        }
+        Ok(out)
     }
 
     /// The type a bound `a: tr<args..>` binds its member `<a as tr>::n` to,
@@ -4305,7 +4313,9 @@ impl Types<'_> {
 
     /// An implementation's witness (`core.check.trait`): its trait's
     /// interface built at its receiver, arguments and associated types from
-    /// the logic fns that implement each member.
+    /// the logic fns that implement each member. With it, the models of the
+    /// associated types, then what the interface takes for its reads
+    /// ([`super::Interface::reads`]).
     pub(super) fn witness(
         &self,
         node: t::NodeId,
@@ -4357,26 +4367,8 @@ impl Types<'_> {
         }
         let mut assocs = vec![];
         for n in &iface.assocs {
-            if n == super::RECEIVER_SNAPSHOT {
-                assocs.push(self.snapshot_type(node, i.self_ty)?);
-                continue;
-            }
             if let Some((s, m)) = super::super_assoc(n) {
                 assocs.push(self.super_assoc_value(node, i, s, m)?);
-                continue;
-            }
-            if let Some(k) = super::argument_snapshot(n) {
-                let Some(&u) = tr.args.get(k) else {
-                    return unsupported(node, "an implementation without its trait's arguments");
-                };
-                assocs.push(self.snapshot_type(node, u)?);
-                continue;
-            }
-            if let Some(m) = super::assoc_snapshot(n) {
-                let Some((_, u)) = i.assoc_tys.iter().find(|(a, _)| a == m) else {
-                    return unsupported(node, "an implementation without an associated type");
-                };
-                assocs.push(self.snapshot_type(node, *u)?);
                 continue;
             }
             if let Some((_, u)) = i.assoc_tys.iter().find(|(m, _)| m == n) {
@@ -4415,6 +4407,20 @@ impl Types<'_> {
                 Some(u) => assocs.push(u),
                 None => return unsupported(node, "an implementation without an associated type"),
             }
+        }
+        for r in &iface.reads {
+            let u = match r {
+                super::TypeRead::Receiver => Some(i.self_ty),
+                super::TypeRead::Argument(k) => tr.args.get(*k).copied(),
+                super::TypeRead::Assoc(n) => {
+                    let found = i.assoc_tys.iter().find(|(m, _)| m == n);
+                    found.map(|(_, u)| *u)
+                }
+            };
+            let Some(u) = u else {
+                return unsupported(node, "an implementation without a type its trait's logic reads");
+            };
+            assocs.extend(self.type_read(node, u)?);
         }
         args.extend(assocs.iter().cloned());
         // what meets each supertrait whose dictionary the interface takes
@@ -4628,7 +4634,10 @@ impl Types<'_> {
             return out;
         };
         for super::LogicGeneric {
-            name: a, bounds, ..
+            name: a,
+            bounds,
+            logical,
+            ..
         } in generics
         {
             let trs: Vec<&str> = bounds.iter().map(|(tr, _)| tr.as_str()).collect();
@@ -4647,16 +4656,13 @@ impl Types<'_> {
                     }
                     continue;
                 };
-                for n in iface.assocs.iter().filter(|n| {
-                    !fixed.contains(n)
-                        && super::argument_snapshot(n).is_none()
-                        && super::assoc_snapshot(n).is_none()
-                        && super::super_assoc(n).is_none()
-                }) {
+                for n in (iface.assocs.iter())
+                    .filter(|n| !fixed.contains(n) && super::super_assoc(n).is_none())
+                {
                     let x = k::assoc_name(a, &k::slot_trait(tr, index), n);
                     if runtime_a {
-                        // hidden snapshot types are no binders of a
-                        // run-time parameter's.
+                        // hidden types are no binders of a run-time
+                        // parameter's.
                         if n.starts_with('$') {
                             continue;
                         }
@@ -4664,6 +4670,10 @@ impl Types<'_> {
                         continue;
                     }
                     out.push(k::model_name(&x));
+                }
+                if !runtime_a && !logical && iface.reads.contains(&super::TypeRead::Receiver) {
+                    let x = k::assoc_name(a, &k::slot_trait(tr, index), RECEIVER_READ);
+                    out.extend([k::model_fn_name(&x), x].into_iter().rev());
                 }
                 out.push(k::dict_name(a, &k::slot_trait(&self.core_name(tr), index)));
             }
@@ -7324,13 +7334,32 @@ impl Types<'_> {
                         fixed.push(u);
                         continue;
                     }
-                    if n == super::RECEIVER_SNAPSHOT {
-                        uses.insert(q.name.to_string());
-                        continue;
-                    }
                     let x = k::assoc_name(&q.name, &slot, n);
                     out.extend(named(type_var_binders(w, &x).to_vec()));
                     uses.insert(k::model_name(&x));
+                }
+                // and at the snapshot types and model functions it takes
+                let mut read = |x: &str| uses.extend([x.to_string(), k::model_fn_name(x)]);
+                for r in &iface.reads {
+                    let to = match r {
+                        super::TypeRead::Receiver => {
+                            read(&q.name);
+                            continue;
+                        }
+                        super::TypeRead::Argument(i) => bound.and_then(|b| b.args.get(*i)),
+                        super::TypeRead::Assoc(n) => {
+                            let to = bound.and_then(|b| b.bindings.iter().find(|(m, _)| m == n));
+                            if to.is_none() {
+                                read(&k::assoc_name(&q.name, &slot, n));
+                            }
+                            to.map(|(_, u)| u)
+                        }
+                    };
+                    let mut inside = vec![];
+                    if let Some(u) = to {
+                        k::ty_params_of(u, &mut inside);
+                    }
+                    inside.iter().for_each(|x| read(x));
                 }
                 for u in fixed {
                     match u {
@@ -7341,10 +7370,7 @@ impl Types<'_> {
                         c::Ty::Assoc {
                             r#trait, name: n, ..
                         } => {
-                            uses.insert(match n == super::RECEIVER_SNAPSHOT {
-                                true => q.name.to_string(),
-                                false => k::model_name(&k::assoc_name(&q.name, r#trait, n)),
-                            });
+                            uses.insert(k::model_name(&k::assoc_name(&q.name, r#trait, n)));
                         }
                         c::Ty::Logical {
                             ty: c::LogicalTy::Ty { r#type },
@@ -9919,17 +9945,17 @@ impl Types<'_> {
                 };
                 // An associated type the callee's bound fixes is no binder
                 // of the callee (`generic_binders`): the call passes none.
-                let free = |assocs: Vec<c::TmTree>| {
-                    iface
-                        .assocs
-                        .iter()
-                        .zip(assocs)
-                        .filter(|(n, _)| {
-                            !fixed.contains(n)
-                                && super::argument_snapshot(n).is_none()
-                                && super::super_assoc(n).is_none()
-                        })
+                // What the interface reads of the receiver follows them,
+                // unless the parameter is its own snapshot.
+                let free = |mut assocs: Vec<c::TmTree>| {
+                    let mut reads = assocs.split_off(iface.assocs.len());
+                    let own = !g.logical && iface.reads.contains(&super::TypeRead::Receiver);
+                    reads.truncate(if own { 2 } else { 0 });
+                    let named = iface.assocs.iter().zip(assocs);
+                    named
+                        .filter(|(n, _)| !fixed.contains(n) && super::super_assoc(n).is_none())
                         .map(|(_, u)| u)
+                        .chain(reads)
                         .collect::<Vec<_>>()
                 };
                 // a run-time parameter's open associated types: their
@@ -10099,42 +10125,10 @@ impl Types<'_> {
                         args.push(self.image(node, *u)?);
                         continue;
                     }
-                    // nor for a logical parameter's snapshot type, which is
-                    // the parameter (`types.logical.snapshot`), or a run-time
-                    // one's, its snapshot variable
-                    if n == super::RECEIVER_SNAPSHOT && (q.logical || runtime_q) {
-                        args.push(c::TmTree::Var { x: q.name.clone() });
-                        continue;
-                    }
-                    // nor for a type argument's snapshot type, which the
-                    // bound's argument fixes
-                    if let Some(i) = super::argument_snapshot(n) {
-                        let Some(&u) = b.args.get(i) else {
-                            return unsupported(node, "a bound without its trait's arguments");
-                        };
-                        args.push(self.snapshot_type(node, u)?);
-                        continue;
-                    }
                     // a supertrait's associated type, which that bound's own
                     // binding or binder gives
                     if super::super_assoc(n).is_some() {
                         args.push(self.assoc_term(node, &q.name, tr, &b.args, n)?);
-                        continue;
-                    }
-                    // an associated type's snapshot type: the bound's
-                    // binding fixes it, else it is the variable Core names
-                    // for it (`Kernel.shapeOfTy`); a logic fn's type
-                    // parameter's is its model, the parameter being its
-                    // own snapshot (`types.logical.snapshot`)
-                    if let Some(m) = super::assoc_snapshot(n) {
-                        if let Some((_, u)) = b.bindings.iter().find(|(a, _)| a == m) {
-                            args.push(self.snapshot_type(node, *u)?);
-                        } else {
-                            let x = k::assoc_name(&q.name, &k::slot_trait(tr, index), m);
-                            // bound with the associated type's model below
-                            // (a run-time parameter's), or the model itself
-                            args.push(c::TmTree::Var { x });
-                        }
                         continue;
                     }
                     if iface.families.contains_key(&super::assoc_model(tr, n)) {
@@ -10157,6 +10151,37 @@ impl Types<'_> {
                     }
                     args.push(c::TmTree::Var { x: x.clone() });
                     out.push((x, c::TmTree::Sort { u: 1.into() }));
+                }
+                for r in &iface.reads {
+                    let slot = |n: &str| k::assoc_name(&q.name, &k::slot_trait(tr, index), n);
+                    args.extend(match r {
+                        super::TypeRead::Receiver if runtime_q => read_vars(&q.name),
+                        // a logical parameter is its own snapshot type
+                        // (`types.logical.snapshot`)
+                        super::TypeRead::Receiver if q.logical => read_itself(q.name.clone()),
+                        super::TypeRead::Receiver => {
+                            let x = slot(RECEIVER_READ);
+                            let [snapshot, reader] = read_vars(&x);
+                            let f = t_::pi(snapshot.clone(), var(q.name.clone()));
+                            out.push((x.clone(), c::TmTree::Sort { u: 1.into() }));
+                            out.push((k::model_fn_name(&x), f));
+                            [snapshot, reader]
+                        }
+                        super::TypeRead::Argument(i) => {
+                            let Some(&u) = b.args.get(*i) else {
+                                return unsupported(node, "a bound without its trait's arguments");
+                            };
+                            self.type_read(node, u)?
+                        }
+                        super::TypeRead::Assoc(n) => {
+                            match b.bindings.iter().find(|(m, _)| m == n) {
+                                Some((_, u)) => self.type_read(node, *u)?,
+                                None if runtime_q => read_vars(&slot(n)),
+                                // bound with the associated type above
+                                None => read_itself(slot(n)),
+                            }
+                        }
+                    });
                 }
                 args.extend(iface.super_dicts_at(self.env, &q.name));
                 out.push((
@@ -11951,6 +11976,23 @@ impl Types<'_> {
     }
 }
 
+/// The name, among a bound's associated types, of what a logic fn takes for
+/// the snapshot type of a type parameter that is not its own snapshot.
+const RECEIVER_READ: &str = "$receiver";
+
+/// The variables for the snapshot type `x` and its model function.
+fn read_vars(x: &str) -> [c::TmTree; 2] {
+    [t_::var(x), t_::var(&k::model_fn_name(x))]
+}
+
+/// The logical type `x` as its own snapshot type, whose model function is
+/// the identity (`types.logical.snapshot`).
+fn read_itself(x: String) -> [c::TmTree; 2] {
+    let ty = c::TmTree::Var { x };
+    let id = t_::lam(ty.clone(), c::TmTree::Bound { i: 0 });
+    [ty, id]
+}
+
 /// The logical variables of the run-time type variable `a`
 /// (`Kernel.typeVarContext`): its snapshot type, model type, model function,
 /// layout and exact types.
@@ -12074,7 +12116,7 @@ fn default_vars<'a>(
     env: &super::Env,
     iface: &'a super::Interface,
 ) -> Vec<(DefaultVar<'a>, usize, String, c::TmTree)> {
-    let types = iface.params.len() - iface.supers.len() - iface.assocs.len();
+    let types = iface.types();
     let assocs = iface.assocs.iter().map(|n| DefaultVar::Assoc(n));
     let of = std::iter::once(DefaultVar::Receiver)
         .chain((0..types - 1).map(DefaultVar::Argument))
@@ -12418,6 +12460,13 @@ impl super::Env {
                     slots.push(sig.params.len() + i);
                 }
             }
+            // then a level for the snapshot type of each of these
+            let at = iface.reads_at();
+            let reads = (iface.reads.iter().enumerate())
+                .filter(|(_, r)| slots.contains(&iface.model_at(r)))
+                .map(|(j, _)| at + 2 * j)
+                .collect::<Vec<_>>();
+            slots.extend(reads);
             slots
         } else if !self.logical_adts.contains_key(path) || self.bound.contains_key(path) {
             vec![]
@@ -13142,6 +13191,25 @@ impl Types<'_> {
     /// parameter stands for its model: it is the first three, its function the
     /// identity.
     fn type_arg_values(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
+        let ([snapshot, model, reader], var) = self.read_values(node, a)?;
+        let layout = match (var, self.d.ty(a)) {
+            (Some(x), _) => t_::var(&k::layout_name(&x)),
+            (None, t::Ty::Param(_)) => layout::logical(self.env.pointer_width),
+            (None, _) => self.layout(node, a)?,
+        };
+        Ok([snapshot, model, reader, layout])
+    }
+
+    /// The snapshot type and the model function of the type `a`, as Core
+    /// gives a trait's interface them (`Kernel.interfaceArg`).
+    pub(super) fn type_read(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 2]> {
+        let ([snapshot, _, reader], _) = self.read_values(node, a)?;
+        Ok([snapshot, reader])
+    }
+
+    /// The snapshot type, the model type and the model function of `a`, and
+    /// the type variable of Core's scope that it is, if it is one.
+    fn read_values(&self, node: t::NodeId, a: t::TyId) -> R<([c::TmTree; 3], Option<String>)> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -13149,15 +13217,10 @@ impl Types<'_> {
                     domain: Arc::new(var(n.clone())),
                     body: Arc::new(c::TmTree::Bound { i: 0 }),
                 };
-                return Ok([
-                    var(n.clone()),
-                    var(n.clone()),
-                    id,
-                    layout::logical(self.env.pointer_width),
-                ]);
+                return Ok(([var(n.clone()), var(n.clone()), id], None));
             }
-            let [snapshot, model, reader, layout, ..] = type_vars(n).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            let [snapshot, model, reader, ..] = type_vars(n).map(var);
+            return Ok(([snapshot, model, reader], Some(n.clone())));
         }
         self.model_made(node, a)?;
         let snapshot = self.snapshot_type(node, a)?;
@@ -13169,10 +13232,9 @@ impl Types<'_> {
             && self.d.path_of(*r#trait) != super::MODEL
             && matches!(args.first().map(|u| self.d.ty(*u)), Some(t::Ty::Param(p)) if !self.logic_generic(p))
         {
-            let [snapshot, model, reader, layout, ..] = type_vars(x).map(var);
-            return Ok([snapshot, model, reader, layout]);
+            let [snapshot, model, reader, ..] = type_vars(x).map(var);
+            return Ok(([snapshot, model, reader], Some(x.clone())));
         }
-        let layout = self.layout(node, a)?;
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
@@ -13196,7 +13258,7 @@ impl Types<'_> {
                     r: Arc::new(model.clone()),
                 }),
             };
-            return Ok([snapshot, model, f, layout]);
+            return Ok(([snapshot, model, f], None));
         }
         // a logical type is its own model (`types.logical.model`)
         let body = match self.model_of(node, a, c::TmTree::Bound { i: 0 }) {
@@ -13208,7 +13270,7 @@ impl Types<'_> {
             domain: Arc::new(snapshot.clone()),
             body: Arc::new(body),
         };
-        Ok([snapshot, model, f, layout])
+        Ok(([snapshot, model, f], None))
     }
 
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
