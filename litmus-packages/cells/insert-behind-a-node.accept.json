@@ -1,0 +1,14 @@
+{
+  "question": "Can a node be linked in while others read the node before it?",
+  "spec": [
+    "cell.holds",
+    "std.cell.atomic"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Acquire, Atomic, Release};\n\nstruct Node<k: Lifetime> {\n    key: u64,\n    next: Atomic<Option<Ref<k, Node<k>>>>,\n}\n\nfn insert_after<k: Lifetime>(before: Ref<k, Node<k>>, new: Ref<k, Node<k>>) {\n    new.next.store(before.next.load(Acquire), Release);\n    before.next.store(Some(new), Release);\n}\n"
+  }
+}

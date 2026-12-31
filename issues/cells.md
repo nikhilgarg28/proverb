@@ -1,0 +1,26 @@
+# May a value change behind `&` inside a cell?
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** `Atomic<T>` and `Mutex<T>` in their final form, LevelDB's skip list, C structs with atomics
+- **Rules:** `cell.primitive`, `cell.id`, `cell.right`, `cell.right.shared`, `cell.holds`, `cell.bytes`, `std.cell.atomic`, `std.cell.local`, `std.cell.lock`
+
+## Question
+
+Is [RFC 0217](../design/rfcs/0217-cells.md) accepted? It adds one type known to the compiler, `PrimitiveCell<T>`, whose
+bytes may change while the value around it is lent with `&`. Proofs see only the cell's id, and using the content takes a
+right that names it. `Cell`, `RefCell`, `Atomic` and `Mutex` are std types built on it and stored in place.
+
+Three choices inside it:
+
+1. Keep both `RefCell<T>`, which counts borrows at run time as in Rust, and `LocalMutex<T>` of RFC 0150, whose block
+   counts nothing? **Recommendation:** both.
+2. `Cell<T>` lacks `Send` and needs no permission, or `Cell<t, T>` names its thread and needs `&Current<t>`?
+   **Recommendation:** the first. It is used exactly as in Rust.
+3. Is a `Relaxed` load of an atomic link an error? **Recommendation:** yes. Following such a link is a data race.
+
+## Log
+
+- 2026-12-31: the owner asked for an RFC that describes the types, the rights, the ids, what `&` means and all that
+  changes with it, close to Rust where possible.
+- 2026-12-31: first draft. Three Lean models and a skip list were tried before it. Not reviewed yet.

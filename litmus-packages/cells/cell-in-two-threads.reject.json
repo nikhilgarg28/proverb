@@ -1,0 +1,21 @@
+{
+  "question": "Can two threads share a `Cell`?",
+  "spec": [
+    "cell.right.shared",
+    "std.cell.local"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::Cell;\nuse std::thread::spawn_scoped;\n\nfn both(hits: &Cell<u32>) needs(&Spawn, &mut Suspend, &Abort) {\n    using<k> hits.lend() as h {\n        let other = spawn_scoped<k>([h] || needs(&Alive<k>) { h.set(1); }).or_abort();\n        hits.set(2);\n        other.join();\n    }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "RFC 0217: the example uses syntax that is not parsed yet; this is paper source."
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Send`"
+  }
+}
