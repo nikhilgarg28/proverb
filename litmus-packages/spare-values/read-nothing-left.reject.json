@@ -1,0 +1,17 @@
+{
+  "question": "Does a field have spare values when every value is ruled out?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nstruct None8 { n: u8, ok: @(n < 0) }\n\nlogic fn maybe() -> @(layout_size<Option<None8>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot prove"
+  }
+}

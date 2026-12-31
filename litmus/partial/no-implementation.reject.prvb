@@ -1,0 +1,11 @@
+//~ question: Is an enum `Partible` by itself?
+//~ spec: partial.trait.std
+//~ rfc: 0216
+
+use std::partial::{Partible, open};
+
+enum Shape { Dot, Line(u32) }
+
+fn f(s: Shape) {
+    let p = open(s); //~ error[P0225]: `Shape` is not `Partible`
+}

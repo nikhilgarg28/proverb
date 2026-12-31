@@ -944,7 +944,9 @@ impl<'w> R<'w> {
                 let node = self.w.file(item.file).parsed.tree.node(item.node);
                 self.declared_argument_namespaces(item.file, None, node)
             }
-            Def::Builtin(i) if ["Ptr", "Snap"].contains(&BUILTIN[i as usize].0) => vec![true],
+            Def::Builtin(i) if ["Ptr", "Static", "Snap"].contains(&BUILTIN[i as usize].0) => {
+                vec![true]
+            }
             Def::Planned(i) if PLANNED[i as usize].0 == "ModelOf" => vec![true],
             Def::Planned(i) if ["Ref", "RefMut", "VecIn"].contains(&PLANNED[i as usize].0) => {
                 vec![false, true]
@@ -1202,6 +1204,39 @@ impl<'w> R<'w> {
             at: at.index(),
             def,
         });
+    }
+
+    /// An entry of a capture list: a single name is a local's if there is
+    /// one, and any other entry is a type (`fn.capture.entry`).
+    fn captured(&mut self, entry: Node<'w>) {
+        // what `mut` changes has a name
+        let changed = (entry.child(Kind::Mut)).filter(|_| entry.child(Kind::Amp).is_none());
+        if let Some(name) = entry.captured_name() {
+            let local = |r: &Self| {
+                let found = r.lexical_lookup(r.text(name), false);
+                matches!(found, Lookup::Found(Def::Local(_)))
+            };
+            if changed.is_some() || name.kind() == Kind::SelfLower || local(self) {
+                let def = self.lookup(name);
+                self.used(name, def);
+                return;
+            }
+        }
+        let Some(ty) = entry.children().find(|c| c.kind().is_type_node()) else {
+            return;
+        };
+        if let Some(mode) = changed {
+            self.error(
+                Diagnostic::new(
+                    codes::UNRESOLVED,
+                    "`mut` before a type in a capture list",
+                    mode.span(),
+                    "only a local can be captured with `mut`",
+                )
+                .help("write `&mut` to borrow a value of this type exclusively"),
+            );
+        }
+        self.walk(ty);
     }
 
     fn source_of(&self, item: &'w Item) -> Source<'w> {
@@ -4342,13 +4377,7 @@ impl<'w> R<'w> {
                         Kind::CaptureList => {
                             // Capture names refer to the environment before parameters bind.
                             for entry in c.children().filter(|e| e.kind() == Kind::Capture) {
-                                if let Some(name) = entry
-                                    .child(Kind::Ident)
-                                    .or_else(|| entry.child(Kind::SelfLower))
-                                {
-                                    let def = self.lookup(name);
-                                    self.used(name, def);
-                                }
+                                self.captured(entry);
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),

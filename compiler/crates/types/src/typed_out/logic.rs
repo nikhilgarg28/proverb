@@ -1717,6 +1717,14 @@ impl<'a> Emit<'a> {
             Kind::Bool => t::Ty::Bool,
             // a raw pointer is read as itself: its address and its location
             Kind::Std(crate::ty::Std::Ptr, _) => return Ok(Some(self.ty(at, ty)?)),
+            // a handle is read as the value it leads to (`types.static`)
+            Kind::Std(crate::ty::Std::Static, l) => {
+                let target = self.view.list(l)[0];
+                match self.model_ty(at, target)? {
+                    Some(m) => return Ok(Some(m)),
+                    None => return Ok(Some(self.ty(at, target)?)),
+                }
+            }
             k if k.logical() => return Ok(None),
             Kind::Param(i) if self.generics.get(i as usize).is_some_and(|g| g.logical) => {
                 return Ok(None);

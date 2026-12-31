@@ -37,7 +37,7 @@ witness fifth_let_call_moves_bad from fixture% "finish/fifth/let_call_moves_bad.
 witness fifth_let_call_ok from fixture% "finish/fifth/let_call_ok.prvb"
     expect none
 witness fifth_let_call_returns_struct from fixture% "finish/fifth/let_call_returns_struct.prvb"
-    expect (some (.gap "call initializer outside scalar fragment"))
+    expect none
 witness fifth_let_call_type from fixture% "finish/fifth/let_call_type.prvb"
     expect (some (.reject "types.primitive"))
 witness fifth_let_call_unit from fixture% "finish/fifth/let_call_unit.prvb"

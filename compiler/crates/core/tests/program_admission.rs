@@ -231,6 +231,34 @@ fn library_definitions_are_rebound_after_client_inductives() {
     );
 }
 
+/// The library's levels are not judged again, a client's are.
+#[test]
+fn a_client_of_a_stored_library_has_its_levels_checked() {
+    for marked in [true, false] {
+        let mut st = c::new_store();
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../src/chapter13/ghost-argument.json")).unwrap();
+        fixture["fns"][0][1]["typeParams"][0]["anyLevel"] = marked.into();
+        // The library is the program without its two functions.
+        let mut without = fixture.clone();
+        without["fns"] = json!([]);
+        without["bodies"] = json!([]);
+        let mut base = read(&mut st, without);
+        c::check::check_program(&mut st, &base).unwrap();
+        base.freeze();
+        let library = c::kernel::LibraryKernel::admit(&mut st, &base).unwrap();
+        let mut st = Store::over_sealed(std::sync::Arc::new(st));
+        let client = read(&mut st, fixture);
+        let result = c::check::check_program_over(&mut st, &client, None, &library);
+        if marked {
+            result.unwrap();
+        } else {
+            let rule = result.unwrap_err().rule;
+            assert_eq!(rule, proverb_core::chapter13::error::Rule::LevelCheck);
+        }
+    }
+}
+
 #[test]
 fn cached_library_requires_its_declarations_and_store() {
     let mut st = c::new_store();

@@ -1,0 +1,17 @@
+{
+  "question": "Can what a `Relaxed` load brings back be used without a fence?",
+  "spec": [
+    "cell.right.step"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{AtomicRight, CellId, FrozenRight, PrimitiveCell, Protocol};\nuse std::sync::Relaxed;\n\nfn read<w: CellId, v: CellId, P: Protocol<u32, Shown = FrozenRight<v, u64>>>(\n    word: &PrimitiveCell<u32>,\n    value: &PrimitiveCell<u64>,\n    claim: &AtomicRight<w, P>,\n) -> u64 needs(@(word.id() === w), @(value.id() === v)) {\n    let (_, frozen) = word.load(claim, Relaxed);\n    value.get_frozen(&frozen)\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Relaxed`"
+  }
+}

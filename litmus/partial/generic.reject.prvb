@@ -1,0 +1,10 @@
+//~ question: Can generic code finish a value with nothing filled?
+//~ spec: partial.trait
+//~ rfc: 0216
+
+use std::partial::{Partible, finish};
+
+fn conjure<T: Partible>() -> T {
+    let p = T::uninit();
+    finish<T>(p) //~ error[P0312]: nothing says that it is full
+}

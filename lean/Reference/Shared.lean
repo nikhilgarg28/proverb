@@ -63,12 +63,14 @@ inductive Atom where
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
   | annotated (value : Atom) (ty : Ty)
   | localVar (x : String) | field (x f : String)
+  | nested (root : String) (fields : List String)
   | negativeUnsigned (value width : Nat)
   | applied (fn arg : String)
   | callValue (fn : String) (arg : Atom)
   | element (x : String) (index : Nat)
-  | construct (name : String) (fields : List (String × Int))
-  deriving Repr, DecidableEq
+  | record (name : String) (fields : List (String × Atom))
+  | variant (ty tag : String) (args : List Atom)
+  deriving Repr
 
 inductive Direction where
   | again | leave
@@ -161,6 +163,7 @@ structure World where
   records : List (String × Record) := []
   functions : List (String × Header) := []
   enums : List (String × EnumDecl) := []
+  linearNames : List String := []
 
 structure Input where
   world : World
