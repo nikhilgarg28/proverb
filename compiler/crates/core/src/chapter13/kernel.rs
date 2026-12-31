@@ -8437,19 +8437,8 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
-            let mut w = env.whnf_opaque_id_here(lowered)?;
-            while let Some(head) = env.head_constant(w)
-                && let Some((ty, by)) = super::snaps::Eliminator::read(&head)
-                && by.defined()
-            {
-                let arm = env.whnf_unfolding_id_here(w, &head)?;
-                // on no known variant, its recursor is left
-                let left = format!("{ty}.rec");
-                if env.head_constant(arm).is_some_and(|h| h == left) {
-                    break;
-                }
-                w = arm;
-            }
+            let w = env.whnf_opaque_id_here(lowered)?;
+            let w = at_known_variant(env, w)?;
             Ok((w != lowered).then(|| written(env, scope, w)))
         })
         .ok()?
@@ -8498,6 +8487,7 @@ impl<'p> Kernel<'p> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
             let w = env.whnf_unfolding_id_here(lowered, name)?;
+            let w = at_known_variant(env, w)?;
             Ok(written(env, scope, w))
         })
         .ok()
@@ -10323,6 +10313,26 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
         vars: None,
     };
     lower_id(st, &scope, &mut Memo::default(), t)
+}
+
+/// `w`, a head normal form, with the definitions opened that take a value
+/// apart ([`super::snaps::Eliminator`], [`super::snaps::checks`]), as long as
+/// the value is a known variant.
+fn at_known_variant(env: &mut CheckedLogicEnv, mut w: Id) -> Result<Id, String> {
+    while let Some(head) = env.head_constant(w) {
+        // what is left where the value is not known
+        let left = match super::snaps::Eliminator::read(&head) {
+            Some((ty, by)) if by.defined() => format!("{ty}.rec"),
+            None if super::snaps::checks(&head) => "Bool.rec".into(),
+            _ => break,
+        };
+        let arm = env.whnf_unfolding_id_here(w, &head)?;
+        if env.head_constant(arm).is_some_and(|h| h == left) {
+            break;
+        }
+        w = arm;
+    }
+    Ok(w)
 }
 
 /// What [`embed_named_id`] writes of `t`, a term of the environment, in

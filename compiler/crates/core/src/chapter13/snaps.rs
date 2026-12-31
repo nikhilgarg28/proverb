@@ -594,6 +594,16 @@ impl Cases {
     }
 }
 
+/// The last part of the name of a derived comparison's `R.check# i f b`:
+/// whether `b` has the constructor number `i`, and `f` holds of its fields.
+/// Opened at a known `b`, it is the answer. No program can write the name.
+pub const CHECK: &str = "check#";
+
+/// Whether the constant `c` is a derived comparison's [`CHECK`].
+pub fn checks(c: &str) -> bool {
+    c.strip_suffix(CHECK).is_some_and(|c| c.ends_with('.'))
+}
+
 /// The ways to take a value of an inductive type `T` apart: each a constant
 /// that takes the parameters, a motive, a case for each constructor and the
 /// value.
