@@ -7,6 +7,7 @@ const DECLARATIONS: &str = r#"
 use std::perm::Abort;
 struct Held { n: u32, a: Abort }
 fn look(h: &Held) -> u32 gives(pass: &Abort) { h.n # (h.a) }
+fn t(h: &Held) -> (u32, u32) gives(&Abort) { (h.n, 1) # (h.a) }
 fn look_mut(h: &mut Held) -> u32 gives(pass: &mut Abort) { h.n # (h.a) }
 fn need(x: u32) -> u32 needs(&Abort) { x }
 fn need_mut(x: u32) -> u32 needs(&mut Abort) { x }
@@ -59,6 +60,37 @@ fn a_plain_call_releases_the_borrow() {
         "fn test(h: &Held) -> u32 { let x # a = look(&h); x }",
         Some("this name needs an explicit borrow of the call"),
     );
+}
+
+#[test]
+fn directly_matches_the_owned_result() {
+    for body in [
+        "match look(&h) { 0 => 1, _ => 2 }",
+        "let k = match look(&h) { 0 => 1, _ => 2 }; k",
+    ] {
+        case(&format!("fn test(h: &Held) -> u32 {{ {body} }}"), None);
+    }
+}
+
+#[test]
+fn forwards_the_borrowed_entry_at_return() {
+    for body in [
+        "look(&h)",
+        "return look(&h);",
+        "if c { look(&h) } else { h.n # (h.a) }",
+    ] {
+        case(
+            &format!("fn test(h: &Held, c: bool) -> u32 gives(&Abort) {{ {body} }}"),
+            None,
+        );
+    }
+}
+
+#[test]
+fn directly_destructures_and_projects_the_owned_tuple() {
+    for body in ["let (x, y) = t(&h); x.wrapping_add(y)", "t(&h).0"] {
+        case(&format!("fn test(h: &Held) -> u32 {{ {body} }}"), None);
+    }
 }
 
 #[test]
