@@ -138,6 +138,7 @@ impl Canon<'_> {
             .map(|a| {
                 Ok(match a {
                     Arg::Value(o) => tagged("value", self.operand(o)?),
+                    Arg::Moved(p) => tagged("moved", self.place(p)?),
                     Arg::Shared(p) => tagged("shared", self.place(p)?),
                     Arg::Mutable(p) => tagged("mutable", self.place(p)?),
                 })

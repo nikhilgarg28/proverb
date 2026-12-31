@@ -910,6 +910,7 @@ impl Verify<'_> {
                 .ok_or("call argument count differs from signature")?;
             let (mode, ty) = match arg {
                 Arg::Value(o) => (Mode::Value, self.operand(o)?),
+                Arg::Moved(p) => (Mode::Value, self.place(p)?),
                 Arg::Shared(p) => (Mode::Shared, self.place(p)?),
                 Arg::Mutable(p) => {
                     self.writable(p)?;

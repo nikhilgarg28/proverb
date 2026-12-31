@@ -381,6 +381,8 @@ inductive IInit where
 
 inductive IArg where
   | value (o : IOperand)
+  /-- A by-value argument whose operand was a `move` of a whole place. -/
+  | moved (p : IPlace)
   | shared (p : IPlace)
   | mutable (p : IPlace)
   deriving Inhabited
@@ -2464,40 +2466,53 @@ partial def constValue (n : String) : LM Nat := do
     | throwE (unsupported "an unsubstituted const parameter")
   pure n
 
-partial def operand : Operand KTm KTy → LM (Option IOperand)
-  | .copy p | .move p => do
-    match ← place p with
-    | .whole path t =>
-      if (← liftE (rty P t)).isRuntime then pure (some (.read path.ir)) else pure none
-    | .group bs t => readGroup P bs t
-    | .split [] _ => pure (some .unit)
-    | .split parts t => do
-      let rt ← liftE (rty P t)
-      let ops := parts.filterMap id |>.map fun p => IOperand.read p.ir
-      let tmp ← liftM (temp rt)
-      emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
-      pure (some (.read ⟨tmp, []⟩))
-    | .payload .. | .dynPayload .. => throwE (unsupported "a whole payload as a value")
-    | .erased _ => pure none
-    | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
-  | .const c => do pure (some (← liftE (constant c)))
-  | .param n => do pure (some (← liftM (wordC (← constValue n))))
+/-- The operand of a `copy` or a `move` of `p`, and whether it was a
+`move` of a whole place. -/
+partial def operandPlace (moved : Bool) (p : Place KTm KTy) :
+    LM (Option (IOperand × Bool)) := do
+  match ← place p with
+  | .whole path t =>
+    if (← liftE (rty P t)).isRuntime then
+      pure (some ((.read path.ir), moved))
+    else pure none
+  | .group bs t => pure ((← readGroup P bs t).map fun o => (o, false))
+  | .split [] _ => pure (some (.unit, false))
+  | .split parts t => do
+    let rt ← liftE (rty P t)
+    let ops := parts.filterMap id |>.map fun p => IOperand.read p.ir
+    let tmp ← liftM (temp rt)
+    emit (.assign ⟨tmp, []⟩ (.struct rt.show ops))
+    pure (some ((.read ⟨tmp, []⟩), false))
+  | .payload .. | .dynPayload .. => throwE (unsupported "a whole payload as a value")
+  | .erased _ => pure none
+  | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
+
+/-- [`operand`] with whether it was a `move` of a whole place. -/
+partial def operandMoved : Operand KTm KTy → LM (Option (IOperand × Bool))
+  | .copy p => operandPlace false p
+  | .move p => operandPlace true p
+  | .const c => do pure (some ((← liftE (constant c)), false))
+  | .param n => do pure (some ((← liftM (wordC (← constValue n))), false))
   | .fnAddr g types _ es => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
     let some sig := (runtimeSig P g).filter (·.cAbi)
-      | return some (.function (← liftM (callee P g types es)))
+      | return some ((.function (← liftM (callee P g types es))), false)
     let key ← liftM (callee P g types es)
     -- foreign code calls the function that converts the result, if any
-    if (P.bodyOf g).isNone || !(← liftE (convertsResult P sig)) then return some (.foreignFn key)
-    pure (some (.foreignFn (← liftM (cResultCallee key g types es))))
+    if (P.bodyOf g).isNone || !(← liftE (convertsResult P sig)) then
+      return some ((.foreignFn key), false)
+    pure (some ((.foreignFn (← liftM (cResultCallee key g types es))), false))
   | .staticAddr p => do
     let .whole path t ← place p | throwE (unsupported "the address of a place that is not whole")
     -- the place of a slice or text is its address and length
-    if ← liftE (descriptor P t) then return some (.read path.ir)
+    if ← liftE (descriptor P t) then return some ((.read path.ir), false)
     let tmp ← liftM (temp (.static (← liftE (rty P t))))
     emit (.assign ⟨tmp, []⟩ (.address path.ir))
-    pure (some (.read ⟨tmp, []⟩))
+    pure (some ((.read ⟨tmp, []⟩), false))
+
+partial def operand (o : Operand KTm KTy) : LM (Option IOperand) := do
+  pure ((← operandMoved o).map Prod.fst)
 
 partial def operands (os : List (Operand KTm KTy)) : LM (List IOperand) := do
   let mut out := []
@@ -2651,8 +2666,9 @@ def dropped : Mode → Arg KTm KTy → Arg KTm KTy
 def arg (mode : Mode) (t : Kernel.Ty) (a : Arg KTm KTy) : LM (List IArg) := match dropped mode a with
   | .val o => do
     if mode != .val then throwE (unsupported "an argument of another mode than its parameter")
-    match ← operand P o with
-    | some o => pure [.value o]
+    match ← operandMoved P o with
+    | some (.read p, true) => pure [.moved p]
+    | some (o, _) => pure [.value o]
     | none => pure []
   | .group ps .. | .shrs ps => do
     if mode != .shr then throwE (unsupported "a shared group in another mode")
@@ -2966,6 +2982,7 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
   if !fits then throwE (unsupported "an atomic step that has no such order")
   let os ← (as.take (1 + op.values)).mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "an atomic step on a borrowed place")
   let p :: vs := os | throwE (unsupported "an atomic step without its place")
   let at_ ← pointee p
@@ -3012,6 +3029,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     return ← bareBlock P ret (.pointerCast (.read ⟨whole, []⟩) (← liftM (typeOf P bytePtr)))
   let os ← as.mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if i matches .mem .inlineBytes | .mem .inlineBlock then
     let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
@@ -3124,6 +3142,7 @@ def dynSource : Operand KTm KTy → LM Nat
 def oneArg (t : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
   match ← arg P .val t a with
   | [.value o] => pure o
+  | [.moved p] => pure (.read p)
   | _ => throwE (unsupported "an argument with no runtime value")
 
 /-- A pointer of type `*rt` made from the byte pointer in `l`. -/
@@ -4265,6 +4284,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   let v ← if i matches some (.mem .via) | some (.mem .viaMut) | some (.mem .staticGet) then
       match as with
       | .value p :: _ => pure (IValue.use p)
+      | .moved p :: _ => pure (IValue.use (.read p))
       | _ => throwE (unsupported "via without its pointer")
     else
       pure (.call (← liftM (callee P g types evs)) as)
@@ -5521,6 +5541,7 @@ where
 
 def IArg.json : IArg → Json
   | .value o => tagged "value" o.json
+  | .moved p => tagged "moved" p.json
   | .shared p => tagged "shared" p.json
   | .mutable p => tagged "mutable" p.json
 

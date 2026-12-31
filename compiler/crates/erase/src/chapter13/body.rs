@@ -580,39 +580,62 @@ impl<'p> Fx<'_, 'p> {
 
     /// The operand, or nothing for a value of a logical type.
     fn operand(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
+        Ok(self.operand_moved(o)?.0)
+    }
+
+    /// [`Self::operand`] with whether it was a `move` of a whole place,
+    /// which only a `Whole` place of a runtime type can be.
+    fn operand_moved(&mut self, o: &c::Operand) -> Result<(Option<Operand>, bool)> {
         Ok(match o {
-            c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
-                PlaceL::Whole(path, t) => {
-                    if self.rty(&t)?.is_runtime() {
-                        Some(Operand::Read(path.clone()))
-                    } else {
-                        None
-                    }
+            c::Operand::Copy { p } => self.operand_place(p, false)?,
+            c::Operand::Move { p } => self.operand_place(p, true)?,
+            _ => (self.operand_rest(o)?, false),
+        })
+    }
+
+    /// The operand of a `copy` or a `move` of `p`, and whether it was a
+    /// `move` of a whole place.
+    fn operand_place(&mut self, p: &c::Place, moved: bool) -> Result<(Option<Operand>, bool)> {
+        Ok(match self.place(p)? {
+            PlaceL::Whole(path, t) => {
+                if self.rty(&t)?.is_runtime() {
+                    (Some(Operand::Read(path.clone())), moved)
+                } else {
+                    (None, false)
                 }
-                PlaceL::Group(parts, t) => self.read_group(&parts, &t)?,
-                PlaceL::Split(parts, _) if parts.is_empty() => Some(Operand::Unit),
-                PlaceL::Split(parts, t) => {
-                    let rt = self.rty(&t)?;
-                    let ops = parts
-                        .iter()
-                        .flatten()
-                        .map(|p| Operand::Read(p.clone()))
-                        .collect();
-                    let tmp = self.temp(rt);
-                    let sid = self.type_id(rt).0;
-                    self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
-                    Some(Operand::Read(Place::local(tmp)))
-                }
-                PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
-                    return Err(unsupported("a whole payload as a value"));
-                }
-                PlaceL::Erased(_) => None,
-                PlaceL::Dyn(..) => {
-                    return Err(unsupported(
-                        "a value of a type parameter where a scalar is needed",
-                    ));
-                }
-            },
+            }
+            PlaceL::Group(parts, t) => (self.read_group(&parts, &t)?, false),
+            PlaceL::Split(parts, _) if parts.is_empty() => (Some(Operand::Unit), false),
+            PlaceL::Split(parts, t) => {
+                let rt = self.rty(&t)?;
+                let ops = parts
+                    .iter()
+                    .flatten()
+                    .map(|p| Operand::Read(p.clone()))
+                    .collect();
+                let tmp = self.temp(rt);
+                let sid = self.type_id(rt).0;
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                (Some(Operand::Read(Place::local(tmp))), false)
+            }
+            PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                return Err(unsupported("a whole payload as a value"));
+            }
+            PlaceL::Erased(_) => (None, false),
+            PlaceL::Dyn(..) => {
+                return Err(unsupported(
+                    "a value of a type parameter where a scalar is needed",
+                ));
+            }
+        })
+    }
+
+    /// The operand of an operand that is not a `copy` or a `move`.
+    fn operand_rest(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
+        Ok(match o {
+            c::Operand::Copy { .. } | c::Operand::Move { .. } => {
+                unreachable!("`operand_moved` handles copies and moves")
+            }
             c::Operand::Const { c } => {
                 // The program's type table holds every integer type an
                 // operand has, even one no local has.
@@ -957,7 +980,12 @@ impl<'p> Fx<'_, 'p> {
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
         match (mode, a) {
             (CMode::Val, CArg::Val { o }) => {
-                if let Some(o) = self.operand(o)? {
+                let (o, moved) = self.operand_moved(o)?;
+                if let Some(o) = o {
+                    if moved && let Operand::Read(p) = o {
+                        out.push(Arg::Moved(p));
+                        return Ok(());
+                    }
                     out.push(Arg::Value(o));
                 }
             }
@@ -1634,6 +1662,7 @@ impl<'p> Fx<'_, 'p> {
         let mut operands = (args.into_iter().take(first))
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("an atomic step on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?
@@ -1787,6 +1816,7 @@ impl<'p> Fx<'_, 'p> {
             .into_iter()
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
@@ -2612,6 +2642,7 @@ impl<'p> Fx<'_, 'p> {
         ) {
             match args.first() {
                 Some(Arg::Value(p)) => Value::Use(p.clone()),
+                Some(Arg::Moved(p)) => Value::Use(Operand::Read(p.clone())),
                 _ => return Err(unsupported("via without its pointer")),
             }
         } else {

@@ -64,6 +64,26 @@ struct Lower<'a> {
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
 }
+/// The local a lent argument comes from: a `move` of a whole local, and
+/// nothing else. A field, an element, a payload, a static or a value behind
+/// a pointer is copied by the caller instead.
+fn lend_local(a: &Arg) -> Option<LocalId> {
+    match a {
+        Arg::Moved(p) => p.as_local(),
+        _ => None,
+    }
+}
+
+/// Whether an argument reads or lends a place that lies in the whole local
+/// `dest`: its root is that local, however deep the place goes.
+fn lies_in(a: &Arg, dest: LocalId) -> bool {
+    let place = match a {
+        Arg::Value(Operand::Read(p)) | Arg::Moved(p) | Arg::Shared(p) | Arg::Mutable(p) => p,
+        _ => return false,
+    };
+    matches!(place.root, Root::Local(l) if l == dest)
+}
+
 impl Lower<'_> {
     fn id(&mut self) -> String {
         let n = self.next;
@@ -408,6 +428,7 @@ impl Lower<'_> {
         args.iter()
             .map(|a| match a {
                 Arg::Value(o) => self.operand(o),
+                Arg::Moved(p) => self.operand(&Operand::Read(p.clone())),
                 Arg::Shared(p) | Arg::Mutable(p) => {
                     let (v, ty) = self.place(p);
                     Val { ty, v }
@@ -496,7 +517,7 @@ impl Lower<'_> {
             .collect::<Vec<_>>();
         let abi = Abi::function(self.p, self.layouts, id, true);
         let (path, seen) = self.p.c_value(f.result);
-        let value = self.call(name, &abi, seen, &args);
+        let value = self.call(name, &abi, seen, &args, &[], None);
         if path.is_empty() {
             return value;
         }
@@ -504,13 +525,41 @@ impl Lower<'_> {
         self.store(&ptr, &value);
         self.load(&ptr, f.result)
     }
-    fn call(&mut self, name: &str, abi: &Abi, result: TypeId, values: &[Val]) -> Val {
-        let out = matches!(abi.result, Pass::Pointer).then(|| self.stack(result));
+    fn call(
+        &mut self,
+        name: &str,
+        abi: &Abi,
+        result: TypeId,
+        values: &[Val],
+        lends: &[Option<LocalId>],
+        dest: Option<&str>,
+    ) -> Val {
+        let out = dest
+            .map(str::to_string)
+            .or_else(|| matches!(abi.result, Pass::Pointer).then(|| self.stack(result)));
         let mut args = out.iter().cloned().collect::<Vec<_>>();
-        for (v, pass) in values.iter().zip(&abi.args) {
+        let mut lent = vec![];
+        for (i, (v, pass)) in values.iter().zip(&abi.args).enumerate() {
             match pass {
                 Pass::Void => (),
-                Pass::Scalar(_) | Pass::Pointer => args.push(v.v.clone()),
+                Pass::Pointer => {
+                    // A lent argument keeps its bytes where they lie: the
+                    // callee owns the address and may write there. Anything
+                    // else is copied into a temporary first, so that the
+                    // callee's writes never reach the caller's place. The
+                    // same local is lent once per call.
+                    if let Some(l) = lends.get(i).copied().flatten()
+                        && !lent.contains(&l)
+                    {
+                        lent.push(l);
+                        args.push(v.v.clone());
+                    } else {
+                        let ptr = self.stack(v.ty);
+                        self.store(&ptr, v);
+                        args.push(ptr);
+                    }
+                }
+                Pass::Scalar(_) => args.push(v.v.clone()),
                 Pass::Stack(_) | Pass::Copy => {
                     // A field may be only four-byte aligned. The SysV byval
                     // pointer promises an eight-byte-aligned copy, not extra
@@ -593,7 +642,9 @@ impl Lower<'_> {
         match self.abi.result.clone() {
             Pass::Void => self.ins("ret void"),
             Pass::Pointer => {
-                self.store("%a0", &v);
+                if v.v != "%a0" {
+                    self.store("%a0", &v);
+                }
                 self.ins("ret void");
             }
             Pass::Scalar(t) => self.ins(format!("ret {t} {}", v.v)),
@@ -639,6 +690,35 @@ impl Lower<'_> {
             }
             Pass::Stack(_) | Pass::Copy | Pass::Slice(_) => unreachable!(),
         }
+    }
+    /// A call, with its result written to `dest` when that is a whole
+    /// local and no argument lies in it, so that the caller need not copy
+    /// it there afterwards. Returns whether the result went there.
+    fn call_value(&mut self, v: &Value, dest: Option<(LocalId, String)>) -> Option<(Val, bool)> {
+        let (name, abi, result, args) = match v {
+            Value::Call(id, args) => (
+                format!("@pv_f{id}"),
+                Abi::function(self.p, self.layouts, *id, false),
+                self.p.functions[*id].result,
+                args,
+            ),
+            Value::CallPtr(o, args) => {
+                let p = self.operand(o);
+                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
+                    unreachable!()
+                };
+                (p.v, Abi::pointer(self.p, self.layouts, ps, *t), *t, args)
+            }
+            _ => return None,
+        };
+        let direct = dest.as_ref().is_some_and(|(l, _)| {
+            matches!(abi.result, Pass::Pointer) && !args.iter().any(|a| lies_in(a, *l))
+        });
+        let dest = direct.then(|| dest.as_ref().unwrap().1.clone());
+        let values = self.args(args);
+        let lends: Vec<_> = args.iter().map(lend_local).collect();
+        let value = self.call(&name, &abi, result, &values, &lends, dest.as_deref());
+        Some((value, direct))
     }
     fn value(&mut self, v: &Value, expected: TypeId) -> Val {
         match v {
@@ -758,26 +838,7 @@ impl Lower<'_> {
                 };
                 self.load(&p.v, t)
             }
-            Value::Call(id, args) => {
-                let values = self.args(args);
-                let abi = Abi::function(self.p, self.layouts, *id, false);
-                self.call(
-                    &format!("@pv_f{id}"),
-                    &abi,
-                    self.p.functions[*id].result,
-                    &values,
-                )
-            }
-            Value::CallPtr(o, args) => {
-                let p = self.operand(o);
-                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
-                    unreachable!()
-                };
-                let t = *t;
-                let abi = Abi::pointer(self.p, self.layouts, ps, t);
-                let args = self.args(args);
-                self.call(&p.v, &abi, t, &args)
-            }
+            Value::Call(..) | Value::CallPtr(..) => self.call_value(v, None).expect("a call").0,
             Value::Prim(op, mode, a, b) => {
                 let a = self.operand(a);
                 let b = self.operand(b);
@@ -1154,6 +1215,53 @@ impl Lower<'_> {
             self.store(&to, &Val { ty, v: found });
         }
     }
+    /// Whether a call's result would go straight to a destination local:
+    /// a large result, and no argument lying in it.
+    fn direct_result(&mut self, v: &Value, dest: LocalId) -> bool {
+        let (abi, args) = match v {
+            Value::Call(id, args) => (Abi::function(self.p, self.layouts, *id, false), args),
+            Value::CallPtr(o, args) => {
+                let p = self.operand(o);
+                let Type::FnPtr(ps, t) = &self.p.types[p.ty.0] else {
+                    return false;
+                };
+                (Abi::pointer(self.p, self.layouts, ps, *t), args)
+            }
+            _ => return false,
+        };
+        matches!(abi.result, Pass::Pointer) && !args.iter().any(|a| lies_in(a, dest))
+    }
+    /// Lower `p = f(..)` followed by `return p` when `f` gives a large
+    /// result: the call writes it straight to the result address. Returns
+    /// whether the pair was lowered this way.
+    fn return_call(&mut self, first: StmtId, second: StmtId) -> bool {
+        let (Stmt::Assign(p, v), Stmt::Return(o)) =
+            (&self.f.statements[first.0], &self.f.statements[second.0])
+        else {
+            return false;
+        };
+        let Some(dest) = p.as_local() else {
+            return false;
+        };
+        let Operand::Read(returned) = o else {
+            return false;
+        };
+        if returned.root != p.root || !returned.path.is_empty() {
+            return false;
+        }
+        if !self.direct_result(v, dest) {
+            return false;
+        }
+        let Some((_, direct)) = self.call_value(v, Some((dest, "%a0".into()))) else {
+            return false;
+        };
+        debug_assert!(direct);
+        self.return_(Val {
+            ty: self.p.place_ty(self.f, p),
+            v: "%a0".into(),
+        });
+        true
+    }
     /// Sleep at an address while it holds `old`, or wake those that do.
     fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
         let at = self.operand(at).v;
@@ -1291,17 +1399,37 @@ impl Lower<'_> {
                 ));
             }
             Stmt::Block(ss) => {
-                for s in ss {
-                    if !self.stmt(s) {
+                let mut i = 0;
+                while i < ss.len() {
+                    // `p = f(..); return p`: the call writes the result
+                    // straight to the result address, and the return has
+                    // nothing left to copy.
+                    if let Some(next) = ss.get(i + 1).copied()
+                        && self.return_call(ss[i], next)
+                    {
                         return false;
                     }
+                    if !self.stmt(ss[i]) {
+                        return false;
+                    }
+                    i += 1;
                 }
             }
             Stmt::Assign(p, v) => {
-                let (_, t) = self.place(&p);
-                let v = self.value(&v, t);
-                let (ptr, _) = self.place(&p);
-                self.store(&ptr, &v);
+                let dest = p.as_local().map(|d| (d, self.place(&p).0));
+                if let Some((dest, ptr)) = dest
+                    && let Some((value, direct)) = self.call_value(&v, Some((dest, ptr)))
+                {
+                    if !direct {
+                        let (ptr, _) = self.place(&p);
+                        self.store(&ptr, &value);
+                    }
+                } else {
+                    let (_, t) = self.place(&p);
+                    let v = self.value(&v, t);
+                    let (ptr, _) = self.place(&p);
+                    self.store(&ptr, &v);
+                }
             }
             Stmt::If(o, a, b) => {
                 let o = self.operand(&o);
@@ -1483,6 +1611,25 @@ impl Lower<'_> {
             let ptr = self.stack(l.ty);
             self.locals.push(ptr);
         }
+        // A local that every `return` returns, and that is not a
+        // parameter, lives at the result address from the start: its
+        // writes are the result, and the return has nothing to copy.
+        if matches!(self.abi.result, Pass::Pointer) && !self.abi.foreign {
+            let mut returned = vec![];
+            for s in &self.f.statements {
+                if let Stmt::Return(Operand::Read(p)) = s
+                    && let Some(l) = p.as_local()
+                    && !returned.contains(&l)
+                {
+                    returned.push(l);
+                }
+            }
+            if let [l] = returned.as_slice()
+                && !self.f.params.iter().any(|a| a.local == *l)
+            {
+                self.locals[l.0] = "%a0".into();
+            }
+        }
         let mut next = usize::from(matches!(self.abi.result, Pass::Pointer));
         for (a, pass) in self.f.params.iter().zip(self.abi.args.clone()) {
             if matches!(pass, Pass::Void) {
@@ -1517,6 +1664,13 @@ impl Lower<'_> {
                 continue;
             }
             match pass {
+                Pass::Pointer if !self.abi.foreign => {
+                    // The caller lent the bytes at this address, or made a
+                    // copy for the callee: either way they are at `%a{next}`,
+                    // and the callee owns them there.
+                    self.locals[a.local.0] = format!("%a{next}");
+                    next += 1;
+                }
                 Pass::Scalar(_) | Pass::Pointer | Pass::Copy | Pass::Stack(_) => {
                     // what C sees of a value starts at the value's address
                     let ty = if self.abi.foreign {
@@ -1710,6 +1864,8 @@ pub(crate) fn function(
             &Abi::function(p, layouts, id, false),
             f.result,
             &args,
+            &[],
+            None,
         );
         let v = l.as_c(v);
         l.return_(v);
