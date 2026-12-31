@@ -1161,6 +1161,57 @@ fn a_derived_eq_on_an_enum_tells_its_variants_apart() {
 }
 
 #[test]
+fn a_derived_relation_compares_variants_before_fields() {
+    assert_source_returns_42(include_str!("source-runs/derived-relations-by-number.prvb"));
+}
+
+#[test]
+fn a_derived_relation_proves_nothing_false() {
+    use proverb_testkit::litmus;
+
+    for (claim, holds) in [
+        ("K::A(x) == K::A(y) <==> x === y", true),
+        ("K::A(x) == K::A(y)", false),
+        ("K::A(x) == K::B(x)", false),
+        ("K::C == K::D", false),
+        ("K::C == K::A(x)", false),
+        ("!(K::A(x) == K::A(y))", false),
+    ] {
+        let text = format!(
+            "use std::logical::PartialEquiv;
+#[derive(Copy, Model(derive(PartialEquiv)))]
+enum K {{ A(u8), B(u8), C, D }}
+fn claim(x: u8, y: u8) gives(@({claim})) {{}}"
+        );
+        let report = litmus::report(&text);
+        let errors: Vec<_> = report.all().map(|e| e.code.as_str()).collect();
+        if holds {
+            assert!(errors.is_empty(), "{claim}: {errors:?}");
+        } else {
+            assert_eq!(errors, ["P0312"], "{claim}");
+        }
+    }
+}
+
+/// An arm for each pair of variants would be 40,000 of them in each of the
+/// relation, its laws and `eq`.
+#[test]
+fn a_derived_eq_takes_an_enum_of_200_variants() {
+    let variants: Vec<String> = (0..200).map(|i| format!("V{i}")).collect();
+    assert_source_returns_42(&format!(
+        "use std::cmp::{{Eq, PartialEq}};
+use std::logical::{{Equiv, PartialEquiv}};
+#[derive(Copy, Model(derive(PartialEquiv, Equiv)), PartialEq, Eq)]
+enum Kind {{ {} }}
+fn main() -> u32 {{
+    let (a, b, c) = (Kind::V7, Kind::V199, Kind::V199);
+    if b == c && a != b {{ 42 }} else {{ 1 }}
+}}",
+        variants.join(", ")
+    ));
+}
+
+#[test]
 fn a_loop_to_a_computed_end_indexes_a_slice() {
     assert_source_returns_42(include_str!("source-runs/range-loop-bound.prvb"));
 }
