@@ -183,6 +183,12 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// The names a statement of the body ends with `end` (`EndE`): a `var`
+    /// of one of these names gets a `Start` at its declaration, so that a
+    /// backend knows where the local's lifetime begins. Set from the whole
+    /// body before it is lowered, since an `end` may lie in a loop or a
+    /// branch outside the declaration.
+    ended: std::collections::HashSet<String>,
     /// Witnesses are local to an open, never hoisted to the prologue.
     opened: Vec<shared::Opened>,
     /// The type parameters a shared body keeps, whose bounds may fix their
@@ -582,39 +588,62 @@ impl<'p> Fx<'_, 'p> {
 
     /// The operand, or nothing for a value of a logical type.
     fn operand(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
+        Ok(self.operand_moved(o)?.0)
+    }
+
+    /// [`Self::operand`] with whether it was a `move` of a whole place,
+    /// which only a `Whole` place of a runtime type can be.
+    fn operand_moved(&mut self, o: &c::Operand) -> Result<(Option<Operand>, bool)> {
         Ok(match o {
-            c::Operand::Copy { p } | c::Operand::Move { p } => match self.place(p)? {
-                PlaceL::Whole(path, t) => {
-                    if self.rty(&t)?.is_runtime() {
-                        Some(Operand::Read(path.clone()))
-                    } else {
-                        None
-                    }
+            c::Operand::Copy { p } => self.operand_place(p, false)?,
+            c::Operand::Move { p } => self.operand_place(p, true)?,
+            _ => (self.operand_rest(o)?, false),
+        })
+    }
+
+    /// The operand of a `copy` or a `move` of `p`, and whether it was a
+    /// `move` of a whole place.
+    fn operand_place(&mut self, p: &c::Place, moved: bool) -> Result<(Option<Operand>, bool)> {
+        Ok(match self.place(p)? {
+            PlaceL::Whole(path, t) => {
+                if self.rty(&t)?.is_runtime() {
+                    (Some(Operand::Read(path.clone())), moved)
+                } else {
+                    (None, false)
                 }
-                PlaceL::Group(parts, t) => self.read_group(&parts, &t)?,
-                PlaceL::Split(parts, _) if parts.is_empty() => Some(Operand::Unit),
-                PlaceL::Split(parts, t) => {
-                    let rt = self.rty(&t)?;
-                    let ops = parts
-                        .iter()
-                        .flatten()
-                        .map(|p| Operand::Read(p.clone()))
-                        .collect();
-                    let tmp = self.temp(rt);
-                    let sid = self.type_id(rt).0;
-                    self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
-                    Some(Operand::Read(Place::local(tmp)))
-                }
-                PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
-                    return Err(unsupported("a whole payload as a value"));
-                }
-                PlaceL::Erased(_) => None,
-                PlaceL::Dyn(..) => {
-                    return Err(unsupported(
-                        "a value of a type parameter where a scalar is needed",
-                    ));
-                }
-            },
+            }
+            PlaceL::Group(parts, t) => (self.read_group(&parts, &t)?, false),
+            PlaceL::Split(parts, _) if parts.is_empty() => (Some(Operand::Unit), false),
+            PlaceL::Split(parts, t) => {
+                let rt = self.rty(&t)?;
+                let ops = parts
+                    .iter()
+                    .flatten()
+                    .map(|p| Operand::Read(p.clone()))
+                    .collect();
+                let tmp = self.temp(rt);
+                let sid = self.type_id(rt).0;
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Struct(sid, ops)));
+                (Some(Operand::Read(Place::local(tmp))), false)
+            }
+            PlaceL::Payload(..) | PlaceL::DynPayload(..) => {
+                return Err(unsupported("a whole payload as a value"));
+            }
+            PlaceL::Erased(_) => (None, false),
+            PlaceL::Dyn(..) => {
+                return Err(unsupported(
+                    "a value of a type parameter where a scalar is needed",
+                ));
+            }
+        })
+    }
+
+    /// The operand of an operand that is not a `copy` or a `move`.
+    fn operand_rest(&mut self, o: &c::Operand) -> Result<Option<Operand>> {
+        Ok(match o {
+            c::Operand::Copy { .. } | c::Operand::Move { .. } => {
+                unreachable!("`operand_moved` handles copies and moves")
+            }
             c::Operand::Const { c } => {
                 // The program's type table holds every integer type an
                 // operand has, even one no local has.
@@ -963,7 +992,12 @@ impl<'p> Fx<'_, 'p> {
     fn arg(&mut self, mode: CMode, t: &Ty, a: &CArg, out: &mut Vec<Arg>) -> Result<()> {
         match (mode, a) {
             (CMode::Val, CArg::Val { o }) => {
-                if let Some(o) = self.operand(o)? {
+                let (o, moved) = self.operand_moved(o)?;
+                if let Some(o) = o {
+                    if moved && let Operand::Read(p) = o {
+                        out.push(Arg::Moved(p));
+                        return Ok(());
+                    }
                     out.push(Arg::Value(o));
                 }
             }
@@ -1640,6 +1674,7 @@ impl<'p> Fx<'_, 'p> {
         let mut operands = (args.into_iter().take(first))
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("an atomic step on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?
@@ -1793,6 +1828,7 @@ impl<'p> Fx<'_, 'p> {
             .into_iter()
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
@@ -2076,6 +2112,9 @@ impl<'p> Fx<'_, 'p> {
                     let mut out = vec![Arg::Value(fp)];
                     let mut back = vec![];
                     for ((mode, t), a) in modes.iter().zip(params).zip(args) {
+                        if !self.rty(t)?.is_runtime() {
+                            continue;
+                        }
                         if address_behind(self.cx, *mode, t)? {
                             self.address_arg(*mode, t, a, &mut out, &mut back)?;
                         } else {
@@ -2356,8 +2395,19 @@ impl<'p> Fx<'_, 'p> {
             let rest: &c::Stmt = match s {
                 c::Stmt::Var { x, ty, rest } => {
                     let t = self.close(ty);
-                    self.bind_local(x, t)?;
+                    let local = self.bind_local(x, t)?;
                     self.flush(start, out);
+                    // A local that also ends gets a `Start` here, at its
+                    // declaration, not at its first assignment: it may be
+                    // written on two branches, and its `End` may lie in a
+                    // loop or a branch outside the declaration. Shared
+                    // bodies keep their own handling.
+                    if self.shared.is_none()
+                        && self.ended.contains(x)
+                        && let Some(l) = local
+                    {
+                        out.push(self.emit(Stmt::Start(l)));
+                    }
                     rest
                 }
                 // `abort(&a)` ends the run: nothing after it runs, and its
@@ -2625,6 +2675,7 @@ impl<'p> Fx<'_, 'p> {
         ) {
             match args.first() {
                 Some(Arg::Value(p)) => Value::Use(p.clone()),
+                Some(Arg::Moved(p)) => Value::Use(Operand::Read(p.clone())),
                 _ => return Err(unsupported("via without its pointer")),
             }
         } else {
@@ -3192,6 +3243,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             opened_marks: vec![],
             next_label: 0,
             shared: None,
+            ended: Default::default(),
             opened: vec![],
             scope: vec![],
             params: vec![],
@@ -3379,6 +3431,60 @@ pub(crate) fn instance_name(inst: &Instance) -> String {
     }
 }
 
+/// The names the statements of a body end with `end`, in every nested
+/// chain: the `end` of a local may lie inside a loop or a branch outside
+/// its declaration. A `var` of one of these names gets a `Start`.
+fn ended_names(s: &c::Stmt, out: &mut std::collections::HashSet<String>) {
+    let mut s = s;
+    loop {
+        match s {
+            c::Stmt::EndE { x, rest } => {
+                out.insert(x.clone());
+                s = rest;
+            }
+            c::Stmt::Case { arms, .. } => {
+                for (_, arm) in arms {
+                    ended_names(&arm.1, out);
+                }
+                return;
+            }
+            c::Stmt::CasePlace { arms, .. } => {
+                for (_, arm) in arms {
+                    ended_names(arm, out);
+                }
+                return;
+            }
+            c::Stmt::Join { body, rest, .. } => {
+                ended_names(body, out);
+                s = rest;
+            }
+            c::Stmt::Loop { body, rest, .. } => {
+                ended_names(body, out);
+                s = rest;
+            }
+            c::Stmt::OpenAny { body, .. } => {
+                ended_names(body, out);
+                return;
+            }
+            c::Stmt::Var { rest, .. }
+            | c::Stmt::Assign { rest, .. }
+            | c::Stmt::LetE { rest, .. }
+            | c::Stmt::Unpack { rest, .. }
+            | c::Stmt::Destruct { rest, .. }
+            | c::Stmt::Pack { rest, .. }
+            | c::Stmt::Select { rest, .. }
+            | c::Stmt::SelectVal { rest, .. }
+            | c::Stmt::Clear { rest, .. }
+            | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Hold { rest, .. }
+            | c::Stmt::HoldCall { rest, .. }
+            | c::Stmt::Release { rest, .. }
+            | c::Stmt::Enter { rest, .. } => s = rest,
+            _ => return,
+        }
+    }
+}
+
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
 pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
@@ -3444,7 +3550,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(&inst.name) {
-        Some(b) => Some(fx.block(&b)?),
+        Some(b) => {
+            ended_names(&b, &mut fx.ended);
+            Some(fx.block(&b)?)
+        }
         None => match fx.range_binding(&inst.name, &closed, &params, result)? {
             Some(b) => Some(b),
             None if let Some(body) = fx.foreign_binding(&inst.name, &closed, &params)? => {
@@ -3484,6 +3593,10 @@ fn lower_foreign_call(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let mut taken = vec![];
     fx.param("$function", CMode::Val, t, &mut taken)?;
     for (i, (mode, t)) in modes.iter().zip(params).enumerate() {
+        // C passes nothing for a right (`foreign.callback.pointer`)
+        if !cx.rty(t)?.is_runtime() {
+            continue;
+        }
         let x = format!("${i}");
         if address_behind(cx, *mode, t)? {
             fx.address_param(&x, *mode, t, &mut taken)?;

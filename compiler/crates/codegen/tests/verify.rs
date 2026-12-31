@@ -949,3 +949,60 @@ fn accepts_a_case_arm_that_binds_none_of_its_payload() {
         verify(&p, 1).unwrap();
     }
 }
+
+#[test]
+fn lifetime_markers_bracket_every_use_of_a_marked_local() {
+    // A use between `Start` and `End` is fine, and a path that leaves
+    // without an `End` is fine too.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+    ];
+    p.functions[0].body = Some(StmtId(2));
+    assert!(verify(&p, 1).is_ok());
+    // A use before the `Start` is not.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Start(LocalId(0)),
+        Stmt::Block(vec![StmtId(0), StmtId(1)]),
+    ];
+    p.functions[0].body = Some(StmtId(2));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
+    // A use after the `End` is not.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::End(LocalId(0)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(1), StmtId(2)]),
+    ];
+    p.functions[0].body = Some(StmtId(3));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
+    // Nor is a use after the `End` on only one branch of an `If`.
+    let mut p = program();
+    p.functions[0].statements = vec![
+        Stmt::Start(LocalId(0)),
+        Stmt::End(LocalId(0)),
+        Stmt::Block(vec![]),
+        Stmt::If(Operand::Bool(true), StmtId(1), StmtId(2)),
+        Stmt::Return(Operand::Read(Place::local(LocalId(0)))),
+        Stmt::Block(vec![StmtId(0), StmtId(3), StmtId(4)]),
+    ];
+    p.functions[0].body = Some(StmtId(5));
+    let error = verify(&p, 1).unwrap_err();
+    assert!(
+        error.contains("used before its Start or after its End"),
+        "{error}"
+    );
+}
