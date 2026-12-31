@@ -1,0 +1,18 @@
+use std::lifetime::{Lifetime, RefMut, Alive, LastOf, begin, left, agree};
+struct Mut<k: Lifetime, b: Lifetime> { r: RefMut<k, u32> }
+struct E42<b: Lifetime> { v: Snap<u32>, l: LastOf<b, u32, v>, e: @(model!(v) === 42) }
+struct E7<b: Lifetime> { v: Snap<u32>, l: LastOf<b, u32, v>, e: @(model!(v) === 7) }
+
+fn set42<k: Lifetime, b: Lifetime>(m: Mut<k, b>) -> E42<b> needs(&Alive<k>) { let Mut { r: mut r } = m; r.deref_mut() = 42; let h: @(model!(r) === 42) = _; let (v, l) = r.done_of<{b}>(); E42 { v, l, e: _ } }
+fn set7<k: Lifetime, b: Lifetime>(m: Mut<k, b>) -> E7<b> needs(&Alive<k>) { let Mut { r: mut r } = m; r.deref_mut() = 7; let h: @(model!(r) === 7) = _; let (v, l) = r.done_of<{b}>(); E7 { v, l, e: _ } }
+fn f() -> u32 {
+  let mut x = 1u32; let mut y = 2u32;
+  let (a, ta) = begin(&x); let (c, tc) = begin(&y);
+  let (ex, ey) = using<k> x.lend_mut() as p { using<j> y.lend_mut() as q { let q2: Mut<j, c> = Mut { r: q }; let p2: Mut<k, a> = Mut { r: p }; let ey = set7(q2); let ex = set42(p2); (ex, ey) } };
+  let (wx, lx) = left(&x, ta); let (wy, ly) = left(&y, tc);
+  let E42 { v: vx, l: kx, e: hx } = ex; let E7 { v: vy, l: ky, e: hy } = ey;
+  agree(&kx, &ly); agree(&ky, &lx);
+  let g: @(x === 7) = _; let g2: @(y === 42) = _;
+  x
+}
+fn main() -> u32 { f() }

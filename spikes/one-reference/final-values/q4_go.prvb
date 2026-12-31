@@ -1,0 +1,12 @@
+use std::lifetime::{Lifetime, RefMut, Alive, LastOf, Join, Two, begin, left, agree, split_a, join_a};
+#[derive(!Discard)]
+struct Part<k: Lifetime, b: Lifetime> { c: Lifetime, rest: Snap<u32>, n: u32, p: RefMut<k, u32>, j: Join<b, c, rest>, e: @(snap!(n) === rest) }
+fn first<k: Lifetime, b: Lifetime>(r: RefMut<k, Two>) -> Part<k, b> needs(&Alive<k>) {
+    let (c, rest, n, p, j) = split_a<b, k>(r); Part { c, rest, n, p, j, e: _ }
+}
+fn go<k: Lifetime, b: Lifetime>(r: RefMut<k, Two>) -> (w: Snap<Two>, m: LastOf<b, Two, w>, n: u32) needs(&Alive<k>) gives(@(w.a === 42), @(w.b === snap!(n))) {
+    let Part { c, rest, n, p: mut p, j, e } = first<k, b>(r);
+    p.deref_mut() = 42; let h: @(model!(p) === 42) = _;
+    let (v, l) = p.done_of<{c}>(); let (w, m) = join_a(j, &l); (w, m, n)
+}
+fn main() -> u32 { 7 }

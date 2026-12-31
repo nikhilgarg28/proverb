@@ -1,0 +1,61 @@
+--- std0/lifetime/api.prvb	2026-12-31 10:26:46
++++ stdorg/lifetime/api.prvb	2026-12-31 11:56:37
+@@ -113,7 +113,7 @@
+ impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
+     #[attr(Lang { item: "ref_mut.deref_mut" })]
+     pub trusted "Open gives an exclusive place while the lifetime is alive"
+-    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>);
++    fn deref_mut(&mut self) -> (place: &mut T) needs(&Alive<k>) gives(@(place === self), @(final!(self) === final!(place)));
+ 
+     #[attr(Lang { item: "ref_mut.freeze" })]
+     pub trusted "Freeze consumes the exclusive reference and keeps its lifetime"
+@@ -866,3 +866,49 @@
+     mid: usize,
+ ) -> Option<(RefMut<k, [T]>, RefMut<k, [T]>)>
+     needs(&Alive<k>);
++
++// TRIAL. The right to say that the borrow with lifetime `k` ended with `v`. A
++// permission and not a proposition, so no logical value can depend on it early.
++#[derive(Phantom, Copy)]
++pub struct Last<k: Lifetime, T: ?Discard + ?Send, v: Snap<T>> { _seal: () }
++
++impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
++    pub trusted "Giving the reference up fixes what the place ends with"
++    fn done(self) -> (v: Snap<T>, l: Last<k, T, v>) gives(@(<T as Model>::model(v) === model!(self)));
++}
++
++pub trusted "TRIAL: only sound right after the borrow, which the block's exit would ensure"
++fn settle<k: Lifetime, T: ?Discard + ?Send, v: Snap<T>>(x: &T, l: &Last<k, T, v>) gives(@(<T as Model>::model(v) === model!(x)));
++
++// TRIAL 2. A borrow has an origin `b`. `Begun` is made where a place is lent, `Last` where the
++// reference is given up, `Left` where the owner has the place back. Only equal origins agree.
++#[derive(Phantom, !Discard)]
++pub struct Begun<b: Lifetime> { _seal: () }
++#[derive(Phantom, Copy)]
++pub struct LastOf<b: Lifetime, T: ?Discard + ?Send, v: Snap<T>> { _seal: () }
++#[derive(Phantom, Copy)]
++pub struct LeftOf<b: Lifetime, T: ?Discard + ?Send, w: Snap<T>> { _seal: () }
++pub trusted "TRIAL: the compiler would do this at the borrow"
++fn begin<T: ?Discard + ?Send>(x: &T) -> (b: Lifetime, t: Begun<b>);
++pub trusted "TRIAL: the compiler would do this after the borrow ends, before any other use"
++fn left<b: Lifetime, T: ?Discard + ?Send>(x: &T, t: Begun<b>) -> (w: Snap<T>, l: LeftOf<b, T, w>) gives(@(<T as Model>::model(w) === model!(x)));
++pub trusted "Agree: both speak of the end of one borrow"
++fn agree<b: Lifetime, T: ?Discard + ?Send, v: Snap<T>, w: Snap<T>>(l: &LastOf<b, T, v>, r: &LeftOf<b, T, w>) gives(@(v === w));
++impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
++    pub trusted "TRIAL: gives up a reference whose origin is `b`"
++    fn done_of<b: Lifetime>(self) -> (v: Snap<T>, l: LastOf<b, T, v>) gives(@(<T as Model>::model(v) === model!(self)));
++}
++
++pub trusted "Agree, where the two origins are proved the same"
++fn agree_at<b: Lifetime, c: Lifetime, T: ?Discard + ?Send, v: Snap<T>, w: Snap<T>>(l: &LastOf<b, T, v>, r: &LeftOf<c, T, w>) needs(@(b === c)) gives(@(v === w));
++
++// TRIAL: *Split* for the first part of a pair, written out by hand for one type.
++pub struct Two { pub a: u32, pub b: u32 }
++#[derive(Phantom, !Discard)]
++pub struct Join<b: Lifetime, c: Lifetime, rest: Snap<u32>> { _seal: () }
++pub trusted "Split: the part is a borrow of its own, and the whole ends when the part has. `b` is a copy of the field that stays"
++fn split_a<b: Lifetime, k: Lifetime>(r: RefMut<k, Two>) -> (c: Lifetime, rest: Snap<u32>, n: u32, p: RefMut<k, u32>, j: Join<b, c, rest>)
++    needs(&Alive<k>) gives(@(snap!(n) === rest));
++pub trusted "Split, back again"
++fn join_a<b: Lifetime, c: Lifetime, rest: Snap<u32>, v: Snap<u32>>(j: Join<b, c, rest>, l: &LastOf<c, u32, v>) -> (w: Snap<Two>, m: LastOf<b, Two, w>)
++    gives(@(w.a === v), @(w.b === rest));
