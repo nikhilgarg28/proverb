@@ -7793,7 +7793,7 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    assert!(c.contains(" pv_arg0 = s->r;"), "{c}");
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
@@ -18054,4 +18054,67 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+#[test]
+fn readable_c_modules_keep_exports_in_their_source_module() {
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "pub mod helpers;\npub extern fn readable_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    w.write(
+        "src/helpers.prvb",
+        "/// The input survives this call.\n\
+         pub fn identity(value: u32) -> (answer: u32) gives(@(answer === value)) { value }\n\
+         pub extern fn readable_value(value: u32) -> u32 { identity(value) }\n",
+    );
+    let emit = [
+        "build",
+        ".",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "bundle",
+    ];
+    success(w.run(&emit));
+    let path = w.0.join("bundle");
+    let module = path.join("module_readable_helpers.c");
+    let source = fs::read_to_string(&module).unwrap();
+    assert!(source.contains("The input survives this call."), "{source}");
+    assert!(source.contains("Gives: answer === value"), "{source}");
+    assert!(source.contains("readable_value("), "{source}");
+    assert!(!path.join("exports.c").exists());
+    success(w.run(&emit));
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+    let other = Workspace::new();
+    fs::create_dir(other.0.join("src")).unwrap();
+    other.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    other.write("src/lib.prvb", "pub mod helpers;\npub extern fn other_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    other.write(
+        "src/helpers.prvb",
+        "pub fn readable_value(value: u32) -> u32 { value.wrapping_add(1) }\n",
+    );
+    success(other.run(&emit));
+    w.write("caller.c", "#include <stdint.h>\nuint32_t readable_root(uint32_t);\nuint32_t other_root(uint32_t);\nint main(void) { return readable_root(41) != 41 || other_root(41) != 42; }\n");
+    let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    cc.current_dir(&w.0).args(proverb_backend_c::COMPILER_FLAGS);
+    for bundle in [path, other.0.join("bundle")] {
+        for entry in fs::read_dir(bundle).unwrap() {
+            let entry = entry.unwrap().path();
+            if entry.extension().is_some_and(|ext| ext == "c") {
+                cc.arg(entry);
+            }
+        }
+    }
+    success(cc.args(["caller.c", "-o", "caller"]).output().unwrap());
+    success(Command::new(w.0.join("caller")).output().unwrap());
+    w.write("bundle/notes.txt", "keep these notes");
+    let refused = w.run(&emit);
+    assert!(
+        !refused.status.success() && text(&refused).contains("contains other files"),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
 }
