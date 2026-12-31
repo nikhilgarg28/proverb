@@ -18,19 +18,19 @@ pub struct CellId {
 //     let r = &c;
 //     r.get_mut(&mut right) = 6;
 //     let six = r.get(&right);
-pub struct PrimitiveCell<T: ?Discard> {
+pub struct PrimitiveCell<T: ?Discard + ?Send> {
     ..,
 }
 
 // The right to the content of the cell `i`. There is one, and it has no bytes.
 #[derive(Phantom)]
-pub struct Right<i: CellId, T: ?Discard> {
+pub struct Right<i: CellId, T: ?Discard + ?Send> {
     // What the cell holds.
     pub value: Snap<T>,
     ..,
 }
 
-impl<T: ?Discard> PrimitiveCell<T> {
+impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     pub logic fn id(self: Snap<Self>) -> CellId;
 
     // The cell, the right to it, and the id that names both.
@@ -48,12 +48,33 @@ impl<T: ?Discard> PrimitiveCell<T> {
     pub fn get_mut<i: CellId>(&self, r: &mut Right<i, T>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i))
         gives(@(snap!(place) === r.value), @(final!(r).value === snap!(final!(place))));
+
+    // Puts `v` in the cell and gives what was there.
+    pub fn replace_local<i: CellId>(&self, v: T, r: &LocalRight<i, Free>) -> T
+        needs(@(Self::id(snap!(self)) === i));
+
+    // Exchanges the contents of two cells, which may be one.
+    pub fn swap_local<i: CellId, j: CellId>(
+        &self,
+        other: &Self,
+        r: &LocalRight<i, Free>,
+        s: &LocalRight<j, Free>,
+    )
+        needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j));
+
+    // The content, for whoever has the claim to themselves.
+    pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i));
 }
 
 // What every new cell starts from.
 #[attr(Erase)]
 trusted "A new cell has an id that no cell had before, and one right goes with it"
-fn born<T: ?Discard, v: Snap<T>>() -> (i: CellId, right: Right<i, T>, is: @(right.value === v));
+fn born<T: ?Discard + ?Send, v: Snap<T>>() -> (
+    i: CellId,
+    right: Right<i, T>,
+    is: @(right.value === v),
+);
 
 // ---------------------------------------------------------------------
 // Rights that several may hold
@@ -153,6 +174,76 @@ impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
 #[attr(Erase)]
 trusted "Whoever has the claim to a cell of a `T` by value is the only one left who may use it"
 fn unshared<T: Atom + Copy, i: CellId>(r: AtomicRight<i, Free>) -> Right<i, T>;
+
+// The right to use the cell `i` on this thread, one whole step at a time. It
+// may be lent with `&` to many, so it says nothing about the content.
+#[derive(Phantom)]
+pub struct LocalRight<i: CellId, P> {
+    ..,
+}
+
+impl<i: CellId, T: ?Discard + ?Send> Right<i, T> {
+    #[attr(Erase)]
+    pub trusted "All who use the cell from now on need this claim, which stays on this thread"
+    fn into_local(self) -> LocalRight<i, Free>;
+}
+
+impl<T: Copy + ?Send> PrimitiveCell<T> {
+    // A copy of what is there.
+    pub fn get_local<i: CellId>(&self, r: &LocalRight<i, Free>) -> T
+        needs(@(Self::id(snap!(self)) === i));
+}
+
+// A value that code on one thread may change through a `&`, a whole value at a
+// time. It stays on the thread that made it, so it needs no permission, and it
+// never lends its content through a `&`.
+pub struct Cell<T: ?Discard + ?Send> {
+    ..,
+}
+
+impl<T: ?Discard + ?Send> Cell<T> {
+    pub fn new(v: T) -> Cell<T>;
+
+    pub fn into_inner(self) -> T;
+
+    pub fn get_mut(&mut self) -> (place: &mut T);
+
+    // Puts `v` in the cell and gives what was there.
+    pub fn replace(&self, v: T) -> T;
+
+    // Exchanges the contents of two cells. With itself, a cell stays as it is.
+    pub fn swap(&self, other: &Self);
+}
+
+impl<T: ?Send> Cell<T> {
+    // Puts `v` in the cell. What was there is dropped after that.
+    pub fn set(&self, v: T);
+}
+
+impl<T: Copy + ?Send> Cell<T> {
+    pub fn get(&self) -> T;
+}
+
+impl<T: ?Discard + ?Send> Cell<Option<T>> {
+    // Leaves `None` and gives what was there.
+    pub fn take(&self) -> Option<T>;
+}
+
+// Only for a step that runs no other code while it has the right.
+#[attr(Erase)]
+trusted "While one step runs, no other code of the thread does, and no other thread has a claim"
+fn during_a_step<T: ?Discard + ?Send, i: CellId>(r: &LocalRight<i, Free>) -> Right<i, T>;
+
+// The two halves of an exchange, only for `swap_local`: both contents are
+// lifted out before either is laid down, so that two names of one cell do no
+// harm.
+#[attr(Lang { item: "mem.take" })]
+trusted "The exchange lays a value down here before anything else can look"
+fn lift<T: ?Discard + ?Send>(p: Ptr<T>) -> T;
+
+#[attr(Lang { item: "mem.begin" })]
+trusted "The exchange has lifted out what was here"
+fn lay<T: ?Discard + ?Send>(p: Ptr<T>, v: T);
 
 // The steps themselves. Each is given the place of a cell `i` that is lent
 // for as long as the step takes.

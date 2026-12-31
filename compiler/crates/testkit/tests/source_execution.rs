@@ -173,6 +173,11 @@ fn atomic_steps_wrap_around_and_go_by_the_sign() {
 }
 
 #[test]
+fn a_cell_changes_behind_a_shared_borrow() {
+    assert_source_returns_42(include_str!("source-runs/cell-fields.prvb"));
+}
+
+#[test]
 fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
     assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
 }

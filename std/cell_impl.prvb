@@ -1,10 +1,12 @@
 // Cells: the implementation of cell.prvb.
+use foundation::marker::OneThread;
+use std::mem::replace;
 
 struct CellId {
     number: Nat,
 }
 
-struct PrimitiveCell<T: ?Discard> {
+struct PrimitiveCell<T: ?Discard + ?Send> {
     id: CellId,
     held: Content<id, T>,
 }
@@ -13,11 +15,11 @@ struct PrimitiveCell<T: ?Discard> {
 // part that code or a proof can name, but it counts for the size, for cleanup
 // and for `Send`.
 #[attr(Lang { item: "cell.content" })]
-struct Content<i: CellId, T: ?Discard> {
+struct Content<i: CellId, T: ?Discard + ?Send> {
     content: T,
 }
 
-struct Right<i: CellId, T: ?Discard> {
+struct Right<i: CellId, T: ?Discard + ?Send> {
     value: Snap<T>,
     seal: Seal<T, value>,
 }
@@ -25,11 +27,11 @@ struct Right<i: CellId, T: ?Discard> {
 // Ties a right to what it says of the content. Only this module makes one, so
 // assigning the `value` of a right alone fits no seal.
 #[derive(Phantom)]
-struct Seal<T: ?Discard, v: Snap<T>> {
+struct Seal<T: ?Discard + ?Send, v: Snap<T>> {
     _seal: (),
 }
 
-impl<T: ?Discard> PrimitiveCell<T> {
+impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     logic fn id(self: Snap<Self>) -> CellId {
         self.id
     }
@@ -68,23 +70,56 @@ impl<T: ?Discard> PrimitiveCell<T> {
         let out = &mut open(&self.held, &mut r);
         out
     }
+
+    fn replace_local<i: CellId>(&self, v: T, r: &LocalRight<i, Free>) -> T
+        needs(@(Self::id(snap!(self)) === i))
+    {
+        let mut right = during_a_step<T, i>(&r);
+        replace(&mut self.get_mut(&mut right), v)
+    }
+
+    fn swap_local<i: CellId, j: CellId>(
+        &self,
+        other: &Self,
+        r: &LocalRight<i, Free>,
+        s: &LocalRight<j, Free>,
+    )
+        needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j))
+    {
+        let a = spot(&self.held);
+        let b = spot(&other.held);
+        let mine = lift(a);
+        let theirs = lift(b);
+        lay(a, theirs);
+        lay(b, mine);
+    }
+
+    fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i))
+    {
+        let out = &mut hold(&self.held, &mut r);
+        out
+    }
 }
 
 #[attr(Lang { item: "mem.cell_new" })]
-fn put<T: ?Discard, i: CellId>(v: T) -> Content<i, T>;
+fn put<T: ?Discard + ?Send, i: CellId>(v: T) -> Content<i, T>;
 
 #[attr(Lang { item: "mem.cell_into" })]
-fn take<T: ?Discard, i: CellId>(held: Content<i, T>) -> T;
+fn take<T: ?Discard + ?Send, i: CellId>(held: Content<i, T>) -> T;
 
 #[attr(Lang { item: "mem.cell_get" })]
-fn look<T: ?Discard, i: CellId, j: CellId>(held: &Content<i, T>, right: &Right<j, T>) -> (place: &T)
+fn look<T: ?Discard + ?Send, i: CellId, j: CellId>(held: &Content<i, T>, right: &Right<j, T>) -> (
+    place: &T,
+)
     needs(@(i === j))
     gives(@(snap!(place) === right.value));
 
 #[attr(Lang { item: "mem.cell_get_mut" })]
-fn open<T: ?Discard, i: CellId, j: CellId>(held: &Content<i, T>, right: &mut Right<j, T>) -> (
-    place: &mut T,
-)
+fn open<T: ?Discard + ?Send, i: CellId, j: CellId>(
+    held: &Content<i, T>,
+    right: &mut Right<j, T>,
+) -> (place: &mut T)
     needs(@(i === j))
     gives(@(snap!(place) === right.value), @(final!(right).value === snap!(final!(place))));
 
@@ -194,6 +229,77 @@ impl PrimitiveCell<u32> {
     }
 }
 
+struct LocalRight<i: CellId, P> {
+    _stays: OneThread,
+}
+
+impl<T: Copy + ?Send> PrimitiveCell<T> {
+    fn get_local<i: CellId>(&self, r: &LocalRight<i, Free>) -> T
+        needs(@(Self::id(snap!(self)) === i))
+    {
+        let right = during_a_step<T, i>(&r);
+        self.get(&right)
+    }
+}
+
+// The content under a claim that nobody else has: nothing is known of it.
+#[attr(Lang { item: "mem.cell_get_mut" })]
+fn hold<T: ?Discard + ?Send, i: CellId, j: CellId>(
+    held: &Content<i, T>,
+    right: &mut LocalRight<j, Free>,
+) -> (place: &mut T)
+    needs(@(i === j));
+
 // Where the content is.
 #[attr(Lang { item: "mem.cell_at" })]
-fn spot<T: ?Discard, i: CellId>(held: &Content<i, T>) -> Ptr<T>;
+fn spot<T: ?Discard + ?Send, i: CellId>(held: &Content<i, T>) -> Ptr<T>;
+
+struct Cell<T: ?Discard + ?Send> {
+    cell: PrimitiveCell<T>,
+    i: CellId,
+    is: @(cell.id() === i),
+    right: LocalRight<i, Free>,
+}
+
+impl<T: ?Discard + ?Send> Cell<T> {
+    fn new(v: T) -> Cell<T> {
+        let (i, cell, right) = PrimitiveCell::new(v);
+        Cell { cell, i, is: _, right: right.into_local() }
+    }
+
+    fn into_inner(self) -> T {
+        let Cell { cell, i: _i, is: _is, right: _right } = self;
+        cell.into_inner()
+    }
+
+    fn get_mut(&mut self) -> (place: &mut T) {
+        let out = &mut self.cell.get_local_mut(&mut self.right) # (self.is);
+        out
+    }
+
+    fn replace(&self, v: T) -> T {
+        self.cell.replace_local(v, &self.right) # (self.is)
+    }
+
+    fn swap(&self, other: &Self) {
+        self.cell.swap_local(&other.cell, &self.right, &other.right) # (self.is, other.is)
+    }
+}
+
+impl<T: ?Send> Cell<T> {
+    fn set(&self, v: T) {
+        let _old = self.replace(v);
+    }
+}
+
+impl<T: Copy + ?Send> Cell<T> {
+    fn get(&self) -> T {
+        self.cell.get_local(&self.right) # (self.is)
+    }
+}
+
+impl<T: ?Discard + ?Send> Cell<Option<T>> {
+    fn take(&self) -> Option<T> {
+        self.replace(None)
+    }
+}
