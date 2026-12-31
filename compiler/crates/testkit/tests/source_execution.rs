@@ -985,7 +985,9 @@ fn a_logic_match_reads_an_enum_that_holds_a_record() {
 /// and those about its model at that of its model type.
 #[test]
 fn facts_about_an_enum_that_holds_a_record_are_proved() {
-    assert_source_returns_42(include_str!("source-runs/facts-about-enums-with-records.prvb"));
+    assert_source_returns_42(include_str!(
+        "source-runs/facts-about-enums-with-records.prvb"
+    ));
 }
 
 #[test]
