@@ -18,7 +18,7 @@ fn pattern(t: &Ty, parameters: &[TypeParameter], side: usize) -> Option<Pattern>
         Ty::Assoc(..) => return None,
         Ty::Atom(_) => vec![],
         Ty::Apply(_, ts, _) => ts.iter().collect(),
-        Ty::Ptr(u) | Ty::Slice(u) => vec![&**u],
+        Ty::Ptr(u) | Ty::Static(u) | Ty::Slice(u) => vec![&**u],
         Ty::Array(u, n) => vec![&**u, &**n],
         Ty::FnPtr(ps, r) | Ty::ExternFn(ps, r) => std::iter::once(r.as_ref())
             .chain(ps.iter().map(|(_, t)| t))
@@ -140,9 +140,9 @@ impl Match {
             (Ty::Apply(n, ts, is), Ty::Apply(m, us, js)) => {
                 n == m && self.types(ts, us, types, logical) && self.indices(is, js, logical)
             }
-            (Ty::Ptr(t), Ty::Ptr(u)) | (Ty::Slice(t), Ty::Slice(u)) => {
-                self.ty(t, u, types, logical)
-            }
+            (Ty::Ptr(t), Ty::Ptr(u))
+            | (Ty::Static(t), Ty::Static(u))
+            | (Ty::Slice(t), Ty::Slice(u)) => self.ty(t, u, types, logical),
             (Ty::Array(t, n), Ty::Array(u, m)) => {
                 self.ty(t, u, types, logical) && self.ty(n, m, types, logical)
             }
