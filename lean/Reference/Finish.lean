@@ -47,7 +47,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .writeIndex _ _ result => atomType w env result
   | .integer .. | .annotated .. => none
-  | .unit | .proveField .. => some .unit
+  | .unit | .proveEq .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s size => some (.int n s size)
@@ -229,7 +229,9 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .applied f x => .applied f (name x)
   | .passing f ms xs => .passing f ms (renameArgs name xs)
   | .callValue f a => .callValue f (a.rename name)
-  | .proveField x f n => .proveField (name x) f n
+  | .proveEq x f rhs => .proveEq (name x) f (match rhs with
+    | .localVar y => .localVar (name y)
+    | .literal n => .literal n)
   | .writeIndex x n result => .writeIndex (name x) n (result.rename name)
   | .indexed x (.localVar i) => .indexed (name x) (.localVar (name i))
   | .indexed x (.literal n) => .indexed (name x) (.literal n)
@@ -613,9 +615,12 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeArgs w env p (h.params.map (·.2.2)) xs
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
-  | .proveField x f n =>
-    typeCheck p {here with node := .expect (atomType w env (.field x f)) (some (.int 32 false))} ["type agreement"]
-    typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
+  | .proveEq x f rhs =>
+    let lhs := f.elim (Atom.localVar x) (Atom.field x)
+    typeCheck p {here with node := .expect (atomType w env lhs) (some (.int 32 false))} ["type agreement"]
+    match rhs with
+    | .literal n => typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
+    | .localVar y => typeCheck p {here with node := .expect (env.lookup y) (some (.int 32 false))} ["type agreement"]
     return .unit
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
   | .record t fs =>
@@ -1130,7 +1135,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
-  | .proveField x f i, .proveField y g j => x == y && f == g && i == j
+  | .proveEq x f i, .proveEq y g j => x == y && f == g && i == j
   | .indexed x i, .indexed y j => x == y && i == j
   | .element x i, .element y j => x == y && i == j
   | _, _ => false

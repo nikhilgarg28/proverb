@@ -388,6 +388,8 @@ macro "enterProof" : tactic => `(tactic| (
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl,rfl⟩)
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
@@ -465,6 +467,8 @@ macro "enterOwnedProof" : tactic => `(tactic| (
   · repeat' first | exact Forall₂.nil
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl⟩)
                   | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.loc rfl,rfl,rfl⟩)
+                  | (apply Forall₂.cons; exact ⟨rfl,_,_,_,PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl,rfl,rfl⟩)
   · repeat' first | exact WritesAll.nil
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,Replace.here,rfl⟩)
                   | (apply WritesAll.cons; plainWrite; exact ⟨_,_,_,rfl,rfl,
@@ -485,7 +489,7 @@ macro "arriveProof" : tactic => `(tactic| (
     | exact ListedWhole.nil
     | (apply ListedWhole.cons
        · borrowPlace
-       · exact True.intro)
+       · first | exact True.intro | rfl)
   refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, ?_, rfl⟩
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩

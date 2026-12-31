@@ -9,7 +9,6 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
-  afterJoin : Bool := false
   counter : List (String × L) → L → Bool := fun _ _ => false
 
 inductive Goal (T : Type) where
@@ -276,7 +275,7 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
   let some value := fact <|> s.compute goal
-    | if s.afterJoin || !s.counter flow.logic goal then
+    | if !s.counter flow.logic goal then
         return ← .blocked (lowerAt p rule) "equality search"
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
@@ -386,11 +385,11 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     let send := transferAt K p head exit
     let fall := p ++ ".fall"
     let back ← if (head.incoming.lookup fall).isSome then send fall .again else pure k
-    let b ← lowerWith K {s with afterJoin := true} h send (p ++ ".body") back live body
+    let b ← lowerWith K s h send (p ++ ".body") back live body
     if exit.incoming.isEmpty then
       let dead ← Build.act (coreAt p "core.check.absurd") (cycleNoExit K p head b)
       return ← Build.act (coreAt p "core.check.loop") dead
-    let rest ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
+    let rest ← lowerWith K s h edge (p ++ ".next") k live next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
   | .ret o cs flow =>
     Build.stage (returnProofs K s p h flow) fun proofs =>
@@ -471,7 +470,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     match summary with
     | none => pure arms
     | some j =>
-      let rest ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
+      let rest ← lowerWith K s h edge (p ++ ".next") k live next
       Build.act (coreAt p "core.check.join") (split p j arms rest)
   | .tail c a b => do
     let l ← lowerWith K s h edge (p ++ ".yes") k live a
@@ -482,7 +481,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     let jump := Stmt.jump ("$join" ++ p) []
     let l ← lowerWith K s h edge (p ++ ".yes") (← closeAt K p jump live (cleanup "true")) live a
     let r ← lowerWith K s h edge (p ++ ".no") (← closeAt K p jump live (cleanup "false")) live b
-    let body ← lowerWith K {s with afterJoin := true} h edge (p ++ ".next") k live next
+    let body ← lowerWith K s h edge (p ++ ".next") k live next
     let arms ← forkBody p c l r
     Build.act (coreAt p "core.check.join") (split p j arms body)
 termination_by structural plan => plan

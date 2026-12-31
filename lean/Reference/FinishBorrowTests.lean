@@ -52,7 +52,7 @@ witness join_sibling from fixture% "finish/borrows/join_sibling.prvb" expect non
 
 witness loop_sibling from fixture% "finish/borrows/loop_sibling.prvb" expect none
 
-witness nested_write from fixture% "finish/equality/nested_write.prvb" expect (some (.gap "equality search"))
+witness nested_write from fixture% "finish/borrows/nested_write.prvb" expect (some (.reject "fn.contract.discharge"))
 
 witness return_write from fixture% "finish/borrows/return_write.prvb" expect none
 
@@ -91,19 +91,28 @@ witness late_use from fixture% "finish/borrows/late_use.prvb" expect (some (.rej
   (.equal (.field (.var "a") "x") (.field (.var "b") "x"))
 #guard Counter.find [("old",.lt (.var "i0") (.numeral 3))] (.lt (.var "i1") (.numeral 3))
 
+#guard infer [("x",.definition (.numeral 3))] (.var "x") == some .snap
+#guard !Counter.find [("x",.definition (.numeral 3))] (.equal (.var "x") (.numeral 3))
+
 witness loop_return from fixture% "finish/borrows/loop_return.prvb" expect none
-
 witness usize_known from fixture% "finish/borrows/usize_known.prvb" expect none
-
 witness usize_known2 from fixture% "finish/borrows/usize_known2.prvb" expect none
-
 witness usize_knownbad from fixture% "finish/borrows/usize_knownbad.prvb" expect (some (.reject "elab.hole"))
-
 witness usize_lp_idx from fixture% "finish/borrows/usize_lp_idx.prvb" expect (some (.reject "elab.hole"))
-
 witness usize_oob_block2 from fixture% "finish/borrows/usize_oob_block2.prvb" expect (some (.reject "elab.hole"))
+witness if_same from fixture% "finish/borrows/if_same.prvb" expect none
+witness if_put from fixture% "finish/borrows/if_put.prvb" expect (some (.reject "fn.contract.discharge"))
+witness join_outer from fixture% "finish/borrows/join_outer.prvb" expect none
+witness join_restore from fixture% "finish/borrows/join_restore.prvb" expect none
+witness join_outer_fact from fixture% "finish/borrows/join_outer_fact.prvb" expect none
+witness join_distinct from fixture% "finish/borrows/join_distinct.prvb" expect (some (.reject "logic.prove"))
+witness join_temporary from fixture% "finish/borrows/join_temporary.prvb" expect none
+witness join_exits from fixture% "finish/borrows/join_exits.prvb" expect none
+witness join_head from fixture% "finish/borrows/join_head.prvb" expect (some (.reject "logic.prove"))
 
-def borrowCases := [usize_oob_block2,usize_lp_idx,usize_knownbad,usize_known2,usize_known,loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
+def borrowCases := [join_head,join_exits,join_temporary,join_distinct,join_outer_fact,join_restore,join_outer,
+  if_put,if_same,usize_oob_block2,usize_lp_idx,usize_knownbad,usize_known2,usize_known,
+  loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
   index_three_literals,index_three,index_mixed,index_nested_write,
   return_write,nested_write,loop_sibling,join_sibling,keep_twice,
   index_late,index_oob,index_two_literals,

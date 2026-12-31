@@ -64,8 +64,13 @@ inductive ArrayIndex where
   | literal (n : Nat)
   deriving Repr, DecidableEq
 
+inductive ProofValue where
+  | localVar (x : String)
+  | literal (n : Nat)
+  deriving Repr, DecidableEq
+
 inductive Atom where
-  | proveField (x f : String) (n : Nat)
+  | proveEq (x : String) (field : Option String) (rhs : ProofValue)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
   | annotated (value : Atom) (ty : Ty)

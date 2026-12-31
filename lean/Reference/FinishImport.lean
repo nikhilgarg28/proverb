@@ -329,9 +329,12 @@ where
           let b ← node f paren 0
           unless f.kind b == "BinExpr" && f.has b "EqEqEq" && f.has st "Semi" do
             throw "expected equality proof statement"
-          let (x,[field]) ← assignmentPlace f (← node f b 0) | throw "expected a field"
-          let value ← literalNat (f.text (← child f (← node f b 1) "Int"))
-          return .statement (.proveField x field value) (← next ())
+          let (x,fields) ← assignmentPlace f (← node f b 0)
+          unless fields.length ≤ 1 do throw "expected a local or field"
+          let r ← node f b 1
+          let value ← if f.kind r == "PathExpr" then ProofValue.localVar <$> simplePath f r
+            else ProofValue.literal <$> literalNat (f.text (← child f r "Int"))
+          return .statement (.proveEq x fields.head? value) (← next ())
         | "CallExpr" =>
           if (variantPath f (← node f e 0)).isSome then
             let a ← atom f e

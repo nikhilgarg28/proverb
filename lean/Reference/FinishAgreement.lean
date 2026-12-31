@@ -359,13 +359,14 @@ theorem StraightState.restrict {source : Context T L}
     (subset : later ⊆ reserved) : StraightState types names source core live later :=
   {state with available := fun x mem => state.available x (subset mem)}
 
-theorem StraightState.addLocal {source : Context T L} {core : State T L}
+theorem StraightState.addLocal {source : Context T L} {literals : List T} {core : State T L}
     (state : StraightState types names source core live reserved)
     (fresh : core.fresh y) (entry : Local T L) (entryType : entry.ty = ty.core) :
-    StraightState ((x,ty)::types) ((x,y)::names) {source with flow := source.flow.addLocal y entry}
+    StraightState ((x,ty)::types) ((x,y)::names) {source with literals, flow := source.flow.addLocal y entry}
       (core.addLocal y entry) (y::live) reserved := by
   have sourceFresh : source.flow.fresh y := fun mem => fresh (state.related.visibleNames mem)
-  refine ⟨state.related.addLocal fresh x entry,state.typesAgree.bind sourceFresh entry entryType,
+  have rel := state.related.addLocal fresh x entry
+  refine ⟨⟨rel.state,rel.bindings⟩,state.typesAgree.bind sourceFresh entry entryType,
     state.noHolds,state.noKnown,state.noPayloads,?_⟩
   intro z mem outside
   have different : z ≠ y := fun eq => outside (eq ▸ List.mem_cons_self ..)

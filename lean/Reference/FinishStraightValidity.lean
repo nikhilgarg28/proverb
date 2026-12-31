@@ -45,6 +45,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
         ({s with
           flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}
+          literals := v.recordLiteral s.literals
           writes := (a.rename (TypingCandidate.name names)).written ++ s.writes}) next plan →
       BodyValid K rules w p names s (.bind x a next) (v.wrap (.bind y v.ty v.op plan))
   | call : Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
@@ -119,6 +120,7 @@ mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
+  · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
   · rw [renameIdentity h]

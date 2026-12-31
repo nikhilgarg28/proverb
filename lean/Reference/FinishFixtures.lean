@@ -10,6 +10,7 @@ deriving instance Lean.ToExpr for Mode
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
 deriving instance Lean.ToExpr for ArrayIndex
+deriving instance Lean.ToExpr for ProofValue
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
@@ -157,12 +158,13 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if ← eat "prove!" then
     want "("
     let x ← pop
-    want "."
-    let f ← pop
+    let f ← if ← eat "." then some <$> pop else pure none
     want "="; want "="; want "="
-    let n ← nat (← pop)
+    let t ← pop
+    let rhs ← if t.toList.head?.any Char.isDigit then ProofValue.literal <$> nat t
+      else pure (.localVar t)
     want ")"; want ";"
-    return .statement (.proveField x f n) (← block result outer)
+    return .statement (.proveEq x f rhs) (← block result outer)
   if ← eat "loop" then
     want "{"
     let b ← block result false

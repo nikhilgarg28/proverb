@@ -13,6 +13,7 @@ inductive Term where
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | trans (first second : Term)
+  | unfoldDef (name : String)
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
@@ -28,11 +29,18 @@ def Term.readField (f : String) : Term → Term
 
 inductive SortOf where
   | equal (x y : Term)
+  | definition (rhs : Term)
   | snap | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
   deriving DecidableEq
 
 def infer (ctx : List (String × SortOf)) : Term → Option SortOf
-  | .var x => ctx.lookup x
+  | .var x => (ctx.lookup x).map fun
+    | .definition _ => .snap
+    | ty => ty
+  | .value _ => some .snap
+  | .unfoldDef x => do
+    let .definition t ← ctx.lookup x | none
+    return .equal (.var x) t
   | .boundProof i n => if i < n then some (.lt (.numeral i) (.numeral n)) else none
   | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
   | .reflexivity t => some (.equal t t)
@@ -87,10 +95,15 @@ def holds (env : Env) : SortOf → Eval Bool
   | .arm t tag => do
     if tag != "true" && tag != "false" then throw none
     return (← value env t) == (if tag == "true" then 1 else 0)
-  | .unavailable => .error none
+  | .definition _ | .unavailable => .error none
+
+def constraint (entry : String × SortOf) : SortOf :=
+  match entry.2 with
+  | .definition t => .equal (.var entry.1) t
+  | fact => fact
 
 def satisfies (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
-  ctx.allM fun (_,fact) => holds env fact
+  ctx.allM fun entry => holds env (constraint entry)
 
 def check (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
   if ← satisfies env ctx then return !(← holds env goal)
@@ -122,7 +135,7 @@ def choices : SortOf → List Nat
 -- Stop after a bounded number of partial assignments, even for a
 -- contradictory context. Only a successful evaluation licenses refusal.
 def find (ctx : List (String × SortOf)) (goal : SortOf) : Bool := Id.run do
-  let ns := ([0,1] ++ choices goal ++ ctx.flatMap (fun (pair : String × SortOf) => choices pair.2)).eraseDups
+  let ns := ([0,1] ++ choices goal ++ ctx.flatMap (fun (pair : String × SortOf) => choices (constraint pair))).eraseDups
   let mut todo : List Env := [[]]
   for _ in [:256] do
     let env :: rest := todo | break
@@ -141,8 +154,11 @@ end Counter
 def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := Id.run do
   if x = y then return none -- compute supplies reflexivity
   let edges := ctx.flatMap fun (entry : String × SortOf) =>
-    match entry.2 with
-    | .equal a b => [(a,b,Term.var entry.1), (b,a,Term.symmetry (.var entry.1))]
+    let proof := match entry.2 with
+      | .definition _ => Term.unfoldDef entry.1
+      | _ => Term.var entry.1
+    match Counter.constraint entry with
+    | .equal a b => [(a,b,proof), (b,a,Term.symmetry proof)]
     | _ => []
   let mut reached := [(x,Term.reflexivity x)]
   for _ in [:ctx.length] do
@@ -216,7 +232,7 @@ def logic : Logic Term SortOf where
     | .value (.int (.ofNat n) _ false _) => .numeral n
     | _ => i
   primValue _ _ _ _ _ := none
-  defined A _ := A
+  defined A t := match A with | .snap => .definition t | _ => A
   inBounds := .lt
   rangeIn _ _ _ := .unavailable
   ne := .ne
@@ -248,7 +264,23 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
     (found : infer (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
     infer ctx proof = some ty := by
   induction proof generalizing ty with
-  | var x => exact lookup_visible hidden ctx x found
+  | var x =>
+    unfold infer at found ⊢
+    cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
+    | none => rw [hv] at found; cases found
+    | some kind =>
+      rw [hv] at found
+      rw [lookup_visible hidden ctx x hv]
+      exact found
+  | value c => exact found
+  | unfoldDef x =>
+    unfold infer at found ⊢
+    cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
+    | none => rw [hv] at found; cases found
+    | some kind =>
+      rw [hv] at found
+      rw [lookup_visible hidden ctx x hv]
+      exact found
   | boundProof i n => exact found
   | apartProof i j => exact found
   | reflexivity t => exact found
@@ -306,7 +338,7 @@ def oracle (w : World) : Oracle Term SortOf where
   memberBounds _ _ := true
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
-  proofType _ := fun | .snap => false | _ => true
+  proofType _ := fun | .snap | .definition _ => false | _ => true
   hasType ctx t A := decide (infer ctx t = some A)
   conv _ _ a b := decide (a = b)
   convTy _ _ a b := a == b
