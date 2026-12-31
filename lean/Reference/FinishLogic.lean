@@ -43,6 +43,90 @@ def infer (ctx : List (String × SortOf)) : Term → Option SortOf
 def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
   (ctx.find? fun p => decide (p.2 = q)).map (fun p => .var p.1)
 
+-- A partial interpretation. Missing inputs request a choice from the
+-- search. Unsupported syntax has no interpretation in this fragment.
+namespace Counter
+inductive Key where
+  | var (name : String)
+  | field (owner : Nat) (name : String)
+  | elem (owner index : Nat)
+  | opaque
+  deriving DecidableEq
+
+abbrev Env := List (Key × Nat)
+abbrev Eval := Except (Option Key)
+
+def read (env : Env) (key : Key) : Eval Nat :=
+  match env.lookup key with
+  | some n => .ok n
+  | none => .error (some key)
+
+-- Key projections by the interpreted arguments to enforce congruence.
+def value (env : Env) : Term → Eval Nat
+  | .var x => read env (.var x)
+  | .opaque => read env .opaque
+  | .numeral n | .value (.int (.ofNat n) ..) => .ok n
+  | .value (.bool b) => .ok (if b then 1 else 0)
+  | .field t f => do read env (.field (← value env t) f)
+  | .elem t i => do read env (.elem (← value env t) (← value env i))
+  | _ => .error none
+
+def holds (env : Env) : SortOf → Eval Bool
+  | .snap => .ok true -- a declaration, not a constraint
+  | .equal a b => do return (← value env a) == (← value env b)
+  | .ne a b => do return (← value env a) != (← value env b)
+  | .lt a b => do return decide ((← value env a) < (← value env b))
+  | .arm t tag => do
+    if tag != "true" && tag != "false" then throw none
+    return (← value env t) == (if tag == "true" then 1 else 0)
+  | .unavailable => .error none
+
+def satisfies (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
+  ctx.allM fun (_,fact) => holds env fact
+
+def check (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
+  if ← satisfies env ctx then return !(← holds env goal)
+  return false
+
+def Follows (ctx : List (String × SortOf)) (goal : SortOf) : Prop :=
+  ∀ env, satisfies env ctx = .ok true → holds env goal = .ok true
+
+theorem refutes {env ctx goal} (ok : check env ctx goal = .ok true) :
+    ¬ Follows ctx goal := by
+  intro entails
+  cases h : satisfies env ctx with
+  | error => simp [check,h,bind,Except.bind] at ok
+  | ok b =>
+    cases b with
+    | false => simp [check,h,bind,Except.bind,pure,Except.pure] at ok
+    | true => simp [check,h,entails env h,bind,Except.bind,pure,Except.pure] at ok
+
+def literals : Term → List Nat
+  | .numeral n | .value (.int (.ofNat n) ..) => [n,n+1,n-1]
+  | .field a _ => literals a
+  | .elem a b => literals a ++ literals b
+  | _ => []
+
+def choices : SortOf → List Nat
+  | .equal a b | .lt a b | .ne a b => literals a ++ literals b
+  | _ => []
+
+-- Stop after a bounded number of partial assignments, even for a
+-- contradictory context. Only a successful evaluation licenses refusal.
+def find (ctx : List (String × SortOf)) (goal : SortOf) : Bool := Id.run do
+  let ns := ([0,1] ++ choices goal ++ ctx.flatMap (fun (pair : String × SortOf) => choices pair.2)).eraseDups
+  let mut todo : List Env := [[]]
+  for _ in [:256] do
+    let env :: rest := todo | break
+    todo := rest
+    match check env ctx goal with
+    | .ok true => return true
+    | .error (some k) => todo := (ns.filter (· < 2^64)).map (fun n => (k,n)::env) ++ rest
+    | _ => pure ()
+  return false
+
+end Counter
+
 def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
@@ -53,14 +137,7 @@ def search : Search Term SortOf where
     | .equal x y => if x = y then some (.reflexivity x) else none
     | _ => none
   linear _ _ := none
-  -- A join can lose facts, and lookup does not chain equalities. Distinct
-  -- integer literals still give a definite negative answer.
-  incomplete joined ctx goal := match goal with
-    | .equal (.value (.int x ..)) (.value (.int y ..)) => x == y
-    | .equal x y => joined || ctx.any fun (_,fact) => match fact with
-      | .equal a b => decide (x = a ∨ x = b ∨ y = a ∨ y = b)
-      | _ => false
-    | _ => false
+  counter := Counter.find
 
 def logic : Logic Term SortOf where
   var := .var

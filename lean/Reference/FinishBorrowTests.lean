@@ -78,7 +78,19 @@ witness index_three from fixture% "finish/borrows/index_three.prvb" expect none
 witness index_mixed from fixture% "finish/borrows/index_mixed.prvb" expect none
 witness index_nested_write from fixture% "finish/borrows/index_nested_write.prvb" expect none
 
-def borrowCases := [index_three_literals,index_three,index_mixed,index_nested_write,
+witness put_twice from fixture% "finish/borrows/put_twice.prvb" expect (some (.reject "logic.prove"))
+witness missing_pair from fixture% "finish/borrows/missing_pair.prvb" expect (some (.reject "elab.hole"))
+witness late_use from fixture% "finish/borrows/late_use.prvb" expect (some (.reject "elab.hole"))
+
+-- Unrelated inconsistent or unsupported assumptions preclude a witness.
+#guard !Counter.find [("bad",.ne .opaque .opaque)] (.lt (.numeral 4) (.numeral 3))
+#guard !Counter.find [("bad",.unavailable)] (.lt (.numeral 4) (.numeral 3))
+#guard !Counter.find [("same",.equal (.var "a") (.var "b"))]
+  (.equal (.field (.var "a") "x") (.field (.var "b") "x"))
+#guard Counter.find [("old",.lt (.var "i0") (.numeral 3))] (.lt (.var "i1") (.numeral 3))
+
+def borrowCases := [put_twice,missing_pair,late_use,
+  index_three_literals,index_three,index_mixed,index_nested_write,
   return_write,nested_write,loop_sibling,join_sibling,keep_twice,
   index_late,index_oob,index_two_literals,
   index_frozen,index_mut,index_shared,index_missing,index_literal,index_pair,

@@ -10,7 +10,7 @@ structure Search (T L : Type) where
   compute : L → Option T
   linear : List (String × L) → L → Option T
   afterJoin : Bool := false
-  incomplete : Bool → List (String × L) → L → Bool := fun _ _ _ => false
+  counter : List (String × L) → L → Bool := fun _ _ => false
 
 inductive Goal (T : Type) where
   | bound (x : T) (n : Nat)
@@ -23,8 +23,7 @@ inductive LowerSite (T : Type) where
   | drop (name : String)
   | dropField (name : String) (field : List String)
   | candidate (term : T) (fromFact : Bool)
-  | literalBound (index length : Nat)
-  | refute (goal : Goal T) (header : Header)
+  | refute (counterexample : Bool)
 
 inductive LowerAnswer (T : Type) where
   | indices (left right : T)
@@ -59,41 +58,16 @@ def Goal.prop (K : Logic T L) : Goal T → L
   | .apart x y => K.ne x y
   | .lt x y => K.inBounds x y
 
-def Goal.holds (env : T → Nat) : Goal T → Bool
-  | .apart x y => env x != env y
-  | .bound x n => env x < n
-  | .lt x y => env x < env y
-
--- Countermodels range over the original word parameters. Both the
--- assumptions and the goal are interpreted on snapshot values. In
--- particular, copying a binding cannot introduce a free variable.
-def counter (K : Logic T L) (h : Header) (q : Goal T) : Bool :=
-  let val := fun x => K.indexModel 64 (K.var x)
-  let known := fun x => h.params.any fun (name,_,ty) => decide (ty = Ty.word ∧ val name = x)
-  let env := match q with
-    | .bound x n => fun y => if y = x then n else 0
-    | _ => fun _ => 0
-  let valid := match q with
-    | .bound x n => known x && decide (n < 2^64)
-    | .apart x y | .lt x y => known x && known y
-  valid && !q.holds env && h.needs.all fun a =>
-    match a with
-    | .equal .. => false
-    | .bound x n => Goal.holds env (.bound (val x) n)
-    | .apart x y => Goal.holds env (.apart (val x) (val y))
-    | .lt x y => Goal.holds env (.lt (val x) (val y))
-
 def lowerAt (p id : String) := Node.at .lower p id
 def coreAt (p id : String) := Node.at .core p id
 
 -- spec: elab.hole
-def elabHole (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
+def elabHole : Rule (LowerInput T L) (LowerAnswer T) where
   id := "elab.hole"
   checkParts := ["no counterexample"]
-  applies input := match input.node with | .refute .. | .literalBound .. => true | _ => false
+  applies input := match input.node with | .refute .. => true | _ => false
   says input := match input.node with
-    | .literalBound i n => {checks := [("no counterexample",decide (i < n))]}
-    | .refute q h => {checks := [("no counterexample",!counter K h q)]}
+    | .refute found => {checks := [("no counterexample",!found)]}
     | _ => {}
 
 -- spec: logic.hole.fact
@@ -143,7 +117,7 @@ def valuesDrop : Rule (LowerInput T L) (LowerAnswer T) where
     | _ => {}
 
 def lowerRules (K : Logic T L) : List (Rule (LowerInput T L) (LowerAnswer T)) :=
-  [valuesExclusiveElements K, elabHole K, logicHoleFact, logicHole, elabElement K, valuesDrop]
+  [valuesExclusiveElements K, elabHole, logicHoleFact, logicHole, elabElement K, valuesDrop]
 
 def checkHole (K : Logic T L) (flow : Flow T L) (p : String) (q : Goal T)
     (proof : T) (fromFact : Bool) : Build T := do
@@ -152,7 +126,7 @@ def checkHole (K : Logic T L) (flow : Flow T L) (p : String) (q : Goal T)
   Build.evidence (lowerAt p (if fromFact then "logic.hole.fact" else "logic.hole"))
     (K.hasType flow.logic t (q.prop K)) (.done t)
 
-def fill (K : Logic T L) (s : Search T L) (h : Header) (flow : Flow T L) (p : String)
+def fill (K : Logic T L) (s : Search T L) (_h : Header) (flow : Flow T L) (p : String)
     (q : Goal T) : Build T :=
   let a := q.prop K
   match s.fact flow.logic a with
@@ -162,7 +136,7 @@ def fill (K : Logic T L) (s : Search T L) (h : Header) (flow : Flow T L) (p : St
     | none => match s.linear flow.logic a with
       | some t => checkHole K flow p q t false
       | none =>
-        Build.stage (RuleSite.check .lower p ["no counterexample"] ⟨.refute q h,flow⟩ (lowerRules K))
+        Build.stage (RuleSite.check .lower p ["no counterexample"] ⟨.refute (s.counter flow.logic a),flow⟩ (lowerRules K))
           (fun () => .blocked (lowerAt p "logic.hole") "linear")
 
 abbrev Body := Stmt
@@ -302,7 +276,7 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
   let some value := fact <|> s.compute goal
-    | if s.incomplete s.afterJoin flow.logic goal then
+    | if s.afterJoin || !s.counter flow.logic goal then
         return ← .blocked (lowerAt p rule) "equality search"
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
@@ -331,10 +305,8 @@ def lowerArguments (K : Logic T L) (s : Search T L) (h : Header) (entry : Flow T
   for arg in args do
     match arg with
     | .ready a => operands := a :: operands
-    | .element mode x slot index n literal =>
+    | .element mode x slot index n _ =>
       let site := p ++ "." ++ slot
-      if let some i := literal then
-        RuleSite.check .lower site ["no counterexample"] ⟨.literalBound i n,entry⟩ (lowerRules K)
       let bound ← fill K s h entry site (.bound index n)
       let op ← operand site (.copy (.loc slot))
       let place ← Build.act (coreAt site "core.check.element") (Place.elem (.loc x) op bound)
