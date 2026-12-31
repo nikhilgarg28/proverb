@@ -3840,6 +3840,7 @@ impl Types<'_> {
             let args = tr
                 .type_params
                 .iter()
+                .filter(|q| !q.r#const)
                 .map(|q| c::TmTree::Var {
                     x: self.model_var(&q.name),
                 })
@@ -3857,11 +3858,7 @@ impl Types<'_> {
                 if tr == super::MODEL {
                     continue;
                 }
-                let args = b
-                    .args
-                    .iter()
-                    .map(|a| self.image(node, *a))
-                    .collect::<R<Vec<_>>>()?;
+                let args = self.models(node, &b.args)?;
                 out.push((q.name.clone(), tr.to_string(), args));
             }
         }
@@ -3903,10 +3900,12 @@ impl Types<'_> {
             return Ok(None);
         }
         let want_at = self.image(node, at)?;
-        let want = args
-            .iter()
-            .map(|a| self.image(node, *a))
-            .collect::<R<Vec<_>>>()?;
+        // no bound on a trait's `where` clause has a const argument
+        // (`build_interface`)
+        let want = self.models(node, args)?;
+        if want.len() != args.len() {
+            return Ok(None);
+        }
         for (a, i, bargs) in scope {
             let Some(iface) = self.env.interfaces.get(&i) else {
                 continue;
@@ -4130,9 +4129,7 @@ impl Types<'_> {
         let mut args = vec![c::TmTree::Var {
             x: self.model_var(a),
         }];
-        for u in targs {
-            args.push(self.image(node, *u)?);
-        }
+        args.extend(self.models(node, targs)?);
         for n in &iface.assocs {
             // `Self::I::N` in the interface is `a::I::N` here.
             args.push(self.assoc_term(node, a, tr, targs, n)?);
@@ -4212,9 +4209,36 @@ impl Types<'_> {
         }
     }
 
+    /// The models of the types among a trait's arguments `args`.
+    pub(super) fn models(&self, node: t::NodeId, args: &[t::TyId]) -> R<Vec<c::TmTree>> {
+        let types = args.iter().filter(|a| !self.is_const(**a));
+        types.map(|a| self.image(node, *a)).collect()
+    }
+
+    /// The number of each const argument among `args`, and the proof that it
+    /// fits.
+    pub(super) fn const_args(&self, args: &[t::TyId]) -> Vec<c::TmTree> {
+        let terms = args.iter().filter_map(|a| match self.d.ty(*a) {
+            t::Ty::Const(n) => Some(const_terms(self.env.pointer_width, &core_len(n))),
+            _ => None,
+        });
+        terms.flatten().collect()
+    }
+
+    fn is_const(&self, a: t::TyId) -> bool {
+        matches!(self.d.ty(a), t::Ty::Const(_))
+    }
+
+    /// How many parameters of a trait's interface come before those for its
+    /// associated types, where the trait's arguments are `args`.
+    fn types_before(&self, args: &[t::TyId]) -> usize {
+        1 + args.iter().filter(|a| !self.is_const(**a)).count()
+    }
+
     /// The snapshot types and the model functions that the interface `iface`
     /// of the trait `tr` takes at a bound `a: tr<args..>` in scope
-    /// ([`super::Interface::reads`]).
+    /// ([`super::Interface::reads`]), then what it takes for its const
+    /// arguments.
     fn bound_reads(
         &self,
         node: t::NodeId,
@@ -4253,6 +4277,7 @@ impl Types<'_> {
                 },
             });
         }
+        out.extend(self.const_args(args));
         Ok(out)
     }
 
@@ -4315,7 +4340,7 @@ impl Types<'_> {
     /// interface built at its receiver, arguments and associated types from
     /// the logic fns that implement each member. With it, the models of the
     /// associated types, then what the interface takes for its reads
-    /// ([`super::Interface::reads`]).
+    /// ([`super::Interface::reads`]) and its const arguments.
     pub(super) fn witness(
         &self,
         node: t::NodeId,
@@ -4350,9 +4375,7 @@ impl Types<'_> {
             );
         }
         let mut args = vec![self.image(node, i.self_ty)?];
-        for a in &tr.args {
-            args.push(self.image(node, *a)?);
-        }
+        args.extend(self.models(node, &tr.args)?);
         // What meets each `where` bound of the trait here
         // (`gen.trait.where`): its witness and associated types.
         let mut meets = vec![];
@@ -4422,6 +4445,7 @@ impl Types<'_> {
             };
             assocs.extend(self.type_read(node, u)?);
         }
+        assocs.extend(self.const_args(&tr.args));
         args.extend(assocs.iter().cloned());
         // what meets each supertrait whose dictionary the interface takes
         // (`core.check.trait`)
@@ -4533,7 +4557,7 @@ impl Types<'_> {
             }
             t::ImplRef::Bound(by, ty) => {
                 let (mut args, _) = self.bound_witness(node, by, *ty, None)?;
-                Ok(args.swap_remove(1 + by.args.len() + at))
+                Ok(args.swap_remove(self.types_before(&by.args) + at))
             }
             t::ImplRef::Builtin { .. } => {
                 unsupported(node, "a supertrait met by a built-in implementation")
@@ -5101,7 +5125,7 @@ impl Types<'_> {
                 // its supertraits' dictionaries
                 let assocs = args
                     .iter()
-                    .skip(1 + by.args.len())
+                    .skip(self.types_before(&by.args))
                     .take(w.assocs.len())
                     .cloned()
                     .collect();
@@ -7365,6 +7389,11 @@ impl Types<'_> {
                     match u {
                         c::Ty::Param { name } => {
                             uses.insert(k::model_name(name));
+                        }
+                        c::Ty::Const { arg } => {
+                            if let c::Len::Param { name } = arg {
+                                uses.extend(const_vars(name));
+                            }
                         }
                         // of a supertrait, for the same type
                         c::Ty::Assoc {
@@ -9989,7 +10018,7 @@ impl Types<'_> {
                     }
                     t::ImplRef::Bound(by, ty) if self.d.path_of(by.r#trait) == tr.as_str() => {
                         let (mut args, dict) = self.bound_witness(node, by, *ty, interface)?;
-                        let assocs = args.split_off(1 + by.args.len());
+                        let assocs = args.split_off(self.types_before(&by.args));
                         if runtime_name {
                             for (n, u) in iface.assocs.iter().zip(assocs) {
                                 if !open.contains(&n) {
@@ -10115,9 +10144,7 @@ impl Types<'_> {
                     false => q.name.clone(),
                 };
                 let mut args = vec![c::TmTree::Var { x: me }];
-                for a in &b.args {
-                    args.push(self.image(node, *a)?);
-                }
+                args.extend(self.models(node, &b.args)?);
                 for n in &iface.assocs {
                     // `q: tr<.., N = U>`: the interface's `N` is `U`'s
                     // image, and the fn takes no binder for it.
@@ -10183,6 +10210,7 @@ impl Types<'_> {
                         }
                     });
                 }
+                args.extend(self.const_args(&b.args));
                 args.extend(iface.super_dicts_at(self.env, &q.name));
                 out.push((
                     k::dict_name(&q.name, &k::slot_trait(&self.core_name(tr), index)),
@@ -10954,7 +10982,7 @@ impl Types<'_> {
             let Some(at) = iface.members.iter().position(|(n, _)| *n == m.name) else {
                 return unsupported(node, "a default without a logical field");
             };
-            let domains = iface.param_domains();
+            let domains = iface.param_domains(self.env.pointer_width);
             let mut domains: Vec<_> = domains
                 .into_iter()
                 .chain(
@@ -12018,7 +12046,7 @@ pub(super) fn const_vars(a: &str) -> [String; 2] {
 }
 
 /// [`const_vars`] as binders, at the pointer width `w`.
-fn const_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 2] {
+pub(super) fn const_var_binders(w: u32, a: &str) -> [(String, c::TmTree); 2] {
     let [number, fits] = const_vars(a);
     let fit = t_::fits_usize(w, t_::var(&number));
     [(number, t_::c("Nat", &[])), (fits, fit)]
@@ -12116,10 +12144,11 @@ fn default_vars<'a>(
     env: &super::Env,
     iface: &'a super::Interface,
 ) -> Vec<(DefaultVar<'a>, usize, String, c::TmTree)> {
-    let types = iface.types();
+    let arguments = iface.types() - 1 + iface.consts.len();
+    let types = (0..arguments).filter(|i| !iface.consts.contains(i));
     let assocs = iface.assocs.iter().map(|n| DefaultVar::Assoc(n));
     let of = std::iter::once(DefaultVar::Receiver)
-        .chain((0..types - 1).map(DefaultVar::Argument))
+        .chain(types.map(DefaultVar::Argument))
         .chain(assocs);
     let mut out = vec![];
     let w = env.pointer_width;
@@ -12442,7 +12471,11 @@ impl super::Env {
                 .params
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (_, m))| (*m && (i > 0 || open_self)).then_some(i))
+                .filter(|(i, (_, m))| *m && (*i > 0 || open_self))
+                .map(|(i, _)| match i.checked_sub(1) {
+                    Some(i) => iface.model_at(&super::TypeRead::Argument(i)),
+                    None => 0,
+                })
                 .collect();
             for (i, n) in iface.assocs.iter().enumerate() {
                 let marked = if let Some((s, a)) = super::super_assoc(n) {
@@ -12455,9 +12488,9 @@ impl super::Env {
                 if marked
                     && !iface
                         .families
-                        .contains_key(&iface.params[sig.params.len() + i])
+                        .contains_key(&iface.params[iface.types() + i])
                 {
-                    slots.push(sig.params.len() + i);
+                    slots.push(iface.types() + i);
                 }
             }
             // then a level for the snapshot type of each of these

@@ -342,9 +342,6 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         counts: false,
     }];
     scope.extend(tr.generics.iter().cloned());
-    if tr.generics.iter().any(|g| g.kind == GenericKind::Const) {
-        return unsupported(decl, "a trait with a const parameter");
-    }
     let mut e = Emit::new(resolved, sigs, &empty, &scope, tr.file);
     e.equalities = &tr.equalities;
     let path = e.path(item_path(resolved, sigs, id));
