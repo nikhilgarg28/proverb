@@ -100,7 +100,7 @@ fn cleanup_requires_evidence_and_a_consumable_payload() {
     let target = Target::host();
     let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
     let source = r#"
-use std::partial::Slot;
+use std::partial::{Partible, Slot};
 struct Guard { n: u32 }
 impl Drop for Guard {
     type Needs = ();
@@ -110,6 +110,15 @@ impl Drop for Guard {
 }
 struct Holder { s: Slot<Guard>, n: u32 }
 fn empty(h: Holder) needs(@(h.s === Slot::Uninit)) {}
+#[derive(Partible)]
+struct Trip { days: u32, name: Guard }
+fn early(name: Guard, days: Option<u32>) -> Option<Trip> {
+    let mut t = Trip::uninit();
+    t.name.write(name);
+    let Some(d) = days else { return None; };
+    t.days.write(d);
+    Some(t.finish())
+}
 fn filled<T>(s: Slot<T>) needs(@(matches!(s, Slot::Init(_)))) {}
 fn main() -> u32 { 42 }
 "#;

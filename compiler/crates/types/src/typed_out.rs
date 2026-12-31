@@ -5873,8 +5873,7 @@ impl<'a> Emit<'a> {
                     return unsupported(n, "a repeated value of another type than an array");
                 };
                 let operand = crate::check::unparen(n.children().find(|c| !c.is_token()).unwrap());
-                let fresh = matches!(len, t::LenKey::Lit(_))
-                    && operand.kind() == K::CallExpr
+                let fresh = operand.kind() == K::CallExpr
                     && self.body.calls.get(&operand.index()).is_some_and(|call| {
                         crate::check::partial_initializer(
                             &crate::items::Reader::new(self.resolved),

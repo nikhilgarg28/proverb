@@ -12315,7 +12315,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
-        if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        // A repeat needs the resolved initializer even when the caller
+        // requested diagnostics alone and the method is monomorphic.
+        if self.cx.locals
+            || self.logic
+            || !f.generics.is_empty()
+            || self.f.ret_mode != Mode::Val
+            || f.name == "uninit"
+        {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -17793,23 +17800,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     adt.kind == AdtKind::Union && adt.variants[i as usize].payload.is_empty()
                 })
             });
-        let fresh = self.kind(len).number().is_some()
-            && parts.first().is_some_and(|&value| {
-                let call = unparen(value);
-                call.kind() == K::CallExpr
-                    && self
-                        .calls
-                        .iter()
-                        .rev()
-                        .find(|(at, _, _)| *at == call.index())
-                        .is_some_and(|(_, f, _)| {
-                            partial_initializer(
-                                &self.cx.reader,
-                                self.cx.sigs,
-                                &self.cx.sigs.fns[f.0 as usize],
-                            )
-                        })
-            });
+        let fresh = parts.first().is_some_and(|&value| {
+            let call = unparen(value);
+            call.kind() == K::CallExpr
+                && self
+                    .calls
+                    .iter()
+                    .rev()
+                    .find(|(at, _, _)| *at == call.index())
+                    .is_some_and(|(_, f, _)| {
+                        partial_initializer(
+                            &self.cx.reader,
+                            self.cx.sigs,
+                            &self.cx.sigs.fns[f.0 as usize],
+                        )
+                    })
+        });
         if !constructed && !fresh {
             self.repeats.push((n.span(), elem, len));
         }

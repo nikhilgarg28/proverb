@@ -379,8 +379,8 @@ def main (args : List String) : IO UInt32 := do
   -- partial.drop: open the owned record, select the proved field and
   -- consume its payload. The same evidence cannot select the other arm.
   let elem : Ty := slot (.param "T")
-  let holder : Kernel.StructDecl := { name := "Holder", typeParams := [{ name := "T" }],
-    fields := [("s", elem)], plain := true }
+  let holder : Kernel.StructDecl :=
+    { name := "Holder", typeParams := [{ name := "T" }], fields := [("s", elem)], plain := true }
   for full in [false, true] do
     for correct in [true, false] do
       let variant := if full then "Full" else "Empty"
@@ -419,6 +419,14 @@ def main (args : List String) : IO UInt32 := do
     if let .error e := (traitProgram P t).check then
       IO.println s!"FAIL fresh repeat {n}: {e}"
       bad := bad + 1
+    if n > 1 then
+      let dup : S := .var "x" E (.assign (loc "x")
+        (.call { callee := .fn "make", types := [] } [] [] [] [])
+        (.var "a" A (.assign (loc "a") (.array E (List.replicate n (.move (loc "x"))))
+          (.ret (.move (loc "a")) []))))
+      if let .ok _ := (traitProgram P { t with body := dup }).check then
+        IO.println s!"FAIL moved one initializer result {n} times"
+        bad := bad + 1
   unless structuralClassDepth base do
     IO.println "FAIL structural Copy, plain or Discard classification"
     bad := bad + 1

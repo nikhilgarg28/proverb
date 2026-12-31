@@ -2035,3 +2035,8 @@ fn trait_value_patterns_preserve_the_opened_evidence() {
 fn trait_values_with_associated_outputs() {
     assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
 }
+
+#[test]
+fn partial_cleanup_on_overwrite_and_both_exits() {
+    assert_source_returns_42(include_str!("source-runs/partial-cleanup.prvb"));
+}

@@ -922,7 +922,7 @@ partial/finish-array.reject.prvb:11 P0312: wrong: reports P0203
 partial/finish.reject.prvb:13 P0312: stopped: P0100 on line 5
 partial/generic.reject.prvb:9 P0312: stopped: P0100 on line 5
 partial/lookalike.reject.prvb:13 P0200: stopped: P0100 on line 5
-partial/nested.reject.prvb:14 P0203: stopped: P0100 on line 9
+partial/nested.reject.prvb:14 P0203: reported
 partial/no-implementation.reject.prvb:10 P0225: stopped: P0100 on line 5
 partial/open-borrowed.reject.prvb:13 P0200: reported
 partial/private-field.reject.prvb:7 P0225: reported

@@ -93,10 +93,10 @@ impl Filled {
         matches!(o, c::Operand::Move {p} | c::Operand::Copy {p} if self.at(p))
     }
 
-    pub(super) fn write(&mut self, dest: &c::Place, r: &c::RVal) {
+    pub(super) fn write(&mut self, dest: &c::Place, r: &c::RVal, constructed: bool) {
         use c::RVal as R;
         let full = match r {
-            R::Variant { fields, .. } => fields.len() == 1,
+            R::Variant { .. } => constructed,
             R::Use { o } => self.operand(o),
             R::Replace { p, o } => {
                 let old = self.at(p);

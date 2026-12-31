@@ -89,6 +89,13 @@ pub trait Partible {
 
 pub type Partial<T: Partible> = <T as Partible>::Partial;
 
+// A field can be known empty by an equation about its model. Use
+// that equation at the call and check the selection on the parameter.
+pub fn internal_end_empty<T: ?Discard + ?Send>(s: Slot<T>)
+    needs(@(s === Slot::Uninit))
+{
+}
+
 //#each
 impl Partible for {T} {
     type Partial = Slot<{T}>;

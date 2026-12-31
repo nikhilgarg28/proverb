@@ -13710,7 +13710,9 @@ impl<'a> Body<'a> {
             self.seg.flow.whole.insert(x.clone());
             self.seg.flow.open.remove(x);
         }
-        self.seg.flow.filled.write(&p, &r);
+        let constructed =
+            matches!(&r, c::RVal::Variant {ty,fields,..} if fields.len()==1 && self.is_union(ty));
+        self.seg.flow.filled.write(&p, &r, constructed);
         self.wrote(&p);
         let mut changed = BTreeSet::new();
         if !self.opaque.is_empty()
@@ -14498,6 +14500,34 @@ impl<'a> Body<'a> {
         // including when it is the old value taken by replacement.
         if let Some((empty, filled)) = self.slot_variants(ty) {
             let full = self.seg.flow.filled.at(&p);
+            // The tag proof for a model equation is built for a
+            // variable. A field is a projection, so pass its equation to
+            // a checked function whose parameter supplies that variable.
+            if !full
+                && matches!(&p, c::Place::Field { .. })
+                && let c::Ty::Named { name, args, .. } = ty
+                && name.as_str() == "std::heap::Slot"
+            {
+                let proof = self.hole();
+                let f = c::Target {
+                    callee: c::Callee::Fn {
+                        g: "std::partial::internal_end_empty".into(),
+                    },
+                    types: args.clone(),
+                    indices: List::new(),
+                    evidence: List::new(),
+                };
+                let depth = self.seg.flow.scope.len();
+                self.call_for_unit(
+                    f,
+                    vec![c::Arg::Val {
+                        o: c::Operand::Move { p },
+                    }],
+                    vec![c::LArg::Term { t: proof }],
+                    vec![],
+                );
+                return self.end_block(depth);
+            }
             let v = if full { filled } else { empty };
             let payload = if full {
                 self.payload_tys(ty, &v, 1)?
@@ -21700,6 +21730,14 @@ impl<'a> Body<'a> {
                 let elem = self.ty(value)?;
                 let elems = (0..*n).map(|_| self.operand(value)).collect::<R<_>>()?;
                 c::RVal::Array { elem, elems }
+            }
+            // A single call followed by copies would be wrong even for
+            // Copy, particularly when the caller instantiates N at zero.
+            K::Repeat { fresh: true, .. } => {
+                return unsupported(
+                    e.node,
+                    "a repeated Partible initializer at a parameter length",
+                );
             }
             // Core's [o; n] copies o. A nullary union constructor
             // captures nothing, so build each element separately instead
