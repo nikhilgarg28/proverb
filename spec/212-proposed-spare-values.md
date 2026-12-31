@@ -1,7 +1,9 @@
 # 212. Proposed: spare values, small tags and the order of fields (RFC 0212)
 
 **Every rule in this chapter is from
-[RFC 0212](../design/rfcs/0212-spare-values.md), which the owner accepted on 2026-12-30. None is built.** It
+[RFC 0212](../design/rfcs/0212-spare-values.md), which the owner accepted on 2026-12-30, and [RFC 0219](../design/rfcs/0219-niches-from-proofs.md) (proposed)
+changes `layout.spare` and has `layout.spare.read` in the place of `layout.spare.declare` and
+`layout.spare.param`. None is built.** It
 builds on `mach.value.size` in [chapter 82](82-proposed-machine-model.md),
 which it revises. The plan for the build is
 [spare-values-build](../issues/spare-values-build.md).
@@ -29,50 +31,46 @@ at one offset, with a count of spare values:
 | `char` | itself | the 2^32 - 0x110000 above the last character. The surrogates do not count |
 | `Ptr<T>`, a function pointer, `Static<T>` | the address | 1, null |
 | `Static<[T]>`, `Static<str>`, a reference to a slice or a text | the address in it | 1, null |
-| an integer, a float | | none |
+| an integer, a float | | none, but a field of a struct may have some (`layout.spare.read`) |
 | an array with elements | that of element 0 | those of the element type |
-| a struct, a tuple | that of one field, by `layout.order` | those of the field, or those declared (`layout.spare.declare`) |
+| a struct, a tuple | that of one field, by `layout.order` | those of the field |
 | an enum | `layout.enum`, `layout.enum.spare` | what the enum leaves |
 | a union, a trait value, a `StaticMut<T>`, a type without bytes | | none |
 
-r[layout.spare.declare]
-`#[spare(f = r)]` before a struct, at most once, declares values of its field
-`f` that no value of the struct has. `f` has an integer type, and `r` is one
-constant of that type or a range of them, `a..=b`, `a..b`, `a..` or `..=b`,
-that mentions no parameter of the struct. A field of a tuple struct is named
-by its position, as in `#[spare(0 = 5)]`.
-It holds at least one value and not every value of the type. The struct is
-accepted only if it is proved, for every value `s` of the struct, that `s.f`
-is not in `r`. The proof is found as for a hole `_`, with the struct's proof
-fields as facts. The field `f` then has as many spare values as `r` has
-values. The declaration never changes the size of the struct itself, only perhaps
-the order of its fields, and it may stand beside a `repr`. In a `spec mod` it
-is on the spec's struct if that lists `f`, and otherwise on the
-implementation's. Without it a proof field gives no spare values.
+r[layout.spare.read]
+*(proposed, RFC 0219)* A field `f` of a struct gets spare values from the
+proof fields beside it. The type of `f` in the
+declaration is an integer type, or a type parameter whose argument is one. A
+proof field of type `@(P)` is read as follows, with the arguments of the type
+put in, and nothing is proved for it:
+
+- `A && B` is read as `A` and as `B`.
+- A comparison of `f` with a constant, on either side, by `<`, `<=`, `>`,
+  `>=`, `==`, `===`, `!=` or `!==`, rules out the values of `f`'s type for
+  which it is false. `!` before such a comparison, in parentheses, rules out
+  those for which it is true.
+- Anything else rules out nothing. That includes `||`, arithmetic on `f`, a
+  comparison with another field, and a call of a logic fn, except as below.
+
+A *constant* is here what may be the argument of a const parameter
+(`types.param.const`): a literal, a constant, a const parameter, or an
+operator expression over these. A call `T::c()` is one too, for a type
+parameter `T` of the declaration and an `open` logic fn `c` of a trait that takes no
+arguments, if its body for `T`'s argument is one. A logical parameter is
+none, since it has no value at run time. The comparison is one of numbers, so
+a constant may lie outside the type of `f`. While a type parameter or a const
+parameter that `f`'s spare values depend on is not known, neither are they.
+
+The spare values of `f` are the longest run of consecutive values that are
+ruled out by some comparison, where the type's smallest value follows its
+largest. Of runs of equal length it is the one that starts with the smallest
+number. If every value is ruled out, `f` has none.
 
 ```
-#[spare(nanos = 1_000_000_000..)]
 struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }   // Option<Nanos> has 4 bytes
-
-#[spare(n = 2)]
-struct Even { n: u32, h: @(n % 2 === 0) }                   // reject: 2 is even
-```
-
-r[layout.spare.param]
-The field `f` of `layout.spare.declare` may have a type parameter `T` as its
-type, and `r` is then a literal or a range of literals. The declaration
-is checked once, where the struct is declared, for each integer type that is
-known there to meet `T`'s bounds for every choice of the struct's other
-parameters: `r` must be in the type, and the proof is found with that type
-for `T` and the other parameters unknown. The declaration counts where the
-argument for `T` is one of the types that were checked, and says nothing at
-any other argument, such as an integer type that meets the bounds only by an
-`impl` for one choice of another parameter. In generic code, whether it
-counts is not known.
-
-```
-#[spare(value = 0)]
-pub struct NonZero<T: Copy + Zeroable> { value: T, nonzero: @(!(value === T::zero_value())) }
+struct Digit { d: u8, ok: @(d >= 48 && d <= 57) }           // 246 spare values: 58 to 255, and 0 to 47
+struct Even { n: u32, even: @(n % 2 === 0), odd: @(n != 1) }    // one, by `odd`
+struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logical
 ```
 
 ## The order of fields
