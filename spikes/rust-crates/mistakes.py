@@ -8,8 +8,8 @@ import os, pathlib, shutil, subprocess, sys
 here = pathlib.Path(__file__).parent.resolve()
 bridge, proverb, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
 START = """use rust::Rust;
-use rust::wordbook::{Book, Local, Span};
-use std::lifetime::{Alive, Lifetime, Ref};
+use rust::wordbook::{Book, Local, Shelf, Span};
+use std::lifetime::{Alive, Lifetime, Ref, RefMut};
 use std::ops::abort;
 use std::perm::{Abort, Globals, Heap};
 use std::thread::{Deadlock, Spawn};
@@ -48,6 +48,25 @@ CASES = {
     "one-thread-in-rust-is-one-thread-here": ("fn sent<T: ?Discard>(x: T) -> T { x }\n", """    let l = Local::new();
     if l.get() != 1 { abort() }
     let _l = sent(l);""", "Send"),
+    "changed-in-place": ("", """    let mut s = Shelf::new();
+    using s.lend_mut() as r {
+        let mut b = Shelf::first_mut(r);
+        let _ = b.add("a");
+    }
+    using s.lend() as r {
+        let b = Shelf::first(r);
+        if b.len() != 1 { abort() }
+    }""", None),
+    "taken-out-of-a-borrow": ("""fn steal<k: Lifetime>(r: RefMut<k, Shelf>) -> Book needs(&Alive<k>, Abort, Heap, Globals, Spawn, Deadlock) {
+    let mut m = Shelf::first_mut(r);
+    let p = m.it_mut();
+    let old = p.*;
+    p.* = Book::new();
+    old
+}
+""", """    let mut s = Shelf::new();
+    let b = using s.lend_mut() as r { steal(r) };
+    if b.len() != 0 { abort() }""", "it_mut"),
     "a-panic-ends-the-program": ("", """    let b = Book::new();
     let _ = b.must_count("none");""", "panicked"),
     "a-wrong-count": ("", """    let b = Book::new();

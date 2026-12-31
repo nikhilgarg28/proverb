@@ -14,7 +14,7 @@ on one Mac, with the Cranelift backend.
 |---|---|
 | `words`, with the local crate `wordbook` | runs; 0 leaks |
 | `crates`, with `regex`, `serde_json` and `HashMap` | runs; 0 leaks |
-| 10 wrong programs and 2 right ones (`mistakes.py`) | 8 refused by Proverb, 2 end the program as they should, the right ones run |
+| 11 wrong programs and 3 right ones (`mistakes.py`) | 9 refused by Proverb, 2 end the program as they should, the right ones run |
 | Everything on the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number` | 158 functions cross and build on both sides; 8 don't |
 | Asking rustc and printing the bridge again | 0.2 to 0.3 s |
 | Building the bridge again | 0.1 to 0.5 s |
@@ -71,6 +71,9 @@ In Proverb, today:
 
 In the bridge:
 
+- A `&mut` that Rust returns, such as `&mut Value`, has only the methods that
+  borrow it for the call, and can't be passed on. Lending the handle itself with
+  `&mut`, as a first version did, let a program move it out and use it later.
 - An enum that owns something, such as `serde_json::Value`, is a handle: no
   `match`.
 - Left out, with a reason: `i128` and `u128`, const parameters, callbacks that

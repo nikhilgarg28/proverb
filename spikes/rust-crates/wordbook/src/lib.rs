@@ -161,3 +161,20 @@ impl Local {
         *self.n
     }
 }
+
+/// A book that can be changed in place.
+pub struct Shelf {
+    first: Book,
+}
+
+impl Shelf {
+    pub fn new() -> Self {
+        Shelf { first: Book::new() }
+    }
+    pub fn first_mut(&mut self) -> &mut Book {
+        &mut self.first
+    }
+    pub fn first(&self) -> &Book {
+        &self.first
+    }
+}

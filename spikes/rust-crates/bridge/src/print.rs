@@ -49,12 +49,15 @@ impl{declared} Drop for {me} {{
         let mut methods = format!(
             "    fn give_up(self) -> Ptr<c_void> needs({borrows}&Rust) {{ let mut x = self; x.owned = false; x.raw }}\n"
         );
-        let mut through = String::new();
+        let (mut through, mut changing) = (String::new(), String::new());
         for f in &h.functions {
             methods += &out.function(f, Some((&h.name, &h.keys, false)));
             // the same through a reference that Rust gave
             if h.lent.contains(&false) && takes_shared(f) {
                 through += &out.function(f, Some((&h.name, &h.keys, true)));
+            }
+            if h.lent.contains(&true) && for_the_call(f) {
+                changing += &out.function(f, Some((&h.name, &h.keys, true)));
             }
         }
         let _ = writeln!(out.api, "impl{declared} {me} {{\n{methods}}}");
@@ -75,11 +78,9 @@ impl{declared} Drop for {of} {{
 impl{declared} {of} {{
     pub fn it(&self) -> &{me} needs(&Alive<k0>) {{ &self.it }}
 ");
-            if *exclusive {
-                let _ = writeln!(out.api, "    pub fn it_mut(&mut self) -> &mut {me} needs(&Alive<k0>) {{ &mut self.it }}");
-            } else {
-                out.api += &through;
-            }
+            // No `&mut` to the handle inside: a program could move it out, and
+            // use it after the borrow.
+            out.api += if *exclusive { &changing } else { &through };
             out.api += "}\n";
         }
     }
@@ -152,6 +153,12 @@ fn takes_shared(f: &Function) -> bool {
     f.method && matches!(f.args.first(), Some(Arg::Plain(p)) if matches!(p.form, Form::Lent { exclusive: false, .. }))
 }
 
+/// Whether a method borrows `self` for the call only. One whose result borrows
+/// from it can't be called through a `&mut`, which would then still be usable.
+fn for_the_call(f: &Function) -> bool {
+    f.method && matches!(f.args.first(), Some(Arg::Plain(p)) if matches!(p.form, Form::Lent { key: None, .. }) && !matches!(f.ret, Form::Text { .. }))
+}
+
 fn declare(keys: &[String]) -> String {
     applied("", &keys.iter().map(|k| format!("{k}: Lifetime")).collect::<Vec<_>>())
 }
@@ -177,7 +184,7 @@ impl Out {
                     let name = if is_self { "me".to_string() } else { p.name.clone() };
                     // the Proverb parameter, and its value
                     let value = if is_self && through {
-                        params.push("&self".into());
+                        params.push(if matches!(p.form, Form::Lent { exclusive: true, .. }) { "&mut self" } else { "&self" }.into());
                         "self.it".to_string()
                     } else if is_self {
                         match (&p.form, p.mode) {
