@@ -1,0 +1,32 @@
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+struct Q {
+    p: P,
+    c: G,
+}
+
+fn eat(g: G) {}
+
+fn a1(q: Q, r: P) -> Q {
+    let mut q = q;
+    eat(q.p.a);
+    q.p = r;
+    q
+}

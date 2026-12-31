@@ -1,0 +1,15 @@
+//~ question: Is a type without `Partible` filled field by field?
+//~ spec: partial.derive
+//~ rfc: 0216
+
+use std::partial::Partible;
+
+struct Point { x: u32, y: u32 }
+
+#[derive(Partible)]
+struct Dot { at: Point, size: u32 }
+
+fn f() {
+    let mut d = Dot::uninit();
+    d.at.x.write(1); //~ error[P0203]: `at` is one slot, which has no field `x`
+}

@@ -232,6 +232,20 @@ declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",
     );
+    // The one path that reports a failed check. It is out of line and cold, so
+    // that a check costs the function that holds it one call, and small
+    // functions with checks are still inlined.
+    writeln!(
+        ir,
+        "define internal void @pv_abort(ptr %message) cold noinline noreturn nounwind {{
+  %stream = load ptr, ptr @{}
+  call i32 @fputs(ptr %message, ptr %stream)
+  call void @abort()
+  unreachable
+}}",
+        host.stderr
+    )
+    .unwrap();
     for bits in [8, 16, 32, 64, 128] {
         for sign in ["s", "u"] {
             if bits == 32 && sign == "u" {

@@ -1,0 +1,28 @@
+struct G {
+    n: u32,
+}
+
+impl Drop for G {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+struct P {
+    a: G,
+    b: G,
+}
+
+fn eat(_g: G) {}
+
+fn f(g: G, h: G) {
+    match (P { a: g, b: h }) {
+        P { a, .. } => {
+            eat(a);
+        },
+    }
+}

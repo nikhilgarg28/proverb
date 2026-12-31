@@ -407,6 +407,8 @@ when it is out of date.
 | [RFC 0212 is accepted: enums use spare values in the place of a tag, tags have one byte, and fields are placed in the order that takes least space](rfc-0212-accepted.md) | 2026-12-30 20:54Z | `layout.spare`, `layout.enum`, `layout.order`, `mach.value.size` | — |
 | [RFC 0213 is accepted: a constant of a type parameter as a length](rfc-0213-accepted.md) | 2026-12-30 19:47Z | `core.syntax.const.arg`, `core.check.const.arg`, `core.check.const.value`, `core.check.const.order`, `const.eval.order` | — |
 | [RFC 0214 is accepted: the kernel reads an element of a known list directly](rfc-0214-accepted.md) | 2026-12-30 | `logic.index.list.known`, `trusted.kernel.list` | — |
+| [RFC 0215 is accepted: a scope keeps a value from its start to its end](rfc-0215-accepted.md) | 2026-12-30 21:49Z | `ops.using.kept` | — |
+| [RFC 0216 is accepted: partial values are slots, and a trusted function gives the bytes of a filled one](rfc-0216-accepted.md) | 2026-12-30 22:59Z | `partial.*`, `trusted.slot-image` | — |
 | [RFCs 0004-0007, 0009, 0010 accepted (spellings, numerics, organisation, generic declarations, i128, shared reference models)](rfcs-0004-0007-0009-0010-accepted.md) | before 2026-12-08 | ch02-07, 16, 17 | D2 |
 | [RFC 0008 (explicit unfolding) and RFC 0011 (local proof assumptions) proposed, never accepted; ch11/ch16/ch22 cite them](rfcs-0008-0011-proposed-not-accepted.md) | before 2026-12-08 | ch11, 16, 22 | D3 |
 | [RFCs 0028 (grammar), 0029 (patterns), 0035 (comparison chains), 0031 (recursive logical types), 0036 (proof slots), 0038 accepted](rfcs-0028-0029-0031-0035-0036-0038-accepted.md) | 2026-12-09 | ch30, 31, 33, 36, 37, 13 | D12 |
