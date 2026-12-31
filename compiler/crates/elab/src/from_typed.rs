@@ -14064,6 +14064,24 @@ impl<'a> Body<'a> {
         true
     }
 
+    fn inconsistent_move(&self) -> Unsupported {
+        Unsupported {
+            node: self.at,
+            construct: "inconsistent partial moves".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::MOVED_ON_ONE_PATH.0,
+                message: SourceMessage::Plain(
+                    "the paths reaching this point disagree about which values have been moved",
+                ),
+                help: "Move the same values on every path, or replace them before the paths meet."
+                    .into(),
+            }),
+            internal: false,
+            file: None,
+        }
+    }
+
     /// Agreement can forget a place that is only initialized on some
     /// paths. Forgetting an outstanding linear obligation would drop it.
     fn agree_linear(&self, scope: &[String], arrivals: &[Flow]) -> R<Flow> {
@@ -14088,18 +14106,7 @@ impl<'a> Body<'a> {
                     .iter()
                     .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
             {
-                return Err(Unsupported {
-                    node: self.at,
-                    construct: "inconsistent partial moves".into(),
-                    diagnostic: Some(SourceError {
-                        file: self.tys.d.file,
-                        code: crate::codes::MOVED_ON_ONE_PATH.0,
-                        message: SourceMessage::Plain("the paths reaching this point disagree about which values have been moved"),
-                        help: "Move the same values on every path, or replace them before the paths meet.".into(),
-                    }),
-                    internal: false,
-                    file: None,
-                });
+                return Err(self.inconsistent_move());
             }
         }
         Ok(flow)
@@ -14821,6 +14828,9 @@ impl<'a> Body<'a> {
                 self.write_at(e.node, p, c::RVal::Use { o });
             }
             None => {
+                // write_at records the displaced value's temporary. The
+                // replacement also changes the field at the next join.
+                self.wrote(&p);
                 let t = self.temp(ty);
                 self.write_at(
                     e.node,
@@ -15548,7 +15558,7 @@ impl<'a> Body<'a> {
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
-        let flow = self.agree_linear(base, arrivals)?;
+        let mut flow = self.agree_linear(base, arrivals)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
         let holds = self
@@ -15564,6 +15574,14 @@ impl<'a> Body<'a> {
             .cloned()
             .collect();
         let listed = self.listed(places.iter(), &flow.written, |_| None);
+        // A local open before the join and whole after it has a new value as a
+        // whole, so a join around this one lists all of it too.
+        for l in listed.iter().filter(|l| l.fields.is_empty()) {
+            if !self.seg.flow.whole.contains(&l.place) {
+                let time = self.write_time();
+                flow.written.write(l.place.clone(), vec![], time);
+            }
+        }
         Ok((flow, listed))
     }
 
@@ -18546,6 +18564,16 @@ impl<'a> Body<'a> {
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
+        // Unlike a regular join, a loop exit cannot introduce a
+        // partial shape (core.check.join), even with just one break.
+        // An owned plain local becomes unavailable instead (values.open.join).
+        if flow.open.iter().any(|(x, fields)| {
+            !all_there(fields)
+                && base.open.get(x) != Some(fields)
+                && !self.owned.get(x).is_some_and(|ty| self.plain(ty))
+        }) {
+            return Err(self.inconsistent_move());
+        }
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
