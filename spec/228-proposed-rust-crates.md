@@ -21,8 +21,8 @@ is a crate that it lists by its path. A crate without a library can't be listed.
 
 r[rust.resolve]
 Cargo chooses the versions and features of the Rust crates, once for the whole program, from what all its
-packages list. Its lock file is kept as `Proverb.rust.lock` beside `Proverb.lock`. `--locked`, `--offline` and
-`--frozen` mean for it what they mean for `Proverb.lock`. A lock file of a listed crate isn't used. Cargo runs the build
+packages list. What its lock file says is the table `cargo` of `Proverb.lock`, and `--locked`, `--offline` and
+`--frozen` cover it. A lock file of a listed crate isn't used. Cargo runs the build
 scripts and procedural macros of the crates when it builds them.
 
 r[rust.toolchain]

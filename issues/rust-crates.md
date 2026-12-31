@@ -95,3 +95,7 @@ The bridge should translate them. The RFC now proposes `rust.async`: an async fu
 
 [In `Proverb.toml`](../design/decisions/rust-crates-are-listed-in-the-manifest.md), in the scopes that other dependencies have. This takes the place of the
 table `[rust]` with a folder. The RFC spells it `[dependencies.rust]` and `[dev-dependencies.rust]`. Nikhil also asked to start building.
+
+### 2026-12-31 21:49Z, Nikhil decided where Cargo's lock is kept
+
+[Inside `Proverb.lock`](../design/decisions/cargo-lock-is-kept-in-proverb-lock.md). An earlier draft of the RFC had a file `Proverb.rust.lock`.

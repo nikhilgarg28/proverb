@@ -214,8 +214,8 @@ the name of no other dependency.
 1. It gathers what the program's Proverb packages list and writes one cargo package in the build directory. **Cargo resolves the
    versions** for all of them at once. So two packages that ask for compatible versions of `regex` share one, and its types are the
    same type in both.
-2. Cargo's lock file is kept as `Proverb.rust.lock` beside `Proverb.lock`, and is checked in. It isn't called `Cargo.lock`, since the
-   folder may hold a cargo package of its own.
+2. What Cargo's lock file says is [kept in `Proverb.lock`](../decisions/cargo-lock-is-kept-in-proverb-lock.md), as its table `cargo`. So a
+   program has one lock file to check in. The compiler writes a `Cargo.lock` from it in the build directory.
 3. It makes the **bridge** in the build directory, and has Cargo build it with the crates.
 
 Nobody edits the bridge or checks it in. An edit would be lost, and could make a lifetime wrong that rustc has checked. To change how
