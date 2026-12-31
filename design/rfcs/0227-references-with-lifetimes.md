@@ -15,10 +15,15 @@ them.** Two matter most and are **open**: whether to adopt Rust's references at 
 rule in the core about holds at a join, which changes what is trusted. All six are listed in
 [the issue](../../issues/references-with-lifetimes.md).
 
-The RFC would change three accepted choices: a borrow is not a value
-(`values.second-class`), an alias lasts to the end of its block (`values.alias.extent`),
-and `&Alive` is always written (`life.alive-explicit`). It would replace the part of
-[RFC 0145](0145-one-lifetime-per-block.md) by which only `using` makes a lifetime.
+The RFC would change these accepted choices. The last column of the
+[patch table](../../spec/227-proposed-references.md#applying-the-patch) has the rest.
+
+- A borrow is not a value, and `&T` is not a type (`values.second-class`, `values.modes.syntax`).
+- Only an explicit block lends (`ops.receiver.only`). This reverses
+  [a decision of 2026-12-20](../decisions/explicit-lending.md), for borrows and not for other scopes.
+- An alias lasts to the end of its block (`values.alias.extent`).
+- `&Alive` is always written (`life.alive-explicit`), also in a closure's list (`fn.capture.all`).
+- Only `using` makes a lifetime ([RFC 0145](0145-one-lifetime-per-block.md)).
 
 Nothing here is built. A [trial](#what-has-been-run) of the central part, finding where
 borrows end, ran in a changed compiler that isn't meant to be merged.
@@ -79,17 +84,21 @@ signature alone says which ones they are (`refs.direct`):
 |---|---|
 | `fn len(x: &Text) -> usize` | direct |
 | `fn name(p: &Person) -> &str` | direct; the result is a place in `p`, as for any accessor today |
+| `fn longest(x: &str, y: &str) -> &str` | direct, also with `'a` written on each |
+| `fn split(p: &mut Pair) -> (&mut u32, &mut u32)` | direct |
 | `fn get(&self, key: &K) -> Option<&V>` | `self` and the result are stored, `key` is direct |
 | `fn next(&mut self) -> Option<&'a [u8]>` in `impl<'a> Parser<'a>` | `self` is direct, the result is stored |
-| `fn longest<'a>(x: &'a str, y: &'a str) -> &'a str` | all stored |
 
-So a parameter is stored if its lifetime matters elsewhere in the signature. RFC 0226 has
-the same rule for Rust's signatures. The one exception, a plain `&T` result from one
-parameter, is what an accessor already is.
+So a reference is stored if its lifetime occurs inside another type somewhere in the signature.
+Every accessor of today stays one. The place that an accessor returns keeps all places that its
+arguments borrowed, as today, where Rust keeps only those with the lifetime of the result.
+RFC 0226 has nearly the same rule for Rust's signatures. It makes the references of `longest` stored,
+and could take this rule if both are accepted.
 
 In a body, `let r = &p;` names a place, as today. Everywhere a value is needed, such as
-`Some(&p)`, a field or a `let mut`, `&p` is a stored reference. A direct reference can be
-stored too, because it stands for a place and that place can be lent.
+`Some(&p)`, a field or a `let mut`, `&p` is a stored reference. A direct reference `r` can be
+stored too, as `Some(&r)`, because it stands for a place and that place can be lent. `Some(r)` has the
+value in it, as today.
 
 A stored reference is today's `Ref` or `RefMut` with a new spelling. Its type, models,
 trusted rules and compiled form are the same.
@@ -106,7 +115,12 @@ can then see from a signature that something is borrowed.
 
 **Open: `&Alive`.** A function with a stored `&'a T` in its signature would need `&Alive<'a>`
 without saying so (`refs.alive`). The lifetime in the signature already says that the
-function may read through it. A caller always has the permission while it can use the reference.
+function may read through it. The permission
+stays part of the contract that a caller has to meet.
+
+A trait's method is the exception, since its contract is the trait's. A trait whose methods may read
+through a reference says so with `type Needs`, as `Iterator` and `Deref` do today. For a trait without
+one, `impl<'a> Show for View<'a>` can't read through the `&'a` in it, which Rust allows.
 
 Not included: `'static`, `'a: 'b` between two parameters, lifetimes in `dyn` types, and
 `for<'a>`. RFC 0226 leaves the same ones out.
@@ -131,9 +145,10 @@ Two kinds of use need care:
   proof disappears before the program runs, so Rust has no such case. Without the rule, the compiler
   would have to say what a proof about an ended borrow means. A fact about the borrowed
   place itself stays known after the borrow.
-- **`Drop`.** A local whose `Drop` might read what it borrowed keeps the borrow to the
-  end of its scope, as in Rust. Proverb gives a `Drop` no `&Alive` today, so it couldn't read
-  it. The rule is there so that allowing it later breaks no program.
+- **`Drop`.** A value whose `Drop` reads what it borrowed keeps the borrow to the end of its
+  scope. The type says so already: such a `Drop` has `type Needs = Alive<'a>`
+  ([RFC 0049](0049-drop-contracts.md)). A `Drop` that needs nothing can't read the borrow, and keeps
+  nothing going. Rust can't tell the two apart, and assumes the first.
 
 ### Two borrows with one lifetime
 
@@ -178,11 +193,11 @@ for i in 0..xs.len() {
 After the `if`, `xs` is borrowed on one path and not on the other. The core requires the
 same holds on all paths that meet, and on each pass of a loop. So the borrow starts earlier: `xs` as a
 whole is borrowed just before the loop, and `&xs[i]` is made from that reference where the program
-says it (`refs.early`). `project_ref` already makes a reference to a part with the
+says it (`refs.early`). Borrows of one place in two branches become one borrow before both. `project_ref` already makes a reference to a part with the
 same lifetime, and is already trusted. The core needs no rule for this.
 
 The compiler would write the selector that `project_ref` needs. Written by hand for a struct
-of three fields, it takes 20 lines.
+of three fields, it took 25 lines, and those prove nothing about the value of the part.
 
 What it costs is that the place is protected from the earlier start. Rust accepts these, and
 they would be refused:
@@ -190,10 +205,12 @@ they would be refused:
 ```proverb-loose
 if c { kept = Some(&n); } else { n = 1; }       // `n` is written in the other branch
 if c { n = 42; kept = Some(&n); }               // or in the same one, before the borrow
+while .. { xs[i] = 1; kept = Some(&xs[i]); .. } // or in the loop, before the borrow
 ```
 
 The error names the write, the borrow and the `if`. The remedy for the second is to write
-`n` before the `if`. The first needs a copy or a different order.
+`n` before the `if`. For the third it is to declare `kept` inside the loop, if no pass needs what an earlier one
+kept. The first needs a copy or a different order.
 
 ### The rule for joins (open)
 
@@ -230,34 +247,42 @@ rustc 1.101 accepts each of these:
 
 | Program | What to write instead |
 |---|---|
-| The two above, with a write in a branch that may borrow | Write before the `if`, or copy |
-| `kept = Some(&mut x)` in a branch, and `x` written in the other | The same |
+| The three above, with a write between the start of a branch or loop and the borrow | As said there |
+| `kept = Some(&mut x)` in a branch, and `x` written in the other | Write before the `if`, or copy |
+| A borrow used in a loop, and the place written just before a `break` | Write after the loop |
 | `r = &y` after a last use of `r = &x`, and then a write to `x` | A new `let` in place of the assignment |
 | A long-lived and a short-lived reference passed as one lifetime | `&'_ r.*` for the first |
+| `&mut p.a` stored, with `p` an exclusive stored reference, and `p.b` used after | `&'_ mut p.a` |
+| `&mut p.a` and `&mut p.b` returned together, for the same `p` | `split_mut`, which exists |
+| A trait's method that reads through a reference in `Self` | `type Needs` in the trait |
+| A stored `&mut` in a binding without `mut`, written through | `mut` |
+
+The review of this RFC found several of these. There may be more.
 
 ## Rules
 
 | Rule | Examples |
 |---|---|
 | `refs.type` | `litmus-packages/references-with-lifetimes/struct-field.accept.json` |
-| `refs.lifetime` | `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/lifetime-left-out.reject.json`, `litmus-packages/references-with-lifetimes/lifetime-shown.accept.json`, `litmus-packages/references-with-lifetimes/result-of-two.reject.json`, `litmus-packages/references-with-lifetimes/struct-field.accept.json` |
-| `refs.direct` | `litmus-packages/references-with-lifetimes/direct-as-today.accept.json`, `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/name-then-store.accept.json` |
+| `refs.lifetime` | `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/lifetime-left-out.reject.json`, `litmus-packages/references-with-lifetimes/lifetime-shown.accept.json`, `litmus-packages/references-with-lifetimes/result-of-two.reject.json`, `litmus-packages/references-with-lifetimes/struct-field.accept.json`, `litmus-packages/references-with-lifetimes/two-parameters.accept.json`, `litmus-packages/references-with-lifetimes/two-results.accept.json` |
+| `refs.direct` | `litmus-packages/references-with-lifetimes/direct-as-today.accept.json`, `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/name-then-store.accept.json`, `litmus-packages/references-with-lifetimes/two-parameters.accept.json`, `litmus-packages/references-with-lifetimes/two-results.accept.json`, `litmus-packages/references-with-lifetimes/value-of-a-name.reject.json` |
 | `refs.write` | `litmus-packages/references-with-lifetimes/direct-as-today.accept.json`, `litmus-packages/references-with-lifetimes/write-through.accept.json`, `litmus-packages/references-with-lifetimes/write-without-star.reject.json` |
-| `refs.alive` | `litmus-packages/references-with-lifetimes/call-is-alive.accept.json`, `litmus-packages/references-with-lifetimes/struct-field.accept.json` |
+| `refs.alive` | `litmus-packages/references-with-lifetimes/call-is-alive.accept.json`, `litmus-packages/references-with-lifetimes/struct-field.accept.json`, `litmus-packages/references-with-lifetimes/trait-with-needs.accept.json`, `litmus-packages/references-with-lifetimes/trait-without-needs.reject.json` |
 | `refs.end` | `litmus-packages/references-with-lifetimes/ends-in-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/ends-in-both-branches.accept.json`, `litmus-packages/references-with-lifetimes/name-ends.accept.json`, `litmus-packages/references-with-lifetimes/used-after-the-branch.reject.json`, `litmus-packages/references-with-lifetimes/write-after-last-use.accept.json`, `litmus-packages/references-with-lifetimes/write-before-last-use.reject.json` |
-| `refs.use` | `litmus-packages/references-with-lifetimes/drop-is-a-use.reject.json`, `litmus-packages/references-with-lifetimes/proof-is-a-use.reject.json`, `litmus-packages/references-with-lifetimes/without-drop.accept.json`, `litmus-packages/references-with-lifetimes/write-after-last-use.accept.json`, `litmus-packages/references-with-lifetimes/write-before-last-use.reject.json` |
+| `refs.use` | `litmus-packages/references-with-lifetimes/drop-is-a-use.reject.json`, `litmus-packages/references-with-lifetimes/drop-that-does-not-read.accept.json`, `litmus-packages/references-with-lifetimes/proof-is-a-use.reject.json`, `litmus-packages/references-with-lifetimes/without-drop.accept.json`, `litmus-packages/references-with-lifetimes/write-after-last-use.accept.json`, `litmus-packages/references-with-lifetimes/write-before-last-use.reject.json` |
 | `refs.share` | `litmus-packages/references-with-lifetimes/inner-block.accept.json`, `litmus-packages/references-with-lifetimes/inner-local.reject.json`, `litmus-packages/references-with-lifetimes/largest-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/shorter.accept.json`, `litmus-packages/references-with-lifetimes/two-borrows-write.reject.json`, `litmus-packages/references-with-lifetimes/two-borrows.accept.json`, `litmus-packages/references-with-lifetimes/with-a-parameter.reject.json` |
-| `refs.early` | `litmus-packages/references-with-lifetimes/kept-from-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/largest-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/other-branch-writes.reject.json`, `litmus-packages/references-with-lifetimes/written-in-the-loop.reject.json` |
+| `refs.early` | `litmus-packages/references-with-lifetimes/kept-from-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/largest-in-a-loop.accept.json`, `litmus-packages/references-with-lifetimes/other-branch-writes.reject.json`, `litmus-packages/references-with-lifetimes/two-branches-exclusive.accept.json`, `litmus-packages/references-with-lifetimes/written-in-the-loop.reject.json` |
 | `refs.part` | `litmus-packages/references-with-lifetimes/from-self.accept.json`, `litmus-packages/references-with-lifetimes/part-then-whole.reject.json`, `litmus-packages/references-with-lifetimes/shorter-part-then-whole.accept.json` |
-| `refs.shorter` | `litmus-packages/references-with-lifetimes/shorter-part-then-whole.accept.json`, `litmus-packages/references-with-lifetimes/shorter-returned.reject.json`, `litmus-packages/references-with-lifetimes/shorter.accept.json`, `litmus-packages/references-with-lifetimes/with-a-parameter.reject.json` |
-| `core.check.join.release` | `litmus-packages/references-with-lifetimes/ends-in-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/ends-in-both-branches.accept.json`, `litmus-packages/references-with-lifetimes/used-after-the-branch.reject.json` |
+| `refs.shorter` | `litmus-packages/references-with-lifetimes/shorter-part-then-whole.accept.json`, `litmus-packages/references-with-lifetimes/shorter-returned.reject.json`, `litmus-packages/references-with-lifetimes/shorter.accept.json`, `litmus-packages/references-with-lifetimes/two-parts-shorter.accept.json`, `litmus-packages/references-with-lifetimes/with-a-parameter.reject.json` |
+| `core.check.join.release` | `litmus-packages/references-with-lifetimes/ends-in-a-branch.accept.json`, `litmus-packages/references-with-lifetimes/ends-in-both-branches.accept.json` |
 
-`refs.type`, `refs.direct` and `refs.alive` have only accepted examples, because they say what a
-type and a signature mean and refuse nothing themselves. No source program can release a hold on one
-path only, since the compiler places the releases. Refused examples of `core.check.join.release`
-in the core's own form would come with the Lean model. The trial has five broken core programs.
+`refs.type` has only accepted examples, because it says what a type means and refuses nothing itself.
+**`core.check.join.release`, the one rule that changes what is trusted, has no refused example yet.** No source
+program can release a hold on one path only, since the compiler places the releases. Refused
+examples in the core's own form would come with the Lean model. The trial has five broken core
+programs, one of which only this rule refuses.
 
-All 32 examples are paper examples. `litmus-packages/loop-labels/lifetime.reject.json`, of
+All 40 examples are paper examples. `litmus-packages/loop-labels/lifetime.reject.json`, of
 [RFC 0097](0097-loop-labels.md), wants `'a` refused as a lifetime. That RFC isn't accepted, and its labels are
 told from lifetimes by the `:` after them.
 
@@ -269,20 +294,22 @@ with today's `Ref` and `let r = x.lend();` in place of new syntax.
 
 - **Ends of borrows.** 39 of 41 programs came out as intended, among them a parser, a
   map lookup and two list walks without `using`. The other two are the misses that `refs.share` and
-  `refs.early` are for. All 37 that have a Rust version agree with rustc.
+  `refs.early` are for. Of the 37 that have a Rust version, 35 agree with rustc: it accepts the two
+  misses. The trial kept a borrow for every `Drop`, where `refs.use` asks what the `Drop` needs.
 - **Existing programs.** Of the 115 litmus programs with `using`, every accepted one is still
   accepted. One refused program gets another error code.
 - **The rule for joins.** The core checker's tests pass with it, and five broken programs
   are refused, one of them by the new rule itself.
-- **The two misses, by hand.** 17 more programs have the borrows where these rules put them.
+- **The two misses, by hand.** 24 more programs have the borrows where these rules put them.
   All came out as intended: a group, a borrow before a branch, one before a loop with parts taken from it,
-  shorter lifetimes, and the refusals. The core also accepts a lifetime that begins before the
+  shorter lifetimes, shared and exclusive, a trait and a `Drop` with `Needs`, and the refusals. The core also accepts a lifetime that begins before the
   first of two holds taken one after the other. **The compiler doesn't choose any
   of this yet**: neither the groups nor the earlier starts.
 - **Speed.** Finding the ends took 0.08 µs for a function without stored references, and 1.5 µs with
   them. Checking 1,800 functions with stored references took 401 ms without it and 402 ms with it.
 
 What costs time is each stored borrow: about 120 µs to check, against 7 µs for a direct `&` argument.
+That was measured before the trial, on two generated programs that aren't in it.
 `using` has that cost today. A change to how a borrow is written in the core, one step to begin and one to
 end in place of five calls, should lower it. It hasn't been built.
 
@@ -295,14 +322,32 @@ all of it on `std`.
 |---|---|
 | Types and interfaces | Two built-in types replace `Ref` and `RefMut`. An interface shows lifetimes, and what is stored follows from the signature, never from a body |
 | Contracts, logic and proofs | Models as today. A proof that mentions a stored reference is a use of it |
-| Ownership and permissions | `Alive`, `Dead` and holds stay in the core. `using` stays for locks, memory blocks and other scopes. What closures use is still listed ([RFC 0123](0123-closures-list-what-they-use.md)) |
+| Ownership and permissions | `Alive`, `Dead` and holds stay in the core. `using` stays for locks, memory blocks and other scopes. What closures use is still listed ([RFC 0123](0123-closures-list-what-they-use.md)), except `&Alive`, which comes with the value that needs it |
 | Erasure and runtime behavior | None. A reference is an address. The earlier start of a borrow may take an address on a path that doesn't use it |
 | Modules, compilation and caching | One more walk for each function body. Nothing across functions |
 | C interoperability | None |
-| Mixed crates | Signatures are the same in both languages. `mixed.references.drop` can stay as it is |
+| Mixed crates | Signatures are the same in both languages. `mixed.references.drop` can stay as it is, or allow such a type with a `Drop` that needs `Alive` |
 | Calls | Borrows by arguments start when the call is entered ([RFC 0224](https://github.com/nikhilgarg28/proverb/pull/1186), draft), stored ones too |
 | Diagnostics | P0307 shows the borrow, the conflicting use and the later use that keeps the borrow going. If a borrow started early, it names the `if` or loop. P0005, for `'a`, goes |
 | Trust model and Lean model | The rule for joins is added to the core checker, and to the Lean model first. No new trusted function. The walk that finds the ends isn't trusted: a mistake in it can refuse a good program, and the core refuses a bad one |
+
+## Calling Rust crates
+
+The owner decided on 2026-12-31 that Proverb programs will call Rust crates first, before
+crates mix the two languages. That first step meets references in Rust's signatures, and works with
+`Ref` today or with this RFC. What it would need from this one:
+
+- **`&'static T`** is common in Rust. `Static<T>` ([RFC 0052](0052-static-data.md)) already is such a reference: it can be
+  copied, stored, and read without `&Alive`. So Rust's `&'static T` can be a `Static<T>`, and no lifetime `'static` is
+  needed. A bound `T: 'static` holds for a type that names no lifetime.
+- **Bounds such as `'a: 'b`** have no form here. A Rust function that has one can be called if the two
+  lifetimes are made one, which is stricter than Rust and safe.
+- **Longer for shorter inside a type.** Rust lets an `Option<&'long T>` be passed for an
+  `Option<&'short T>`. Here the reference has to be shortened before it is put in the `Option`.
+- **Panics.** A Rust panic ends the program at first, so no borrow has to end on that path. If
+  unwinding comes, it leaves a borrow's extent as `return` does, and `refs.end` would have to say so.
+
+None of this changes the rules above.
 
 ## Alternatives
 
@@ -340,7 +385,7 @@ places, `&'_ r.*`, and how to write through a reference. They block the build, a
 review of this text.
 
 Left for later, and blocking nothing: `'static`, bounds between lifetimes, what is known
-after a stored `&mut`, and a `Drop` that reads what it borrowed.
+after a stored `&mut`.
 
 If this is accepted, the build goes in this order:
 
@@ -348,9 +393,9 @@ If this is accepted, the build goes in this order:
    the same rule in the core checker.
 2. A cheaper form of a borrow in the core's text, measured on the trial's programs.
 3. The syntax, and the walk that ends borrows.
-4. Groups and earlier starts, with the 32 examples here and the trial's programs as tests.
+4. Groups and earlier starts, with the 40 examples here and the trial's programs as tests.
 5. `std` moves to the new types, in pull requests of its own. `Ref`, `RefMut`, `lend` and
-   `lend_mut` go last. About 290 lines of `std` name them.
+   `lend_mut` go last. About 300 lines of `std` name them.
 
 After step 4 the trial's comparison runs again: every accepted program must still be accepted, and
 checking must not get slower.

@@ -22,38 +22,56 @@ A lifetime is written `'` and a name directly after it, with no `'` directly aft
 the name. A generic parameter list may declare lifetimes, before its other
 parameters: `struct Parser<'a> { .. }`. In a signature,
 
-- a reference written without a lifetime, and each `'_`, has a lifetime of its own in
-  a parameter;
-- in a result it has the lifetime of `self` if `self` is a parameter taken by
-  reference, and otherwise the only lifetime in the parameters. If there isn't
-  exactly one, it is an error;
+- a reference in a parameter that is written without a lifetime, and each `'_` there, has
+  a lifetime of its own;
+- a reference inside another type of the result, or a `'_` there, has the lifetime of
+  `self` if `self` is a parameter taken by reference, and otherwise the only lifetime in
+  the parameters. If there isn't exactly one, it is an error. This doesn't concern a result
+  that is itself `&T`, `&mut T` or a tuple of these, which needs no lifetime;
 - a type with lifetime parameters is never written without them. `Parser<'_>` is
   allowed, and `Parser` alone is an error.
 
 A struct, enum or type alias names each of its lifetimes.
 
 r[refs.direct]
-In a signature, a parameter whose type is a reference is direct if its lifetime
-occurs nowhere else in the signature, or only as that of one result `&T` or `&mut T`
-and in no other parameter. That result is then direct too, and the function is an
-accessor ([fn.accessor](04-functions.md)). Every other reference in a signature is
-stored. `let x = &p;` and `let x = &mut p;` name a place, as
-[values.alias](03-values-and-places.md) says.
+A lifetime is *kept* in a signature if it occurs there inside another type: as an argument
+of a type, `Self` included, or as the lifetime of a reference in one. A tuple of references as the
+result doesn't count as another type. A reference whose lifetime is kept is stored, and every
+other reference in a signature is direct. A function with a direct result is an accessor, as
+[fn.accessor](04-functions.md) and [fn.accessor.origin](04-functions.md) say, whether or not its
+lifetimes are written.
+
+`let x = &p;` and `let x = &mut p;` name a place, as
+[values.alias](03-values-and-places.md) says, and so do the names in a pattern under `match &p`
+or `match &mut p`.
 
 Any other `&p` or `&mut p` whose value is wanted is stored: in a field, an element, a
 tuple, the argument of a stored or by-value parameter, a returned value, or the value
-of a `let mut` or of an assignment to a stored reference. A direct reference used in
-such a position lends the place it stands for.
+of a `let mut` or of an assignment to a stored reference. Where `x` is a direct reference, `&x`
+is a borrow of the place it stands for, and `x` alone is the value there
+([values.modes.bare](03-values-and-places.md)). Where `x` is a stored one, `x` is the reference.
+
+A method call whose `self` is a stored reference takes `x` as if `&x` or `&mut x` had been
+written. If `x` is itself a stored reference, it takes `&x.*` or `&mut x.*` ([refs.part]).
 
 r[refs.write]
 Through a direct `&mut`, `x = e` writes the place. Through a stored one, `r.* = e`
-writes the referent, and `r = e` replaces the reference.
+writes the referent, and `r = e` replaces the reference. Both need `r` to be declared `mut`, as a
+`RefMut` does today.
 
 r[refs.alive]
-A function that has a lifetime `'a` in its signature, or in the header of its
-implementation, for a stored reference or for a type's parameter, borrows `&Alive<'a>`.
-Its `needs` block doesn't list it. The same holds for a closure that captures a value
-whose type names `'a`.
+A function or an inherent method that has a lifetime `'a` in its signature, or in the
+header of its implementation, for a stored reference or for a type's parameter, borrows
+`&Alive<'a>`. Its `needs` block doesn't list it. It is part of the contract, so an interface shows
+it and a caller must have it.
+
+A method of a trait has the contract that the trait declares
+([gen.trait.contract](07-generics.md)), and nothing is added to it in an implementation. A trait
+whose methods may read through a reference has an associated type for what they need, and the
+implementation says `type Needs = Alive<'a>;`.
+
+An entry in a closure's list for a value whose type names `'a` is also an entry for
+`&Alive<'a>`.
 
 ## Where a borrow ends
 
@@ -67,35 +85,38 @@ A stored reference's borrow lasts until the last use of its lifetime
   way out of it;
 - `return`, `break`, `continue` and `?` that leave its extent end it.
 
-A direct reference made by `let` ends in the same way. While a borrow lasts, the place
+A direct reference made by `let` or by a pattern ends in the same way. While a borrow lasts, the place
 is protected as [values.alias.exclusive](03-values-and-places.md) says. A fact about the
 place that holds when the borrow ends stays known afterwards.
 
 r[refs.use]
 A use of a lifetime is a use of a local whose type names it, in runtime code, in a
 proof or in a contract, and a use of a name for a place reached through such a local. The
-end of a local's scope is a use as well if its type names the lifetime and has a `Drop`
-that may reach the borrow: a `Drop` implementation of a type with that lifetime
-as a parameter, or a generic one instantiated with such a type. The types of `std` whose
-`Drop` only drops their elements are exempt when their elements are.
+end of a local's scope is a use as well if letting the value go needs a permission of that lifetime:
+if `Needs` or `NeedsMut` of its type's `Drop` names it
+([values.drop.contract](49-proposed-drop-contracts.md)).
 
 r[refs.share]
 Typing makes two lifetimes in a function's body one wherever two types must be equal:
 at a call, an assignment, or the results of two branches. Borrows with one lifetime
 form a group. The lifetime begins in the innermost block that has all of the group's
-borrows and all locals whose types name it, before the first of them. Every borrow of the group
-lasts until the group's last use.
+borrows and all locals whose types name it, before the first of these borrows and locals. A
+lifetime that only locals name, as for a `None` that is never replaced, begins in the same way. Every
+borrow of the group lasts until the group's last use.
 
 A lifetime parameter of the function never forms a group with a borrow made in the
 body. This is an error, which names the reference that [refs.shorter] could shorten.
 
 r[refs.early]
-If a borrow is made in a branch or in a loop, and its group's block is outside of that
-branch or loop, and the lifetime is used after the branch or loop or on a later pass of
-the loop, the borrow starts earlier: immediately before the outermost `if`, `match` or
-loop for which this is so. What is borrowed there is the longest beginning of the place
-that consists of a local and its fields. The reference to the rest of the place is made
-where the program says, from that first one, as [refs.part] says.
+Suppose a borrow is made in a loop, and its group's lifetime begins outside of the loop. Or it is
+made in a branch, the lifetime begins outside of the `if` or `match`, and it is used after it. Then the
+borrow starts earlier: immediately before the outermost such loop, `if` or `match`.
+
+What is borrowed there is the longest beginning of the place that consists of a local and its
+fields. If two such borrows of one group start at the same point and their beginnings overlap, there is
+one borrow for both, of the shorter beginning. It is exclusive if either is. The references
+that the program asks for are made from it where the program says, as [refs.part] says. So two
+exclusive ones can be made in two branches, and not one after the other.
 
 The place is protected from the earlier start. It must be whole there.
 
@@ -106,32 +127,49 @@ stored `&p` or `&mut p` has the lifetime of `r` and is made from `r`
 moves `r`, which can't be used again. If `r` is exclusive, a stored `&p` moves it too. An exclusive `r`
 that is itself behind a reference can't be moved, and needs [refs.shorter].
 
+An accessor call on the way from `r` to `p` must borrow only what is reached through `r`, and
+need no permission. Otherwise the program is refused, and [refs.shorter] is the way to write it.
+`split_mut` ([life.split](10-lifetimes.md)) stays the way to make two exclusive references with
+the lifetime of `r`.
+
 r[refs.shorter]
 `&'_ p` and `&'_ mut p` are borrows with a new lifetime, also where `p` is reached through a
-stored reference `r`. While such a borrow lasts, `r` is in use, and an exclusive `r` can't be
-used otherwise. No other expression gives a stored reference a different lifetime.
+stored reference `r`. While such a borrow lasts, `r` is in use. If `r` is exclusive, only places apart from
+`p` can be reached through it otherwise. No other expression gives a stored reference a different
+lifetime.
 
 ## The core
 
 r[core.check.join.release]
-A hold in force at a `join` statement may be released on the paths to the join point. If
-every jump to the join point released it, it isn't in force in what follows the join, and
-the released place is as the jumps left it. If only some did, the program is refused.
+A hold in force at a `join` statement may be released on the paths to the join point. If there is at
+least one jump to the join point and every one released the hold, it isn't in force in what
+follows the join. If only some did, the program is refused. A join point without jumps is checked
+as today.
+
 The hold's scope must have been exited on each path that released it
-([core.check.enter.pinned](13-core.md)). A loop is unchanged: a hold in force on entry is
-in force at every `continue` and `break`.
+([core.check.enter.pinned](13-core.md)). A hold of an accessor call is released as one, with every place that its
+arguments borrowed. A place that such a hold protected, and whose content isn't the same at every
+jump as at the `join` statement, is listed at the join, or is unavailable after it. Nothing that was
+known of the old content is known of the new one.
+
+A loop is unchanged: a hold in force on entry is in force at every `continue` and `break`.
 
 ## Applying the patch
 
 | Existing rule | Change on acceptance |
 |---|---|
-| `values.second-class`, `values.second-class.consequence` (chapter 3) | They describe direct references. A stored one is a value. |
-| `values.alias.extent` (chapter 3) | An alias ends after its last use, not at the end of its block. |
+| `values.second-class`, `values.second-class.consequence`, `values.modes.syntax`, `values.alias.not-value` (chapter 3) | They describe direct references. A stored one is a value, and `&T` is also a type. |
+| `values.alias`, `values.alias.meaning`, `values.alias.extent`, `values.alias.whole` (chapter 3) | An alias ends after its last use, not at the end of its block. Its place is whole there. |
+| `values.match.modes` (chapter 3) | A binding under `&` or `&mut` ends after its last use, not at the end of the arm. |
 | `overview` notation (chapter 1) | The three modes stay. A borrow can be stored. |
 | `types.param.logical` (chapter 2) | A lifetime may also be written `'a`. |
-| `life.types`, `life.alive-explicit` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`. `&Alive` is implied by `refs.alive`. |
-| `life.block` (chapter 145) | A borrow makes a lifetime. `lend` and `lend_mut` go once `std` doesn't use them. `using` stays for every other scope. |
+| `life.types`, `life.alive-explicit` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`. `&Alive` is implied by `refs.alive`, except in traits. |
+| `ops.receiver.only` (chapter 92) | Reversed for borrows: an argument, a field, a capture or a receiver may lend, by `&` or by a stored `self`. It stays for every other scope. |
+| `fn.capture.all` (chapter 123) | An entry for a value also lists `&Alive` for the lifetimes in its type. |
+| `ops.using.period.only`, `life.block` (chapter 145) | A borrow makes a lifetime too. `lend` and `lend_mut` go once `std` doesn't use them. `using` stays for every other scope. |
+| `ops.deref.std` (chapter 148) | The rows of `Ref` and `RefMut` become those of `&'a T` and `&'a mut T`, which are built in. |
 | `core.syntax.none` (chapter 13) | No change: the core has no references. |
+| `core.check.alias` (chapter 13), `elab.accessor-extent` (chapter 14) | The hold of an alias ends where `refs.end` says. |
 | `core.check.hold.exit`, `core.check.join` (chapter 13) | Extended by `core.check.join.release`. |
 | `values.exclusive.extent` as in RFC 0224 | A borrow made by an argument starts when the call is entered, for stored references too, unless `refs.early` starts it before. |
-| `mixed.references` as in RFC 0226 | `Ref<k, T>` becomes `&'a T`, and a signature is written as in Rust. |
+| `mixed.references` as in RFC 0226 | `Ref<k, T>` becomes `&'a T`, and a signature is written as in Rust. `refs.direct` says which references are stored. |

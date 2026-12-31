@@ -1,8 +1,7 @@
 {
   "question": "May one branch write a place whose borrow is used after the `if`?",
   "spec": [
-    "refs.end",
-    "core.check.join.release"
+    "refs.end"
   ],
   "rfc": "0227",
   "entry": "app",

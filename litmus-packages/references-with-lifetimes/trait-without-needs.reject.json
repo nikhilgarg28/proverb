@@ -1,0 +1,19 @@
+{
+  "question": "May it do so if the trait says nothing of what it needs?",
+  "spec": [
+    "refs.alive"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show {\n    fn show(&self) -> u32;\n}\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { self.n.* }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`&Alive<'a>`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
