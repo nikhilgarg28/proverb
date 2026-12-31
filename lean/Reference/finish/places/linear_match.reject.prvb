@@ -1,0 +1,16 @@
+#[derive(!Discard)]
+struct L {
+    n: u32,
+}
+
+#[derive(!Discard)]
+enum E {
+    A(L),
+}
+
+fn f(e: E) -> E {
+    match e {
+        E::A(_) => {},
+    }
+    e
+}

@@ -285,7 +285,7 @@ fn mentions(d: &t::TypedDecl, ty: t::TyId, a: &str) -> bool {
     let any = |tys: &[t::TyId]| tys.iter().any(|u| mentions(d, *u, a));
     match d.ty(ty) {
         t::Ty::Param(b) => a == b,
-        t::Ty::Ptr(u) | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
+        t::Ty::Ptr(u) | t::Ty::Static(u) | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
         t::Ty::Array { elem, .. } => any(&[*elem]),
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
         t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => any(args),
@@ -403,6 +403,8 @@ impl<'a, K: Known> Walk<'a, K> {
             // (`core.check.snapshot.ptr`). Their exact types differ.
             t::Ty::Ptr(u) if how >= Used::Exact => self.of_type(*u, how),
             t::Ty::Ptr(_) => {}
+            // a handle's snapshot is that of what it leads to
+            t::Ty::Static(u) => self.of_type(*u, how),
             t::Ty::Int(_)
             | t::Ty::Bool
             | t::Ty::Char
@@ -445,6 +447,8 @@ impl<'a, K: Known> Walk<'a, K> {
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),
             // found from the call's arguments, which are read
             t::Ty::Infer => {}
+            t::Ty::Any { .. } => self.every(),
+            t::Ty::Bound { .. } => {}
             t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } | t::Ty::Closure(_) => self.every(),
         }
     }

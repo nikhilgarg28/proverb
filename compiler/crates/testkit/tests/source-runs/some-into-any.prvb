@@ -1,0 +1,33 @@
+//~ exit 42
+use std::marker::Phantom;
+
+trait Format {
+    fn decode(bits: u32) -> u32;
+}
+
+struct LowByte {}
+impl Format for LowByte {
+    fn decode(bits: u32) -> u32 { bits & 255u32 }
+}
+
+#[derive(Phantom)]
+struct Marker<F> {}
+fn marker<F>() -> Marker<F> { Marker {} }
+
+type Message = Any<|F: Format| -> (Marker<F>, u32)>;
+
+fn tag() -> Some<|S: Format| -> Marker<S>> {
+    marker<LowByte>()
+}
+
+fn direct() -> Message {
+    Any((tag(), 298u32))
+}
+
+fn main() -> u32 {
+    let t: Some<|S: Format| -> Marker<S>> = tag();
+    let m: Message = Any((t, 298u32));
+    let Any::<F>(p) = m;
+    let Any::<G>(q) = direct();
+    if F::decode(p.1) == 42u32 { G::decode(q.1) } else { 0u32 }
+}

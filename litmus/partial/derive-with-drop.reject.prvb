@@ -1,0 +1,14 @@
+//~ question: Can a struct with a destructor of its own have a partial form?
+//~ spec: partial.derive.reject
+//~ rfc: 0216
+
+use std::partial::Partible;
+
+#[derive(Partible)] //~ error[P0225]: a `Name` that is not whole could not be dropped
+struct Name { id: u32 }
+impl Drop for Name {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}

@@ -334,7 +334,7 @@ fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c:
                 s: s.clone(),
                 t,
                 r,
-                u: *u,
+                u: u.clone(),
                 arms,
             };
         }

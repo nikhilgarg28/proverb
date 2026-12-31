@@ -1,0 +1,14 @@
+//~ question: Does a struct with a field that was not written become the struct?
+//~ spec: partial.finish
+//~ rfc: 0216
+
+use std::partial::{Partible, finish};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn f() -> Point {
+    let mut p = Point::uninit();
+    p.x.write(4);
+    finish(p) //~ error[P0312]: `y` is not known to be `Init`
+}

@@ -43,6 +43,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Box", "boxed"),
     ("Malloc", "alloc"),
     ("Ptr", "mem"),
+    ("Static", "mem"),
     ("size_of", "mem"),
     ("align_of", "mem"),
     ("Copy", "marker"),
@@ -90,6 +91,7 @@ pub const PRELUDE: &[(&str, &str)] = &[
     ("Suspend", "thread"),
     ("Deadlock", "thread"),
     (ANY.0, ANY.1),
+    (SOME.0, SOME.1),
 ];
 
 /// `mod.std.builtin`: a name, its module of `std`, and what it is.
@@ -112,6 +114,8 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     ("char", "prim", Standing::Type),
     ("str", "prim", Standing::Type),
     ("Ptr", "mem", Standing::Type),
+    // a handle to a value in the compiled program (`types.static`)
+    ("Static", "mem", Standing::Type),
     ("Copy", "marker", Standing::Trait),
     ("Discard", "marker", Standing::Trait),
     // the class of types whose values may be used on every thread (`types.class.send`)
@@ -134,10 +138,15 @@ pub const BUILTIN: &[(&str, &str, Standing)] = &[
     // the class of closed types and values (`gen.any.closed`)
     ("Closed", "marker", Standing::Trait),
     ("Ambient", "marker", Standing::Trait),
+    // Only the type. The constructor and pattern belong to Option.
+    (SOME.0, SOME.1, Standing::Type),
 ];
 
 /// The trait value type former and the module of `std` that declares it.
 pub const ANY: (&str, &str) = ("Any", "any");
+
+/// The static trait value type former (`gen.some.type`).
+pub const SOME: (&str, &str) = ("Some", "any");
 
 /// Provisional: a name the design places in a module of `std`, the module,
 /// and what it is.

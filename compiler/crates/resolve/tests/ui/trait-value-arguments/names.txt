@@ -1,0 +1,17 @@
+app/main.prvb:
+  1:5 std = module std
+  1:10 any = module std::any
+  2:5 std = module std
+  2:10 any = module std::any
+  2:15 Some = built-in std::any::Some
+  4:17 Some = built-in std::any::Some
+  4:27 Any = built-in std::any::Any
+  5:19 Option = enum foundation::option::Option
+  5:26 Hidden = built-in std::any::Some
+  5:39 any = module std::any
+  5:44 Some = built-in std::any::Some
+  7:29 Some = generic parameter at 7:14
+  7:39 Any = generic parameter at 7:20
+  7:47 Option = enum foundation::option::Option
+  7:54 u32 = built-in std::prim::u32
+  8:5 Some = variant foundation::option::Option::Some
