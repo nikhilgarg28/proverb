@@ -4409,7 +4409,7 @@ partial def endedNames : Stmt KTm KTy → List String
   | .var _ _ rest | .assign _ _ rest | .letE _ _ _ rest | .bind _ _ rest
       | .unpack _ rest | .destruct _ rest | .pack _ _ rest | .select _ _ _ rest
       | .selectVal _ _ _ _ _ rest | .clear _ rest | .hold _ _ _ _ rest
-      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ _ rest =>
+      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ rest =>
       endedNames rest
   | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _
       | .absurd _ => []
