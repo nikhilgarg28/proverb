@@ -52,34 +52,28 @@ impl<T: Atom + Copy> Atomic<T> {
         out
     }
 
-    fn load<O: LoadOrder>(&self, order: O) -> T needs(@(may_read<T, O>() === true)) {
+    fn load<O: LoadOrder + Reads<<T as Atom>::Kind>>(&self, order: O) -> T {
         step_load(spot(&self.held), order, &self.right)
     }
 
-    fn store<O: StoreOrder>(&self, v: T, order: O) needs(@(may_write<T, O>() === true)) {
+    fn store<O: StoreOrder + Writes<<T as Atom>::Kind>>(&self, v: T, order: O) {
         step_store(spot(&self.held), v, order, &self.right)
     }
 
-    fn swap<O: StepOrder>(&self, v: T, order: O) -> T
-        needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true))
-    {
+    fn swap<O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>>(
+        &self,
+        v: T,
+        order: O,
+    ) -> T {
         step_swap(spot(&self.held), v, order, &self.right)
     }
 }
 
 impl<T: Compare + Copy> Atomic<T> {
-    fn compare_exchange<O: StepOrder, F: LoadOrder>(
-        &self,
-        expected: T,
-        v: T,
-        order: O,
-        failed: F,
-    ) -> (r: Result<T, T>)
-        needs(
-            @(may_read<T, O>() === true),
-            @(may_write<T, O>() === true),
-            @(may_read<T, F>() === true),
-        )
+    fn compare_exchange<
+        O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+        F: LoadOrder + Reads<<T as Atom>::Kind>,
+    >(&self, expected: T, v: T, order: O, failed: F) -> (r: Result<T, T>)
         gives(
             @(
                 match snap!(r) {

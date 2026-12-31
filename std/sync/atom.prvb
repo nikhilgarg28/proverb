@@ -1,6 +1,6 @@
 // What atomic steps read and write (`std.cell.atomic`).
 
-use foundation::corp::atomic::{Bits, StepOrder};
+use foundation::corp::atomic::{AcqRel, Acquire, Bits, Relaxed, Release, SeqCst, StepOrder};
 use foundation::mem::Ptr;
 use std::lifetime::{Lifetime, Ref};
 use std::logical::Snap;
@@ -10,22 +10,45 @@ use std::sync::atom::known::Known;
 mod known;
 
 // The types with atomic steps: integers, `bool`, and what leads to something
-// else, such as a `Ptr` or a `Ref`.
+// else, such as a `Ptr`, a `Ref` or an `Option` of one.
 pub trait Atom: Known {
-    // Whether a value is its bits and nothing else. What a pointer leads to
-    // was written before, perhaps by another thread, so the steps that carry
-    // one need an order that carries those writes too.
-    open logic fn is_bits() -> bool;
+    // `Plain` or `Link`.
+    type Kind;
 }
 
-// Whether a step with the order `O` may read a `T`, or write one.
-pub open logic fn may_read<T: Atom, O: StepOrder>() -> bool {
-    if T::is_bits() { true } else { O::acquires() }
-}
+// The kind of an integer or a `bool`, which is its bits and nothing else.
+pub struct Plain {}
 
-pub open logic fn may_write<T: Atom, O: StepOrder>() -> bool {
-    if T::is_bits() { true } else { O::releases() }
-}
+// The kind of what leads to something else. That was written before, perhaps
+// by another thread, so a step that reads a link also has to acquire those
+// writes, and one that writes a link has to release them.
+pub struct Link {}
+
+// The orders with which a step may read a value of the kind `K`.
+pub trait Reads<K>: StepOrder {}
+
+impl<K> Reads<K> for Acquire {}
+
+impl<K> Reads<K> for AcqRel {}
+
+impl<K> Reads<K> for SeqCst {}
+
+impl Reads<Plain> for Relaxed {}
+
+impl Reads<Plain> for Release {}
+
+// The orders with which a step may write a value of the kind `K`.
+pub trait Writes<K>: StepOrder {}
+
+impl<K> Writes<K> for Release {}
+
+impl<K> Writes<K> for AcqRel {}
+
+impl<K> Writes<K> for SeqCst {}
+
+impl Writes<Plain> for Relaxed {}
+
+impl Writes<Plain> for Acquire {}
 
 // The types with a `compare_exchange`. It compares bytes, and this is what
 // different bytes say.
@@ -36,9 +59,7 @@ pub trait Compare: Atom {
 impl Known for u8 {}
 
 impl Atom for u8 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for u8 {
@@ -50,9 +71,7 @@ impl Compare for u8 {
 impl Known for u16 {}
 
 impl Atom for u16 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for u16 {
@@ -64,9 +83,7 @@ impl Compare for u16 {
 impl Known for u32 {}
 
 impl Atom for u32 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for u32 {
@@ -78,9 +95,7 @@ impl Compare for u32 {
 impl Known for u64 {}
 
 impl Atom for u64 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for u64 {
@@ -92,9 +107,7 @@ impl Compare for u64 {
 impl Known for usize {}
 
 impl Atom for usize {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for usize {
@@ -106,9 +119,7 @@ impl Compare for usize {
 impl Known for i8 {}
 
 impl Atom for i8 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for i8 {
@@ -120,9 +131,7 @@ impl Compare for i8 {
 impl Known for i16 {}
 
 impl Atom for i16 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for i16 {
@@ -134,9 +143,7 @@ impl Compare for i16 {
 impl Known for i32 {}
 
 impl Atom for i32 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for i32 {
@@ -148,9 +155,7 @@ impl Compare for i32 {
 impl Known for i64 {}
 
 impl Atom for i64 {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for i64 {
@@ -162,9 +167,7 @@ impl Compare for i64 {
 impl Known for isize {}
 
 impl Atom for isize {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for isize {
@@ -176,9 +179,7 @@ impl Compare for isize {
 impl Known for bool {}
 
 impl Atom for bool {
-    open logic fn is_bits() -> bool {
-        true
-    }
+    type Kind = Plain;
 }
 
 impl Compare for bool {
@@ -192,9 +193,7 @@ impl Compare for bool {
 impl<U: ?Discard> Known for Ptr<U> {}
 
 impl<U: ?Discard> Atom for Ptr<U> {
-    open logic fn is_bits() -> bool {
-        false
-    }
+    type Kind = Link;
 }
 
 impl<U: ?Discard> Compare for Ptr<U> {
@@ -206,9 +205,7 @@ impl<U: ?Discard> Compare for Ptr<U> {
 impl<k: Lifetime, U: ?Discard> Known for Ref<k, U> {}
 
 impl<k: Lifetime, U: ?Discard> Atom for Ref<k, U> {
-    open logic fn is_bits() -> bool {
-        false
-    }
+    type Kind = Link;
 }
 
 // What may also be missing: an `Option` of one of these is one pointer.
@@ -221,7 +218,5 @@ impl<k: Lifetime, U: ?Discard> Leads for Ref<k, U> {}
 impl<P: Leads> Known for Option<P> {}
 
 impl<P: Leads> Atom for Option<P> {
-    open logic fn is_bits() -> bool {
-        false
-    }
+    type Kind = Link;
 }

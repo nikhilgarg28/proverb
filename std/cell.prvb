@@ -4,7 +4,7 @@ use foundation::corp::atomic::{Bits, Counter, LoadOrder, StepOrder, StoreOrder};
 use foundation::mem::Ptr;
 use std::logical::{Nat, Snap};
 use std::marker::Phantom;
-use std::sync::atom::{Atom, Compare, may_read, may_write};
+use std::sync::atom::{Atom, Compare, Reads, Writes};
 use std::sync::lock::Guards;
 
 // Names a cell in proofs. A new cell has one that no cell had before, and it
@@ -288,19 +288,29 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
             @(O::releases() === true),
         );
 
-    pub fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
-        needs(@(Self::id(snap!(self)) === i), @(may_read<T, O>() === true));
+    pub fn load<O: LoadOrder + Reads<<T as Atom>::Kind>, i: CellId>(
+        &self,
+        r: &AtomicRight<i, Free>,
+        order: O,
+    ) -> T
+        needs(@(Self::id(snap!(self)) === i));
 
-    pub fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
-        needs(@(Self::id(snap!(self)) === i), @(may_write<T, O>() === true));
+    pub fn store<O: StoreOrder + Writes<<T as Atom>::Kind>, i: CellId>(
+        &self,
+        r: &AtomicRight<i, Free>,
+        v: T,
+        order: O,
+    )
+        needs(@(Self::id(snap!(self)) === i));
 
     // Writes `v` and gives the value that was there.
-    pub fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
-        needs(
-            @(Self::id(snap!(self)) === i),
-            @(may_read<T, O>() === true),
-            @(may_write<T, O>() === true),
-        );
+    pub fn swap<O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>, i: CellId>(
+        &self,
+        r: &AtomicRight<i, Free>,
+        v: T,
+        order: O,
+    ) -> T
+        needs(@(Self::id(snap!(self)) === i));
 }
 
 impl<T: Bits + Copy> PrimitiveCell<T> {
@@ -328,20 +338,12 @@ impl<T: Bits + Copy> PrimitiveCell<T> {
 impl<T: Compare + Copy> PrimitiveCell<T> {
     // Writes `v` if `expected` is there, and otherwise gives what is there.
     // The step then is only a load, with the order `failed`.
-    pub fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
-        &self,
-        r: &AtomicRight<i, Free>,
-        expected: T,
-        v: T,
-        order: O,
-        failed: F,
-    ) -> (r2: Result<T, T>)
-        needs(
-            @(Self::id(snap!(self)) === i),
-            @(may_read<T, O>() === true),
-            @(may_write<T, O>() === true),
-            @(may_read<T, F>() === true),
-        )
+    pub fn compare_exchange<
+        O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+        F: LoadOrder + Reads<<T as Atom>::Kind>,
+        i: CellId,
+    >(&self, r: &AtomicRight<i, Free>, expected: T, v: T, order: O, failed: F) -> (r2: Result<T, T>)
+        needs(@(Self::id(snap!(self)) === i))
         gives(
             @(
                 match snap!(r2) {
@@ -466,46 +468,42 @@ fn lay<T: ?Discard + ?Send>(p: Ptr<T>, v: T);
 // for as long as the step takes.
 #[attr(Lang { item: "atomic.load" })]
 pub(crate) trusted "A backend makes one instruction of it, which reads and has this order"
-fn step_load<T: Atom + Copy, O: LoadOrder, i: CellId>(
+fn step_load<T: Atom + Copy, O: LoadOrder + Reads<<T as Atom>::Kind>, i: CellId>(
     p: Ptr<T>,
     order: O,
     by: &AtomicRight<i, Free>,
-) -> T
-    needs(@(may_read<T, O>() === true));
+) -> T;
 
 #[attr(Lang { item: "atomic.store" })]
 pub(crate) trusted "A backend makes one instruction of it, which writes `v` and has this order"
-fn step_store<T: Atom + Copy, O: StoreOrder, i: CellId>(
+fn step_store<T: Atom + Copy, O: StoreOrder + Writes<<T as Atom>::Kind>, i: CellId>(
     p: Ptr<T>,
     v: T,
     order: O,
     by: &AtomicRight<i, Free>,
-)
-    needs(@(may_write<T, O>() === true));
+);
 
 #[attr(Lang { item: "atomic.swap" })]
 pub(crate) trusted "A backend makes one instruction of it, which writes `v` and has this order"
-fn step_swap<T: Atom + Copy, O: StepOrder, i: CellId>(
-    p: Ptr<T>,
-    v: T,
-    order: O,
-    by: &AtomicRight<i, Free>,
-) -> T
-    needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true));
+fn step_swap<
+    T: Atom + Copy,
+    O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+    i: CellId,
+>(p: Ptr<T>, v: T, order: O, by: &AtomicRight<i, Free>) -> T;
 
 #[attr(Lang { item: "atomic.compare_exchange" })]
 pub(
     crate
 ) trusted "A backend makes one instruction of it, which writes `v` if `expected` is there and has this order"
-fn step_exchange<T: Compare + Copy, O: StepOrder, F: LoadOrder, i: CellId>(
-    p: Ptr<T>,
-    expected: T,
-    v: T,
-    order: O,
-    failed: F,
-    by: &AtomicRight<i, Free>,
-) -> (done: bool, old: T)
-    needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true), @(may_read<T, F>() === true))
+fn step_exchange<
+    T: Compare + Copy,
+    O: StepOrder + Reads<<T as Atom>::Kind> + Writes<<T as Atom>::Kind>,
+    F: LoadOrder + Reads<<T as Atom>::Kind>,
+    i: CellId,
+>(p: Ptr<T>, expected: T, v: T, order: O, failed: F, by: &AtomicRight<i, Free>) -> (
+    done: bool,
+    old: T,
+)
     gives(@(!snap!(done) ==> T::differ(snap!(old), snap!(expected))));
 
 #[attr(Lang { item: "atomic.fetch_add" })]

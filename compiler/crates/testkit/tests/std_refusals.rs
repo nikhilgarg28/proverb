@@ -162,6 +162,11 @@ fn cells_refuse_what_their_contracts_exclude() {
 }
 
 #[test]
+fn links_refuse_orders_that_carry_nothing() {
+    each_is_refused("atomic-links.prvb");
+}
+
+#[test]
 fn protocols_refuse_what_their_contracts_exclude() {
     each_is_refused("cell-protocols.prvb");
 }
@@ -205,6 +210,19 @@ impl StepOrder for Mine { //~ error[P0225]
 fn main() {}
 ";
     assert_eq!(wrong(order), None);
+    let weaker = "use std::sync::{Link, Reads, Relaxed};
+impl Reads<Link> for Relaxed {} //~ error[P0109]
+fn main() {}
+";
+    assert_eq!(wrong(weaker), None);
+    let word = "use std::sync::{Atom, Plain};
+struct Mine {}
+impl Atom for Mine { //~ error[P0225]
+    type Kind = Plain;
+}
+fn main() {}
+";
+    assert_eq!(wrong(word), None);
     let seal = "use foundation::corp::atomic::known::Known; //~ error[P0103]
 fn main() {}
 ";
