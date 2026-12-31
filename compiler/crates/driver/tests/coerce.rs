@@ -2116,7 +2116,7 @@ impl Drop for Handle {
     type Needs = ();
     type NeedsMut = ();
     type Gives = ();
-    fn drop(&mut self) {}
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
 }
 #[derive(!Discard)] #[repr(C)] struct Alias { fd: u32 }
 fn open(x: Handle) -> Alias { x.coerce() }
@@ -2188,7 +2188,7 @@ fn bad<T, U>(xs: &[Cell<T>], f: Snap<Cell<T>> -> Snap<Cell<U>>) -> &[Cell<U>]
 fn main() {}
 "#,
         "P0312",
-        "cannot prove the target image",
+        "`layout_size` and `layout_align` are equal",
     );
 }
 

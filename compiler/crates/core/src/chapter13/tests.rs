@@ -2526,16 +2526,17 @@ fn marked_parameters_bind_independent_snapshot_and_model_levels() {
     use super::terms::mk;
     let mut json: serde_json::Value =
         serde_json::from_str(include_str!("ghost-argument.json")).unwrap();
-    // the storage relation of a parameter mentions lists of bytes
+    // The context of a parameter names its layout and the bytes that
+    // memory stores for it, which the prelude declares.
     let prelude = read(&corpus().join("prelude.json"));
-    let list = prelude["inductives"].as_array().unwrap().iter();
-    let list = list.clone().find(|d| d["name"] == "List").unwrap();
-    (json["inductives"].as_array_mut().unwrap()).push(list.clone());
-    json["definitions"] = serde_json::json!([{
-        "name":"Layout",
-        "type":{"pi":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"sort":{"level":1}}}},
-        "value":{"lam":{"domain":{"constant":{"name":"Nat","levels":[]}},"body":{"constant":{"name":"Nat","levels":[]}}}}
-    }]);
+    for kind in ["inductives", "definitions"] {
+        let own = json[kind].as_array_mut().unwrap();
+        for d in prelude[kind].as_array().unwrap() {
+            if own.iter().all(|o| o["name"] != d["name"]) {
+                own.push(d.clone());
+            }
+        }
+    }
     let mut st = super::new_store();
     let p: Program = from_json(&mut st, json);
     let q = p.fns[0].1.type_params[0].clone();
