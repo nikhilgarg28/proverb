@@ -40,7 +40,7 @@ pub fn try_take<w: CellId, v: CellId, T: ?Discard>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, Guards<v, T>>,
 ) -> Option<Right<v, T>>
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
     if done {
@@ -58,7 +58,7 @@ pub fn take<w: CellId, v: CellId, T: ?Discard>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, Guards<v, T>>,
 ) -> Right<v, T>
-    needs(@(word.id() === w), &mut Suspend, &Deadlock)
+    needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
 {
     match try_take(&word, &claim) {
         Some(right) => right,
@@ -72,7 +72,7 @@ fn take_later<w: CellId, v: CellId, T: ?Discard>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, Guards<v, T>>,
 ) -> Right<v, T>
-    needs(@(word.id() === w), &mut Suspend, &Deadlock)
+    needs(@(snap!(word).id() === w), &mut Suspend, &Deadlock)
 {
     loop {
         let (old, d) # h = word.take(&claim, 2, Acquire {});
@@ -93,7 +93,7 @@ pub fn free<w: CellId, v: CellId, T: ?Discard>(
     claim: &AtomicRight<w, Guards<v, T>>,
     right: Right<v, T>,
 )
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     let p = word.address();
     let old = word.put(&claim, 0, Release {}, Lies::Here(right));

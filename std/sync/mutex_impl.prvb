@@ -20,8 +20,8 @@ struct Trying<T: ?Discard> {
     value: PrimitiveCell<T>,
     w: CellId,
     v: CellId,
-    is_w: @(word.id() === w),
-    is_v: @(value.id() === v),
+    is_w: @(snap!(word).id() === w),
+    is_v: @(snap!(value).id() === v),
     claim: AtomicRight<w, Guards<v, T>>,
 }
 
