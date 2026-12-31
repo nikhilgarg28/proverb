@@ -12,6 +12,12 @@ only the current rules; the history lives here.
 - A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
 - Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
 
+### The kernel reads an element of a known list directly (RFC 0214, accepted)
+
+- For an array or a slice that is written out, the kernel finds the element at a known index without walking the list
+  (`logic.index.list.known`). It accepted the same proofs before, but took half a minute for one on each element of 1,024.
+- The trust model has a row for it, `trusted.kernel.list`.
+
 ### A constant of a type parameter as a length (RFC 0213, accepted)
 
 - A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`
