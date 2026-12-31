@@ -1,0 +1,16 @@
+{
+  "question": "Is anything known of the value if `shows` is left out?",
+  "spec": [
+    "ops.deref.trait.shows"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\nstruct Point { x: u32, y: u32 }\n\nstruct Named { id: u32, at: Point }\n\nimpl Deref for Named {\n    type Target = Point;\n    type Needs = ();\n    fn deref(&self) -> &Point { &self.at }\n}\n\nfn f(n: &Named) needs(@(n.at.x === 42)) {\n    let x = n.x;\n    let h: @(x === 42) = _;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "x === 42"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "question": "Does `*b` stand for the value that a box leads to?",
+  "spec": [
+    "ops.deref.star",
+    "ops.deref.written"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> u32 needs(a: Abort) {\n    let mut b = Box::new(41u32);\n    *b = *b + 1;\n    *b\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

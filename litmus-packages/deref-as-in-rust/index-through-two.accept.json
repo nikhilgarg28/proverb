@@ -1,0 +1,12 @@
+{
+  "question": "Does an index follow as many types as it takes?",
+  "spec": [
+    "ops.deref.auto"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(b: &Box<Box<[u32; 2]>>) -> u32 { b[1] }\n"
+  }
+}

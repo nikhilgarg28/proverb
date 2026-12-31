@@ -1,0 +1,19 @@
+{
+  "question": "May a value that isn't `Copy` be moved out of a box by `*`?",
+  "spec": [
+    "ops.deref.star"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Point { x: u32, y: u32 }\n\nfn f(b: Box<Point>) -> Point { *b }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "cannot be moved out of"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}
