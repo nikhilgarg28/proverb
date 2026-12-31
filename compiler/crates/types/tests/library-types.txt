@@ -8607,6 +8607,50 @@ std/ascii/api.prvb:
 std/boxed.prvb:
   79:20 p: Snap<Box<T, A>>
   79:35 v: Snap<T>
+std/clone.prvb:
+  13:15 self: i8, held by `&`
+  13:25 r: i8
+  19:15 self: i16, held by `&`
+  19:25 r: i16
+  25:15 self: i32, held by `&`
+  25:25 r: i32
+  31:15 self: i64, held by `&`
+  31:25 r: i64
+  37:15 self: i128, held by `&`
+  37:25 r: i128
+  43:15 self: isize, held by `&`
+  43:25 r: isize
+  49:15 self: u8, held by `&`
+  49:25 r: u8
+  55:15 self: u16, held by `&`
+  55:25 r: u16
+  61:15 self: u32, held by `&`
+  61:25 r: u32
+  67:15 self: u64, held by `&`
+  67:25 r: u64
+  73:15 self: u128, held by `&`
+  73:25 r: u128
+  79:15 self: usize, held by `&`
+  79:25 r: usize
+  85:15 self: bool, held by `&`
+  85:25 r: bool
+  91:15 self: char, held by `&`
+  91:25 r: char
+  97:15 self: f32, held by `&`
+  97:25 r: f32
+  103:15 self: f64, held by `&`
+  103:25 r: f64
+  109:15 self: (), held by `&`
+  109:25 r: ()
+  115:15 self: Ordering, held by `&`
+  115:25 r: Ordering
+  125:15 self: Option<T>, held by `&`
+  125:25 r: Option<T>
+  127:18 value: T, held by `&`
+  134:15 self: Result<T, E>, held by `&`
+  134:25 r: Result<T, E>
+  136:16 value: T, held by `&`
+  137:17 error: E, held by `&`
 std/cmp.prvb:
   26:12 self: Self, held by `&`
   26:18 other: Self, held by `&`
@@ -10971,10 +11015,13 @@ std/option.prvb:
   43:22 x: NoneResidual
   43:43 r: Option<T>
 std/perm.prvb:
-  31:13 a: Abort, held by `&`
-  31:23 b: Abort, held by `&`
-  45:13 a: Globals, held by `&`
-  45:23 b: Globals, held by `&`
+  32:64 value: T, held by `&`
+  36:72 value: T, held by `&mut`
+  40:59 value: T
+  45:13 a: Abort, held by `&`
+  45:23 b: Abort, held by `&`
+  59:13 a: Globals, held by `&`
+  59:23 b: Globals, held by `&`
 std/result.prvb:
   16:19 self: Result<T, E>, held by `&`
   16:29 r: bool

@@ -12576,11 +12576,7 @@ impl super::Env {
                 .iter()
                 .fold(Level::Num(1), |u, (_, s)| u.join(self.shape_level(s, vars))),
             c::ShapeTree::Named { name, args } => {
-                let base = if self.type_levels.get(name).is_some_and(|sig| sig.record) {
-                    2
-                } else {
-                    1
-                };
+                let base = self.snapshot_level(name);
                 let Some(shape) = self.snap_shapes.get(name) else {
                     return Level::Num(base);
                 };
@@ -12598,6 +12594,13 @@ impl super::Env {
                     })
             }
         }
+    }
+
+    /// The universe of the snapshot type of `name` at ordinary arguments: 2
+    /// where it holds a record of typed memory.
+    pub(super) fn snapshot_level(&self, name: &str) -> u32 {
+        let record = self.type_levels.get(name).is_some_and(|sig| sig.record);
+        1 + u32::from(record)
     }
 
     pub(super) fn level_under(

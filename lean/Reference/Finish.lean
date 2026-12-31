@@ -52,10 +52,13 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
   | .num _ n s => some (.int n s)
   | .bool _ => some .bool
   | .localVar x => env.lookup x
+  | .nested x path => do
+    path.foldlM (fun t f => do (← t.fieldTypes w).lookup f) (← env.lookup x)
   | .field x f => do
     let fields ← (← env.lookup x).fieldTypes w
     fields.lookup f
-  | .construct t _ => some (.record t)
+  | .record t _ => some (.record t)
+  | .variant t .. => some (.enumType t)
   | .element x _ => do
     let .array t _ ← env.lookup x | none
     return t
@@ -149,14 +152,30 @@ end
 
 abbrev Bindings := List (String × String)
 
+mutual
 def Atom.rename (name : String → String) : Atom → Atom
   | .localVar x => .localVar (name x)
+  | .nested x fs => .nested (name x) fs
   | .field x f => .field (name x) f
   | .applied f x => .applied f (name x)
   | .callValue f a => .callValue f (a.rename name)
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
+  | .record t fs => .record t (renameFields name fs)
+  | .variant t v xs => .variant t v (renameArgs name xs)
   | a => a
+termination_by structural a => a
+
+def Atom.renameFields (name : String → String) : List (String × Atom) → List (String × Atom)
+  | [] => []
+  | (f,a)::fs => (f,a.rename name)::renameFields name fs
+termination_by structural children => children
+
+def Atom.renameArgs (name : String → String) : List Atom → List Atom
+  | [] => []
+  | a::xs => a.rename name :: renameArgs name xs
+termination_by structural children => children
+end
 
 -- Resolve the initializer before introducing the new binder.
 def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : Tree :=
@@ -219,6 +238,8 @@ inductive TypeSite where
   | array (base : String)
   | record (name : String)
   | enumDecl (name : String)
+  | patternCount (entries parts : Nat) (rest : Bool)
+  | ignoredParts (types : List Ty)
   | enumMatch (typeName : String) (pats : List EnumPattern)
   | declarations
   | need (q : Need)
@@ -278,7 +299,7 @@ def opsIntNeg : Rule TypeInput Ty where
 -- spec: values.place
 def valuesPlace : Rule TypeInput Ty where
   id := "values.place"
-  applies input := match input.node with | .atom (.localVar _) | .atom (.field ..) => true | _ => false
+  applies input := match input.node with | .atom (.localVar _) | .atom (.field ..) | .atom (.nested ..) => true | _ => false
   says input := match input.node with
     | .atom a => {answers := (atomType input.world input.locals a).toList.map ("expression type", ·)}
     | _ => {}
@@ -300,9 +321,9 @@ def valuesModesCallSite : Rule TypeInput Ty where
 def typesStructLiteral : Rule TypeInput Ty where
   id := "types.struct.literal"
   checkParts := ["literal fields"]
-  applies input := match input.node with | .atom (.construct ..) => true | _ => false
+  applies input := match input.node with | .atom (.record ..) => true | _ => false
   says input := match input.node with
-    | .atom (.construct t fs) => match input.world.records.lookup t with
+    | .atom (.record t fs) => match input.world.records.lookup t with
       | none => {}
       | some d =>
         let names := fs.map Prod.fst
@@ -427,10 +448,47 @@ def opsMatchExhaustive : Rule TypeInput Ty where
         vs.all (fun v => ps.any (·.variant == v)))]}
     | _ => {}
 
+-- spec: ops.pat.forms
+def opsPatForms : Rule TypeInput Ty where
+  id := "ops.pat.forms"
+  checkParts := ["pattern count"]
+  applies i := match i.node with | .patternCount .. => true | _ => false
+  says i := match i.node with
+    | .patternCount n m rest =>
+      {checks := [("pattern count",if rest then decide (n ≤ m) else n == m)]}
+    | _ => {}
+
+-- spec: types.enum
+def typesEnum : Rule TypeInput Ty where
+  id := "types.enum"
+  checkParts := ["payload count"]
+  applies i := match i.node with | .atom (.variant ..) => true | _ => false
+  says i := match i.node with
+    | .atom (.variant t tag args) =>
+      let ts := (i.world.enums.lookup t).bind (·.variants.lookup tag)
+      {checks := [("payload count",ts.any fun fields => fields.length == args.length)]}
+    | _ => {}
+
+-- spec: ops.pat.linear
+def opsPatLinear : Rule TypeInput Ty where
+  id := "ops.pat.linear"
+  checkParts := ["discardable parts"]
+  applies i := match i.node with | .ignoredParts _ => true | _ => false
+  says i := match i.node with
+    | .ignoredParts types =>
+      {checks := [("discardable parts",(Ty.inlineFieldNames types).all (!i.world.linearNames.contains ·))]}
+    | _ => {}
+
+def LetPlacePattern.ignored (pat : LetPlacePattern) (w : World) (t : Ty) : List Ty :=
+  match pat with
+  | .wildcard => [t]
+  | _ => ((t.fieldTypes w).getD []).filterMap fun (f,ty) =>
+    if (pat.bindings.lookup f).isSome then none else some ty
+
 def typingRules : List (Rule TypeInput Ty) :=
   [opsReachable, typesPrimitive, typesLiteralRange, opsIntNeg, valuesPlace, valuesModesCallSite,
    typesStructLiteral, valuesElementMove, typesArray, opsStatementValue, opsStatementResult, typesClassCopy,
-   modNamesCollision, typesDeclFinite, opsMatchUnreachable, opsMatchExhaustive]
+   modNamesCollision, typesDeclFinite, opsMatchUnreachable, opsMatchExhaustive, opsPatLinear, opsPatForms, typesEnum]
 
 def typeCheck (p : String) (input : TypeInput) (parts : List String)
     (rules := typingRules) : Build Unit :=
@@ -458,6 +516,7 @@ def typeValueCall (w : World) (p f : String) (arg : Option Ty) : Build Ty :=
   else
     typeCall w p f [(.val,arg)]
 
+mutual
 def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
   let here : TypeInput := {node := .atom a, world := w, locals := env}
   match a with
@@ -467,19 +526,45 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     RuleSite.modelError .typing p "unsigned negation permitted"
   | .integer .. | .annotated .. => RuleSite.modelError .typing p "unresolved expression type"
   | .num .. => typeAnswer p here "expression type" ["literal fits"]
-  | .localVar _ | .field .. =>
+  | .localVar _ | .field .. | .nested .. =>
     if (atomType w env a).isNone then .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     else typeAnswer p here "expression type"
   | .applied f x => typeValueCall w p f (env.lookup x)
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
-  | .construct t _ =>
-    if (w.records.lookup t).isNone then
-      return ← .blocked (atType p "types.struct.literal") "record resolution"
+  | .record t fs =>
+    let some decl := w.records.lookup t
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
     typeCheck p here ["literal fields"]
-    .blocked (atType p "core.check.pack") "aggregate packing"
+    typeFields w env p decl.fields fs
+    return .record t
+  | .variant t tag args =>
+    let some ts := (w.enums.lookup t).bind (·.variants.lookup tag)
+      | return ← .blocked (atType p "mod.names.lookup") "mod.names.lookup"
+    typeCheck p here ["payload count"]
+    typeArgs w env p ts args
+    return .enumType t
   | .element .. =>
     typeCheck p here ["element can be copied"]
     .blocked (atType p "core.check.element") "by-value element"
+termination_by structural a
+
+def typeFields (w : World) (env : Names) (p : String) (decl : Names) :
+    List (String × Atom) → Build Unit
+  | [] => pure ()
+  | (f,a)::fs => do
+    let t ← typeAtom w env (p ++ "." ++ f) a
+    typeCheck p {node := .expect (some t) (decl.lookup f),world := w} ["type agreement"]
+    typeFields w env p decl fs
+termination_by structural children => children
+
+def typeArgs (w : World) (env : Names) (p : String) (ts : List Ty) : List Atom → Build Unit
+  | [] => pure ()
+  | a::xs => do
+    let t ← typeAtom w env (p ++ ".arg") a
+    typeCheck p {node := .expect (some t) ts.head?,world := w} ["type agreement"]
+    typeArgs w env (p ++ ".next") ts.tail xs
+termination_by structural children => children
+end
 
 abbrev Typing := Names → Build Unit
 
@@ -497,13 +582,19 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .bind x a k _ => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
   | .letPlace pat root k =>
     let ty ← typeAtom w env p (.localVar root)
+    if let (.tuple ps,.tuple ts) := (pat,ty) then
+      typeCheck p (site (.patternCount ps.length ts.length false)) ["pattern count"]
     unless pat.matches w ty do
       return ← .blocked (atType p "ops.pat.let-place") "pattern shape outside owned-place fragment"
+    typeCheck p (site (.ignoredParts (pat.ignored w ty))) ["discardable parts"]
     k (pat.boundTypes w ty ++ env)
   | .matchPlace pat root arm k =>
     let ty ← typeAtom w env p (.localVar root)
+    if let (.tuple ps,.tuple ts) := (pat,ty) then
+      typeCheck p (site (.patternCount ps.length ts.length false)) ["pattern count"]
     unless pat.matches w ty do
       return ← .blocked (atType p "ops.pat.forms") "irrefutable match pattern outside fragment"
+    typeCheck p (site (.ignoredParts (pat.ignored w ty))) ["discardable parts"]
     arm (pat.boundTypes w ty ++ env)
     k env
   | .call f x k =>
@@ -531,8 +622,12 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
       | return ← .blocked (atType p "ops.pat.forms") "match on non-enum place"
     let pats := arms.map Prod.fst
     for pat in pats do
-      unless pat.typeName == name && (pat.payload w).any (fun ts => ts.length == pat.positions.length) do
-        return ← .blocked (atType p "ops.pat.forms") "variant or payload pattern outside fragment"
+      let some ts := if pat.typeName == name then pat.payload w else none
+        | return ← .blocked (atType p "ops.pat.forms") "variant or payload pattern outside fragment"
+      typeCheck p (site (.patternCount pat.positions.length ts.length false)) ["pattern count"]
+      let ignored := (ts.zip pat.positions).filterMap fun (t,b) =>
+        if b.isNone then some t else none
+      typeCheck p (site (.ignoredParts ignored)) ["discardable parts"]
     typeCheck p (site (.enumMatch name pats)) ["distinct variant arms","all variants covered"]
     for (pat,arm) in arms do arm (pat.boundTypes w ++ env)
     k env
@@ -546,7 +641,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
     let place ← match fs with
       | [] => pure (env.lookup x)
       | [f] => some <$> typeAtom w env p (.field x f)
-      | _ => .blocked (atType p "values.place") "nested field assignment"
+      | _ => some <$> typeAtom w env p (.nested x fs)
     check (some t) place
     k env
   | .valueIf c a b discardResult k =>
@@ -646,6 +741,41 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
   | .annotated a _ => slot w env p a
   | a => ((atomType w (knownLocals env) a).map Slot.known).getD .unknown
 
+-- The same child paths identify integer choices in inference, replay and
+-- candidate validation. A child gets only its own declared field type.
+mutual
+def childUses (w : World) (env : Env) (p : String) : Atom → List Use
+  | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
+  | .variant t tag xs =>
+    argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
+  | .applied f x => match (w.functions.lookup f).map Header.params with
+    | some [(_, .val, t)] => [⟨localSlot env x,.known t,false⟩]
+    | _ => []
+  | .callValue f a =>
+    let q := p ++ ".argument"
+    match (w.functions.lookup f).map Header.params with
+    | some [(_, .val, t)] => ⟨slot w env q a,.known t,false⟩ :: childUses w env q a
+    | _ => []
+  | _ => []
+termination_by structural a => a
+
+def fieldUses (w : World) (env : Env) (p : String) (decl : Names) : List (String × Atom) → List Use
+  | [] => []
+  | (f,a)::fs =>
+    let q := p ++ "." ++ f
+    let own := (decl.lookup f).toList.map fun t => Use.mk (slot w env q a) (.known t) false
+    own ++ childUses w env q a ++ fieldUses w env p decl fs
+termination_by structural children => children
+
+def argUses (w : World) (env : Env) (p : String) (ts : List Ty) : List Atom → List Use
+  | [] => []
+  | a::xs =>
+    let q := p ++ ".arg"
+    let own := ts.head?.toList.map fun t => Use.mk (slot w env q a) (.known t) false
+    own ++ childUses w env q a ++ argUses w env (p ++ ".next") ts.tail xs
+termination_by structural children => children
+end
+
 def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (env : Env) :
     List Use :=
   let op := slot w env p
@@ -654,12 +784,7 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
   let passed := fun f x => match (w.functions.lookup f).map Header.params with
     | some [(_, .val, t)] => [need x t]
     | _ => []
-  let arg := fun a => match a with
-    | .applied f x => passed f x
-    | .callValue f value => match (w.functions.lookup f).map Header.params with
-      | some [(_, .val, t)] => [⟨slot w env (p ++ ".argument") value,.known t,false⟩]
-      | _ => []
-    | _ => []
+  let arg := childUses w env p
   match node with
   | .ret a => ⟨op a,.known r,false⟩ :: arg a
   | .bind x (.annotated a t) k _ =>
@@ -690,7 +815,8 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
   | .assign x a k fs =>
     let dest := match fs with
       | [f] => slot w env (p ++ ".field") (.field x f)
-      | _ => lookup x
+      | [] => lookup x
+      | _ => slot w env (p ++ ".field") (.nested x fs)
     ⟨op a,dest,false⟩ :: arg a ++ k env
   | .statement a k => arg a ++ k env
   | .done | .implicitReturn | .transfer _ => []
@@ -751,6 +877,7 @@ def spellInteger (n : Nat) (neg : Bool) (t : Ty) : Option Atom := do
   return if neg && !signed then .negativeUnsigned n bits
     else .num (if neg then -(Int.ofNat n) else Int.ofNat n) bits signed
 
+mutual
 def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
     Atom → Build Atom
   | .integer n neg written => do
@@ -762,7 +889,25 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
     return a
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
+  | .record t fs => .record t <$> resolveFields choose edges p fs
+  | .variant t tag xs => .variant t tag <$> resolveArgs choose edges p xs
   | a => pure a
+termination_by structural a => a
+
+def resolveFields (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    List (String × Atom) → Build (List (String × Atom))
+  | [] => pure []
+  | (f,a)::fs => do
+    return (f,← resolveAtom choose edges (p ++ "." ++ f) a)::(← resolveFields choose edges p fs)
+termination_by structural children => children
+
+def resolveArgs (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
+    List Atom → Build (List Atom)
+  | [] => pure []
+  | a::xs => do
+    return (← resolveAtom choose edges (p ++ ".arg") a)::(← resolveArgs choose edges (p ++ ".next") xs)
+termination_by structural children => children
+end
 
 def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : String) :
     Layer (Build Tree) → Build Tree
@@ -845,7 +990,11 @@ def checkTypedBody (p : Input) (candidate : Tree) : Build Unit :=
   let reach := candidate.fold (reachNode p.world) "body"
   let env := p.header.params.map fun (x,_,t) => (x,t)
   Build.stage (reach.check true) fun () =>
-    candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env
+    Build.stage (candidate.fold (typeNode reach.implicit p.world p.header.result) "body" env) fun () =>
+      -- We check ignored parts above. General linear obligations still need
+      -- a Core declaration and cannot be silently treated as plain values.
+      if p.world.linearNames.isEmpty then pure ()
+      else .blocked (atType "body" "types.class.discard") "linear obligations"
 
 namespace TypingCandidate
 
@@ -862,6 +1011,20 @@ def checkIntegerType (site : String) (fixed : List Ty) (candidate : Ty) : Build 
     .gap "integer inference"
   IntegerTyping.chooseType site fixed candidate policy
 
+-- Compound expressions are checked recursively below. Compare only
+-- leaves here so kernel reduction never needs a derived nested BEq.
+def sameLeaf : Atom → Atom → Bool
+  | .unit, .unit => true
+  | .bool x, .bool y => x == y
+  | .num n w s, .num m v t => n == m && w == v && s == t
+  | .negativeUnsigned n w, .negativeUnsigned m v => n == m && w == v
+  | .localVar x, .localVar y => x == y
+  | .nested x fs, .nested y gs => x == y && fs == gs
+  | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
+  | .element x i, .element y j => x == y && i == j
+  | _, _ => false
+
+mutual
 def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     (bindings : Bindings) (site : String) (candidate : Atom) : Atom → Build Unit
   | .annotated value t => do
@@ -878,13 +1041,42 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
       | _,_ => .invalidCandidate (atType site "") "expected an integer literal"
     let some expected := IntegerTyping.spellInteger n neg t
       | return ← .blocked (atType site "types.primitive") "target-sized integer literal"
-    requireShape site (expected == candidate)
+    requireShape site (sameLeaf expected candidate)
   | .callValue f a => do
     let .callValue g b := candidate
       | return ← .invalidCandidate (atType site "") "expected a value call"
     requireShape site (f == g)
     atom w edges env bindings (site ++ ".argument") b a
-  | a => requireShape site (a.rename (name bindings) == candidate)
+  | .record t fs => do
+    let .record u gs := candidate | return ← requireShape site false
+    requireShape site (t == u)
+    fields w edges env bindings site gs fs
+  | .variant t v xs => do
+    let .variant u z ys := candidate | return ← requireShape site false
+    requireShape site (t == u && v == z)
+    args w edges env bindings site ys xs
+  | a => requireShape site (sameLeaf (a.rename (name bindings)) candidate)
+termination_by structural a => a
+
+def fields (w : World) (edges : List IntegerTyping.Use) (env : Names)
+    (bindings : Bindings) (p : String) (gs : List (String × Atom)) : List (String × Atom) → Build Unit
+  | [] => requireShape p gs.isEmpty
+  | (f,a)::fs => do
+    let (g,b)::rest := gs | return ← requireShape p false
+    requireShape p (f == g)
+    atom w edges env bindings (p ++ "." ++ f) b a
+    fields w edges env bindings p rest fs
+termination_by structural children => children
+
+def args (w : World) (edges : List IntegerTyping.Use) (env : Names)
+    (bindings : Bindings) (p : String) (ys : List Atom) : List Atom → Build Unit
+  | [] => requireShape p ys.isEmpty
+  | a::xs => do
+    let b::rest := ys | return ← requireShape p false
+    atom w edges env bindings (p ++ ".arg") b a
+    args w edges env bindings (p ++ ".next") rest xs
+termination_by structural children => children
+end
 
 mutual
 def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings : Bindings) (p : String) :

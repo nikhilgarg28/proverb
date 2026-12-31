@@ -1,0 +1,16 @@
+struct P {
+    n: u32,
+}
+
+enum E {
+    B(P),
+}
+
+struct W {
+    e: E,
+    k: u32,
+}
+
+fn f(p: P) -> W {
+    W { k: 3, e: E::B(p) }
+}
