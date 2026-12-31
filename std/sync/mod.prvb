@@ -29,6 +29,9 @@ impl mod mutex;
 // The lock of a `Mutex`.
 pub(crate) mod lock;
 
+// Those that wait for a condition.
+pub mod ring;
+
 #[path = "atom.prvb"]
 pub mod atom;
 

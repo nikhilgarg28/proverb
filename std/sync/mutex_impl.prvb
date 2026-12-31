@@ -1,8 +1,9 @@
 // The bodies of mutex.prvb.
 
-use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Right};
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell};
 use std::lifetime::lend_exclusive;
-use std::sync::lock::{Guards, free, take, try_take};
+use std::sync::ring::Ring;
+use std::sync::lock::{Guards, Inside, free, take, take_when, try_take};
 use std::thread::in_order;
 
 struct Mutex<T: ?Discard> {
@@ -18,25 +19,34 @@ struct Locking<T: ?Discard> {
 struct Trying<T: ?Discard> {
     word: PrimitiveCell<u32>,
     value: PrimitiveCell<T>,
+    ring: PrimitiveCell<Ring<T>>,
     w: CellId,
+    p: CellId,
     v: CellId,
+    is_p: @(snap!(ring).id() === p),
     is_w: @(snap!(word).id() === w),
     is_v: @(snap!(value).id() === v),
-    claim: AtomicRight<w, Guards<v, T>>,
+    claim: AtomicRight<w, Guards<p, v, T>>,
 }
 
 // The right to the value `v`, which goes back to the word at the end.
 struct Unlock<T: ?Discard> {
     v: CellId,
-    right: Right<v, T>,
+    p: CellId,
+    inside: Inside<p, v, T>,
 }
 
 impl<T: ?Discard> Mutex<T> {
     fn new(value: T) -> Mutex<T> {
         let (v, value, right) = PrimitiveCell::new(value);
+        let (p, ring, list) = PrimitiveCell::new(Ring { first: None });
         let (w, word, own) = PrimitiveCell::new(0u32);
-        let claim = own.share<Guards<v, T>>(Lies::Here(right));
-        Mutex { inner: Locking { way: Trying { word, value, w, v, is_w: _, is_v: _, claim } } }
+        let claim = own.share<Guards<p, v, T>>(Lies::Here(Inside { ring: list, value: right }));
+        Mutex {
+            inner: Locking {
+                way: Trying { word, value, ring, w, p, v, is_p: _, is_w: _, is_v: _, claim },
+            },
+        }
     }
 
     fn lock(&self) -> (scope: &Locking<T>) {
@@ -54,7 +64,18 @@ impl<T: ?Discard> Mutex<T> {
     fn into_inner(self) -> T {
         let Mutex { inner } = self;
         let Locking { way } = inner;
-        let Trying { word: _word, value, w: _w, v: _v, is_w: _, is_v: _, claim: _claim } = way;
+        let Trying {
+            word: _word,
+            value,
+            ring: _ring,
+            w: _w,
+            p: _p,
+            v: _v,
+            is_p: _,
+            is_w: _,
+            is_v: _,
+            claim: _claim,
+        } = way;
         value.into_inner()
     }
 }
@@ -67,7 +88,7 @@ impl<A: ?Discard> Fungible for Locked<A> {
 
 impl<T: ?Discard> During for Locking<T> {
     logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop {
-        v.v === s.way.v
+        v.v === s.way.v && v.p === s.way.p
     }
 
     fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
@@ -86,9 +107,12 @@ impl<T: ?Discard> During for Locking<T> {
     {
         let held: Locked<T> = Locked { _stays: OneThread {} };
         let _order = in_order();
-        let mut right = take<
+        let mut inside = take<
             {
                 self.way.w
+            },
+            {
+                self.way.p
             },
             {
                 self.way.v
@@ -96,8 +120,9 @@ impl<T: ?Discard> During for Locking<T> {
             T,
         >(&self.way.word, &self.way.claim)
             # (self.way.is_w, _, _);
-        let x = lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut right) # (self.way.is_v));
-        (x, Unlock { v: self.way.v, right }) # (held, _, _)
+        let x =
+            lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut inside.value) # (self.way.is_v));
+        (x, Unlock { v: self.way.v, p: self.way.p, inside }) # (held, _, _)
     }
 
     fn exit<k: Lifetime>(&self, kept: Unlock<T>)
@@ -111,25 +136,37 @@ impl<T: ?Discard> During for Locking<T> {
         )
     {
         let Locked { _stays: _ } = held;
-        let there: @(kept.v === self.way.v) = fits;
-        let Unlock { v: _v, right } = kept;
+        let both: @(kept.v === self.way.v && kept.p === self.way.p) = fits;
+        let hv: @(kept.v === self.way.v) = _;
+        let hp: @(kept.p === self.way.p) = _;
+        let Unlock { v: _v, p: _p, inside } = kept;
+        let Inside { ring, value } = inside;
         free<
             {
                 self.way.w
             },
             {
+                self.way.p
+            },
+            {
                 self.way.v
             },
             T,
-        >(&self.way.word, &self.way.claim, right by there)
-            # (self.way.is_w)
+        >(
+            &self.way.word,
+            &self.way.ring,
+            &self.way.value,
+            &self.way.claim,
+            Inside { ring: ring by hp, value: value by hv },
+        )
+            # (self.way.is_w, self.way.is_p, self.way.is_v)
     }
 }
 
 impl<T: ?Discard> During for Trying<T> {
     logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop {
         match v {
-            Option::Some(u) => u.v === s.v,
+            Option::Some(u) => u.v === s.v && u.p === s.p,
             Option::None => true,
         }
     }
@@ -154,15 +191,20 @@ impl<T: ?Discard> During for Trying<T> {
                 self.w
             },
             {
+                self.p
+            },
+            {
                 self.v
             },
             T,
         >(&self.word, &self.claim)
             # (self.is_w) {
-            Option::Some(right) => {
-                let mut right = right;
-                let x = lend_exclusive<k, T>(&mut self.value.get_mut(&mut right) # (self.is_v));
-                (Option::Some(x), Option::Some(Unlock { v: self.v, right })) # (held, _, _)
+            Option::Some(inside) => {
+                let mut inside = inside;
+                let x =
+                    lend_exclusive<k, T>(&mut self.value.get_mut(&mut inside.value) # (self.is_v));
+                (Option::Some(x), Option::Some(Unlock { v: self.v, p: self.p, inside }))
+                    # (held, _, _)
             },
             Option::None => (Option::None, Option::None) # (held, _, _),
         }
@@ -181,20 +223,140 @@ impl<T: ?Discard> During for Trying<T> {
         let Locked { _stays: _ } = held;
         match kept {
             Option::Some(u) => {
-                let there: @(u.v === self.v) = _;
-                let Unlock { v: _v, right } = u;
+                let both: @(u.v === self.v && u.p === self.p) = _;
+                let hv: @(u.v === self.v) = _;
+                let hp: @(u.p === self.p) = _;
+                let Unlock { v: _v, p: _p, inside } = u;
+                let Inside { ring, value } = inside;
                 free<
                     {
                         self.w
                     },
                     {
+                        self.p
+                    },
+                    {
                         self.v
                     },
                     T,
-                >(&self.word, &self.claim, right by there)
-                    # (self.is_w)
+                >(
+                    &self.word,
+                    &self.ring,
+                    &self.value,
+                    &self.claim,
+                    Inside { ring: ring by hp, value: value by hv },
+                )
+                    # (self.is_w, self.is_p, self.is_v)
             },
             Option::None => {},
         }
     }
+}
+
+struct When<k: Lifetime, T: ?Discard, C> {
+    m: Ref<k, Mutex<T>>,
+    c: C,
+}
+
+fn lock_when<k: Lifetime, T: ?Discard, C: Condition<T>>(m: Ref<k, Mutex<T>>, c: C) -> When<
+    k,
+    T,
+    C,
+> {
+    When { m, c }
+}
+
+// Waits, and lends the value for `k`.
+fn begin<k: Lifetime, T: ?Discard, C: Condition<T>>(way: &Trying<T>, c: &C) -> (
+    v: CellId,
+    p: CellId,
+    x: RefMut<k, T>,
+    inside: Inside<p, v, T>,
+)
+    needs(&Alive<k>, &mut Suspend)
+    gives(@(v === way.v), @(p === way.p))
+{
+    let _order = in_order();
+    let mut inside = take_when<
+        {
+            way.w
+        },
+        {
+            way.p
+        },
+        {
+            way.v
+        },
+        T,
+        C,
+    >(&way.word, &way.ring, &way.value, &way.claim, &c)
+        # (way.is_w, way.is_p, way.is_v, _, _);
+    let x = lend_exclusive<k, T>(&mut way.value.get_mut(&mut inside.value) # (way.is_v));
+    (way.v, way.p, x, inside)
+}
+
+logic fn its_value<T: ?Discard>(m: ModelOf<Mutex<T>>) -> CellId {
+    m.inner.way.v
+}
+
+logic fn its_ring<T: ?Discard>(m: ModelOf<Mutex<T>>) -> CellId {
+    m.inner.way.p
+}
+
+struct Taken<k: Lifetime, T: ?Discard> {
+    m: Ref<k, Mutex<T>>,
+    v: CellId,
+    p: CellId,
+    is_v: @(v === its_value<T>(m)),
+    is_p: @(p === its_ring<T>(m)),
+    inside: Inside<p, v, T>,
+}
+
+impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
+        needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
+        gives(Locked<T>, @(true), @(true))
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        let r = self.m;
+        let m # same = &r.deref();
+        let (v, p, x, inside) # (hv, hp) = begin<k, T, C>(&m.inner.way, &self.c);
+        let av: @(v === its_value<T>(m)) = hv;
+        let ap: @(p === its_ring<T>(m)) = hp;
+        let bv: @(v === its_value<T>(r)) = _;
+        let bp: @(p === its_ring<T>(r)) = _;
+        (x, Taken { m: r, v, p, is_v: bv, is_p: bp, inside }) # (held, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
+        needs(held: Locked<T>, @Dead(k), @(true), &Alive<o>, &mut (), &mut Suspend)
+    {
+        let Locked { _stays: _ } = held;
+        let Taken { m, v, p, is_v: _hv, is_p: _hp, inside } = kept;
+        let r = m;
+        let m # same = &r.deref();
+        let av: @(v === its_value<T>(m)) = _;
+        let ap: @(p === its_ring<T>(m)) = _;
+        finish<v, p, T>(&m.inner.way, inside) # (av, ap)
+    }
+}
+
+// Asks the others, and frees the lock.
+fn finish<v: CellId, p: CellId, T: ?Discard>(way: &Trying<T>, inside: Inside<p, v, T>)
+    needs(hv: @(v === way.v), hp: @(p === way.p))
+{
+    let Inside { ring, value } = inside;
+    free<
+        {
+            way.w
+        },
+        {
+            way.p
+        },
+        {
+            way.v
+        },
+        T,
+    >(&way.word, &way.ring, &way.value, &way.claim, Inside { ring: ring by hp, value: value by hv })
+        # (way.is_w, way.is_p, way.is_v)
 }

@@ -73,12 +73,15 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i));
 
+    // Where the content is, for as long as the cell stays in place.
+    pub(crate) fn address(&self) -> Ptr<T>;
+
     // The value of a lock, for `Mutex::get_mut`. Whoever has the claim to a
     // lock's word with `&mut` knows that nobody holds the lock, since everyone
     // who does keeps the claim borrowed.
-    pub(crate) fn get_mut_unheld<w: CellId, v: CellId>(
+    pub(crate) fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
         &self,
-        claim: &mut AtomicRight<w, Guards<v, T>>,
+        claim: &mut AtomicRight<w, Guards<p, v, T>>,
     ) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === v));
 }
@@ -355,11 +358,6 @@ impl<T: Compare + Copy> PrimitiveCell<T> {
 }
 
 // For `std::task`.
-impl PrimitiveCell<u32> {
-    // Where the content is, for as long as the cell stays in place.
-    pub(crate) fn address(&self) -> Ptr<u32>;
-}
-
 impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     // Adds `n`, wrapping around at the end of the type, and gives the number that was there.
     pub fn fetch_add<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
@@ -457,12 +455,17 @@ fn during_a_step<T: ?Discard + ?Send, i: CellId>(r: &LocalRight<i, Free>) -> Rig
 // lifted out before either is laid down, so that two names of one cell do no
 // harm.
 #[attr(Lang { item: "mem.take" })]
-trusted "The exchange lays a value down here before anything else can look"
+pub(crate) trusted "The exchange lays a value down here before anything else can look"
 fn lift<T: ?Discard + ?Send>(p: Ptr<T>) -> T;
 
 #[attr(Lang { item: "mem.begin" })]
-trusted "The exchange has lifted out what was here"
+pub(crate) trusted "The exchange has lifted out what was here"
 fn lay<T: ?Discard + ?Send>(p: Ptr<T>, v: T);
+
+// For the entries of those that wait for a lock.
+#[attr(Erase)]
+pub(crate) trusted "The words of the entries are only used in atomic steps"
+fn word_of() -> (i: CellId, by: AtomicRight<i, Free>);
 
 // The steps themselves. Each is given the place of a cell `i` that is lent
 // for as long as the step takes.

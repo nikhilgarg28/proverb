@@ -107,9 +107,14 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         out
     }
 
-    fn get_mut_unheld<w: CellId, v: CellId>(&self, claim: &mut AtomicRight<w, Guards<v, T>>) -> (
-        place: &mut T,
-    )
+    fn address(&self) -> Ptr<T> {
+        spot(&self.held)
+    }
+
+    fn get_mut_unheld<w: CellId, p: CellId, v: CellId>(
+        &self,
+        claim: &mut AtomicRight<w, Guards<p, v, T>>,
+    ) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === v))
     {
         let out = &mut open_unheld(&self.held, &mut claim);
@@ -332,12 +337,6 @@ impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     }
 }
 
-impl PrimitiveCell<u32> {
-    fn address(&self) -> Ptr<u32> {
-        spot(&self.held)
-    }
-}
-
 struct LocalRight<i: CellId, P> {
     _stays: OneThread,
 }
@@ -368,9 +367,9 @@ fn hold<T: ?Discard + ?Send, i: CellId, j: CellId>(
 
 // The value of a lock that nobody holds. The claim is to the lock's word.
 #[attr(Lang { item: "mem.cell_get_mut" })]
-fn open_unheld<T: ?Discard + ?Send, i: CellId, j: CellId, w: CellId>(
+fn open_unheld<T: ?Discard + ?Send, i: CellId, q: CellId, j: CellId, w: CellId>(
     held: &Content<i, T>,
-    claim: &mut AtomicRight<w, Guards<j, T>>,
+    claim: &mut AtomicRight<w, Guards<q, j, T>>,
 ) -> (place: &mut T)
     needs(@(i === j));
 

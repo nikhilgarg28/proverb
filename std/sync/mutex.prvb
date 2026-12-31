@@ -6,10 +6,11 @@
 // taken sleeps until it is woken.
 
 use foundation::marker::OneThread;
-use std::lifetime::{Alive, Dead, During, Lifetime, RefMut};
+use std::lifetime::{Alive, Dead, During, Lifetime, Ref, RefMut};
 use std::logical::ModelOf;
 use std::marker::Phantom;
 use std::perm::Fungible;
+use std::sync::ring::Condition;
 use std::thread::Suspend;
 
 pub struct Mutex<T: ?Discard> {
@@ -153,4 +154,52 @@ impl<T: ?Discard> During for Trying<T> {
             &mut (),
             &mut Suspend,
         );
+}
+
+// What a block of `lock_when` is entered with.
+pub struct When<k: Lifetime, T: ?Discard, C> {
+    ..,
+}
+
+// Waits until the lock is free and `c` holds of the value (`std.lock.when`).
+pub fn lock_when<k: Lifetime, T: ?Discard, C: Condition<T>>(m: Ref<k, Mutex<T>>, c: C) -> When<
+    k,
+    T,
+    C,
+>;
+
+// What its end takes back.
+pub struct Taken<k: Lifetime, T: ?Discard> {
+    ..,
+}
+
+impl<o: Lifetime, T: ?Discard, C: Condition<T>> During for When<o, T, C> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = RefMut<k, T>;
+
+    type Body = Locked<T>;
+
+    type Needs = Alive<o>;
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = Taken<o, T>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
+        true
+    }
+
+    logic fn kept(_s: ModelOf<Self>, _v: ModelOf<Taken<o, T>>) -> Prop {
+        true
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Taken<o, T>)
+        needs(&Alive<k>, &Alive<o>, &mut (), &mut Suspend)
+        gives(Locked<T>, @(true), @(true));
+
+    fn exit<k: Lifetime>(&self, kept: Taken<o, T>)
+        needs(held: Locked<T>, @Dead(k), @(true), &Alive<o>, &mut (), &mut Suspend);
 }
