@@ -5378,6 +5378,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
             }
         }
+        // the calls in those closures' bodies have their own defaults
+        self.take_call_defaults(None);
         let incomplete = self.diags.iter().any(|(_, d)| !d.is_warning());
         let mut calls = std::mem::take(&mut self.calls);
         let mut call_impls: Vec<Option<Vec<CallImpl>>> = Vec::with_capacity(calls.len());
