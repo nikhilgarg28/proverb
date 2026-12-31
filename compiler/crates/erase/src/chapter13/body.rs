@@ -979,11 +979,9 @@ impl<'p> Fx<'_, 'p> {
             (CMode::Val, CArg::Val { o }) => {
                 let (o, moved) = self.operand_moved(o)?;
                 if let Some(o) = o {
-                    if moved {
-                        if let Operand::Read(p) = o {
-                            out.push(Arg::Moved(p));
-                            return Ok(());
-                        }
+                    if moved && let Operand::Read(p) = o {
+                        out.push(Arg::Moved(p));
+                        return Ok(());
                     }
                     out.push(Arg::Value(o));
                 }
