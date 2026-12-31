@@ -2206,6 +2206,7 @@ fn transparent_moves_use_the_field_and_loans_check_both_builders() {
     }
     assert!(body("main::borrow").contains("foundation::mem::coerce_ref_with"));
     assert!(body("main::edit").contains("foundation::mem::view_mut_iso"));
+    assert!(body("main::view").contains("foundation::mem::slice_projections"));
     w.write("accepted.json", &out.stdout);
     let check = w.run(&["check", "--core", "accepted.json"]);
     assert!(

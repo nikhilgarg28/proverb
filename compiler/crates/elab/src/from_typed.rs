@@ -12159,7 +12159,7 @@ impl<'a> Body<'a> {
         }
         let mut f = f;
         let mut binds = binds;
-        self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
+        let projection = self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
         self.push(Frame::HoldCall {
             x: x.clone(),
             f,
@@ -12168,7 +12168,11 @@ impl<'a> Body<'a> {
             binds,
         });
         self.holds.push(x.clone());
-        Ok(c::Place::Loc { x })
+        let place = c::Place::Loc { x };
+        if let Some(proof) = projection {
+            proof.apply(self, &place)?;
+        }
+        Ok(place)
     }
 
     /// What the place wraps that a call of an accessor with the entry `w`

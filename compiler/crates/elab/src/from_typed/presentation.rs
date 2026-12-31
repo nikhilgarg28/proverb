@@ -438,49 +438,49 @@ impl Body<'_> {
         args: &[c::Arg],
         largs: &mut Vec<c::LArg>,
         binds: &mut Vec<String>,
-    ) -> R<()> {
+    ) -> R<Option<SliceProjection>> {
         let c::Callee::Fn { g } = &f.callee else {
-            return Ok(());
+            return Ok(None);
         };
         let Some((owner, method)) = g.rsplit_once("::") else {
-            return Ok(());
+            return Ok(None);
         };
         if !owner
             .strip_prefix("foundation::mem::impl#")
             .is_some_and(|id| !id.contains("::"))
             || !needs.iter().all(|q| matches!(q, t::Entry::Hole))
         {
-            return Ok(());
+            return Ok(None);
         }
         let (op, count) = match method {
             "coerce" => ("foundation::mem::coerce_with", 4),
             "coerce_mut" => ("foundation::mem::view_mut_iso", 5),
             "coerce_ref" => ("foundation::mem::coerce_ref_with", 5),
-            _ => return Ok(()),
+            _ => return Ok(None),
         };
         let [src, dst] = callee.types[..] else {
-            return Ok(());
+            return Ok(None);
         };
-        let [a, b] = &f.types[..] else { return Ok(()) };
+        let [a, b] = &f.types[..] else {
+            return Ok(None);
+        };
         if a == b || !f.indices.is_empty() || !f.evidence.is_empty() || binds.len() != 1 {
-            return Ok(());
+            return Ok(None);
         }
         // A named proof output has the structural method's declared
         // proposition. A builder equation is not a replacement for it.
         if !callee.outputs.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         // A sequence of transparent wrappers promises equations at
         // every index. A whole-array builder alone cannot supply them.
-        if let (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u })
-        | (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) = (a, b)
-        {
+        if let (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) = (a, b) {
             for ty in [t, u] {
                 let c::Ty::Named { name, .. } = &**ty else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 if declared(&self.tys.env.adts.0, name).is_none_or(|d| d.coerce_field.is_some()) {
-                    return Ok(());
+                    return Ok(None);
                 }
             }
         }
@@ -491,7 +491,7 @@ impl Body<'_> {
                 },
             ]
             | [c::Arg::Shr { p } | c::Arg::Mut { p }] => p,
-            _ => return Ok(()),
+            _ => return Ok(None),
         };
         // A slice loan needs the original count, even for empty
         // elements. Ask Foundation to project the actual bounded
@@ -523,10 +523,16 @@ impl Body<'_> {
                 pair.lift(self, u, false)?;
                 pair.lift(self, t, true)?;
             }
+            let projected = SliceProjection {
+                elements: vec![(**t).clone(), (**u).clone()],
+                source: x.clone(),
+                forward: build.clone(),
+                inverse: pair.map(false),
+            };
             self.prove_fields(
                 "slice_presentation",
                 vec![(**t).clone(), (**u).clone()],
-                &[x, build, pair.map(false), y.clone()],
+                &[x, build, projected.inverse.clone(), y.clone()],
                 6,
                 3,
             )?;
@@ -549,13 +555,13 @@ impl Body<'_> {
             ];
             *largs = (0..4).map(|_| c::LArg::Term { t: self.hole() }).collect();
             binds.push(self.fresh("count"));
-            return Ok(());
+            return Ok(Some(projected));
         }
         let Some(pair) = self.presentations(a, b, &mut 128, Some((src, dst))) else {
-            return Ok(());
+            return Ok(None);
         };
         if structural_contract(self.tys.d, src, dst) {
-            return Ok(());
+            return Ok(None);
         }
         if method == "coerce_mut" {
             pair.replacements(self, &pair.right, b, &Term::Bound { i: 0 })?;
@@ -565,7 +571,7 @@ impl Body<'_> {
             }
         } else {
             let Some(x) = self.place_snapshot(p) else {
-                return Ok(());
+                return Ok(None);
             };
             let x = self.capture_now(&x, self.at)?;
             pair.images(self, &x, a, b)?;
@@ -578,7 +584,7 @@ impl Body<'_> {
         if op != "foundation::mem::view_mut_iso" {
             binds.push(self.fresh("given"));
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -787,5 +793,31 @@ impl Body<'_> {
             fields,
             logical: vec![],
         }))
+    }
+}
+
+/// The actual shared loan is available only after HoldCall. Specialize
+/// the indexed laws to that loan so callers need not unfold map_slice.
+pub(super) struct SliceProjection {
+    elements: Vec<c::Ty>,
+    source: Term,
+    forward: Term,
+    inverse: Term,
+}
+
+impl SliceProjection {
+    pub(super) fn apply(self, body: &mut Body<'_>, loan: &c::Place) -> R<()> {
+        let Some(result) = body.place_snapshot(loan) else {
+            return Ok(());
+        };
+        let result = body.capture_now(&result, body.at)?;
+        body.prove_fields(
+            "slice_projections",
+            self.elements,
+            &[self.source, result, self.forward, self.inverse],
+            4,
+            2,
+        )?;
+        Ok(())
     }
 }

@@ -1358,6 +1358,50 @@ pub fn slice_presentation<A: ?Discard, B: ?Discard>(
         };
 }
 
+// Relate each index of the live result to the same index of the
+// original loan. The bounds can use different proof terms.
+#[attr(Erase)]
+fn slice_projections<A: ?Discard, B: ?Discard>(
+    xs: Snap<[A]>,
+    ys: Snap<[B]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+    bound: @(length(snapshots(xs)) <= USIZE_MAX),
+)
+    needs(
+        selected: @(ys === map_slice<A, B>(xs, f, bound)),
+        left: @(forall |a: Snap<A>| g(f(a)) === a),
+        @(forall |b: Snap<B>| f(g(b)) === b),
+    )
+    gives(
+        @(
+            forall |i: Nat|
+                i < length(snapshots(xs)) ==> i < length(snapshots(ys)) ==> ys[i] === f(xs[i])
+        ),
+        @(
+            forall |i: Nat|
+                i < length(snapshots(xs)) ==> i < length(snapshots(ys)) ==> xs[i] === g(ys[i])
+        ),
+    )
+{
+    let each = map_slice_at<A, B>(xs, f, bound, ys, selected);
+    let a = snapshots(xs);
+    let b = snapshots(ys);
+    let forward: @(
+        forall |i: Nat|
+            forall |h: @(i < length(a))|
+                forall |k: @(i < length(b))| read_at(b, i, k) === f(read_at(a, i, h))
+    ) = _;
+    let reverse: @(
+        forall |i: Nat|
+            forall |h: @(i < length(a))|
+                forall |k: @(i < length(b))| read_at(a, i, h) === g(read_at(b, i, k))
+    ) =
+        |i: Nat| |h: @(i < length(a))| |k: @(i < length(b))| sym(
+            trans(congr(forward(i)(h)(k), g), left(read_at(a, i, h))),
+        );
+}
+
 // Transfer a proved observation of the selected snapshot to the loan.
 // The two directions still require separate image evidence.
 pub fn view_preserving<A: ?Discard, B: ?Discard>(

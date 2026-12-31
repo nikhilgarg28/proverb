@@ -1152,3 +1152,28 @@ and LLVM in dev and release. Both exported programs replayed. The
 examples retained their diagnostics. The Lean audit covered 117
 theorems and rejected 37 mutations. Workspace Clippy passed with
 warnings denied. The repository check had no errors and three warnings.
+
+### Transparent fields and indexed results
+
+The differential runs on fe0d2e35 compared 894 Core and 260 source
+programs for instances, and 854 programs under three erasure policies.
+There were no disagreements. Lean accepted 12,703 library judgments
+(13 unfinished declarations) and 18,381 judgments from 1,019 checking
+programs. The latter comparison excludes 1,788 programs that do not
+check. The two deliberately wrong definitions failed. The optimized
+Rust suites passed 232 elaborator and 171 Core tests.
+
+For a visible transparent wrapper with one ordinary payload, 0177d9d3
+uses construction or projection for a move. Shared and exclusive
+loans use Foundation proofs. The first attempt at routing sequences
+through the same proof strategy lost the indexed equation at the
+caller. It also made repeated array conversions expensive. See
+`spikes/representation-proofs/compile_time.md` for the measurements.
+
+For shared slices the elaborator now applies `slice_projections`
+**after** obtaining the loan. Foundation specializes the map law
+to the actual result and proves the inverse equation by the round
+trip. This keeps both indexing directions available even when the
+two bounds use different proof terms. The caller test requires the
+inverse direction and checks the exported proof call. Fixed arrays
+of transparent elements still use the structural contract.

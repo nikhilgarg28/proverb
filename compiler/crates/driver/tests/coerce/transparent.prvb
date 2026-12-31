@@ -13,7 +13,12 @@ fn unwrap(id: Id) -> (n: u32) gives(@(snap!(id).n === snap!(n))) {
     id.coerce()
 }
 
-fn view(xs: &[u32]) -> (ys: &[Id]) gives(@(xs.len() === ys.len())) {
+fn view(xs: &[u32]) -> (ys: &[Id])
+    gives(
+        @(xs.len() === ys.len()),
+        @(forall |i: Nat| i < xs.len() ==> i < ys.len() ==> snap!(xs)[i] === snap!(ys)[i].n),
+    )
+{
     xs.coerce_ref()
 }
 
