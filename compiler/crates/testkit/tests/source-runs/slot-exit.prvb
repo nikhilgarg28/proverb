@@ -1,12 +1,47 @@
 //~ exit 42
 use std::heap::Slot;
 
+use std::perm::{Abort, Globals, Heap};
+
+static mut DROPS: u32 = 0;
+
+pub struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = Globals;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        if let Some(mut cell) = DROPS.acquire() {
+            cell.get_mut() = cell.get().wrapping_add(1);
+            DROPS.release(cell);
+        }
+    }
+}
+
+fn read_count() -> u32 needs(&Globals) {
+    let Some(cell) = DROPS.acquire() else { return 0 };
+    let n = cell.get().wrapping_add(0);
+    DROPS.release(cell);
+    n
+}
+
 #[derive(!Discard)]
 struct Ticket {
     n: u32,
 }
 
-fn choose(stop: bool, x: Ticket) -> Ticket {
+fn choose(stop: bool, x: Ticket) -> Ticket needs(&Globals) {
+    let owned = Slot::Init(Guard { n: 1 });
+    let _guard = match owned {
+        Slot::Init(g) => g,
+        Slot::Uninit => unreachable(_),
+    };
     let first = Slot::Init(x);
     let second: Slot<Ticket> = Slot::Uninit;
     if stop {
@@ -21,8 +56,11 @@ fn choose(stop: bool, x: Ticket) -> Ticket {
     }
 }
 
-fn main() -> u32 {
-    let Ticket { n: a } = choose(true, Ticket { n: 17 });
-    let Ticket { n: b } = choose(false, Ticket { n: 25 });
-    a.wrapping_add(b)
+fn main() -> u32 needs(Heap, Abort, globals: Globals) {
+    let Ticket { n: a } = choose(true, Ticket { n: 17 }) # (&globals);
+    let first = read_count() # (&globals);
+    if first != 1 { return 0; }
+    let Ticket { n: b } = choose(false, Ticket { n: 25 }) # (&globals);
+    let both = read_count() # (&globals);
+    if both == 2 { a.wrapping_add(b) } else { 0 }
 }
