@@ -44,13 +44,13 @@ witness call_bad_need from fixture% "finish/borrows/call_bad_need.prvb" expect (
 witness call_gives from fixture% "finish/borrows/call_gives.prvb" expect none
 witness call_old from fixture% "finish/borrows/call_old.prvb" expect none
 
-witness keep_twice from fixture% "finish/borrows/keep_twice.prvb" expect (some (.gap "equality search"))
+witness keep_twice from fixture% "finish/equality/keep_twice.prvb" expect (some (.gap "equality search"))
 
-witness join_sibling from fixture% "finish/borrows/join_sibling.prvb" expect (some (.gap "equality search"))
+witness join_sibling from fixture% "finish/equality/join_sibling.prvb" expect (some (.gap "equality search"))
 
-witness loop_sibling from fixture% "finish/borrows/loop_sibling.prvb" expect (some (.gap "equality search"))
+witness loop_sibling from fixture% "finish/equality/loop_sibling.prvb" expect (some (.gap "equality search"))
 
-witness nested_write from fixture% "finish/borrows/nested_write.prvb" expect (some (.gap "equality search"))
+witness nested_write from fixture% "finish/equality/nested_write.prvb" expect (some (.gap "equality search"))
 
 witness return_write from fixture% "finish/borrows/return_write.prvb" expect none
 
