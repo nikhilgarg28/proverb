@@ -1783,6 +1783,22 @@ impl<'p> Fx<'_, 'p> {
             }
             return self.mark_static(op, part(usize::from(stored)), ret);
         }
+        if let c::Intrinsic::Mem {
+            op: c::MemOp::CellAt,
+        } = i
+        {
+            let ([Arg::Shared(place)], FnResult::Owned { ty }) = (args.as_slice(), ret) else {
+                return Err(unsupported("a cell's address without its place"));
+            };
+            let Ty::Ptr { target } = ty else {
+                return Err(unsupported("a cell's address of another type"));
+            };
+            return Ok(if self.rty(target)?.is_runtime() {
+                Value::Address(place.clone().field(0))
+            } else {
+                Value::EmptyPtr
+            });
+        }
         let operands = args
             .into_iter()
             .map(|a| match a {
@@ -1800,6 +1816,27 @@ impl<'p> Fx<'_, 'p> {
             let to = self.rty(block_pointer(ret)?)?;
             let to = self.type_id(to);
             return self.bare_block(ret, Value::PointerCast(p.clone(), to));
+        }
+        if let c::Intrinsic::Mem {
+            op: op @ (c::MemOp::CellNew | c::MemOp::CellInto),
+        } = i
+        {
+            let ([given], FnResult::Owned { ty }) = (ins, ret) else {
+                return Err(unsupported("a cell operation without its value"));
+            };
+            let rt = self.rty(ty)?;
+            if !rt.is_runtime() {
+                return Ok(Value::Use(Operand::Unit));
+            }
+            if op == c::MemOp::CellNew {
+                return Ok(Value::Struct(self.type_id(rt).0, operands));
+            }
+            let [o] = operands.as_slice() else {
+                return Err(unsupported("a cell operation without its value"));
+            };
+            let whole = Place::local(self.temp(self.rty(given)?));
+            self.emit(Stmt::Assign(whole.clone(), Value::Use(o.clone())));
+            return Ok(Value::Use(Operand::Read(whole.field(0))));
         }
         if let c::Intrinsic::Mem { op } = i {
             if op == c::MemOp::ReserveSystem {

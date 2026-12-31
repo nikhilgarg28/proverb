@@ -7852,7 +7852,7 @@ fn intrinsic_sig(
         closed: vec![],
         module: None,
     };
-    c::check::intrinsic_ok(i, &sig, &mut |_| false, None).then_some((name, sig))
+    c::check::intrinsic_ok(i, &sig, &mut |_| false, None, &|_| None).then_some((name, sig))
 }
 
 /// The Core name of a function's `i`th local, as [`local_names`] names it,
@@ -9951,6 +9951,9 @@ fn mem_intrinsic(item: &str) -> Option<c::MemOp> {
         "mem.static_mark" => c::MemOp::StaticMark,
         "mem.static_storage" => c::MemOp::StaticStorage,
         "mem.static_unmark" => c::MemOp::StaticUnmark,
+        "mem.cell_new" => c::MemOp::CellNew,
+        "mem.cell_into" => c::MemOp::CellInto,
+        "mem.cell_at" => c::MemOp::CellAt,
         "mem.via" | "mem.static_read" => c::MemOp::Via,
         "mem.static_get" => c::MemOp::StaticGet,
         "mem.via_mut" | "mem.static_write" => c::MemOp::ViaMut,

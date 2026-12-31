@@ -794,7 +794,10 @@ impl Fx<'_, '_> {
             Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => None,
             Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::Static { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
-            Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
+            // what lies in a cell gives no spare values (`cell.bytes`)
+            Ty::Named { name, .. }
+                if declared(&self.cx.p.structs, name).is_some_and(|d| d.cell.is_none()) =>
+            {
                 let word = u64::from(self.cx.target.pointer_width.bits() / 8);
                 if self.cx.declared_align(t).is_some_and(|n| n > word) {
                     None
@@ -1366,6 +1369,16 @@ impl Fx<'_, '_> {
             };
             return self.mark_static(op, mark.then(FULL), ret);
         }
+        if op == c::MemOp::CellAt {
+            let Some(CArg::Shr { p }) = args.first() else {
+                return Err(unsupported("a cell's address without its place"));
+            };
+            let PlaceL::Dyn(l, _) = self.place(p)? else {
+                return Err(unsupported("a cell of a known type"));
+            };
+            self.write_pointer(dest, Value::Use(Operand::Read(Place::local(l))))?;
+            return Ok(Value::Use(Operand::Unit));
+        }
         if op == c::MemOp::PtrCast {
             let ([t, u], [p]) = (types, args) else {
                 return Err(unsupported("invalid pointer cast"));
@@ -1435,6 +1448,14 @@ impl Fx<'_, '_> {
                 let src = self.dyn_source(v)?;
                 let p = self.ptr_arg(t, p)?;
                 self.emit(Stmt::CopyBytes(p, Operand::Read(Place::local(src)), size));
+            }
+            // a cell has the bytes of its content
+            (M::CellNew | M::CellInto, [CArg::Val { o }]) => {
+                let Some(d) = dest else {
+                    return Err(unsupported("a generic result with nowhere to go"));
+                };
+                let src = self.dyn_source(o)?;
+                self.emit(Stmt::CopyBytes(d, Operand::Read(Place::local(src)), size));
             }
             (M::Offset, [p, _, i]) => {
                 let base = self.ptr_arg(t, p)?;

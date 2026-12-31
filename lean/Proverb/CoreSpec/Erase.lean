@@ -1491,7 +1491,8 @@ structure Reg where
   tags : List (String × IType) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
-  /-- The `StaticMut`s among `structs`. -/
+  /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
+  and each content of a cell (`cell.holds`). -/
   shared : List String := []
   /-- The width of the target's `usize`. -/
   word : Nat := 64
@@ -1586,7 +1587,7 @@ partial def itype : RTy → RM (Option IType)
           return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
-        if (staticMutOf P ty).isSome then
+        if (staticMutOf P ty).isSome || (cellOf P ty).isSome then
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
         let mut fields := []
@@ -1781,7 +1782,8 @@ partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
     | .ptr _ | .static _ => pure (some (.bool true))
     | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
     | .named n _ _ _ =>
-      if P.structs.any (·.name == n) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
+      -- what lies in a cell gives no spare values (`cell.bytes`)
+      if P.structs.any (fun d => d.name == n && d.cell.isNone) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
         let fs ← liftM (structFields P t)
         solePointer (fs.map (·.2)) (Prod.fst <$> witness t)
       else pure none
@@ -3003,6 +3005,10 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     if i matches .mem .staticStorage then
       return ← bareBlock P ret (if stored then .address (part 0) else .emptyPtr)
     return ← markStatic P i (part (if stored then 1 else 0)) ret
+  if i matches .mem .cellAt then
+    let ([.shared place], .owned (.ptr t)) := (as, ret) | throwE (unsupported "a cell's address without its place")
+    if !(← liftE (rty P t)).isRuntime then return .emptyPtr
+    return .address { place with path := place.path ++ [.field 0] }
   if i matches .mem .enterInline then
     -- a place without bytes is not passed
     let some T := ins.head? | throwE (unsupported "a mem block operation without its place")
@@ -3017,6 +3023,16 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
     let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
     return ← bareBlock P ret (.pointerCast p (← liftM (typeOf P (← liftE (rty P ptr)))))
+  if i matches .mem .cellNew then
+    let .owned t := ret | throwE (unsupported "a cell without its type")
+    let rt ← liftE (rty P t)
+    return if rt.isRuntime then .struct rt.show os else .use .unit
+  if i matches .mem .cellInto then
+    let ([o], .owned t, some cell) := (os, ret, ins.head?) | return .use .unit
+    if !(← liftE (rty P t)).isRuntime then return .use .unit
+    let whole ← liftM (temp (← liftE (rty P cell)))
+    emit (.assign ⟨whole, []⟩ (.use o))
+    return .use (.read ⟨whole, [.field 0]⟩)
   if let .mem op := i then
     if op == .reserveSystem then
       let ([n, al], .owned (t@(.named _ [data@(.tuple parts _)] _ _))) := (os, ret)
@@ -3170,6 +3186,11 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
       return .use .unit
     let .whole path _ ← dynField P l S mark | throwE (unsupported "a static mut without its mark")
     return ← markStatic P (.mem op) (path.then (.payload 1 0)).ir ret
+  if op == .cellAt then
+    let [.shr p] := as | throwE (unsupported "a cell's address without its place")
+    let .dyn l _ ← place P p | throwE (unsupported "a cell of a known type")
+    writePointer P dest (.use (.read ⟨l, []⟩))
+    return .use .unit
   if op == .ptrCast then
     let ([T, U], [p]) := (types, as) | throwE (unsupported "invalid pointer cast")
     let src ← ptrArg P T p
@@ -3199,6 +3220,10 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
   | .store, p :: .val v :: _ => do
     let src ← dynSource P v
     emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
+  -- a cell has the bytes of its content
+  | .cellNew, [.val v] | .cellInto, [.val v] => do
+    let some d := dest | throwE (unsupported "a generic result with nowhere to go")
+    emit (.copyBytes d (.read ⟨← dynSource P v, []⟩) size)
   | .offset, [p, _, i] => do
     writePointer P dest (.offset (← ptr p) (← bytes i))
   | .copy, [s, d, n] => emit (.copyBytes (← ptr d) (← ptr s) (← bytes n))

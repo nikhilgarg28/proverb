@@ -3965,6 +3965,20 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
 
+/-- `T`, if `S` is the content of a cell that holds a `T` (`cell.primitive`). -/
+def cellOf (P : Program) (S : Ty) : Option Ty := do
+  let .named n [T] _ _ := S | none
+  let d ← P.structs.find? (·.name == n)
+  guard d.cell.isSome
+  pure T
+
+/-- The fields of a struct type at run time: those of `fieldsOf`, and what a
+cell hides. -/
+def storedOf (P : Program) (T : Ty) : Option (List (String × Ty)) :=
+  match cellOf P T with
+  | some content => some [(cellContent, content)]
+  | none => fieldsOf P T
+
 /-- `T`, if `S` is the union `Slot<T>` (`mem.slot`): a variant without a
 payload, then one with a `T`. -/
 def slotOf (P : Program) (S : Ty) : Option Ty := do
@@ -7406,7 +7420,7 @@ def Program.check (P : Program) : Chk Unit := do
       throw { decl := name, rule := "core.check.copy", detail := "a type parameter is both Copy and ?Discard" }
   for (name, sig) in P.fns do
     if let some i := sig.intrinsic then
-      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) do
+      unless intrinsicOk i sig (isPhantom { P with scope := sig.typeParams }) (staticMutOf P) (cellOf P) do
         throw { decl := name, rule := "core.check.prim", detail := "the signature is not the primitive operation's" }
       if (P.bodies.lookup name).isSome then
         throw { decl := name, rule := "core.check.prim", detail := "a primitive operation has a body" }

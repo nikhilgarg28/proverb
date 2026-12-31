@@ -9887,6 +9887,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `T`, if `t` is the content of a cell that holds a `T`
+    /// (`cell.primitive`, `Kernel.cellOf`).
+    pub fn cell_of(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let [content] = args.as_slice() else {
+            return None;
+        };
+        declared(&self.program.structs, name)?.cell.as_ref()?;
+        Some(content.clone())
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
     /// the static's key, a logical number, its storage, a `Slot<T>`, and the
     /// mark that says whether the storage is held, a `Slot<bool>`

@@ -6725,6 +6725,7 @@ fn mem_op_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::MemOp as M;
     let is_param = |t: &Ty, n: &str| matches!(t, Ty::Param { name } if name == n);
@@ -6843,6 +6844,19 @@ fn mem_op_ok(
         (M::StaticUnmark, [t], [(Mode::Shr, _), (Mode::Val, claim)]) => {
             static_mut.is_some_and(|s| is_param(s, t)) && unit && phantom(claim)
         }
+        (M::CellNew, [t], [(Mode::Val, v)]) => {
+            is_param(v, t)
+                && matches!(&sig.ret, FnResult::Owned { ty }
+                    if cell(ty).is_some_and(|c| is_param(&c, t)))
+        }
+        (M::CellInto, [t], [(Mode::Val, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if is_param(ty, t))
+        }
+        (M::CellAt, [t], [(Mode::Shr, c)]) => {
+            cell(c).is_some_and(|c| is_param(&c, t))
+                && matches!(&sig.ret, FnResult::Owned { ty } if ptr(ty, t))
+        }
         (M::FreshEmpty, [], []) => {
             matches!(&sig.ret, FnResult::Owned { ty } if block(ty, phantom))
         }
@@ -6940,11 +6954,12 @@ pub fn intrinsic_ok(
     sig: &FnSig,
     phantom: &mut dyn FnMut(&Ty) -> bool,
     static_mut: Option<&Ty>,
+    cell: &dyn Fn(&Ty) -> Option<Ty>,
 ) -> bool {
     use super::{ArithOp as A, BitsOp as B, BytesOp, Intrinsic as I, Len, OpMode};
     // A memory operation (`mach.model`) is checked for its runtime shape.
     if let I::Mem { op } = i {
-        return mem_op_ok(op, sig, phantom, static_mut);
+        return mem_op_ok(op, sig, phantom, static_mut, cell);
     }
     if let I::Atomic { op } = i {
         return atomic_ok(op, sig, phantom);
@@ -9927,7 +9942,9 @@ fn primitive_ok(
     }
     let under = k.scoped(sig.type_params.clone());
     let static_mut = (sig.params.first()).and_then(|q| under.static_mut_of(st, &q.1.1));
-    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref()) {
+    if !intrinsic_ok(i, sig, &mut |t| under.phantom(st, t), static_mut.as_ref(), &|t| {
+        under.cell_of(t)
+    }) {
         return fail("the signature is not the primitive operation's");
     }
     if i.proved() {

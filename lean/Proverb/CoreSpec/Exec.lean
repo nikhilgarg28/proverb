@@ -393,7 +393,8 @@ since they never leave the type and their wrapped result is exact. It
 has no `gives`: what it gives is its result's definition (`Kernel.primValue`),
 not a statement taken on trust. -/
 def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
-    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none)
+    (cell : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   let ptr (T : String) : CTy Tm LT → Bool
     | .ptr (.param a) => a == T
     | _ => false
@@ -484,6 +485,12 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     ptr T p && phantom claim && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .viaMut, T :: _, [(.val, p), (.mut, claim)] =>
     ptr T p && phantom claim && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
+  | .cellNew, [T], [(.val, v)] =>
+    isParam T v && (match sig.ret with | .owned r => (cell r).any (isParam T) | _ => false)
+  | .cellInto, [T], [(.val, c)] =>
+    (cell c).any (isParam T) && (match sig.ret with | .owned r => isParam T r | _ => false)
+  | .cellAt, [T], [(.shr, c)] =>
+    (cell c).any (isParam T) && (match sig.ret with | .owned q => ptr T q | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
     isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
@@ -526,10 +533,11 @@ def atomicOk (op : AtomicOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool) 
     | _, _ => false)
 
 def intrinsicOk (i : Intrinsic) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool := fun _ => false)
-    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
+    (staticMut : CTy Tm LT → Option (CTy Tm LT) := fun _ => none)
+    (cell : CTy Tm LT → Option (CTy Tm LT) := fun _ => none) : Bool :=
   -- A memory operation (`mach.model`) is checked for its runtime shape; its
   -- contract is its declaration's.
-  if let .mem op := i then memOpOk op sig phantom staticMut else
+  if let .mem op := i then memOpOk op sig phantom staticMut cell else
   if let .atomic op := i then atomicOk op sig phantom else
   let proofs (m : OpMode) := if m == .proved then 1 else 0
   let result (m : OpMode) (a r : CTy Tm LT) : Bool :=
