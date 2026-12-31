@@ -1,0 +1,139 @@
+//~ exit 42
+// A `match` in logic may give a value of a type parameter that takes types of
+// any level (`core.kernel.level`): on a snapshot, on a type that contains
+// itself, and on a logical type nested in another.
+use foundation::typed::{Rec, rec_of};
+use std::logical::{List, Snap};
+use std::boxed::Box;
+
+#[derive(!Discard)]
+struct Node {
+    value: u32,
+    next: Option<Box<Node, Malloc>>,
+}
+
+#[derive(!Discard)]
+enum Chain {
+    End,
+    More(u32, Box<Chain, Malloc>),
+}
+
+#[derive(Logical)]
+enum Tree {
+    Leaf,
+    Node(List<Tree>),
+}
+
+logic fn of_option<T: Logical + Copy>(n: Snap<Option<u32>>, a: T, b: T) -> T {
+    match n {
+        None => a,
+        Some(_) => b,
+    }
+}
+
+logic fn of_node<T: Logical + Copy>(n: Snap<Node>, a: T, b: T) -> T {
+    match n.next {
+        None => a,
+        Some(_) => b,
+    }
+}
+
+open logic fn of_chain<T: Logical + Copy>(n: Snap<Chain>, a: T, b: T) -> T {
+    match n {
+        Chain::End => a,
+        Chain::More(_, _) => b,
+    }
+}
+
+open logic fn of_tree<T: Logical + Copy>(n: Tree, a: T, b: T) -> T {
+    match n {
+        Tree::Leaf => a,
+        Tree::Node(_) => b,
+    }
+}
+
+logic fn as_list<T: Logical + Copy>(n: Snap<Chain>, a: T) -> List<T> {
+    match n {
+        Chain::End => List::Nil,
+        Chain::More(_, _) => List::Cons(a, List::Nil),
+    }
+}
+
+// What the kernel computes for a constructor, at any level.
+logic fn leaf<T: Logical + Copy>(a: T, b: T) -> @(of_tree<T>(Tree::Leaf, a, b) === a) {
+    _
+}
+
+logic fn end<T: Logical + Copy>(a: T, b: T) -> @(of_chain<T>(Chain::End, a, b) === a) {
+    _
+}
+
+// The same functions at an ordinary type and at one of a higher level.
+logic fn number(n: Snap<Chain>) -> Nat {
+    of_chain<Nat>(n, 1, 2)
+}
+
+logic fn record(n: Snap<Chain>, r: Rec, v: Snap<u32>) -> Rec {
+    of_chain<Rec>(n, r, rec_of<u32>(v, true))
+}
+
+logic fn record_of_tree(r: Rec, q: Rec) -> @(of_tree<Rec>(Tree::Leaf, r, q) === r) {
+    leaf<Rec>(r, q)
+}
+
+// In a statement, and as a trait's own function, used at the type an
+// implementation gives.
+logic fn stated<T: Logical + Copy>(
+    n: Snap<Chain>,
+    a: T,
+    h: @(
+        (
+            match n {
+                Chain::End => a,
+                Chain::More(_, _) => a,
+            }
+        )
+            === a
+    ),
+) -> @(
+    (
+        match n {
+            Chain::End => a,
+            Chain::More(_, _) => a,
+        }
+    )
+        === a
+) {
+    h
+}
+
+trait Pick {
+    type A: Logical + Copy;
+
+    logic fn or(n: Snap<Chain>, a: Self::A, b: Self::A) -> Self::A {
+        match n {
+            Chain::End => a,
+            Chain::More(_, _) => b,
+        }
+    }
+}
+
+impl Pick for u32 {
+    type A = Nat;
+}
+
+impl Pick for bool {
+    type A = Rec;
+}
+
+logic fn or_number(n: Snap<Chain>) -> Nat {
+    <u32 as Pick>::or(n, 1, 2)
+}
+
+logic fn or_record(n: Snap<Chain>, r: Rec, q: Rec) -> Rec {
+    <bool as Pick>::or(n, r, q)
+}
+
+fn main() -> u32 {
+    42
+}

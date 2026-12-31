@@ -27,6 +27,11 @@ unsafe extern "C" {
     fn __umodti3(a: u128, b: u128) -> u128;
     fn __modti3(a: i128, b: i128) -> i128;
 }
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn __ulock_wait(operation: u32, at: *mut libc::c_void, old: u64, timeout: u32) -> i32;
+    fn __ulock_wake(operation: u32, at: *mut libc::c_void, value: u64) -> i32;
+}
 
 /// Where the runtime of compiled code is in this process, with this way to
 /// end it.
@@ -42,7 +47,12 @@ pub(super) fn runtime(abort: extern "C" fn(u64) -> !) -> [u64; RUNTIME.len()] {
         "malloc" => libc::malloc as *const () as u64,
         "aligned_alloc" => libc::aligned_alloc as *const () as u64,
         "free" => libc::free as *const () as u64,
+        #[cfg(target_os = "linux")]
         "syscall" => libc::syscall as *const () as u64,
+        #[cfg(target_os = "macos")]
+        "__ulock_wait" => __ulock_wait as *const () as u64,
+        #[cfg(target_os = "macos")]
+        "__ulock_wake" => __ulock_wake as *const () as u64,
         "__udivti3" => __udivti3 as *const () as u64,
         "__divti3" => __divti3 as *const () as u64,
         "__umodti3" => __umodti3 as *const () as u64,

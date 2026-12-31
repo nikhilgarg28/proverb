@@ -62,7 +62,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       BodyValid K rules w p names s (.bind x (.applied f arg) next)
         (.bindCall y ty {target := f, before := s.flow, after := v.after} v.op plan)
   | elements :
-      Build.Yields (indexedCall rules w s p f (TypingCandidate.name names x)
+      Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
         (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
       BodyValid K rules w (p ++ ".next") names
         {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
@@ -78,7 +78,7 @@ def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
   ValidWith K (sourceRules K) p plan
 
 def Direct : Atom → Prop
-  | .applied .. => False
+  | .applied .. | .callValue .. => False
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
@@ -285,6 +285,23 @@ theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
       intro e _
       simp [path,RPlace.prefixOf,RPlace.push]
     exact unmergedWrite (by intros; rfl) noPayload ⟨x,_,.moved,rfl,found,.here,rfl⟩
+omit [DecidableEq T] [DecidableEq L] in
+private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
+    (table : List (String × CTy T L)) (h : table.lookup f = some ty) :
+    (table.map (fun (name,t) => (name,t,Content.whole (LT := L) (K.part old (.field name))))).lookup f =
+      some (ty,.whole (K.part old (.field f))) := by
+  induction table with
+  | nil => simp at h
+  | cons field rest ih =>
+    obtain ⟨name,t⟩ := field
+    by_cases eq : name = f
+    · subst name
+      simp at h
+      simp [h]
+    · have ne : f ≠ name := Ne.symm eq
+      have test : (f == name) = false := beq_eq_false_iff_ne.mpr ne
+      simpa [List.lookup_cons,test] using ih (by simpa [List.lookup_cons,test] using h)
+
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
 theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
@@ -294,13 +311,7 @@ theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
     (copyable : w.copies (ty.core : CTy T L) = true) (noHolds : s.flow.holds = [])
     (accepted : Build.Yields (select K (sourceRules K) w s p (.field x f)) v) :
     OperandOk K (declarations K w) s.flow v.op v.ty v.value v.after := by
-  simp only [select] at accepted
-  obtain ⟨⟨owner,access,snapshot⟩,found,accepted⟩ := Build.stage_accept accepted
-  have same : Build.Yields (whole (sourceRules K) w s p x) (rootTy,m,value) := by
-    simp [whole,root]
-    rfl
-  cases Work.Outcome.accept.inj (found.symm.trans same)
-  simp only [fields,fieldTy] at accepted
+  simp only [select,root,openFields,fields,Option.map_some,lookupOpened K value f table fieldTy] at accepted
   change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
   obtain ⟨answers,site,got⟩ := RuleSite.accepted_site accepted
   have registered : (typesStruct : Rule (SourceInput T L) (SourceAnswer T L)) ∈ sourceRules K := by
@@ -340,6 +351,10 @@ inductive CleanupValid (K : Logic T L) (p : String) :
       name ∉ live → CleanupValid K p live cs rest tail →
       CleanupValid K p live (.drop ⟨.loc x,[]⟩ c::cs) rest
         (unitCall c.target name [.val (.move (.loc chosen))] [] [] tail)
+  | dropField : Build.Yields (dropFieldPlace K p x f c.before) (chosen,field) →
+      name ∉ live → CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.drop ⟨.loc x,[.field f]⟩ c::cs) rest
+        (unitCall c.target name [.val (.move (.field (.loc chosen) field))] [] [] tail)
   | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
       CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
@@ -430,7 +445,23 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
       | stat => cases accepted
       | loc x =>
         cases fields with
-        | cons => cases accepted
+        | cons projection fields =>
+          cases fields with
+          | cons => cases projection <;> cases accepted
+          | nil =>
+            cases projection with
+            | field f =>
+              simp only [closeAt] at accepted
+              obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted
+              obtain ⟨⟨place,fld⟩,picked,h⟩ := Build.stage_accept h
+              obtain ⟨op,oper,h⟩ := Build.stage_accept h
+              cases operand_same oper
+              let name := freshSlot (live ++ selected.before.names) "$tmp"
+              change Work.Outcome.accept (unitCall selected.target name
+                [.val (.move (.field (.loc place) fld))] [] [] tail) = Work.Outcome.accept out at h
+              cases h
+              exact .dropField picked (fun mem => freshSlot_fresh _ _ (List.mem_append_left _ mem)) (ih cleaned)
+            | _ => cases accepted
         | nil =>
           simp only [closeAt] at accepted
           obtain ⟨tail,cleaned,h⟩ := Build.stage_accept accepted

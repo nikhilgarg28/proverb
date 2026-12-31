@@ -17,8 +17,9 @@
 //! that mention the type), possibly under function arguments that do not mention it.
 //! A nested occurrence `I Ds` is an auxiliary type of the block, its
 //! constructors `I`'s at `Ds`, found in order of first occurrence and
-//! checked the same way (Lean 4's kernel, `core.decl.inductive`): the
-//! block's recursors `T.rec`, `T.rec_1`, .. take one motive per block type
+//! checked the same way (Lean 4's kernel, `core.decl.inductive`). With `I`
+//! come the types declared together with it, at `Ds` too and in their own
+//! order (`core.decl.inductive.group`). The block's recursors `T.rec`, `T.rec_1`, .. take one motive per block type
 //! and one minor premise per constructor of the block, and an auxiliary
 //! type stays written as `I Ds` with `I`'s own constructors.
 //!
@@ -36,7 +37,7 @@ use super::memo::Reach;
 use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
 use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
-use proverb_store::terms::{Ids, Sym};
+use proverb_store::terms::{Ids, List, Sym};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -184,7 +185,7 @@ struct Block {
     /// The declared types, block types 0, 1, .. .
     own: Vec<Own>,
     /// The auxiliary types, the block types after those, in order of first
-    /// occurrence; `T.rec_k`, for the first declared type `T`, is the
+    /// occurrence, each with the group it was declared in; `T.rec_k`, for the first declared type `T`, is the
     /// recursor of the `k`th.
     aux: Vec<Aux>,
 }
@@ -813,8 +814,9 @@ impl Kernel {
 
     /// The declared types' constructors and the auxiliary types of their
     /// nested occurrences, each checked: a declared type's constructors are
-    /// checked as written, and each nested occurrence `I Ds` adds `I`'s
-    /// constructors at `Ds`, whose fields are classified the same way.
+    /// checked as written, and each nested occurrence `I Ds` adds the types
+    /// of `I`'s group at `Ds`, whose constructors' fields are classified the
+    /// same way.
     fn admit_block(
         &mut self,
         types: &[&Inductive],
@@ -843,7 +845,7 @@ impl Kernel {
             });
         }
         // The block's types, classified in order; a nested occurrence adds
-        // a type at the end.
+        // types at the end.
         for c in own.iter_mut().flat_map(|t| &mut t.ctors) {
             c.recursive = self.classify(&mut making, &c.name, &c.fields)?;
         }
@@ -990,35 +992,32 @@ impl Kernel {
             let k = match making.aux.iter().position(|x| x.major == major) {
                 Some(k) => k,
                 None => {
-                    if making.aux.len() == MAX_AUX {
+                    // The whole group that the type was declared in comes in,
+                    // so a member at `ds` is there only if all are.
+                    let first_new = making.aux.len();
+                    let group = nested.as_ref().map_or(1, |a| a.block.own.len());
+                    if first_new + group > MAX_AUX {
                         return Err(format!("{first} nests more than {MAX_AUX} types in itself"));
                     }
-                    let mut ctors = vec![];
-                    if nested.is_none() {
-                        ctors.push(self.pair_ctor(ds[0], ds[1])?);
-                    }
-                    for x in nested.iter().flat_map(|a| a.ctors()) {
-                        // each field under the parameters, and the fields
-                        // before it
-                        let mut fields = vec![];
-                        for (r, &f) in x.fields.iter().enumerate() {
-                            let f = self.at_levels(f, levels)?;
-                            fields.push(self.instantiate_under(f, &ds, r as u32)?);
+                    match &nested {
+                        None => {
+                            let pair = self.pair_ctor(ds[0], ds[1])?;
+                            making.aux.push(Aux {
+                                major,
+                                args: ds,
+                                ctors: vec![pair],
+                                levels: self.levels(levels),
+                            });
+                            first_new
                         }
-                        ctors.push(AdmittedCtor {
-                            name: x.name.clone(),
-                            fields,
-                            recursive: vec![],
-                            at: vec![],
-                        });
+                        Some(a) => {
+                            for t in &a.block.own {
+                                let aux = self.nested_type(t, levels, &ds)?;
+                                making.aux.push(aux);
+                            }
+                            first_new + a.at as usize
+                        }
                     }
-                    making.aux.push(Aux {
-                        major,
-                        args: ds,
-                        ctors,
-                        levels: self.levels(levels),
-                    });
-                    making.aux.len() - 1
                 }
             };
             out.push(Some(Recursive {
@@ -1028,6 +1027,34 @@ impl Kernel {
             }));
         }
         Ok(out)
+    }
+
+    /// The admitted type `t` at `levels` and the arguments `ds`, as an
+    /// auxiliary type whose fields are not classified yet.
+    fn nested_type(&mut self, t: &Own, levels: List, ds: &[Id]) -> Result<Aux> {
+        let name = self.sym(&t.name);
+        let head = self.constant_at(name, levels);
+        let mut ctors = vec![];
+        for x in &t.ctors {
+            // each field under the parameters, and the fields before it
+            let mut fields = vec![];
+            for (r, &f) in x.fields.iter().enumerate() {
+                let f = self.at_levels(f, levels)?;
+                fields.push(self.instantiate_under(f, ds, r as u32)?);
+            }
+            ctors.push(AdmittedCtor {
+                name: x.name.clone(),
+                fields,
+                recursive: vec![],
+                at: vec![],
+            });
+        }
+        Ok(Aux {
+            major: self.apps(head, ds),
+            args: ds.to_vec(),
+            ctors,
+            levels: self.levels(levels),
+        })
     }
 
     /// `PSigma.mk` at the parameters `a` and `b`, as a constructor of the
@@ -1682,6 +1709,61 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.contains("unknown logical constant List"), "{e}");
+    }
+
+    /// A type that nests in one of two types declared together takes both into
+    /// its block, side by side and in their own order, as in Lean 4. It does
+    /// so whichever it holds, also where the one doesn't contain the other.
+    #[test]
+    fn a_nested_type_brings_its_group() {
+        let list = |t: Term| app(constant("List", vec![]), t);
+        let type_ = |level: u32| Term::Sort {
+            level: level.into(),
+        };
+        let group = vec!["Dir".to_string(), "Entry".to_string()];
+        // `Dir<T> { mk(List<Entry<T>>) }` and `Entry<T> { mk(back) }`
+        let container = |name: &str, field: Term| Inductive {
+            level_params: 0,
+            group: group.clone(),
+            name: name.into(),
+            params: 1,
+            r#type: pi(type_(1), type_(1)).into(),
+            after: None,
+            ctors: vec![ctor(
+                &format!("{name}.mk"),
+                pi(type_(1), pi(field, app(constant(name, vec![]), bound(1)))),
+            )],
+        };
+        let of = |t: &str, x: Term| app(constant(t, vec![]), x);
+        let t = || constant("T", vec![]);
+        let (dirs, entries) = (|| list(of("Dir", t())), || list(of("Entry", t())));
+        let both = || [of("Dir", t()), of("Entry", t())];
+        // what `Entry` holds, what `T` holds a list of, and the lists in the
+        // block before and after the two
+        for (back, held, before, after) in [
+            (list(of("Dir", bound(0))), "Dir", dirs(), vec![entries()]),
+            (list(of("Dir", bound(0))), "Entry", entries(), vec![dirs()]),
+            (bound(0), "Dir", dirs(), vec![entries()]),
+            (bound(0), "Entry", entries(), vec![]),
+        ] {
+            let mut k = Kernel::default();
+            k.admit_inductives(&[list_inductive()]).unwrap();
+            k.admit_inductives(&[
+                container("Dir", list(of("Entry", bound(0)))),
+                container("Entry", back),
+            ])
+            .unwrap();
+            k.admit_inductives(&[tree_over(list(of(held, t())))])
+                .unwrap();
+            let block = Arc::clone(&k.inductives["T"].block);
+            let found: Vec<Id> = block.aux.iter().map(|a| a.major).collect();
+            let expected = [before].into_iter().chain(both()).chain(after);
+            let expected: Vec<Id> = expected.map(|t| k.input(&t).unwrap()).collect();
+            assert_eq!(found, expected, "{held}");
+            // `T.leaf`, `T.node`, two for each kind of list, one each for the
+            // two types
+            assert_eq!(block.all_ctors() as usize, 2 + 2 * (expected.len() - 2) + 2);
+        }
     }
 
     /// `PSigma (_ : first), second`, with `second` under the first component.
