@@ -10017,6 +10017,7 @@ enum Frame {
         p: c::Place,
         v: String,
         proof: c::Tm,
+        h: String,
     },
     /// Move a union whose variant is fixed into its payload's locals
     /// (`core.check.select`, by value).
@@ -10314,8 +10315,15 @@ fn close(frames: Vec<(t::NodeId, Frame)>, tail: Closed) -> Closed {
                 Frame::Clear { p } => (c::Stmt::Clear { p, rest }, vec![], chain),
                 Frame::Unpack { p } => (c::Stmt::Unpack { p, rest }, vec![], chain),
                 Frame::Bind { x, p } => (c::Stmt::Bind { x, p, rest }, vec![], chain),
-                Frame::Select { p, v, proof } => {
-                    (c::Stmt::Select { p, v, proof, rest }, vec![], chain)
+                Frame::Select { p, v, proof, h } => {
+                    let select = c::Stmt::Select {
+                        p,
+                        v,
+                        proof,
+                        h,
+                        rest,
+                    };
+                    (select, vec![], chain)
                 }
                 Frame::SelectVal {
                     o,
@@ -22713,10 +22721,12 @@ impl<'a> Body<'a> {
                 x: binds[i].clone(),
             })?
         } else {
+            let h = self.fresh("h");
             self.push(Frame::Select {
                 p: col.place.clone(),
                 v: v.clone(),
                 proof,
+                h,
             });
             self.specialize(&rows, col, &v, n, |i| payload_place(&col.place, &v, i))?
         };
