@@ -3,6 +3,7 @@
 //! can bring descriptors. How many words comes first, as not every system keeps
 //! messages apart.
 use super::process;
+use crate::link::RUNTIME;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     net::*,
@@ -46,8 +47,8 @@ fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "unexpected message")
 }
 
-/// With their number.
-const MOST_WORDS: usize = 17;
+/// Those that bring where the runtime is, with their number.
+const MOST_WORDS: usize = 2 + RUNTIME.len();
 const MOST_FDS: usize = 3;
 
 /// One end of a connection. Packets of several threads do not mix.

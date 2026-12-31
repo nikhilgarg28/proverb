@@ -17,7 +17,7 @@ use cranelift_module::{
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use layout::Layout;
-use proverb_codegen::{Binding, Options, Prepared, Reference, Result, c_call::Convention};
+use proverb_codegen::{Binding, Options, Prepared, Reference, Result, c_call::Convention, wait};
 use proverb_erase::{Linkage, Program, Stmt, Type, TypeId, map_items};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
@@ -107,8 +107,9 @@ struct Shared<'a> {
     /// Of the C library, where a body here takes or returns system memory.
     aligned_alloc: Option<Decl>,
     free: Option<Decl>,
-    /// The C library's way to call the system, for waits.
-    syscall: Option<Decl>,
+    convention: Convention,
+    /// Of the C library, for waits: what `wait::call` names.
+    waits: BTreeMap<&'static str, Decl>,
     /// Writes a message to `stderr`. A unit reports it to its host instead.
     fputs: Option<Decl>,
     abort: Decl,
@@ -860,11 +861,19 @@ fn emit_input(
         true => Some(imported(&mut module, "free", &[I64], None)?),
         false => None,
     };
-    let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
-    let syscall = match statements().any(waits) {
-        true => Some(imported(&mut module, "syscall", &[I64; 5], Some(I64))?),
-        false => None,
-    };
+    let mut waits = BTreeMap::new();
+    for s in statements() {
+        let step = match s {
+            Stmt::Wait(..) => wait::Step::Wait,
+            Stmt::Wake { all, .. } => wait::Step::Wake { all: *all },
+            _ => continue,
+        };
+        let call = wait::call(convention, step);
+        if let Entry::Vacant(new) = waits.entry(call.function) {
+            let args = vec![I64; call.args.len()];
+            new.insert(imported(&mut module, call.function, &args, None)?);
+        }
+    }
     let mut imports = HashMap::new();
     for &id in &function_ids {
         let f = &p.functions[id];
@@ -1058,7 +1067,8 @@ fn emit_input(
         imports: &imports,
         aligned_alloc,
         free,
-        syscall,
+        convention,
+        waits,
         fputs,
         abort,
         wide_div_rem,

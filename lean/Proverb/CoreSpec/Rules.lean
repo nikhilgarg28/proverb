@@ -404,9 +404,9 @@ def anyAt (Cs : List (CTy Tm LT)) (ts : List Tm) (body : CTy Tm LT) : CTy Tm LT 
   body.instAny 0 Cs (fun d => K.substTm (σ d)) (fun d => K.subst (σ d))
 
 /-- The bounds of a binder at the witnesses given. -/
-def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT))) :
+def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT) × List (String × CTy Tm LT))) :
     List (Bound Tm LT) :=
-  bs.map fun b => { trait := b.1, args := b.2.map (anyAt K Cs ts) }
+  bs.map fun b => { trait := b.1, args := b.2.1.map (anyAt K Cs ts), bindings := b.2.2.map fun (n,t) => (n, anyAt K Cs ts t) }
 
 /-- `core.any.witness` for a type witness `C` of a construction of type
 `T`: exactly a name bound by an enclosing `open`, whose open names (those
@@ -430,7 +430,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -615,7 +615,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       -- one piece of evidence for each bound of each binder, proving it
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
-        D.proves S.logic p.2 p.1.1 p.1.2) →
+        D.proves S.logic p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
       (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
@@ -1082,8 +1082,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Writes K D S rp
         (.anyOpen m t (anyAt K (names.map CTy.param) (lnames.map K.var) body) (.whole (K.var e)))
         S1 →
-      Checks J (openedState K (S1.addLogic [(e, K.snap (anyAt K (names.map CTy.param)
-        (lnames.map K.var) body))]) T binders ls names lnames) s →
+      Checks J ((openedState K S1 T binders ls names lnames).addLogic
+        [(e, K.snap (anyAt K (names.map CTy.param) (lnames.map K.var) body))]) s →
       Checks J S (.openAny p T names lnames s)
   /-- `core.any.close`: the payload is whole and no hold is on it; the place
   is whole again, at its content at the `open` after read access and at a
