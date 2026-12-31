@@ -200,3 +200,8 @@ normal case for const parameters.
 The core, its model and the elaborator let a law name a value's model and a const parameter. Supertraits' laws are looked up by the arguments too, so
 `T: Paged<4> + Paged<8>` works. std has `Structural` for the integers, `char`, `bool` and `()`, and its derive works for structs and enums. A type with a
 model written by hand gets P0261. `Structural` for tuples waits until logic can read a tuple's snapshot, and for arrays, slices and `str` until they have `Eq`.
+
+### 2026-12-31, tuples, arrays and slices
+
+`==`, `Eq` and `Structural` cover arrays and slices, and `Structural` covers tuples of up to 12 components. `str` still has none of them, since a text's
+bytes can't be read yet (`text.bytes`).

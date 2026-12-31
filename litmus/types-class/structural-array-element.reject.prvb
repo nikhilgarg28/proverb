@@ -1,0 +1,10 @@
+//~ question: Is an array `Structural` when its element type isn't?
+//~ spec: types.class.structural
+
+struct Plain { x: u32 }
+
+fn same<T: ?Discard + Structural>(a: &T, b: &T) -> bool { a == b }
+
+fn check(a: &[Plain; 2]) -> bool {
+    same(&a, &a) //~ error[P0225]: `[Plain; 2]` does not satisfy `Structural`
+}

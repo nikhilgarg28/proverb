@@ -211,7 +211,7 @@ fn logical_tuples(root: &Path) -> Result<String, String> {
          // Logical equivalence and equality for `()` and for tuples of 1 to 12\n\
          // components (`gen.std.tuple-impl`, RFC 0064): componentwise.\n\
          \n\
-         use foundation::cmp::{PartialEq, Eq};\n\
+         use foundation::cmp::{PartialEq, Eq, Structural};\n\
          use foundation::logical;\n\
          use foundation::logical::{DecidableEq, ModelOf, PartialEquiv};\n\
          use foundation::proof::Goal;\n\
@@ -569,6 +569,8 @@ fn tuple_impls(n: usize) -> (String, String, String) {
     });
     let refl = whole(&[], "a", "a", &|i| format!("A{i}::refl(a.{i})"));
     let partial = lex("partial_cmp", "Some(Ordering::Equal)");
+    // the tuple of a tuple's components
+    let again = |x: &str| tuple(&names(&format!("{x}.")));
     let model = tuple(&(0..n).map(|i| format!("ModelOf<A{i}>")).collect::<Vec<_>>());
     // the relation and its laws (`gen.std.logical.laws`): equivalence,
     // reflexivity and exactness, componentwise
@@ -609,14 +611,6 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         } else {
             // each component's law, then the tuple of the components, which
             // is the tuple by the kernel's record eta (`gen.std.exact-equiv`)
-            let tuple = |x: &str| {
-                let xs: Vec<String> = (0..n).map(|i| format!("{x}.{i}")).collect();
-                if n == 1 {
-                    format!("({},)", xs[0])
-                } else {
-                    format!("({})", xs.join(", "))
-                }
-            };
             format!(
                 "{}{}{}        let g: @({} === {}) = _;\n        g\n",
                 opened("h", "a", "b"),
@@ -624,8 +618,8 @@ fn tuple_impls(n: usize) -> (String, String, String) {
                 (0..n)
                     .map(|i| format!("        let e{i} = A{i}::exact(a.{i}, b.{i}, h_{i});\n"))
                     .collect::<String>(),
-                tuple("a"),
-                tuple("b")
+                again("a"),
+                again("b")
             )
         },
     );
@@ -661,7 +655,52 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         po_body = body(partial, "&self", "&other"),
         o_body = in_place("cmp", "compare", "Ordering::Equal"),
     );
-    (logical, equality, order)
+    // `Structural`: the components' own laws, from equal models to the same
+    // snapshot. That of `()` is written beside the trait.
+    let model_of = |a: &str, x: &str| format!("<{a} as Model>::model({x})");
+    let equal = |i: usize| {
+        let a = format!("A{i}");
+        let side = |x: &str| model_of(&a, &format!("{x}.{i}"));
+        format!("{} == {}", side("a"), side("b"))
+    };
+    let both = |n: usize| (0..n).map(equal).collect::<Vec<_>>().join(" && ");
+    let mut taken = String::new();
+    for i in (0..n).rev() {
+        taken.push_str(&match i {
+            0 => format!("        let h_0: @({}) = h1;\n", equal(0)),
+            _ => format!(
+                "        let h_{i}: @({}) = last(h{});\n        let h{i}: @({}) = init(h{});\n",
+                equal(i),
+                i + 1,
+                both(i),
+                i + 1
+            ),
+        });
+    }
+    let each: String = (0..n)
+        .map(|i| {
+            format!(
+                "        let e{i}: @(a.{i} === b.{i}) = A{i}::identical(a.{i}, b.{i}, h_{i});\n"
+            )
+        })
+        .collect();
+    let (a, b) = (model_of("Self", "a"), model_of("Self", "b"));
+    let structural = match n {
+        0 => String::new(),
+        _ => format!(
+            "\n{}\n\
+             \x20   logic fn identical(a: Snap<Self>, b: Snap<Self>, h: @({a} == {b})) -> @(a === b) {{\n\
+             \x20       let h_open: @(unfold!(<ModelOf<Self> as logical::PartialEquiv>::equiv({a}, {b}))) = h;\n\
+             \x20       let h{n}: @({}) = h_open;\n{taken}{each}\
+             \x20       let g: @({} === {}) = _;\n        g\n    }}\n\
+             }}\n",
+            head("Structural", "Structural"),
+            both(n),
+            again("a"),
+            again("b"),
+        ),
+    };
+    (logical, equality + &structural, order)
 }
 
 /// `<stem>.prvb` from `<stem>.template`: the head, then the part after

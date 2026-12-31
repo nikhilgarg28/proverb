@@ -11266,6 +11266,22 @@ impl Types<'_> {
                     t_::slice_list(width, e, t_::bound(0)),
                 )
             }
+            (None, Some(item)) if item == "array.snapshots" => {
+                let Some((list, range)) = domains.first().and_then(super::trees::bounded_list)
+                else {
+                    return unsupported(node, "an array's elements without its type");
+                };
+                t_::lam(
+                    domains[0].clone(),
+                    super::trees::list_of(list, range, t_::bound(0)),
+                )
+            }
+            (None, Some(item)) if item == "array.same" || item == "slice.same" => {
+                match domains.first().and_then(super::trees::same_lists) {
+                    Some(value) => value,
+                    None => return unsupported(node, "equal elements without their type"),
+                }
+            }
             (None, Some(item)) => match logic_lang_item(item) {
                 // a layout at the target's largest size of a value,
                 // `isize::MAX` (`mach.value`, layout-bound-by-target)

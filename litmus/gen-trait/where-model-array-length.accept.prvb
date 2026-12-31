@@ -1,0 +1,15 @@
+//~ question: May a trait with a condition on the model and no functions be implemented for arrays of every length?
+//~ spec: gen.impl.conditional, types.logical.model
+
+use std::logical::{ModelOf, PartialEquiv};
+
+trait Compared where ModelOf<Self>: PartialEquiv {}
+
+impl<T: PartialEq, const N: usize> Compared for [T; N] {}
+
+fn takes<T: ?Discard + Compared>(a: &T) {}
+
+fn check() {
+    let a = [1u8, 2u8];
+    takes(&a);
+}

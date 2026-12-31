@@ -6540,6 +6540,14 @@ partial def fieldOf (n : Nat) : B Ty := do
 
 /-- The field `name`, written at `tok`, of a type. -/
 partial def fieldAt (rt : Ty) (name : String) (tok : Nat) : B Ty := do
+  -- a component of a tuple's snapshot is the component's snapshot
+  if let .snap r ← shallow (← resolvedType rt) then
+    if let .tuple ts ← shallow r then
+      match name.toNat? >>= (ts[·]?) with
+      | some t => return ← partModel (some .snap) t
+      | none =>
+        report "P0203" tok
+        return .error
   -- a field of a structural model is the field's model
   let view ← modelView rt
   let rt ← match view with

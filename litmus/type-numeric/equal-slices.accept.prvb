@@ -1,0 +1,14 @@
+//~ question: Does `==` on two slices compare their lengths and their elements?
+//~ spec: gen.std.equality
+
+fn same(a: &[u32], b: &[u32]) -> (r: bool) gives(@(r <==> a == b)) {
+    a == b
+}
+
+fn check() -> bool {
+    let a = [1u32, 2u32, 3u32];
+    let b = [1u32, 2u32, 4u32];
+    same(&a[..], &a[..]) && !same(&a[..], &b[..]) && !same(&a[..], &a[..2])
+}
+
+//~ run: check() => true

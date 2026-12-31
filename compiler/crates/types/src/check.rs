@@ -14743,6 +14743,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some((id, l, view)) => (Kind::Adt(id, l), Some(view)),
             None => (self.kind(bty), None),
         };
+        // a tuple's snapshot is that of its components
+        // (`types.logical.snapshot`)
+        let snapshot = match bkind {
+            Kind::Std(Std::Snap, l) => {
+                let of = self.shallow(self.tys.at(l, 0));
+                match self.tys.kind(of) {
+                    Kind::Tuple(l) => Some(l),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let bkind = snapshot.map_or(bkind, Kind::Tuple);
         match bkind {
             Kind::Adt(id, l) => {
                 let adt = &self.cx.sigs.adts[&id];
@@ -14845,6 +14858,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                    Some(&t) if snapshot.is_some() => {
+                        match Self::mentions(&self.tys, t, Named::Component) {
+                            // not supported yet
+                            true => self.unknown(),
+                            false => self.snap(t),
+                        }
+                    }
                     // a component an earlier one's value is written in
                     // (`types.tuple.dependent`): that component of this
                     // value
@@ -15216,21 +15236,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 (implementation.is_some(), implementation)
             }
             // a tuple compares through std's implementation for its arity
-            // (`gen.std.tuple-impl`), once its components compare
-            Kind::Tuple(_) => {
+            // (`gen.std.tuple-impl`), an array or a slice through std's
+            // for its kind (`gen.std.equality`), once its parts compare
+            Kind::Tuple(_) | Kind::Array(..) | Kind::Slice(_) => {
                 if !self.comparable_as(t, &interfaces, selected) {
                     return (false, None);
                 }
-                (true, self.tuple_comparison(t, &interfaces, selected))
+                (true, self.structural_comparison(t, &interfaces, selected))
             }
             _ => (self.comparable_as(t, &interfaces, selected), None),
         }
     }
 
-    /// std's implementation of one of `interfaces` for the tuple `actual`
-    /// (`gen.std.tuple-impl`). `None` where std declares none, as a test
-    /// world without std does not.
-    fn tuple_comparison(
+    /// std's implementation of one of `interfaces` for the tuple, array or
+    /// slice `actual` (`gen.std.tuple-impl`, `gen.std.equality`). `None`
+    /// where std declares none, as a test world without std does not.
+    fn structural_comparison(
         &mut self,
         actual: Ty,
         interfaces: &[&str],
@@ -15250,13 +15271,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let head = sigs.impls[id.0 as usize].self_ty;
                 // the arity exactly, so an erroneous component cannot pick
                 // another arity's implementation
-                let same_arity = match (self.kind(head), self.kind(actual)) {
+                let same_form = match (self.kind(head), self.kind(actual)) {
                     (Kind::Tuple(h), Kind::Tuple(a)) => {
                         self.tys.list(h).len() == self.tys.list(a).len()
                     }
+                    (Kind::Array(..), Kind::Array(..)) | (Kind::Slice(_), Kind::Slice(_)) => true,
                     _ => false,
                 };
-                if same_arity && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
+                if same_form && crate::coherence::receiver_may_match(sigs, &self.tys, head, actual)
                 {
                     if self.cx.locals {
                         selected.push(id);

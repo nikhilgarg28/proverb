@@ -1217,7 +1217,9 @@ types-class/literal-generic-argument.reject.prvb:8 P0262: reported
 types-class/literal-pointer-field.reject.prvb:6 P0260: reported
 types-class/literal-with-drop.reject.prvb:6 P0260: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: reported
+types-class/structural-array-element.reject.prvb:9 P0225: reported
 types-class/structural-bound-float.reject.prvb:10 P0225: reported
+types-class/structural-tuple-component.reject.prvb:9 P0225: reported
 types-class/structural-written-model.reject.prvb:6 P0261: reported
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-finite/direct.reject.prvb:5 P0248: reported
@@ -1307,6 +1309,7 @@ types-logical/snapshot-numeral-generic.reject.prvb:5 P0200: reported
 types-logical/snapshot-numeral-range.reject.prvb:5 P0207: reported
 types-logical/snapshot-numeral-sum.reject.prvb:6 P0200: reported
 types-logical/snapshot-numeral-unsigned-negation.reject.prvb:5 P0206: reported
+types-logical/snapshot-of-a-tuple-missing.reject.prvb:4 P0203: reported
 types-logical/snapshot-reads-range-variant-2.reject.prvb:4 P0312: reported
 types-logical/snapshot-reads-range-variant-3.reject.prvb:4 P0312: reported
 types-logical/snapshot-reads-range-variant-4.reject.prvb:4 P0200: reported

@@ -1,0 +1,16 @@
+//~ question: Is a tuple `Structural` when its components are, also one inside another?
+//~ spec: types.class.structural
+
+fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
+
+logic fn one<T: Structural>(a: Snap<T>, b: Snap<T>, h: @(<T as Model>::model(a) == <T as Model>::model(b))) -> @(a === b) {
+    T::identical(a, b, h)
+}
+
+fn check() -> bool {
+    let x = (1u32, (true, 'a'));
+    let y = (1u32, (true, 'b'));
+    same(&x, &x) && !same(&x, &y)
+}
+
+//~ run: check() => true

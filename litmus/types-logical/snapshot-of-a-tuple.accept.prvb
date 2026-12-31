@@ -1,0 +1,11 @@
+//~ question: May logical code read the components of a tuple's snapshot, and does a snapshot equal the tuple of its components?
+//~ spec: types.logical.snapshot
+
+logic fn first<A, B>(x: Snap<(A, B)>) -> Snap<A> { x.0 }
+
+logic fn whole<A, B>(x: Snap<(A, B)>, y: Snap<(A, B)>, h: @(x.0 === y.0), k: @(x.1 === y.1)) -> @(x === y) {
+    let parts: @((x.0, x.1) === (y.0, y.1)) = _;
+    parts
+}
+
+fn main() {}

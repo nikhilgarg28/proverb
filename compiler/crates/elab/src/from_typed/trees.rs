@@ -141,6 +141,75 @@ pub(super) fn forward_at(
     )
 }
 
+/// The list type and the range of the snapshot type of an array or a slice,
+/// a list with a proof about its length (`types.logical.snapshot`).
+pub(super) fn bounded_list(t: &c::TmTree) -> Option<(&c::TmTree, &c::TmTree)> {
+    let c::TmTree::App { f, a: range } = t else {
+        return None;
+    };
+    match &**f {
+        c::TmTree::App { f, a: list } if matches!(&**f, c::TmTree::Const { name, .. } if &**name == "PSigma") => {
+            Some((list, range))
+        }
+        _ => None,
+    }
+}
+
+/// The list of the snapshot `x` of an array or a slice.
+pub(super) fn list_of(list: &c::TmTree, range: &c::TmTree, x: c::TmTree) -> c::TmTree {
+    apps(
+        c::tree::c("PSigma.fst", &[1, 0]),
+        [list.clone(), range.clone(), x],
+    )
+}
+
+/// Two arrays or two slices of the snapshot type `ty` with equal lists are
+/// the same, `fun a b (h: fst a = fst b) => _ : a = b`:
+/// `Eq.rec (fun v _ => forall q: range v, a = mk v q) (fun q => refl a) h (snd b)`,
+/// which is `a = b` by pair eta, and `q` is `snd a` by proof irrelevance.
+/// `ty` is closed under the binders added here.
+pub(super) fn same_lists(ty: &c::TmTree) -> Option<c::TmTree> {
+    use c::tree::{app, bound, c, eq, lam, pi};
+    let (list, range) = bounded_list(ty)?;
+    let first = |i| list_of(list, range, bound(i));
+    let made = |v, q| {
+        apps(
+            c("PSigma.mk", &[1, 0]),
+            [list.clone(), range.clone(), bound(v), bound(q)],
+        )
+    };
+    // under a, b, h, v and its equation, then q
+    let motive = lam(
+        list.clone(),
+        lam(
+            eq(list.clone(), first(3), bound(0)),
+            pi(
+                app(range.clone(), bound(1)),
+                eq(ty.clone(), bound(5), made(2, 0)),
+            ),
+        ),
+    );
+    let base = lam(
+        app(range.clone(), first(2)),
+        apps(c("Eq.refl", &[1]), [ty.clone(), bound(3)]),
+    );
+    let along = apps(
+        c("Eq.rec", &[0, 1]),
+        [list.clone(), first(2), motive, base, first(1), bound(0)],
+    );
+    let proof = apps(
+        c("PSigma.snd", &[1, 0]),
+        [list.clone(), range.clone(), bound(1)],
+    );
+    Some(lam(
+        ty.clone(),
+        lam(
+            ty.clone(),
+            lam(eq(list.clone(), first(1), first(0)), app(along, proof)),
+        ),
+    ))
+}
+
 /// `t` with the variable `x` replaced by the binder index `depth` (counted
 /// from where `t` stands), shifting under `t`'s own binders; `None` where
 /// `t` has a form this walk does not look into.
