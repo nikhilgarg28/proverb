@@ -398,6 +398,7 @@ instance (priority := high) : ToJson TraitDecl where
       let kvs := if t.copyAssocs.isEmpty then kvs.erase "copyAssocs" else kvs
       let kvs := if t.superDicts.isEmpty then kvs.erase "superDicts" else kvs
       let kvs := if t.lentAssocs.isEmpty then kvs.erase "lentAssocs" else kvs
+      let kvs := if t.modelFns.isEmpty then kvs.erase "modelFns" else kvs
       let kvs := if t.maybeLocal then kvs else kvs.erase "maybeLocal"
       let kvs := if t.maybeLocalAssocs.isEmpty then kvs.erase "maybeLocalAssocs" else kvs
       let kvs := if t.maybeLinearParams.isEmpty then kvs.erase "maybeLinearParams" else kvs
@@ -416,7 +417,7 @@ instance (priority := high) : FromJson TraitDecl where
       let kvs := if kvs.contains "lentAssocs" then kvs else kvs.insert "lentAssocs" (.arr #[])
       let kvs := if kvs.contains "superDicts" then kvs else kvs.insert "superDicts" (.arr #[])
       let kvs := if kvs.contains "maybeLocal" then kvs else kvs.insert "maybeLocal" (.bool false)
-      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams"].foldl (init := kvs) fun kvs k =>
+      let kvs := ["maybeLocalAssocs", "maybeLinearParams", "maybeLocalParams", "modelFns"].foldl (init := kvs) fun kvs k =>
         if kvs.contains k then kvs else kvs.insert k (.arr #[])
       instFromJsonTraitDecl.fromJson?
         (.obj (if kvs.contains "maybeLinearAssocs" then kvs else kvs.insert "maybeLinearAssocs" (.arr #[])))

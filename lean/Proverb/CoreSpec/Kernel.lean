@@ -1533,6 +1533,10 @@ structure TraitDecl where
   supertraits it lists itself: a logical member's type may name a
   supertrait's members through them (`core.check.trait`). -/
   superDicts : List Bound := []
+  /-- Those of `Self`, `params` and `assocs` whose snapshots or models its
+  logical members name: its interface takes the snapshot type and the model
+  function of each (`core.check.trait`). -/
+  modelFns : List String := []
   /-- Its runtime members, with the receiver written as the type parameter
   `Self` and the trait's parameters as type parameters
   (`core.syntax.decls`). -/
@@ -1551,12 +1555,12 @@ def boundIndices (n : Nat) : List KTm := (List.range n).reverse.map .bound
 `Self` may be linear: any type may implement a trait, so a default body
 never drops a `Self` value. -/
 def TraitDecl.lead (t : TraitDecl) : List TyParam :=
+  let params := t.params.map fun n =>
+    let q := (t.paramDecls.find? (·.name == n)).getD { name := n, maybeLinear := t.maybeLinearParams.contains n, maybeLocal := t.maybeLocalParams.contains n }
+    { q with anyLevel := t.markedParams.contains n }
   { name := "Self", anyLevel := t.markedParams.contains "Self",
-    bounds := [{ trait := t.name, args := t.params.map .param, indices := t.indices.map (.var ·.1) }],
-    maybeLinear := true, maybeLocal := t.maybeLocal } ::
-    t.params.map fun n =>
-      let q := (t.paramDecls.find? (·.name == n)).getD { name := n, maybeLinear := t.maybeLinearParams.contains n, maybeLocal := t.maybeLocalParams.contains n }
-      { q with anyLevel := t.markedParams.contains n }
+    bounds := [{ trait := t.name, args := params.map (·.arg), indices := t.indices.map (.var ·.1) }],
+    maybeLinear := true, maybeLocal := t.maybeLocal } :: params
 
 /-- An implementation: the closed term it gives for the trait's family at
 the type's model type. -/
@@ -1630,18 +1634,38 @@ where
     | .lam _ body => body.mapFree (fun j d => if j == 0 then a.lift d 0 else .bound (j - 1 + d)) 0
     | f => .app f a
 
-/-- The type of a witness of the trait `t` (`core.check.trait`): its
-interface applied to the receiver's model type `self`, then the model
-types of the trait's arguments `args` and of its associated types
-`assocs`, in declaration order, then the receiver's dictionaries `dicts` for
+/-- What the receiver, an argument or an associated type of a trait gives its
+interface (`core.check.trait`). -/
+inductive InterfaceArg where
+  /-- A type's model type, snapshot type and model function. -/
+  | type (model snap modelFn : KTm)
+  /-- A const argument's terms (`constVarTerms`). -/
+  | const (terms : List KTm)
+
+/-- The arguments of the interface of the trait `t` (`core.check.trait`): the
+model types of the receiver `self`, of the trait's type arguments among
+`args` and of its associated types `assocs`, in declaration order; the
+snapshot type and the model function of each that `modelFns` lists; the terms
+of the const arguments; and the receiver's dictionaries `dicts` for
 the supertraits `superDicts` lists. The trait's indices are not among them: a
 logical member whose type mentions them takes them as its first arguments,
 so a witness is closed over the indices of every use. It may mention an
 implementation's index that the receiver's or the arguments' indices fix:
 an implementation's evidence gives it (`evDict`). -/
-def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm)
-    (dicts : List KTm := []) : KTm :=
-  applyInterface t.interface (self :: args ++ assocs ++ dicts)
+def TraitDecl.interfaceArgs (t : TraitDecl) (self : InterfaceArg) (args assocs : List InterfaceArg)
+    (dicts : List KTm) : List KTm :=
+  let given := self :: args ++ assocs
+  let names := "Self" :: t.params ++ t.assocs
+  let models := given.filterMap fun
+    | .type model .. => some model
+    | .const _ => none
+  let read := t.modelFns.flatMap fun n => match (names.zip given).lookup n with
+    | some (.type _ snap modelFn) => [snap, modelFn]
+    | _ => [.unrepresented s!"the model function of {n}"]
+  let consts := given.flatMap fun
+    | .type .. => []
+    | .const terms => terms
+  models ++ read ++ consts ++ dicts
 
 /-- The supertraits whose dictionaries `t`'s interface takes, at the receiver
 `T` and the trait's arguments `args`. -/
@@ -2513,11 +2537,12 @@ def dropEvidence (params : List TyParam) (args : List Ty) (es : List Ev) (sig : 
 /-- The bound slots `slots` (`boundSlots`) with each after the slots of the
 applications its trait's interface takes the dictionaries of
 (`TraitDecl.superDicts`), otherwise in order, so that each dictionary's type
-names only dictionaries before it. -/
-partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (String × Bound) :=
-  let needs (b : Bound) : List String :=
+names only dictionaries before it. `a` is the parameter whose slots they
+are. -/
+partial def slotOrder (P : Program) (a : String) (slots : List (String × Bound)) : List (String × Bound) :=
+  let needs (b : Bound) : List Bound :=
     match P.traits.find? (·.name == b.trait) with
-    | some t => t.superDicts.map (·.trait)
+    | some t => t.superDictsAt (.param a) b.args
     | none => []
   let rec visit (fuel : Nat) (s : String × Bound) (out : List (String × Bound)) :
       List (String × Bound) :=
@@ -2526,7 +2551,7 @@ partial def slotOrder (P : Program) (slots : List (String × Bound)) : List (Str
       | 0 => out ++ [s]
       | fuel + 1 =>
         let out := (needs s.2).foldl (fun out n =>
-          match slots.find? (·.2.trait == n) with
+          match slots.find? (fun (_, b) => b.trait == n.trait && b.args == n.args) with
           | some c => visit fuel c out
           | none => out) out
         if out.any (·.1 == s.1) then out else out ++ [s]
@@ -2537,7 +2562,7 @@ types use their binding and introduce no parameters (core.level). -/
 def Program.levelVars (P : Program) : List String := Id.run do
   let mut vars := (P.scope.filter (·.anyLevel)).map (·.name)
   for q in P.scope do
-    for (key, b) in slotOrder P (boundSlots P q) do
+    for (key, b) in slotOrder P q.name (boundSlots P q) do
       if let some t := P.traits.find? (·.name == b.trait) then
         for n in t.assocs do
           if t.markedAssocs.contains n && (b.bindings.lookup n).isNone then
@@ -2627,12 +2652,21 @@ def Program.fieldsLevel (P : Program) : Fields → ProofKernel.Univ
   | .cons _ s fs => .max (P.shapeLevel s) (P.fieldsLevel fs)
 end
 
-def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs dicts : List KTm) : KTm :=
-  if t.markedParams.isEmpty && t.markedAssocs.isEmpty then t.dictTy self args assocs dicts else
-  let params := (("Self" :: t.params).zip (self :: args)).filter (fun (n,_) => t.markedParams.contains n)
-  let associated := (t.assocs.zip assocs).filter (fun (n,_) => t.markedAssocs.contains n)
-  let levels := (params ++ associated).map (fun (_,x) => P.typeLevel x)
-  applyInterface (t.interface.atLevels levels) (self :: args ++ assocs ++ dicts)
+/-- The type of a witness of the trait `t`: its interface at these arguments
+(`TraitDecl.interfaceArgs`), and at the levels of the marked ones, first of
+each one's model type and then of the snapshot types it takes. -/
+def Program.interfaceAt (P : Program) (t : TraitDecl) (self : InterfaceArg) (args assocs : List InterfaceArg)
+    (dicts : List KTm) : KTm :=
+  let marked := (("Self" :: t.params ++ t.assocs).zip (self :: args ++ assocs)).filter fun (n, _) =>
+    t.markedParams.contains n || t.markedAssocs.contains n
+  let models := marked.filterMap fun
+    | (_, .type model ..) => some (P.typeLevel model)
+    | _ => none
+  let snaps := marked.filterMap fun
+    | (n, .type _ snap _) => if t.modelFns.contains n then some (P.typeLevel snap) else none
+    | _ => none
+  let interface := if marked.isEmpty then t.interface else t.interface.atLevels (models ++ snaps)
+  applyInterface interface (t.interfaceArgs self args assocs dicts)
 
 /-- Instantiate a signature's universes before inserting the caller's terms. -/
 private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
@@ -4007,6 +4041,11 @@ def dependedOnTy (P : Program) (T : Ty) (f : String) : Bool :=
     fs.any fun (_, U) => U.mentions f (·.anyVar (· == f)) (·.anyVar (· == f))
   | none => false
 
+/-- What a type or const argument gives the interface of a trait. -/
+def interfaceArg (P : Program) : Ty → InterfaceArg
+  | .const n => .const ((constVarTerms P "" n).map (·.2))
+  | T => .type (modelImage P T) (image P T) (modelFn P T)
+
 /-- The logical variables of the type and const parameters in scope: the const
 ones first, since a bound may name one, in a type or an index; then those of
 every type parameter and its bounds' associated types; and then the bounds'
@@ -4026,7 +4065,7 @@ def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
     P.assocIndexTys t N (.param a.name) b.args
       (P.broughtEv a (boundsEv [a]) (Bound.isAt b.trait b.args))
   let types := scope.flatMap fun (a, slots) =>
-    context a.name ++ (slotOrder P slots).flatMap fun (key, b) =>
+    context a.name ++ (slotOrder P a.name slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t => t.assocs.flatMap fun N =>
           match indexTys a t b N with
@@ -4038,16 +4077,19 @@ def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
             indexedVarContext P.maxSize x (As.map (modelImage P)) (sortOf x) (sortOf (modelName x))
       | none => []
   let dicts := scope.flatMap fun (a, slots) =>
-    (slotOrder P slots).flatMap fun (key, b) =>
+    (slotOrder P a.name slots).flatMap fun (key, b) =>
       match P.traits.find? (·.name == b.trait) with
       | some t =>
+        let own (x : String) : InterfaceArg := .type (.var (modelName x)) (.var x) (.var (modelFnName x))
         let indexTys (N : String) : List KTm := (indexTys a t b N).map (modelImage P)
-        let models := t.assocs.map fun n =>
+        let assocs := t.assocs.map fun n =>
           match b.bindings.lookup n with
           -- an indexed one's is a function of its indices, constant at
           -- the bound's type
-          | some u => (indexTys n).foldr (fun A body => .lam A body) (modelImage P u)
-          | none => .var (modelName (assocName a.name key n))
+          | some u =>
+            let model := (indexTys n).foldr (fun A body => .lam A body) (modelImage P u)
+            .type model (image P u) (modelFn P u)
+          | none => own (assocName a.name key n)
         -- a supertrait's dictionary is the slot of that application
         let supers := (t.superDictsAt (.param a.name) b.args).map fun S =>
           let slot := match slots.find? (fun (_, o) => o.trait == S.trait && o.args == S.args) with
@@ -4055,7 +4097,7 @@ def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
             | none => S.trait
           KTm.var (dictName a.name slot)
         [(dictName a.name key,
-          .ty (P.interfaceAt t (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
+          .ty (P.interfaceAt t (own a.name) (b.args.map (interfaceArg P)) assocs supers))]
       | none => []
   consts ++ types ++ dicts
 
@@ -6779,6 +6821,12 @@ def Program.implsOk (P : Program) : Chk Unit := do
     unless t.markedAssocs.all (t.assocs.contains ·) &&
         t.markedParams.all (("Self" :: t.params).contains ·) do
       throw (err "core.level" s!"unknown type marked in {t.name}")
+    -- an associated type with parameters of its own has a model function
+    -- that takes them too, which no interface asks for
+    unless t.modelFns.all fun n =>
+        n == "Self" || t.params.contains n && !(t.paramDecls.any fun q => q.name == n && q.const) ||
+          t.assocs.contains n && ((t.assocParams.lookup n).getD []).isEmpty do
+      throw (err "core.check.trait" s!"{t.name}'s interface asks for the model function of what has none")
     unless t.lentAssocs.all (t.assocs.contains ·) do
       throw { decl := t.name, rule := "core.check.trait", detail := "an associated type lent by a member is not the trait's" }
     unless t.maybeLinearAssocs.all (t.assocs.contains ·) do
@@ -6941,14 +6989,15 @@ def Program.implsOk (P : Program) : Chk Unit := do
         | some w => pure w
         | none => throw (err "core.check.evidence" s!"the implementation of {i.trait} has no evidence for its supertrait {S.trait}")
       -- an associated type with logical parameters is a function of them
-      let assocModel (N : String) : KTm :=
+      let assocArg (N : String) : InterfaceArg :=
         let T := (i.assocTys.lookup N).getD .never
         let As := (under.assocIndexTys t N i.ty i.args i.selfEv).map (modelImage under)
         let bs := (i.assocBinders.lookup N).getD []
         let σ := bs.zipIdx.map fun (b, j) => (b, KTm.bound (bs.length - 1 - j))
-        As.foldr (fun A body => .lam A body) (modelImage under (T.subst [] (KTm.subst σ) (KTy.subst σ)))
-      let A := under.interfaceAt t (modelImage under i.ty) (i.args.map (modelImage under))
-        (t.assocs.map assocModel) dicts
+        let model := As.foldr (fun A body => .lam A body) (modelImage under (T.subst [] (KTm.subst σ) (KTy.subst σ)))
+        .type model (image under T) (modelFn under T)
+      let A := under.interfaceAt t (interfaceArg under i.ty) (i.args.map (interfaceArg under))
+        (t.assocs.map assocArg) dicts
       unless accepted (check under (scopeContext under ++ i.indices) i.witness (.ty A)) do
         throw (err "core.check.trait" s!"the witness of the implementation of {i.trait} does not have the trait's interface type")
       for (m, msig) in t.members do
@@ -7269,29 +7318,38 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Bool
     let params := ((P.structs.find? (·.name == n)).map (·.typeParams)) <|>
       ((P.enums.find? (·.name == n)).map (·.typeParams))
     params.all (kindsMatch · Ts) && argsOk Ts
-  | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.all (constArgsOk P scope)
+  | .tuple Ts .. => Ts.all (constArgsOk P scope)
+  | .assoc I _ Ts _ _ => (Ts.take 1).all (constArgsOk P scope) && traitArgsOk I (Ts.drop 1)
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all (constArgsOk P scope)
   | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (constArgsOk P scope)) && constArgsOk P scope body
+    (bs.all fun b => b.1.all fun e =>
+      traitArgsOk e.1 e.2.1 && (e.2.2.map Prod.snd).all (constArgsOk P scope)) && constArgsOk P scope body
   | _ => true
 where
   /-- The arguments of a type or a call. -/
   argsOk (Ts : List Ty) : Bool := Ts.all fun
     | .const n => lenOk P scope n
     | T => constArgsOk P scope T
+  /-- The arguments of the trait `I` after the receiver. -/
+  traitArgsOk (I : String) (Ts : List Ty) : Bool :=
+    (P.traits.find? (·.name == I)).all (fun t => kindsMatch (t.lead.drop 1) Ts) && argsOk Ts
 
 /-- Check constant arguments before admission and logical levels after
 admission. Both passes visit the same declarations and parameter scopes. -/
 def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   let ok (decl : String) (scope : List TyParam) (indices : List (String × KTy)) (tys : List Ty) (args : List Ty := [])
       (signature : Option (FnSig KTm KTy) := none) (inBody := false)
-      (record? : Option StructDecl := none) : Chk Unit := do
+      (record? : Option StructDecl := none) (applied : List (String × List Ty) := []) : Chk Unit := do
     let bad (detail : String) : Chk Unit := throw { decl, rule := "core.check.const", detail }
+    -- a trait's const parameters take numbers and its others types
+    let applied := scope.flatMap (·.bounds.map fun b => (b.trait, b.args)) ++ applied
+    let bindings := scope.flatMap (·.bounds.flatMap (·.bindings.map (·.2)))
     let bounds := scope.flatMap fun q => q.bounds.flatMap fun b => b.args ++ b.bindings.map (·.2)
     unless levels do
       if scope.any fun q => q.const && (!q.bounds.isEmpty || q.maybeLinear || q.maybeLocal || q.copy || q.phantom || q.anyLevel) then
         bad "a const parameter with a bound or a mark"
-      unless (bounds ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
+      unless applied.all (fun (I, Ts) => constArgsOk.traitArgsOk P scope I Ts) &&
+          (bindings ++ tys).all (constArgsOk P scope) && constArgsOk.argsOk P scope args do
         bad "a const argument that is not a number that fits usize or a const parameter in scope, or that stands for a type"
       return
     let under := { P with scope }
@@ -7324,7 +7382,9 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
   for d in P.enums do ok d.name d.typeParams [] (d.variants.flatMap (·.2))
   for d in P.statics do ok d.name [] [] [d.ty]
   for t in P.traits do
-    ok t.name t.lead t.indices []
+    let bounds := t.supers ++ t.superDicts ++ t.assocBounds.map (·.2)
+    ok t.name t.lead t.indices (bounds.flatMap (·.bindings.map (·.2)))
+      (applied := bounds.map fun b => (b.trait, b.args))
     for (m, sig) in t.members do
       ok s!"{t.name}::{m}" (t.lead ++ sig.typeParams) (t.indices ++ sig.generic) (sigTys sig) []
         (some { sig with generic := t.indices ++ sig.generic })
@@ -7334,7 +7394,8 @@ def Program.argumentsOk (P : Program) (levels : Bool) : Chk Unit := do
       if !levels && sig.typeParams.any (·.const) then
         throw { decl := s!"{t.name}::{m}", rule := "core.check.const", detail := "a trait's member with a const parameter" }
   for i in P.impls do
-    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.args ++ i.assocTys.map (·.2))
+    ok ((i.members.head?.map (·.2)).getD i.trait) i.typeParams i.indices (i.ty :: i.assocTys.map (·.2)) i.args
+      (applied := [(i.trait, i.args)])
   for (name, sig) in P.sigs do ok name sig.typeParams sig.generic (sigTys sig) [] (some sig)
   let bodies := P.bodies ++ P.erasedFns.filterMap fun (name, _, body) => body.map (name, ·)
   for (name, body) in bodies do

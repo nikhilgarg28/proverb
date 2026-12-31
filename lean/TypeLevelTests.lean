@@ -74,7 +74,8 @@ private def coreTests (env : Lean.Environment) : IO Unit := do
     name := "Corp", assocs := ["Stake"], markedAssocs := ["Stake"]
     markedParams := ["Self"], interface := c "True" }
   let family := { trait with params := ["Index"], interface := c "Family" [.param 0, .param 1] }
-  let atRec := p.interfaceAt family (c "Rec") [c "Nat"] [c "Nat"] []
+  let atRec := let own (T : KTm) := InterfaceArg.type T T T
+    p.interfaceAt family (own (c "Rec")) [own (c "Nat")] [own (c "Nat")] []
   requireOk "interface receives marked models in order"
     (atRec == apps (c "Family" [2,1]) [c "Rec", c "Nat", c "Nat"])
   let vars (fixed : Bool) : List String :=

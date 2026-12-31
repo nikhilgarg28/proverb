@@ -5992,6 +5992,20 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             "unknown type marked in {}",
             t.name
         );
+        // An associated type with parameters of its own has a model function
+        // that takes them too, which no interface asks for.
+        need!(
+            t.model_fns.iter().all(|n| {
+                n == "Self"
+                    || t.params.contains(n)
+                        && !t.param_decls.iter().any(|q| q.name == *n && q.r#const)
+                    || t.assocs.contains(n)
+                        && lookup(&t.assoc_params, n.as_str()).is_none_or(|ps| ps.is_empty())
+            }),
+            Rule::CheckTrait,
+            "{}'s interface asks for the model function of what has none",
+            t.name
+        );
         let lead = super::kernel::lead(st, t);
         k.declaration_levels(st, &t.name, &lead, &t.indices, [])?;
         for (m, sig) in &t.members {
@@ -6394,11 +6408,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
             // an associated type with logical parameters is a function of
             // them
             let own = super::kernel::self_ev(st, i);
-            let assocs:Vec<_> = t
+            let assocs: Vec<_> = t
                 .assocs
                 .iter()
                 .map(|n| {
-                    let u = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
+                    let given = lookup(&i.assoc_tys, n.as_str()).unwrap_or(&Ty::Never);
                     let as_: Vec<Tm> = under
                         .impls()
                         .assoc_index_tys(st, t, n, &i.ty, &i.args, Some(&own))
@@ -6411,12 +6425,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                         .enumerate()
                         .map(|(j, b)| (b.clone(), mk::bound(st, (bs.len() - 1 - j) as u32)))
                         .collect();
-                    let u = u.subst(st, &[], &sigma);
+                    let u = given.subst(st, &[], &sigma);
                     let m = under.model_image(st, &u);
-                    as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body))
+                    let model = as_.iter().rev().fold(m, |body, d| mk::lam(st, *d, body));
+                    under.interface_type(st, t, n, model, given)
                 })
                 .collect();
-            let args:Vec<_> = i.args.iter().map(|u| under.model_image(st, u)).collect();
             let mut dicts = vec![];
             // each supertrait dictionary the interface takes is the one its
             // evidence gives, followed from the trait's own supertraits
@@ -6432,13 +6446,12 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 };
                 dicts.push(w);
             }
-            let me = under.model_image(st, &i.ty);
-            let models:Vec<_>=std::iter::once(me).chain(args).chain(assocs).collect();
-            let Some(interface)=under.interface_at(st,t,&models,&i.indices) else {
-                fail!(Rule::LevelCheck,"the trait's interface has the wrong levels");
+            let mut given = under.interface_args(st, t, &i.ty, &i.args);
+            given.extend(assocs);
+            let Some(interface) = under.interface_at(st, t, &given, &i.indices) else {
+                fail!(Rule::LevelCheck, "the trait's interface has the wrong levels");
             };
-            let all = models.into_iter().chain(dicts).collect();
-            let want = super::kernel::apply_interface(st, interface, all);
+            let want = super::kernel::dict_ty(st, t, interface, &given, dicts);
 
             let mut scope = under.scope_context(st).to_vec();
             scope.extend(i.indices.iter().cloned());

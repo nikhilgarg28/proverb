@@ -201,7 +201,7 @@ impl Inst {
 /// that proofs can't describe, as a function's model type, is put in place of
 /// its parameter: it is then nowhere in the type unless some law speaks about
 /// it, and a type that holds it is refused.
-pub(super) fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> Tm {
+fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> Tm {
     if !(args.iter()).any(|a| super::terms::any_unrepresented(st, *a)) {
         return apps(st, interface, args);
     }
@@ -212,21 +212,68 @@ pub(super) fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> T
         })
 }
 
-/// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
-/// interface applied to the receiver's model type, then the model types
-/// of the trait's arguments and of its associated types, then the
-/// receiver's dictionaries `dicts` for the supertraits `t.super_dicts`
-/// lists.
-pub fn dict_ty(
+/// What the receiver, an argument or an associated type of a trait gives its
+/// interface (`Kernel.InterfaceArg`).
+pub(super) enum InterfaceArg {
+    /// A type's model type, with its snapshot type and model function if the
+    /// trait lists it in `model_fns`.
+    Type { model: Tm, read: Option<[Tm; 2]> },
+    /// A const argument's number and the proof that it fits.
+    Const([Tm; 2]),
+}
+
+/// `Self`, the parameters and the associated types of `t`, in the order in
+/// which their [`InterfaceArg`]s stand.
+fn interface_names(t: &super::TraitDecl) -> impl Iterator<Item = &str> {
+    let given = t.params.iter().chain(&t.assocs);
+    std::iter::once("Self").chain(given.map(|n| n.as_str()))
+}
+
+/// The snapshot type and the model function of each type that `t` lists.
+fn interface_reads<'a>(
+    t: &'a super::TraitDecl,
+    given: &'a [InterfaceArg],
+) -> impl Iterator<Item = (&'a Name, Option<[Tm; 2]>)> {
+    t.model_fns.iter().map(move |n| {
+        let at = interface_names(t).zip(given).find(|(x, _)| n == x);
+        let read = at.and_then(|(_, a)| match a {
+            InterfaceArg::Type { read, .. } => *read,
+            InterfaceArg::Const(_) => None,
+        });
+        (n, read)
+    })
+}
+
+/// The type of a witness of the trait `t` (`TraitDecl.interfaceArgs`): its
+/// interface, at its levels, applied to the model types of the receiver, the
+/// type arguments and the associated types `given`; the snapshot type and
+/// the model function of each that `t.model_fns` lists; the const arguments;
+/// and the receiver's dictionaries `dicts` for the supertraits
+/// `t.super_dicts` lists.
+pub(super) fn dict_ty(
     st: &mut Store,
     t: &super::TraitDecl,
-    me: Tm,
-    args: Vec<Tm>,
-    assocs: Vec<Tm>,
+    interface: Tm,
+    given: &[InterfaceArg],
     dicts: Vec<Tm>,
 ) -> Tm {
-    let all = std::iter::once(me).chain(args).chain(assocs).chain(dicts);
-    apply_interface(st, t.interface, all.collect())
+    let mut all = vec![];
+    all.extend(given.iter().filter_map(|a| match a {
+        InterfaceArg::Type { model, .. } => Some(*model),
+        InterfaceArg::Const(_) => None,
+    }));
+    for (n, read) in interface_reads(t, given) {
+        match read {
+            Some(read) => all.extend(read),
+            None => all.push(mk::unrepresented(st, &format!("the model function of {n}"))),
+        }
+    }
+    all.extend(given.iter().flat_map(|a| match a {
+        InterfaceArg::Type { .. } => &[][..],
+        InterfaceArg::Const(terms) => terms,
+    }));
+    all.extend(dicts);
+    apply_interface(st, interface, all)
 }
 
 /// The supertraits whose dictionaries `t`'s interface takes, at the
@@ -488,25 +535,7 @@ pub fn lead(st: &mut Store, t: &super::TraitDecl) -> Vec<TyParam> {
 /// [`lead`] with `Self`'s bound at the trait's indices `indices`: none
 /// where they do not matter, as in erasure, where indices are erased.
 pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
-    std::iter::once(TyParam {
-        any_level: t.marked_params.iter().any(|p| p == "Self"),
-        name: Name::new("Self"),
-        r#const: false,
-        bounds: vec![Bound {
-            r#trait: t.name.clone().into(),
-            args: t.params.iter().map(|p| Ty::Param { name: (*p) }).collect(),
-            indices: indices.into(),
-            bindings: List::new(),
-        }],
-        // Any type may implement a trait, linear ones included: a default
-        // body never drops a `Self` value.
-        maybe_linear: true,
-        maybe_local: t.maybe_local,
-        copy: false,
-        phantom: false,
-        maybe_foreign: false,
-    })
-    .chain(t.params.iter().enumerate().map(|(j, p)| {
+    let params = t.params.iter().enumerate().map(|(j, p)| {
         if let Some(q) = t.param_decls.get(j) {
             return TyParam {
                 name: *p,
@@ -525,7 +554,26 @@ pub fn lead_at(t: &super::TraitDecl, indices: Vec<Tm>) -> Vec<TyParam> {
             phantom: false,
             maybe_foreign: false,
         }
-    }))
+    });
+    std::iter::once(TyParam {
+        any_level: t.marked_params.iter().any(|p| p == "Self"),
+        name: Name::new("Self"),
+        r#const: false,
+        bounds: vec![Bound {
+            r#trait: t.name.clone().into(),
+            args: params.clone().map(|q| q.arg()).collect(),
+            indices: indices.into(),
+            bindings: List::new(),
+        }],
+        // Any type may implement a trait, linear ones included: a default
+        // body never drops a `Self` value.
+        maybe_linear: true,
+        maybe_local: t.maybe_local,
+        copy: false,
+        phantom: false,
+        maybe_foreign: false,
+    })
+    .chain(params)
     .collect()
 }
 
@@ -7684,10 +7732,11 @@ impl<'p> Kernel<'p> {
     /// slots of the applications whose dictionaries its trait's interface
     /// takes (`TraitDecl::super_dicts`), otherwise in order, so that each
     /// dictionary's type names only dictionaries before it
-    /// (`Kernel.slotOrder`).
-    fn slot_order(&self, slots: &[(Name, Bound)]) -> Vec<(Name, Bound)> {
+    /// (`Kernel.slotOrder`). `a` is the parameter whose slots they are.
+    fn slot_order(&self, a: &Name, slots: &[(Name, Bound)]) -> Vec<(Name, Bound)> {
         fn visit(
             k: &Kernel<'_>,
+            me: &Ty,
             slots: &[(Name, Bound)],
             at: usize,
             fuel: usize,
@@ -7700,10 +7749,10 @@ impl<'p> Kernel<'p> {
             if fuel > 0
                 && let Some(t) = declared(&k.program.traits, &b.r#trait)
             {
-                // a super-dictionary is the trait's first slot
-                for n in &t.super_dicts {
-                    if let Some(c) = slots.iter().position(|(_, c)| c.r#trait == n.r#trait) {
-                        visit(k, slots, c, fuel - 1, out);
+                for n in super_dicts_at(t, me, &b.args) {
+                    let same = |c: &Bound| c.r#trait == n.r#trait && c.args == n.args;
+                    if let Some(c) = slots.iter().position(|(_, c)| same(c)) {
+                        visit(k, me, slots, c, fuel - 1, out);
                     }
                 }
             }
@@ -7711,9 +7760,10 @@ impl<'p> Kernel<'p> {
                 out.push((*key, b.clone()));
             }
         }
+        let me = Ty::Param { name: *a };
         let mut out = vec![];
         for at in 0..slots.len() {
-            visit(self, slots, at, slots.len(), &mut out);
+            visit(self, &me, slots, at, slots.len(), &mut out);
         }
         out
     }
@@ -7764,7 +7814,7 @@ impl<'p> Kernel<'p> {
                 continue;
             }
             let slots = self.impls().bound_slots(st, a);
-            for (key, b) in self.slot_order(&slots) {
+            for (key, b) in self.slot_order(&a.name, &slots) {
                 if let Some(t) = declared(&self.program.traits, &b.r#trait) {
                     for n in &t.assocs {
                         if t.marked_assocs.contains(n) && !b.bindings.iter().any(|(x, _)| x == n) {
@@ -7868,33 +7918,79 @@ impl<'p> Kernel<'p> {
         .unwrap_or(false)
     }
 
-    // An interface abstracts the model variables, in receiver, argument
-    // and associated-type order. A witness instead abstracts the full
-    // snapshot/model pairs of the implementation's declaration.
+    /// What the type `ty`, given for `Self`, a parameter or an associated type
+    /// `n` of `t`, gives its interface, where its model type is `model`.
+    pub(super) fn interface_type(
+        &self,
+        st: &mut Store,
+        t: &super::TraitDecl,
+        n: &str,
+        model: Tm,
+        ty: &Ty,
+    ) -> InterfaceArg {
+        let read = (t.model_fns.iter().any(|x| x == n))
+            .then(|| [self.image(st, ty), self.model_fn(st, ty)]);
+        InterfaceArg::Type { model, read }
+    }
+
+    /// What the receiver `me` and the arguments `args` give the interface of
+    /// `t` (`Kernel.interfaceArg`).
+    pub(super) fn interface_args(
+        &self,
+        st: &mut Store,
+        t: &super::TraitDecl,
+        me: &Ty,
+        args: &[Ty],
+    ) -> Vec<InterfaceArg> {
+        let given = interface_names(t).zip(std::iter::once(me).chain(args));
+        given
+            .map(|(n, u)| match u {
+                Ty::Const { arg } => {
+                    InterfaceArg::Const(const_var_terms(st, self.usize(), "", arg).map(|(_, a)| a))
+                }
+                _ => {
+                    let model = self.model_image(st, u);
+                    self.interface_type(st, t, n, model, u)
+                }
+            })
+            .collect()
+    }
+
+    // An interface abstracts the levels of the model types it takes, in
+    // receiver, argument and associated-type order, and then those of the
+    // snapshot types. A witness instead abstracts the full snapshot/model
+    // pairs of the implementation's declaration.
     pub(super) fn interface_at(
         &self,
         st: &mut Store,
         t: &super::TraitDecl,
-        models: &[Tm],
+        given: &[InterfaceArg],
         l: &[(String, LogicalTy)],
     ) -> Option<Tm> {
         if t.marked_params.is_empty() && t.marked_assocs.is_empty() {
             return Some(t.interface);
         }
-        let marked = std::iter::once("Self")
-            .chain(t.params.iter().map(|n| n.as_str()))
-            .map(|x| t.marked_params.iter().any(|n| n == x))
-            .chain(t.assocs.iter().map(|n| t.marked_assocs.contains(n)));
+        let marked = |n: &str| {
+            let mut all = t.marked_params.iter().chain(&t.marked_assocs);
+            all.any(|x| x == n)
+        };
+        let models = interface_names(t).zip(given).filter_map(|(n, a)| match a {
+            InterfaceArg::Type { model, .. } if marked(n) => Some(*model),
+            _ => None,
+        });
+        let snaps = interface_names(t).zip(given).filter_map(|(n, a)| match a {
+            InterfaceArg::Type { read: Some([snap, _]), .. } if marked(n) => Some(*snap),
+            _ => None,
+        });
         let mut us = vec![];
-        for (model, marked) in models.iter().zip(marked) {
-            if marked {
-                let u = if l.is_empty() && matches!(st.tm_view(*model), View::Var { .. }) {
-                    self.type_level(st, *model)?
+        for image in models.chain(snaps) {
+            us.push(
+                if l.is_empty() && matches!(st.tm_view(image), View::Var { .. }) {
+                    self.type_level(st, image)?
                 } else {
-                    self.sort_of(st, l, model)?
-                };
-                us.push(u);
-            }
+                    self.sort_of(st, l, &image)?
+                },
+            );
         }
         super::levels::instantiate(st, t.interface, &us)
     }
@@ -7926,7 +8022,7 @@ impl<'p> Kernel<'p> {
             out.extend(type_var_context(st, self.usize(), &a.name, us));
             let me = Ty::Param { name: a.name };
             let slots = self.impls().bound_slots(st, a);
-            for (key, b) in self.slot_order(&slots) {
+            for (key, b) in self.slot_order(&a.name, &slots) {
                 let i = &b.r#trait;
                 if let Some(t) = declared(&self.program.traits, i) {
                     let at = |_: &mut Store, c: &Bound| c.r#trait == b.r#trait && c.args == b.args;
@@ -7958,9 +8054,9 @@ impl<'p> Kernel<'p> {
                             out.extend(indexed_var_context(st, self.usize(), v, as_, us));
                         }
                     }
-                    let args: Vec<_> = b.args.iter().map(|u| self.model_image(st, u)).collect();
+                    let mut given = self.interface_args(st, t, &me, &b.args);
                     // at each associated type: its variables, or the
-                    // model type of the type the bound binds it to
+                    // images of the type the bound binds it to
                     let assocs: Vec<_> = t
                         .assocs
                         .iter()
@@ -7970,9 +8066,14 @@ impl<'p> Kernel<'p> {
                             // indices, constant at the bound's type
                             Some(u) => {
                                 let body = self.model_image(st, u);
-                                as_.iter().rev().fold(body, |b, a| mk::lam(st, *a, b))
+                                let model = as_.iter().rev().fold(body, |b, a| mk::lam(st, *a, b));
+                                self.interface_type(st, t, n, model, u)
                             }
-                            None => mk::var(st, &model_name(x)),
+                            None => InterfaceArg::Type {
+                                model: mk::var(st, &model_name(x)),
+                                read: (t.model_fns.contains(n))
+                                    .then(|| [mk::var(st, x), mk::var(st, &model_fn_name(x))]),
+                            },
                         })
                         .collect();
                     // a supertrait's dictionary is the slot of that
@@ -7987,13 +8088,12 @@ impl<'p> Kernel<'p> {
                             mk::var(st, &dict_name(&a.name, &slot))
                         })
                         .collect();
-                    let model = mk::var(st, &model_name(&a.name));
-                    let models: Vec<_> = std::iter::once(model).chain(args).chain(assocs).collect();
-                    dicts.push((dict_name(&a.name, &key), t, models, supers));
+                    given.extend(assocs);
+                    dicts.push((dict_name(&a.name, &key), t, given, supers));
                 }
             }
         }
-        for (name, t, models, supers) in dicts {
+        for (name, t, given, supers) in dicts {
             let interface = if !t.marked_params.is_empty() || !t.marked_assocs.is_empty() {
                 // All type variables precede dictionaries. Infer the levels
                 // under that prefix rather than asking for this same scope.
@@ -8004,12 +8104,12 @@ impl<'p> Kernel<'p> {
                     level_params: 2 * vars.len() as u32,
                 });
                 prefix
-                    .interface_at(st, t, &models, &[])
+                    .interface_at(st, t, &given, &[])
                     .unwrap_or_else(|| mk::unrepresented(st, "invalid interface levels"))
             } else {
                 t.interface
             };
-            let ty = apply_interface(st, interface, models.into_iter().chain(supers).collect());
+            let ty = dict_ty(st, t, interface, &given, supers);
             out.push((name, LogicalTy::Ty { r#type: ty }));
         }
         (out, 2 * vars.len() as u32)
