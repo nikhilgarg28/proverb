@@ -423,12 +423,10 @@ These are models of the rules, not proofs about the compiler, and they don't cov
 
 ## Unresolved questions
 
-Open choices, with recommendations, in [issues/cells.md](../../issues/cells.md):
+One choice is open, in [issues/cells.md](../../issues/cells.md): refuse a `Relaxed` load of a link (recommended), or give
+a weaker value that can only be compared?
 
-1. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
-2. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
-
-Before this RFC can be accepted: these two choices, tests for transmute and spare values, and a reading of the whole
+Before this RFC can be accepted: this choice, tests for transmute and spare values, and a reading of the whole
 text by the reviewer.
 
 Then the build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new

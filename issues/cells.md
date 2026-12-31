@@ -12,11 +12,8 @@ Is [RFC 0217](../design/rfcs/0217-cells.md) accepted? It adds one type known to 
 bytes may change while the value around it is lent with `&`. Proofs see only the cell's id, and using the content takes a
 right that names it. `Cell`, `Atomic` and `Mutex` are std types built on it and stored in place.
 
-Two choices inside it:
-
-1. `Cell<T>` lacks `Send` and needs no permission, or `Cell<t, T>` names its thread and needs `&Current<t>`?
-   **Recommendation:** the first. It is used exactly as in Rust.
-2. Is a `Relaxed` load of an atomic link an error? **Recommendation:** yes. Following such a link is a data race.
+One choice inside it is open: is a `Relaxed` load of an atomic link an error? **Recommendation:** yes. Following such a
+link is a data race.
 
 ## Log
 
@@ -35,3 +32,4 @@ Two choices inside it:
 - 2026-12-31: a fourth reading confirmed those repairs and `FrozenRight`. What a load brings back is now up to the
   protocol, not to the caller, and a `store` needs a type for which being dropped does nothing. A `Mutex` made of two
   cells ran in a trial.
+- 2026-12-31: `Cell<T>` lacks `Send` and needs no permission (`design/decisions/cell-stays-on-its-thread.md`).
