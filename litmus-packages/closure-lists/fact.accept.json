@@ -10,8 +10,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn apply(f: |u32| -> u32) -> u32 { f(1) }\n\nfn pick(xs: &[u32; 4], i: usize) -> u32 {\n    if i < 4 {\n        apply([&xs, i, @(i < 4)] |x| xs[i].wrapping_add(x))\n    } else {\n        0\n    }\n}\n\n// pick([5, 6, 7, 8], 2) => 8\n// pick([5, 6, 7, 8], 4) => 0\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
   }
 }

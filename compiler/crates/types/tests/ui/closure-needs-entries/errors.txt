@@ -1,0 +1,52 @@
+error[P0100]: nothing named `Absent` is in scope
+  --> app/main.prvb:21:39
+   |
+21 | fn missing() -> u32 { call(|x| needs(&Absent) { x }) }
+   |                                       ^^^^^^ not found
+
+warning[W0002]: the parameter `x` is never used
+  --> app/main.prvb:14:25
+   |
+14 | fn generic<T: Fungible>(x: u32) -> u32 needs(&T) { call(|y| needs(t: &T) { y }) }
+   |                         ^ unused parameter
+help: begin its name with `_` if callers must still pass it, or remove it
+   |
+14 | fn generic<T: Fungible>(_x: u32) -> u32 needs(&T) { call(|y| needs(t: &T) { y }) }
+
+error[P0266]: `u32` is not `Fungible`
+  --> app/main.prvb:17:41
+   |
+17 | fn number() -> u32 { call(|x| needs(n: &u32) { x }) }
+   |                                         ^^^ values of this type cannot be selected by type alone
+help: pass the value as a parameter of the closure, or capture it
+
+error[P0266]: `T` is not `Fungible`
+  --> app/main.prvb:18:54
+   |
+18 | fn unbounded<T: ?Discard>() -> u32 { call(|x| needs(&T) { x }) }
+   |                                                      ^ values of this type cannot be selected by type alone
+help: pass the value as a parameter of the closure, or capture it
+
+error[P0200]: a closure's `needs` lists types, not facts
+  --> app/main.prvb:24:43
+   |
+24 | fn fact(i: usize) -> u32 { call(|x| needs(@(i < 4)) { x }) }
+   |                                           ^^^^^^^^ a call cannot supply this
+help: List a fact about captured values before the closure's parameters: `[@(i < 4)] |..| ..`.
+
+error[P0200]: what a closure needs cannot be about its parameter `x`
+  --> app/main.prvb:27:24
+   |
+27 |     call(|x| needs(&(@(x < 4),)) { x }) + call(|x| needs(&(@(i < 4),)) { x })
+   |          ----------------------------- in the `needs` of this closure
+   |                        ^ this value differs from call to call or from closure to closure
+help: name only types, generic parameters and keys of `using` blocks
+
+error[P0200]: what a closure needs cannot be about the local `i`
+  --> app/main.prvb:27:62
+   |
+27 |     call(|x| needs(&(@(x < 4),)) { x }) + call(|x| needs(&(@(i < 4),)) { x })
+   |                                                ----------------------------- in the `needs` of this closure
+   |                                                              ^ this value differs from call to call or from closure to closure
+help: name only types, generic parameters and keys of `using` blocks
+

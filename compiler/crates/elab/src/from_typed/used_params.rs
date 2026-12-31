@@ -447,6 +447,8 @@ impl<'a, K: Known> Walk<'a, K> {
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),
             // found from the call's arguments, which are read
             t::Ty::Infer => {}
+            t::Ty::Any { .. } => self.every(),
+            t::Ty::Bound { .. } => {}
             t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } | t::Ty::Closure(_) => self.every(),
         }
     }

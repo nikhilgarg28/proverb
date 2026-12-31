@@ -220,6 +220,17 @@ impl<'a, F: Fn(&str) -> Seen> Walk<'a, F> {
     /// Takes the snapshot type of every type parameter that `ty` names.
     fn snapshot(&mut self, ty: t::TyId) {
         match self.d.ty(ty) {
+            t::Ty::Any { body, binders } => {
+                self.snapshot(*body);
+                for b in binders {
+                    for r in &b.bounds {
+                        for t in &r.args {
+                            self.snapshot(*t);
+                        }
+                    }
+                }
+            }
+            t::Ty::Bound { .. } => {}
             t::Ty::Param(a) => {
                 self.found.insert(a);
             }

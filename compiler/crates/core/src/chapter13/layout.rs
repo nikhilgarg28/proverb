@@ -347,7 +347,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .map(|(bounds, _)| {
                     let paths = bounds
                         .iter()
-                        .map(|(r#trait, args)| args.is_empty().then(|| typeid::path(r#trait)));
+                        .map(|b| b.1.is_empty().then(|| typeid::path(&b.0)));
                     Some(typeid::spine(1, paths.collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?;

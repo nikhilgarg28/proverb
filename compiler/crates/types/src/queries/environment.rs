@@ -645,6 +645,9 @@ impl<'p> Environment<'p> {
                         plain: a.asked.copy,
                     }
                 }
+                Ty::Atom(crate::Kind::Any(..)) => {
+                    return Err("trait value classes depend on the payload".into());
+                }
                 Ty::Atom(_) | Ty::Static(_) => PLAIN,
                 Ty::Ptr(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => {
                     Classes {
@@ -657,6 +660,13 @@ impl<'p> Environment<'p> {
                 Ty::Slice(u) => Classes {
                     copy: false,
                     ..this.classes(u)?
+                },
+                Ty::Apply(Data::Any(_), parts, _) => this.classes(&parts[0])?,
+                Ty::Apply(Data::Bound(_, _, flags), ..) => Classes {
+                    copy: flags & crate::ty::HIDDEN_COPY != 0,
+                    plain: flags & crate::ty::HIDDEN_COPY != 0,
+                    literal: false,
+                    discard: flags & crate::ty::HIDDEN_LINEAR == 0,
                 },
                 Ty::Apply(Data::Tuple, parts, _) => {
                     let mut c = PLAIN;
@@ -741,6 +751,11 @@ impl<'p> Environment<'p> {
     /// leads to itself this way adds nothing.
     fn sends(&mut self, t: &Ty, seen: &mut Vec<Ty>) -> Result<bool> {
         Ok(match t {
+            Ty::Atom(crate::Kind::Any(..)) => {
+                return Err("trait value Send depends on the payload".into());
+            }
+            Ty::Apply(Data::Any(_), parts, _) => self.sends(&parts[0], seen)?,
+            Ty::Apply(Data::Bound(_, _, flags), ..) => flags & crate::ty::HIDDEN_LOCAL == 0,
             // a function owns nothing
             Ty::Atom(_) | Ty::FnPtr(..) | Ty::ExternFn(..) | Ty::Apply(Data::Arrow, ..) => true,
             Ty::Param(p) if self.scope.parameters.iter().any(|q| q.name == *p) => {
@@ -825,6 +840,10 @@ impl<'p> Environment<'p> {
     }
     pub fn well_formed(&mut self, t: &Ty) -> Result<()> {
         match t {
+            // The package was checked with its own binder evidence. Its
+            // payload is present here for structural classes only. Asking
+            // the caller for e.g. Format on a bound variable loses scope.
+            Ty::Apply(Data::Any(_), ..) => return Ok(()),
             Ty::Param(p) => {
                 self.parameter(*p)?;
             }
