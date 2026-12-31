@@ -3139,29 +3139,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             self.read_as_model(n, found, ety);
         }
-        // what is written decides what is captured: a plain name is the
-        // model, also where a snapshot is expected
-        // (`logic.capture.written`)
-        if let Some(ety) = ety
-            && self.logic
-            && matches!(self.kind(ety), Kind::Std(Std::Snap, _))
-            && !matches!(
-                self.kind(found),
-                Kind::Std(Std::Snap, _) | Kind::Error | Kind::Var(_) | Kind::Unknown
-            )
-            && (matches!(n.kind(), K::ModelExpr | K::FinalExpr) || self.is_place(n))
-        {
-            self.report(
-                Diagnostic::new(
-                    codes::MISMATCH,
-                    "a name here is the model, and this takes a snapshot",
-                    n.span(),
-                    "read as its model",
-                )
-                .help("write `snap!(..)` around it for the snapshot"),
-            );
-            return;
-        }
         if let (Some(exp), Some(ety)) = (exp, ety)
             && self.shallow(found) != self.common.never
             && !by_model
@@ -3177,6 +3154,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     why: exp.why.clone(),
                 },
                 found,
+            );
+        }
+        // what is written decides what is captured: a plain name is the
+        // model, also where a snapshot is expected
+        // (`logic.capture.written`)
+        else if let Some(ety) = ety
+            && self.logic
+            && matches!(self.kind(ety), Kind::Std(Std::Snap, _))
+            && !matches!(
+                self.kind(found),
+                Kind::Std(Std::Snap, _) | Kind::Error | Kind::Var(_) | Kind::Unknown
+            )
+            && (matches!(n.kind(), K::ModelExpr | K::FinalExpr) || self.is_place(n))
+            && !by_model
+            && !self.unify(found, ety)
+            && !self.own_model(found, ety)
+        {
+            self.report(
+                Diagnostic::new(
+                    codes::MISMATCH,
+                    "a name here is the model, and this takes a snapshot",
+                    n.span(),
+                    "read as its model",
+                )
+                .help("write `snap!(..)` around it for the snapshot"),
             );
         }
     }
