@@ -290,6 +290,19 @@ private def emptyTransfer (word bytes : Nat) : IRRun.M Unit := do
     IRRun.stuck "inconsistent synthetic pointer"
   IRRun.writeImage a (← IRRun.readImage b bytes)
 
+-- The tags of `= -1` and `= 5`, stored as the declared integer and read
+-- back as the variants they stand for.
+private def negativeTag (word bits : Nat) (signed : Bool) : Bool :=
+  let ir : Erase.IProgram := {
+    word, statics := [], structs := [], functions := []
+    enums := [("Sign", [("Neg", []), ("Five", [])])]
+    tags := [("Sign", .int bits signed)], tagValues := [("Sign", [2 ^ bits - 1, 5])] }
+  [0, 1].all fun v =>
+    let back : IRRun.M Nat := do IRRun.variantOf ir (.enum "Sign") (← IRRun.enumImage ir "Sign" v [])
+    match back {fuel := 100} with
+    | .ok (w, _) => w == v
+    | _ => false
+
 -- Rounding is internal to System. The client gets exactly nine bytes
 -- and authority to return one live allocation at its base.
 private def systemCycle (word trial : Nat) : IRRun.M Unit := do
@@ -627,6 +640,9 @@ def main (args : List String) : IO UInt32 := do
   unless systemChecks 32 && systemChecks 64 &&
       sourceSystemChecks {base with pointerWidth? := some 32} && sourceSystemChecks {base with pointerWidth? := some 64} do
     IO.println "FAIL fallible System allocation or retirement"
+    bad := bad + 1
+  unless [8, 16, 32, 64].all fun bits => negativeTag 64 bits true && negativeTag 32 bits false do
+    IO.println "FAIL the variant of a negative tag"
     bad := bad + 1
   unless emptyChecks 32 && emptyChecks 64 &&
       (syntheticRange base 0 {fuel := 100} matches .ok _) &&
