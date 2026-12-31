@@ -382,12 +382,18 @@ fn readable_c_preserves_small_wrapping_products_and_read_order() {
             linkage: Linkage::Internal,
             params: vec![],
             result: u16_,
-            locals: [("int", u16_), ("errno", ptr), ("$t0", u16_), ("$t1", u16_)]
-                .map(|(name, ty)| Local {
-                    name: name.into(),
-                    ty,
-                })
-                .into(),
+            locals: [
+                ("int", u16_),
+                ("errno", ptr),
+                ("$t0", u16_),
+                ("$t1", u16_),
+                ("GetMessage", u16_),
+            ]
+            .map(|(name, ty)| Local {
+                name: name.into(),
+                ty,
+            })
+            .into(),
             body: Some(body),
             statements,
         }]
@@ -396,7 +402,9 @@ fn readable_c_preserves_small_wrapping_products_and_read_order() {
     };
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
     assert!(
-        c.contains("pv_local0_int") && c.contains("pv_local1_errno"),
+        c.contains("pv_local0_int")
+            && c.contains("pv_local1_errno")
+            && c.contains("pv_local4_GetMessage"),
         "{c}"
     );
     assert!(

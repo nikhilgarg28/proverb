@@ -43,10 +43,10 @@ pub(super) fn data(p: &Program, id: usize) -> String {
 }
 
 fn available(name: &str) -> bool {
-    // Lowercase names avoid the header macros written in capitals. These
-    // prefixes and names also cover the mixed/lowercase definitions in the
-    // headers used by the runtime. Compiler names all have a pv_ prefix.
-    name.bytes().any(|b| b.is_ascii_lowercase())
+    // The runtime headers include uppercase macros and mixed-case Windows
+    // aliases such as GetMessage. Preserve those spellings inside the
+    // backend's prefix. Reserve the lowercase macros separately.
+    !name.bytes().any(|b| b.is_ascii_uppercase())
         && proverb_codegen::c_identifier(name)
         && !name.ends_with("_t")
         && !["atomic_", "pthread_", "thrd_", "mtx_", "cnd_", "tss_"]
@@ -62,6 +62,12 @@ fn available(name: &str) -> bool {
             "near",
             "far",
             "pascal",
+            "cdecl",
+            "thread_local",
+            "static_assert",
+            "alignas",
+            "alignof",
+            "noreturn",
             "stdin",
             "stdout",
             "linux",
