@@ -1,2 +1,13 @@
-struct N { x: u32, y: u32 }
-fn t4(c: bool) { loop { let p = N { x: 1, y: 2 }; if c { break; } else { } } }
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn t4(c: bool) {
+    loop {
+        let p = N { x: 1, y: 2 };
+        if c {
+            break;
+        } else {}
+    }
+}

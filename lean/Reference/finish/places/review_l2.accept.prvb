@@ -1,2 +1,13 @@
-struct N { x: u32, y: u32 }
-fn l2(n: N) -> N { let mut n = n; loop { n.x = 1; break; } n }
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn l2(n: N) -> N {
+    let mut n = n;
+    loop {
+        n.x = 1;
+        break;
+    }
+    n
+}
