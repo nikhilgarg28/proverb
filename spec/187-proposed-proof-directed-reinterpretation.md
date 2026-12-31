@@ -53,7 +53,10 @@ multiplicity, loan scope and mode. An embedded pointer or reference retains
 its full `Loc`, including origin and logical cell (`mem.cell.identity`,
 `mem.deeds`). Two slots may have the same address. Only a separately
 certified loan projection or owner operation can change the slot mapping.
-Protect thread and effect markers, including `OneThread`, even when erased.
+Protect a field that is a thread or effect marker, including `OneThread`,
+even when erased. A class that a record declares for itself, as with
+`#[derive(!Send)]`, is no part of its value. A conversion keeps it only when
+the type stays the same, and otherwise requires every field to be visible.
 An obligation may contribute no holding.
 The sum of all contributions must agree with the holdings in the record.
 A nominal barrier adds its own duty while accounting for nested holdings once.
@@ -154,9 +157,11 @@ or not representable. A zero byte extent never determines a count.
 A borrowed slice keeps its count of elements under pointwise repetition.
 When both elements have a known size other than zero, the byte extent
 determines the target count. Otherwise the two elements must hold equally
-many parts, counted through arrays and visible transparent fields. A union
-with exactly one variant that has a payload, and a single field in it,
-counts as that payload.
+many parts. Count through arrays and through every transparent field, also
+one that the caller can't see, since a count shows nothing of the value. An
+array of length zero ends the count. So does a type that isn't known yet,
+which must then be the same on both sides. A union with exactly one variant
+that has a payload, and a single field in it, counts as that payload.
 
 r[reprchange.borrow]
 `view_as<A,B>(&A, Snap<B>) -> &B` requires the same proposition on the borrowed

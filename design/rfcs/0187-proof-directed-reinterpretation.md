@@ -62,7 +62,8 @@ New names in this section are proposed members of `foundation::mem`.
 Existing logical arguments, `needs` proofs and snapshot constructors suffice.
 
 ```proverb
-fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+fn reinterpret<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: A, y: Snap<B>)
+    -> (z: B)
     needs(@(reinterprets<A, B>(snap!(x), y)))
     gives(@(snap!(z) === y));
 
@@ -76,7 +77,7 @@ fn percent(n: u8) -> Percent
     reinterpret(n, y)
 }
 
-fn convert<A: ?Discard, B: ?Discard>(
+fn convert<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: A, y: Snap<B>, h: @(reinterprets<A, B>(snap!(x), y))
 ) -> (z: B)
     gives(@(snap!(z) === y))
@@ -94,6 +95,7 @@ result is known through the snapshot or the maps that the caller gave.
 | `view_as(&x, y)` | Borrow `x` as `y`. |
 | `view_mut_with(&mut x, read, write)` | Borrow `x` exclusively. `write` says which owner each replacement leaves behind. |
 | `view_mut_from(&mut x, start, write)` | The same without a `read` for every owner, such as for a slot known to be full. |
+| `view_mut_as(&mut x, field_lens<A, B>())` | Borrow a transparent record exclusively as its one payload. |
 | `coerce_with`, `coerce_ref_with` | Move or borrow by a pair of maps that undo each other. |
 | `map_slice`, `slice_image` | Give the target of a borrowed slice, one element at a time. |
 | `map_array`, `array_images` | The same for an array. |
@@ -169,8 +171,17 @@ both project to 7. A structural `same_parts` proof would imply by
 `parts_back` and `parts_one` that those logs are equal. Use a directional
 view with a chosen result for that case, including for a slice.
 
-For `change`, expand the two visible layouts, prove identity on `kind`,
-identity on the gap and identity on `id`, then concatenate twice. Neither
+Take the move of one record of the motivating example:
+
+```proverb
+fn change(x: Local) -> Wire {
+    let y: Snap<Wire> = Wire { kind: snap!(x).kind, id: snap!(x).id };
+    reinterpret(x, y)
+}
+```
+
+Expand the two visible layouts, prove identity on `kind`, identity on the
+gap and identity on `id`, then concatenate twice. Neither
 struct carries a protected part. Replacing the target's `kind` by zero fails
 for source kind 1. Inserting a target byte inside the gap fails on a source
 with that byte uninitialized. Removing a source byte into target padding can
@@ -185,8 +196,8 @@ empty. Its contents still contribute their original holdings.
 Marks must be globally disjoint by kind and injective in the protected
 payload. In particular a reference includes its scope, access mode and
 referent identity down to the logical cell. A zero-size slot can share an
-address with another slot. Keep thread and effect markers such as
-`OneThread` even when no stake is present. Unknown parameters cross intact.
+address with another slot. Keep a field that is a thread or effect marker,
+such as `OneThread`, even when no stake is present. Unknown parameters cross intact.
 The implementation must reject any constructor for which it cannot establish these facts. Keep the
 existing [large record discipline](../decisions/ghost-records-hold-dyn.md).
 
@@ -213,9 +224,21 @@ The third line is needed because a type over the size limit has size zero
 in a proof. The same three facts serve an array and a borrowed slice, such
 as `&[Slot<T>]` as `&[T]` once every slot is known to be full.
 
+### What `!Send` on the record itself means
+
+A marker field can't be dropped by a conversion. A record that only declares
+`#[derive(!Send)]` has no such field, and the proof checker doesn't see the
+declaration. Code that sees all its fields can turn it into another record
+with the same fields, by `reinterpret` or by building that record. An author
+who wants to prevent this keeps a field private or adds a marker field.
+
+### How many elements a view has
+
 A view of a slice keeps its number of elements. When the elements have
 bytes, the length in bytes decides it. When they have none, or the size is
-unknown, both element types must hold equally many parts. A union with one
+unknown, both element types must hold equally many parts. The count goes
+through arrays and every transparent field. An unknown type ends it and must
+be the same on both sides. A union with one
 payload of one field, such as `Slot<T>`, counts as that payload.
 
 ### Loans and restoration

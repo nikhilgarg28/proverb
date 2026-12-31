@@ -3,10 +3,10 @@ import argparse
 import json
 import os
 from pathlib import Path
-import resource
 import statistics
 import subprocess
 import tempfile
+import time
 
 
 def source(kind):
@@ -25,7 +25,10 @@ def source(kind):
         return text + "fn main() {}\n"
     calls = kind != "ordinary"
     text = "use foundation::mem::Coerce;\n" if calls else ""
-    text += "#[repr(transparent)] struct Id { value: u32 }\n"
+    # An ordinary program has nothing from this change, so that a driver
+    # without `repr` can be the baseline.
+    text += "#[repr(transparent)] " if calls else ""
+    text += "struct Id { value: u32 }\n"
     expr = "x.coerce()" if calls else "Id { value: x }"
     for i in range(1000):
         if kind in ("fixed", "varied"):
@@ -36,9 +39,10 @@ def source(kind):
     return text + "fn main() {}\n"
 
 
-def cpu():
-    r = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return r.ru_utime + r.ru_stime
+def clock():
+    # A daemon does the work and isn't a child, so its processor time isn't
+    # visible here. Pin the script to one processor and use wall time.
+    return time.perf_counter()
 
 
 def run(driver, kind, warm=None, checker=None, threads=1, stages=("chapter13-check",)):
@@ -49,14 +53,15 @@ def run(driver, kind, warm=None, checker=None, threads=1, stages=("chapter13-che
         sysroot = directory / "sysroot" if warm is None else warm
         report = directory / "timings.json"
         flags = ["--timings-json", report] if checker is not None and kind != "std" else []
-        before = cpu()
+        before = clock()
         result = subprocess.run(
             [driver, "check", path, "--offline", "--threads", str(threads), *flags],
             env=dict(os.environ, PROVERB_CACHE_DIR=str(directory / "cache"),
-                     PROVERB_SYSROOT=str(sysroot)),
+                     PROVERB_SYSROOT=str(sysroot),
+                     PROVERB_DAEMON_IDLE="0"),
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, cwd=directory,
         )
-        elapsed = cpu() - before
+        elapsed = clock() - before
         if result.returncode:
             raise SystemExit(result.stderr)
         if flags:
@@ -123,7 +128,7 @@ def main():
                                   pairs=samples,
                                   paired_median_ratio=[round(statistics.median(r), 4) for r in paired],
                                   over_budget=[sum(t > 1.05 for t in r) for r in paired],
-                                  cpu_seconds=vals, median=med,
+                                  seconds=vals, median=med,
                                   ratio=[round(m / med[0], 4) for m in med])), flush=True)
 
 

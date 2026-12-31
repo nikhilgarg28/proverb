@@ -382,31 +382,22 @@ fn leaves(
     };
     let left = place(left).ok_or(unknown)?;
     let right = place(right).ok_or(unknown)?;
-    let steps = super::coerce::field_route(k, st, &left, &right).ok_or(MISSING_FIELD)?;
-    replay_fields(k, st, left, right, steps)
+    project_fields(k, st, left, right)
 }
 
-/// Replay Kernel.Protection.projectFields independently of the
-/// proposal, including coverage of the entire source and target.
-fn replay_fields(
+/// Walk both records in declaration order, as Kernel.Protection.projectFields
+/// does. A field at the same offset and type stays, with a proof of its
+/// value, and only data may end in padding.
+fn project_fields(
     k: &Kernel<'_>,
     st: &mut Store,
     left: Vec<(Ty, Tm, u128)>,
     right: Vec<(Ty, Tm, u128)>,
-    steps: Vec<bool>,
 ) -> Result<Tm, &'static str> {
-    if left.len() != steps.len() {
-        return Err(MISSING_FIELD);
-    }
     let mut goals = vec![];
     let mut dst = right.into_iter().peekable();
-    for ((t, v, offset), keep) in left.into_iter().zip(steps) {
-        let matches = dst.peek().is_some_and(|(u, _, p)| t == *u && offset == *p);
-        if matches != keep {
-            return Err(MISSING_FIELD);
-        }
-        if keep {
-            let (_, w, _) = dst.next().ok_or(MISSING_FIELD)?;
+    for (t, v, offset) in left {
+        if let Some((_, w, _)) = dst.next_if(|(u, _, p)| t == *u && offset == *p) {
             let image = k.image(st, &t);
             goals.push(kernel::eq(st, image, v, w));
         } else if treatment(&t) != Treatment::Data {
@@ -733,15 +724,14 @@ mod tests {
         let other = field(Ty::Char);
         assert!(fixed_leaf(&first.0));
         assert_eq!(treatment(&first.0), Treatment::Intact);
-        let mut replay =
-            |targets, keep| replay_fields(&k, &mut st, vec![first.clone()], targets, vec![keep]);
-        assert!(replay(vec![first.clone()], true).is_ok());
-        assert!(replay(vec![other], true).is_err());
-        assert!(replay(vec![], false).is_err());
+        let mut project = |targets| project_fields(&k, &mut st, vec![first.clone()], targets);
+        assert!(project(vec![first.clone()]).is_ok());
+        assert!(project(vec![other]).is_err());
+        assert!(project(vec![]).is_err());
     }
 
     #[test]
-    fn replay_refuses_wrong_offsets_truncated_routes_and_dropped_empty_arrays() {
+    fn fields_at_other_offsets_and_dropped_empty_arrays_are_refused() {
         let p = Program::default();
         let mut st = Store::new();
         let k = Kernel::new(&mut st, &p);
@@ -756,24 +746,12 @@ mod tests {
             x,
             1,
         );
-        let mut replay = |a, b, steps| replay_fields(&k, &mut st, a, b, steps).is_ok();
-        assert!(replay(
-            vec![one.clone(), two.clone()],
-            vec![one.clone()],
-            vec![true, false]
-        ));
-        assert!(!replay(vec![one.clone()], vec![two.clone()], vec![true]));
-        assert!(!replay(
-            vec![one.clone(), two],
-            vec![one.clone()],
-            vec![true]
-        ));
-        assert!(!replay(
-            vec![one.clone(), z],
-            vec![one.clone()],
-            vec![true, false]
-        ));
-        assert!(!replay(vec![], vec![one], vec![]));
+        let mut project = |a, b| project_fields(&k, &mut st, a, b).is_ok();
+        assert!(project(vec![one.clone(), two.clone()], vec![one.clone()]));
+        assert!(!project(vec![one.clone()], vec![two.clone()]));
+        assert!(!project(vec![one.clone()], vec![one.clone(), two]));
+        assert!(!project(vec![one.clone(), z], vec![one.clone()]));
+        assert!(!project(vec![], vec![one]));
     }
 
     #[test]
