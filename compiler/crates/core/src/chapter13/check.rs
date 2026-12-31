@@ -20,6 +20,7 @@ use super::context::{
 };
 use super::erase;
 use super::fill::{found_index, found_param};
+use super::followed::Logic;
 use super::snaps::SnapDecl;
 use super::terms::{Terms, View, mk};
 use crate::layered::LayeredVec;
@@ -231,6 +232,35 @@ struct Lent {
     whole: Option<[Tm; 3]>,
 }
 
+/// The proofs found for the holes of a body.
+#[derive(Default)]
+struct Filled {
+    /// Each with its hole, in the order they were found.
+    terms: Vec<(u32, Tm)>,
+    /// By hole, the first one found for it.
+    of: proverb_store::fx::FxMap<u32, Tm>,
+}
+
+impl Filled {
+    fn get(&self, hole: u32) -> Option<Tm> {
+        self.of.get(&hole).copied()
+    }
+
+    /// Take `term` for `hole`, in place of any that was found for it.
+    fn replace(&mut self, hole: u32, term: Tm) {
+        self.terms.retain(|e| e.0 != hole);
+        self.of.insert(hole, term);
+        self.terms.push((hole, term));
+    }
+
+    fn extend(&mut self, terms: impl IntoIterator<Item = (u32, Tm)>) {
+        for (hole, term) in terms {
+            self.of.entry(hole).or_insert(term);
+            self.terms.push((hole, term));
+        }
+    }
+}
+
 /// What an arm of a `case` knows (`armFacts`): each payload component as a
 /// new logical variable, and `h : @(t === V(y..))`.
 /// What a jump to a join point found: the locals that differ from the
@@ -257,7 +287,7 @@ struct Edge {
     /// ([`Checker::unstated`]).
     named: Vec<Tm>,
     passed: Inst,
-    logic: Shared<(String, LogicalTy)>,
+    logic: Logic,
     contents: Vec<(Tm, String)>,
 }
 
@@ -363,7 +393,7 @@ pub struct Checker<'k, 'p, 'x> {
     /// With no search a program holding one is rejected.
     search: Option<&'k dyn Search>,
     search_facts: Vec<(String, Tm, Tm)>,
-    fills: Vec<(u32, Tm)>,
+    fills: Filled,
     /// The common facts found for each join point that leaves them to
     /// elaboration, and their proofs at each jump (`elab.join.common`).
     splices: Vec<(u32, Vec<Tm>)>,
@@ -470,11 +500,7 @@ impl BodyFills {
         st: &'a mut Store,
         snaps: &'a LayeredVec<SnapDecl>,
     ) -> impl super::ids::Ids + 'a {
-        super::fill::Fill {
-            st,
-            snaps,
-            fs: &self.terms,
-        }
+        super::fill::Fill::new(st, snaps, &self.terms)
     }
 
     fn is_empty(&self) -> bool {
@@ -664,7 +690,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             diffs: vec![],
             search: None,
             search_facts: vec![],
-            fills: vec![],
+            fills: Filled::default(),
             splices: vec![],
             defines: vec![],
             reads: BodyReads::default(),
@@ -824,6 +850,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// values filled in and, when it is a hole, the proof found for it
     /// (`elab.hole`). Whether it checks is left to the caller.
     fn term_here(&mut self, s: &State, t: &Tm, a: &LogicalTy) -> Chk<Tm> {
+        let k = self.k;
+        let _within = k.within(&s.logic);
         let vs = self.nows_here(s, t.holes(self.st))?;
         let t = t.fill_values(self.st, self.k.snaps(), &vs);
         let mut context = SearchContext {
@@ -839,13 +867,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 return Ok(t);
             }
             // A term read more than once keeps its holes' proofs.
-            let known: Vec<(u32, Tm)> = self
-                .fills
-                .iter()
-                .filter(|(i, _)| open.contains(i))
-                .cloned()
-                .collect();
-            if known.len() == open.len() {
+            let known = open.iter().map(|i| Some((*i, self.fills.get(*i)?)));
+            if let Some(known) = known.collect::<Option<Vec<_>>>() {
                 return Ok(t.fill(self.st, &known));
             }
             let found = match self.search {
@@ -864,8 +887,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         // A place is read more than once (its uses, then its value): a hole
         // already filled keeps its proof.
-        if let Some((_, p)) = self.fills.iter().find(|(i, _)| *i == id) {
-            return Ok(*p);
+        if let Some(p) = self.fills.get(id) {
+            return Ok(p);
         }
         context.hole = Some(id);
         context.request = matches!(self.st.tm_view(t), View::App { .. }).then_some(t);
@@ -892,7 +915,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             )
             .because(Cause::Hole(id)));
         }
-        self.fills.push((id, p));
+        self.fills.extend([(id, p)]);
         Ok(p)
     }
 
@@ -906,8 +929,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let View::Hole { id } = self.st.tm_view(*r#type) else {
             return Ok(ty.clone());
         };
-        let prop = match self.fills.iter().find(|(i, _)| *i == id) {
-            Some((_, prop)) => *prop,
+        let prop = match self.fills.get(id) {
+            Some(prop) => prop,
             None => {
                 let mut open = r#type.holes(self.st);
                 open.extend(value.holes(self.st));
@@ -930,7 +953,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                         "nothing in scope says what the binding proves"
                     );
                 };
-                self.fills.push((id, prop));
+                self.fills.extend([(id, prop)]);
                 self.fills.extend(proofs);
                 prop
             }
@@ -1061,7 +1084,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Sep::Given(p)), Some((u, rest_us))) => {
                     let u = self.term_here(s, u, &p)?;
                     need!(
-                        self.k.has_type(self.st, &s.logic, &u, &p),
+                        self.k.has_type_in(self.st, &s.logic, &u, &p),
                         Rule::CheckApart,
                         "the proof does not show the places apart"
                     );
@@ -1237,7 +1260,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             ls.iter().zip(ts).all(|(a, t)| {
                 let a = a.subst(self.st, &terms);
-                k.has_type(self.st, &s.logic, t, &a)
+                k.has_type_in(self.st, &s.logic, t, &a)
             }),
             Rule::AnyConstruct,
             "a logical witness does not have its binder's type"
@@ -1792,7 +1815,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let want = k.in_bounds(self.st, &i, &n);
                 let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &want),
+                    k.has_type_in(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
                     Cause::IndexProof,
                     "the index is not shown in bounds"
@@ -1843,7 +1866,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let want = k.range_in(self.st, &lo, &hi, &n);
                 let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &want),
+                    k.has_type_in(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
                     Cause::RangeProof,
                     "the range is not shown in bounds"
@@ -2005,7 +2028,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let v = k.const_param(self.st, n);
                 let of = k.snap(self.st, &t);
                 need!(
-                    k.has_type(self.st, &s.logic, &v, &of),
+                    k.has_type_in(self.st, &s.logic, &v, &of),
                     Rule::CheckConst,
                     "{n} is not a const parameter in scope"
                 );
@@ -2130,12 +2153,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The conversion judgement and portable error text are unchanged.
     fn require_type(
         &mut self,
-        l: &[(String, LogicalTy)],
+        l: &Logic,
         actual: &Ty,
         expected: &Ty,
         rule: Rule,
         detail: impl FnOnce() -> String,
     ) -> Chk<()> {
+        let k = self.k;
+        let _within = k.within(l);
         if self.k.conv_ty(self.st, l, actual, expected) {
             return Ok(());
         }
@@ -2461,7 +2486,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     };
                     let e = self.term_here(s, e, &a)?;
                     need!(
-                        k.has_type(self.st, &s.logic, &e, &a),
+                        k.has_type_in(self.st, &s.logic, &e, &a),
                         Rule::CheckPlaceTuple,
                         Cause::BindingType,
                         "the proof {f} passed for {x} does not check"
@@ -2591,7 +2616,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             err
                         }
                     })?;
-                    if !k.has_type(self.st, &s.logic, &t, &want) {
+                    if !k.has_type_in(self.st, &s.logic, &t, &want) {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),
@@ -2713,13 +2738,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
 
     /// A jump where `logic` is known passes `t` for the parameter `y`,
     /// which wants a term of type `want` there.
-    fn proves(
-        &mut self,
-        logic: &[(String, LogicalTy)],
-        y: &str,
-        t: &Tm,
-        want: &LogicalTy,
-    ) -> Chk<()> {
+    fn proves(&mut self, logic: &Logic, y: &str, t: &Tm, want: &LogicalTy) -> Chk<()> {
+        let k = self.k;
+        let _within = k.within(logic);
         if self.k.has_type(self.st, logic, t, want) {
             return Ok(());
         }
@@ -3177,8 +3198,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 );
                 return Err(error.because(Cause::BranchProofs));
             };
-            self.fills.retain(|e| e.0 != id);
-            self.fills.push((id, prop));
+            self.fills.replace(id, prop);
             out[at].1 = LogicalTy::Ty { r#type: prop };
         }
         let mut facts = vec![];
@@ -3427,7 +3447,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             let h = self.term_here(&s2, proof, &want)?;
             need!(
-                k.has_type(self.st, &s2.logic, &h, &want),
+                k.has_type_in(self.st, &s2.logic, &h, &want),
                 Rule::LogicTransport,
                 Cause::BindingType,
                 "a proof does not prove its logical arguments equal"
@@ -3487,7 +3507,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let value = self.term_here(&s, value, ty)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &value, ty),
+                    k.has_type_in(self.st, &s.logic, &value, ty),
                     Rule::CheckConstruct,
                     Cause::BindingType,
                     "the logical field does not check"
@@ -3712,7 +3732,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
                         Some(Ty::Logical { ty: a, .. }) => {
                             let w = k.subst(self.st, &inst, a);
-                            k.has_type(self.st, &s.logic, &e.1, &w)
+                            k.has_type_in(self.st, &s.logic, &e.1, &w)
                         }
                         _ => true,
                     }),
@@ -3751,7 +3771,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     logical.len() == logic.len()
                         && logical.iter().zip(&logic).all(|(t, u)| match u {
-                            Ty::Logical { ty: a, .. } => k.has_type(self.st, &s.logic, t, a),
+                            Ty::Logical { ty: a, .. } => k.has_type_in(self.st, &s.logic, t, a),
                             _ => false,
                         }),
                     Rule::SyntaxStatements,
@@ -3812,7 +3832,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             };
                             let e = self.term_here(&s1, e, a)?;
                             need!(
-                                k.has_type(self.st, &s1.logic, &e, a),
+                                k.has_type_in(self.st, &s1.logic, &e, a),
                                 Rule::TypesTupleDependent,
                                 Cause::BindingType,
                                 "the component {f}'s term does not check"
@@ -4233,7 +4253,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         s.logic.iter().any(|(name, _)| {
             let proof = mk::var(self.st, name);
-            self.k.has_type(self.st, &s.logic, &proof, &goal)
+            self.k.has_type_in(self.st, &s.logic, &proof, &goal)
         })
     }
 
@@ -4643,7 +4663,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let ty = self.ty_here(&s, &ty)?;
                 let value = self.term_here(&s, value, &ty)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &value, &ty),
+                    k.has_type_in(self.st, &s.logic, &value, &ty),
                     Rule::SyntaxTerms,
                     Cause::BindingType,
                     "the term bound to {x} does not check"
@@ -4988,7 +5008,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let a = k.is_variant(self.st, &t, &v, variant);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &a),
+                    k.has_type_in(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
@@ -5081,7 +5101,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &a),
+                    k.has_type_in(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
@@ -5358,7 +5378,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let f = k.false_prop(self.st);
                 let t = self.term_here(&s, t, &f)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &t, &f),
+                    k.has_type_in(self.st, &s.logic, &t, &f),
                     Rule::CheckAbsurd,
                     "the term does not prove False"
                 );
@@ -5777,7 +5797,7 @@ fn check_pass<'k>(
     }
     Ok(BodyResult {
         fills: BodyFills {
-            terms: c.fills,
+            terms: c.fills.terms,
             splices: c.splices,
             defines: c.defines,
         },

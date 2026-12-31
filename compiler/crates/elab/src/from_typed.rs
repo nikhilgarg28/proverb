@@ -4249,11 +4249,16 @@ fn elaborate_with_reads(
                     arguments: None,
                     ..tys
                 };
-                let ty = over.ty(st, d.node, a.value)?;
+                let names: Vec<String> = locals.iter().map(|l| l.name.clone()).collect();
+                let mut s = logic::Scope::new(&a.indices, &[], &names);
+                let ty = over.ty_in(st, d.node, a.value, Some(&mut s))?;
                 let at = std::slice::from_ref(&ty);
                 let name = c::Name::new(&a.name);
                 assoc_evidence.push((name, bounds_met(&over, st, &a.met, at)?));
                 assoc_tys.push((name, ty));
+                if a.indices.is_empty() {
+                    continue;
+                }
                 assoc_binders.push((
                     c::Name::new(&a.name),
                     a.indices
@@ -11643,7 +11648,7 @@ fn may_write(e: &t::Expr) -> bool {
     match &e.kind {
         K::Lit(_) | K::ConstParam(_) | K::FnItem(_) | K::Local(_) | K::Static(_) => false,
         K::Use { place, .. } | K::Borrow { place, .. } => may_write(place),
-        K::PlaceTuple { places, .. } => places.iter().any(may_write),
+        K::PlaceTuple { parts, .. } => parts.iter().any(may_write),
         K::Field { base, .. } => may_write(base),
         K::Index { base, index, .. } => may_write(base) || may_write(index),
         K::IndexRange {

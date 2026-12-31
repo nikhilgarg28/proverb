@@ -1,0 +1,8 @@
+struct Pair {
+    a: bool,
+    b: bool,
+}
+
+fn f() -> Pair {
+    Pair { a: true, b: false, c: false }
+}

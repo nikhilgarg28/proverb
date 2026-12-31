@@ -61,7 +61,7 @@ r[elab.table]
 | A named result `-> (r: T)` | A local `r` returned at the end |
 | `move \|x\| body` | A struct declaration with one field for each capture, a value of it, and an implementation of the trait its bound names |
 | `match e { .. }` | `case` by the scrutinee's mode; nested patterns become nested cases |
-| `match` on a union | `select p as V using t as h` for the one live arm, which then knows what the union holds; every other arm must elaborate to `unreachable` |
+| `match` on a union | `select p as V using t` for the one live arm; every other arm must elaborate to `unreachable` |
 | `if c { a } else { b }` followed by more code | `case` with both arms jumping to a join point |
 | `while c { body }` | `loop` whose body tests `c` and breaks. The loop's exit carries the facts that all its exits have, so the negated condition when no `break` lacks it ([logic.facts.exits](05-logic.md)) |
 | A call of a logic fn with a permission in its signature | `step` |

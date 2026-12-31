@@ -190,7 +190,7 @@ s ::= var x: T; s                             declare a place, uninitialized
     | open p: T as <S.., a..> { s }           open a trait value place of type T for a block (core.any.open)
     | case o of { V(x..) => s | .. }          branch on an enum tag or a bool, by value
     | case M p of { V => s | .. }             branch on the tag of a place; payload is p@V in each arm
-    | select p as V using t as h; s           fix the variant of a union place; t proves it
+    | select p as V using t; s                fix the variant of a union place; t proves it
     | select o as V(x..) using t as h; s      move a union whose variant t proves; x.. take its payload
     | join J[p -> v, ..](y: A, ..) = s in s   a join point
     | jump J(t..)
@@ -876,15 +876,9 @@ r[core.check.select]
 
 ```
 G(p) = t        p : union        L |- t' : @(t === V(..))
-----------------------------------------------------------
-select p as V using t' as h; s
-    makes  p@V  usable in s, with the payload's logical names y..
-    and    h: @(t === V(y..))
+----------------------------------------------
+select p as V using t'   makes  p@V  usable in the rest of the statement
 ```
-
-`h` and `y..`, which are `h.0`, `h.1` and so on, are new names. The fields of
-`p@V` have the contents `y..`, as in an arm of a `case` by place. `h` speaks of
-the content `t` that `p` had at the statement, and says nothing of a later one.
 
 By value, `select o as V(x..) using t as h; s` moves the union operand
 `o` whole, as an arm of a `case` by value with a binder list does: its
