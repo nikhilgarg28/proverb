@@ -275,7 +275,8 @@ shows that a panic ends the program.
 
 ## What has been run
 
-All 43 examples behave as written on the compiler with the bridge, tried on a Mac on 2026-12-31. Building it changed two of
+48 of the 49 examples behave as written on the compiler with the bridge, tried on a Mac on 2026-12-31. The other one, `stays-on-its-thread`, waits for
+`rust.threads.stay`, which matters once there are pools of fibers. Building it changed two of
 them, and with them the rules: `&mut [T]` crosses as a parameter, and a method that returns `&str` or `&[T]` from `self`
 borrows as a Proverb method does. A package that uses Rust crates also needs the approval `trusted` in the packages that depend on it, as any
 package with trusted code does.
