@@ -157,6 +157,8 @@ pub fn expand(
         for (((_, text), parsed), file) in texts.zip(&mut parsed).zip(files) {
             *text = file.text.clone();
             *parsed = file.parsed.clone();
+            // an expanded file has lost the places of its comments
+            parsed.comments = proverb_syntax::parse_module(text).comments;
         }
     }
 }

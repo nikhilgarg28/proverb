@@ -1160,7 +1160,11 @@ impl<'c, 'w> Code<'c, 'w> {
         for (name, value) in fields {
             // reading the name in the closure reads the same value: the call
             // is over before the name can change
-            match &value.kind {
+            let place = match &value.kind {
+                ExprKind::Use { place, .. } => place,
+                _ => value,
+            };
+            match &place.kind {
                 ExprKind::Local(l) if self.reference(*l).is_none() => {
                     captured.insert(name.to_string(), self.name(*l))
                 }
@@ -1206,8 +1210,63 @@ impl<'c, 'w> Code<'c, 'w> {
         for p in inputs {
             names.push(code.name(p.local));
         }
-        let block = f.body.as_ref().ok_or("a closure's body")?;
-        Ok(format!("|{}| {}", names.join(", "), code.body(block)?))
+        // It begins with `let n = self.n` for each value it holds. A value
+        // listed as `mut n` has none: the closure changes its own copy, and
+        // the same text in Rust would change the outer variable.
+        let mut block = f.body.clone().ok_or("a closure's body")?;
+        let mut read = Vec::new();
+        for s in &block.stmts {
+            let Some(copy) = code.copies(s) else { break };
+            read.push(copy);
+        }
+        let own = |name: &&String| read.iter().all(|(n, _)| n != *name);
+        if let Some(name) = code.captured.keys().find(own) {
+            let what = format!("a closure that changes a `{name}` of its own");
+            return self.unsupported(record, what);
+        }
+        let mut read = read.iter();
+        block
+            .stmts
+            .retain(|_| !read.next().is_some_and(|(_, by_value)| *by_value));
+        let text = match block.tail.as_deref() {
+            Some(Expr {
+                kind: ExprKind::Block(inner),
+                ..
+            }) if block.stmts.is_empty() => code.body(inner)?,
+            _ => code.body(&block)?,
+        };
+        Ok(format!("|{}| {text}", names.join(", ")))
+    }
+
+    /// The value of a closure that `let n = self.n` or `let n = &self.n`
+    /// reads into a variable of the same name, and whether it is the first.
+    fn copies(&self, s: &Stmt) -> Option<(String, bool)> {
+        let Stmt::Let {
+            pat:
+                Pat {
+                    kind:
+                        PatKind::Bind {
+                            local, sub: None, ..
+                        },
+                    ..
+                },
+            init: Some(init),
+            els: None,
+            ..
+        } = s
+        else {
+            return None;
+        };
+        let place = match &init.kind {
+            ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => place,
+            _ => init,
+        };
+        let ExprKind::Field { field, .. } = &place.kind else {
+            return None;
+        };
+        let name = self.captured.get(field)?;
+        let by_value = !matches!(init.kind, ExprKind::Borrow { .. });
+        (*name == self.name(*local)).then(|| (field.to_string(), by_value))
     }
 
     /// The variables that a closure borrows, and which are references.

@@ -1,5 +1,5 @@
 use mutual::stack::{Shape, Stack, larger};
-use mutual::tokens::{Token, token_at};
+use mutual::tokens::{Token, each_token, token_at};
 use std::logical::ModelOf;
 
 #[derive(Copy)]
@@ -66,4 +66,17 @@ impl Reader {
             None => Shape::Closed,
         }
     }
+}
+
+// How many `(` stand before `limit`, and the place of the last.
+pub fn last_open(text: &[u8], limit: usize) -> (usize, usize) {
+    let mut count = 0usize;
+    let mut last = 0usize;
+    each_token(&text, [limit, &mut count, &mut last] |token, at| {
+        if at < limit && matches!(token, Token::Open) {
+            count = count.wrapping_add(1);
+            last = at;
+        }
+    });
+    (count, last)
 }
