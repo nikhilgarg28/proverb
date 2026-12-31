@@ -8,5 +8,5 @@ struct Pass { _seal: () }
 enum Gate { Shut, Open(Pass) }
 
 fn gates(p: Pass) -> [Gate; 2] {
-    [Gate::Open(p); 2] //~ error[P0310]: `Gate` is not `Copy`
+    [Gate::Open(p); 2] //~ error[P0225]: a repeated value must be Copy
 }

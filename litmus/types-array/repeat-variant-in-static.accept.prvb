@@ -1,0 +1,9 @@
+//~ question: Can a `static mut` table start with an empty variant in each element?
+//~ spec: types.array.repeat, core.check.array.variant
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+enum Cell { Empty, Full(Name) }
+
+static mut TABLE: [Cell; 1024] = [Cell::Empty; 1024];

@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** `[Slot::Uninit; N]` for an `N` that is a parameter (RFC 0216), `[None; N]`
-- **Rules:** `types.array.repeat`, `core.check.array.variant`
+- **Rules:** `types.array.repeat`, `logic.index.list.repeated`, `core.check.array.variant`
 
 ## Question
 
@@ -23,6 +23,14 @@ accepted for types that are not `Copy`, as
 
 ### 2026-12-31, project thread on `Partible` and partial values
 
-Asked for unions, with the three options above. The owner agreed to the recommended
+Asked for unions, with the three options above. Nikhil agreed to the recommended
 one, and asked for the same on `Option`: "Your two questions on slots make sense. I
 think we do similar on option too?". The text of the RFC is not accepted yet.
+
+### 2026-12-31, first review
+
+An independent review found the core rule sound, and four gaps in the text: `[x; 1]`
+was left out, a proof about an element at an index that is not known fails today,
+statics were not mentioned, and an error code was out of date. The text now covers
+all four. The proof at any index was tried on the compiler and is part of the
+RFC (`logic.index.list.repeated`).

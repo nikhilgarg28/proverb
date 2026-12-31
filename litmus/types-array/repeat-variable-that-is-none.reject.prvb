@@ -6,5 +6,5 @@ struct Name { id: u32 }
 
 fn names() -> [Option<Name>; 2] {
     let x: Option<Name> = None;
-    [x; 2] //~ error[P0310]: `Option<Name>` is not `Copy`
+    [x; 2] //~ error[P0225]: a repeated value must be Copy
 }

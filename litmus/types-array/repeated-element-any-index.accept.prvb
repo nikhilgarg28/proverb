@@ -1,0 +1,13 @@
+//~ question: Is each element of `[v; N]` known to be `v`, at an index and a length that are not known?
+//~ spec: logic.index.list.repeated
+//~ rfc: 0222
+
+fn at<const N: usize>(i: usize, h: @(i < N)) {
+    let a: [u32; N] = [7; N];
+    prove!(a[i] === 7);
+}
+
+fn all<const N: usize>() {
+    let a: [Option<u32>; N] = [None; N];
+    let _h: @(forall |i: usize| i < N ==> a[i] === None) = |i| |h| _;
+}
