@@ -512,7 +512,7 @@ impl Shape {
     fn pick(&self, name: &str, u: u32, fields: &str) -> Option<Definition> {
         let m = var("$M");
         let family = to(self.whole(), sort(u))?;
-        let given = |n: Tm| apps(self.at(fields), [n, m.clone()]);
+        let given = |n: Tm| apps(self.compared(fields), [n, m.clone()]);
         // over `M`, so that the cases are closed terms
         let of = |b: Tm| {
             let step = to(
@@ -552,19 +552,22 @@ impl Shape {
     /// the definitions it uses.
     fn compare(&self) -> Option<(Vec<Definition>, Tm)> {
         let part = |which: &str| format!("{}.{which}", self.compares.0);
-        let (tag, fields) = (part("tag"), part("fields"));
         let whole = self.whole();
         let mut out = vec![];
         if !self.ctors.is_empty() {
-            out.push(self.tag(&tag)?);
-            out.push(self.fields(&fields, 1)?);
-            let pick = self.pick(&part("pick"), 1, &fields)?;
+            out.push(self.tag(&part("tag"))?);
+            out.push(self.fields(&part("fields"), 1)?);
+            let pick = self.pick(&part("pick"), 1, "fields")?;
             let by = Reads {
                 tag: self.number_of()?,
                 pick: apps(pick.2.clone(), self.compares.1.iter().cloned()),
             };
             out.push(pick);
             out.push(self.check(&part(CHECK), &by)?);
+            // each proof about the comparison takes a value apart by these
+            out.push(self.fields(&part("facts"), 0)?);
+            out.push(self.pick(&part("choose"), 0, "facts")?);
+            out.push(self.check_sound(&part("sound"))?);
         }
         let compares = |_: Tm| to(whole.clone(), self.answer.ty());
         let value = self.recursor(1, &compares, var("$a"), &|i, fs| {
@@ -658,10 +661,10 @@ impl Shape {
         self.define(name.into(), over(self.answer.ty(), pi)?, over(body, lam)?)
     }
 
-    /// `check.sound i f P k b : P b`, from a proof that `check i f b` holds,
-    /// where `k` proves `P` of the constructor number `i` wherever `f` holds
-    /// of its fields. `own` is the proof whose parts take a value apart.
-    fn check_sound(&self, name: &str, own: &str) -> Option<Definition> {
+    /// `sound i f P k b : P b`, from a proof that `check i f b` holds, where
+    /// `k` proves `P` of the constructor number `i` wherever `f` holds of its
+    /// fields. `facts` and `choose` are `fields` and `pick` for proofs.
+    fn check_sound(&self, name: &str) -> Option<Definition> {
         let by = self.reads();
         let numbers = self.numbers(&by.tag);
         let says = |v: Tm| eq(bool_ty(), numbers.clone(), v);
@@ -676,8 +679,7 @@ impl Shape {
             )?,
         )?;
         let m = lam("$b", self.whole(), due)?;
-        let part = |which: &str| format!("{own}.{which}");
-        let given = apps(self.at(&part("fields")), [var("$i"), m.clone()]);
+        let given = apps(self.compared("facts"), [var("$i"), m.clone()]);
         let claim = |d: Tm, h: Tm| to(self.answer.holds(self.checked(&by, d, h)?), goal.clone());
         let motive = lam(
             "$v",
@@ -693,18 +695,11 @@ impl Shape {
                 absurd(goal.clone(), var("$e")),
             )?,
         )?;
-        let k = self.moved(
-            0,
-            &by.tag,
-            self.at(&part("fields")),
-            &m,
-            var("$k"),
-            var("$h"),
-        )?;
+        let k = self.moved(0, &by.tag, self.compared("facts"), &m, var("$k"), var("$h"))?;
         let yes = lam(
             "$h",
             says(bool_const(true)),
-            app(apps(self.at(&part("pick")), [var("$b"), m, k]), var("$h")),
+            app(apps(self.compared("choose"), [var("$b"), m, k]), var("$h")),
         )?;
         let refl = apps(c("Eq.refl", &[1]), [bool_ty(), numbers.clone()]);
         let proof = app(cases(0, motive, no, yes, numbers.clone()), refl);
@@ -790,30 +785,11 @@ impl Shape {
         Some(out.map_or_else(refl, |(_, proof)| proof))
     }
 
-    /// The parts of the proof `name` that take a compared value apart.
-    fn taking_apart(&self, name: &str) -> Option<[Definition; 3]> {
-        let part = |which: &str| format!("{name}.{which}");
-        Some([
-            self.fields(&part("fields"), 0)?,
-            self.pick(&part("pick"), 0, &part("fields"))?,
-            self.check_sound(&part("check"), name)?,
-        ])
-    }
-
     /// `P b` as a function of `b` and a proof that the comparison of the
     /// constructor number `i`, at the fields of the side `x`, with `b` holds.
     /// `proof` is of `P` at that constructor of the fields of the side `y`,
-    /// from `h`, a proof that the comparison holds of the fields. `name` has
-    /// the parts of [`Shape::taking_apart`].
-    fn against(
-        &self,
-        name: &str,
-        i: usize,
-        (x, y): (&str, &str),
-        h: &str,
-        p: Tm,
-        proof: Tm,
-    ) -> Option<Tm> {
+    /// from `h`, a proof that the comparison holds of the fields.
+    fn against(&self, i: usize, (x, y): (&str, &str), h: &str, p: Tm, proof: Tm) -> Option<Tm> {
         let fields = &self.ctors[i].1;
         let number = nat(i as u128);
         let numbers = apps(c("Nat.beq", &[]), [number.clone(), number.clone()]);
@@ -823,7 +799,7 @@ impl Shape {
         let proof = lam(h, self.answer.holds(test.clone()), proof)?;
         let proof = lam("$h", is(numbers, true), proof)?;
         Some(apps(
-            self.at(&format!("{name}.check")),
+            self.compared("sound"),
             [
                 number,
                 self.over_case(1, fields, y, test, lam)?,
@@ -833,15 +809,10 @@ impl Shape {
         ))
     }
 
-    /// `decides`'s value for the `same` of this shape, and the definitions
-    /// it uses, as [`Shape::compare`] gives them.
-    fn decides(&self, name: &str) -> Option<(Vec<Definition>, Tm)> {
+    /// `decides`'s value for the `same` of this shape.
+    fn decides(&self) -> Option<Tm> {
         let whole = self.whole();
         let own = self.compared("");
-        let mut out = vec![];
-        if !self.ctors.is_empty() {
-            out.extend(self.taking_apart(name)?);
-        }
         let says = |a: Tm, b: Tm| is(apps(own.clone(), [a, b]), true);
         let equal = |a: Tm, b: Tm| eq(whole.clone(), a, b);
         // `same(a, b) === true -> a === b`, for every `b`
@@ -853,7 +824,7 @@ impl Shape {
             let at = self.ctor(i, &names("x", fs));
             let p = lam("$b", whole.clone(), equal(at, var("$b")))?;
             let proof = self.decided_equal(&own, i, var("$e"))?;
-            self.against(name, i, ("x", "y"), "$e", p, proof)
+            self.against(i, ("x", "y"), "$e", p, proof)
         })?;
         let refl = self.recursor(0, &|a| Some(says(a.clone(), a)), var("$a"), &|_, fs| {
             self.reflexive(&own, fs)
@@ -879,8 +850,7 @@ impl Shape {
             c("And.intro", &[]),
             [forward, back, app(sound, b), lam("$e", equal_, complete)?],
         );
-        let proof = lam("$a", whole.clone(), lam("$b", whole.clone(), proof)?)?;
-        Some((out, proof))
+        lam("$a", whole.clone(), lam("$b", whole.clone(), proof)?)
     }
 }
 
@@ -928,9 +898,9 @@ impl Types<'_> {
                 let Some(shape) = shape else {
                     return unsupported(node, "a derived proof without its `same`");
                 };
-                shape.decides(path).map(|(parts, value)| Derived {
+                shape.decides().map(|value| Derived {
                     shape: None,
-                    parts,
+                    parts: vec![],
                     value,
                 })
             }
@@ -953,9 +923,9 @@ impl Types<'_> {
             }
             _ if let (Some(law), Some(_)) = (Law::named(member), &f.body) => {
                 let proof = self.derived_law(f, law, r#impl, binders)?;
-                return Ok(proof.map(|(parts, value)| Derived {
+                return Ok(proof.map(|value| Derived {
                     shape: None,
-                    parts,
+                    parts: vec![],
                     value,
                 }));
             }

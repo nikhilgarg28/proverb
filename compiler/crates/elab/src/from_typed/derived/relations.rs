@@ -109,11 +109,10 @@ impl Shape {
             .collect()
     }
 
-    /// The proof of a law of the relation of this shape, called `name`, and
-    /// the definitions it uses. Each case of `a` takes the other values
+    /// The proof of a law of the relation of this shape, taking the other values
     /// apart by [`Shape::against`], so all have its constructor, and is then
     /// a law of each field.
-    pub(super) fn law(&self, law: Law, name: &str, by: &ByLaws) -> Option<(Vec<Definition>, Tm)> {
+    pub(super) fn law(&self, law: Law, by: &ByLaws) -> Option<Tm> {
         let ty = self.whole();
         let (a, b, c) = (var("$a"), var("$b"), var("$c"));
         let relation = |a: &Tm, b: &Tm| self.relation(a.clone(), b.clone());
@@ -135,7 +134,7 @@ impl Shape {
                         .collect();
                     Some(join(&self.relations(fs, ("x", "x")), proofs))
                 })?;
-                return Some((vec![], over("$a", value)?));
+                return over("$a", value);
             }
             Law::Symm => {
                 let turned = |a: &Tm| over("$b", relation(&b, a));
@@ -150,7 +149,7 @@ impl Shape {
                         .collect();
                     let proof = join(&self.relations(fs, ("y", "x")), proofs);
                     let at = self.ctor(i, &names("x", fs));
-                    self.against(name, i, ("x", "y"), "$e", turned(&at)?, proof)
+                    self.against(i, ("x", "y"), "$e", turned(&at)?, proof)
                 })?
             }
             Law::Trans => {
@@ -170,8 +169,8 @@ impl Shape {
                     let proof = join(&self.relations(fs, ("x", "z")), proofs);
                     let at = self.ctor(i, &names("x", fs));
                     let last = over("$c", relation(&at, &c))?;
-                    let proof = self.against(name, i, ("y", "z"), "$f1", last, proof)?;
-                    self.against(name, i, ("x", "y"), "$e", over("$b", step(&at)?)?, proof)
+                    let proof = self.against(i, ("y", "z"), "$f1", last, proof)?;
+                    self.against(i, ("x", "y"), "$e", over("$b", step(&at)?)?, proof)
                 })?
             }
             Law::Exact => {
@@ -187,7 +186,7 @@ impl Shape {
                         .collect();
                     let proof = self.equal(i, equal)?;
                     let at = self.ctor(i, &names("x", fs));
-                    self.against(name, i, ("x", "y"), "$e", over("$b", same(&at))?, proof)
+                    self.against(i, ("x", "y"), "$e", over("$b", same(&at))?, proof)
                 })?
             }
         };
@@ -201,8 +200,7 @@ impl Shape {
             }
             _ => app(proof, b),
         };
-        let value = over("$a", over("$b", proof)?)?;
-        Some((self.taking_apart(name)?.into(), value))
+        over("$a", over("$b", proof)?)
     }
 }
 
@@ -233,12 +231,11 @@ impl Shape {
         if mixed {
             leaves.push(c("True", &[]));
         }
-        let mut parts: Vec<Definition> = self.taking_apart(&by.name)?.into();
-        parts.push(self.define(
+        let parts = vec![self.define(
             same.clone(),
             to(c("Nat", &[]), to(family, sort(0))?)?,
             self.choose(0, &leaves, 0)?,
-        )?);
+        )?];
 
         // that the constructor numbered `z` is related to `b`
         let related = |z: Tm, b: &Tm| {
@@ -309,7 +306,7 @@ impl Shape {
             )?;
             let there = lam("$e", p.clone(), app(read, known.clone()))?;
             let p = lam("$b", ty.clone(), p)?;
-            let back_ = self.against(&by.name, i, ("x", "y"), "$e", p, refl())?;
+            let back_ = self.against(i, ("x", "y"), "$e", p, refl())?;
             let proof = apps(
                 c("And.intro", &[]),
                 [forward, back, there, app(back_, b.clone())],
@@ -369,13 +366,12 @@ impl Types<'_> {
         law: Law,
         r#impl: &str,
         binders: &[(String, Tm)],
-    ) -> R<Option<(Vec<Definition>, Tm)>> {
+    ) -> R<Option<Tm>> {
         let Some(shape) = self.law_shape(f, law, r#impl, binders)? else {
             return Ok(None);
         };
         let by = self.field_laws(f, law, &shape)?;
-        let name = self.d.path_of(self.d.path);
-        match by.and_then(|by| shape.law(law, name, &by)) {
+        match by.and_then(|by| shape.law(law, &by)) {
             Some(proof) => Ok(Some(proof)),
             None => unsupported(self.d.node, "a derived law of this form"),
         }
