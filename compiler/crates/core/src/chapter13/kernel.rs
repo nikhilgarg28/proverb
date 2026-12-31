@@ -1049,8 +1049,13 @@ impl ShapeId {
         ShapeId(TmId(self.0).subst(st, s).0)
     }
 
-    fn fill_values(self, st: &mut Store, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, Tm)]) -> Shape {
-        ShapeId(TmId(self.0).fill_values(st, snaps, fs).0)
+    fn fill_by(
+        self,
+        st: &mut Store,
+        snaps: &LayeredVec<SnapDecl>,
+        of: &dyn Fn(u32) -> Option<Tm>,
+    ) -> Shape {
+        ShapeId(super::terms::fill_by(st, TmId(self.0), snaps, of).0)
     }
 
     fn any_var(self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
@@ -1148,16 +1153,26 @@ impl LogicalTy {
         snaps: &LayeredVec<SnapDecl>,
         fs: &[(u32, Tm)],
     ) -> LogicalTy {
+        self.fill_by(st, snaps, &|i| fs.iter().find(|e| e.0 == i).map(|e| e.1))
+    }
+
+    /// [`Self::fill_values`] with what `of` gives for each number.
+    pub(super) fn fill_by(
+        &self,
+        st: &mut Store,
+        snaps: &LayeredVec<SnapDecl>,
+        of: &dyn Fn(u32) -> Option<Tm>,
+    ) -> LogicalTy {
         match self {
             LogicalTy::Ty { r#type } => LogicalTy::Ty {
-                r#type: r#type.fill_values(st, snaps, fs),
+                r#type: super::terms::fill_by(st, *r#type, snaps, of),
             },
             LogicalTy::Snap { s } => LogicalTy::Snap {
-                s: s.fill_values(st, snaps, fs),
+                s: s.fill_by(st, snaps, of),
             },
             LogicalTy::Defined { r#type, value } => LogicalTy::Defined {
-                r#type: std::sync::Arc::new(r#type.fill_values(st, snaps, fs)),
-                value: value.fill_values(st, snaps, fs),
+                r#type: std::sync::Arc::new(r#type.fill_by(st, snaps, of)),
+                value: super::terms::fill_by(st, *value, snaps, of),
             },
             t => t.clone(),
         }
@@ -8215,6 +8230,12 @@ impl<'p> Kernel<'p> {
         a: &LogicalTy,
     ) -> bool {
         self.check(st, l, t, a).is_ok()
+    }
+
+    /// [`Self::has_type`], as a judgement [made in `l`](Self::within).
+    pub(super) fn has_type_in(&self, st: &mut Store, l: &Logic, t: &Tm, a: &LogicalTy) -> bool {
+        let _within = self.within(l);
+        self.has_type(st, l, t, a)
     }
 
     pub fn conv(
