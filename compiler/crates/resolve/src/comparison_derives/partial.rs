@@ -75,6 +75,29 @@ fn companion_path(
     Some(path)
 }
 
+// Keep the leaf contracts and returned proofs in the same declaration
+// order, including when a nested finish supplies several proofs.
+#[derive(Default)]
+struct Leaves {
+    needs: Tokens,
+    empty: Tokens,
+    filled: Tokens,
+    proofs: Tokens,
+    count: usize,
+}
+
+impl Leaves {
+    fn add(&mut self, path: &Tokens, proof: &Tokens) {
+        self.needs
+            .splice(&quote!("@(matches!(self." [path] ", std::partial::Slot::Init(_))),"));
+        self.empty
+            .splice(&quote!("@(p." [path] "=== std::partial::Slot::Uninit),"));
+        self.filled.splice(&quote!(", @(snap!(self." [path] ") === std::partial::Slot::Init(snap!(v." [path] ")))"));
+        self.proofs.splice(&quote!(","[proof]));
+        self.count += 1;
+    }
+}
+
 // A call only supplies the equalities it declares. Expose the same leaf
 // contracts through an enclosing struct, so writing p.a.x and calling
 // p.a.finish() use the same evidence as writing and finishing a directly.
@@ -83,8 +106,8 @@ fn nested_empty(
     from: crate::ModuleId,
     id: crate::ItemId,
     path: &Tokens,
-    needs: &mut Tokens,
-    guarantees: &mut Tokens,
+    leaves: &mut Leaves,
+    bindings: &mut Tokens,
     visiting: &mut Vec<crate::ItemId>,
 ) -> Option<Tokens> {
     if visiting.contains(&id) {
@@ -106,11 +129,12 @@ fn nested_empty(
         let leaf = quote!([path] "." [name]);
         let init = if let Some(child) = derived(world, item.file, ty) {
             let partial = companion_path(world, from, child, ty, &input, true)?;
-            let empty = nested_empty(world, from, child, &leaf, needs, guarantees, visiting)?;
+            let empty = nested_empty(world, from, child, &leaf, leaves, bindings, visiting)?;
             quote!([partial] "{" [empty] "}")
         } else {
-            needs.splice(&quote!("@(matches!(self." [leaf] ", std::partial::Slot::Init(_))),"));
-            guarantees.splice(&quote!("@(p." [leaf] "=== std::partial::Slot::Uninit),"));
+            let proof = Tokens::ident(format!("leaf{}", leaves.count));
+            bindings.splice(&quote!(","[proof]));
+            leaves.add(&leaf, &proof);
             quote!("std::partial::Slot::Uninit")
         };
         fields.splice(&quote!([name] ":" [init] ","));
@@ -199,8 +223,7 @@ pub(super) fn expand(
     let mut close_args = Tokens::default();
     let mut finish_args = Tokens::default();
     let mut moves = Tokens::default();
-    let mut guarantees = Tokens::default();
-    let mut needs = Tokens::default();
+    let mut leaves = Leaves::default();
     let mut finish = Tokens::default();
     for f in decl
         .child(K::FieldList)?
@@ -237,13 +260,14 @@ pub(super) fn expand(
             slot = companion_path(world, file.module, child, ty, input, false)?;
             let constructor = companion_path(world, file.module, child, ty, input, true)?;
             image = quote!([t] "::opened(v." [field] ")");
+            let mut bindings = Tokens::default();
             let nested = nested_empty(
                 world,
                 file.module,
                 child,
                 &field,
-                &mut needs,
-                &mut guarantees,
+                &mut leaves,
+                &mut bindings,
                 &mut Vec::new(),
             )?;
             let ready = Tokens::ident(format!("ready{}", parts.len()));
@@ -257,11 +281,13 @@ pub(super) fn expand(
             full.splice(&quote!([t] "::full(p." [field] ")"));
             opened.splice(&quote!([field] ":" [t] "::opened(v." [field] "),"));
             value.splice(&quote!([field] ":" [t] "::value(p." [field] "," [ready] "),"));
-            moves.splice(&quote!("let" [part] "# (" [evidence] ") = self." [field] ".finish();"));
+            moves.splice(
+                &quote!("let" [part] "# (" [evidence] [bindings] ") = self." [field] ".finish();"),
+            );
         } else {
             slot = quote!("std::partial::Slot<" [t] ">");
             image = quote!("std::partial::Slot::Init(v." [field] ")");
-            needs.splice(&quote!("@(matches!(self." [field] ", std::partial::Slot::Init(_))),"));
+            leaves.add(&field, &evidence);
             close_args
                 .splice(&quote!("std::partial::internal_recover<" [t] ">(p." [field] ", _),"));
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
@@ -273,13 +299,19 @@ pub(super) fn expand(
                 &quote!([field] ": std::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
             );
             moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::internal_into_value(self." [field] ");"));
-            guarantees.splice(&quote!("@(p." [field] "=== std::partial::Slot::Uninit),"));
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
         finish.splice(&quote!([field] ":" [part] ","));
         parts.push((field, slot, forward));
     }
+    let Leaves {
+        needs,
+        empty: guarantees,
+        filled,
+        proofs,
+        ..
+    } = leaves;
     let restore = restore_proof(&companion, &original, &args, &parts);
     if full.is_empty() {
         full = quote!("true");
@@ -315,10 +347,10 @@ pub(super) fn expand(
         "impl" [written] [companion] [args] "{"
         "logic fn restore(p: Snap<Self>, v: Snap<" [original] [args] ">," [equations] ") -> @("
         [original] [args] "::opened(v) === p) {" [restore] "}"
-        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))) {"
+        [public] "fn finish(self) -> (v:" [original] [args] ") needs(" [needs] ") gives(@(" [original] [args] "::opened(snap!(v)) === snap!(self))" [filled] ") {"
         "let p = snap!(self);" [moves] "let out =" [original] "{" [finish] "};"
         "let eq: @(" [original] [args] "::opened(snap!(out)) === p) = Self::restore(p, snap!(out)," [finish_args] ");"
-        "out # (eq) } }"
+        "out # (eq" [proofs] ") } }"
     ))
 }
 
