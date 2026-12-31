@@ -1016,7 +1016,7 @@ impl Lower<'_, '_> {
                 };
                 let ptr = self.stack(expected)?;
                 let stride = self.shared.layouts[t.0].size;
-                if stride != 0 {
+                if count != 0 && stride != 0 {
                     let elem = self.operand(o);
                     self.store(ptr, elem);
                     let mut filled = 1;

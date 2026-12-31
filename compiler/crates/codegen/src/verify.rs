@@ -653,12 +653,9 @@ impl Verify<'_> {
                 Ok(expected)
             }
             Value::ArrayRepeat(o) => {
-                let Type::Array(t, n) = self.p.types[expected.0] else {
+                let Type::Array(t, _) = self.p.types[expected.0] else {
                     return Err("repetition assigned to a non-array".into());
                 };
-                if n == 0 {
-                    return Err("repetition requires a positive length".into());
-                }
                 self.expect(self.operand(o)?, t)?;
                 Ok(expected)
             }
