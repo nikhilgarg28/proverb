@@ -183,6 +183,12 @@ struct Fx<'a, 'p> {
     next_label: usize,
     /// Set when lowering a shared body.
     shared: Option<shared::Shared>,
+    /// The names a statement of the body ends with `end` (`EndE`): a `var`
+    /// of one of these names gets a `Start` at its declaration, so that a
+    /// backend knows where the local's lifetime begins. Set from the whole
+    /// body before it is lowered, since an `end` may lie in a loop or a
+    /// branch outside the declaration.
+    ended: std::collections::HashSet<String>,
     /// Witnesses are local to an open, never hoisted to the prologue.
     opened: Vec<shared::Opened>,
     /// The type parameters a shared body keeps, whose bounds may fix their
@@ -2380,8 +2386,19 @@ impl<'p> Fx<'_, 'p> {
             let rest: &c::Stmt = match s {
                 c::Stmt::Var { x, ty, rest } => {
                     let t = self.close(ty);
-                    self.bind_local(x, t)?;
+                    let local = self.bind_local(x, t)?;
                     self.flush(start, out);
+                    // A local that also ends gets a `Start` here, at its
+                    // declaration, not at its first assignment: it may be
+                    // written on two branches, and its `End` may lie in a
+                    // loop or a branch outside the declaration. Shared
+                    // bodies keep their own handling.
+                    if self.shared.is_none()
+                        && self.ended.contains(x)
+                        && let Some(l) = local
+                    {
+                        out.push(self.emit(Stmt::Start(l)));
+                    }
                     rest
                 }
                 // `abort(&a)` ends the run: nothing after it runs, and its
@@ -3173,6 +3190,7 @@ impl<'a, 'p> Fx<'a, 'p> {
             opened_marks: vec![],
             next_label: 0,
             shared: None,
+            ended: Default::default(),
             opened: vec![],
             scope: vec![],
             params: vec![],
@@ -3359,6 +3377,60 @@ pub(crate) fn instance_name(inst: &Instance) -> String {
     }
 }
 
+/// The names the statements of a body end with `end`, in every nested
+/// chain: the `end` of a local may lie inside a loop or a branch outside
+/// its declaration. A `var` of one of these names gets a `Start`.
+fn ended_names(s: &c::Stmt, out: &mut std::collections::HashSet<String>) {
+    let mut s = s;
+    loop {
+        match s {
+            c::Stmt::EndE { x, rest } => {
+                out.insert(x.clone());
+                s = rest;
+            }
+            c::Stmt::Case { arms, .. } => {
+                for (_, arm) in arms {
+                    ended_names(&arm.1, out);
+                }
+                return;
+            }
+            c::Stmt::CasePlace { arms, .. } => {
+                for (_, arm) in arms {
+                    ended_names(arm, out);
+                }
+                return;
+            }
+            c::Stmt::Join { body, rest, .. } => {
+                ended_names(body, out);
+                s = rest;
+            }
+            c::Stmt::Loop { body, rest, .. } => {
+                ended_names(body, out);
+                s = rest;
+            }
+            c::Stmt::OpenAny { body, .. } => {
+                ended_names(body, out);
+                return;
+            }
+            c::Stmt::Var { rest, .. }
+            | c::Stmt::Assign { rest, .. }
+            | c::Stmt::LetE { rest, .. }
+            | c::Stmt::Unpack { rest, .. }
+            | c::Stmt::Destruct { rest, .. }
+            | c::Stmt::Pack { rest, .. }
+            | c::Stmt::Select { rest, .. }
+            | c::Stmt::SelectVal { rest, .. }
+            | c::Stmt::Clear { rest, .. }
+            | c::Stmt::Bind { rest, .. }
+            | c::Stmt::Hold { rest, .. }
+            | c::Stmt::HoldCall { rest, .. }
+            | c::Stmt::Release { rest, .. }
+            | c::Stmt::Enter { rest, .. } => s = rest,
+            _ => return,
+        }
+    }
+}
+
 /// Lower one instance: the work item. `shared` says to compile a generic
 /// function at its type arguments as an adapter to its shared body.
 pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
@@ -3421,7 +3493,10 @@ pub(crate) fn lower(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let result_rt = result_rty(cx, &closed.ret)?;
     let result = fx.type_id(result_rt);
     let body = match cx.body(&inst.name) {
-        Some(b) => Some(fx.block(&b)?),
+        Some(b) => {
+            ended_names(&b, &mut fx.ended);
+            Some(fx.block(&b)?)
+        }
         None => match fx.range_binding(&inst.name, &closed, &params, result)? {
             Some(b) => Some(b),
             None if let Some(body) = fx.foreign_binding(&inst.name, &closed, &params)? => {

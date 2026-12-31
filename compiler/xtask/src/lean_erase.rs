@@ -256,6 +256,7 @@ impl Canon<'_> {
             Stmt::Return(o) => tagged("return", self.operand(o)?),
             Stmt::Unreachable => json!("unreachable"),
             Stmt::Abort => json!("abort"),
+            Stmt::Start(l) => tagged("start", json!(l.0)),
             Stmt::End(l) => tagged("end", json!(l.0)),
             Stmt::SlotRelease(o) => tagged("slotRelease", self.operand(o)?),
             Stmt::CopyBytes(a, b, n) => tagged(

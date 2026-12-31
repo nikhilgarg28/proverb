@@ -9,7 +9,7 @@ use proverb_codegen::{
     wait,
 };
 use proverb_erase::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 /// On every function. `probe-stack` makes a function with a frame of a page or
 /// more touch each page of it in order, so that a stack overflow always faults
 /// on the guard page and never lands beyond it.
@@ -63,6 +63,12 @@ struct Lower<'a> {
     next: usize,
     locals: Vec<String>,
     loops: HashMap<usize, (String, String)>,
+    /// The locals with a `Start` anywhere in this function. An `End`
+    /// without a `Start` (a binding that is not a `var`, or any local
+    /// in a shared body) must not get a `lifetime.end`: the local may
+    /// be written again in the next round of a loop, and a dead object
+    /// must not be written.
+    started: HashSet<LocalId>,
 }
 /// The local a lent argument comes from: a `move` of a whole local, and
 /// nothing else. A field, an element, a payload, a static or a value behind
@@ -130,6 +136,26 @@ impl Lower<'_> {
             least.max(8)
         ));
         n
+    }
+    /// The slot and size of a local whose lifetime LLVM may be told about:
+    /// in a release build only, for a local larger than a register that
+    /// lives in a slot this function made and that has a `Start` in this
+    /// function. A parameter, an incoming `%aN` and `%a0`, the result
+    /// address, live elsewhere; an `End` with no `Start` is suppressed
+    /// rather than paired with a `Start` that never comes.
+    fn lifetime(&self, l: LocalId) -> Option<(String, u32)> {
+        if !self.release
+            || !self.started.contains(&l)
+            || self.f.params.iter().any(|a| a.local == l)
+        {
+            return None;
+        }
+        let size = self.layouts[self.f.locals[l.0].ty.0].size;
+        if size <= self.p.pointer_bits() / 8 {
+            return None;
+        }
+        let ptr = &self.locals[l.0];
+        ptr.starts_with("%v").then(|| (ptr.clone(), size))
     }
     fn offset(&mut self, p: &str, n: u32) -> String {
         if n == 0 {
@@ -1575,7 +1601,20 @@ impl Lower<'_> {
                 self.abort(4);
                 return false;
             }
-            Stmt::End(_) => (),
+            Stmt::Start(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.start.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
+            Stmt::End(l) => {
+                if let Some((ptr, size)) = self.lifetime(l) {
+                    self.ins(format!(
+                        "call void @llvm.lifetime.end.p0(i64 {size}, ptr {ptr})"
+                    ));
+                }
+            }
             Stmt::Assert(o) => {
                 let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));
@@ -1784,6 +1823,14 @@ pub(crate) fn function(
         next: 0,
         locals: vec![],
         loops: HashMap::new(),
+        started: f
+            .statements
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Start(l) => Some(*l),
+                _ => None,
+            })
+            .collect(),
     };
     let mut l = make(false);
     l.setup();

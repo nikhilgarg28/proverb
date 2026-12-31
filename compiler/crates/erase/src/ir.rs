@@ -798,6 +798,11 @@ pub enum Stmt {
     /// Core proved that no run gets here (`core.check.absurd`).
     Unreachable,
     Abort,
+    /// Where a local's lifetime starts: only for a local that also has an
+    /// [`End`](Stmt::End) in the function. The LLVM backend tells it so that
+    /// slots of locals never live together may share one place; other
+    /// backends ignore it.
+    Start(LocalId),
     End(LocalId),
     Assert(Operand),
     Store(LocalId, Operand),
@@ -976,7 +981,7 @@ macro_rules! globals {
                     for o in [expected, new] { operand(o, &mut visit)?; }
                 }
                 Stmt::Block(_) | Stmt::Loop(..) | Stmt::Break(_) | Stmt::Continue(_)
-                | Stmt::Unreachable | Stmt::Abort | Stmt::End(_) | Stmt::Fence(_) => {}
+                | Stmt::Unreachable | Stmt::Abort | Stmt::Start(_) | Stmt::End(_) | Stmt::Fence(_) => {}
             }
             Ok(())
         }
@@ -1066,6 +1071,7 @@ impl Stmt {
             | Stmt::Continue(_)
             | Stmt::Unreachable
             | Stmt::Abort
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Fence(_) => {}
         }
