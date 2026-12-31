@@ -89,12 +89,26 @@ witness late_use from fixture% "finish/borrows/late_use.prvb" expect (some (.rej
 -- Unrelated inconsistent or unsupported assumptions preclude a witness.
 #guard !Counter.find [("bad",.ne .opaque .opaque)] (.lt (.numeral 4) (.numeral 3))
 #guard !Counter.find [("bad",.unavailable)] (.lt (.numeral 4) (.numeral 3))
-#guard !Counter.find [("same",.equal (.var "a") (.var "b"))]
-  (.equal (.field (.var "a") "x") (.field (.var "b") "x"))
-#guard Counter.find [("old",.lt (.var "i0") (.numeral 3))] (.lt (.var "i1") (.numeral 3))
+#guard Counter.find [("i0",.snap Ty.word),("i1",.snap Ty.word),
+  ("old",.lt (.var "i0") (.numeral 3))] (.lt (.var "i1") (.numeral 3))
 
-#guard infer [("x",.definition (.numeral 3))] (.var "x") == some .snap
-#guard !Counter.find [("x",.definition (.numeral 3))] (.equal (.var "x") (.numeral 3))
+#guard infer [("x",.definition Ty.word (.numeral 3))] (.var "x") == some (.snap Ty.word)
+#guard !Counter.find [("x",.definition Ty.word (.numeral 3))] (.equal (.var "x") (.numeral 3))
+#guard !Counter.find [("b",.snap .bool),("x",.snap (.int 32 false)),
+  ("h",.ne (.var "b") (.value (.bool true))),("g",.equal (.var "x") (.numeral 3))]
+  (.equal (.var "b") (.value (.bool false)))
+#guard !Counter.find [("x",.snap (.int 32 false))] (.lt (.var "x") (.numeral 4294967296))
+#guard !Counter.find [("bad",.equal .opaque .opaque)] (.lt (.numeral 4) (.numeral 3))
+
+private def counterWorld : World :=
+  {records := [("N",{fields := [("x",.int 32 false),("y",.bool)]})]}
+private def owners : Counter.Ctx := [("n",.snap (.record "N")),("m",.snap (.record "N"))]
+private def projection (x f : String) := Term.field (.var x) f
+#guard Counter.find owners (.lt (projection "n" "x") (.numeral 3)) counterWorld
+#guard !Counter.find owners (.lt (projection "n" "x") (.numeral 4294967296)) counterWorld
+#guard !Counter.find (owners ++ [("x",.equal (projection "n" "x") (projection "m" "x")),
+  ("y",.equal (projection "n" "y") (projection "m" "y"))])
+  (.equal (.var "n") (.var "m")) counterWorld
 
 witness loop_return from fixture% "finish/borrows/loop_return.prvb" expect none
 witness usize_known from fixture% "finish/borrows/usize_known.prvb" expect none

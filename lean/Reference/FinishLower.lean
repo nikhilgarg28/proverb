@@ -9,7 +9,8 @@ structure Search (T L : Type) where
   fact : List (String × L) → L → Option T
   compute : L → Option T
   linear : List (String × L) → L → Option T
-  counter : List (String × L) → L → Bool := fun _ _ => false
+  world : World := {}
+  counter : World → List (String × L) → L → Bool := fun _ _ _ => false
 
 inductive Goal (T : Type) where
   | bound (x : T) (n : Nat)
@@ -135,7 +136,7 @@ def fill (K : Logic T L) (s : Search T L) (_h : Header) (flow : Flow T L) (p : S
     | none => match s.linear flow.logic a with
       | some t => checkHole K flow p q t false
       | none =>
-        Build.stage (RuleSite.check .lower p ["no counterexample"] ⟨.refute (s.counter flow.logic a),flow⟩ (lowerRules K))
+        Build.stage (RuleSite.check .lower p ["no counterexample"] ⟨.refute (s.counter s.world flow.logic a),flow⟩ (lowerRules K))
           (fun () => .blocked (lowerAt p "logic.hole") "linear")
 
 abbrev Body := Stmt
@@ -275,7 +276,7 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
     (goal : L) : Build T := do
   let fact := s.fact flow.logic goal
   let some value := fact <|> s.compute goal
-    | if !s.counter flow.logic goal then
+    | if !s.counter s.world flow.logic goal then
         return ← .blocked (lowerAt p rule) "equality search"
       else return ← .reject (lowerAt p rule)
   let .term t ← RuleSite.one .lower p "hole term" ⟨.candidate value fact.isSome,flow⟩ (lowerRules K)
@@ -516,7 +517,7 @@ def assemble (K : Logic T L) (s : Search T L) (p : Input)
     (rules : SourceRules T L := sourceRules K) : Build (Body T L) := do
   let typed ← typing p
   let plan ← source K rules typed
-  let out ← lower K s typed.header (fun q _ => .blocked (coreAt q "core.check.loop") "outside loop")
+  let out ← lower K {s with world := typed.world} typed.header (fun q _ => .blocked (coreAt q "core.check.loop") "outside loop")
     "body" (.ret (.const .unit) []) plan
   .evidence (coreAt "body" "core.syntax.functions")
     (FnChecks K (declarations K typed.world) (typed.header.sig K) out) (.done out)

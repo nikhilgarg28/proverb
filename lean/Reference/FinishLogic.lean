@@ -33,17 +33,19 @@ def Term.index : Term → Term
 
 inductive SortOf where
   | equal (x y : Term)
-  | definition (rhs : Term)
-  | snap | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
+  | definition (ty : Ty) (rhs : Term)
+  | snap (ty : Ty) | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
   deriving DecidableEq
 
 def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .var x => (ctx.lookup x).map fun
-    | .definition _ => .snap
+    | .definition ty _ => .snap ty
     | ty => ty
-  | .value _ => some .snap
+  | .value (.int _ w s z) => some (.snap (.int w s z))
+  | .value (.bool _) => some (.snap .bool)
+  | .value _ => some (.snap .unit)
   | .unfoldDef x => do
-    let .definition t ← ctx.lookup x | none
+    let .definition _ t ← ctx.lookup x | none
     return .equal (.var x) t
   | .boundProof i n => if i < n then some (.lt (.numeral i) (.numeral n)) else none
   | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
@@ -81,45 +83,81 @@ def read (env : Env) (key : Key) : Eval Nat :=
   | some n => .ok n
   | none => .error (some key)
 
--- Key projections by the interpreted arguments to enforce congruence.
-def value (env : Env) : Term → Eval Nat
-  | .var x => read env (.var x)
-  | .opaque => .error none
-  | .numeral n | .value (.int (.ofNat n) ..) => .ok n
-  | .value (.bool b) => .ok (if b then 1 else 0)
-  | .field t f => do read env (.field (← value env t) f)
-  | .elem t i => do read env (.elem (← value env t) (← value env i))
+-- Composite values only identify projection owners. They cannot be
+-- compared directly, since equal fields would force equal records.
+def fits (ty : Ty) (n : Nat) : Bool :=
+  match ty with
+  | .bool => n <= 1
+  | .int w signed _ => n < 2^(if signed then w-1 else w)
+  | .record _ | .array .. => true
+  | _ => false
+
+abbrev Ctx := List (String × SortOf)
+
+def assigned (env : Env) (key : Key) (ty : Ty) : Eval (Ty × Nat) := do
+  let n ← read env key
+  if !fits ty n then throw none
+  return (ty,n)
+
+def value (w : World) (ctx : Ctx) (env : Env) : Term → Eval (Ty × Nat)
+  | .var x => match ctx.lookup x with
+    | some (.snap ty) | some (.definition ty _) => assigned env (.var x) ty
+    | _ => .error none
+  | .numeral n => .ok (Ty.word,n)
+  | .value (.int (.ofNat n) bits s z) =>
+    let t := Ty.int bits s z
+    if fits t n then .ok (t,n) else .error none
+  | .value (.bool b) => .ok (.bool,if b then 1 else 0)
+  | .field t f => do
+    let (.record name,id) ← value w ctx env t | throw none
+    let some record := w.records.lookup name | throw none
+    let some ty := record.fields.lookup f | throw none
+    assigned env (.field id f) ty
+  | .elem t i => do
+    let (.array elem len,id) ← value w ctx env t | throw none
+    let (.int ..,idx) ← value w ctx env i | throw none
+    if idx >= len then throw none
+    assigned env (.elem id idx) elem
   | _ => .error none
 
-def holds (env : Env) : SortOf → Eval Bool
-  | .snap => .ok true -- a declaration, not a constraint
-  | .equal a b => do return (← value env a) == (← value env b)
-  | .ne a b => do return (← value env a) != (← value env b)
-  | .lt a b => do return decide ((← value env a) < (← value env b))
+def scalar (w : World) (ctx : Ctx) (env : Env) (t : Term) : Eval Nat := do
+  match ← value w ctx env t with
+  | (.int ..,n) | (.bool,n) => return n
+  | _ => throw none
+
+def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
+  | .snap _ => .ok true
+  | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
+  | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
+  | .lt a b => do return decide ((← scalar w ctx env a) < (← scalar w ctx env b))
   | .arm t tag => do
     if tag != "true" && tag != "false" then throw none
-    return (← value env t) == (if tag == "true" then 1 else 0)
-  | .definition _ | .unavailable => .error none
+    let (.bool,b) ← value w ctx env t | throw none
+    return b == (if tag == "true" then 1 else 0)
+  | .definition .. | .unavailable => .error none
 
 def constraint (entry : String × SortOf) : SortOf :=
   match entry.2 with
-  | .definition t => .equal (.var entry.1) t
+  | .definition _ t => .equal (.var entry.1) t
   | fact => fact
 
-def satisfies (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
-  ctx.allM fun entry => holds env (constraint entry)
+def satisfies (w : World) (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
+  ctx.allM fun entry =>
+    match entry.2, env.lookup (.var entry.1) with
+    | .snap ty, some n => .ok (fits ty n)
+    | _, _ => holds w ctx env (constraint entry)
 
-def check (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
-  if ← satisfies env ctx then return !(← holds env goal)
+def check (w : World) (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
+  if ← satisfies w env ctx then return !(← holds w ctx env goal)
   return false
 
-def Follows (ctx : List (String × SortOf)) (goal : SortOf) : Prop :=
-  ∀ env, satisfies env ctx = .ok true → holds env goal = .ok true
+def Follows (w : World) (ctx : List (String × SortOf)) (goal : SortOf) : Prop :=
+  ∀ env, satisfies w env ctx = .ok true → holds w ctx env goal = .ok true
 
-theorem refutes {env ctx goal} (ok : check env ctx goal = .ok true) :
-    ¬ Follows ctx goal := by
+theorem refutes {w env ctx goal} (ok : check w env ctx goal = .ok true) :
+    ¬ Follows w ctx goal := by
   intro entails
-  cases h : satisfies env ctx with
+  cases h : satisfies w env ctx with
   | error => simp [check,h,bind,Except.bind] at ok
   | ok b =>
     cases b with
@@ -138,13 +176,13 @@ def choices : SortOf → List Nat
 
 -- Stop after a bounded number of partial assignments, even for a
 -- contradictory context. Only a successful evaluation licenses refusal.
-def find (ctx : List (String × SortOf)) (goal : SortOf) : Bool := Id.run do
+def find (ctx : Ctx) (goal : SortOf) (w : World := {}) : Bool := Id.run do
   let ns := ([0,1] ++ choices goal ++ ctx.flatMap (fun (pair : String × SortOf) => choices (constraint pair))).eraseDups
   let mut todo : List Env := [[]]
   for _ in [:256] do
     let env :: rest := todo | break
     todo := rest
-    match check env ctx goal with
+    match check w env ctx goal with
     | .ok true => return true
     | .error (some k) => todo := (ns.filter (· < 2^64)).map (fun n => (k,n)::env) ++ rest
     | _ => pure ()
@@ -159,7 +197,7 @@ def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := 
   if x = y then return none -- compute supplies reflexivity
   let edges := ctx.flatMap fun (entry : String × SortOf) =>
     let proof := match entry.2 with
-      | .definition _ => Term.unfoldDef entry.1
+      | .definition .. => Term.unfoldDef entry.1
       | _ => Term.var entry.1
     match Counter.constraint entry with
     | .equal a b => [(a,b,proof), (b,a,Term.symmetry proof)]
@@ -180,7 +218,7 @@ def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := 
 def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → Option Term
   | 0, _ => none
   | fuel+1, .var x => do
-    let .definition rhs ← ctx.lookup x | none
+    let .definition _ rhs ← ctx.lookup x | none
     let i := rhs.index
     let prior ← lookup ctx (.lt i n) <|> boundFromDef ctx n fuel i
     return .trans (.unfoldDef x) prior
@@ -202,12 +240,19 @@ def search : Search Term SortOf where
     | .equal x y => if x = y then some (.reflexivity x) else none
     | _ => none
   linear _ _ := none
-  counter := Counter.find
+  counter w ctx q := Counter.find ctx q w
+
+def snapTy : CTy Term SortOf → Ty
+  | .int w s z => .int w s z
+  | .bool => .bool
+  | .named name .. => .record name
+  | .array t (.lit n) => .array (snapTy t) n
+  | _ => .unit
 
 def logic : Logic Term SortOf where
   var := .var
   hasType ctx t A := infer ctx t = some A
-  snap _ := .snap
+  snap t := .snap (snapTy t)
   eqAt _ x y := some (.equal x y)
   subst σ A := match A with
     | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
@@ -249,7 +294,7 @@ def logic : Logic Term SortOf where
   falseProp := .unavailable
   indexModel _ i := i.index
   primValue _ _ _ _ _ := none
-  defined A t := match A with | .snap => .definition t | _ => A
+  defined A t := match A with | .snap ty => .definition ty t | _ => A
   inBounds := .lt
   rangeIn _ _ _ := .unavailable
   ne := .ne
@@ -289,7 +334,7 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
       rw [hv] at found
       rw [lookup_visible hidden ctx x hv]
       exact found
-  | value c => exact found
+  | value c => cases c <;> exact found
   | unfoldDef x =>
     unfold infer at found ⊢
     cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
@@ -355,7 +400,7 @@ def oracle (w : World) : Oracle Term SortOf where
   memberBounds _ _ := true
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
-  proofType _ := fun | .snap | .definition _ => false | _ => true
+  proofType _ := fun | .snap _ | .definition .. => false | _ => true
   hasType ctx t A := decide (infer ctx t = some A)
   conv _ _ a b := decide (a = b)
   convTy _ _ a b := a == b
