@@ -314,21 +314,27 @@ macro "callProof" : tactic => `(tactic| (
       | (oneElement; oneElement; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg)
     · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
-    · repeat' first
+    · first
+      | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
-      | (apply ApartAll.cons
-         · repeat' first
-           | exact ApartFrom.nil
-           | apply ApartFrom.shared rfl rfl
-           | refine ApartFrom.disjoint (.paths rfl (.fields (by decide) (by decide))) ?_
-           | refine ApartFrom.disjoint (.roots (by decide)) ?_
-           | (apply ApartFrom.proved
-              · decideCore
-              · apply PlaceSep.paths
-                · rfl
-                apply PathSep.elems
-                decide
-              · rfl))
+      | exact ApartAll.cons (ApartFrom.shared rfl rfl ApartFrom.nil) (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.paths rfl (.fields (by decide) (by decide))) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | exact ApartAll.cons (ApartFrom.disjoint (.roots (by decide)) ApartFrom.nil)
+          (ApartAll.cons ApartFrom.nil ApartAll.nil)
+      | (repeat' first
+         | exact ApartAll.nil
+         | (apply ApartAll.cons
+            · repeat' first
+              | exact ApartFrom.nil
+              | apply ApartFrom.shared rfl rfl
+              | (apply ApartFrom.proved
+                 · decideCore
+                 · apply PlaceSep.paths
+                   · rfl
+                   apply PathSep.elems
+                   decide
+                 · rfl)))
   · rfl
   · rfl
   · rfl
