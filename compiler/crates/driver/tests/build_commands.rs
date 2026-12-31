@@ -13959,7 +13959,7 @@ fn deref_packages_reach_their_verdicts() {
 #[test]
 fn constants_packages_reach_their_verdicts() {
     let pending: Vec<_> = include_str!("constants_pending.txt").lines().collect();
-    assert_eq!(packages_reach_their_verdicts("constants", &pending), 64);
+    assert_eq!(packages_reach_their_verdicts("constants", &pending), 71);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same

@@ -175,11 +175,9 @@ pub(crate) fn qualifier_within(
     file: FileId,
     path: Node<'_>,
 ) -> Option<Root> {
-    let segments = path.children().filter(|c| c.kind() == K::PathSeg);
-    let [.., of, _] = segments.collect::<Vec<_>>()[..] else {
+    let [.., named, _] = crate::items::segments(path)[..] else {
         return None;
     };
-    let named = (of.children()).find(|c| matches!(c.kind(), K::Ident | K::SelfUpper))?;
     let def = match reader.def(file, named.index())? {
         Def::SelfType => {
             let (file, imp) = match within {

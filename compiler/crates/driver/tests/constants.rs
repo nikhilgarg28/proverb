@@ -798,3 +798,20 @@ fn a_constant_takes_at_most_256_mib() {
     );
     assert!(w.run(&["check", "main.prvb"]).status.success());
 }
+
+/// `ops.pat.const`: constants of modules, types and traits.
+#[test]
+fn a_pattern_names_a_constant_by_its_path() {
+    runs(include_str!("constants/patterns.prvb"));
+}
+
+/// `const.use`: a constant with private fields, outside their module.
+#[test]
+fn a_constant_with_private_fields_is_known_as_a_whole() {
+    let program = include_str!("constants/sealed.prvb");
+    runs(program);
+    let other = program.replacen("    level::LOW\n", "    level::PAIR.0\n", 1);
+    assert_ne!(other, program);
+    let other = other.replace("(LOW, 9)", "(Level { v: 1, w: [7; 3] }, 9)");
+    refused(&other, "P0312", "the function's guarantee");
+}

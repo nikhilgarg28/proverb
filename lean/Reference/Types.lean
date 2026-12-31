@@ -498,6 +498,9 @@ structure World where
   files : Array TFile
   pointerBits : Nat := 64
   implBlocks : Array ImplBlock := #[]
+  /-- those of a trait that has no arguments, for a type without parameters,
+  each with the trait -/
+  traitBlocks : Array (ImplBlock × String) := #[]
   /-- some import declares an object of foreign code -/
   foreignObjects : Bool := false
   byPath : Std.HashMap String Nat
@@ -745,6 +748,9 @@ def logicalStd : List String := logicalBuiltins
 /-- The names of a path written as `PathSeg` nodes, with the generic
 arguments of the last. -/
 def segments (f : SFile) (n : Nat) : Array Nat × Option Nat := Id.run do
+  -- the names of a path in a pattern lie in it directly
+  if f.kind n == "PathPat" then
+    return ((f.children n).filter (["Ident", "SelfUpper", "SelfLower"].contains <| f.kind ·), none)
   let mut segs := #[]
   let mut args := none
   for c in f.children n do
@@ -1414,13 +1420,36 @@ def member? (c : ConstCx) (n : Nat) : Option (ImplBlock × Nat) := do
 def within (c : ConstCx) (i : ImplBlock) : ConstCx :=
   { c with file := i.file, owner := some (.block i.base i.file i.type) }
 
+/-- The constant that one trait gives the type which a path names
+(`const.trait`): its own, or the trait's where it leaves that out. -/
+def traitMember? (c : ConstCx) (n : Nat) : Option (ConstCx × Nat) := do
+  let base ← c.qualifier? n
+  let name := c.src.text (← (segments c.src n).1.back?)
+  let constant (fi n : Nat) : Option Nat := do
+    let f := c.w.files[fi]!.src
+    (f.nodes (← f.child n "ItemList")).find? fun m =>
+      f.kind m == "ConstItem" && (f.child m "Ident").any (f.text · == name)
+  let #[(i, fi, decl)] := c.w.traitBlocks.filterMap fun (i, key) => do
+      guard (i.base == base)
+      let (file, interface) ← c.w.locate key
+      let default ← constant file interface
+      return match constant i.file i.node with
+        | some own => (i, i.file, own)
+        | none => (i, file, default)
+    | none
+  return ({ c.within i with file := fi }, decl)
+
+/-- The constant of a type that a path names, and where it is declared. -/
+def constant? (c : ConstCx) (n : Nat) : Option (ConstCx × Nat) :=
+  ((c.member? n).map fun (i, decl) => (c.within i, decl)) <|> c.traitMember? n
+
 /-- The type that the constant or static named at `n` is declared with, and
 the static. -/
 def declaration? (c : ConstCx) (n : Nat) : Option (Want × Option String) := do
   match ← c.def? (← c.nameTok n) with
   | .member =>
-    let (i, decl) ← c.member? n
-    return (declaredWant (c.within i) decl, none)
+    let (there, decl) ← c.constant? n
+    return (declaredWant there decl, none)
   | .item key =>
     let kind := c.w.kinds.getD key ""
     guard (["ConstItem", "StaticItem"].contains kind)
@@ -1932,8 +1961,8 @@ partial def nameValue (c : ConstCx) (n : Nat) : Eval ConstValue := do
   | some (.item key) => c.item key
   | some (.variant _ v) => return .variant v []
   | some .member =>
-    let some (i, decl) := c.member? n | throw .unsupported
-    declared (c.within i) decl
+    let some (there, decl) := c.constant? n | throw .unsupported
+    declared there decl
   | _ => throw .unsupported
 
 /-- The handle that an expression forms where a `Static<target>` is
@@ -2061,7 +2090,8 @@ def hasFunction (w : World) (base : RDef) (name : String) : Bool :=
 checks it. That the type has it is clear without comparing type arguments. -/
 def namesMember (c : ConstCx) (n : Nat) : Eval Unit := do
   let some (i, decl) := c.member? n
-    | throw (if (c.qualifier? n).isSome then .stops "P0203" else .unsupported)
+    | if (c.traitMember? n).isSome then return
+      throw (if (c.qualifier? n).isSome then .stops "P0203" else .unsupported)
   let there := c.w.files[i.file]!.src
   if there.has i.node "Generics" || c.src.holds n "GenericArgs" then throw .unsupported
   let own := i.file == c.file && c.src.within n i.node
@@ -3341,6 +3371,12 @@ def build (files : Array TFile) (pointerBits : Nat := 64) : World := Id.run do
     let f := tf.src
     for n in f.nodes 0 do
       if f.kind n != "ImplItem" then continue
+      if let #[interface, type] := (f.nodes n).filter (isType <| f.kind ·) then
+        if [n, interface, type].any (f.has · "Generics") || f.holds interface "GenericArgs" ||
+            f.holds type "GenericArgs" then continue
+        let named (t : Nat) := ((segments f t).1.back?).bind (tf.names[·]?)
+        if let (some (.item key), some base) := (named interface, (named type).bind (typeHead w ·)) then
+          w := { w with traitBlocks := w.traitBlocks.push ({ base, file := fi, node := n, type }, key) }
       let #[type] := (f.nodes n).filter (isType <| f.kind ·) | continue
       let named := ((segments f type).1.back?).bind (tf.names[·]?)
       let some base := named.bind (typeHead w ·) | continue

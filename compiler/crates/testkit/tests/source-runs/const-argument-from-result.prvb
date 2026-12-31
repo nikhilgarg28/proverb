@@ -1,0 +1,19 @@
+//~ exit 42
+// A const argument that only the type of the result gives
+// (`types.arg.const.infer`).
+fn padded<const N: usize, const K: usize>(a: &[u8; N]) -> [u8; K]
+    needs(@(K == N + 2), @(N > 0))
+{
+    [a[0]; K]
+}
+
+fn five(a: [u8; 3]) -> [u8; 5] {
+    padded(&a)
+}
+
+fn main() -> u32 {
+    let a = five([3; 3]);
+    let one = [1u8; 1];
+    let b: [u8; 3] = padded(&one);
+    if a[4] == 3 && b[2] == 1 && a.len() + b.len() == 8 { 42 } else { 1 }
+}

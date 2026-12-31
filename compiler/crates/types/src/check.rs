@@ -3118,7 +3118,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .note(format!("`{got}` describes a proof and is none"))
                 .help("only `prove!(..) by` makes a proof of what a strategy finds");
         }
-        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg) {
+        // a pattern has no conversion
+        if let (Kind::Int(to), Kind::Int(from)) = (kw, kg)
+            && !is_pattern(n.kind())
+        {
             d = self.int_help(d, n, from, to);
         }
         // `types.static.form`
@@ -9594,7 +9597,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         self.cx.sigs.fns[fid.0 as usize].ret
                     }
                     ItemKind::Const | ItemKind::Static => {
+                        // in logical code it is its value, also outside the
+                        // module of a type with private fields (`const.use`)
                         if item.kind == ItemKind::Const
+                            && !self.logic
                             && let Some(&fid) = self.cx.sigs.fn_of_item.get(&id)
                         {
                             self.calls.push((n.index(), fid, Vec::new()));
@@ -10137,8 +10143,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // `fn.contract.determined.gives`: check this before unifying
             // the result with its context. An explicit list of the wrong
-            // length already has a diagnostic from generic_arguments.
+            // length already has a diagnostic from generic_arguments. The
+            // expected type may give a const argument
+            // (`types.arg.const.infer`).
             if p.in_contract
+                && !p.counts
                 && p.default.is_none()
                 && written.is_none()
                 && Self::fixes(&self.tys, f.ret, i as u32)
@@ -13151,7 +13160,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name));
         let receiver = Some(self.mk(kind));
         let mut candidates = methods.cloned().unwrap_or_default();
-        if let Kind::Tuple(_) | Kind::Std(..) = kind {
+        if let Kind::Tuple(_) | Kind::Std(..) | Kind::Array(..) | Kind::Slice(_) = kind {
             let receiver = self.mk(kind);
             let receiver = self.zonk(receiver);
             let sigs = self.cx.sigs;
@@ -14980,11 +14989,38 @@ impl<'c, 'r> Fcx<'c, 'r> {
         to
     }
 
+    /// Whether `l` is a constant, a const parameter or a part of one. Its
+    /// value has no place to write (`types.param.const.value`,
+    /// `const.compile`). What it leads to is a place, behind a copy of it
+    /// (`ops.deref`).
+    fn assigned_constant(&self, l: Node<'r>) -> bool {
+        if !self.steps_to(l).is_empty() {
+            return false;
+        }
+        let base = self.place_base(l);
+        if base.kind() != K::PathExpr {
+            return false;
+        }
+        match last_segment(base).and_then(|name| self.cx.reader.def(self.file, name.index())) {
+            Some(Def::Item(id)) => self.cx.reader.item(id).kind == ItemKind::Const,
+            Some(Def::Local(l)) => {
+                (self.f.generics.iter()).any(|g| g.decl == l.decl && g.kind == GenericKind::Const)
+            }
+            _ => false,
+        }
+    }
+
     /// `l = r` where `l` is not a place (`values.place`).
     fn not_assigned(&mut self, l: Node<'r>, r: Node<'r>) -> Ty {
+        let constant = self.assigned_constant(l);
+        let name = self.place_base(l).text(self.text);
         let mut d = Diagnostic::new(
             codes::NOT_A_PLACE,
-            "only a place can be assigned",
+            if constant {
+                format!("`{name}` is not a place, so it cannot be assigned")
+            } else {
+                "only a place can be assigned".to_string()
+            },
             l.span(),
             "not a place",
         );
@@ -14997,6 +15033,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let at = f.ret_span.unwrap_or(f.name_span);
                 self.point(d, f.file, at, "returned by value".to_string())
             }
+            None if constant => d
+                .note(format!("`{name}` stands for one value, which never changes"))
+                .help("copy it to a `let mut` variable, and assign that"),
             None => d.note("a place is a local, a field of a place, an element of one, or what an accessor yields"),
         };
         self.report(d);
@@ -15013,7 +15052,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let (op, span) = self.operator(n);
         // what a method call on the left selects is known only then
         let lt = self.check_place(l, None, true);
-        if !self.is_place(l) {
+        if !self.is_place(l) || self.assigned_constant(l) {
             return self.not_assigned(l, r);
         }
         self.require_mutable(l, "assigned");
@@ -16337,7 +16376,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(Def::Item(id)) => {
                         if let Some(&t) = self.cx.sigs.values.get(&id) {
                             let exp = Exp { ty, why: None };
-                            self.expect(name, t, Some(&exp));
+                            self.expect(p, t, Some(&exp));
                         }
                     }
                     // a variant with no payload, named alone: `None`
@@ -17186,6 +17225,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
+    /// `Type::NAME`, a constant of a type or a trait (`ops.pat.const`).
+    fn member_constant_pattern(&mut self, p: Node<'r>, last: Node<'r>, ty: Ty) {
+        let before = self.diags.len();
+        let found = self.associated_constant(p, last);
+        let exp = Exp { ty, why: None };
+        self.expect(p, found, Some(&exp));
+        let names = segments(p);
+        let of = names.iter().rev().nth(1);
+        let depends = match of.and_then(|of| self.cx.reader.def(self.file, of.index())) {
+            Some(Def::Local(_)) => true,
+            Some(Def::SelfType) => (self.f.self_ty).is_none_or(|own| {
+                (0..self.f.generics.len() as u32)
+                    .any(|i| crate::defaults::mentions(&self.tys, own, i))
+            }),
+            _ => false,
+        };
+        if self.diags.len() > before || !depends {
+            return;
+        }
+        let shown = p.text(self.text);
+        self.report(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{shown}` cannot be a pattern: its value is not known"),
+                p.span(),
+                "it depends on a generic parameter",
+            )
+            .help("compare the value with `==` instead, in an `if`"),
+        );
+    }
+
     fn variant_pattern(&mut self, p: Node<'r>, ty: Ty, mode: Mode) {
         let names: Vec<Node<'r>> = p
             .children()
@@ -17318,6 +17388,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, t, Some(&exp));
                 }
                 return;
+            }
+            Some(Def::Member) if p.kind() == K::PathPat => {
+                return self.member_constant_pattern(p, last, ty);
             }
             _ => {
                 for s in subs {

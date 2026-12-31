@@ -1493,6 +1493,10 @@ pub(crate) fn pointer_width_path<'a>(
 
 /// The name token of each segment of a path.
 pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
+    if path.kind() == K::PathPat {
+        // its names are written without arguments, and lie in it directly
+        return path.children().filter(|c| is_segment(*c)).collect();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .filter_map(|seg| {
@@ -1502,9 +1506,16 @@ pub(crate) fn segments(path: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+fn is_segment(n: Node<'_>) -> bool {
+    matches!(n.kind(), K::Ident | K::SelfLower | K::SelfUpper)
+}
+
 /// The name of the last segment of a path, found without collecting the
 /// others.
 pub(crate) fn last_segment(path: Node<'_>) -> Option<Node<'_>> {
+    if path.kind() == K::PathPat {
+        return path.children().filter(|c| is_segment(*c)).last();
+    }
     path.children()
         .filter(|c| c.kind() == K::PathSeg)
         .last()?
@@ -5954,21 +5965,22 @@ impl Sigs {
             Kind::Std(s, _) => Kind::Std(s, List::ANY),
             head => head,
         };
-        let known = match head {
+        let known = matches!(
+            head,
             Kind::Int(_)
-            | Kind::Nat
-            | Kind::LogicInt
-            | Kind::Bool
-            | Kind::Char
-            | Kind::Float(_)
-            | Kind::Str
-            | Kind::Never
-            | Kind::Tuple(_)
-            | Kind::Std(..) => true,
-            Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
-            Kind::Adt(..) => true,
-            _ => false,
-        };
+                | Kind::Nat
+                | Kind::LogicInt
+                | Kind::Bool
+                | Kind::Char
+                | Kind::Float(_)
+                | Kind::Str
+                | Kind::Never
+                | Kind::Tuple(_)
+                | Kind::Std(..)
+                | Kind::Array(..)
+                | Kind::Slice(_)
+                | Kind::Adt(..)
+        );
         if !known {
             return None;
         }

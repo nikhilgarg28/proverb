@@ -68,6 +68,19 @@ impl ConstValue {
             Self::Static(id, _) => into.push(*id),
         }
     }
+
+    /// Whether a handle is a part of the value.
+    pub(crate) fn holds_handle(&self) -> bool {
+        match self {
+            Self::Int(_) | Self::Char(_) | Self::Bool(_) | Self::Text(_) => false,
+            Self::Tuple(parts) | Self::Variant(_, parts) | Self::Array(parts) => {
+                parts.iter().any(Self::holds_handle)
+            }
+            Self::Struct(fields) => fields.iter().any(|(_, v)| v.holds_handle()),
+            Self::Repeat(v, _) => v.holds_handle(),
+            Self::Placed(..) | Self::Static(..) => true,
+        }
+    }
 }
 
 /// Why an initializer has no value here.
@@ -350,6 +363,34 @@ pub(crate) fn declared_value(reader: &Reader<'_>, sigs: &Sigs, spot: Spot) -> R<
     )
     .help("allocate the memory when the program runs");
     Err(NoValue::Stops(file, Box::new(d)))
+}
+
+/// The value of the constant that a pattern names (`ops.pat.const`), or None
+/// if it names none. A constant that names a generic parameter has no value.
+pub(crate) fn pattern_value(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    file: FileId,
+    pattern: Node<'_>,
+) -> Option<R<ConstValue>> {
+    let name = match pattern.kind() {
+        K::IdentPat => pattern.child(K::Ident),
+        _ => last_segment(pattern),
+    };
+    let cx = ConstCx::of_body(reader, sigs);
+    match reader.def(file, name?.index())? {
+        Def::Item(id) if reader.item(id).kind == ItemKind::Const => {
+            Some(const_value(reader, sigs, id))
+        }
+        Def::Member => Some(match cx.known(None, file, pattern) {
+            Ok(Some(c)) if c.interface.is_some() || c.of_plain_type(file, pattern) => {
+                associated_value(cx, &c)
+            }
+            Ok(_) => Err(NoValue::Unsupported),
+            Err(e) => Err(e),
+        }),
+        _ => None,
+    }
 }
 
 /// Whether the initializer of `decl` is a constant expression, also where

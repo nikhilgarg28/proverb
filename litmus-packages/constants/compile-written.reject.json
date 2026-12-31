@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "cannot be written"
+    "contains": "is not a place"
   }
 }
