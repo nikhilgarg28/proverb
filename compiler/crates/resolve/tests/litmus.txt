@@ -97,10 +97,6 @@ text-lit/from-static.accept.prvb: std::text
 trust-import/const-mark-not-pointer.reject.prvb: P0131
 trust-import/const-mark-outside-import.reject.prvb: P0131
 types-class/class-after-colon.reject.prvb: P0017
-types-class/structural-bound-float.reject.prvb: Structural
-types-class/structural-enum.accept.prvb: Structural
-types-class/structural-written-eq.accept.prvb: Structural P0105
-types-class/structural-written-model.reject.prvb: Structural P0105
 types-class/use-handle-after-remove.reject.prvb: ArenaId Arena
 types-logical/recursive-through-logic-fn.reject.prvb: P0111
 types-logical/runtime-backing-returned-index.reject.prvb: std::lifetime

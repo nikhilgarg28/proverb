@@ -102,23 +102,11 @@ fn main() -> u32 {
 }
 "#;
     check(source).unwrap();
-    // Keep Item = A, but forge the snapshot required of the inner
-    // implementation. A matching model alone cannot satisfy that bound.
-    let error = check_with(source, |st, p| {
-        let wrapper = p
-            .impls
-            .iter_mut()
-            .find(|i| !i.type_params.is_empty())
-            .unwrap();
-        let (_, snapshot) = wrapper
-            .type_params
-            .iter_mut()
-            .flat_map(|q| &mut q.bounds)
-            .flat_map(|b| &mut b.bindings)
-            .find(|(key, _)| key == "$assoc_snapshot:Item")
-            .unwrap();
-        let r#type = c::terms::mk::c(st, "Nat", &[]);
-        *snapshot = c::Ty::logical(c::LogicalTy::Ty { r#type });
+    // The core takes an item's snapshot from the item itself, for each type
+    // that the trait lists. Without the list the laws have nothing to name.
+    let error = check_with(source, |_, p| {
+        let source = p.traits.iter_mut().find(|t| !t.model_fns.is_empty());
+        source.unwrap().model_fns.clear();
     })
     .unwrap_err();
     assert_eq!(error.rule, c::error::Rule::CheckTrait);
@@ -155,8 +143,10 @@ fn word_codecs() {
 // need, each by an item in it. Its primitive trait impls are then checked
 // once, at their real std paths, alongside the client.
 fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
-    const USED: [&str; 8] = [
+    const USED: [&str; 10] = [
         "::representation::Encode",
+        "foundation::logical::Model",
+        "foundation::tuple::both",
         "foundation::proof::Goal",
         "foundation::logical::List",
         "foundation::option::Option",
@@ -174,7 +164,7 @@ fn check_codec(text: &str) -> Result<(), c::error::CoreError> {
         let (file, ..) = std
             .iter()
             .find(|(_, name, _)| name.ends_with(used))
-            .unwrap();
+            .unwrap_or_else(|| panic!("no {used} in std"));
         *file
     });
     let mut ds: Vec<_> = std
