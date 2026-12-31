@@ -19889,14 +19889,19 @@ impl<'a> Body<'a> {
                     })
                     .collect();
                 let mut f = f;
-                self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
-                let call = c::RVal::Call {
-                    f,
-                    args,
-                    largs,
-                    binds,
-                    apart,
-                };
+                let call =
+                    if let Some(rebuilt) = self.rebuild_owned(callee, needs, &f, &args, &binds)? {
+                        rebuilt
+                    } else {
+                        self.present(callee, needs, &mut f, &args, &mut largs, &mut binds)?;
+                        c::RVal::Call {
+                            f,
+                            args,
+                            largs,
+                            binds,
+                            apart,
+                        }
+                    };
                 let call = if values.is_empty() {
                     call
                 } else {

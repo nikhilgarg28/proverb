@@ -2083,3 +2083,36 @@ fn array_fields_lift_element_evidence_through_the_record() {
     let lost = src.replace("n: u32,", "n: u32, history: Nat,");
     runs::refused(&lost, "P0312", "inner types");
 }
+
+#[test]
+fn a_linear_shell_can_be_consumed_only_for_the_checked_rebuild() {
+    let src = include_str!("coerce/rebuild-owned.prvb");
+    runs::runs(src);
+    let wrong = src.replace("n: snap!(x).n }", "n: 0 }");
+    runs::refused(&wrong, "P0312", "cannot prove");
+    for extra in [
+        "fn borrow<T: ?Discard>(x: &Local<T>) -> &Wire<T> { x.coerce_ref() }",
+        "fn erase<T: ?Discard>(x: With<T>) -> Wire<T> { x.coerce() }",
+    ] {
+        runs::refused(&format!("{src}\n{extra}"), "P0312", "inner types");
+    }
+    let twice =
+        "fn again<T: ?Discard>(x: Local<T>) -> (Wire<T>, Wire<T>) { (x.coerce(), x.coerce()) }";
+    runs::refused(&format!("{src}\n{twice}"), "P0304", "moved out");
+}
+
+#[test]
+fn rebuilding_cannot_bypass_a_destructor() {
+    runs::refused(
+        r#"
+use foundation::mem::Coerce;
+#[repr(C)] struct Handle { fd: u32 }
+impl Drop for Handle { fn drop(&mut self) {} }
+#[derive(!Discard)] #[repr(C)] struct Alias { fd: u32 }
+fn open(x: Handle) -> Alias { x.coerce() }
+fn main() {}
+"#,
+        "P0312",
+        "inner types",
+    );
+}

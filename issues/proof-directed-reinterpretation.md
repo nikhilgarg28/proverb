@@ -1021,3 +1021,31 @@ Negative controls change the length, substitute an incompatible empty
 element, or add a history without supplying an inverse. The new mutable
 tests reject a setter that ignores replacements and a record that
 exposes a proof-constrained field for unrestricted writes.
+
+### 2026-12-31, consuming an owned linear record
+
+For two visible fixed records declared `!Discard`, a by-value call
+may now elaborate to the same `destruct`, field operands and struct
+constructor as an explicit by-value pattern. The original owner is
+consumed and a new one is constructed. This is a checked rebuild, not
+a new way to prove `reinterprets` or to transfer a seal through a loan.
+It does not promise that a backend elides every copy of the record.
+
+Every retained field must have exactly the same type and ordinal.
+Only an explicit directional target can omit trailing logical data.
+The target must equal the actual constructor applied to source
+projections. These restrictions specialize the common plan in
+`RecordTranslation.rebuild_fields`, which accounts for the field
+holdings between the two operations. Ordinary Core checks still
+authorize each operation. The proposal requires a moved local, no
+outer Drop, no proof fields, no custom alignment, and a nonempty
+target. It cannot change an inner pointer, split an opaque field,
+open a hidden constructor or authorize a shared or exclusive loan.
+
+The generic test moves one box through both forms, consumes it once
+and returns 42 in six backend/profile runs. Exported Core replayed.
+75 conversion tests passed. Negative controls cover a forged result,
+a second move, erasing history through the reversible API, a shared
+loan, and a destructor. All 107 rejection fixtures matched. The
+selector still lives in elaboration. It does not establish the old
+opaque `same_parts` contract or replace the Core matcher.

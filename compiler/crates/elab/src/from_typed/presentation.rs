@@ -43,6 +43,16 @@ fn structural_contract(d: &t::TypedDecl, src: t::TyId, dst: t::TyId) -> bool {
     uses.found
 }
 
+fn visible(seal: Option<&str>, module: &str) -> bool {
+    seal.is_none_or(|owner| {
+        !owner.is_empty()
+            && (module == owner
+                || module
+                    .strip_prefix(owner)
+                    .is_some_and(|s| s.starts_with("::")))
+    })
+}
+
 struct End {
     shape: c::ShapeTree,
     // A scalar is its own sole component.
@@ -235,14 +245,7 @@ impl Body<'_> {
             || !d.plain
             || d.phantom
             || d.drop.is_some()
-            || d.sealed.as_deref().is_some_and(|owner| {
-                let module = self.tys.d.module.as_str();
-                owner.is_empty()
-                    || (module != owner
-                        && !module
-                            .strip_prefix(owner)
-                            .is_some_and(|s| s.starts_with("::")))
-            })
+            || !visible(d.sealed.as_deref(), &self.tys.d.module)
             || !d.proofs.is_empty()
             || d.align.is_some()
         {
@@ -455,5 +458,157 @@ impl Body<'_> {
             .collect();
         binds.push(self.fresh("given"));
         Ok(())
+    }
+}
+
+impl Body<'_> {
+    /// An owned pattern can consume the outer obligation. No image
+    /// fact is produced, and nothing permits opening a borrowed value.
+    pub(super) fn rebuild_owned(
+        &mut self,
+        callee: &t::Callee,
+        needs: &[t::Entry],
+        target: &c::Target,
+        args: &[c::Arg],
+        binds: &[String],
+    ) -> R<Option<c::RVal>> {
+        let c::Callee::Fn { g } = &target.callee else {
+            return Ok(None);
+        };
+        let explicit = g == "foundation::mem::reinterpret";
+        if !explicit
+            && !g
+                .strip_prefix("foundation::mem::impl#")
+                .and_then(|n| n.strip_suffix("::coerce"))
+                .is_some_and(|id| !id.contains("::"))
+        {
+            return Ok(None);
+        }
+        let [src, dst] = callee.types[..] else {
+            return Ok(None);
+        };
+        let [a, b] = &target.types[..] else {
+            return Ok(None);
+        };
+        let [
+            c::Arg::Val {
+                o:
+                    c::Operand::Move {
+                        p: p @ c::Place::Loc { .. },
+                    },
+            },
+        ] = args
+        else {
+            return Ok(None);
+        };
+        if !needs.iter().all(|q| matches!(q, t::Entry::Hole))
+            || a == b
+            || !target.evidence.is_empty()
+            || binds.len() != 1
+            || target.indices.len() != usize::from(explicit)
+        {
+            return Ok(None);
+        }
+        for ty in [a, b] {
+            let c::Ty::Named { name, indices, .. } = ty else {
+                return Ok(None);
+            };
+            let Some(d) = declared(&self.tys.env.adts.0, name) else {
+                return Ok(None);
+            };
+            if !indices.is_empty()
+                || !d.linear
+                || !d.fixed_layout
+                || d.c_abi
+                || d.phantom
+                || d.drop.is_some()
+                || d.align.is_some()
+                || !visible(d.sealed.as_deref(), &self.tys.d.module)
+                || !d.proofs.is_empty()
+                || d.coerce_field.is_some()
+            {
+                return Ok(None);
+            }
+        }
+        if structural_contract(self.tys.d, src, dst) {
+            return Ok(None);
+        }
+        let mut input = self.fields_of(a)?;
+        // A directional move may forget a trailing logical history.
+        // Retain the exact ordinal and type of every protected field.
+        if explicit {
+            while matches!(
+                input.last(),
+                Some((
+                    _,
+                    c::Ty::Logical {
+                        ty: c::LogicalTy::Ty { .. },
+                        ..
+                    }
+                ))
+            ) {
+                input.pop();
+            }
+        }
+        let output = self.fields_of(b)?;
+        if output.is_empty()
+            || output
+                .iter()
+                .any(|(_, t)| matches!(t, c::Ty::Logical { .. }))
+            || !input
+                .iter()
+                .map(|(_, t)| t)
+                .eq(output.iter().map(|(_, t)| t))
+        {
+            return Ok(None);
+        }
+        if explicit {
+            // Check the requested result before consuming the source.
+            // It must be exactly what the field-by-field move constructs.
+            let Some(x) = self.place_snapshot(p) else {
+                return Ok(None);
+            };
+            let shape = self.tys.snapshot_shape(self.at, dst)?;
+            let y = c::tree::tree(self.st, target.indices[0]);
+            let built = Term::Record {
+                s: shape.clone().into(),
+                values: input
+                    .iter()
+                    .map(|(f, _)| Term::Field {
+                        t: Arc::new(x.clone()),
+                        f: f.clone(),
+                    })
+                    .collect(),
+            };
+            let prop = self.id(&c::tree::eq(logic::shape_type(shape), built, y));
+            let value = self.hole();
+            self.let_known(binds[0].clone(), prop, value);
+        }
+        // Operand elaboration already marked the local consumed in
+        // flow. Core checks the destructor and each field read on replay.
+        self.push(Frame::Destruct { p: p.clone() });
+        let fields = input
+            .into_iter()
+            .zip(output)
+            .map(|((f, t), (name, _))| {
+                let q = c::Place::Field {
+                    p: Box::new(p.clone()),
+                    f,
+                };
+                (
+                    name,
+                    if self.copy(&t) {
+                        c::Operand::Copy { p: q }
+                    } else {
+                        c::Operand::Move { p: q }
+                    },
+                )
+            })
+            .collect();
+        Ok(Some(c::RVal::Struct {
+            ty: b.clone(),
+            fields,
+            logical: vec![],
+        }))
     }
 }
