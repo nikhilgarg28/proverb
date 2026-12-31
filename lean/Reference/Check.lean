@@ -107,6 +107,8 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- The last `model!(x)` of a declared model, and the type of `x`. -/
+  modelOperand : Option (Nat × Ty) := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -2773,6 +2775,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let .adt .. := ← shallow t then
       if ← modelPending t then
         if let some model := (← read).w.lang.get? "model" then
+          modify fun st => {st with modelOperand := some (n, t)}
           carrier ← resolvedType (.assoc model "M" [t])
     expect n carrier exp
     return carrier
@@ -6349,6 +6352,18 @@ partial def changedReceiver (n recv : Nat) : B Unit := do
       return
   changeable recv recv
 
+/-- The type of `x` where `recv` is `model!(x)` of a declared model. -/
+partial def modelOperandOf (recv : Nat) : B (Option Ty) := do
+  let f ← file
+  if f.kind recv == "ParenExpr" then
+    match f.nodes recv with
+    | #[inner] => return ← modelOperandOf inner
+    | _ => return none
+  if !(← get).logic then return none
+  match (← get).modelOperand with
+  | some (at_, t) => return if at_ == recv then some t else none
+  | none => return none
+
 /-- `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else a
 method whose receiver is written with that type, else the method of what `x`
 leads to. -/
@@ -6356,6 +6371,8 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
+  -- `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`)
+  let rt := (← modelOperandOf recv).getD rt
   let rt ← zonk (← resolvedType rt)
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   if (← get).logic || (← hasMethod rt name) then return ← methodOn n recv rt name exp
@@ -6426,14 +6443,25 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
           if sig.logic && sig.receiver.isSome then
             if let some (.snap _) := sig.writtenReceiver then
               return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
-      if let .adt key _ := owner then
-        let own := (w.methods[key]?).getD #[]
-        let choices ← concreteMembers owner name own #[]
-        if let #[(i,none)] := choices then
+      -- a nominal type's methods, or a primitive type's, its own and those
+      -- of traits
+      let among : Option (Array Nat × Array Nat) := match owner with
+        | .adt key _ => some ((w.methods[key]?).getD #[], #[])
+        | .int integer => some ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
+        | _ => none
+      let declared := match among with
+        | some (own, legacy) => match owner with
+          | .adt .. => true
+          | _ => (own ++ legacy).any fun i => w.fns[i]!.name == name
+        | none => false
+      if declared then
+        let (own, legacy) := among.getD (#[], #[])
+        let choices ← concreteMembers owner name own legacy
+        if let #[(i,o)] := choices then
           let sig := w.fns[i]!
           if sig.logic && sig.receiver.isSome then
             if let some (.snap _) := sig.writtenReceiver then
-              return ← concreteCall n recv rt (i,none) exp
+              return ← concreteCall n recv rt (i,o) exp
         unknownArgs n
         report (if choices.size > 1 then "P0219" else "P0203") ((f.child n "Ident").getD n)
         return .error

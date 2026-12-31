@@ -379,7 +379,10 @@ fn main() {}
         proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
     };
     check(source).unwrap();
-    let missing = source.replace(", @(snap!(ticket).align() === snap!(bytes).block_align())", "");
+    let missing = source.replace(
+        ", @(snap!(ticket).align() === snap!(bytes).block_align())",
+        "",
+    );
     let error = check(&missing).unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
 }

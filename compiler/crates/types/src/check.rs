@@ -1033,6 +1033,8 @@ struct Fcx<'c, 'r> {
     /// the iterator the `for` loop being checked steps (`ops.for.iter`)
     for_iterator: Option<Ty>,
     /// The place under assignment or an explicit exclusive loan.
+    /// The last `model!(x)` of a declared model, and the type of `x`.
+    model_operand: Option<(u32, Ty)>,
     mutable_place: Option<u32>,
     /// Each step to the value that another leads to, by the expression that
     /// writes it or leaves it out (`ops.deref`).
@@ -1466,6 +1468,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             contract_call: None,
             named_value: None,
             for_iterator: None,
+            model_operand: None,
             mutable_place: None,
             steps: FastMap::default(),
             reference_fields: Vec::new(),
@@ -9235,6 +9238,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 // Ref<k, Ref<j, u32>>. Resolve it before this operand
                 // sets the expected type of the other side of `===`.
                 if matches!(self.kind(ty), Kind::Adt(..)) && self.model_pending(ty) {
+                    self.model_operand = Some((n.index(), ty));
                     self.model_projection(ty).unwrap_or(ty)
                 } else {
                     ty
@@ -14312,6 +14316,17 @@ impl<'c, 'r> Fcx<'c, 'r> {
         candidates
     }
 
+    /// The type of `x` where `recv` is `model!(x)` of a declared model.
+    fn model_operand_of(&self, mut recv: Node<'r>) -> Option<Ty> {
+        while recv.kind() == K::ParenExpr {
+            recv = first_expr(recv)?;
+        }
+        match self.model_operand {
+            Some((at, ty)) if self.logic && at == recv.index() => Some(ty),
+            _ => None,
+        }
+    }
+
     fn method_call(&mut self, n: Node<'r>) -> Ty {
         let parts: Vec<Node<'r>> = n.children().collect();
         let Some(recv) = parts.iter().copied().find(|c| is_expr(c.kind())) else {
@@ -14328,6 +14343,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(self.tys.kind(root), Kind::Var(_)) && !self.call_defaults.is_empty() {
             self.take_call_defaults(Some(root));
         }
+        // `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`):
+        // on the type of `x`, not on the model that `model!(x)` reads
+        let rty = self.model_operand_of(recv).unwrap_or(rty);
         let rty = self.resolved_type(rty);
         let Some(name_tok) = name_tok else {
             return self.unchecked_args(&args);
@@ -14380,11 +14398,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if self.logic
             && let Kind::Std(Std::Snap, args_of_snap) = self.kind(rty)
             && let target = self.tys.at(args_of_snap, 0)
-            && let Kind::Adt(id, _) = self.kind(target)
-            && self.find_method_quiet(id, &name)
+            && let Some(found) = self.method_of_snapshot(target, &name, name_tok)
         {
-            match self.find_method(id, &name, name_tok, false, Some(target)) {
-                Method::Fn(fid, None)
+            match found {
+                Method::Fn(fid, owner)
                     if {
                         let sig = &self.cx.sigs.fns[fid.0 as usize];
                         sig.logic
@@ -14394,11 +14411,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             })
                     } =>
                 {
-                    self.spec_closed_member(name_tok, fid, None);
+                    self.spec_closed_member(name_tok, fid, owner);
                     return self.call_selected_on(
                         n,
                         fid,
-                        None,
+                        owner,
                         name_tok,
                         &args,
                         Some((rty, recv)),
@@ -15037,6 +15054,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .flatten()
                 .any(|(f, _)| plain(f)),
         }
+    }
+
+    /// The method `name` of `target`, for a call on its snapshot: of a
+    /// nominal or a primitive type that has a method by that name.
+    fn method_of_snapshot(&mut self, target: Ty, name: &str, at: Node<'r>) -> Option<Method> {
+        match self.kind(target) {
+            Kind::Adt(id, _) if self.find_method_quiet(id, name) => {
+                Some(self.find_method(id, name, at, false, Some(target)))
+            }
+            Kind::Int(_) | Kind::Bool | Kind::Char | Kind::Tuple(_)
+                if self.has_plain_or_snapshot_method(target, name) =>
+            {
+                let shown = self.show(target);
+                Some(self.find_primitive_method(target, &shown, name, at, false))
+            }
+            _ => None,
+        }
+    }
+
+    fn has_plain_or_snapshot_method(&self, ty: Ty, name: &str) -> bool {
+        self.cx
+            .sigs
+            .primitive_methods
+            .get(&self.tys.kind(ty).method_key())
+            .is_some_and(|m| m.contains_key(name))
     }
 
     fn find_method_quiet(&self, adt: ItemId, name: &str) -> bool {
