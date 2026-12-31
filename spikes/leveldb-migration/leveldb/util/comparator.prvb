@@ -1,0 +1,44 @@
+//! `util/comparator.cc`: shortening keys that are compared byte by byte.
+
+/// Shortens `start` to a key that is still at least `start` and less than
+/// `limit`, and returns its new length.
+pub extern fn comparator_shorten(start: &mut [u8], limit: &[u8]) -> usize {
+    let len = start.len();
+    let mut i = 0usize;
+    while i < start.len() {
+        // One of the two keys is a prefix of the other.
+        if i >= limit.len() {
+            return len;
+        }
+        let a = start[i];
+        let b = limit[i];
+        if a != b {
+            if a < 255 {
+                let up = a + 1;
+                if up < b {
+                    start[i] = up;
+                    return i + 1;
+                }
+            }
+            return len;
+        }
+        i = i + 1;
+    }
+    len
+}
+
+/// Changes `key` to a short key that is at least `key`, and returns its new
+/// length. A run of 0xff bytes is left alone.
+pub extern fn comparator_successor(key: &mut [u8]) -> usize {
+    let len = key.len();
+    let mut i = 0usize;
+    while i < key.len() {
+        let byte = key[i];
+        if byte < 255 {
+            key[i] = byte + 1;
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    len
+}
