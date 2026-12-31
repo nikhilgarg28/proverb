@@ -323,3 +323,63 @@ fn types_of_the_crates_below_cross() {
     f.main("use rust::deep::Deep;", "");
     f.fails(&["check"], "no Rust crate `deep` is listed");
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_person_can_ask_what_crosses() {
+    let f = Fixture::new(
+        "pub mod inner { pub fn one() -> u32 { 1 } }
+         pub struct Book(u32);
+         impl Book {
+             pub fn new() -> Self { Book(1) }
+             pub fn pages(&self) -> u32 { self.0 }
+             pub fn each<F: Fn() + Send + 'static>(&self, f: F) { std::thread::spawn(f); }
+             pub fn deeper(&self) -> Wrap<Wrap<u32>> { Wrap(Wrap(self.0)) }
+         }
+         pub struct Wrap<T>(pub T);
+         impl<T> Wrap<T> { pub fn more(self) -> Wrap<Wrap<T>> { Wrap(self) } }
+         pub fn two() -> u32 { 2 }",
+        "",
+        "",
+    );
+    let shows = |path: &str, lines: &[&str]| {
+        let (output, said) = f.proverb(&["bridge", "show", path]);
+        assert!(output.status.success(), "{said}");
+        for line in lines {
+            assert!(
+                said.lines().any(|l| l.trim().starts_with(line)),
+                "no {line:?} in:\n{said}"
+            );
+        }
+        said
+    };
+    // `more` gives a new type each time, so only what is asked for is followed.
+    let book = [
+        "pub fn new() -> Book needs(&Rust)",
+        "pub fn pages(&self) -> u32 needs(&Rust)",
+        "Book::each: ",
+    ];
+    let said = shows("helpers::Book", &book);
+    assert!(!said.contains("two"), "{said}");
+    shows("helpers", &book);
+    shows(
+        "helpers",
+        &[
+            "pub fn two() -> u32",
+            "helpers::Wrap: `Wrap` has type parameters",
+            "helpers::inner",
+        ],
+    );
+    shows("rust::helpers::inner::one", &["pub fn one() -> u32"]);
+    f.fails(
+        &["bridge", "show", "helpers::Nope"],
+        "no public `Nope` in `helpers`",
+    );
+    f.fails(
+        &["bridge", "show", "other"],
+        "no Rust crate `other` is listed",
+    );
+    // It leaves nothing behind that a build would take for its own.
+    f.main("use rust::helpers::two;", "    check(two() == 2);");
+    f.succeeds(&["run"]);
+}

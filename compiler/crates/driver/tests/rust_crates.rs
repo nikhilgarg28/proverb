@@ -348,3 +348,45 @@ fn rust_is_built_for_the_target_of_the_program() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn cargo_runs_on_the_crates_of_the_program() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
+    f.rust("app/rust", "helpers", "");
+    let cargo = |arguments: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        command.arg("cargo").args(arguments);
+        command.current_dir(f.0.path().join("app"));
+        command.env("PROVERB_RUST", sysroot());
+        command.env("CARGO_NET_OFFLINE", "true").output().unwrap()
+    };
+    let tree = cargo(&["tree", "--prefix", "none"]);
+    assert!(tree.status.success(), "{}", said(&tree));
+    assert!(said(&tree).contains("helpers v"), "{}", said(&tree));
+
+    // Cargo's lock file is the newer one after this, and Proverb.lock follows.
+    let before = f.read(LOCK);
+    f.rust("app/below", "below", "");
+    let manifest = "app/rust/Cargo.toml";
+    f.write(
+        manifest,
+        &format!(
+            "{}\n[dependencies]\nbelow = {{ path = \"../below\" }}\n",
+            f.read(manifest)
+        ),
+    );
+    let update = cargo(&["update"]);
+    assert!(update.status.success(), "{}", said(&update));
+    assert!(!before.contains("\"below\"") && f.read(LOCK).contains("\"below\""));
+    f.accepts(&["--locked"]);
+
+    // Cargo's own refusal, and commands that aren't for this.
+    assert_eq!(cargo(&["update", "--nonsense"]).status.code(), Some(1));
+    let build = cargo(&["build"]);
+    assert_eq!(build.status.code(), Some(2));
+    assert!(
+        said(&build).contains("takes `tree` or `update`"),
+        "{}",
+        said(&build)
+    );
+}
