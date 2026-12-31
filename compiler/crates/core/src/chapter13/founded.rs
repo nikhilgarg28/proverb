@@ -56,6 +56,10 @@ impl<'a> Measure<'a> {
         if let Ty::Const { arg } | Ty::Array { len: arg, .. } = t {
             self.consts.extend(arg.param());
         }
+        if let Ty::Value { arg, .. } = t {
+            self.consts.extend(arg.param());
+            return;
+        }
         if matches!(t, Ty::Const { .. }) {
             return;
         }
@@ -519,6 +523,7 @@ fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
             mentioned(t, out);
         }
         Ty::Any { body, .. } => mentioned(body, out),
+        Ty::Value { r#type, .. } => mentioned(r#type, out),
         _ => {}
     }
 }
@@ -533,7 +538,10 @@ pub fn held_by<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
             args.iter().for_each(|t| held_by(t, out));
         }
         Ty::Tuple { elems, .. } => elems.iter().for_each(|t| held_by(t, out)),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => held_by(elem, out),
+        // the snapshot of a handle is that of the value it refers to
+        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Static { target: t } => {
+            held_by(t, out)
+        }
         _ => {}
     }
 }
@@ -545,7 +553,9 @@ fn holds_projection(t: &Ty) -> bool {
     match t {
         Ty::Assoc { .. } => true,
         Ty::Named { args: ts, .. } | Ty::Tuple { elems: ts, .. } => ts.iter().any(holds_projection),
-        Ty::Array { elem, .. } | Ty::Slice { elem } => holds_projection(elem),
+        Ty::Array { elem: t, .. } | Ty::Slice { elem: t } | Ty::Static { target: t } => {
+            holds_projection(t)
+        }
         _ => false,
     }
 }

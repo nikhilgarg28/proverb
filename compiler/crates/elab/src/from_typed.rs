@@ -1150,6 +1150,7 @@ pub const DROP: &str = "$drop";
 pub fn drop_sig() -> c::FnSig {
     c::FnSig {
         type_params: vec![c::TyParam {
+            ty: None,
             any_level: false,
             name: "T".into(),
             r#const: false,
@@ -4136,7 +4137,11 @@ fn elaborate_with_reads(
                     });
                 }
             }
-            Ok(Elaborated::Trait(trait_decl, inductive.map(Box::new), deciders))
+            Ok(Elaborated::Trait(
+                trait_decl,
+                inductive.map(Box::new),
+                deciders,
+            ))
         }
         t::DeclKind::Impl(i) => {
             let Some(tr) = &i.r#trait else {
@@ -9113,6 +9118,7 @@ impl Types<'_> {
                     .map(|b| self.bound_on(st, node, b, &p.name, false))
                     .collect::<R<Vec<_>>>()?;
                 Ok(c::TyParam {
+                    ty: None,
                     any_level: p.bounds.iter().all(|b| {
                         let path = self.d.path_of(b.r#trait);
                         path == MODEL

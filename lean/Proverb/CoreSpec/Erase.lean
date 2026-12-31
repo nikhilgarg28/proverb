@@ -80,6 +80,8 @@ inductive RTy where
   | never
   /-- A const argument, which only an application of a declaration holds. -/
   | const (n : Nat)
+  /-- An argument for a const parameter of another type than `usize`. -/
+  | value (t : RTy) (d : Datum)
   | erased
   /-- The member table of a trait: a function pointer per runtime member,
   of the shared ABI (`thunkAbi`), then a size, an alignment and a drop entry
@@ -97,6 +99,13 @@ inductive RTy where
   /-- The union of the payloads that such a result has. -/
   | cPayload (t : RTy)
   deriving BEq, Inhabited
+
+/-- An argument's value, by its kind where the declaration's parameter gives
+the type (`core.check.const.arg`). -/
+def showDatum : Datum → String
+  | .const (.int v ..) => toString v
+  | .const (.bool b) => toString b
+  | d => Kernel.datumKey d
 
 def RTy.isRuntime : RTy → Bool
   | .erased => false
@@ -123,6 +132,7 @@ partial def RTy.show : RTy → String
   | .externFn ps r => "extern fn" ++ showSig ps r
   | .never => "!"
   | .const n => toString n
+  | .value _ d => showDatum d
   | .erased => "_"
   | .table t => s!"table {t}"
   | .record n => s!"record {n}"
@@ -174,7 +184,8 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .static t => return .static (← rty P t)
   | .array t (.lit n) => return .array (← rty P t) n
   | .const (.lit n) => pure (.const n)
-  | .array _ (.param _) | .const (.param _) => throw (unsupported "an unsubstituted const parameter")
+  | .value t (.data d) => return .value (← rty P t) d
+  | .array _ (.param _) | .const (.param _) | .value _ (.param _) => throw (unsupported "an unsubstituted const parameter")
   | .slice t => return .slice (← rty P t)
   | .str => pure .str
   | .tuple ts .. => return .tuple (← ts.mapM (rty P))
@@ -265,6 +276,7 @@ partial def RTy.toTy : RTy → Kernel.Ty
   | .externFn ps r => .externFn (modes ps) (ps.map (·.2.toTy)) r.toTy
   | .never => .never
   | .const n => .const (.lit n)
+  | .value t d => .value t.toTy (.data d)
   | .erased => .logical .none .plain
   | .table _ | .record _ | .cResult _ | .cPayload _ =>
     panic! "no type argument is a type that only erasure makes"
@@ -750,6 +762,9 @@ structure Fx where
   each at a concrete type, a member table with the type's evidence for its
   trait (`core.check.evidence`). -/
   tables : Array (Table × Kernel.Ty × List Kernel.Ev) := #[]
+  /-- The arguments for const parameters that the function reads from the
+  program's data. -/
+  values : Array (Kernel.Ty × Datum) := #[]
   /-- The type parameters `types` replaces, and the evidence for each one's
   bounds at its type (`core.check.evidence`): by which an associated type
   of one closes and a member call runs. -/
@@ -1095,6 +1110,8 @@ partial def tyKey : Kernel.Ty → String
   | .array t n => s!"array ({tyKey t}) {tyKey (.const n)}"
   | .const (.lit n) => s!"{n}"
   | .const (.param n) => n
+  | .value _ (.data d) => showDatum d
+  | .value _ (.param n) => n
   | .slice t => s!"slice ({tyKey t})"
   | .str => "str"
   | .tuple ts .. => "tuple (" ++ ", ".intercalate (ts.map tyKey) ++ ")"
@@ -1622,7 +1639,7 @@ partial def itype : RTy → RM (Option IType)
           (s!"{a}.pointer", .bool)]
       setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))])
     pure (some (.struct name))
-  | .const _ => throw (unsupported "a const argument where a type is needed")
+  | .const _ | .value .. => throw (unsupported "a const argument where a type is needed")
   | t@(.record n) => do
     let name := t.show
     if !((← get).structs.any (·.1 == name)) then
@@ -2179,6 +2196,7 @@ partial def datumInit (T : Kernel.Ty) (d : Datum) : Except String IInit := do
       | .str, .const (.str text), _ => slice text.utf8ByteSize
       | .slice _, _, .array _ (.lit n) => slice n
       | _, _, _ => .value (.address x)
+  | .handle _, _ | .slice .., _ => throw (unsupported "an argument's handle in a static")
   | _, _ => throw (unsupported "an array of a type that is not one")
 
 /-- A pointer `off` bytes past the address in local `l`, of type `*rt`. -/
@@ -2451,6 +2469,15 @@ partial def operand : Operand KTm KTy → LM (Option IOperand)
     | .dyn .. => throwE (unsupported "a value of a type parameter where a scalar is needed")
   | .const c => do pure (some (← liftE (constant c)))
   | .param n => do pure (some (← liftM (wordC (← constValue n))))
+  | .value T a => do
+    let .value T (.data d) ← liftM (closeTy P (.value T a))
+      | throwE (unsupported "an unsubstituted const parameter")
+    match d with
+    | .const c => pure (some (← liftE (constant c)))
+    | d =>
+      if !(← liftE (rty P T)).isRuntime then return none
+      liftM (modify fun fx => { fx with values := fx.values.push (T, d) } : FxM Unit)
+      operand (.copy (.stat (Kernel.valueName T d)))
   | .fnAddr g types _ es => do
     let types ← types.mapM fun t => liftM (closeTy P t)
     let es ← es.mapM fun e => liftM (closeEv P e)
@@ -4376,6 +4403,9 @@ structure Lowered where
   /-- The statics it refers to: member tables and type records, each at a
   concrete type. -/
   tables : List (Table × Kernel.Ty × List Kernel.Ev) := []
+  /-- The arguments for const parameters that it reads from the program's
+  data. -/
+  values : List (Kernel.Ty × Datum) := []
   /-- Runtime types named only by a size, an alignment or a cast. -/
   used : List RTy := []
 
@@ -4492,7 +4522,7 @@ def paramLimits (sig : FnSig KTm KTy) (x : String) (t : RTy) : Option (Nat × Na
 def finish (fx : Fx) (name : String) (cAbi : Bool) (params : List (Nat × IMode)) (result : RTy)
     (body : Option IStmt) : Lowered :=
   { name, cAbi, params, result, locals := fx.locals.toList, body, callees := fx.callees.toList
-    tables := fx.tables.toList, used := fx.used.toList }
+    tables := fx.tables.toList, values := fx.values.toList, used := fx.used.toList }
 
 /-- Lower one specialized instance. -/
 def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → Bool) (word : Nat) (inst : Instance) : Except EraseError Lowered := do
@@ -5081,6 +5111,9 @@ they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
 def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     Except EraseError IProgram := do
+  let declared := P.statics.length
+  let P := P.withValueStatics
+  let unread := (P.statics.drop declared).map (·.name)
   let word := P.usize
   let mut queue : Array Instance := #[]
   for (name, sig) in P.fns do
@@ -5162,8 +5195,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
     let (f, r) ← conv.run reg
     reg := r
     functions := functions ++ [f]
+  -- an argument is data only where code reads it, with what its handles lead to
+  let read : List String := (lowered.toList.flatMap (·.values)).flatMap fun (T, d) =>
+    Kernel.valueName T d :: (Kernel.staticData P T d).2.map (·.name)
   let mut statics := []
   for d in P.statics do
+    if unread.contains d.name && !read.contains d.name then continue
     let storage ← staticStorage P d
     if !storage.isRuntime then continue
     let conv : RM IType := do needed (← itype P storage)
@@ -5209,7 +5246,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       statics := statics ++ [(name, .array (.ptr (.int 8 false)) words.length,
         .parts (words.map fun w => .value (.address w)))]
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
-  pure { word, scalarAlign := P.scalarAlign, statics, structs := byName reg.structs, enums := byName reg.enums
+  pure { word, scalarAlign := P.scalarAlign, statics := byName statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, tags := byName reg.tags
          aligned := byName reg.aligned
          shared := reg.shared.toArray.qsort (· < ·) |>.toList

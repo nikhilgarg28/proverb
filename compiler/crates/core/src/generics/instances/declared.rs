@@ -4,7 +4,7 @@ use super::Follow;
 use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
     self as c, AnyBinder, BinderMarks, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty,
-    TyParam, erase,
+    TyParam, ValueArg, any::datum_key, erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -189,6 +189,12 @@ impl<'p> Follow<'p> {
             Ty::Const {
                 arg: Len::Lit { n },
             } => return types.leaf(Head::Const(*n)),
+            Ty::Value { arg, .. } => {
+                return match &**arg {
+                    ValueArg::Param { name } => self.parameter(name, names),
+                    ValueArg::Data { d } => leaf(types, &datum_key(d)),
+                };
+            }
             Ty::Named { name, args, .. } => {
                 let s = types.sym(name);
                 (Head::Named(s), self.list(args, names))

@@ -404,7 +404,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::FnPtr { .. } => rule.word(),
         Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
-        Ty::Const { .. } => return None,
+        Ty::Const { .. } | Ty::Value { .. } => return None,
         Ty::Array { elem, len } => {
             let l = of(w, depth, *elem)?;
             rule.array(l, &len)

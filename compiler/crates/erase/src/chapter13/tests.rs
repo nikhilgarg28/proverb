@@ -238,7 +238,7 @@ fn data_imports_can_be_requested_before_linking() {
                     witnesses.insert(item.name.clone());
                     assert!(!imports.is_empty());
                 }
-                DataRef::Static(_) => unreachable!(),
+                DataRef::Static(_) | DataRef::Value(_) => unreachable!(),
             }
             for (offset, value) in item.init.iter().enumerate() {
                 match value {

@@ -58,7 +58,7 @@ instance : FromJson BinderMarks where
     | .bool maybeLinear => return { maybeLinear }
     | j => return { maybeLinear := ← j.getObjValAs? Bool "maybeLinear", maybeLocal := ← j.getObjValAs? Bool "maybeLocal" }
 
-deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Len, CTy
+deriving instance ToJson, FromJson for ArithOp, CmpOp, OpMode, BitsOp, BytesOp, MemOp, Order, AtomicOp, Intrinsic, Mode, Len, Datum, ValueArg, CTy
 deriving instance ToJson, FromJson for Ev, Form
 
 /-- A tuple type's `proofs` (RFC 0081) is left out when empty, as is the form
@@ -205,6 +205,7 @@ instance (priority := high) {Tm L : Type} [ToJson Tm] [ToJson L] : ToJson (TyPar
       let kvs := if q.phantom then kvs else kvs.erase "phantom"
       let kvs := if q.maybeLocal then kvs else kvs.erase "maybeLocal"
       let kvs := if q.const then kvs else kvs.erase "const"
+      let kvs := if q.type.isSome then kvs else kvs.erase "type"
       .obj (if q.maybeForeign then kvs else kvs.erase "maybeForeign")
     | j => j
 
@@ -343,7 +344,7 @@ instance : ToJson Shape := ⟨Shape.toJson⟩
 instance : FromJson Shape := ⟨Shape.fromJson⟩
 instance : ToJson KTms := ⟨fun ts => toJson ts.toList⟩
 instance : FromJson KTms := ⟨fun j => (fromJson? j : Except String (List KTm)).map KTms.ofList⟩
-deriving instance ToJson, FromJson for Datum, KTy, OwnModel
+deriving instance ToJson, FromJson for KTy, OwnModel
 
 /-- A model type whose form is `plain` is written without it. -/
 instance (priority := high) : ToJson OwnModel where

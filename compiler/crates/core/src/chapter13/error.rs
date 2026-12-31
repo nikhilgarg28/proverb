@@ -73,6 +73,10 @@ pub enum Rule {
     CheckEnterPinned,
     #[serde(rename = "core.check.fn-address")]
     CheckFnAddress,
+    #[serde(rename = "core.check.const.arg")]
+    CheckConstArg,
+    #[serde(rename = "core.syntax.const.arg")]
+    SyntaxConstArg,
     #[serde(rename = "core.check.static-addr")]
     CheckStaticAddr,
     #[serde(rename = "core.check.hold")]
@@ -207,6 +211,8 @@ impl Rule {
             Rule::CheckInstance => "core.check.instance",
             Rule::CheckEnterPinned => "core.check.enter.pinned",
             Rule::CheckFnAddress => "core.check.fn-address",
+            Rule::CheckConstArg => "core.check.const.arg",
+            Rule::SyntaxConstArg => "core.syntax.const.arg",
             Rule::CheckStaticAddr => "core.check.static-addr",
             Rule::CheckHold => "core.check.hold",
             Rule::CheckHoldExit => "core.check.hold.exit",

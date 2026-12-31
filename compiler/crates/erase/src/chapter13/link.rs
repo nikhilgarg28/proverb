@@ -508,6 +508,7 @@ pub(super) fn link_with<M: Send>(
 /// Data with a slot whose value or types are still to be written.
 enum Data {
     Source(usize),
+    Value(Arc<c::StaticDecl>),
     Table(Vec<RTy>),
 }
 
@@ -900,6 +901,17 @@ impl<'a, 'p> Linker<'a, 'p> {
         slot
     }
 
+    /// The slot of an argument for a const parameter, which has one name
+    /// wherever it stands.
+    fn value(&mut self, decl: &Arc<c::StaticDecl>) -> usize {
+        if let Some(&slot) = self.index.sources.get(&decl.name) {
+            return slot;
+        }
+        let slot = self.reserve_data(Data::Value(decl.clone()));
+        self.index.sources.insert(decl.name.clone(), slot);
+        slot
+    }
+
     /// Write the value of a static again. One without a slot gets it only if
     /// all statics are in the program (`whole`). A static that is gone keeps
     /// its slot, which nothing refers to.
@@ -941,6 +953,7 @@ impl<'a, 'p> Linker<'a, 'p> {
             .iter()
             .map(|item| match item {
                 super::body::Data::Static(name) => self.source(self.cx.static_ids[name.as_str()]),
+                super::body::Data::Value(decl) => self.value(decl),
                 super::body::Data::Table(k) => imports.tables[*k],
             })
             .collect();
@@ -989,11 +1002,23 @@ impl<'a, 'p> Linker<'a, 'p> {
         while let Some((slot, data)) = unfinished.pop_front() {
             let types = match data {
                 Data::Table(types) => types,
-                Data::Source(i) => {
-                    let mut recipe = data::source(self.cx, &self.cx.statics[i])?;
+                Data::Source(_) | Data::Value(_) => {
+                    let mut recipe = match &data {
+                        Data::Value(decl) => {
+                            data::source(self.cx, decl, data::storage(self.cx, decl)?)?
+                        }
+                        Data::Source(i) => {
+                            let s = &self.cx.statics[*i];
+                            data::source(self.cx, s.decl, s.storage)?
+                        }
+                        Data::Table(_) => unreachable!("matched above"),
+                    };
                     for word in &mut recipe.item.init {
                         if let Operand::Address(held) = word {
-                            *held = self.source(recipe.statics[*held]);
+                            *held = match &recipe.statics[*held] {
+                                data::Held::Static(i) => self.source(*i),
+                                data::Held::Value(decl) => self.value(decl),
+                            };
                         }
                     }
                     unfinished.extend(self.data.drain(..));
@@ -1092,6 +1117,10 @@ pub(super) fn runtime_type(t: &RTy) -> Ty {
         RTyKind::Never => Ty::Never,
         RTyKind::Const(n) => Ty::Const {
             arg: c::Len::Lit { n: *n },
+        },
+        RTyKind::Value(t, d) => Ty::Value {
+            r#type: Box::new(runtime_type(t)),
+            arg: Arc::new(c::ValueArg::Data { d: d.clone() }),
         },
         RTyKind::Erased => Ty::logical(c::LogicalTy::None),
         RTyKind::Table(_) | RTyKind::Record(_) | RTyKind::CResult(_) | RTyKind::CPayload(_) => {
@@ -1234,7 +1263,7 @@ impl Linker<'_, '_> {
             RTyKind::Float(w) => Type::Float(*w),
             RTyKind::Never => Type::Unit,
             RTyKind::ExternFn(..) => Type::ForeignFn,
-            RTyKind::Const(_) => {
+            RTyKind::Const(_) | RTyKind::Value(..) => {
                 return Err(unsupported("a const argument where a type is needed"));
             }
             RTyKind::Tuple(ts) if ts.is_empty() => Type::Unit,

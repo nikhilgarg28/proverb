@@ -54,6 +54,7 @@ is	primitive operations, trailing zeros of zero are the width
 is	primitive operations, unicode scalar round trip 1114111
 is	primitive operations, unicode scalar round trip 55295
 is	primitive operations, unicode scalar round trip 57344
+must	const values, a value is known in a proof
 put	sequence contents, an element written through by a call
 same	static muts, a static's key is itself
 takes_true	holes, a hole in a call's index is the fact in scope

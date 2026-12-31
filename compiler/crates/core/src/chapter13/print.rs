@@ -304,6 +304,10 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Static { target } => format!("static {}", ty(st, target)),
         Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
         Ty::Const { arg } => const_arg(arg),
+        Ty::Value { arg, .. } => match &**arg {
+            ValueArg::Data { d } => datum(d),
+            ValueArg::Param { name } => name.to_string(),
+        },
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
         Ty::Tuple { elems, .. } if elems.len() == 1 => format!("({},)", ty(st, &elems[0])),
@@ -407,6 +411,8 @@ fn datum(d: &Datum) -> String {
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
         Datum::Address { x } => format!("&static {x}"),
+        Datum::Handle { x } => format!("&{}", datum(x)),
+        Datum::Slice { n, x } => format!("&{}[..{n}]", datum(x)),
     }
 }
 
@@ -458,6 +464,13 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Move { p } => format!("move {}", place(st, p)),
         Operand::Const { c } => constant(c),
         Operand::Param { n } => n.clone(),
+        Operand::Value(o) => {
+            let (t, arg) = o.parts();
+            match &**arg {
+                ValueArg::Param { name } => name.to_string(),
+                ValueArg::Data { d } => format!("{} {}", ty(st, t), datum(d)),
+            }
+        }
         Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
         Operand::FnAddr {
             g, types, indices, ..
@@ -978,7 +991,8 @@ pub fn bound(st: &Store, b: &Bound) -> String {
 
 fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.r#const {
-        return format!("const {}: usize", p.name);
+        let of = p.ty.as_deref().map_or("usize".into(), |t| ty(st, t));
+        return format!("const {}: {of}", p.name);
     }
     let mut bounds: Vec<&str> = Vec::new();
     if p.maybe_linear {

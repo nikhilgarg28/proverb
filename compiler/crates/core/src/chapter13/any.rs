@@ -14,8 +14,9 @@ use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Form, Len, List, LogicalTy, Mode, Name, Program, Shape,
-    Stmt, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, Const, Datum, FnResult, FnSig, Form, Len, List, LogicalTy, Mode, Name,
+    Program, Shape, Stmt, Tm, Ty, TyParam, ValueArg, any_binder, any_binder_depth, any_binder_in,
+    any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -125,6 +126,35 @@ impl LogicalTy {
     }
 }
 
+/// A text that two values share only when they are one value
+/// (`core.check.const.arg`, `Kernel.datumKey`).
+pub fn datum_key(d: &Datum) -> String {
+    let keys =
+        |xs: &[Datum]| -> String { xs.iter().map(|x| format!(" {}", datum_key(x))).collect() };
+    match d {
+        Datum::Const { c } => match c {
+            Const::Int {
+                value,
+                width,
+                signed,
+                size,
+            } => format!("(int {value} {width} {signed} {size})"),
+            Const::Bool { value } => value.to_string(),
+            Const::Char { scalar } => format!("(char {scalar})"),
+            Const::Unit => "unit".into(),
+            Const::Str { value } => format!("(str {})", key_name(value)),
+        },
+        Datum::Fields { xs } => format!("(fields{})", keys(xs)),
+        Datum::Variant { v, xs } => format!("(variant {}{})", key_name(v), keys(xs)),
+        Datum::Array { xs } => format!("(array{})", keys(xs)),
+        Datum::Repeated { x } => format!("(repeated {})", datum_key(x)),
+        Datum::Address { x } => format!("(address {})", key_name(x)),
+        Datum::Within { m, x } => format!("(within {} {})", key_name(m), datum_key(x)),
+        Datum::Handle { x } => format!("(handle {})", datum_key(x)),
+        Datum::Slice { n, x } => format!("(slice {n} {})", datum_key(x)),
+    }
+}
+
 /// A text that two types share only when they are one type, up to the
 /// evidence in them, which their arguments fix (`Kernel.tyKey`).
 pub fn ty_key(st: &Store, t: &Ty) -> String {
@@ -150,6 +180,12 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         Ty::Slice { elem } => format!("(slice {})", k(elem)),
         Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
         Ty::Const { arg } => format!("(const {})", len(arg)),
+        Ty::Value { r#type, arg } => match &**arg {
+            ValueArg::Data { d } => format!("(value {} {})", k(r#type), datum_key(d)),
+            ValueArg::Param { name } => {
+                format!("(value {} (param {}))", k(r#type), key_name(name))
+            }
+        },
         Ty::Param { name } => format!("(param {})", key_name(name)),
         Ty::Logical {
             ty,
@@ -411,6 +447,7 @@ impl Ty {
             Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => one(t),
             Ty::Array { elem, len } => len.param().is_some_and(name) || one(elem),
             Ty::Const { arg } => arg.param().is_some_and(name),
+            Ty::Value { arg, .. } => arg.param().is_some_and(name),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(term)
@@ -483,6 +520,7 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
                 any_level: false,
                 name: any_binder(0, i).into(),
                 r#const: false,
+                ty: None,
                 bounds: bounds
                     .iter()
                     .map(|(i, args)| Bound {
@@ -536,12 +574,18 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
 /// order; the rest is written out. None where a part that mentions a
 /// binder has a form not given a kernel type yet: a logical binder, an
 /// index term, a logical type, or a const parameter.
-fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
+fn any_skeleton_at(st: &Store, k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     // a const argument is no type to abstract
     if let Ty::Const { arg } = t {
         return match arg {
             Len::Lit { n } => Some(n.to_string()),
             Len::Param { .. } => None,
+        };
+    }
+    if let Ty::Value { arg, .. } = t {
+        return match &**arg {
+            ValueArg::Data { .. } => Some(ty_key(st, t)),
+            ValueArg::Param { .. } => None,
         };
     }
     if !mentions_any_binder(k, 0, t) {
@@ -551,20 +595,23 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
     let list = |ts: &[Ty], holes: &mut Vec<Ty>| -> Option<String> {
         Some(
             ts.iter()
-                .map(|t| any_skeleton_at(k, t, holes))
+                .map(|t| any_skeleton_at(st, k, t, holes))
                 .collect::<Option<Vec<_>>>()?
                 .join(", "),
         )
     };
     match t {
         Ty::Param { name } => Some(name.to_string()),
-        Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
-        Ty::Static { target } => Some(format!("#static<{}>", any_skeleton_at(k, target, holes)?)),
-        Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
+        Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(st, k, target, holes)?)),
+        Ty::Static { target } => Some(format!(
+            "#static<{}>",
+            any_skeleton_at(st, k, target, holes)?
+        )),
+        Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(st, k, elem, holes)?)),
         Ty::Array {
             elem,
             len: Len::Lit { n },
-        } => Some(format!("[{}; {n}]", any_skeleton_at(k, elem, holes)?)),
+        } => Some(format!("[{}; {n}]", any_skeleton_at(st, k, elem, holes)?)),
         Ty::Tuple { elems, .. } => Some(format!("({})", list(elems, holes)?)),
         Ty::Named {
             name,
@@ -582,7 +629,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
         Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let ps = params
                 .iter()
-                .map(|t| any_skeleton_at(k, t, holes))
+                .map(|t| any_skeleton_at(st, k, t, holes))
                 .collect::<Option<Vec<_>>>()?;
             // the model pairs the modes with the parameters
             let ps: Vec<String> = modes
@@ -597,7 +644,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
                     format!("{m}{p}")
                 })
                 .collect();
-            let r = any_skeleton_at(k, ret, holes)?;
+            let r = any_skeleton_at(st, k, ret, holes)?;
             let c = if matches!(t, Ty::ExternFn { .. }) {
                 "extern "
             } else {
@@ -609,20 +656,20 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             binders,
             logicals,
             body,
-        } if logicals.is_empty() => any_skeleton_any(k, binders, body, holes),
+        } if logicals.is_empty() => any_skeleton_any(st, k, binders, body, holes),
         _ => None,
     }
 }
 
 /// A binder's bounds as a skeleton reads them, the bounds' arguments `k`
 /// trait value types in.
-fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
+fn binder_key(st: &Store, k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     let bounds =
         b.0.iter()
             .map(|(i, args)| {
                 let args = args
                     .iter()
-                    .map(|t| any_skeleton_at(k, t, holes))
+                    .map(|t| any_skeleton_at(st, k, t, holes))
                     .collect::<Option<Vec<_>>>()?;
                 Some(format!("{i}<{}>", args.join(", ")))
             })
@@ -632,18 +679,24 @@ fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     Some(format!("{discard}{send}{}", bounds.join(" + ")))
 }
 
-fn any_skeleton_any(k: usize, bs: &[AnyBinder], body: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
+fn any_skeleton_any(
+    st: &Store,
+    k: usize,
+    bs: &[AnyBinder],
+    body: &Ty,
+    holes: &mut Vec<Ty>,
+) -> Option<String> {
     let binders = bs
         .iter()
-        .map(|b| binder_key(k + 1, b, holes))
+        .map(|b| binder_key(st, k + 1, b, holes))
         .collect::<Option<Vec<_>>>()?;
-    let body = any_skeleton_at(k + 1, body, holes)?;
+    let body = any_skeleton_at(st, k + 1, body, holes)?;
     Some(format!("Any<|{}| {body}>", binders.join(", ")))
 }
 
 /// The skeleton of a trait value type and the parts it abstracts, in order
 /// (`core.any.kernel`).
-pub fn any_skeleton(t: &Ty) -> Option<(String, Vec<Ty>)> {
+pub fn any_skeleton(st: &Store, t: &Ty) -> Option<(String, Vec<Ty>)> {
     match t {
         Ty::Any {
             binders,
@@ -651,7 +704,7 @@ pub fn any_skeleton(t: &Ty) -> Option<(String, Vec<Ty>)> {
             body,
         } if logicals.is_empty() => {
             let mut holes = vec![];
-            let s = any_skeleton_any(0, binders, body, &mut holes)?;
+            let s = any_skeleton_any(st, 0, binders, body, &mut holes)?;
             Some((s, holes))
         }
         _ => None,
@@ -712,7 +765,8 @@ impl Kernel<'_> {
             let u = unit_ty(st);
             return Some(mk::scalar(st, u));
         }
-        let (skeleton, holes) = any_skeleton(&self.norm_ty(st, t))?;
+        let t = self.norm_ty(st, t);
+        let (skeleton, holes) = any_skeleton(st, &t)?;
         let args: Vec<Tm> = holes.iter().map(|h| image(st, h)).collect();
         let mut levels = vec![];
         {
@@ -772,10 +826,19 @@ impl Kernel<'_> {
 // ---------------------------------------------------------------------------
 // The kernel's constants for the trait value types of a program
 
-/// Trait values and tuples with proof positions in written types,
-/// including nested ones (`admissionNodes`).
+/// Trait values, tuples with proof positions and arguments that are values
+/// but no scalars in written types, including nested ones
+/// (`admissionNodes`, `valuesIn`).
 fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
+        Ty::Value { r#type, arg } => {
+            admission_nodes(r#type, out);
+            if let ValueArg::Data { d } = &**arg
+                && !matches!(d, Datum::Const { .. })
+            {
+                out.push(t);
+            }
+        }
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
         | Ty::Slice { elem: t }
@@ -919,26 +982,75 @@ fn proof_positions_ok(t: &Ty) -> bool {
 }
 
 /// The types that a row writes that is no function's.
-pub(super) fn row_tys<'t>(p: &'t Program, table: Table, i: usize, out: &mut Vec<&'t Ty>) {
+pub(super) fn row_types<'t>(p: &'t Program, table: Table, i: usize, out: &mut Vec<&'t Ty>) {
     match table {
-        Table::Struct => collect(p.structs[i].fields.iter().map(|f| &f.1), out),
-        Table::Enum => collect(p.enums[i].variants.iter().flat_map(|v| &v.1), out),
+        Table::Struct => out.extend(p.structs[i].fields.iter().map(|f| &f.1)),
+        Table::Enum => out.extend(p.enums[i].variants.iter().flat_map(|v| &v.1)),
         Table::Trait => {
             let members = p.traits[i].members.iter();
-            members.for_each(|m| collect(m.1.signature_types(), out))
+            members.for_each(|m| out.extend(m.1.signature_types()))
         }
-        Table::Impl => collect([&p.impls[i].ty], out),
-        Table::Static => collect(p.statics.get(i).map(|d| &d.ty), out),
+        Table::Impl => out.push(&p.impls[i].ty),
+        Table::Static => out.extend(p.statics.get(i).map(|d| &d.ty)),
         _ => {}
     }
+}
+
+/// What [`prepare_types`] reads of the types of [`row_types`], and the values
+/// of those beside them.
+pub(super) fn row_tys<'t>(p: &'t Program, table: Table, i: usize, out: &mut Vec<&'t Ty>) {
+    let mut types = vec![];
+    row_types(p, table, i, &mut types);
+    collect(types, out);
+    super::values::beside(p, table, i, &mut |t| value_nodes(t, out));
+}
+
+/// The values among [`admission_nodes`].
+pub(super) fn value_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
+    let mut nodes = vec![];
+    admission_nodes(t, &mut nodes);
+    out.extend(nodes.into_iter().filter(|t| matches!(t, Ty::Value { .. })));
+}
+
+/// The values of the types that a signature writes in its bounds.
+pub(super) fn bound_values<'t>(sig: &'t FnSig, out: &mut Vec<&'t Ty>) {
+    let bounds = sig.type_params.iter().flat_map(|q| &q.bounds);
+    bounds
+        .flat_map(|b| b.types())
+        .for_each(|t| value_nodes(t, out));
+}
+
+/// The values among `nodes`, with their types.
+fn value_args(nodes: &[impl std::borrow::Borrow<Ty>]) -> Vec<(Ty, Datum)> {
+    let value = |t: &Ty| match t {
+        Ty::Value { r#type, arg } => match &**arg {
+            ValueArg::Data { d } => Some(((**r#type).clone(), d.clone())),
+            ValueArg::Param { .. } => None,
+        },
+        _ => None,
+    };
+    nodes.iter().filter_map(|t| value(t.borrow())).collect()
 }
 
 /// Whether [`prepare_types`] would accept these types, with `k`'s program
 /// as it is: it has the constant of every trait value type among them.
 pub(super) fn prepared(k: &Kernel<'_>, st: &mut Store, nodes: &[&Ty]) -> bool {
+    let definitions = &k.program.definitions;
+    let has = |d: &Definition| {
+        let at = definitions.position(&d.name);
+        at.and_then(|i| definitions.get(i)) == Some(d)
+    };
+    let values = value_args(nodes);
+    if !super::values::definitions(st, k.program, &values)
+        .iter()
+        .all(has)
+    {
+        return false;
+    }
     nodes.iter().all(|t| {
         let mut known = || {
-            let skeleton = any_skeleton(&k.norm_ty(st, t));
+            let t = k.norm_ty(st, t);
+            let skeleton = any_skeleton(st, &t);
             skeleton.is_none_or(|(skeleton, _)| {
                 let name = any_const(&skeleton);
                 k.program.definitions.0.iter().any(|d| d.name == name)
@@ -965,7 +1077,8 @@ pub(super) fn keyed(p: &Program) -> bool {
 
 /// The program with the kernel's constant for each trait value type it
 /// writes (`core.any.kernel`), one per skeleton, and for the key of each
-/// `static mut` (`Program.prepareTypes`). A skeleton does not change under
+/// `static mut`, and with `values` for each value that a type has as an
+/// argument (`Program.prepareTypes`). A skeleton does not change under
 /// substitution, so the types a program writes give every constant its
 /// checking needs. A program that has neither is itself.
 pub(super) fn prepare_types<'p>(
@@ -974,10 +1087,12 @@ pub(super) fn prepare_types<'p>(
     p: &'p Program,
     library: Option<&BodyTypes>,
     threads: usize,
+    values: bool,
 ) -> super::check::Chk<Cow<'p, Program>> {
     let mut nodes = vec![];
     for (_, sig) in functions.admission_signatures() {
         collect(sig.signature_types(), &mut nodes);
+        bound_values(sig, &mut nodes);
     }
     for (table, len) in [
         (Table::Struct, p.structs.len()),
@@ -992,7 +1107,8 @@ pub(super) fn prepare_types<'p>(
     // literal checks the propositions after instantiating earlier fields.
     fn select(nodes: &[&Ty]) -> Option<Vec<Ty>> {
         let positions = nodes.iter().all(|t| proof_positions_ok(t));
-        let values = nodes.iter().filter(|t| matches!(t, Ty::Any { .. }));
+        let named = |t: &&&Ty| matches!(t, Ty::Any { .. } | Ty::Value { .. });
+        let values = nodes.iter().filter(named);
         positions.then(|| values.map(|&t| t.clone()).collect())
     }
     let empty = BodyTypes::default();
@@ -1018,9 +1134,9 @@ pub(super) fn prepare_types<'p>(
     }
     let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
-    for t in nodes {
-        let t = k.norm_ty(st, &t);
-        if let Some((skeleton, holes)) = any_skeleton(&t) {
+    for t in nodes.iter().filter(|t| matches!(t, Ty::Any { .. })) {
+        let t = k.norm_ty(st, t);
+        if let Some((skeleton, holes)) = any_skeleton(st, &t) {
             let name = any_const(&skeleton);
             if defs.iter().any(|d| d.name == name) {
                 continue;
@@ -1029,6 +1145,9 @@ pub(super) fn prepare_types<'p>(
         }
     }
     defs.extend(keys);
+    if values {
+        defs.extend(super::values::definitions(st, p, &value_args(&nodes)));
+    }
     // The program may have one already: a snapshot type may name it, and
     // `snaps::complete` puts them in.
     let mut missing = vec![];
@@ -1112,6 +1231,7 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                         any_level: false,
                         name: x.clone().into(),
                         r#const: false,
+                        ty: None,
                         bounds: bounds_at(st, &cs, &ts, &b.0),
                         maybe_linear: b.1.maybe_linear,
                         maybe_local: b.1.maybe_local,
@@ -1199,7 +1319,7 @@ mod tests {
         assert_eq!(project(&index), project(&full));
         let functions = super::super::functions::Functions::new(&p);
         for input in [None, Some(&index)] {
-            let err = prepare_types(&functions, &mut st, &p, input, 2).unwrap_err();
+            let err = prepare_types(&functions, &mut st, &p, input, 2, true).unwrap_err();
             assert!(err.to_string().contains("proof positions"));
         }
     }

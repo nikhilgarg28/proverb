@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1867;
+const CORPUS_SIZE: usize = 1897;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -962,6 +962,7 @@ fn moving_a_signature_preserves_associated_bindings() {
         any_level: false,
         name: "T".into(),
         r#const: false,
+        ty: None,
         bounds: vec![Bound {
             r#trait: "Family".into(),
             args: super::List::new(),
@@ -1965,6 +1966,7 @@ fn bound_dictionary_uses_fixed_models_in_declaration_order() {
             maybe_local: false,
             copy: false,
             r#const: false,
+            ty: None,
             bounds: vec![Bound {
                 r#trait: tr.name.clone().into(),
                 args: super::List::new(),
@@ -2048,6 +2050,7 @@ fn a_dictionary_names_a_supertraits_associated_type() {
         maybe_foreign: false,
         name: "T".into(),
         r#const: false,
+        ty: None,
         maybe_linear: false,
         maybe_local: false,
         copy: false,

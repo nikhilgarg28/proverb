@@ -29,7 +29,9 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
     let visit = |u: &Ty| any_component(u, test);
     test(t)
         || match t {
-            Ty::Ptr { target } | Ty::Static { target } => visit(target),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Value { r#type: t, .. } => {
+                visit(t)
+            }
             Ty::Array { elem, .. } | Ty::Slice { elem } => visit(elem),
             Ty::Tuple { elems, .. } => elems.iter().any(visit),
             Ty::Named { args, .. } | Ty::Assoc { args, .. } => args.iter().any(visit),
@@ -71,7 +73,8 @@ pub(super) fn names(t: &Ty, each: Visit<'_>) {
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
         | Ty::Array { elem: t, .. }
-        | Ty::Slice { elem: t } => {
+        | Ty::Slice { elem: t }
+        | Ty::Value { r#type: t, .. } => {
             names(t, each);
         }
         Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
@@ -147,6 +150,8 @@ pub enum RTyKind {
     Never,
     /// A const argument, which only a struct or an enum holds.
     Const(u64),
+    /// An argument for a const parameter of another type than `usize`.
+    Value(RTy, c::Datum),
     /// A logical type: nothing at run time.
     Erased,
     /// The member table of a trait: a function pointer per runtime member,
@@ -259,6 +264,7 @@ impl RTy {
             | RTyKind::Static(t)
             | RTyKind::Array(t, _)
             | RTyKind::Slice(t)
+            | RTyKind::Value(t, _)
             | RTyKind::CResult(t)
             | RTyKind::CPayload(t) => t.names(each),
             RTyKind::FnPtr(ps, r) | RTyKind::ExternFn(ps, r) => {
@@ -287,6 +293,7 @@ impl RTy {
             | RTyKind::Static(t)
             | RTyKind::Array(t, _)
             | RTyKind::Slice(t)
+            | RTyKind::Value(t, _)
             | RTyKind::Package(t, _)
             | RTyKind::CResult(t)
             | RTyKind::CPayload(t) => t.hides(),
@@ -455,6 +462,16 @@ impl fmt::Display for RTy {
             }
             RTyKind::Never => f.write_str("!"),
             RTyKind::Const(n) => write!(f, "{n}"),
+            // the declaration's parameter gives its type
+            RTyKind::Value(_, d) => match d {
+                c::Datum::Const {
+                    c: c::Const::Int { value, .. },
+                } => write!(f, "{value}"),
+                c::Datum::Const {
+                    c: c::Const::Bool { value },
+                } => write!(f, "{value}"),
+                d => f.write_str(&c::any::datum_key(d)),
+            },
             RTyKind::Erased => f.write_str("_"),
             RTyKind::Table(t) => write!(f, "table {t}"),
             RTyKind::Record(n) => write!(f, "record {n}"),
@@ -519,6 +536,7 @@ impl<'p> Cx<'p> {
                 all(params) && self.concrete(ret)
             }
             Ty::Const { arg } => arg.param().is_none(),
+            Ty::Value { arg, .. } => arg.param().is_none(),
             Ty::Assoc { .. } | Ty::Param { .. } | Ty::Logical { .. } | Ty::Any { .. } => false,
         }
     }
@@ -992,6 +1010,12 @@ impl<'p> Cx<'p> {
             Ty::Static { target } => RTyKind::Static(self.rty(target)?),
             Ty::Array { elem, len } => RTyKind::Array(self.rty(elem)?, number(len)?),
             Ty::Const { arg } => RTyKind::Const(number(arg)?),
+            Ty::Value { r#type, arg } => match &**arg {
+                c::ValueArg::Data { d } => RTyKind::Value(self.rty(r#type)?, d.clone()),
+                c::ValueArg::Param { .. } => {
+                    return Err(unsupported("an unsubstituted const parameter"));
+                }
+            },
             Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
             Ty::Str => RTyKind::Str,
             Ty::Tuple { elems, .. } => RTyKind::Tuple(all(elems)?),

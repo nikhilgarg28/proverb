@@ -54,7 +54,7 @@ impl Operand {
             Operand::Copy { p: q } | Operand::Move { p: q } | Operand::StaticAddr { p: q } => {
                 q.mentions(p)
             }
-            Operand::Const { .. } | Operand::Param { .. } => false,
+            Operand::Const { .. } | Operand::Param { .. } | Operand::Value(_) => false,
             Operand::FnAddr { indices, .. } => terms(indices, p),
         }
     }
