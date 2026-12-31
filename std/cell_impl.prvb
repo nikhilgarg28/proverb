@@ -14,7 +14,6 @@ struct PrimitiveCell<T: ?Discard + ?Send> {
 // The content of the cell `i`. The compiler knows this struct: its field is no
 // part that code or a proof can name, but it counts for the size, for cleanup
 // and for `Send`.
-#[attr(Lang { item: "cell.content" })]
 struct Content<i: CellId, T: ?Discard + ?Send> {
     content: T,
 }

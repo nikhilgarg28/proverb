@@ -1,43 +1,69 @@
 // `Atomic`: the implementation of atomic.prvb.
 
-use std::cell::{AtomicRight, CellId, Free, PrimitiveCell};
+use std::cell::{
+    AtomicRight,
+    CellId,
+    Content,
+    Free,
+    born,
+    hold_atomic,
+    put,
+    spot,
+    step_add,
+    step_and,
+    step_exchange,
+    step_load,
+    step_max,
+    step_min,
+    step_or,
+    step_store,
+    step_sub,
+    step_swap,
+    step_xor,
+    take,
+};
 use std::task::{sleep_at, wake_every, wake_first};
 
 struct Atomic<T: Atom + Copy> {
-    cell: PrimitiveCell<T>,
     i: CellId,
-    is: @(snap!(cell).id() === i),
+    held: Content<i, T>,
     right: AtomicRight<i, Free>,
 }
 
 impl<T: Atom + Copy> Atomic<T> {
     fn new(v: T) -> Atomic<T> {
-        let (i, cell, right) = PrimitiveCell::new(v);
-        Atomic { cell, i, is: _, right: right.into_atomic() }
+        let (i, right, _is) =
+            born<
+                T,
+                {
+                    snap!(v)
+                },
+            >();
+        Atomic { i: i, held: put<T, i>(v), right: right.into_atomic() }
     }
 
     fn into_inner(self) -> T {
-        let Atomic { cell, i: _i, is: _, right: _right } = self;
-        cell.into_inner()
+        let Atomic { i: _i, held, right: _right } = self;
+        take(held)
     }
 
     fn get_mut(&mut self) -> (place: &mut T) {
-        let out = &mut self.cell.get_atomic_mut(&mut self.right) # (self.is);
+        let out = &mut hold_atomic(&self.held, &mut self.right);
         out
     }
 
     fn load<O: LoadOrder>(&self, order: O) -> T needs(@(may_read<T, O>() === true)) {
-        self.cell.load(&self.right, order) # (self.is, _)
+        step_load(spot(&self.held), order, &self.right)
     }
 
     fn store<O: StoreOrder>(&self, v: T, order: O) needs(@(may_write<T, O>() === true)) {
-        self.cell.store(&self.right, v, order) # (self.is, _)
+        step_store(spot(&self.held), v, order, &self.right)
     }
 
     fn swap<O: StepOrder>(&self, v: T, order: O) -> T
         needs(@(may_read<T, O>() === true), @(may_write<T, O>() === true))
     {
-        self.cell.swap(&self.right, v, order) # (self.is, _, _)
+        step_swap(spot(&self.held), v, order, &self.right)
     }
 }
 
@@ -63,50 +89,55 @@ impl<T: Compare + Copy> Atomic<T> {
             ),
         )
     {
-        self.cell.compare_exchange(&self.right, expected, v, order, failed) # (self.is, _, _, _)
+        let (done, old) = step_exchange(spot(&self.held), expected, v, order, failed, &self.right);
+        if done {
+            Result::Ok(expected)
+        } else {
+            Result::Err(old)
+        }
     }
 }
 
 impl<T: Atom + Counter + Copy> Atomic<T> {
     fn fetch_add<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_add(&self.right, n, order) # (self.is)
+        step_add(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_sub<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_sub(&self.right, n, order) # (self.is)
+        step_sub(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_and<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_and(&self.right, n, order) # (self.is)
+        step_and(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_or<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_or(&self.right, n, order) # (self.is)
+        step_or(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_xor<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_xor(&self.right, n, order) # (self.is)
+        step_xor(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_min<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_min(&self.right, n, order) # (self.is)
+        step_min(spot(&self.held), n, order, &self.right)
     }
 
     fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_max(&self.right, n, order) # (self.is)
+        step_max(spot(&self.held), n, order, &self.right)
     }
 }
 
 impl Atomic<u32> {
     fn wait_while(&self, old: u32) needs(&mut Suspend, &Deadlock) {
-        sleep_at(self.cell.address(), old, &self.right)
+        sleep_at(spot(&self.held), old, &self.right)
     }
 
     fn wake(&self, all: bool) {
         if all {
-            wake_every(self.cell.address())
+            wake_every(spot(&self.held))
         } else {
-            wake_first(self.cell.address())
+            wake_first(spot(&self.held))
         }
     }
 }
