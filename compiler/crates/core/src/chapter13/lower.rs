@@ -1186,6 +1186,15 @@ fn outside(st: &mut Store, t: Tm, by: u32) -> Result<Tm, String> {
 // ---------------------------------------------------------------------------
 // Models of snapshots
 
+/// The type of a tuple's models, taken apart.
+struct TupleModel {
+    /// The components' types, each with its level.
+    parts: Vec<(Tm, u32)>,
+    /// The marker's type and its value.
+    marker: Tm,
+    unit: Tm,
+}
+
 /// The constructors of an inductive type at its arguments, each with its
 /// field types there, and those arguments.
 struct CtorsAt {
@@ -1286,9 +1295,8 @@ impl Lo<'_> {
 
     /// The components of `r` where it is the type of a tuple's models, pairs
     /// ending in the tuple's marker (`runtime_model::product_type`), when no
-    /// component's type depends on those before it; and the marker's type
-    /// and value.
-    fn tuple_parts(&mut self, r: Tm) -> Option<(Vec<(Tm, u32)>, Tm, Tm)> {
+    /// component's type depends on those before it.
+    fn tuple_parts(&mut self, r: Tm) -> Option<TupleModel> {
         let mut parts = vec![];
         let mut at = r;
         while let Some((us, [first, family])) = self.args_of(at, "PSigma") {
@@ -1302,7 +1310,11 @@ impl Lo<'_> {
             return None;
         }
         let unit = self.marker_value(at)?;
-        Some((parts, at, unit))
+        Some(TupleModel {
+            parts,
+            marker: at,
+            unit,
+        })
     }
 
     /// The one value of a marker type (`runtime_model::marker`), functions
@@ -1435,14 +1447,20 @@ impl Lo<'_> {
                 let p = self.struct_at(ctx, k, s)?;
                 // a tuple of models (`Kernel::model_of_ty`): the product of
                 // its components' models
-                if let Some((rs, tail, unit)) = self.tuple_parts(r) {
-                    let types: Vec<Tm> = rs.iter().map(|r| r.0).collect();
+                if let Some(tuple) = self.tuple_parts(r) {
+                    let types: Vec<Tm> = tuple.parts.iter().map(|r| r.0).collect();
                     let parts = self.field_models(ctx, k, &p, &fields, value, &types)?;
                     // each component's type under the binders of those before it
-                    let types: Vec<_> = (rs.into_iter().enumerate())
+                    let types: Vec<_> = (tuple.parts.into_iter().enumerate())
                         .map(|(i, (t, u))| (shift(self.st, t, i as u32), u))
                         .collect();
-                    return runtime_model::telescope_value(self.st, &types, tail, &parts, unit);
+                    return runtime_model::telescope_value(
+                        self.st,
+                        &types,
+                        tuple.marker,
+                        &parts,
+                        tuple.unit,
+                    );
                 }
                 let ctors = self.ctors_at(r)?;
                 let (ctor, rs) = ctors.only()?;
