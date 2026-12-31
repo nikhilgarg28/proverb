@@ -452,7 +452,14 @@ have:
         vec![false; p.functions.len()]
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
+        lower::function(
+            prepared,
+            &layouts,
+            &type_ids,
+            readable[ids[i]],
+            native.optimize,
+            ids[i],
+        )
     });
     for result in results {
         ir.push_str(&result?);
