@@ -1,0 +1,17 @@
+{
+  "question": "Can an element be read without a proof that the tail has it?",
+  "spec": [
+    "std.tail.ref"
+  ],
+  "rfc": "0221",
+  "issue": "issues/tails.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::logical::Nat;\nuse std::tail::{Tail, TailRef};\n\nfn third<k: Lifetime, R: Tail, n: Nat>(t: TailRef<k, u64, R, n>) needs(&Alive<k>) {\n    let _ = t.at<2>(2);\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "2 < n"
+  }
+}

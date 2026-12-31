@@ -1,0 +1,17 @@
+{
+  "question": "May the elements of a tail have different sizes?",
+  "spec": [
+    "std.tail.trait"
+  ],
+  "rfc": "0221",
+  "issue": "issues/tails.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::logical::Nat;\nuse std::tail::Tail;\n\ntrait Width {\n    type Of<i: Nat>;\n}\n\n#[derive(Phantom)]\nstruct Mixed<W: Width> {}\n\nimpl<W: Width> Tail for Mixed<W> {\n    type At<i: Nat> = W::Of<i>;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`Tail`"
+  }
+}

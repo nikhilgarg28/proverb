@@ -1,0 +1,14 @@
+{
+  "question": "Can a link on one level lead to a node that is known to have that level?",
+  "spec": [
+    "std.tail.ref",
+    "std.tail.trait"
+  ],
+  "rfc": "0221",
+  "issue": "issues/tails.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::logical::Nat;\nuse std::sync::{Acquire, Atomic};\nuse std::tail::{Tail, TailRef};\n\nstruct Entry {\n    key: u64,\n}\n\n#[derive(Phantom)]\nstruct Links<k: Lifetime> {}\n\n#[derive(Copy)]\nstruct Link<k: Lifetime, i: Nat> {\n    n: Nat,\n    node: TailRef<k, Entry, Links<k>, n>,\n    has: @(i < n),\n}\n\nimpl<k: Lifetime> Tail for Links<k> {\n    type At<i: Nat> = Atomic<Option<Link<k, i>>>;\n\n    fn first<i: Nat>(j: usize) -> Atomic<Option<Link<k, i>>> needs(@(j === i)) {\n        Atomic::new(Option::None)\n    }\n}\n\nfn next<k: Lifetime, i: Nat>(x: Link<k, i>, level: usize) -> Option<Link<k, i>>\n    needs(@(level === i), &Alive<k>)\n{\n    let Link { n, node, has } = x;\n    let _ : @(i < n) = has;\n    node.at<i>(level).load(Acquire)\n}\n"
+  }
+}

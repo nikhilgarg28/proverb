@@ -996,6 +996,9 @@ std.lock.block	outside the fragment
 std.lock.guard	outside the fragment
 std.lock.order	outside the fragment
 std.sync.own	outside the fragment
+std.tail.new	outside the fragment
+std.tail.ref	outside the fragment
+std.tail.trait	outside the fragment
 suspend.foreign	outside the fragment
 suspend.primitive	outside the fragment
 suspend.where	outside the fragment

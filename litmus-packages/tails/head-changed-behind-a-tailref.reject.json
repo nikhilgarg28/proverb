@@ -1,0 +1,17 @@
+{
+  "question": "Can the head be written through a `TailRef`?",
+  "spec": [
+    "std.tail.ref"
+  ],
+  "rfc": "0221",
+  "issue": "issues/tails.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime};\nuse std::logical::Nat;\nuse std::tail::{Tail, TailRef};\n\nfn bump<k: Lifetime, R: Tail, n: Nat>(t: TailRef<k, u64, R, n>) needs(&Alive<k>) {\n    t.head() = 1;\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`head`"
+  }
+}
