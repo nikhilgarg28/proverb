@@ -13,12 +13,13 @@
 //! multiple of 16 bytes, after zeros.
 //!
 //! The reader checks all of it, and looks up each thing to find that it is
-//! not there twice. So whatever it accepts is what writing the store it gives
+//! not there twice ([`Store::index`] does that for the nodes). So whatever it accepts is what writing the store it gives
 //! writes again. It works out what each node holds, which nothing in the file
 //! has a say in.
 
 use super::node::{self, Node, Op};
 use super::{Counts, Id, Info, Interned, List, Numeral, Sort, Store, Sym, near, tag};
+use std::sync::OnceLock;
 
 /// Where each line starts.
 const ALIGN: usize = 16;
@@ -88,6 +89,16 @@ impl Store {
     /// The store in the file `file`, which [`Self::write`] writes, or why it
     /// is refused.
     pub fn read(file: &[u8]) -> Result<Store, String> {
+        let store = Store::read_unindexed(file)?;
+        store.index()?;
+        Ok(store)
+    }
+
+    /// [`Self::read`] without the table that finds a node by what it is, so
+    /// that another thread can make it while this one reads terms by their
+    /// ids. Whoever first looks a node up makes it, or waits for it. The file
+    /// is not accepted until [`Self::index`] has said so too.
+    pub fn read_unindexed(file: &[u8]) -> Result<Store, String> {
         let mut lines = Lines { file, at: 0 };
         let sizes = lines.words(SIZES)?;
         let [names, name_bytes, lists, items, words, version] = sizes[..] else {
@@ -126,27 +137,33 @@ impl Store {
         Ok(store)
     }
 
+    /// Makes the table of the nodes of a store just read, if nothing has
+    /// yet, and refuses a file that holds a term twice.
+    pub fn index(&self) -> Result<(), String> {
+        let index = self.nodes.index(self.below.counts.places);
+        match index.len() < self.nodes.read {
+            true => Err("the store holds a term twice".into()),
+            false => Ok(()),
+        }
+    }
+
     /// Takes the nodes `words`, for a store that has only names and lists.
     fn read_nodes(&mut self, words: Vec<u32>) -> Result<(), String> {
         // whether a node starts at each place
         let mut starts = vec![false; words.len() / 2];
         self.nodes.words = words;
-        self.nodes.index = hashbrown::HashTable::with_capacity(starts.len() / 2);
+        self.nodes.index = OnceLock::new();
         let mut at = 0;
         while at < self.nodes.words.len() {
             let place = at / 2;
             let node = Node::first(&self.nodes.words[at..]);
             let node = node.ok_or("a node has an unknown tag or is cut short")?;
             self.check(node, place as u32, &starts)?;
-            let (hash, len) = (node.hash(), node.len());
-            if self.nodes.find(0, hash, node).is_some() {
-                return Err("the store holds a term twice".into());
-            }
+            let len = node.len();
             let holds = node.holds(|id| self.info(id), |l| self.items(List(l)));
-            let id = Id::new(node.tag() & tag::KIND, place as u32);
             self.nodes.words[at] = node::head(self.nodes.words[at], holds);
-            self.nodes.note(0, id, hash);
             starts[place] = true;
+            self.nodes.read += 1;
             at += len;
         }
         Ok(())
