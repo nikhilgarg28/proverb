@@ -2174,6 +2174,28 @@ def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
     (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
     (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
 
+/-- What is known of a name's variant ends with the name: `h`, bound again to
+another place, is not known to be `Some`.
+`fn peek(o: &Opt, q: &Opt) -> bool`. -/
+def reboundCases : List TraitCase :=
+  let again (rest : S) : S := .release "h" [] (.hold "h" false (loc "q") [] rest)
+  let read : S := .assign (.loc "r") (.use (.copy (.field (.payload (loc "h") "Some") "0")))
+    (.release "h" [] (.ret (.copy (loc "r")) []))
+  let case (name : String) (some_ : S) (expect : String) : TraitCase :=
+    { name, sig := { params := [("o", .shr, optTy), ("q", .shr, optTy)], ret := .owned .bool }
+      body := .var "r" .bool (.hold "h" false (loc "o") []
+        (.casePlace false (loc "h") "e" [("None", .release "h" [] (retBool false)), ("Some", some_)])), expect }
+  [ case "the variant of a hold's content, read in its arm" read "ok",
+    case "the variant of a hold's content, read after its name holds another place" (again read)
+      "core.check.select",
+    { name := "the variant of a local, read after it ends and a hold takes its name"
+      enums := [plainOpt]
+      sig := { params := [("o", .val, optTy), ("q", .shr, optTy)], ret := .owned .bool }
+      body := .var "r" .bool (.var "h" optTy (.assign (loc "h") (.use (.move (loc "o")))
+        (.casePlace false (loc "h") "e" [("None", retBool false),
+          ("Some", .endE "h" (.hold "h" false (loc "q") [] read))])))
+      expect := "core.check.select" } ]
+
 /-- A join point or loop that lists fields of a local, `p.0 -> v`
 (`core.check.join`, `core.check.loop`): the other fields keep what they hold
 at the statement, so every arrival must leave them that.
@@ -2275,7 +2297,7 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++ reboundCases
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
