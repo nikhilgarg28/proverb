@@ -5,6 +5,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 
 pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
+pub use std::sync::mutex::Mutex;
 
 #[path = "atomic.prvb"]
 pub spec mod atomic;
@@ -17,6 +18,15 @@ pub spec mod arc;
 
 #[path = "arc_impl.prvb"]
 impl mod arc;
+
+#[path = "mutex.prvb"]
+pub spec mod mutex;
+
+#[path = "mutex_impl.prvb"]
+impl mod mutex;
+
+// The lock of a `Mutex`.
+mod lock;
 
 // Below: the proof behind `Arc`. From the single block up to all of memory:
 // what each kind of claim says of a block with two counts,

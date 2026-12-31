@@ -1,0 +1,156 @@
+// A value that one thread at a time may use (`std.sync.own`): the spec. The
+// bodies are in mutex_impl.prvb.
+//
+// A `Mutex<T>` holds a word and a `T` in place (`std.cell.lock`), so it can be
+// a local, a field or part of an `Arc`'s block. A thread that finds the lock
+// taken sleeps until it is woken.
+
+use foundation::marker::OneThread;
+use std::lifetime::{Alive, Dead, During, Lifetime, RefMut};
+use std::logical::ModelOf;
+use std::marker::Phantom;
+use std::perm::Fungible;
+use std::thread::Suspend;
+
+#[derive(!Discard)]
+pub struct Mutex<T: ?Discard> {
+    ..,
+}
+
+impl<T: ?Discard> Mutex<T> {
+    // A lock that guards `value`, and is free.
+    pub fn new(value: T) -> Mutex<T>;
+
+    // Takes the lock for a `using` block, waiting for it if it has to
+    // (`std.lock.block`). Nothing in the block can wait. Every way out of the
+    // block frees the lock.
+    pub fn lock(&self) -> (scope: &Locking<T>);
+
+    // Takes the lock for a `using` block if it is free, and doesn't wait: the
+    // block gets the value or `None`, and can't wait in either case.
+    pub fn try_lock(&self) -> (scope: &Trying<T>);
+
+    // Ends the lock and gives its value. Nobody can have it borrowed.
+    pub fn into_inner(self) -> T;
+}
+
+// What a block of `lock` is entered with.
+#[derive(!Discard)]
+pub struct Locking<T: ?Discard> {
+    ..,
+}
+
+// What a block of `try_lock` is entered with.
+#[derive(!Discard)]
+pub struct Trying<T: ?Discard> {
+    ..,
+}
+
+// The right to free the lock, which the block keeps for its end.
+#[derive(!Discard)]
+pub struct Unlock<T: ?Discard> {
+    ..,
+}
+
+// The block that has it holds the lock of a `Mutex<A>` (`std.lock.order`). It
+// stays on its thread and goes back when the block ends.
+#[derive(Phantom, !Discard)]
+pub struct Locked<A: ?Discard> {
+    _stays: OneThread,
+}
+
+impl<A: ?Discard> Fungible for Locked<A> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b));
+}
+
+impl<T: ?Discard> During for Locking<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = RefMut<k, T>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = Unlock<T>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop;
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        );
+
+    fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        );
+}
+
+impl<T: ?Discard> During for Trying<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = Option<RefMut<k, T>>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = Option<Unlock<T>>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<Option<RefMut<k, T>>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop;
+
+    fn enter<k: Lifetime>(&self) -> (x: Option<RefMut<k, T>>, kept: Option<Unlock<T>>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        );
+
+    fn exit<k: Lifetime>(&self, kept: Option<Unlock<T>>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        );
+}

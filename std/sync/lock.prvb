@@ -1,0 +1,103 @@
+// The lock of a `Mutex` (`std.cell.lock`): a word, and the cell that it guards.
+// The word is 0 while the lock is free, 1 while someone has it, and 2 while
+// someone has it and others may be asleep.
+
+use foundation::logical::Snap;
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
+use std::sync::{Acquire, Relaxed, Release};
+use std::task::{sleep_at, wake_first};
+
+// The rule of the word: with 0 lies the right to the cell `v`.
+pub struct Guards<v: CellId, T: ?Discard> {
+    _of: Snap<T>,
+}
+
+impl<v: CellId, T: ?Discard> Protocol<u32> for Guards<v, T> {
+    type Deposit = Lies<Right<v, T>>;
+
+    open logic fn brings(word: Snap<u32>, d: Lies<Right<v, T>>) -> Prop {
+        word === 0 ==> there(d)
+    }
+}
+
+impl<v: CellId, T: ?Discard> Rests<u32> for Guards<v, T> {
+    open logic fn resting(word: Snap<u32>) -> Prop {
+        word !== 0
+    }
+
+    #[attr(Erase)]
+    fn rest<word: Snap<u32>>() -> (d: <Self as Protocol<u32>>::Deposit)
+        needs(@(word !== 0))
+        gives(@(word === 0 ==> there(d)))
+    {
+        Lies::Away
+    }
+}
+
+// Takes the lock if it is free. It never writes over a 2, so whoever has the
+// lock goes on knowing that others may be asleep.
+pub fn try_take<w: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<v, T>>,
+) -> Option<Right<v, T>>
+    needs(@(word.id() === w))
+{
+    let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});
+    if done {
+        let yes: @(snap!(done) === true) = _;
+        let lies: @(snap!(0u32) === 0 ==> there(d)) = h(yes);
+        let free: @(snap!(0u32) === 0) = _;
+        Some(d.unwrap() # (lies(free)))
+    } else {
+        None
+    }
+}
+
+// Waits for the lock and takes it.
+pub fn take<w: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<v, T>>,
+) -> Right<v, T>
+    needs(@(word.id() === w), &mut Suspend, &Deadlock)
+{
+    match try_take(&word, &claim) {
+        Some(right) => right,
+        None => take_later(&word, &claim),
+    }
+}
+
+// Sleeps until the lock is free. Others may be asleep too, so it leaves a 2
+// also when it gets the lock.
+fn take_later<w: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<v, T>>,
+) -> Right<v, T>
+    needs(@(word.id() === w), &mut Suspend, &Deadlock)
+{
+    loop {
+        let (old, d) # h = word.take(&claim, 2, Acquire {});
+        if old == 0 {
+            let lies: @(snap!(old) === 0 ==> there(d)) = h;
+            let free: @(snap!(old) === 0) = _;
+            let right = d.unwrap() # (lies(free));
+            break right;
+        }
+        sleep_at(word.address(), 2, &claim);
+    }
+}
+
+// Frees the lock, and wakes one of those that sleep. After the step on the
+// word others may end the lock, so only its address is used.
+pub fn free<w: CellId, v: CellId, T: ?Discard>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, Guards<v, T>>,
+    right: Right<v, T>,
+)
+    needs(@(word.id() === w))
+{
+    let p = word.address();
+    let old = word.put(&claim, 0, Release {}, Lies::Here(right));
+    if old == 2 {
+        wake_first(p);
+    }
+}

@@ -105,7 +105,8 @@ fn lend_shared<k: Lifetime, T: ?Discard + ?Send>(place: &T) -> (reference: Ref<k
     needs(&Alive<k>)
     gives(@(reference === place));
 
-trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
+// A lock (`std.sync`) lends its value with it for the time of a block.
+pub(crate) trusted "Lend held borrows the place exclusively for a lifetime that ends before the hold"
 fn lend_exclusive<k: Lifetime, T: ?Discard + ?Send>(place: &mut T) -> (reference: RefMut<k, T>)
     needs(&Alive<k>)
     gives(@(reference === place));

@@ -1,0 +1,163 @@
+// The bodies of mutex.prvb.
+
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Right};
+use std::lifetime::lend_exclusive;
+use std::sync::lock::{Guards, free, take, try_take};
+use std::thread::in_order;
+
+struct Mutex<T: ?Discard> {
+    inner: Locking<T>,
+}
+
+struct Locking<T: ?Discard> {
+    way: Trying<T>,
+}
+
+// The word and the value side by side, and the claim to the word, whose rule
+// says when the right to the value lies there.
+struct Trying<T: ?Discard> {
+    word: PrimitiveCell<u32>,
+    value: PrimitiveCell<T>,
+    w: CellId,
+    v: CellId,
+    is_w: @(word.id() === w),
+    is_v: @(value.id() === v),
+    claim: AtomicRight<w, Guards<v, T>>,
+}
+
+// The right to the value `v`, which goes back to the word at the end.
+struct Unlock<T: ?Discard> {
+    v: CellId,
+    right: Right<v, T>,
+}
+
+impl<T: ?Discard> Mutex<T> {
+    fn new(value: T) -> Mutex<T> {
+        let (v, value, right) = PrimitiveCell::new(value);
+        let (w, word, own) = PrimitiveCell::new(0u32);
+        let claim = own.share<Guards<v, T>>(Lies::Here(right));
+        Mutex { inner: Locking { way: Trying { word, value, w, v, is_w: _, is_v: _, claim } } }
+    }
+
+    fn lock(&self) -> (scope: &Locking<T>) {
+        &self.inner
+    }
+
+    fn try_lock(&self) -> (scope: &Trying<T>) {
+        &self.inner.way
+    }
+
+    fn into_inner(self) -> T {
+        let Mutex { inner } = self;
+        let Locking { way } = inner;
+        let Trying { word: _word, value, w: _w, v: _v, is_w: _, is_v: _, claim: _claim } = way;
+        value.into_inner()
+    }
+}
+
+impl<A: ?Discard> Fungible for Locked<A> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+impl<T: ?Discard> During for Locking<T> {
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Unlock<T>>) -> Prop {
+        v.v === s.way.v
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: Unlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        )
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        let _order = in_order();
+        let mut right = take<{ self.way.w }, { self.way.v }, T>(&self.way.word, &self.way.claim)
+            # (self.way.is_w, _, _);
+        let x = lend_exclusive<k, T>(&mut self.way.value.get_mut(&mut right));
+        (x, Unlock { v: self.way.v, right }) # (held, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: Unlock<T>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        )
+    {
+        let Locked { _stays: _ } = held;
+        let there: @(kept.v === self.way.v) = fits;
+        let Unlock { v: _v, right } = kept;
+        free<{ self.way.w }, { self.way.v }, T>(&self.way.word, &self.way.claim, right by there)
+            # (self.way.is_w)
+    }
+}
+
+impl<T: ?Discard> During for Trying<T> {
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<Option<Unlock<T>>>) -> Prop {
+        match v {
+            Option::Some(u) => u.v === s.v,
+            Option::None => true,
+        }
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: Option<RefMut<k, T>>, kept: Option<Unlock<T>>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(
+            Locked<T>,
+            @(
+                Self::entered<
+                    {
+                        k
+                    },
+                >(self, x)
+            ),
+            @(Self::kept(self, kept)),
+        )
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        match try_take<{ self.w }, { self.v }, T>(&self.word, &self.claim) # (self.is_w) {
+            Option::Some(right) => {
+                let mut right = right;
+                let x = lend_exclusive<k, T>(&mut self.value.get_mut(&mut right));
+                (Option::Some(x), Option::Some(Unlock { v: self.v, right })) # (held, _, _)
+            },
+            Option::None => (Option::None, Option::None) # (held, _, _),
+        }
+    }
+
+    fn exit<k: Lifetime>(&self, kept: Option<Unlock<T>>)
+        needs(
+            held: Locked<T>,
+            @Dead(k),
+            fits: @(Self::kept(self, kept)),
+            &(),
+            &mut (),
+            &mut Suspend,
+        )
+    {
+        let Locked { _stays: _ } = held;
+        match kept {
+            Option::Some(u) => {
+                let there: @(u.v === self.v) = _;
+                let Unlock { v: _v, right } = u;
+                free<{ self.w }, { self.v }, T>(&self.word, &self.claim, right by there)
+                    # (self.is_w)
+            },
+            Option::None => {},
+        }
+    }
+}
