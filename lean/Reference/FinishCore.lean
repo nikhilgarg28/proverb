@@ -208,6 +208,15 @@ elab "plainProof" : tactic => withMainContext do
   g.assign (← mkEqRefl right)
   replaceMainGoal []
 
+-- Recurse on each field of an opened aggregate, including fields that
+-- were themselves partially moved. The kernel checks every leaf.
+syntax "discardProof" : tactic
+macro_rules
+  | `(tactic| discardProof) => `(tactic| first
+    | exact Discardable.moved
+    | exact Discardable.plain (by plainProof)
+    | exact Discardable.opened (by plainProof) (by eachMember discardProof))
+
 macro "checkReturn" : tactic => `(tactic| (
   apply Checks.ret
   · rfl
@@ -218,10 +227,7 @@ macro "checkReturn" : tactic => `(tactic| (
   · rfl
   · repeat' first | exact ListedWhole.nil | (apply ListedWhole.cons; exact PlaceOk.loc rfl; exact True.intro)
   · eachMember (first
-      | exact fun _ _ => Discardable.moved
-      | exact fun _ _ => Discardable.plain (by plainProof)
-      | exact fun _ _ => Discardable.opened (by plainProof)
-          (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
+      | exact fun _ _ => by discardProof
       | (intro owned drops; first | (cases owned; done) | (cases drops; done)))
   · eachMember (first | exact movedClosed | exact wholeClosed _ | exact fieldClosed _ _ | decideCore)
   · intro drops
@@ -479,11 +485,7 @@ macro "endProof" : tactic => `(tactic| (
   apply Checks.endE
   · rfl
   · rfl
-  · first
-    | exact Discardable.moved
-    | (apply Discardable.plain; plainProof)
-    | exact Discardable.opened (by plainProof)
-        (by eachMember (first | exact Discardable.moved | exact Discardable.plain (by plainProof)))
+  · discardProof
   · emptyMem))
 
 macro "operandsProof" : tactic => `(tactic| (
