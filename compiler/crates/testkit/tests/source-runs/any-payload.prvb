@@ -1,0 +1,59 @@
+//~ exit 42
+use std::marker::Phantom;
+pub trait Format {
+    fn decode(bits: u32) -> u32;
+}
+pub struct Raw {}
+pub struct LowByte {}
+impl Format for Raw {
+    fn decode(bits: u32) -> u32 { bits }
+}
+impl Format for LowByte {
+    fn decode(bits: u32) -> u32 { bits & 255u32 }
+}
+
+#[derive(Phantom)]
+pub struct Marker<F> {}
+pub fn marker<F>() -> Marker<F> { Marker {} }
+pub type Message = Any<|F: Format| -> (Marker<F>, u32)>;
+
+pub fn receive(low: bool, bits: u32) -> Message {
+    if low { Any((marker<LowByte>(), bits)) }
+    else { Any((marker<Raw>(), bits)) }
+}
+
+fn via_bound<F: Format>(bits: u32) -> u32 { F::decode(bits) }
+
+pub fn read(m: &Message) -> u32 {
+    match &m { Any::<F>(p) => via_bound<F>(p.1) }
+}
+
+pub fn consume(m: Message) -> u32 {
+    let Any::<F>(p) = m;
+    F::decode(p.1)
+}
+
+fn bits(m: &Message) -> &u32 {
+    match &m { Any::<F>(p) => p.1 }
+}
+
+fn bits_mut(m: &mut Message) -> &mut u32 {
+    let Any::<F>(p) = &mut m;
+    p.1
+}
+
+fn main() -> u32 {
+    let a = receive(false, 258u32);
+    let mut b = receive(true, 259u32);
+    if bits(&b) != 259u32 { return 1u32; }
+    {
+        let word = &mut bits_mut(&mut b);
+        word = 258u32;
+    }
+    if bits(&b) != 258u32 { return 1u32; }
+    let x = read(&a);
+    let y = read(&b);
+    let u = consume(a);
+    let v = consume(b);
+    if x == 258u32 && y == 2u32 && u == x && v == y { 42u32 } else { 1u32 }
+}

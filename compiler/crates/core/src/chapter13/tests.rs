@@ -16,10 +16,40 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1867;
+const CORPUS_SIZE: usize = 1879;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
+}
+
+#[test]
+fn structural_class_depth() {
+    use super::{Len, Ty, TyParam, kernel::Kernel};
+    let mut st = super::new_store();
+    let param: TyParam = from_json(
+        &mut st,
+        serde_json::json!({
+            "name": "T", "bounds": [], "maybeLinear": true
+        }),
+    );
+    let program = Program::default();
+    let kernel = Kernel::new(&mut st, &program).scoped(vec![param]);
+    for (innermost, expected) in [(Ty::Bool, true), (Ty::Param { name: "T".into() }, false)] {
+        let nested = (0..100).fold(innermost, |inner, _| Ty::Tuple {
+            elems: vec![
+                Ty::Bool,
+                Ty::Array {
+                    elem: Box::new(inner),
+                    len: Len::Lit { n: 1 },
+                },
+            ]
+            .into(),
+            proofs: vec![].into(),
+        });
+        assert_eq!(kernel.copy(&mut st, &nested), expected);
+        assert_eq!(kernel.plain(&mut st, &nested), expected);
+        assert_eq!(kernel.discard(&mut st, 64, &nested), expected);
+    }
 }
 
 /// A fixture's JSON, not the prelude and not a fixture's text.
@@ -597,7 +627,7 @@ fn enum_cases_reduce_on_a_variant() {
             }),
             body: Arc::new(nat.clone()),
         }),
-        u: 1,
+        u: 1.into(),
         arms: vec![
             num("0"),
             Tm::Lam {
@@ -637,14 +667,14 @@ fn enum_cases_reduce_on_a_variant() {
     let at = |x: Tm| app(app(app(con("Eq", &[1]), ty.clone()), x.clone()), x);
     let witness = |x: Tm| app(app(con("Eq.refl", &[1]), ty.clone()), x);
     let o = Tm::Var { x: "o".into() };
-    let proof = |u, some| Tm::Cases {
+    let proof = |u: u32, some| Tm::Cases {
         s: Arc::new(shape.clone()),
         t: Arc::new(o.clone()),
         r: Arc::new(Tm::Lam {
             domain: Arc::new(ty.clone()),
             body: Arc::new(at(Tm::Bound { i: 0 })),
         }),
-        u,
+        u: u.into(),
         arms: vec![
             witness(variant("None", vec![])),
             Tm::Lam {
