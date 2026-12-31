@@ -123,3 +123,8 @@ suggested commands such as `bridge generate`. The RFC now has all three.
 A session without the author's context reviewed the RFC. It found a program that read freed memory through a Rust type with two lifetimes, and it was
 reproduced and fixed in the compiler. [The 15 changes](https://github.com/nikhilgarg28/proverb/pull/1196#issuecomment-8267926565) are in the rules now. Two of them aren't
 built: `rust.threads.stay`, which matters only once there are pools of fibers, and `Host`, which the compiler doesn't have yet.
+
+### 2026-12-31 23:39Z, what any crate declares is trusted
+
+Nikhil [didn't agree](../design/decisions/rust-crates-are-trusted-with-what-they-declare.md) that `#[proverb::needs(..)]` should count only in crates that are listed by their
+path, since the program trusts the crate either way. It counts in every crate.

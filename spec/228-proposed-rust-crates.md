@@ -122,7 +122,7 @@ A function of a Rust crate may have the attribute `#[proverb::needs(..)]`, which
 place of `&Rust`: roots, `Rust` for all of them, and `Suspend`. A list without `Rust` has a reason, `why = ".."`. That the
 function uses no other root is then trusted, and is in the trust report. A list with neither `Rust`, `Deadlock` nor `Suspend` also claims that the
 function doesn't wait. A list that has `Spawn` and not `Rust` has `Host`, as `trust.import.roots.direct` asks of an import. The
-attribute counts only in a crate that a package of the program lists by its `path`. In any other crate it has no effect. A method of a trait can't have the
+attribute counts in every Rust crate of the program, wherever it comes from. A method of a trait can't have the
 attribute. A function that takes a callback can't list less than `Rust`, and one whose result has a handle lists at least
 `Heap` and `Abort`. Dropping a handle needs `&Rust` in any case.
 
