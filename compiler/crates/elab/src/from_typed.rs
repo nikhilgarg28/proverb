@@ -6523,7 +6523,8 @@ fn fill_definitions(
         let entries = entries.chain(sig.gives.iter_mut().map(|(_, a)| a));
         for (entry, filled) in entries.zip(found) {
             if let (c::LogicalTy::Ty { r#type }, Some(filled)) = (entry, filled) {
-                *r#type = c::tree::id(st, &filled);
+                let id = filled.intern(st).expect("a stored term is copied");
+                *r#type = c::terms::TmId(id);
             }
         }
     }
@@ -7197,12 +7198,13 @@ fn wrong_proof(error: SourceError, node: t::NodeId) -> Unsupported {
 /// entries before it as facts; each `gives` entry's also with every
 /// `needs` entry, the result and each `&mut` parameter's final value,
 /// except in an accessor's entry that names no final value.
-/// The answer has each entry of `needs`, then of `gives`, that had holes.
+/// The answer has each entry of `needs`, then of `gives`, that had holes, in
+/// a store of its own: `st` may be a worker's.
 fn fill_sig(
     k: &c::kernel::Kernel<'_>,
     st: &mut Store,
     sig: &c::FnSig,
-) -> Result<Vec<Option<c::TmTree>>, holes::Unfilled> {
+) -> Result<Vec<Option<SharedTm>>, holes::Unfilled> {
     let mut l: Vec<(String, c::LogicalTy)> = sig.generic.clone();
     for (x, (_, ty)) in &sig.params {
         l.push((x.clone(), k.snap(st, ty)));
@@ -7215,7 +7217,8 @@ fn fill_sig(
             && st.info(r#type.0).has_hole()
         {
             *r#type = holes::fill_in(k, st, l, *r#type)?;
-            found = Some(c::tree::tree(st, *r#type));
+            // a proof shares its parts, which a tree would write out each
+            found = SharedTm::alone(st, r#type.0);
         }
         out.push(found);
         l.push((x.to_owned(), a));
