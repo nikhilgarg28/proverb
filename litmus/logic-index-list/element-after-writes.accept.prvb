@@ -1,0 +1,13 @@
+//~ question: Is each element of an array known after writes at other indices?
+//~ spec: logic.index.list.known, logic.index.list
+//~ rfc: 0214
+
+fn main() {
+    let mut a = [0u32; 300];
+    a[7] = 5;
+    a[299] = 6;
+    a[7] = 8;
+    prove!(a[7] === 8);
+    prove!(a[299] === 6);
+    prove!(a[298] === 0);
+}

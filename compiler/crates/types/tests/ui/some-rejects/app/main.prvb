@@ -1,0 +1,111 @@
+// Static trait values rejected: positions (`gen.some.position`), hidden
+// types (`gen.some.hide`, `gen.some.result`) and opacity
+// (`gen.some.opaque`, `gen.some.identity`).
+pub trait Show {
+    fn show(&self) -> u32;
+}
+
+pub struct Num {
+    n: u32,
+}
+
+impl Show for Num {
+    fn show(&self) -> u32 {
+        self.n
+    }
+}
+
+pub struct Text {
+    n: u64,
+}
+
+impl Show for Text {
+    fn show(&self) -> u32 {
+        0
+    }
+}
+
+pub struct Plain {
+    n: u32,
+}
+
+// Not a position a Some type may be written in.
+pub struct Holder {
+    it: Some<|S: Show| -> S>,
+}
+
+pub trait Make {
+    fn make() -> Some<|S: Show| -> S>;
+}
+
+logic fn in_logic() -> Some<|S: Show| -> S> {
+    Num { n: 1 }
+}
+
+fn pointer(f: fn(Some<|S: Show| -> S>) -> u32) -> u32 {
+    0
+}
+
+fn nested() -> Any<|T: Show| -> Some<|U: Show| -> U>> {
+    loop {}
+}
+
+fn bodiless() -> Some<|S: Show| -> S>;
+
+// One hidden type per binder.
+fn two(b: bool) -> Some<|S: Show| -> S> {
+    if b { Num { n: 1 } } else { Text { n: 2 } }
+}
+
+// The hidden type must meet the bound.
+fn plain() -> Some<|S: Show| -> S> {
+    Plain { n: 1 }
+}
+
+// Nothing fixes the hidden type.
+fn never() -> Some<|S: Show| -> S> {
+    loop {}
+}
+
+// A hidden type may not hold the function's own result.
+fn cycle(b: bool) -> Some<|S: Show| -> Pair<S>> {
+    cycle(b)
+}
+
+pub struct Pair<T> {
+    a: T,
+    b: T,
+}
+
+impl<T: Show> Show for Pair<T> {
+    fn show(&self) -> u32 {
+        self.a.show()
+    }
+}
+
+fn one() -> Some<|S: Show| -> S> {
+    Num { n: 1 }
+}
+
+// The opaque type is not the hidden type.
+fn leak() -> Num {
+    one()
+}
+
+fn leak_let() -> Num {
+    let a: Some<|T: Show| -> T> = Num { n: 3 };
+    a
+}
+
+// Two let binders are two opaque types.
+fn identity() -> u32 {
+    let mut a: Some<|S: Show| -> S> = Num { n: 1 };
+    let c: Some<|S: Show| -> S> = Num { n: 2 };
+    a = c;
+    a.show()
+}
+
+fn bad_bound() -> u32 {
+    let a: Some<|S: Show| -> S> = Plain { n: 2 };
+    0
+}
