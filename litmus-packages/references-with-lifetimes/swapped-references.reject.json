@@ -1,0 +1,20 @@
+{
+  "question": "Is a place known by the name of a reference that was swapped?",
+  "spec": [
+    "refs.final",
+    "refs.final.rules"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::mem::swap;\n\nfn f() -> (n: u32) gives(@(n === 5)) {\n    let mut x = 1u32;\n    let mut y = 1u32;\n    let mut a = &mut x;\n    let mut b = &mut y;\n    swap(&mut a, &mut b);\n    *a = 5;\n    x\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "n === 5"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

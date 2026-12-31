@@ -19,7 +19,7 @@ the recommended option of each.
    a change to what is trusted, and the Lean model has to have it first.
 2. **The core's rule for function pointers.** *Recommended:* a pointer type may bind lifetimes, and a call lends their `Alive`. Without it, `fn(&Pair) -> &u32`
    has no pointer, which is so today. This also changes what is trusted. It can come later than the rest.
-3. **`Alive` in traits.** *Recommended:* each trait has a hidden type `Live`, and each method and each bound borrows it. The alternative is `type Needs`, written by the author of each
+3. **`Alive` in generic code.** *Recommended:* each type has a hidden companion `Live`. A generic function borrows that of its type parameters, and a trait's method that of `Self`. The alternative is `type Needs`, written by the author of each
    trait. Then a trait whose author didn't think of references can't read through one.
 4. **What a borrow ends with.** *Recommended:* a permission that comes to exist when the reference is given up (`refs.final.rules`), in place of
    `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
@@ -27,7 +27,7 @@ the recommended option of each.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
 
-- A bare name of a reference is the reference. Bodies that use the value write `x.*`.
+- A bare name of a reference is the reference. Bodies that use the value write `*x`.
 - `let s = &mut x;` ends after its last use. At least six decided examples that are refused today would be
   accepted. [Chapter 227](../spec/227-proposed-references.md#applying-the-patch) lists them.
 - Any `&` lends. This reverses the decision of 2026-12-20 that
@@ -41,7 +41,7 @@ These follow from one kind of reference, and change accepted rules or decided ex
 Raised with the draft of the RFC, after a trial of where borrows end
 ([spikes/borrow-ends](https://github.com/nikhilgarg28/proverb/tree/spike/borrow-ends/spikes/borrow-ends)).
 The owner asked for the trial. The owner has decided none of these. The options were then others than the ones above: the model, the rule
-for joins, implied `&Alive`, the end of names of places, an explicit `&'_ r.*`, and two ways to write through a reference.
+for joins, implied `&Alive`, the end of names of places, an explicit `&'_ *r`, and two ways to write through a reference.
 
 ### 2026-12-31, review of the draft by a fresh session
 
@@ -62,9 +62,21 @@ and the draft didn't say that decided examples would change. These are fixed in 
 
 The owner asked how deep the adoption goes, and whether `Ref` should stay for special uses. The proposal was one kind of reference and no public `Ref` for now. The owner answered
 "Yes please do that", and asked whether functions and closures need lifetimes in their types too. The RFC was rewritten for this, with `refs.closure` and `refs.fn-pointer` for the
-question. The explicit `&'_ r.*` and the second way to write are gone.
+question. The explicit `&'_ *r` and the second way to write are gone.
 
 ### 2026-12-31, a mistake found while rewriting
 
 A first design for the final value made "the borrow ended with `v`" a proposition that is known only once the reference is given up. With `logic.choice` that is still
 a contradiction, since logic can define a value from it early. The design with a permission came from this.
+
+### 2026-12-31, the spelling
+
+The owner: "we should move over to rust syntax for pointer dereference and broader deref trait". [RFC 0229](https://github.com/nikhilgarg28/proverb/pull/1201) proposes it, and this RFC writes `*r`.
+
+### 2026-12-31, review of the rewritten text by a fresh session
+
+It found 11 problems. By reading the rules as they stood, four could prove something false or use an ended borrow: nothing said that two borrows with equal values are different, so `swap` on two
+references gave a false final value; the rule for a part held only for plain fields; a shared part could outlive the exclusive reference in front of it; and a reference could be given up after its lifetime. A `Drop` that
+reads a borrow could run in generic code that had no permission for it. The rest refused ordinary Rust: a supertrait's method, a bound on an associated type, a method that lends what a stored `&mut` leads to, a function that
+returns a reference that a loop chose, and a best-so-far loop with a local reference. The text now has origins, *Split*, *Freeze* and *Return*, Rust's condition for a part, one `Live` for each type, and a compiled form that depends on the body too.
+Nobody has reviewed these changes. No option above was decided.

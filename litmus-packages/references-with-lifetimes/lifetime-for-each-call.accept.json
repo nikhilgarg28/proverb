@@ -7,6 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn sum(f: |&u32| -> u32, x: &u32) -> u32 {\n    let y = 2u32;\n    f(x).wrapping_add(f(&y))\n}\n\nfn f(n: u32) -> u32 { sum([] |r| r.*, &n) }\n\n// f(40) => 42\n"
+    "app/main.prvb": "fn sum(f: |&u32| -> u32, x: &u32) -> u32 {\n    let y = 2u32;\n    f(x).wrapping_add(f(&y))\n}\n\nfn f(n: u32) -> u32 { sum([] |r| *r, &n) }\n\n// f(40) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

@@ -7,10 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f(c: bool) -> u32 {\n    let mut n = 42u32;\n    let mut kept = None;\n    if c { kept = Some(&n); } else { n = 1; }\n    match kept { Some(r) => r.*, None => 0 }\n}\n"
+    "app/main.prvb": "fn f(c: bool) -> u32 {\n    let mut n = 42u32;\n    let mut kept = None;\n    if c { kept = Some(&n); } else { n = 1; }\n    match kept { Some(r) => *r, None => 0 }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
     "contains": "starts before this `if`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

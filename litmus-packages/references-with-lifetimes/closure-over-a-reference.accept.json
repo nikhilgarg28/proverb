@@ -7,6 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f(limit: u32) -> usize needs(a: Abort) {\n    (0u32..9).filter([&limit] |x| x < limit.*).count()\n}\n\n// f(3) => 3\n"
+    "app/main.prvb": "fn f(limit: u32) -> usize needs(a: Abort) {\n    (0u32..9).filter([&limit] |x| *x < *limit).count()\n}\n\n// f(3) => 3\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

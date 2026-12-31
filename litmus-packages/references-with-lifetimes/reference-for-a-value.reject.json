@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`r.*`"
+    "contains": "`*r`"
   }
 }

@@ -10,6 +10,6 @@
     "app/main.prvb": "struct Parser<'a> {\n    text: &'a [u8],\n    at: usize,\n}\n\nfn at(p: &Parser<'_>) -> usize { p.at }\n"
   },
   "unparsed": {
-    "app/main.prvb": "lifetimes with a quote await a parser build"
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

@@ -14,6 +14,6 @@
     "contains": "Parser<'_>"
   },
   "unparsed": {
-    "app/main.prvb": "lifetimes with a quote await a parser build"
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

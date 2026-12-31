@@ -7,10 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f() -> u32 {\n    let mut xs = [3u32, 42, 5];\n    let mut best = None;\n    let mut i = 0usize;\n    while i < 3 {\n        xs[i] = 1;\n        best = Some(&xs[i]);\n        i += 1;\n    }\n    match best { Some(r) => r.*, None => 0 }\n}\n"
+    "app/main.prvb": "fn f() -> u32 {\n    let mut xs = [3u32, 42, 5];\n    let mut best = None;\n    let mut i = 0usize;\n    while i < 3 {\n        xs[i] = 1;\n        best = Some(&xs[i]);\n        i += 1;\n    }\n    match best { Some(r) => *r, None => 0 }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
     "contains": "starts before this loop"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

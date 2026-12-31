@@ -7,13 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn larger<'a>(x: &'a u32, y: &'a u32) -> Option<&'a u32> {\n    if x.* > y.* { Some(x) } else { Some(y) }\n}\n\nfn f<'a>(name: &'a u32) -> Option<&'a u32> {\n    let n = 7u32;\n    larger(name, &n)\n}\n"
+    "app/main.prvb": "fn larger<'a>(x: &'a u32, y: &'a u32) -> Option<&'a u32> {\n    if *x > *y { Some(x) } else { Some(y) }\n}\n\nfn f<'a>(name: &'a u32) -> Option<&'a u32> {\n    let n = 7u32;\n    larger(name, &n)\n}\n"
   },
   "error": {
     "path": "app/main.prvb",
     "contains": "`n` does not live long enough"
   },
   "unparsed": {
-    "app/main.prvb": "lifetimes with a quote await a parser build"
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

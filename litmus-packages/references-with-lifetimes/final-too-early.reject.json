@@ -7,10 +7,13 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct Ghost { n: Snap<u32> }\n\nfn f(g: &mut Ghost) { g.* = Ghost { n: snap!(final!(g).n) }; }\n"
+    "app/main.prvb": "struct Ghost { n: Snap<u32> }\n\nfn f(g: &mut Ghost) { *g = Ghost { n: snap!(final!(g).n) }; }\n"
   },
   "error": {
     "path": "app/main.prvb",
     "contains": "`final!`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

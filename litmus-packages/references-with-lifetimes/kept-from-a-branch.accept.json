@@ -7,6 +7,9 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f(n: u32, c: bool) -> u32 {\n    let mut kept = None;\n    if c { kept = Some(&n); }\n    match kept { Some(r) => r.*, None => 0 }\n}\n\n// f(42, true) => 42\n"
+    "app/main.prvb": "fn f(n: u32, c: bool) -> u32 {\n    let mut kept = None;\n    if c { kept = Some(&n); }\n    match kept { Some(r) => *r, None => 0 }\n}\n\n// f(42, true) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }
