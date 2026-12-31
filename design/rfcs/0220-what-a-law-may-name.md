@@ -6,7 +6,7 @@
 
 ## Summary
 
-The core checks the logical members of a trait against one type, the trait's *interface*. Today that type depends on model types only. This RFC lets it depend on two more things: the function
+The core checks the logical members of a trait against one type, the trait's *interface*. Today that type depends on model types and on the laws of supertraits. This RFC lets it depend on two more things: the function
 from a value to its model, and the value of a const parameter of the trait. Two parts of accepted RFCs need this:
 
 - the trait `Structural` of [RFC 0052](0052-static-data.md), without which a struct or enum of your own can't be a const argument;
@@ -43,11 +43,17 @@ struct StructuralLaws<SelfModel, SelfSnap, model_of: fn(SelfSnap) -> SelfModel> 
 
 So the interface gets more parameters, and only those that the trait asks for:
 
-- **A model function.** The trait marks `Self`, a type parameter or an associated type without parameters of its own. The interface then also takes that type's snapshot type and its model function.
+- **A model function.** The trait lists the types whose model its laws name: `Self`, type parameters, and associated types without parameters of their own. The interface then also takes the snapshot type and the model function of each.
 - **A const parameter.** The interface takes the value, and for a `usize` also the fact that it fits in one. Those are the variables that a const parameter in scope has already.
 
+The order is fixed: the model types as today, then the snapshot type and model function of each listed type, then the const parameters, then the laws of the supertraits, whose own types may name all of these.
+
 **Where a bound is used**, `T: Structural`, the core fills in the variables that `T` brings into scope today: its snapshot type, its model type and its model function. **Where a type is known**, it fills in that type's own. An
-implementation for `bool` must therefore have a witness for `bool`'s real model function. The program can't choose another.
+implementation for `bool` must therefore have a witness for `bool`'s real model function. The program can't choose another. A bound that names an associated type, `T: Iterator<Item = u32>`, fills in `u32`'s own three, and a bound on a model, `ModelOf<Self>: Ordered`, is about a type whose snapshot is that model and whose model function gives it back unchanged.
+
+**The arguments of an opened type's bound** are read where the trait value is opened. In a function over `T`, `Any<|C: Window<..>| ..>` may name `T`, and the core has to know `T` to read it.
+
+**A law that names a const parameter holds for every value of it.** An implementation can't be for one value of a const parameter (P0295), so `inside` above has to be proved for each `N`. For `N` equal to 0 its condition `i < 0` is never met, and the law says nothing.
 
 **Why no wrong proof gets through.** The interface is an ordinary type of the kernel with more parameters, and a witness is an ordinary term that the kernel checks against it. No axiom and no new kernel rule is added. What has to be right is that both sides
 fill in the same thing. A proof made for an unknown `T` holds for every model function, so also for the real one.
@@ -59,10 +65,9 @@ impl Model for Loop { type M = Bool; logic fn model(s: Snap<Self>) -> Bool { .. 
 impl Faithful for Loop { logic fn same(a: .., b: .., h: @(Self::model(a) === Self::model(b))) -> @(a === b) { .. } }
 ```
 
-The model is a definition of the kernel, and a definition may use only what comes before it. So where the proof of `same` uses the model, the model can't use `same`. Where the proof doesn't use the model, there is no circle: the proof stands on its own, and only its statement names the model. The kernel checks the
-statement after both. An implementation is still no evidence for its own law ([gen.trait.laws](../../spec/07-generics.md)).
+The law's statement names the model, so the model can't use that law, neither directly nor through other definitions: P0326. This holds also where the proof of the law doesn't look at the model. An implementation is still no evidence for its own law ([gen.trait.laws](../../spec/07-generics.md)).
 
-**What stays unsupported.** A law that needs the model of an associated type with parameters of its own (`type Inside<k: Self::Key>`) stays P0300.
+**What stays unsupported.** Two things stay P0300: a law that needs the model of an associated type with parameters of its own (`type Inside<k: Self::Key>`), and one that names the snapshot of a value of a supertrait's associated type.
 
 ## Rules
 
@@ -85,7 +90,7 @@ These examples have not run: the compiler refuses all four traits today. The pro
 | Modules, compilation and caching | A trait that marks nothing has the same interface as today, so std's stored form and its check stay as they are until `Structural` is added. |
 | C interoperability | None. |
 | Diagnostics | Two uses of P0300 go away. |
-| Trust model and Lean model | The core's check of traits is trusted (`trusted.core-checker`) and gets a few lines more, in the two places that build an interface's arguments. The Lean model comes first, with wrong programs for each: a witness for another model function, for another value, and for a type that a trait value hides. |
+| Trust model and Lean model | The core's check of traits is trusted (`trusted.core-checker`) and grows in the two places that build an interface's arguments: for a bound in scope and for a known type. The Lean model comes first, with wrong programs for each: a witness for another model function, for another value, and for a type that a trait value hides. |
 
 ## Alternatives
 
