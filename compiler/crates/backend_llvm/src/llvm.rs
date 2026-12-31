@@ -5,7 +5,7 @@ use crate::{TargetCpu, host};
 use libloading::Library;
 use proverb_codegen::Result;
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, CString, OsString, c_char, c_void},
     sync::OnceLock,
     time::Instant,
 };
@@ -58,16 +58,30 @@ api! {
     LLVMDisposeMemoryBuffer(Ptr) -> ();
     LLVMPrintModuleToString(Ptr) -> *mut c_char;
 }
+/// The library of the Rust toolchain, for what cargo runs on macOS: cargo's
+/// setting for the loader names its folder. The loader itself would also take a
+/// file of that name from the working directory, which is no toolchain.
+fn beside_rust() -> Option<OsString> {
+    let folders = std::env::var_os("DYLD_FALLBACK_LIBRARY_PATH")?;
+    std::env::split_paths(&folders)
+        .map(|folder| folder.join("libLLVM.dylib"))
+        .find(|path| path.is_absolute() && path.is_file())
+        .map(Into::into)
+}
 /// The library the user names, or the newest supported one that is installed.
 fn library() -> Result<Library> {
     let paths = match std::env::var_os("PROVERB_LLVM_LIBRARY") {
         Some(path) => vec![path],
         // The system's loader looks in no folder of Homebrew's.
-        None if cfg!(target_os = "macos") => vec![
-            "/opt/homebrew/opt/llvm@23/lib/libLLVM.dylib".into(),
-            "/opt/homebrew/opt/llvm/lib/libLLVM.dylib".into(),
-            "/opt/homebrew/opt/llvm@19/lib/libLLVM.dylib".into(),
-        ],
+        None if cfg!(target_os = "macos") => [
+            "/opt/homebrew/opt/llvm@23/lib/libLLVM.dylib",
+            "/opt/homebrew/opt/llvm/lib/libLLVM.dylib",
+            "/opt/homebrew/opt/llvm@19/lib/libLLVM.dylib",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .chain(beside_rust())
+        .collect(),
         None => vec!["libLLVM-23.so".into(), "libLLVM-19.so".into()],
     };
     let mut errors = vec![];
