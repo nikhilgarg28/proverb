@@ -1,0 +1,104 @@
+// Slots have a logical variant. Every read needs evidence for Init.
+pub use std::heap::Slot;
+
+impl<T: ?Discard + ?Send> Slot<T> {
+    pub fn write(&mut self, x: T)
+        needs(@(self === Slot::Uninit))
+        gives(@(final!(self) === Slot::Init(x)), @(matches!(final!(self), Slot::Init(_))))
+    {
+        self = Slot::Init(x);
+    }
+
+    pub fn take(&mut self) -> (x: T)
+        needs(@(matches!(self, Slot::Init(_))))
+        gives(@(self === Slot::Init(x)), @(final!(self) === Slot::Uninit))
+    {
+        match std::mem::replace(&mut self, Slot::Uninit) {
+            Slot::Init(v) => v,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+}
+
+// A partial representation and its two inverse maps on full values.
+// Self already permits linear types in trait declarations.
+pub trait Partible {
+    type Partial: ?Discard;
+
+    fn uninit() -> (p: Self::Partial) gives(@(snap!(p) === Self::nothing()));
+
+    open logic fn nothing() -> Snap<Self::Partial>;
+
+    open logic fn full(p: Snap<Self::Partial>) -> Prop;
+
+    open logic fn opened(v: Snap<Self>) -> Snap<Self::Partial>;
+
+    open logic fn value(p: Snap<Self::Partial>, h: @(Self::full(p))) -> Snap<Self>;
+
+    logic fn opens(v: Snap<Self>) -> @(Self::full(Self::opened(v)));
+
+    logic fn closes(p: Snap<Self::Partial>, h: @(Self::full(p)))
+        -> @(Self::opened(Self::value(p, h)) === p);
+
+    logic fn returns(v: Snap<Self>)
+        -> @(Self::value(Self::opened(v), Self::opens(v)) === v);
+}
+
+pub type Partial<T: Partible> = <T as Partible>::Partial;
+
+//#each
+impl Partible for {T} {
+    type Partial = Slot<{T}>;
+
+    fn uninit() -> (p: Slot<{T}>) gives(@(snap!(p) === Self::nothing())) {
+        Slot::Uninit
+    }
+
+    open logic fn nothing() -> Snap<Slot<{T}>> {
+        Slot::Uninit
+    }
+
+    open logic fn full(p: Snap<Slot<{T}>>) -> Prop {
+        matches!(p, Slot::Init(_))
+    }
+
+    open logic fn opened(v: Snap<{T}>) -> Snap<Slot<{T}>> {
+        Slot::Init(v)
+    }
+
+    open logic fn value(p: Snap<Slot<{T}>>, h: @(Self::full(p))) -> Snap<{T}> {
+        match p {
+            Slot::Init(x) => x,
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    logic fn opens(v: Snap<{T}>) -> @(Self::full(Self::opened(v))) {
+        _
+    }
+
+    logic fn closes(p: Snap<Slot<{T}>>, h: @(Self::full(p)))
+        -> @(Self::opened(Self::value(p, h)) === p)
+    {
+        match p {
+            Slot::Init(x) => {
+                let q: Snap<Slot<{T}>> = Slot::Init(x);
+                let known: @(Self::full(q) ==> Self::opened(Self::value(q, _)) === q) = |_k| _;
+                let same: @(q === p) = _;
+                let moved: @(Self::full(p) ==> Self::opened(Self::value(p, _)) === p) = std::logical::subst(
+                    same,
+                    |s: Snap<Slot<{T}>>| Self::full(s) ==> Self::opened(Self::value(s, _)) === s,
+                    known,
+                );
+                moved(h)
+            },
+            Slot::Uninit => unreachable(_),
+        }
+    }
+
+    logic fn returns(v: Snap<{T}>)
+        -> @(Self::value(Self::opened(v), Self::opens(v)) === v)
+    {
+        _
+    }
+}
