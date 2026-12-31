@@ -3795,7 +3795,7 @@ impl<'p> Impls<'p, '_> {
                     args: ts,
                     indices,
                     ..
-                } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
+                } if matches!(ts.first(), Some(Ty::Param { .. })) => {
                     let recv = &ts[0];
                     let js = &ts[1..];
                     declared(&self.program.traits, r#trait).is_some_and(|tr| {
@@ -3803,7 +3803,7 @@ impl<'p> Impls<'p, '_> {
                             && tr.params.len() == js.len()
                             && self.implements_at(st, recv, r#trait, js, Some(&[]))
                             && self
-                                .assoc_requirements(st, tr, name, recv, js, &[])
+                                .assoc_requirements(st, tr, name, recv, js, &[], indices)
                                 .iter()
                                 .any(|b| {
                                     self.closure_at(st, t, b).iter().any(|c| {
@@ -3888,6 +3888,8 @@ impl<'p> Impls<'p, '_> {
 
     /// Instantiate the declared requirements at the same receiver at a
     /// projection and at an implementation (`Kernel.assocRequirements`).
+    /// `own` are the values of the associated type's logical parameters.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn assoc_requirements(
         &self,
         st: &mut Store,
@@ -3896,6 +3898,7 @@ impl<'p> Impls<'p, '_> {
         recv: &Ty,
         args: &[Ty],
         indices: &[Tm],
+        own: &[Tm],
     ) -> Vec<Bound> {
         if tr.assoc_bounds.is_empty() {
             return vec![];
@@ -3903,7 +3906,15 @@ impl<'p> Impls<'p, '_> {
         let mut sigma = vec![(Name::new("Self"), recv.clone())];
         sigma.extend(tr.params.iter().cloned().zip(args.iter().cloned()));
         let iota = index_names(&tr.indices, indices);
-        let renaming = param_renaming(st, &sigma);
+        let mut renaming = param_renaming(st, &sigma);
+        if let Some(params) = lookup(&tr.assoc_params, name) {
+            renaming.extend(
+                params
+                    .iter()
+                    .map(|(x, _)| x.clone())
+                    .zip(own.iter().copied()),
+            );
+        }
         tr.assoc_bounds
             .iter()
             .filter(|(n, _)| n == name)
@@ -4157,7 +4168,7 @@ impl<'p> Impls<'p, '_> {
                 args: ts,
                 indices,
                 ..
-            } if indices.is_empty() && matches!(ts.first(), Some(Ty::Param { .. })) => {
+            } if matches!(ts.first(), Some(Ty::Param { .. })) => {
                 let (a, js) = ts.split_first()?;
                 let tr = declared(&self.program.traits, r#trait)?;
                 if !(tr.indices.is_empty()
@@ -4166,7 +4177,7 @@ impl<'p> Impls<'p, '_> {
                 {
                     return None;
                 }
-                self.assoc_requirements(st, tr, name, a, js, &[])
+                self.assoc_requirements(st, tr, name, a, js, &[], indices)
                     .into_iter()
                     .nth(k)?
             }
@@ -8466,19 +8477,8 @@ impl<'p> Kernel<'p> {
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
-            let mut w = env.whnf_opaque_id_here(lowered)?;
-            while let Some(head) = env.head_constant(w)
-                && let Some((ty, by)) = super::snaps::Eliminator::read(&head)
-                && by.defined()
-            {
-                let arm = env.whnf_unfolding_id_here(w, &head)?;
-                // on no known variant, its recursor is left
-                let left = format!("{ty}.rec");
-                if env.head_constant(arm).is_some_and(|h| h == left) {
-                    break;
-                }
-                w = arm;
-            }
+            let w = env.whnf_opaque_id_here(lowered)?;
+            let w = at_known_variant(env, w)?;
             Ok((w != lowered).then(|| written(env, scope, w)))
         })
         .ok()?
@@ -8527,6 +8527,7 @@ impl<'p> Kernel<'p> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
             let w = env.whnf_unfolding_id_here(lowered, name)?;
+            let w = at_known_variant(env, w)?;
             Ok(written(env, scope, w))
         })
         .ok()
@@ -10352,6 +10353,28 @@ fn lower_in(st: &mut Store, types: TypeDecls<'_>, names: &[String], t: Tm) -> Re
         vars: None,
     };
     lower_id(st, &scope, &mut Memo::default(), t)
+}
+
+/// `w`, a head normal form, with the definitions opened that take a value
+/// apart ([`super::snaps::Eliminator`], [`super::snaps::CHECK`]), as long as
+/// the value is a known variant.
+fn at_known_variant(env: &mut CheckedLogicEnv, mut w: Id) -> Result<Id, String> {
+    while let Some(head) = env.head_constant(w) {
+        // what is left where the value is not known
+        let (left, with) = match super::snaps::Eliminator::read(&head) {
+            Some((ty, by)) if by.defined() => (format!("{ty}.rec"), &[][..]),
+            None if head == super::snaps::CHECK => {
+                ("Bool.rec".into(), &super::snaps::CHECK_READS[..])
+            }
+            _ => break,
+        };
+        let arm = env.whnf_unfolding_with_id_here(w, &head, with)?;
+        if env.head_constant(arm).is_some_and(|h| h == left) {
+            break;
+        }
+        w = arm;
+    }
+    Ok(w)
 }
 
 /// What [`embed_named_id`] writes of `t`, a term of the environment, in

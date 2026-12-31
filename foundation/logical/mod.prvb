@@ -913,6 +913,14 @@ pub logic fn len<T: ?Send + Logical + Copy>(l: List<T>) -> Nat {
     }
 }
 
+impl<T: ?Send + Logical + Copy> List<T> {
+    /// How many elements the list has, as `len(l)`: `v.len()` in logical
+    /// code finds it on the model of `v` (`logic.method.lookup`).
+    pub logic fn len(self) -> Nat {
+        len(self)
+    }
+}
+
 // the first `k` elements, or all of them when there are fewer
 pub logic fn take<T: ?Send + Logical + Copy>(l: List<T>, k: Nat) -> List<T> {
     match l {

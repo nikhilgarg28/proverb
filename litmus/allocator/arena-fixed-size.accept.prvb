@@ -38,7 +38,7 @@ fn main() -> u32 needs(Heap, Abort) {
             let some = sum_to<Arena<k, NoPages>>(1000);   // stops when the page is full
             if !arena.is_unused() { abort() }
             let (page, _none) = arena.finish_in<a, n>();
-            let issued: @(page.ticket.issuer() === Malloc::id()) = trans(_, source);
+            let issued: @(snap!(page.ticket).issuer() === Malloc::id()) = trans(_, source);
             malloc.free(page);
             if some < 1000 { all } else { 0 }
         }

@@ -702,7 +702,7 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         || trace.measure("validate-terms", terms.len(), || unsealed(terms).is_some()),
         || {
             let data = terms.get(..terms.len().checked_sub(32)?)?;
-            trace.measure("terms", data.len(), || Store::read(data).ok())
+            trace.measure("terms", data.len(), || Store::read_unindexed(data).ok())
         },
     )?;
     let st = st?;
@@ -710,35 +710,39 @@ fn decode_observed(bytes: Bytes, target: Target, trace: &Startup<'_>) -> Option<
         return None;
     }
     // Both decoders accept only ids of this checked store, each with a
-    // store over it and an id codec of its own.
+    // store over it and an id codec of its own. They read terms by id, so
+    // the table that admission looks terms up in is made beside them.
     let st = Arc::new(st);
-    let (tables, runtime) = trace.join(
-        || {
-            let (mut header, signatures) =
-                trace.measure("decode-program", program.len(), || {
-                    c::terms::with_stored(&st, || decode_table::<(c::Program, &[u8])>(program))
-                })?;
-            if !header.bodies.is_empty() || !header.fns.is_empty() {
-                return None;
-            }
-            // The signature directory ends immediately before the body
-            // records, under the same checked section digest.
-            let end = program_end - bodies.len();
-            header.fns = trace.measure("index-signatures", signatures.len(), || {
-                c::Signatures::read_image(&bytes, end - signatures.len()..end, &st)
-            })?;
-            Some(header)
-        },
-        || {
-            let env = trace.measure("decode-env", env.len(), || {
-                proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
-            })?;
-            let bodies = trace.measure("decode-bodies", bodies.len(), || {
-                c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &st)
-            })?;
-            Some((bodies, env))
-        },
+    let decode_tables = || {
+        let (mut header, signatures) = trace.measure("decode-program", program.len(), || {
+            c::terms::with_stored(&st, || decode_table::<(c::Program, &[u8])>(program))
+        })?;
+        if !header.bodies.is_empty() || !header.fns.is_empty() {
+            return None;
+        }
+        // The signature directory ends immediately before the body
+        // records, under the same checked section digest.
+        let end = program_end - bodies.len();
+        header.fns = trace.measure("index-signatures", signatures.len(), || {
+            c::Signatures::read_image(&bytes, end - signatures.len()..end, &st)
+        })?;
+        Some(header)
+    };
+    let decode_runtime = || {
+        let env = trace.measure("decode-env", env.len(), || {
+            proverb_elab::from_typed::Env::read_image(&bytes, env, &st)
+        })?;
+        let bodies = trace.measure("decode-bodies", bodies.len(), || {
+            c::Bodies::read_image(&bytes, program_end - bodies.len()..program_end, &st)
+        })?;
+        Some((bodies, env))
+    };
+    let (indexed, decoded) = trace.join(
+        || trace.measure("index-terms", terms.len(), || st.index()),
+        || trace.join(decode_tables, decode_runtime),
     )?;
+    indexed.ok()?;
+    let (tables, runtime) = decoded?;
     let mut program = tables?;
     let (bodies, env) = runtime?;
     program.bodies = bodies;

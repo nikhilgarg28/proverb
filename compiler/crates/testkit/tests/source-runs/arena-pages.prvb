@@ -87,7 +87,7 @@ fn fixed() -> bool needs(&Heap, &Abort) {
                 abort()
             }
             let (first, _none) = arena.finish_in<a, n>();
-            let whole: @(first.ticket.issuer() === Malloc::id()) = logical::trans(_, back);
+            let whole: @(snap!(first.ticket).issuer() === Malloc::id()) = logical::trans(_, back);
             system.free(first);
             n4 == 4 && more < 16
         },
