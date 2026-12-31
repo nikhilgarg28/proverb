@@ -395,6 +395,11 @@ logic-call-infer/expected-type-unused.reject.prvb:7 P0281: reported
 logic-call-infer/hole-argument-finds-nothing.reject.prvb:7 P0281: reported
 logic-call-infer/written-and-found-differ.reject.prvb:7 P0312: reported
 logic-call-infer/written-form-only.reject.prvb:11 P0281: reported
+logic-capture/argument-not-switched.reject.prvb:10 P0200: wrong: accepted
+logic-capture/comparison-not-switched.reject.prvb:8 P0200: wrong: accepted
+logic-capture/field-not-switched.reject.prvb:9 P0200: wrong: accepted
+logic-capture/model-method-hidden.reject.prvb:6 P0203: reported
+logic-capture/receiver-not-switched.reject.prvb:12 P0200: wrong: accepted
 logic-decide/a-named-decision.reject.prvb:4 P0312: reported
 logic-decide/bare-decider-is-not-read.reject.prvb:21 P0312: reported
 logic-decide/bound-needs-another-part.reject.prvb:7 P0325: reported
