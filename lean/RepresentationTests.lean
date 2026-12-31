@@ -248,7 +248,7 @@ private def samples : Bool := Id.run do
       fields := fields ++ [("f" ++ toString i,t)]
       if kind ≥ 2 then expected := expected ++ [(i,t)]
     unless select 0 fields == some expected do return false
-    let bad := ("bad", CTy.externFn [] CTy.bool)
+    let bad := ("bad", CTy.externFn [] [] .bool)
     let cut := n % (fields.length + 1)
     if (select 0 (fields.take cut ++ [bad] ++ fields.drop cut)).isSome then return false
   return true
