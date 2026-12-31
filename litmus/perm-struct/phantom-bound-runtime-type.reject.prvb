@@ -1,0 +1,8 @@
+//~ question: Is a type with bytes refused where the bound is `Phantom`?
+//~ spec: types.class.phantom
+
+fn pass<D: Phantom>(d: D) -> D { d }
+
+fn main() {
+    let _ = pass(3u32); //~ error[P0225]
+}
