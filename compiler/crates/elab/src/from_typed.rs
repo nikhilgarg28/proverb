@@ -16256,6 +16256,9 @@ impl<'a> Body<'a> {
                 }
                 None => (body, value),
             };
+            if PVX_NOFACT.with(|b| *b) {
+                continue;
+            }
             let x = self.fresh("entered");
             self.let_fact(x.clone(), &body, &value);
             self.scoped_facts.push((x, self.level));
@@ -25373,3 +25376,5 @@ fn map_now(t: &c::TmTree, f: &mut dyn FnMut(u32, &str) -> Option<c::TmTree>) -> 
         _ => c::tree::Part::Within,
     })
 }
+
+thread_local!(static PVX_NOFACT: bool = std::env::var_os("PVX_NOFACT").is_some());

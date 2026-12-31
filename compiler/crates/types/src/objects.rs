@@ -10,6 +10,9 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// The item is declared in an `import` block.
 pub(crate) fn imported(decl: Node<'_>) -> bool {
+    if std::env::var_os("PVX_NOPARENT").is_some() {
+        return false;
+    }
     decl.parent()
         .and_then(|list| list.parent())
         .is_some_and(|block| block.kind() == K::ForeignBlock)

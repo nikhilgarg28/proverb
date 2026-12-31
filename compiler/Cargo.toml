@@ -28,7 +28,8 @@ debug = true
 # driver small without changing dev builds or the generated guest program.
 # For symbolic release backtraces, override this setting with "none".
 [profile.release.package.proverb-driver]
-strip = "symbols"
+debug = 1
+strip = "none"
 # A single optimization unit lets rustc share code across the driver's
 # generic instantiations. This costs release build parallelism, but
 # every fresh process has fewer executable bytes to read for identity.
