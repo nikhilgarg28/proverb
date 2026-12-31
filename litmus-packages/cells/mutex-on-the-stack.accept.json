@@ -1,0 +1,13 @@
+{
+  "question": "Can a `Mutex` be a local value that a joined thread borrows?",
+  "spec": [
+    "std.cell.lock"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::thread::spawn_scoped;\n\nfn total() -> u64 needs(&Spawn, &mut Suspend, &Abort) {\n    let sum = Mutex::new(0u64);\n    using<k> sum.lend() as s {\n        let other = spawn_scoped<k>([s] || needs(&Alive<k>, &mut Suspend) {\n            using s.lock() as mut n { n.* = n.*.wrapping_add(1); }\n        }).or_abort();\n        using sum.lock() as mut n { n.* = n.*.wrapping_add(2); }\n        other.join();\n    }\n    sum.into_inner()\n}\n"
+  }
+}
