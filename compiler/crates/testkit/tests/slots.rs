@@ -27,6 +27,28 @@ fn main() -> ([Slot<u32>; 100], [Slot<Guard>; 100], [Slot<Ticket>; 100], usize) 
     (a, b, c, n)
 }
 "#;
+    check_empty_arrays(source);
+}
+
+#[test]
+fn repeated_empty_slots_with_const_parameter() {
+    let source = r#"
+use std::heap::Slot;
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+fn empty<T: ?Discard + ?Send, const N: usize>() -> [Slot<T>; N] { [Slot::Uninit; N] }
+fn main() -> ([Slot<u32>; 1], [Slot<Ticket>; 99], [Slot<Ticket>; 200], usize) {
+    let a = empty<u32, 1>();
+    let b = empty<Ticket, 99>();
+    let c = empty<Ticket, 200>();
+    let n = a.len().wrapping_add(b.len()).wrapping_add(c.len());
+    (a, b, c, n)
+}
+"#;
+    check_empty_arrays(source);
+}
+
+fn check_empty_arrays(source: &str) {
     let target = Target::host();
     let (ir, main) = checked::with_program(source, target, |checked, main| {
         let roots = checked.roots([main.as_str()]).unwrap();
