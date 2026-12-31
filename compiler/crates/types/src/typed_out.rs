@@ -249,6 +249,36 @@ pub struct SignatureEnd {
     pub strategies: usize,
 }
 
+/// [`crate::queries::needs_unrecorded_class`] for the types in the signature
+/// of `f` and those of its body's locals and values.
+fn needs_unrecorded_class(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    f: &FnSig,
+    body: Option<&Body>,
+) -> bool {
+    let reader = crate::items::Reader::new(resolved);
+    if reader.node(f.file, f.node).child(K::WhereClause).is_none() {
+        return false;
+    }
+    let mut types: Vec<_> = f.params.iter().map(|p| p.ty).chain([f.ret]).collect();
+    // the declarations' types and the body's own, in one store
+    let mut store = crate::ty::Types::new(&sigs.interner);
+    if let Some(body) = body {
+        let own = body.locals.values().map(|l| l.ty);
+        let mut memo = FastMap::default();
+        let from = View {
+            global: &sigs.interner,
+            local: &body.local,
+        };
+        types.extend(
+            own.chain(body.exprs.values().copied())
+                .map(|t| crate::ty::import_type(&mut store, from, t, &mut memo)),
+        );
+    }
+    crate::queries::needs_unrecorded_class(&reader, sigs, &store, f, types)
+}
+
 fn constrained(sigs: &Sigs, f: &FnSig) -> bool {
     !f.logic
         && f.trait_owner.is_some()
@@ -288,6 +318,12 @@ fn emit_function(
         if let Some(body) = decl.child(K::Block) {
             e.note_returns(body);
         }
+    }
+    if !f.logic && needs_unrecorded_class(resolved, sigs, f, Some(body)) {
+        return unsupported(
+            decl,
+            "a type that needs a `where` condition on another type than a parameter",
+        );
     }
     let (mut kind, end) = e.fn_decl(decl, f)?;
     // the types evidence names may be indexed by the declaration's locals
@@ -412,6 +448,18 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
                 .is_none()
         {
             return unsupported(decl, "a required member with method-only receiver bounds");
+        }
+        if needs_unrecorded_class(resolved, sigs, method, None) {
+            let node = resolved
+                .world
+                .file(method.file)
+                .parsed
+                .tree
+                .node(method.node);
+            return unsupported(
+                node,
+                "a type that needs a `where` condition of a trait's member without a default",
+            );
         }
         if static_accessor(sigs, method) {
             continue;

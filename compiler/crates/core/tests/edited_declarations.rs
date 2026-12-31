@@ -10,7 +10,9 @@ fn every_declaration_comes_goes_and_changes_beside_kept_results() {
     let mut st = c::new_store();
     let library = c::kernel::LibraryKernel::admit(&mut st, c::prelude()).unwrap();
     let (mut sparse, mut accepted, mut rejected) = (0, 0, 0);
-    for seed in seeds(1..7) {
+    // six seeds have too few accepted programs: about 85% follow, and one
+    // sample of 78 had 75%
+    for seed in seeds(1..13) {
         println!("seed {seed}");
         let mut edits = Edits::new(seed);
         let mut live = c::check::FillingSession::new(Intro, Some(&library));
