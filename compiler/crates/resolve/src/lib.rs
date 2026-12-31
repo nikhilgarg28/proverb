@@ -725,7 +725,7 @@ impl Resolved {
             || world
                 .prelude
                 .values()
-                .any(|def| *def == Def::Item(trait_id))
+                .any(|defs| defs.contains(&Some(Def::Item(trait_id))))
             || world
                 .imports
                 .method_traits

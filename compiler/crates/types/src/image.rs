@@ -12,6 +12,7 @@ use std::sync::Arc;
 /// implementation, which are made again.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Rest {
+    hidden: Vec<(crate::FnId, Vec<Ty>)>,
     held_inline: finite::HeldInline,
     reached: send::Table,
     #[serde(serialize_with = "record::sorted_set")]
@@ -80,9 +81,19 @@ impl Rest {
             adt_methods: _,
             impls_of_trait: _,
             primitive_methods: _,
+            hidden,
+            hidden_reads: _,
             derived_methods: _,
         } = sigs;
         Rest {
+            hidden: {
+                let mut all: Vec<_> = hidden
+                    .iter()
+                    .map(|(&id, types)| (id, types.clone()))
+                    .collect();
+                all.sort_by_key(|(id, _)| id.0);
+                all
+            },
             held_inline: held_inline.clone(),
             reached: reached.clone(),
             invalid_associated_traits: invalid_associated_traits.clone(),
@@ -138,6 +149,7 @@ impl LibrarySignatures {
         }
         sigs.fns = crate::function_table::Functions::open(bytes.slice_ref(tail))?;
         sigs.interner.resume(t.arena)?;
+        sigs.hidden = t.hidden.into_iter().collect();
         sigs.held_inline = t.held_inline;
         sigs.reached = t.reached;
         sigs.invalid_associated_traits = t.invalid_associated_traits;

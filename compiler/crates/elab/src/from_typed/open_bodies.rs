@@ -10,7 +10,6 @@
 use super::term::{Tm, any_part, replace};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk};
-use proverb_store::fx::FxMap;
 use proverb_store::terms::Store;
 
 /// How many calls are opened for one goal, at most. `open` fns are not
@@ -25,18 +24,20 @@ pub(super) fn opened(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<(Vec<(String, c::LogicalTy)>, c::LogicalTy)> {
-    let mut seen = FxMap::default();
-    let mut mentions = |a: &c::LogicalTy| -> bool {
-        super::embedded::parts_of(a, &mut |t| {
-            any_part(
-                st,
-                t,
-                &mut seen,
-                &mut |t| matches!(st.tm_view(t), View::Const { name, .. } if k.is_open(st.name(name))),
-            )
-        })
-    };
-    if !mentions(a) && !l.iter().any(|(_, b)| mentions(b)) {
+    let calls = super::readings::parts(k, st, |st, has| {
+        let mut mentions = |a: &c::LogicalTy| -> bool {
+            super::embedded::parts_of(a, &mut |t| {
+                any_part(
+                    st,
+                    t,
+                    &mut has.open,
+                    &mut |t| matches!(st.tm_view(t), View::Const { name, .. } if k.is_open(st.name(name))),
+                )
+            })
+        };
+        mentions(a) || l.iter().any(|(_, b)| mentions(b))
+    });
+    if !calls {
         return None;
     }
     let mut left = CALLS;
