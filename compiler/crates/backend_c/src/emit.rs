@@ -1,5 +1,15 @@
 use super::*;
 
+/// Whether `t` is an array, at any depth, of a union without a run-time tag.
+fn union_array(p: &Program, t: TypeId) -> bool {
+    match p.types[t.0] {
+        Type::Array(elem, _) => {
+            matches!(p.types[elem.0], Type::Enum(e) if p.enums[e].untagged) || union_array(p, elem)
+        }
+        _ => false,
+    }
+}
+
 struct Emit<'p> {
     p: &'p Program,
     f: &'p Function,
@@ -735,6 +745,19 @@ pub(super) fn function(p: &Program, id: usize) -> String {
             breaks[*id] = true;
         }
     }
+    // arrays of a union that no statement writes as a whole
+    let mut unwritten: Vec<bool> = (f.locals.iter())
+        .map(|local| union_array(p, local.ty))
+        .collect();
+    if unwritten.contains(&true) {
+        for s in &f.statements {
+            if let Stmt::Assign(to, _) = s
+                && let Some(x) = to.as_local()
+            {
+                unwritten[x.0] = false;
+            }
+        }
+    }
     let mut e = Emit {
         p,
         f,
@@ -755,6 +778,15 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         }
         if !f.params.iter().any(|p| p.local.0 == id) {
             e.line(format!("{} pv_l{id};", c_type(local.ty)));
+            // `[S::V; n]` of a union writes nothing, so that a whole array may
+            // be read before anything is stored in it. C calls that a read of
+            // an uninitialized value. An empty output constraint gives the
+            // array some bytes, and costs no instruction.
+            if unwritten[id] {
+                e.line("#if defined(__GNUC__) || defined(__clang__)");
+                e.line(format!(r#"__asm__("" : "=m"(pv_l{id}));"#));
+                e.line("#endif");
+            }
         }
         // sizeof is a use without reading uninitialized storage.
         e.line(format!("(void)sizeof(pv_l{id});"));
