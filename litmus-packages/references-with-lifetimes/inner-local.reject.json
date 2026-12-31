@@ -1,0 +1,16 @@
+{
+  "question": "May a borrow be kept longer than what it borrows?",
+  "spec": [
+    "refs.share"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> u32 {\n    let mut kept = None;\n    {\n        let n = 42u32;\n        kept = Some(&n);\n    }\n    match kept { Some(r) => r.*, None => 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "does not live long enough"
+  }
+}

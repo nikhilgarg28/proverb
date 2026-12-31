@@ -1,0 +1,16 @@
+{
+  "question": "May it be used after a part with a shorter lifetime?",
+  "spec": [
+    "refs.part",
+    "refs.shorter"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nfn f<'a>(p: &'a mut Pair, other: Option<&'a mut u32>) -> u32 {\n    let part = Some(&'_ mut p.a);\n    let seen = match part { Some(r) => r.*, None => 0 };\n    p.b = 1;\n    seen\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

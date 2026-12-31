@@ -1,0 +1,14 @@
+{
+  "question": "Does a reference in the result come from `self` when nothing says so?",
+  "spec": [
+    "refs.lifetime",
+    "refs.direct",
+    "refs.part"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Pair { a: u32, b: u32 }\n\nimpl Pair {\n    fn larger(&self) -> Option<&u32> {\n        if self.a > self.b { Some(&self.a) } else { None }\n    }\n}\n\nfn f(p: &Pair) -> u32 {\n    match p.larger() { Some(r) => r.*, None => 0 }\n}\n\n// f(&Pair { a: 42, b: 1 }) => 42\n"
+  }
+}

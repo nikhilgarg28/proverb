@@ -1,0 +1,13 @@
+{
+  "question": "Does a function whose references are not stored stay as it is?",
+  "spec": [
+    "refs.direct",
+    "refs.write"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn bump(x: &mut u32, by: &u32) { x = x.wrapping_add(by); }\n\nfn f() -> u32 {\n    let mut n = 40u32;\n    bump(&mut n, &2);\n    n\n}\n\n// f() => 42\n"
+  }
+}

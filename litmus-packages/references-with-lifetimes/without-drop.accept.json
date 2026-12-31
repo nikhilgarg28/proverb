@@ -1,0 +1,15 @@
+{
+  "question": "Does a value without a `Drop` keep its borrow to the end of its scope?",
+  "spec": [
+    "refs.use"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\nfn f() -> u32 {\n    let mut n = 41u32;\n    let v = View { n: &n };\n    n = 42;\n    n\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

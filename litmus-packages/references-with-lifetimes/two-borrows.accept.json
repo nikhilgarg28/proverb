@@ -1,0 +1,15 @@
+{
+  "question": "May two borrows be passed where one lifetime is asked for?",
+  "spec": [
+    "refs.share"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn larger<'a>(x: &'a u32, y: &'a u32) -> Option<&'a u32> {\n    if x.* > y.* { Some(x) } else { Some(y) }\n}\n\nfn f(x: u32, y: u32) -> u32 {\n    match larger(&x, &y) { Some(r) => r.*, None => 0 }\n}\n\n// f(42, 1) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

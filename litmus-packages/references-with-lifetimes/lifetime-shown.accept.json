@@ -1,0 +1,15 @@
+{
+  "question": "May a lifetime that nothing else names be `'_`?",
+  "spec": [
+    "refs.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct Parser<'a> {\n    text: &'a [u8],\n    at: usize,\n}\n\nfn at(p: &Parser<'_>) -> usize { p.at }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}
