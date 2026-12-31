@@ -3,6 +3,17 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-31
+
+### Enums use the bounds in proof fields (RFC 0219, accepted)
+
+- `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
+  rules out, from comparisons of an integer field with a constant (`layout.spare.read`). It doesn't search for proofs.
+- The attribute `#[spare(..)]` of RFC 0212 goes, with `layout.spare.declare` and `layout.spare.param`.
+- The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
+- A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
+- The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
+
 ## 2026-12-30
 
 ### A name in logic is its model (RFC 0218, accepted)
@@ -12,6 +23,13 @@ only the current rules; the history lives here.
 - A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
 - Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
 
+### Partial values (RFC 0216, accepted)
+
+- A `Slot<T>` is empty or holds a `T`, at the size of `T` (`partial.slot`). Making empty ones writes no byte.
+- `#[derive(Partible)]` declares the partial form of a struct (`partial.derive`), and `finish` turns a full one into the
+  struct without running code (`partial.finish`). Arrays, loans and boxes work the same way.
+- A vector lends its unused capacity as slots (`partial.spare`).
+- The trust model has a row for it, `trusted.slot-image`. The core has no new conversion rule.
 ### The kernel reads an element of a known list directly (RFC 0214, accepted)
 
 - For an array or a slice that is written out, the kernel finds the element at a known index without walking the list

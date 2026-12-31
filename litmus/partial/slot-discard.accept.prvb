@@ -1,0 +1,11 @@
+//~ question: Can a slot of a plain type be given to code that lets go of it?
+//~ spec: partial.slot.discard
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn lose<T>(x: T) {}
+
+fn f(s: Slot<u32>) {
+    lose(s);
+}

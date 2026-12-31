@@ -169,7 +169,9 @@ fn holds<'a>(d: &'a t::TypedDecl, ty: t::TyId, out: &mut BTreeSet<&'a str>) {
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => {
             parts.iter().for_each(|u| holds(d, *u, out));
         }
-        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Snap(u) => holds(d, *u, out),
+        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) | t::Ty::Snap(u) => {
+            holds(d, *u, out)
+        }
         t::Ty::Adt { path, args, .. } => {
             out.insert(d.path_of(*path));
             args.iter().for_each(|u| holds(d, *u, out));
@@ -193,7 +195,7 @@ impl<'a, F: Fn(&str) -> Seen> Walk<'a, F> {
         match self.d.ty(ty) {
             t::Ty::Param(_) | t::Ty::Ptr(_) => {}
             t::Ty::Tuple(parts) => parts.iter().for_each(|u| self.model(*u)),
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) => self.model(*u),
+            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) => self.model(*u),
             t::Ty::Arrow { param, ret } => [param, ret].into_iter().for_each(|u| self.model(*u)),
             t::Ty::Assoc { r#trait, args, .. } if self.d.path_of(*r#trait) == super::MODEL => {
                 args.iter().for_each(|u| self.model(*u));
@@ -238,7 +240,9 @@ impl<'a, F: Fn(&str) -> Seen> Walk<'a, F> {
             t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => {
                 parts.iter().for_each(|u| self.snapshot(*u));
             }
-            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Snap(u) => self.snapshot(*u),
+            t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Static(u) | t::Ty::Snap(u) => {
+                self.snapshot(*u)
+            }
             t::Ty::Arrow { param, ret } => {
                 [param, ret].into_iter().for_each(|u| self.snapshot(*u));
             }

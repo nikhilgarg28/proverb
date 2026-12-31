@@ -1,0 +1,15 @@
+//~ question: Can a filled slot be left out when the others become elements?
+//~ spec: partial.spare
+//~ rfc: 0216
+
+use std::alloc::Allocator;
+
+fn one<A: ?Discard + Allocator>(v: &mut Vec<u8, A>) {
+    let mut r = v.spare();
+    if r.slots().len() == 0 {
+        r.commit(0);
+        return;
+    }
+    r.slots()[0].write(1);
+    r.commit(0); //~ error[P0312]: slot 0 is not known to be `Uninit`
+}
