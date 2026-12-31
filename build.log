@@ -1,0 +1,16 @@
+qcargo: running on the Mac: JOB_LOCAL is set
+warning: function `hint` is never used
+   --> /private/tmp/claude-502/s/111484059847/scratchpad/pv/third_party/gravel/src/disk/compact.rs:197:15
+    |
+197 | pub(super) fn hint(g: &GroupHeader, i: usize) -> usize {
+    |               ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `gravel-db` (lib) generated 1 warning
+   Compiling proverb-types v0.0.0 (/private/tmp/claude-502/s/111484059847/scratchpad/pv/compiler/crates/types)
+   Compiling proverb-sysroot v0.0.0 (/private/tmp/claude-502/s/111484059847/scratchpad/pv/compiler/crates/sysroot)
+   Compiling proverb-elab v0.0.0 (/private/tmp/claude-502/s/111484059847/scratchpad/pv/compiler/crates/elab)
+   Compiling proverb-c-headers v0.0.0 (/private/tmp/claude-502/s/111484059847/scratchpad/pv/compiler/crates/c_headers)
+   Compiling proverb-driver v0.0.0 (/private/tmp/claude-502/s/111484059847/scratchpad/pv/compiler/crates/driver)
+    Finished `release` profile [optimized + debuginfo] target(s) in 3m 42s
