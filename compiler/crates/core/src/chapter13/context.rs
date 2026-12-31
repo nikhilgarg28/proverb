@@ -2,6 +2,7 @@
 //! `CoreSpec.Context`. Names and shapes follow the model's, so a reader can
 //! hold the two side by side.
 
+use super::followed::Logic;
 use super::kernel::{Inst, lookup};
 use super::{LogicalTy, Mode, Name, Target, Tm, Ty};
 use std::ops::{Deref, DerefMut};
@@ -347,7 +348,7 @@ impl Hold {
 pub struct State {
     pub locals: Shared<(String, Local)>,
     pub holds: Shared<Hold>,
-    pub logic: Shared<(String, LogicalTy)>,
+    pub logic: Logic,
     pub known: Shared<(RPlace, String)>,
     pub payloads: Shared<(RPlace, String, Tm)>,
     /// The names bound by the enclosing `open`s, type and logical, each
@@ -362,12 +363,13 @@ pub struct State {
 
 impl State {
     pub fn lookup(&self, x: &str) -> Option<&Local> {
-        lookup(&self.locals, x)
+        // most often one of the last, and no two have one name
+        lookup(self.locals.iter().rev(), x)
     }
 
     /// The entry `lookup` finds, to change.
     pub fn local_mut(&mut self, x: &str) -> Option<&mut Local> {
-        let i = self.locals.iter().position(|e| e.0 == x)?;
+        let i = self.locals.iter().rposition(|e| e.0 == x)?;
         Some(&mut self.locals[i].1)
     }
 

@@ -525,7 +525,10 @@ fn relation_at(st: &mut Store, t: Tm, i: u32, j: u32, under: u32) -> Option<Tm> 
 
 impl Laws {
     /// The law entries of `l`, each read from its proposition.
-    pub(super) fn of(st: &mut Store, l: &[(String, c::LogicalTy)]) -> Laws {
+    pub(super) fn of<'a>(
+        st: &mut Store,
+        l: impl IntoIterator<Item = &'a (String, c::LogicalTy)>,
+    ) -> Laws {
         let mut out = Laws::default();
         for (x, a) in l {
             let Some(member) = x.strip_prefix(LAW).and_then(|r| r.split('.').next()) else {

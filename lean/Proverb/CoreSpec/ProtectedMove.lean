@@ -20,9 +20,11 @@ theorem skip_copy (P : Program) (t : Ty) (normal : normTy P t = t)
     (skip : treatment t = .pure ∨ treatment t = .data) :
     isCopy P t = true := by
   unfold isCopy
-  rw [isCopyF, normal]
-  cases t <;> first | rfl | simp [treatment] at skip
-  case tuple ts ps => cases ts <;> simp_all
+  rw [isCopyF]
+  cases t <;> first
+    | simp only [structuralClass, normal]; done
+    | simp [treatment] at skip
+  case tuple ts ps => cases ts <;> simp_all [structuralClass]
 
 variable {S : Setting} {P : Program}
 

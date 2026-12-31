@@ -1,5 +1,140 @@
 // `Clone`: a copy whose model is the original's (`gen.std`).
 
+use std::cmp::Ordering;
+use std::option::Option;
+use std::result::Result;
+
 pub trait Clone: ?Send + Model {
     fn clone(&self) -> (r: Self) gives(@(r === self));
+}
+
+// Copy the primitive values directly.
+impl Clone for i8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for i16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for i32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for i64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for i128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for isize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for u8 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for u16 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for u32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for u64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for u128 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for usize {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for bool {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for char {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for f32 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for f64 {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for () {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        self
+    }
+}
+
+impl Clone for Ordering {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Ordering::Less => Ordering::Less,
+            Ordering::Equal => Ordering::Equal,
+            Ordering::Greater => Ordering::Greater,
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + Clone> Clone for Option<T> {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Some(value) => Some(value.clone()),
+            None => None,
+        }
+    }
+}
+
+impl<T: ?Discard + ?Send + Clone, E: ?Discard + ?Send + Clone> Clone for Result<T, E> {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
+        match &self {
+            Ok(value) => Ok(value.clone()),
+            Err(error) => Err(error.clone()),
+        }
+    }
 }

@@ -318,6 +318,9 @@ jobs:
           if [ -f lean/shared-agreement.py ]; then
             cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
             python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
+            for suite in eighth construction places; do
+              python3 lean/shared-verdict.py --fixtures --only "/$suite/" --expect "lean/Reference/finish/$suite/verdicts.tsv"
+            done
           fi
       - name: Install LLVM 19 (the repository job runs LLVM 23)
         run: sudo apt-get update && sudo apt-get install -y libllvm19

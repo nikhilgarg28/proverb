@@ -250,12 +250,19 @@ pub fn run_c_with_objects(
         }
         // Apple's address sanitizer finds no leaks and refuses to be asked.
         let leaks = u32::from(!cfg!(target_os = "macos"));
+        // The search for uses of a returned function's frame gives each frame
+        // with an address taken a block of its own. With GCC 13 on 64-bit
+        // ARM that takes about 40 microseconds a call, 19 seconds for a
+        // program that runs for 0.1 without it. The x86-64 runs keep it.
+        let returned = u32::from(cfg!(all(target_os = "linux", target_arch = "x86_64")));
         let mut command = Command::new(&bin);
         command
             .current_dir(&dir)
             .env(
                 "ASAN_OPTIONS",
-                format!("detect_leaks={leaks}:abort_on_error=1"),
+                format!(
+                    "detect_leaks={leaks}:detect_stack_use_after_return={returned}:abort_on_error=1"
+                ),
             )
             .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1");
         let ran = run_bounded(&mut command, 10, &dir, "run")?;

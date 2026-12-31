@@ -706,7 +706,8 @@ pub struct ImplDecl {
     pub self_ty: TyId,
     pub assoc_tys: Vec<(String, TyId)>,
     pub members: Vec<(String, PathId)>,
-    /// The values of the associated types with indices.
+    /// The values of the associated types with indices, and of those that
+    /// have proofs, whose propositions name locals of their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assoc_values: Vec<AssocValue>,
 }
@@ -735,7 +736,7 @@ impl Expr {
     /// call or aggregate. Even a place can invoke an indexer or accessor.
     pub fn may_emit(&self) -> bool {
         match &self.kind {
-            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Lit(_) | ExprKind::FnItem(_) | ExprKind::Handle(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
                 !matches!(place.kind, ExprKind::Local(_))
             }
@@ -1008,6 +1009,14 @@ pub enum ExprKind {
     Lit(Lit),
     Local(LocalId),
     Static(PathId),
+    /// A handle to a value of the compiled program (`types.static.form`):
+    /// to the static this names, or to the constant that it writes out. The
+    /// value of a handle to a slice is an array.
+    Handle(Box<Expr>),
+    /// The place in the compiled program of the constant that this writes
+    /// out, where a part of it is read or it is lent (`const.use`). It is
+    /// never written.
+    Constant(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..
@@ -1069,12 +1078,12 @@ pub enum ExprKind {
         mode: Mode,
         place: Box<Expr>,
     },
-    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024).
-    /// With `merged`, the two sides of a `Merged` (`perm.merged`). A place
-    /// can be a `PlaceTuple` itself.
+    /// `&(p, ..)` or `&mut (p, ..)` (RFC 0024). Each part is a place, a
+    /// proof about the places (RFC 0136), or again such a tuple. With
+    /// `merged`, the two sides of a `Merged` (`perm.merged`).
     PlaceTuple {
         mode: Mode,
-        places: Vec<Expr>,
+        parts: Vec<Expr>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         merged: bool,
     },
@@ -1729,6 +1738,8 @@ pub enum Ty {
     },
     Slice(TyId),
     Ptr(TyId),
+    /// The address of a value in the compiled program (`types.static`).
+    Static(TyId),
     /// A struct, enum, union or `perm` (its declaration says which): its
     /// indices are terms, outside type identity.
     Adt {

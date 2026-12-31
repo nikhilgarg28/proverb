@@ -548,6 +548,12 @@ private def commonSparse : Bool := Id.run do
     if (addresses.readable 8 true (.nat o)).any rangeHolds != (o % 8 == 0 && o < size) then return false
   return true
 
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
 /-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
 private def sharedSupertraits (env : Lean.Environment) : Bool :=
   let decl (name : String) (parents : List String) : TraitDecl :=
@@ -588,6 +594,9 @@ def main (args : List String) : IO UInt32 := do
     bad := bad + 1
   unless partsChecks base do
     IO.println "FAIL parts comparison or slice bound"
+    bad := bad + 1
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
     bad := bad + 1
   -- Three instantiations of B precede the edge that decides each case.
   let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }

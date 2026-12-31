@@ -1636,7 +1636,8 @@ theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
     (lowered : LoweringStage.Valid K {params := [],result} plan body) :
     CoreStage.Valid K w {params := [],result} body := by
   obtain ⟨_,_,typed⟩ := Build.stage_accept typing.2
-  obtain ⟨_,_,checked⟩ := Build.stage_accept typed
+  obtain ⟨_,_,bodyCheck⟩ := Build.stage_accept typed
+  obtain ⟨_,checked,_⟩ := Build.stage_accept bodyCheck
   apply (coreAtEntry K w _ body rfl).mpr
   exact literalBindingsBody K laws w result fragment checked source lowered
     (StraightState.atEntry K _ _) (by intro _ impossible; cases impossible)

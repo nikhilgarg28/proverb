@@ -24,8 +24,8 @@ pub(super) fn opened(
     l: &[(String, c::LogicalTy)],
     a: &c::LogicalTy,
 ) -> Option<(Vec<(String, c::LogicalTy)>, c::LogicalTy)> {
-    let calls = super::readings::parts(k, st, |st, has| {
-        let mut mentions = |a: &c::LogicalTy| -> bool {
+    let mentions = |st: &mut Store, a: &c::LogicalTy| -> bool {
+        super::readings::parts(k, st, |st, has| {
             super::embedded::parts_of(a, &mut |t| {
                 any_part(
                     st,
@@ -34,9 +34,23 @@ pub(super) fn opened(
                     &mut |t| matches!(st.tm_view(t), View::Const { name, .. } if k.is_open(st.name(name))),
                 )
             })
-        };
-        mentions(a) || l.iter().any(|(_, b)| mentions(b))
-    });
+        })
+    };
+    // the entries that were in scope for the last goal were read for it
+    let read = |read: &mut super::readings::Readings, _: &mut Store| {
+        let calls = read.calls_open.last().copied().unwrap_or(false);
+        (read.calls_open.len(), calls)
+    };
+    let (from, mut calls) = super::readings::reading(k, st, l, read);
+    let mut new = vec![];
+    for (_, b) in &l[from..] {
+        calls = calls || mentions(st, b);
+        new.push(calls);
+    }
+    if !new.is_empty() {
+        super::readings::reading(k, st, l, |read, _| read.calls_open.extend(new));
+    }
+    let calls = calls || mentions(st, a);
     if !calls {
         return None;
     }

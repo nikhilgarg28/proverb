@@ -21,6 +21,20 @@ pub struct Globals {
 trusted "Start grants the roots once, to the entry"
 fn start() -> (Abort, Heap, Globals, Spawn, Deadlock);
 
+// The value that an entry by type in a closure's capture list stands for
+// (`fn.capture.by-type`). The compiler writes these calls.
+pub fn held<T: ?Discard + ?Send + Fungible>() -> (t: &T) needs(value: &T) {
+    &value
+}
+
+pub fn held_mut<T: ?Discard + ?Send + Fungible>() -> (t: &mut T) needs(value: &mut T) {
+    &mut value
+}
+
+pub fn taken<T: ?Discard + ?Send + Fungible>() -> T needs(value: T) {
+    value
+}
+
 impl Fungible for Globals {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _

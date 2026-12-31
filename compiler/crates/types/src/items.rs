@@ -61,6 +61,9 @@ pub struct Generic {
     /// `T: Logical`: its snapshot is itself (`types.logical.snapshot`)
     #[serde(default)]
     pub logical: bool,
+    /// `T: Literal` (`types.class.literal`)
+    #[serde(default)]
+    pub literal: bool,
     pub bound_nodes: Vec<u32>,
     /// The default written after `=` (`gen.param.default`), a node of the
     /// declaring file.
@@ -1062,7 +1065,7 @@ impl Sigs {
                 | Kind::Never => {}
                 Kind::Unknown | Kind::Error | Kind::Numeral(_) => {}
                 Kind::Param(_) | Kind::Associated(..) => out.push(t),
-                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr, l) => {
+                Kind::Tuple(l) | Kind::Std(crate::ty::Std::Ptr | crate::ty::Std::Static, l) => {
                     todo.extend((0..store.len(l)).map(|i| store.at(l, i)))
                 }
                 // the key says the length, which a const parameter's
@@ -2199,7 +2202,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
         self.generic_arguments(last_args(path), &[])
     }
 
-    fn generic_arguments(&mut self, written: Option<Node<'r>>, parameters: &[Generic]) -> Vec<Ty> {
+    pub(crate) fn generic_arguments(
+        &mut self,
+        written: Option<Node<'r>>,
+        parameters: &[Generic],
+    ) -> Vec<Ty> {
         match written {
             Some(args) => args
                 .children()
@@ -3409,8 +3416,11 @@ impl<'a, 'r, S: Store> Lower<'a, 'r, S> {
                 };
                 self.mk(k)
             }
-            Some(Def::Builtin(i)) if BUILTIN[i as usize].0 == "Ptr" => {
-                let s = Std::Ptr;
+            Some(Def::Builtin(i)) if matches!(BUILTIN[i as usize].0, "Ptr" | "Static") => {
+                let s = match BUILTIN[i as usize].0 {
+                    "Static" => Std::Static,
+                    _ => Std::Ptr,
+                };
                 let mut args = self.args(n);
                 args.resize_with(s.params(), || self.interner.mk(Kind::Unknown));
                 let l = self.interner.mk_list(&args);
@@ -3955,6 +3965,7 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
             maybe_local: false,
             copy: false,
             logical: false,
+            literal: false,
             bound_nodes: written.iter().map(|b| b.index()).collect(),
             default: generic_default(p).map(|d| d.index()),
             in_contract: false,
@@ -3992,6 +4003,8 @@ fn generic_of(reader: &Reader<'_>, file: FileId, p: Node<'_>, name: Node<'_>) ->
                             generic.copy = true;
                         } else if std == "Logical" {
                             generic.logical = true;
+                        } else if std == "Literal" {
+                            generic.literal = true;
                         } else if std == "Closed" {
                             generic.closed = true;
                         }
@@ -4160,6 +4173,7 @@ pub(crate) fn self_generic(local: bool) -> Generic {
         maybe_local: local,
         copy: false,
         logical: false,
+        literal: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -5602,6 +5616,7 @@ fn interface(
         maybe_local: local,
         copy: false,
         logical: trait_logical(reader, id, &mut Vec::new()),
+        literal: false,
         bound_nodes: vec![],
         default: None,
         in_contract: false,
