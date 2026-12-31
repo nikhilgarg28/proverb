@@ -255,11 +255,13 @@ impl<'a> Declaration<'a> {
     /// Whether a law of the language item `relation` compares two different
     /// variants, and so names [`Laws::refute`].
     pub(super) fn refutes(&self, relation: &str) -> bool {
-        matches!(relation, "logic.partial_equiv" | "logic.exact_equiv" | STRUCTURAL)
-            && self
-                .decl
-                .child(K::VariantList)
-                .is_some_and(|l| l.children().filter(|n| n.kind() == K::Variant).count() > 1)
+        matches!(
+            relation,
+            "logic.partial_equiv" | "logic.exact_equiv" | STRUCTURAL
+        ) && self
+            .decl
+            .child(K::VariantList)
+            .is_some_and(|l| l.children().filter(|n| n.kind() == K::Variant).count() > 1)
     }
 
     /// The implementation of the trait at `path`, the language item

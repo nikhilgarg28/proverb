@@ -7987,7 +7987,10 @@ impl<'p> Kernel<'p> {
             _ => None,
         });
         let snaps = interface_names(t).zip(given).filter_map(|(n, a)| match a {
-            InterfaceArg::Type { read: Some([snap, _]), .. } if marked(n) => Some(*snap),
+            InterfaceArg::Type {
+                read: Some([snap, _]),
+                ..
+            } if marked(n) => Some(*snap),
             _ => None,
         });
         let mut us = vec![];

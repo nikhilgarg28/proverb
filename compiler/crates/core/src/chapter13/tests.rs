@@ -2509,7 +2509,8 @@ fn an_interface_takes_the_marked_models_in_order() {
     let rec = mk::c(&mut st, "Rec", &[]);
     let nat = mk::c(&mut st, "Nat", &[]);
     let k = Kernel::new(&mut st, &p);
-    let given = |models: [super::Tm; 3]| models.map(|model| InterfaceArg::Type { model, read: None });
+    let given =
+        |models: [super::Tm; 3]| models.map(|model| InterfaceArg::Type { model, read: None });
     let at = k
         .interface_at(&mut st, &trait_decl, &given([rec, nat, nat]), &[])
         .unwrap();

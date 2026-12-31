@@ -4457,7 +4457,10 @@ impl Types<'_> {
                 }
             };
             let Some(u) = u else {
-                return unsupported(node, "an implementation without a type its trait's logic reads");
+                return unsupported(
+                    node,
+                    "an implementation without a type its trait's logic reads",
+                );
             };
             assocs.extend(self.type_read(node, u)?);
         }

@@ -1088,8 +1088,12 @@ impl Interface {
     fn read_named(&mut self, tr: &t::TraitDecl, path: &str, terms: &[c::TmTree]) {
         let types = (tr.type_params.iter().enumerate()).filter(|(_, q)| !q.r#const);
         let params = types.map(|(i, q)| (TypeRead::Argument(i), q.name.clone()));
-        let assocs = (self.assocs.iter())
-            .map(|n| (TypeRead::Assoc(n.clone()), c::kernel::assoc_name("Self", path, n)));
+        let assocs = (self.assocs.iter()).map(|n| {
+            (
+                TypeRead::Assoc(n.clone()),
+                c::kernel::assoc_name("Self", path, n),
+            )
+        });
         let all: Vec<_> = std::iter::once((TypeRead::Receiver, "Self".to_string()))
             .chain(params)
             .chain(assocs)
@@ -4091,9 +4095,8 @@ fn elaborate_with_reads(
             };
             let interface = c::tree::id(st, &interface);
             // where the models of the receiver and the type parameters stand
-            let types = std::iter::once("Self").chain(
-                (tr.type_params.iter().filter(|p| !p.r#const)).map(|p| p.name.as_str()),
-            );
+            let types = std::iter::once("Self")
+                .chain((tr.type_params.iter().filter(|p| !p.r#const)).map(|p| p.name.as_str()));
             let types: Vec<&str> = types.collect();
             let mut assoc_bounds = Vec::new();
             for a in &tr.assoc_decls {
@@ -5098,11 +5101,7 @@ const ARGUMENTS: &str = "a trait's logic that uses that of a supertrait with the
 /// a member type of `iface` names, added to it as hidden ones
 /// ([`SUPER_ASSOC`]). An error for one whose snapshot type is named, or that
 /// takes logical parameters: a bound fixes a type, not a family of them.
-fn super_assocs(
-    env: &Env,
-    closure: &[String],
-    iface: &mut Interface,
-) -> Result<(), &'static str> {
+fn super_assocs(env: &Env, closure: &[String], iface: &mut Interface) -> Result<(), &'static str> {
     let named =
         |iface: &Interface, p: &str| (iface.members.iter()).any(|(_, ty)| ty.any_var(&|v| v == p));
     for s in closure {
@@ -5336,9 +5335,7 @@ fn trivial_interface(
         .collect();
     let types = domains.len() - tr.assocs.len();
     let consts = tr.type_params.iter().filter(|q| q.r#const);
-    domains.extend(
-        consts.flat_map(|q| logic::const_var_binders(tys.env.pointer_width, &q.name)),
-    );
+    domains.extend(consts.flat_map(|q| logic::const_var_binders(tys.env.pointer_width, &q.name)));
     // Core instantiates the marked domains in binder order. Indexed
     // associated types keep their family domains instead of a sort.
     let mut slots = Vec::new();

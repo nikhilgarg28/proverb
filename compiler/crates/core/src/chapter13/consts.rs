@@ -280,7 +280,8 @@ impl<'p> Consts<'p> {
     }
 
     fn bound(&self, scope: &[TyParam], b: &Bound) -> bool {
-        self.applied(scope, &b.r#trait, &b.args) && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
+        self.applied(scope, &b.r#trait, &b.args)
+            && b.bindings.iter().all(|(_, t)| self.ty(scope, t))
     }
 
     /// The parameters of a declaration and the types `ts` it writes.
