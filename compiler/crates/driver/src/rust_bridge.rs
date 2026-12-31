@@ -14,7 +14,7 @@
 //! - `views`: one package for each set of Rust crates that a crate lists
 //! - `lib`: the built library
 
-use crate::build_options::Options;
+use crate::build_options::{Mode, Options};
 use crate::manifest::{bad, rust_crates};
 use crate::pipeline::{Failure, Result};
 use proverb_syntax::lex::lex;
@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::{fs, time::UNIX_EPOCH};
 use toml::{Table, Value};
 
@@ -37,6 +38,8 @@ pub struct Bridge {
     /// The platform to build for, if it isn't just this machine, and flags of
     /// rustc for it.
     target: Option<&'static str>,
+    /// Whether the program may run in memory.
+    in_memory: bool,
     /// What rustc calls the static library there.
     library: &'static str,
     flags: String,
@@ -45,10 +48,19 @@ pub struct Bridge {
     made: OnceCell<Option<Made>>,
 }
 
+/// A dynamic library, and the C functions in it that Proverb code calls.
+#[derive(Clone)]
+pub struct Library {
+    pub path: PathBuf,
+    pub names: Arc<BTreeSet<String>>,
+}
+
 pub struct Made {
     /// The manifest of the package with everything that the program uses.
     pub manifest: PathBuf,
     pub link_arguments: Vec<String>,
+    /// The same C functions for a program in memory.
+    pub library: Option<Library>,
     folder: PathBuf,
     /// The modules of its root, one for each Rust crate, and its other names.
     modules: Vec<String>,
@@ -70,6 +82,7 @@ impl Bridge {
         Self {
             folder,
             target: (!ours).then_some(triple),
+            in_memory: ours && options.jit && options.mode == Mode::Run,
             library: if triple.ends_with("-msvc") {
                 "proverb_rust_shim.lib"
             } else {
@@ -107,7 +120,7 @@ impl Bridge {
 
         self.name(used)?;
         self.ask(used)?;
-        let link_arguments = self.build()?;
+        let (link_arguments, library) = self.build()?;
         let root = folder.join("proverb/src/lib.prvb");
         let text = fs::read_to_string(&root).map_err(io(&root))?;
         let manifest = folder.join("proverb/Proverb.toml");
@@ -131,6 +144,7 @@ impl Bridge {
         Ok(Made {
             manifest,
             link_arguments,
+            library,
             folder: folder.clone(),
             modules,
             items,
@@ -317,7 +331,7 @@ impl Bridge {
     }
 
     /// Builds the library, and gives what the linker needs for it.
-    fn build(&self) -> Result<Vec<String>> {
+    fn build(&self) -> Result<(Vec<String>, Option<Library>)> {
         let folder = &self.folder;
         let source = folder.join("shim/src/lib.rs");
         let text = fs::read_to_string(&source).map_err(|error| Failure::io(&source, error))?;
@@ -340,7 +354,12 @@ impl Bridge {
         let native = folder.join("native.txt");
         let output = self
             .cargo("proverb-rust-shim")
-            .args(["--crate-type", "staticlib", "--"])
+            .arg("--crate-type")
+            .arg(match self.in_memory {
+                true => "staticlib,cdylib",
+                false => "staticlib",
+            })
+            .arg("--")
             .arg(format!("--print=native-static-libs={}", native.display()))
             .output()
             .map_err(|error| Failure::io(folder, error))?;
@@ -353,28 +372,23 @@ impl Bridge {
             failure.file = Some(source);
             return Err(failure);
         }
-        // A program is linked again if the name changes, so it has the content.
-        let library = folder
+        let built = folder
             .join("target")
             .join(self.target.unwrap_or_default())
-            .join("release")
-            .join(self.library);
-        let known = folder.join("lib/known.txt");
-        let now = stamp(&library);
-        let old = fs::read_to_string(&known).unwrap_or_default();
-        let old = old.split_once('\n').filter(|(at, _)| *at == now);
-        let to = match old.map(|(_, name)| folder.join("lib").join(name)) {
-            Some(to) if to.exists() => to,
-            _ => {
-                let bytes = fs::read(&library).map_err(|error| Failure::io(&library, error))?;
-                let hash = blake3::hash(&bytes).to_hex();
-                let name = format!("libproverb_rust-{}.a", &hash[..16]);
-                let _ = fs::remove_dir_all(folder.join("lib"));
-                let to = folder.join("lib").join(&name);
-                write(&to, &bytes)?;
-                write(&known, format!("{now}\n{name}").as_bytes())?;
-                to
+            .join("release");
+        let to = self.keep(&built.join(self.library), "a")?;
+        let library = match self.in_memory {
+            true => {
+                let (start, end) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+                let library = built.join(format!("{start}proverb_rust_shim{end}"));
+                let names = text.split("extern \"C\" fn ").skip(1);
+                let names = names.filter_map(|rest| Some(rest.split_once('(')?.0.to_string()));
+                Some(Library {
+                    path: self.keep(&library, &end[1..])?,
+                    names: Arc::new(names.collect()),
+                })
             }
+            false => None,
         };
         let mut arguments = vec![to.to_string_lossy().into_owned()];
         let native = fs::read_to_string(&native).unwrap_or_default();
@@ -384,7 +398,31 @@ impl Bridge {
             .split_whitespace()
             .filter(|name| !ours.contains(name));
         arguments.extend(native.map(String::from));
-        Ok(arguments)
+        Ok((arguments, library))
+    }
+
+    /// Copies a library to a name that has its content, since a program is
+    /// linked again if the name changes.
+    fn keep(&self, library: &Path, kind: &str) -> Result<PathBuf> {
+        let folder = self.folder.join("lib").join(kind);
+        let known = folder.join("known.txt");
+        let now = stamp(library);
+        let old = fs::read_to_string(&known).unwrap_or_default();
+        let old = old.split_once('\n').filter(|(at, _)| *at == now);
+        if let Some(to) = old
+            .map(|(_, name)| folder.join(name))
+            .filter(|to| to.exists())
+        {
+            return Ok(to);
+        }
+        let bytes = fs::read(library).map_err(|error| Failure::io(library, error))?;
+        let hash = blake3::hash(&bytes).to_hex();
+        let name = format!("libproverb_rust-{}.{kind}", &hash[..16]);
+        let _ = fs::remove_dir_all(&folder);
+        let to = folder.join(&name);
+        write(&to, &bytes)?;
+        write(&known, format!("{now}\n{name}").as_bytes())?;
+        Ok(to)
     }
 
     /// What the sources of the program say about Rust.

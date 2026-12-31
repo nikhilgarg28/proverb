@@ -383,3 +383,36 @@ fn a_person_can_ask_what_crosses() {
     f.main("use rust::helpers::two;", "    check(two() == 2);");
     f.succeeds(&["run"]);
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_program_in_memory_calls_rust() {
+    let f = Fixture::new(
+        "pub fn answer(n: u32) -> u32 { n + 40 }
+         pub fn word(n: usize) -> String { \"fig\".repeat(n) }",
+        "use rust::helpers::{answer, word};",
+        "    check(answer(2) == 42);\n    check(word(2).len() == 6);",
+    );
+    let in_memory = || {
+        let (output, said) = f.proverb(&["run", "--jit"]);
+        assert!(said.contains("in memory"), "{said}");
+        (output.status.success(), said)
+    };
+    assert!(in_memory().0);
+    // The next runs take over what was linked, and still get the new library.
+    f.rust("helpers", "pub fn answer(n: u32) -> u32 { n + 41 }\npub fn word(n: usize) -> String { \"fig\".repeat(n) }");
+    let (succeeded, said) = in_memory();
+    assert!(!succeeded && said.contains("explicit abort"), "{said}");
+    f.rust(
+        "helpers",
+        "pub fn other(a: u64) -> u64 { a }\npub fn answer(n: u32) -> u32 { n + 41 }",
+    );
+    f.main(
+        "use rust::helpers::{answer, other};",
+        "    check(answer(1) == 42);\n    check(other(7) == 7);",
+    );
+    assert!(in_memory().0);
+    // and one without Rust after it
+    f.main("", "    check(true);");
+    assert!(in_memory().0);
+}

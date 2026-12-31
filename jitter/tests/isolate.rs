@@ -1061,6 +1061,12 @@ fn a_whole_program_calls_the_c_library() -> Result<()> {
         unsigned long jitter_body_main(unsigned long n) { return jitter_outside_no_such_function(n); }";
     let program = Fixture::new(&[("main", missing)])?;
     assert!(Linked::new(&factory, &client, program, "main", 1).is_err());
+    // An earlier program of the space may have called what this process lacks.
+    let mut whole = linked.whole()?;
+    whole.outside.push("no_such_function".into());
+    assert_eq!(exit_code(&whole, 30), 32);
+    whole.library = Some("/no/such/library".into());
+    assert_eq!(exit_code(&whole, 30), 255);
     // A test process only allocates.
     let (image, _) = factory.prepare(&client, Fixture::new(&[("main", MAIN)])?, &[])?;
     assert!(image.run("main", 1, BUDGET).is_err());
