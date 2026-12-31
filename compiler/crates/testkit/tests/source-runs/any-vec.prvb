@@ -1,0 +1,85 @@
+//~ exit 42
+// Force growth with two different witnesses already in the allocation.
+use std::perm::{Heap, Abort};
+
+trait Format {
+    fn decode(bits: u32) -> u32;
+}
+
+struct Raw {}
+struct LowByte { tag: u32 }
+
+impl Format for Raw {
+    fn decode(bits: u32) -> u32 { bits }
+}
+impl Format for LowByte {
+    fn decode(bits: u32) -> u32 { bits & 255u32 }
+}
+
+struct Packet<F> { bits: u32 }
+fn packet<F: Format>(bits: u32) -> Packet<F> { Packet { bits } }
+fn decode<F: Format>(p: &Packet<F>) -> u32 { F::decode(p.bits) }
+
+type Message = Any<|F: Format| -> Packet<F>>;
+
+fn receive(low: bool, bits: u32) -> Message {
+    if low { Any(packet<LowByte>(bits)) }
+    else { Any(packet<Raw>(bits)) }
+}
+
+fn consume(m: Message) -> u32 {
+    let Any::<F>(p) = m;
+    decode(&p)
+}
+
+fn take(v: &mut Vec<Message, Malloc>) -> u32 {
+    match v.pop() {
+        Some(m) => consume(m),
+        None => 0u32,
+    }
+}
+
+// The converse layout. Hide the element type of one vector. Popping
+// through the shared body uses the witness for pointer arithmetic.
+trait Tagged { fn tag(&self) -> u32; }
+// clear() ends the remaining element through its record, even though
+// the opening only promises Tagged and the implicit Discard bound.
+impl Drop for LowByte {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { self.tag = 0; }
+}
+impl Tagged for LowByte { fn tag(&self) -> u32 { self.tag } }
+type Packets = Any<|F: Tagged| -> Vec<F, Malloc>>;
+fn last<T: Tagged>(mut v: Vec<T, Malloc>) -> u32 {
+    let n = match v.pop() { Some(x) => x.tag(), None => 0u32 };
+    v.clear();
+    v.deinit();
+    n
+}
+fn unpack(m: Packets) -> u32 {
+    let Any(v) = m;
+    last(v)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let mut batch: Vec<LowByte, Malloc> = Vec::new();
+    batch.push(LowByte { tag: 1 }).or_abort();
+    batch.push(LowByte { tag: 42 }).or_abort();
+    if unpack(Any(batch)) != 42u32 { return 2u32; }
+    let mut v: Vec<Message, Malloc> = Vec::new();
+    v.push(receive(true, 298u32)).or_abort();
+    v.push(receive(false, 298u32)).or_abort();
+    v.push(receive(true, 259u32)).or_abort();
+    v.push(receive(false, 259u32)).or_abort();
+    v.push(receive(true, 261u32)).or_abort();
+    let a = take(&mut v);
+    let b = take(&mut v);
+    let c = take(&mut v);
+    let d = take(&mut v);
+    let e = take(&mut v);
+    v.clear();
+    v.deinit();
+    if a == 5 && b == 259 && c == 3 && d == 298 { e } else { 1 }
+}

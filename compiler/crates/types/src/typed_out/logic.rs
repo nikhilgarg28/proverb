@@ -34,6 +34,9 @@ impl<'a> Emit<'a> {
             };
             let was = std::mem::replace(&mut self.logic, true);
             let term = self.prop(p);
+            if let Ok(term) = &term {
+                self.public_proposition(p, term.node);
+            }
             self.logic = was;
             term?
         };
@@ -487,6 +490,46 @@ impl<'a> Emit<'a> {
     }
 
     /// A proposition: a `bool` there is `b === true`.
+    fn public_proposition(&mut self, p: Node<'a>, node: t::NodeId) {
+        if self.public.is_none()
+            && self.locals.iter().any(|l| {
+                self.body.locals.get(&l.node.0).is_some_and(|local| {
+                    self.opaque_paths(self.source_type(l.node.0, local.ty), None, &mut vec![])
+                        .is_some()
+                })
+            })
+        {
+            // Re-read the proposition where source types are still available.
+            // In particular an empty constructor has no operand from which
+            // its type argument could be reconstructed.
+            let names = self.local_index.clone();
+            let locals = self.locals.clone();
+            self.public = Some(vec![]);
+            for (i, l) in locals.iter().enumerate() {
+                if let Some(local) = self.body.locals.get(&l.node.0) {
+                    let ty = self.source_type(l.node.0, local.ty);
+                    if (self.opaque_paths(ty, None, &mut vec![]).is_some()
+                        || matches!(self.view.kind(ty), Kind::Std(crate::ty::Std::Snap, _)))
+                        && let Ok(ty) = self.ty(p, ty)
+                    {
+                        self.locals[i].ty = ty;
+                    }
+                }
+            }
+            let public = self.prop(p);
+            let params = self.public.take().unwrap();
+            self.local_index = names;
+            self.locals[..locals.len()].clone_from_slice(&locals);
+            if !params.is_empty()
+                && let Ok(public) = public
+            {
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(public);
+                self.public_proofs.insert(node, id);
+            }
+        }
+    }
+
     pub(super) fn prop(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.term(n)?;
         Ok(self.as_prop(n, e))
@@ -1189,6 +1232,9 @@ impl<'a> Emit<'a> {
         }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
+        if let Ok(prop) = &prop {
+            self.public_proposition(p, prop.node);
+        }
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
@@ -1538,6 +1584,17 @@ impl<'a> Emit<'a> {
         if let t::ExprKind::Local(id) = e.kind {
             e.ty = self.locals[id.0 as usize].ty;
         }
+        // The checked expression may already have normalized an
+        // associated type. The model and its operand must both use
+        // the source projection when reading the public proposition.
+        let checked = if self.public.is_some()
+            && let t::ExprKind::Local(id) = e.kind
+        {
+            let decl = self.locals[id.0 as usize].node.0;
+            self.source_type(decl, checked)
+        } else {
+            checked
+        };
         // a logical value, of a built-in or a declared logical type
         let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
@@ -1609,7 +1666,7 @@ impl<'a> Emit<'a> {
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) | Kind::Adt(..) => {
                 match self.model_projection(at, ty)? {
                     Some(m) => m,
                     None => {
@@ -1926,7 +1983,12 @@ impl<'a> Emit<'a> {
             // value: its fields are terms (a closure among them). What a
             // borrow holds at its end is no place of this call either
             let built = m == Mode::Val && matches!(a.kind(), K::StructExpr | K::FinalExpr);
-            args.push(if logical || built {
+            // A logical index reads the list model. Even when inference
+            // chose an opaque element, there is no runtime Index call.
+            let indexed = m == Mode::Val
+                && a.kind() == K::IndexExpr
+                && !self.body.calls.contains_key(&a.index());
+            args.push(if logical || built || indexed {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a
                 // logical type reads its argument's value
