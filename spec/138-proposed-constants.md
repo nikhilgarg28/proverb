@@ -725,3 +725,25 @@ impl Int for K { const LEN: usize = 1; type Unsigned = Pad<Buf<K>>; }          /
 
 struct Block<C: Int> { next: Ptr<Block<C>>, b: [u8; C::LEN] }                  // accept: behind the pointer it needs nothing
 ```
+
+`core.check.trait`, revised in one point (RFC 0220, proposed): a trait's interface is a family over more than the model
+types named there. For `Self`, a type parameter of the trait, or an associated type without parameters of its own, the trait may mark that its
+laws name the type's snapshot type and model function. The interface then takes both. It also takes each const parameter
+of the trait: the value, and for a `usize` the fact that it fits. In a bound the interface is applied to the logical variables
+that the bound's receiver and arguments bring into scope. In an implementation it is applied to the snapshot type and model function of the types themselves, and to the
+values of the const arguments. A const argument that is a parameter or a constant of a generic parameter gives its own term. Making and opening a trait value
+do the same at the hidden types. So a witness is checked for the model function that its type has, and no other.
+
+```
+trait Faithful {
+    logic fn same(a: Snap<Self>, b: Snap<Self>, h: @(<Self as Model>::model(a) === <Self as Model>::model(b))) -> @(a === b);
+}
+struct Tag { id: u32, note: u32 }                     // its model is written by hand, and is `id` alone
+impl Faithful for bool { .. }                         // accept
+impl Faithful for Tag { .. }                          // reject: two tags with one `id` can differ
+
+trait Window<const N: usize> {
+    logic fn start(i: Nat) -> Nat;
+    logic fn inside(i: Nat, h: @(i < N)) -> @(Self::start(i) < N);    // accept
+}
+```
