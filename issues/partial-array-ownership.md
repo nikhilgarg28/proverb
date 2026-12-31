@@ -1,67 +1,41 @@
-# How should Core build and consume owned arrays of partial values?
+# May the standard library consume an array proved to contain only empty slots?
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** repeated calls at a const parameter length and cleanup of materialized arrays of non-Discard partial values
-- **Rules:** `partial.slot.repeat`, `partial.drop`, `mem.inline.forget`, `core.syntax.statements`, `core.check.move`, `core.ctx.drop`
+- **Blocks:** cleanup of owned arrays of non-Discard slots after the last payload is taken
+- **Rules:** `partial.slot.repeat`, `partial.drop`, `partial.finish`, `partial.slot.convert`, `mem.inline.forget`, `mod.std.trusted`
 
 ## Question
 
-Which checked operations should represent these two parts of RFC 0216?
-The source results are decided. A call of `T::uninit()` runs once per
-element, even when its result is Copy. An owned array can end given a
-fact for every element. The missing choice is what Core accepts.
+May std provide a trusted `forget_empty` that consumes an owned array of
+slots when a proof establishes that every slot is `Uninit`? The operation
+would emit no code. The [provisional rules](provisional-rules.md) include
+`mem.inline.forget`. The [RFC 0216 decision](../design/decisions/rfc-0216-accepted.md)
+authorizes `slot_image` for conversions only.
 
-```proverb-loose
-use std::partial::{Partible, Partial, Slot};
+## What the accepted rules already cover
 
-fn build<T: Partible, const N: usize>() -> [Partial<T>; N] {
-    [T::uninit(); N]
-}
+Both loops can use ordinary library code. Neither requires a new Core rule.
 
-fn end<T: ?Discard, const N: usize>(a: [Slot<T>; N])
-    needs(@(forall |i: Nat| i < N ==> a[i] === Slot::Uninit))
-{}
-```
-
-The chapter 13 array literal has a known number of operands. A repeat
-takes **one operand**, evaluated before the repeat. Even for Copy, one
-call is wrong at zero and in general at lengths greater than one. RFC
-0222 covers fieldless constructors. It cannot evaluate a call per index.
-
-A move from an element is forbidden. Replacing an element could extract
-a payload, but leaves an array to consume. Whole-value drop has no
-argument for the all-elements proof. The source operation
-`mem.inline.forget` has no corresponding rule in this Core. For an
-array with destructors the checker must also establish which code runs
-at each index. An erased disjunction cannot tell an untagged union which
-destructor to run.
+* For `[T::uninit(); N]`, start with `[Slot::Uninit; N]` of type
+  `[Slot<Partial<T>>; N]` under RFC 0222. Call `T::uninit()` once per
+  element and write its result into that slot. At length zero there
+  are no calls. Finish the full array under RFC 0216 using the
+  conversions from [#994](https://github.com/nikhilgarg28/proverb/pull/994).
+* To consume an owned array, use the reverse conversion to view its
+  elements as full slots when necessary. Take each known payload,
+  leave an empty slot and end the payload by its own rules. The wrapper
+  supplies an empty replacement even for handwritten partial types.
+  At the end the array itself is still owned.
 
 ## Options
 
-1. Add checked array construction and consumption forms. Check an element
-   body once with a bounded index and, on consumption, the element and
-   its fact. Transfer ownership exactly once per index. Allow empty
-   construction and cleanup to erase when the bodies do nothing.
-   This extends Core and needs a model and a trust review.
-2. Specify narrower primitives for these two operations. A builder calls
-   an eligible zero-argument initializer N times, and a forget operation
-   consumes recursively empty arrays given the uniform proof. Nonempty
-   arrays would still need a checked loop to replace and drop each live
-   element, and a proof that the result is empty. This needs authority for
-   the primitives and an account of handwritten partial types without an
-   empty replacement.
-3. Keep the current Core. At a literal length elaboration can write each
-   call separately and keep elements separate when the array has no
-   other use. That cannot implement the two signatures above. This
-   leaves accepted programs unsupported and costs grow with the length.
-
-The [RFC 0216 decision](../design/decisions/rfc-0216-accepted.md)
-authorizes `slot_image` for conversion. It does not authorize either
-primitive. None of the options changes the [slot and grant
-representation](../design/decisions/slot-union-and-grant.md). Adding a
-run-time tag or silently treating a union with a destructor as plain
-would conflict with those requirements.
+1. Authorize the trusted function. Core checks the call and the proof
+   for every element as for any other function. The trust record and
+   Lean model must account for why the empty array owns no payload.
+2. Withhold that authority. The loops can still fill or drain borrowed
+   storage, but ending an owned non-Discard array after draining it
+   remains blocked.
 
 ## Log
 
@@ -70,3 +44,13 @@ would conflict with those requirements.
 Raised while implementing the two operations separately from #994.
 See also [fieldless repeats](empty-slot-repeat-core.md) and
 [array checking](partial-array-checking.md).
+
+### 2026-12-31, PR #1168
+
+The [RFC author's answer](https://github.com/nikhilgarg28/proverb/pull/1168#issuecomment-8251187033)
+settled construction and extraction using the existing rules. Only the
+authority to consume the empty array remains with Nikhil. A
+[follow-up example](https://github.com/nikhilgarg28/proverb/pull/1168#issuecomment-8253002822)
+proved fill and drain on a borrowed slice using snapshot facts and
+`modified_at` on #1156. It used a local slot and a concrete payload.
+It did not exercise the conversions or consume the array.
