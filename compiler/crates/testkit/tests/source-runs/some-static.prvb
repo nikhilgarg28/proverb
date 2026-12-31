@@ -1,0 +1,25 @@
+//~ exit 42
+trait Show {
+    fn show(&self) -> u32;
+}
+
+struct Num { n: u32 }
+
+impl Show for Num {
+    fn show(&self) -> u32 { self.n }
+}
+
+fn read(x: Some<|S: Show| -> S>) -> u32 {
+    x.show()
+}
+
+fn hidden() -> Some<|S: Show| -> S> {
+    Num { n: 42 }
+}
+
+fn main() -> u32 {
+    let f: fn(Num) -> u32 = read;
+    if f(Num { n: 17 }) != 17 { return 1; }
+    let a: Some<|T: Show| -> T> = hidden();
+    if a.show() == 42 && read(hidden()) == 42 { hidden().show() } else { 0 }
+}
