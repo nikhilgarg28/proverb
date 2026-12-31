@@ -6387,6 +6387,9 @@ partial def unifyTy (vars : List String) (σ : Meet) (a b : Ty) : Option Meet :=
   | .named n ps _ _, .named m Ts _ _ => if n == m then unifyTys vars σ ps Ts else none
   | .fnPtr ms ps r, .fnPtr ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
   | .externFn ms ps r, .externFn ns Ts R => if ms == ns then unifyTys vars σ (r :: ps) (R :: Ts) else none
+  -- an associated type of a hidden type, compared as it is written: right as
+  -- long as the body of an `Any` is normalized without its binders in scope,
+  -- since a bound such as `S: Tr<Out = bool>` would give it a value there
   | .assoc I N ps _ _, .assoc J M Ts _ _ => if I == J && N == M then unifyTys vars σ ps Ts else none
   -- the names of the binders are no parameters, so they are one only as
   -- they are written

@@ -189,6 +189,10 @@ impl Unifier<'_> {
                 self.ty(s, r, q)?;
                 self.tys(s, ps, ts)
             }
+            // Only an associated type of a hidden type is left here. It is
+            // compared as it is written, which is right as long as the body of
+            // an `Any` is normalized without its binders in scope: with them,
+            // a bound such as `S: Tr<Out = bool>` would give it a value.
             (
                 Ty::Assoc {
                     r#trait: i,
