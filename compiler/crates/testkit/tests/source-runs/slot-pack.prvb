@@ -1,0 +1,13 @@
+//~ exit 42
+use std::heap::Slot;
+
+struct Pack<T> { n: u32, a: [Slot<T>; 4] }
+
+fn build<T>() -> Pack<T> {
+    Pack { n: 42, a: [Slot::Uninit; 4] }
+}
+
+fn main() -> u32 {
+    let Pack { n, a: _a } = build<u32>();
+    n
+}
