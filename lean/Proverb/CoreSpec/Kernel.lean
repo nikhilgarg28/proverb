@@ -1353,9 +1353,9 @@ end
 /-- A constant at its arguments, without the evidence and the logical
 arguments in them. Neither exists at run time, so one value serves them all. -/
 def constKey : ConstAt KTm KTy → String
-  | .mk g Ts _ =>
-    let bare (T : Ty) : Ty := T.mapAt (fun _ _ => .bound 0) (fun _ A => A) 0 fun _ e => e
-    String.intercalate " " (keyName g :: Ts.map fun T => tyKey (bare T))
+  | .mk g Ts _ => String.intercalate " " (keyName g :: Ts.map bareKey)
+where
+  bareKey (T : Ty) : String := tyKey (T.mapAt (fun _ _ => .bound 0) (fun _ A => A) 0 fun _ e => e)
 
 /-- Every logical argument in a type, outside its evidence. -/
 partial def logicalArgs : Ty → List KTm
@@ -1802,12 +1802,14 @@ structure Reached where
 
 /-- A constant as a const argument may name it (`core.syntax.const.arg`): its
 type, and its snapshot over the logical variables of its parameters. That of
-a trait's constant reads the dictionary of `Self`. -/
+a trait's constant reads the dictionary of `Self`. `fn` is the runtime
+function that computes it, and promises that its result is this one. -/
 structure ConstDecl where
   name : String
   typeParams : List TyParam := []
   type : Ty
   value : KTm
+  fn : String := ""
   deriving Inhabited
 
 /-- The value of a constant at arguments that name no parameter, as the
@@ -7519,6 +7521,13 @@ def Program.constantsOk (P : Program) : Chk Unit := do
       bad "the type of the constant may not be a const parameter's"
     let under := { P with scope := d.typeParams }
     if let .error why := Kernel.check under [] d.value (.ty (image under d.type)) then bad why
+    let some sig := P.fnSig d.fn | bad "no function computes the constant"
+    unless sig.typeParams == d.typeParams && sig.generic.isEmpty && sig.params.isEmpty && sig.needs.isEmpty
+        && !sig.erased && sig.intrinsic.isNone && (P.bodyOf d.fn).isSome && sig.ret == .owned d.type do
+      bad "the function that computes the constant doesn't have its type"
+    let promise := eq (image under d.type) (.var sig.result) d.value
+    unless sig.gives.any fun g => g.2 == .ty promise do
+      bad "the function that computes the constant doesn't promise its value"
 
 /-- Each value in the table is that of its constant at arguments that are
 known, by computation in the kernel (`core.check.const.value`). The logical

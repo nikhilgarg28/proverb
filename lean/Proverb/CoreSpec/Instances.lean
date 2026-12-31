@@ -502,11 +502,4 @@ end
 
 end Instances
 
-/-- What chapter 13 and `gen.recursion` ask of a whole program: a body is
-checked at unknown types once, and the instances it needs are followed from
-there. -/
-def Program.checkWhole (P : Program) : Chk Unit := do
-  P.check
-  Instances.checkAt P
-
 end Proverb.CoreSpec.Kernel
