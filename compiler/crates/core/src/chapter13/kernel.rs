@@ -163,6 +163,21 @@ impl Inst {
 /// The type parameters a trait's member signatures are written over:
 /// `Self`, bounded by the trait at its own parameters, then those
 /// parameters (`Kernel.TraitDecl.lead`).
+/// A trait's interface at these arguments (`applyInterface`). One of them
+/// that proofs can't describe, as a function's model type, is put in place of
+/// its parameter: it is then nowhere in the type unless some law speaks about
+/// it, and a type that holds it is refused.
+pub(super) fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> Tm {
+    if !(args.iter()).any(|a| super::terms::any_unrepresented(st, *a)) {
+        return apps(st, interface, args);
+    }
+    args.into_iter()
+        .fold(interface, |f, a| match st.tm_view(f) {
+            View::Lam { body, .. } => super::terms::instantiate(st, body, a),
+            _ => mk::app(st, f, a),
+        })
+}
+
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
 /// of the trait's arguments and of its associated types, then the
@@ -176,11 +191,8 @@ pub fn dict_ty(
     assocs: Vec<Tm>,
     dicts: Vec<Tm>,
 ) -> Tm {
-    apps(
-        st,
-        t.interface,
-        std::iter::once(me).chain(args).chain(assocs).chain(dicts),
-    )
+    let all = std::iter::once(me).chain(args).chain(assocs).chain(dicts);
+    apply_interface(st, t.interface, all.collect())
 }
 
 /// The supertraits whose dictionaries `t`'s interface takes, at the
@@ -5527,8 +5539,13 @@ impl<'p> Kernel<'p> {
             phantom: false,
             maybe_foreign: false,
         };
-        let others = self.scope.iter().filter(|p| p.name != opened.name);
-        self.scoped(std::iter::once(&opened).chain(others).cloned().collect())
+        // in its own place: the scope's order numbers its level variables
+        let mut scope = self.scope.to_vec();
+        match scope.iter_mut().find(|p| p.name == opened.name) {
+            Some(p) => *p = opened.clone(),
+            None => scope.push(opened.clone()),
+        }
+        self.scoped(scope)
             .find_scope_context(st, std::slice::from_ref(&opened))
             .0
     }
@@ -7228,11 +7245,9 @@ impl<'p> Kernel<'p> {
 
     /// The model type of a type argument, as a term; a type whose
     /// declaration names no model, or that holds one, is seen by its
-    /// snapshot type. One that has neither at any arguments, such as a
-    /// function, is seen by a stand-in: no proposition speaks about a value
-    /// of it (`modelOrStandIn`). One that may have them once the type
-    /// parameters it names are known has no model type yet: a stand-in for
-    /// it would let a law about another type count for this one.
+    /// snapshot type. One that has neither, as a function has, gives a term
+    /// that the kernel refuses: no type may stand in for it, since a law
+    /// about the other type would count for this one (`Kernel.modelImage`).
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_image_within(st, &Within::TOP, t)
     }
@@ -7240,46 +7255,7 @@ impl<'p> Kernel<'p> {
     fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
         match self.model_within(st, at, t) {
             Some(m) => m,
-            None => match self.shape_within(st, at, t) {
-                Some(s) => s.as_type(st),
-                None if self.may_gain_model(st, at, t) => {
-                    mk::unrepresented(st, "the model type of an associated type")
-                }
-                None => c(st, "Nat", &[]),
-            },
-        }
-    }
-
-    /// Whether `t`, which has no model and no snapshot type here, may have
-    /// one at the types its parameters stand for (`mayGainModel`).
-    fn may_gain_model(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> bool {
-        let t = self.norm_ty(st, t);
-        self.has_unnamed_assoc(st, at, &t)
-    }
-
-    /// Whether some part of `t` is an associated type that has no snapshot
-    /// type here: one of a type out of scope, or of another associated type
-    /// (`Ty.hasUnnamedAssoc`).
-    fn has_unnamed_assoc(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> bool {
-        let mut any = |ts: &[Ty]| ts.iter().any(|t| self.has_unnamed_assoc(st, at, t));
-        match t {
-            Ty::Assoc { args, .. } => any(args) || self.shape_within(st, at, t).is_none(),
-            Ty::Ptr { target: t }
-            | Ty::Static { target: t }
-            | Ty::Slice { elem: t }
-            | Ty::Array { elem: t, .. } => self.has_unnamed_assoc(st, at, t),
-            Ty::Tuple { elems, .. } => any(elems),
-            Ty::Named { args, .. } => any(args),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
-                any(params) || self.has_unnamed_assoc(st, at, ret)
-            }
-            Ty::Any { binders, body, .. } => {
-                binders
-                    .iter()
-                    .any(|b| b.0.iter().any(|(_, args)| any(args)))
-                    || self.has_unnamed_assoc(st, at, body)
-            }
-            _ => false,
+            None => self.image_within(st, at, t),
         }
     }
 
@@ -8017,7 +7993,7 @@ impl<'p> Kernel<'p> {
             } else {
                 t.interface
             };
-            let ty = apps(st, interface, models.into_iter().chain(supers));
+            let ty = apply_interface(st, interface, models.into_iter().chain(supers).collect());
             out.push((name, LogicalTy::Ty { r#type: ty }));
         }
         (out, 2 * vars.len() as u32)

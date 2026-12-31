@@ -422,8 +422,7 @@ def genericImplCases : List TraitCase :=
       (v "U::Flag") star "core.check.trait" ]
 
 /-- A type that proofs can't describe, such as a function, may implement a
-trait (`core.check.trait`): the trait's interface takes a stand-in
-for it. -/
+trait whose laws don't speak about it (`core.check.trait`). -/
 def standInCases : List TraitCase :=
   let fnTy : Ty := .fnPtr [.val] [.bool] .bool
   let case_ (name : String) (ty : Ty) : TraitCase :=
@@ -446,6 +445,67 @@ def oneTrait : TraitDecl :=
 def farTrait : TraitDecl :=
   { name := "Far", interface := .lam (.sort 1) (.lam (.sort 1) boolTy), assocs := ["Next"]
     assocBounds := [("Next", { trait := "Src" })] }
+
+/-- `trait Made<M> { logic fn it() -> ModelOf<M>; }`: a value of `M`'s model. -/
+def madeTrait : TraitDecl :=
+  { name := "Made", params := ["M"], interface := .lam (.sort 1) (.lam (.sort 1) (.bound 0)) }
+
+/-- No type stands in for one that proofs can't describe (`core.check.trait`).
+`fn made<T, C: Made<(T, No)>>() gives(ModelOf<(T, No)>) { C::it() }`, where
+`No` is a number with a proof of `0 === 1`, is right, and `main` takes the `No`
+out of what it gives. Nothing is of that model type. An implementation of
+`Made<(A, No)>` that gives the number `0` must be refused at every `A`, also at
+a function, which has no model type, and at a type nested too deep to be read.
+`depth` is that of the type that `made` names, around `T`. -/
+def noStandInCases : List TraitCase :=
+  let no : KTm := apps (c "PSigma" [1, 0]) [c "Nat", .lam (c "Nat") (apps (c "Eq" [1]) [c "Nat", .nat 0, .nat 1])]
+  let deep (n : Nat) (T : Ty) : Ty := n.repeat .static T
+  let ofBoth (T : Ty) : Ty := .tuple [T, .logical (.ty no) .plain] []
+  let case_ (name : String) (depth : Nat) (A : Ty) : TraitCase :=
+    let made (T : Ty) : Ty := deep depth (ofBoth T)
+    let given : KTy := .ty (.shapeTy (.record "()" (.ofList [("0", .scalar (.var (modelName "T"))), ("1", .scalar no)])))
+    { name, traits := [madeTrait]
+      impls := [flagImpl, { name := "made", ty := pair, trait := "Made", args := [made A], witness := .nat 0, members := [] }]
+      fns := [("pair_get", pairGetSig),
+        ("made", { typeParams := [{ name := "T" }, { name := "C", bounds := [{ trait := "Made", args := [made (.param "T")] }] }]
+                   ret := .owned .bool, gives := [("pf", given)] })]
+      bodies := [("pair_get", pairGetBody), ("made", .ret (.const (.bool true)) [.term (v "C::Made")])]
+      sig := { ret := .owned .bool, gives := [("pf", .ty no)] }
+      body := .var "r" .bool
+        (.assign (loc "r") (.call { callee := .fn "made", types := [A, pair], evidence := [.impl "made" [] [] []] } [] [] ["pf"] [])
+          (.ret (.copy (loc "r")) [.term (.field (v "pf") "1")]))
+      expect := "core.check.trait" }
+  [ case_ "a law about a tuple that holds a number is not a law about numbers" 0 u8,
+    case_ "a law about a tuple that holds a function is not a law about numbers" 0 (.fnPtr [.val] [.bool] .bool),
+    case_ "a law about a deeply nested type is not a law about numbers" 40 (deep 40 (.tuple [])) ]
+
+/-- A function has no model type, so an implementation for one gives a
+trait's interface at any type, as long as the interface says nothing about
+that parameter (`core.check.trait`). `Sized<M>` holds a number, `Holds<M>` a
+value of `M`, and `Over<M>` holds one of the two. -/
+def idleParameterCases : List TraitCase :=
+  let fnTy : Ty := .fnPtr [.val] [.bool] .bool
+  let decl (name : String) (field : ProofKernel.Term) : ProofKernel.Inductive :=
+    { name, params := 1, type := .pi (.sort 1) (.sort 1)
+      ctors := [{ name := s!"{name}.mk", type := .pi (.sort 1) (.pi field (.app (.constant name []) (.bound 1))) }] }
+  let at0 (name : String) : ProofKernel.Term := .app (.constant name []) (.bound 0)
+  let sized := decl "Sized" (.constant "Nat" [])
+  let holds := decl "Holds" (.bound 0)
+  let value (name : String) : KTm := apps (c s!"{name}.mk") [c "Nat", .nat 0]
+  let case_ (name : String) (inductives : List ProofKernel.Inductive) (interface : String) (witness : KTm)
+      (expect : String) : TraitCase :=
+    { name, inductives
+      traits := [{ name := "Told", interface := .lam (.sort 1) (.app (c interface) (.bound 0)) }]
+      impls := [flagImpl, { name := "told", ty := fnTy, trait := "Told", witness, members := [] }]
+      fns := [("pair_get", pairGetSig)], bodies := [("pair_get", pairGetBody)]
+      sig := { ret := .owned .bool }, body := retBool true, expect }
+  let over (inner : String) : KTm := apps (c "Over.mk") [c "Nat", value inner]
+  [ case_ "an implementation for a function of a trait whose laws are not about it" [sized] "Sized" (value "Sized") "ok",
+    case_ "an implementation for a function of a trait whose supertrait's laws are not about it"
+      [sized, decl "Over" (at0 "Sized")] "Over" (over "Sized") "ok",
+    case_ "a law about a function is not a law about numbers" [holds] "Holds" (value "Holds") "core.check.trait",
+    case_ "a supertrait's law about a function is not a law about numbers"
+      [holds, decl "Over" (at0 "Holds")] "Over" (over "Holds") "core.check.trait" ]
 
 /-- A law of a bound is about the type that the bound names, also where the
 body can't tell which type that is (`core.check.trait`, `core.any.open`).
@@ -1985,7 +2045,7 @@ def tupleModel (a : KTm) : KTm :=
 def tupleSnapshot (a : KTm) : KTm :=
   .record (positional "()" [.scalar (intTy 8 false), .scalar boolTy]) (.ofList [a, c "Bool.true"])
 
-def traitCases : List TraitCase := openedBoundCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
+def traitCases : List TraitCase := openedBoundCases ++ noStandInCases ++ idleParameterCases ++ proofFieldModelCases ++ nestedProofModelCases ++ keptModelCases ++ heldOwnCases ++ flipCases ++ ownModelCases ++ [
   nestedTupleModelField,
   tupleModelField (c "Nat") "ok" "a field of a tuple's model is its component's model",
   tupleModelField (intTy 8 false) "core.check.join"

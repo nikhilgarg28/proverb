@@ -1231,9 +1231,13 @@ entries before it, so an implementation may state its contract with logic
 fns unfolded ([gen.trait.contract](07-generics.md)). An associated type whose
 receiver is another associated type (`<<a as I>::N as J>::M`) has no such
 variables, so nothing is known of its model: a bound or a proof that names
-that model is not in the kernel's logic, and no proof uses it. Only a type
-that has no model at any arguments, such as a function, may stand in an
-interface's arguments without one. A bound
+that model is not in the kernel's logic, and no proof uses it. The same goes
+for every other type whose model type the core doesn't have, such as a
+function or a tuple that holds one: no other type stands in for it. Such a
+type may implement a trait or be a trait's argument as long as the interface
+says nothing about it: where a parameter of an inductive type is nowhere in the
+types of that type and its constructors, but as such a parameter, any type may
+be the argument. A bound
 brings a variable of the interface at the bounded parameter, and an
 implementation gives a witness, which is checked to have the interface at
 its receiver, arguments and associated types. A generic implementation's
