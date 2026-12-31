@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom)]\nstruct Book { _seal: () }\nimpl Fungible for Book {\n    logic fn same(a: Snap<Self>, b: Snap<Self>) -> @(a === b) { _ }\n}\n\nfn write() needs(&mut Book) {}\n\nfn both() needs(first: &mut Book, second: &mut Book) {\n    let held = &mut second;\n    write();     // takes `first`: `second` is held\n}\n"
+    "app/main.prvb": "use std::perm::Fungible;\n\n#[derive(Phantom)]\nstruct Book { _seal: () }\nimpl Fungible for Book {\n    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) { _ }\n}\n\nfn write() needs(&mut Book) {}\n\nfn both() needs(first: &mut Book, second: &mut Book) {\n    let held = &mut second;\n    write();     // takes `first`: `second` is held\n}\n"
   }
 }
