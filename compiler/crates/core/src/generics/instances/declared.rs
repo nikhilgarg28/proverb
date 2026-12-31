@@ -3,8 +3,8 @@
 use super::Follow;
 use super::types::{Head, Id, List, NONE, Sym, Types};
 use crate::chapter13::{
-    self as c, AnyBinder, BinderMarks, Callee, Intrinsic, Len, Name, Operand, RVal, Stmt, Ty,
-    TyParam, ValueArg, any::datum_key, erase,
+    self as c, AnyBinder, BinderMarks, Callee, ConstAt, Intrinsic, Len, Name, Operand, RVal, Stmt,
+    Ty, TyParam, ValueArg, any::datum_key, erase,
 };
 use crate::intern::FxSet;
 use std::sync::Arc;
@@ -161,6 +161,39 @@ impl<'p> Follow<'p> {
         self.kept.types.leaf(head)
     }
 
+    /// The value that the program's table has for a constant.
+    pub(super) fn know(&mut self, v: &c::ConstValue) {
+        let none = Names(vec![]);
+        let at = self.constant(&v.r#const, &none);
+        let value = match &v.value {
+            c::Datum::Const {
+                c: c::Const::Int {
+                    value, size: true, ..
+                },
+            } => Head::Const(value.magnitude() as u64),
+            d => Head::Leaf(self.kept.types.sym(&datum_key(d))),
+        };
+        let value = self.kept.types.leaf(value);
+        let at = self.kept.types.node(at);
+        if let Head::Constant(k) = at.head {
+            self.kept.values.insert((k, at.parts), value);
+        }
+    }
+
+    fn constant(&mut self, k: &ConstAt, names: &Names<'_>) -> Id {
+        let name = self.kept.types.sym(&k.name);
+        let args = self.list(&k.args, names);
+        self.kept.types.make(Head::Constant(name), args)
+    }
+
+    fn length(&mut self, n: &Len, names: &Names<'_>) -> Id {
+        match n {
+            Len::Lit { n } => self.kept.types.leaf(Head::Const(*n)),
+            Len::Param { name } => self.parameter(name, names),
+            Len::Named { at } => self.constant(at, names),
+        }
+    }
+
     fn ty(&mut self, t: &Ty, names: &Names<'_>) -> Id {
         let types = &mut self.kept.types;
         let leaf = |types: &mut Types, name: &str| {
@@ -184,18 +217,20 @@ impl<'p> Follow<'p> {
             Ty::Char => return leaf(types, "char"),
             Ty::Str => return leaf(types, STR),
             Ty::Never => return leaf(types, NEVER),
+            Ty::Logical { form, .. } if self.logical => {
+                let mut named = vec![];
+                form.each(&mut |t| named.push(t));
+                let parts: Vec<Id> = named.iter().map(|t| self.ty(t, names)).collect();
+                (Head::Logical, self.kept.types.list(&parts))
+            }
             Ty::Logical { .. } => return leaf(types, "logical"),
-            Ty::Param { name }
-            | Ty::Const {
-                arg: Len::Param { name },
-            } => return self.parameter(name, names),
-            Ty::Const {
-                arg: Len::Lit { n },
-            } => return types.leaf(Head::Const(*n)),
+            Ty::Param { name } => return self.parameter(name, names),
+            Ty::Const { arg } => return self.length(arg, names),
             Ty::Value { arg, .. } => {
                 return match &**arg {
                     ValueArg::Param { name } => self.parameter(name, names),
                     ValueArg::Data { d } => leaf(types, &datum_key(d)),
+                    ValueArg::Named { at } => self.constant(at, names),
                 };
             }
             Ty::Named { name, args, .. } => {
@@ -214,10 +249,7 @@ impl<'p> Follow<'p> {
             }
             Ty::Array { elem, len } => {
                 let elem = self.ty(elem, names);
-                let len = match len {
-                    Len::Lit { n } => self.kept.types.leaf(Head::Const(*n)),
-                    Len::Param { name } => self.parameter(name, names),
-                };
+                let len = self.length(len, names);
                 (Head::Array, self.kept.types.list(&[elem, len]))
             }
             Ty::Slice { elem } => {
@@ -491,6 +523,44 @@ impl<'p> Follow<'p> {
                 (self.kept.types.sym(m), f)
             })
             .collect()
+    }
+
+    /// A constant that names no type parameter.
+    pub(super) fn known_constant(&mut self, k: &ConstAt) -> Id {
+        self.constant(k, &Names(vec![]))
+    }
+
+    /// The type parameters of a declaration.
+    pub(super) fn declared_params(&mut self, params: &[TyParam]) -> Params {
+        self.params(params, &Names::of(params))
+    }
+
+    /// The type `t` over the type parameters `names`.
+    pub(super) fn over_names(&mut self, t: &Ty, names: &[&str]) -> Id {
+        self.ty(t, &Names(names.to_vec()))
+    }
+
+    /// The types and constants that the size of a declared type depends on,
+    /// over its type parameters.
+    pub(super) fn inline(&mut self, d: Declaration<'p>) -> Vec<Id> {
+        let (params, mut types): (_, Vec<&Ty>) = match d {
+            Declaration::Struct(d) => (&d.type_params, d.fields.iter().map(|f| &f.1).collect()),
+            Declaration::Enum(d) => (
+                &d.type_params,
+                d.variants.iter().flat_map(|v| &v.1).collect(),
+            ),
+        };
+        if let Declaration::Enum(d) = d {
+            types.extend(&d.tag);
+        }
+        let names = Names::of(params);
+        let mut out: Vec<Id> = types.into_iter().map(|t| self.ty(t, &names)).collect();
+        if let Declaration::Struct(d) = d
+            && let Some(align) = &d.align
+        {
+            out.push(self.length(align, &names));
+        }
+        out
     }
 
     /// The type `t` of a declaration with the type parameters `params`.

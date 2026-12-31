@@ -31,6 +31,7 @@ use std::sync::Arc;
 type TT = super::TmTree;
 use super::kernel::{EnumAt, Inst, Kernel, Lookups, covers, field_name, final_name, lookup};
 use super::lookup::declared;
+use super::named::ConstTerms;
 use super::names;
 use super::naming::{Naming, Row, Table};
 use super::retyped::{Retyped, Revision};
@@ -2021,7 +2022,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CtxUnsized,
                     "an unsized value is not an operand"
                 );
-                let v = super::values::value_term(self.st, ty, arg);
+                let v = self.k.value_term(self.st, ty, arg);
                 let of = k.snap(self.st, ty);
                 need!(
                     k.has_type(self.st, &s.logic, &v, &of),
@@ -9279,6 +9280,8 @@ impl Snapshot {
             during_trait: p.during_trait.clone(),
             during_trait_mut: p.during_trait_mut.clone(),
             one_thread: p.one_thread.clone(),
+            constants: p.constants.clone(),
+            const_values: p.const_values.clone(),
         };
         let bodies = p.bodies.shared_after(prefix);
         let bodies = bodies.map(|body| (body.name().to_owned(), body)).collect();
@@ -9341,6 +9344,8 @@ impl Snapshot {
                 during_trait_mut,
                 open,
                 one_thread,
+                constants,
+                const_values,
             )
         });
         if !same {
@@ -9738,11 +9743,8 @@ fn declaration_checks(
     library: Option<&super::kernel::LibraryKernel>,
 ) -> Chk<usize> {
     let p = k.program;
-    // termination by form (RFC 0044) and finite types (RFC 0045)
-    match library {
-        Some(lib) => lib.founded_ok(st, p)?,
-        None => super::founded::founded_ok(st, p)?,
-    }
+    super::named::constants_ok(k, st, library.is_some())?;
+    // finite types (RFC 0045)
     super::founded::finite_ok(p)?;
     {
         // The library's declarations were checked when it was stored, and a
@@ -9784,6 +9786,7 @@ fn declaration_checks(
             signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }
+    super::named::values_ok(k, st, library.is_some())?;
     bound_ok(p)?;
     copy_decls_ok(st, p, k.functions())?;
     p.structs
@@ -10747,6 +10750,12 @@ fn check_program_bodies(
     }
     let index = function_bodies(p, base)?;
     names::none_reserved(&index.functions, p, base, threads)?;
+    // Termination by form (RFC 0044): what follows computes with associated
+    // types.
+    match library {
+        Some(lib) => lib.founded_ok(st, p)?,
+        None => super::founded::founded_ok(st, p)?,
+    }
     super::consts::consts_ok(st, p, base)?;
     check_named(
         st, p, base, index, filling, library, threads, session, kept_logic,

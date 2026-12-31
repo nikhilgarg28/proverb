@@ -3,7 +3,7 @@
 //! program's types have as arguments, their terms, and which are well formed.
 
 use super::any::{datum_key, ty_key};
-use super::kernel::{Kernel, const_var_terms, int_const, lead_at, lower_closed_at};
+use super::kernel::{Kernel, int_const, lead_at, lower_closed_at};
 use super::lookup::declared;
 use super::naming::Table;
 use super::terms::mk;
@@ -17,14 +17,9 @@ pub fn value_name(st: &Store, t: &Ty, d: &Datum) -> String {
     format!("Value#(value {} {})", ty_key(st, t), datum_key(d))
 }
 
-/// The snapshot of an argument for a const parameter of the type `t`: a
-/// parameter's is a variable, a scalar is written out, and any other value
-/// is its constant (`Kernel.valueTerm`).
-pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
-    let d = match a {
-        ValueArg::Param { name } => return mk::var(st, name),
-        ValueArg::Data { d } => d,
-    };
+/// The snapshot of the value `d` of the type `t` as an argument: a scalar is
+/// written out, and any other value is its constant (`Kernel.valueTerm`).
+pub(super) fn datum_term(st: &mut Store, t: &Ty, d: &Datum) -> Tm {
     if let Datum::Const { c } = d {
         match c {
             Const::Int {
@@ -46,26 +41,16 @@ pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
     mk::c(st, &name, &[])
 }
 
-/// What the argument `t` puts for the variables of the const parameter `a`
-/// at the pointer width `width`, or none where `t` is a type
-/// (`Kernel.argTerms`).
-pub(super) fn arg_terms(st: &mut Store, width: u32, a: &str, t: &Ty) -> Option<Vec<(String, Tm)>> {
-    match t {
-        Ty::Const { arg } => Some(const_var_terms(st, width, a, arg).into()),
-        Ty::Value { r#type, arg } => Some(vec![(a.to_string(), value_term(st, r#type, arg))]),
-        _ => None,
-    }
-}
-
 /// The values other than scalars that a type has as arguments, those in
 /// their types before them (`Kernel.valuesIn`).
 pub fn values_in<'t>(t: &'t Ty, out: &mut Vec<(&'t Ty, &'t Datum)>) {
     let all = |ts: &'t [Ty], out: &mut Vec<_>| ts.iter().for_each(|t| values_in(t, out));
+    all(super::const_types(t), out);
     match t {
         Ty::Value { r#type, arg } => {
             values_in(r#type, out);
             match &**arg {
-                ValueArg::Param { .. } => {}
+                ValueArg::Param { .. } | ValueArg::Named { .. } => {}
                 ValueArg::Data {
                     d: Datum::Const { .. },
                 } => {}
@@ -110,6 +95,7 @@ fn param_names<'t>(params: &'t [TyParam], out: &mut Vec<&'t str>) {
 /// arguments for const parameters (`Kernel.namesIn`).
 pub(super) fn names_in<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
     let all = |ts: &'t [Ty], out: &mut Vec<_>| ts.iter().for_each(|t| names_in(t, out));
+    all(super::const_types(t), out);
     match t {
         Ty::Named { name, args, .. }
         | Ty::Assoc {

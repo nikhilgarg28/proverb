@@ -207,22 +207,63 @@ pub enum Mode {
 }
 
 /// A const argument (`core.syntax.const`), which is also what the length of
-/// an array type is: a number, or a const parameter by its name. A const
-/// parameter of another type takes a [`ValueArg`].
+/// an array type is: a number, a const parameter by its name, or a constant
+/// that names a generic parameter. A const parameter of another type takes a
+/// [`ValueArg`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Len {
-    Lit { n: u64 },
-    Param { name: Name },
+    Lit {
+        n: u64,
+    },
+    Param {
+        name: Name,
+    },
+    Named {
+        #[serde(rename = "const")]
+        at: std::sync::Arc<ConstAt>,
+    },
 }
 
 /// An argument for a const parameter of another type than `usize`
-/// (`core.syntax.const.arg`): a value, or a const parameter by its name.
+/// (`core.syntax.const.arg`): a value, a const parameter by its name, or a
+/// constant that names a generic parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ValueArg {
-    Data { d: Datum },
-    Param { name: Name },
+    Data {
+        d: Datum,
+    },
+    Param {
+        name: Name,
+    },
+    Named {
+        #[serde(rename = "const")]
+        at: std::sync::Arc<ConstAt>,
+    },
+}
+
+/// A constant by its declaration's name, at its arguments, a trait's with
+/// the receiver first, with the evidence of the bounds of its parameters
+/// (`core.syntax.const.arg`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConstAt {
+    pub name: Name,
+    pub args: List<Ty>,
+    #[serde(default, skip_serializing_if = "Evidence::omit")]
+    pub evidence: Evidence,
+}
+
+impl ConstAt {
+    /// The constant at other arguments, with the same evidence.
+    pub fn with_args(&self, args: Vec<Ty>) -> ConstAt {
+        ConstAt {
+            name: self.name,
+            args: args.into(),
+            evidence: self.evidence.clone(),
+        }
+    }
 }
 
 impl ValueArg {
@@ -230,13 +271,39 @@ impl ValueArg {
     pub fn param(&self) -> Option<&str> {
         match self {
             ValueArg::Param { name } => Some(name),
-            ValueArg::Data { .. } => None,
+            ValueArg::Data { .. } | ValueArg::Named { .. } => None,
         }
     }
 
-    /// This argument of the type `ty` with const parameters replaced
-    /// (`ValueArg.subst`).
-    pub fn subst(self: &std::sync::Arc<Self>, ty: &Ty, types: &[(Name, Ty)]) -> Ty {
+    /// The constant it is.
+    pub fn constant(&self) -> Option<&ConstAt> {
+        match self {
+            ValueArg::Named { at } => Some(at),
+            ValueArg::Data { .. } | ValueArg::Param { .. } => None,
+        }
+    }
+
+    /// This argument with `f` applied to the constant that it is.
+    pub fn map(
+        self: &std::sync::Arc<Self>,
+        f: impl FnOnce(&ConstAt) -> ConstAt,
+    ) -> std::sync::Arc<Self> {
+        match self.constant() {
+            None => self.clone(),
+            Some(k) => std::sync::Arc::new(ValueArg::Named {
+                at: std::sync::Arc::new(f(k)),
+            }),
+        }
+    }
+
+    /// This argument of the type `ty` with const parameters replaced, and
+    /// the constant that it is by `f` (`ValueArg.subst`).
+    pub fn subst(
+        self: &std::sync::Arc<Self>,
+        ty: &Ty,
+        types: &[(Name, Ty)],
+        f: impl FnOnce(&ConstAt) -> ConstAt,
+    ) -> Ty {
         if let ValueArg::Param { name } = &**self
             && let Some((_, t @ Ty::Value { .. })) = types.iter().find(|(a, _)| a == name)
         {
@@ -244,30 +311,67 @@ impl ValueArg {
         }
         Ty::Value {
             r#type: Box::new(ty.clone()),
-            arg: self.clone(),
+            arg: self.map(f),
         }
     }
 }
 
 impl Len {
-    /// The argument with const parameters replaced (`Len.subst`).
-    pub fn subst(&self, types: &[(Name, Ty)]) -> Len {
+    /// The argument with const parameters replaced, and the constant that it
+    /// is by `f` (`Len.subst`).
+    pub fn subst_with(&self, types: &[(Name, Ty)], f: impl FnOnce(&ConstAt) -> ConstAt) -> Len {
         match self {
             Len::Param { name } => match types.iter().find(|(a, _)| a == name) {
                 Some((_, Ty::Const { arg })) => arg.clone(),
                 _ => self.clone(),
             },
-            Len::Lit { .. } => self.clone(),
+            Len::Lit { .. } | Len::Named { .. } => self.map(f),
         }
+    }
+
+    /// The argument with type and const parameters replaced.
+    pub fn subst(&self, types: &[(Name, Ty)]) -> Len {
+        self.subst_with(types, |k| {
+            k.with_args(k.args.iter().map(|t| t.subst_types(types)).collect())
+        })
     }
 
     /// The const parameter it is.
     pub fn param(&self) -> Option<&str> {
         match self {
             Len::Param { name } => Some(name),
-            Len::Lit { .. } => None,
+            Len::Lit { .. } | Len::Named { .. } => None,
         }
     }
+
+    /// The constant it is.
+    pub fn constant(&self) -> Option<&ConstAt> {
+        match self {
+            Len::Named { at } => Some(at),
+            Len::Lit { .. } | Len::Param { .. } => None,
+        }
+    }
+
+    /// This argument with `f` applied to the constant that it is.
+    pub fn map(&self, f: impl FnOnce(&ConstAt) -> ConstAt) -> Len {
+        match self.constant() {
+            None => self.clone(),
+            Some(k) => Len::Named {
+                at: std::sync::Arc::new(f(k)),
+            },
+        }
+    }
+}
+
+/// The types that a constant among the const arguments of `t` is at: its
+/// own length or argument, not those further inside.
+pub(crate) fn const_types(t: &Ty) -> &[Ty] {
+    let at = match t {
+        Ty::Array { len: arg, .. } | Ty::Const { arg } => arg.constant(),
+        Ty::Value { arg, .. } => arg.constant(),
+        _ => None,
+    };
+    at.map_or(&[], |k| &k.args)
 }
 
 /// `T` of `core.syntax.types`.
@@ -2378,7 +2482,7 @@ impl StructDecl {
     pub fn align_number(&self, types: &[(Name, Ty)]) -> Option<u64> {
         match self.align.as_ref()?.subst(types) {
             Len::Lit { n } => Some(n),
-            Len::Param { .. } => None,
+            Len::Param { .. } | Len::Named { .. } => None,
         }
     }
 
@@ -2705,6 +2809,39 @@ pub struct Program {
     /// reaches it has no `Send` (`types.class.send`).
     #[serde(default)]
     pub one_thread: Option<String>,
+    /// The constants that may be const arguments (`core.syntax.const.arg`).
+    #[serde(default, skip_serializing_if = "omit_no_rows")]
+    pub constants: LayeredVec<ConstDecl>,
+    /// Their values at known arguments (`core.check.const.value`).
+    #[serde(default, skip_serializing_if = "omit_no_rows")]
+    pub const_values: LayeredVec<ConstValue>,
+}
+
+fn omit_no_rows<T: Clone>(rows: &LayeredVec<T>) -> bool {
+    rows.is_empty() && !terms::as_ids()
+}
+
+/// A constant as a const argument may name it (`core.syntax.const.arg`): its
+/// type, and its snapshot over the logical variables of its parameters. That
+/// of a trait's constant reads the dictionary of `Self`. `fn` is the runtime
+/// function that computes it, and promises that its result is this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConstDecl {
+    pub name: String,
+    #[serde(default)]
+    pub type_params: List<TyParam>,
+    pub r#type: Ty,
+    pub value: Tm,
+    pub r#fn: String,
+}
+
+/// The value of a constant at arguments that name no parameter, as the
+/// compiler found it. The kernel checks it (`core.check.const.value`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConstValue {
+    pub r#const: ConstAt,
+    pub value: Datum,
 }
 
 /// A library declaration bound to the prelude's of the same name
@@ -2873,6 +3010,11 @@ impl Program {
             one_thread: self
                 .one_thread
                 .filter(|i| base.one_thread.as_ref() != Some(i)),
+            constants: self.constants.into_suffix(base.constants.len()).collect(),
+            const_values: self
+                .const_values
+                .into_suffix(base.const_values.len())
+                .collect(),
         })
     }
 
@@ -2890,6 +3032,8 @@ impl Program {
         self.erased_fns.freeze();
         self.bodies.freeze();
         self.statics.freeze();
+        self.constants.freeze();
+        self.const_values.freeze();
     }
 
     /// Make a copy of the program, and a comparison with one, cost only
@@ -2918,6 +3062,8 @@ impl Program {
             during_trait: _,
             during_trait_mut: _,
             one_thread: _,
+            constants,
+            const_values,
         } = self;
         inductives.share_clients();
         definitions.share_clients();
@@ -2933,6 +3079,8 @@ impl Program {
         bound.share_clients();
         reserved.share_clients();
         open.share_clients();
+        constants.share_clients();
+        const_values.share_clients();
     }
 
     /// Every declaration retained from a checked library, in order.
@@ -2963,6 +3111,8 @@ impl Program {
                 && self.bound.starts_with(&base.bound)
                 && self.reserved.starts_with(&base.reserved)
                 && self.open.starts_with(&base.open)
+                && self.constants.starts_with(&base.constants)
+                && self.const_values.starts_with(&base.const_values)
         };
         exactly(extends)
     }
@@ -3009,6 +3159,8 @@ impl Program {
                 .during_trait_mut
                 .or_else(|| prelude.during_trait_mut.clone()),
             one_thread: self.one_thread.or_else(|| prelude.one_thread.clone()),
+            constants: self.constants.after(&prelude.constants),
+            const_values: self.const_values.after(&prelude.const_values),
         }
     }
 }
@@ -3211,6 +3363,7 @@ pub use levels::instantiate as instantiate_levels;
 pub mod lookup;
 pub mod lower;
 pub mod mentions;
+mod named;
 mod names;
 mod naming;
 mod overlap;

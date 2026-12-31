@@ -11,13 +11,17 @@
 //! parts around the parameter.
 
 use super::any::{any_skeleton, unknown_of};
-use super::kernel::{ExactAs, apps, c, exact_name, len_term, unit_ty};
+use super::kernel::{ExactAs, apps, c, exact_name, unit_ty};
 use super::terms::{Terms, View, bind_names, mk, shift, subst};
-use super::{Form, Len, LogicalTy, Mode, Tm, Ty, any_binder_depth};
+use super::{Form, Len, LogicalTy, Mode, Tm, Ty, ValueArg, any_binder_depth, const_types};
 use proverb_store::terms::Store;
 
 /// What computing an exact type reads.
 pub trait Declarations {
+    /// A const argument's number.
+    fn number(&self, st: &mut Store, n: &Len) -> Tm;
+    /// The snapshot of an argument for a const parameter of the type `t`.
+    fn argument(&self, st: &mut Store, t: &Ty, a: &std::sync::Arc<ValueArg>) -> Tm;
     /// A closed inductive whose carrier cannot be given to ExactType.Value.
     fn large_inductive(&self, name: &str) -> bool;
     /// `t` with its associated types resolved where they are known.
@@ -185,7 +189,7 @@ impl<D: Declarations> Walk<'_, D> {
     }
 
     fn number(&mut self, n: &Len) -> Tm {
-        let (nat, n) = (c(self.st, "Nat", &[]), len_term(self.st, n));
+        let (nat, n) = (c(self.st, "Nat", &[]), self.d.number(self.st, n));
         let none = Around::of(unit_ty(self.st));
         self.value(&none, nat, n)
     }
@@ -232,7 +236,7 @@ impl<D: Declarations> Walk<'_, D> {
             Ty::Const { arg } => self.number(arg),
             Ty::Value { r#type, arg } => {
                 let ty = self.d.image(self.st, r#type);
-                let term = super::values::value_term(self.st, r#type, arg);
+                let term = self.d.argument(self.st, r#type, arg);
                 let none = Around::of(unit_ty(self.st));
                 self.value(&none, ty, term)
             }
@@ -428,10 +432,11 @@ fn names_part(d: &impl Declarations, st: &Store, x: &str, t: &Ty) -> bool {
     let is = |y: &str| y == x;
     let any = |ts: &[Ty]| ts.iter().any(|t| names_part(d, st, x, t));
     match t {
-        Ty::Ptr { target: t }
-        | Ty::Static { target: t }
-        | Ty::Slice { elem: t }
-        | Ty::Array { elem: t, .. } => names_part(d, st, x, t),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+            names_part(d, st, x, t)
+        }
+        Ty::Array { elem, .. } => names_part(d, st, x, elem) || any(const_types(t)),
+        Ty::Const { .. } | Ty::Value { .. } => any(const_types(t)),
         Ty::Tuple { elems, .. } => any(elems),
         Ty::Named {
             name,
@@ -574,7 +579,7 @@ pub(super) fn always_exact(t: &Ty) -> bool {
         | Ty::Const {
             arg: Len::Lit { .. },
         } => true,
-        Ty::Value { arg, .. } => arg.param().is_none(),
+        Ty::Value { arg, .. } => matches!(**arg, ValueArg::Data { .. }),
         Ty::Param { name } => any_binder_depth(name).is_none(),
         Ty::Ptr { target: t }
         | Ty::Static { target: t }

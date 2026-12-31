@@ -10,7 +10,9 @@ use super::kernel::logical_names;
 use super::lookup::declared;
 use super::naming::{Row, Table};
 
-use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth};
+use crate::chapter13::{
+    EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth, const_types,
+};
 use crate::intern::FxSet;
 use proverb_store::terms::Store;
 
@@ -54,6 +56,7 @@ impl<'a> Measure<'a> {
             self.size += self.params.len() - before;
             return;
         }
+        const_types(t).iter().for_each(|t| self.mention(terms, t));
         if let Ty::Const { arg } | Ty::Array { len: arg, .. } = t {
             self.consts.extend(arg.param());
         }
@@ -82,6 +85,14 @@ impl<'a> Measure<'a> {
             }
             _ => {}
         }
+    }
+
+    /// The parameters and associated types of `t`, which stands in a
+    /// constant's arguments and has no size.
+    fn mention(&mut self, terms: Terms<'a>, t: &'a Ty) {
+        let size = self.size;
+        self.add(terms, t);
+        self.size = size;
     }
 
     fn extend(&mut self, terms: Terms<'a>, ts: &'a [Ty]) {
@@ -141,6 +152,7 @@ impl<'a> Goal<'a> {
 /// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
 /// known for it (`Ty::is_abstract`, `Kernel.assocGoals`).
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
+    let inner = const_types(t);
     match t {
         Ty::Assoc { args, .. } => match &**args {
             [r, rest @ ..] if hidden(r) => rest.iter().for_each(|t| assoc_goals(t, out)),
@@ -174,6 +186,39 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
         | Ty::Never
         | Ty::Param { .. }
         | Ty::Const { .. } => {}
+    }
+    inner.iter().for_each(|t| assoc_goals(t, out));
+}
+
+/// A const argument in the type is a constant's. Two implementations for
+/// types that differ only until its value is known would both apply.
+fn names_constant(t: &Ty) -> bool {
+    let any = |ts: &[Ty]| ts.iter().any(names_constant);
+    match t {
+        Ty::Array { len, elem } => len.constant().is_some() || names_constant(elem),
+        Ty::Const { arg } => arg.constant().is_some(),
+        Ty::Value { arg, .. } => arg.constant().is_some(),
+        Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+            names_constant(t)
+        }
+        Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
+            any(ts)
+        }
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+            names_constant(ret) || any(params)
+        }
+        Ty::Any { binders, body, .. } => {
+            let mut bounds = binders.iter().flat_map(|b| &b.0);
+            names_constant(body) || bounds.any(|b| b.types().any(names_constant))
+        }
+        Ty::Logical { form, .. } => form.any(&mut |t| names_constant(t)),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. } => false,
     }
 }
 
@@ -260,6 +305,12 @@ pub(super) fn check_impls<'a>(st: &'a Store, impls: impl Iterator<Item = &'a Imp
             )
             .or_decl(owner))
         };
+        if names_constant(&i.ty) || i.args.iter().any(names_constant) {
+            return bad(
+                Rule::CheckImplFounded,
+                "its type or arguments name a constant".into(),
+            );
+        }
         let head = Goal::new(terms, &i.ty, &i.args);
         if head.full.associated {
             return bad(
@@ -542,6 +593,7 @@ fn held_of(decls: &[InlineDecl<'_>]) -> Held {
 
 /// The structs and enums a type mentions, in every position.
 fn mentioned<'t>(t: &'t Ty, out: &mut Vec<&'t str>) {
+    const_types(t).iter().for_each(|t| mentioned(t, out));
     match t {
         Ty::Named { name, args, .. } => {
             out.push(name);

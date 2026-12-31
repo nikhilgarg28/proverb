@@ -11,7 +11,7 @@ use super::lookup::declared;
 use super::naming::Table;
 use super::values::{canonical, leads_to};
 use super::{
-    Arg, Callee, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, ValueArg,
+    Arg, Callee, ConstAt, FnSig, Len, Operand, Program, RVal, Stmt, Target, Ty, TyParam, ValueArg,
     kinds_match,
 };
 use proverb_store::terms::Store;
@@ -227,11 +227,15 @@ impl<'p> Consts<'p> {
         has_const(params).then_some(&**params)
     }
 
-    /// `n` is a number that fits `usize`, or a const parameter in scope.
-    fn arg(&self, scope: &[TyParam], n: &Len) -> Result<(), Invalid> {
+    /// `n` is a number that fits `usize`, a const parameter in scope or a
+    /// constant (`Kernel.lenOk`).
+    fn arg(&self, st: &mut Store, scope: &[TyParam], n: &Len) -> Result<(), Invalid> {
         let valid = match n {
             Len::Lit { n } => u128::from(*n) <= self.max,
             Len::Param { name } => scope.iter().any(|q| q.r#const && q.name == *name),
+            Len::Named { at } => {
+                return self.constant_of(st, scope, &super::named::usize_ty(self.program), at);
+            }
         };
         valid.then_some(()).ok_or(Invalid::Const)
     }
@@ -239,7 +243,7 @@ impl<'p> Consts<'p> {
     /// Check integer widths on the same walk as const arguments, including
     /// nested types (`constArgsOk`). Build the diagnostic at the declaration.
     fn ty(&self, st: &mut Store, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
-        let mut all = |ts: &[Ty]| ts.iter().try_for_each(|t| self.ty(st, scope, t));
+        let all = |st: &mut Store, ts: &[Ty]| ts.iter().try_for_each(|t| self.ty(st, scope, t));
         match t {
             Ty::Int { width, size, .. } => {
                 if !int_width_ok(self.program.pointer_width.unwrap_or(64), *width, *size) {
@@ -251,7 +255,7 @@ impl<'p> Consts<'p> {
             }
             Ty::Const { .. } | Ty::Value { .. } => return Err(Invalid::Const),
             Ty::Array { elem, len } => {
-                self.arg(scope, len)?;
+                self.arg(st, scope, len)?;
                 self.ty(st, scope, elem)?;
             }
             Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
@@ -265,17 +269,17 @@ impl<'p> Consts<'p> {
                     }
                     args.iter().try_for_each(|t| self.argument(st, scope, t))?;
                 }
-                None => all(args)?,
+                None => all(st, args)?,
             },
-            Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts)?,
+            Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(st, ts)?,
             Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
-                all(params)?;
+                all(st, params)?;
                 self.ty(st, scope, ret)?;
             }
             Ty::Any { binders, body, .. } => {
                 for b in binders {
                     for e in &b.0 {
-                        all(&e.1)?;
+                        e.types().try_for_each(|t| self.ty(st, scope, t))?;
                     }
                 }
                 self.ty(st, scope, body)?;
@@ -287,7 +291,7 @@ impl<'p> Consts<'p> {
 
     fn argument(&self, st: &mut Store, scope: &[TyParam], t: &Ty) -> Result<(), Invalid> {
         match t {
-            Ty::Const { arg } => self.arg(scope, arg),
+            Ty::Const { arg } => self.arg(st, scope, arg),
             Ty::Value { r#type, arg } => self.value(st, scope, r#type, arg),
             t => self.ty(st, scope, t),
         }
@@ -314,6 +318,7 @@ impl<'p> Consts<'p> {
                 );
             }
             ValueArg::Data { d } => d,
+            ValueArg::Named { at } => return self.constant_of(st, scope, t, at),
         };
         need(
             self.kernel().value_type_ok(st, t),
@@ -328,6 +333,51 @@ impl<'p> Consts<'p> {
         let value = self.kernel().argument(st, t, d);
         value.map_err(|why| Invalid::Value(Rule::SyntaxConstArg, why))?;
         Ok(())
+    }
+
+    /// A constant that an argument names is declared with the type `t` of its
+    /// place, and is at arguments for its parameters whose bounds the
+    /// evidence proves (`core.syntax.const.arg`, `core.check.evidence`,
+    /// `Kernel.constAtOk`).
+    fn constant_of(
+        &self,
+        st: &mut Store,
+        scope: &[TyParam],
+        t: &Ty,
+        k: &ConstAt,
+    ) -> Result<(), Invalid> {
+        let need = |ok: bool, rule, why| ok.then_some(()).ok_or(Invalid::Value(rule, why));
+        let Some(d) = declared(&self.program.constants, &k.name) else {
+            return need(false, Rule::SyntaxConstArg, "an argument names no constant");
+        };
+        need(
+            d.r#type == *t,
+            Rule::SyntaxConstArg,
+            "a constant has another type than its place",
+        )?;
+        let taken = |(q, t): (&TyParam, &Ty)| !q.r#const || q.takes(t);
+        if !kinds_match(&d.type_params, &k.args) || !d.type_params.iter().zip(&k.args).all(taken) {
+            return Err(Invalid::Const);
+        }
+        (k.args.iter()).try_for_each(|t| self.argument(st, scope, t))?;
+        let under = self.kernel().scoped(scope.to_vec());
+        need(
+            under.proves_bounds(st, &d.type_params, &k.args, &k.evidence.0),
+            Rule::CheckEvidence,
+            "the evidence of a constant does not prove its bounds",
+        )
+    }
+
+    /// [`Self::constant_of`] for a row of the table of values.
+    pub(super) fn constant(
+        &self,
+        st: &mut Store,
+        scope: &[TyParam],
+        t: &Ty,
+        k: &ConstAt,
+    ) -> Chk<()> {
+        let ok = self.constant_of(st, scope, t, k);
+        ok.map_err(|e| e.at(&k.name))
     }
 
     /// The types of the const parameters of `decl` may be ones, and do not
@@ -384,7 +434,7 @@ impl<'p> Consts<'p> {
                 let d = &p.structs[i];
                 self.declaration(st, &d.name, &d.type_params, d.fields.iter().map(|f| &f.1))?;
                 if let Some(n) = &d.align {
-                    self.arg(&d.type_params, n).map_err(|e| e.at(&d.name))?;
+                    self.arg(st, &d.type_params, n).map_err(|e| e.at(&d.name))?;
                 }
             }
             Table::Enum => {
@@ -438,7 +488,7 @@ impl<'p> Consts<'p> {
         written(body, &mut |w| {
             if result.is_ok() {
                 result = match w {
-                    Written::Const(arg) => self.arg(scope, arg),
+                    Written::Const(arg) => self.arg(st, scope, arg),
                     Written::Ty(t) | Written::Argument(_, _, t) => self.argument(st, scope, t),
                 }
                 .map_err(Invalid::into_error);
@@ -512,6 +562,13 @@ pub(super) fn first_error<'p>(
 pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
     let consts = Consts::of(p);
     rows_after(p, base).try_for_each(|(table, i)| consts.row(st, table, i))?;
+    let constants = p
+        .constants
+        .iter()
+        .skip(base.map_or(0, |b| b.constants.len()));
+    for d in constants {
+        consts.declaration(st, &d.name, &d.type_params, [&d.r#type])?;
+    }
     signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(st, name, sig))
 }
 

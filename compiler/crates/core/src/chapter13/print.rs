@@ -283,10 +283,20 @@ fn int_width(width: u32, size: bool) -> String {
     }
 }
 
-fn const_arg(n: &Len) -> String {
+/// A constant at its arguments, `C::BLOCK<Sha256>`.
+fn named_const(st: &Store, k: &ConstAt) -> String {
+    format!(
+        "{}{}",
+        k.name,
+        generics(k.args.iter().map(|t| ty(st, t)).collect(), vec![])
+    )
+}
+
+fn const_arg(st: &Store, n: &Len) -> String {
     match n {
         Len::Lit { n } => n.to_string(),
         Len::Param { name } => name.to_string(),
+        Len::Named { at } => named_const(st, at),
     }
 }
 
@@ -302,11 +312,12 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
         Ty::Static { target } => format!("static {}", ty(st, target)),
-        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
-        Ty::Const { arg } => const_arg(arg),
+        Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(st, len)),
+        Ty::Const { arg } => const_arg(st, arg),
         Ty::Value { arg, .. } => match &**arg {
             ValueArg::Data { d } => datum(d),
             ValueArg::Param { name } => name.to_string(),
+            ValueArg::Named { at } => named_const(st, at),
         },
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
         Ty::Str => "str".into(),
@@ -463,6 +474,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
             match &**arg {
                 ValueArg::Param { name } => name.to_string(),
                 ValueArg::Data { d } => format!("{} {}", ty(st, t), datum(d)),
+                ValueArg::Named { at } => named_const(st, at),
             }
         }
         Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
@@ -645,7 +657,7 @@ pub fn rval(st: &Store, r: &RVal) -> String {
                 commas(elems.iter().map(|x| operand(st, x)))
             )
         }
-        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(n)),
+        RVal::Repeated { o, n } => format!("[{}; {}]", operand(st, o), const_arg(st, n)),
         RVal::Transport { o, ty: t, proofs } => format!(
             "{} by ({}) as {}",
             operand(st, o),

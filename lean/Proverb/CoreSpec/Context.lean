@@ -274,7 +274,9 @@ def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
     (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : CTy Tm LT → CTy Tm LT
   | .ptr t => .ptr (mapAt tm lt d ev t)
   | .static t => .static (mapAt tm lt d ev t)
-  | .array t n => .array (mapAt tm lt d ev t) n
+  | .array t n => .array (mapAt tm lt d ev t) (mapLen tm lt d ev n)
+  | .const n => .const (mapLen tm lt d ev n)
+  | .value t a => .value t (mapValue tm lt d ev a)
   | .slice t => .slice (mapAt tm lt d ev t)
   | .tuple ts ps => .tuple (mapTuple tm lt d ev ts) ps
   | .named n ts is es => .named n (mapAll tm lt d ev ts) (is.map (tm d)) (es.map (ev d))
@@ -285,6 +287,20 @@ def CTy.mapAt (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
   | .any bs ls b => .any (mapBinders tm lt d ev bs) (ls.map (lt d)) (mapAt tm lt d ev b)
   | t => t
 termination_by structural t => t
+def CTy.mapLen (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : Len Tm LT → Len Tm LT
+  | .named c => .named (mapConst tm lt d ev c)
+  | n => n
+termination_by structural n => n
+def CTy.mapValue (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : ValueArg Tm LT → ValueArg Tm LT
+  | .named c => .named (mapConst tm lt d ev c)
+  | a => a
+termination_by structural a => a
+def CTy.mapConst (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
+    (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : ConstAt Tm LT → ConstAt Tm LT
+  | .mk c ts es => .mk c (mapAll tm lt d ev ts) (es.map (ev d))
+termination_by structural c => c
 def CTy.mapForm (tm : Nat → Tm → Tm) (lt : Nat → LT → LT) (d : Nat)
     (ev : Nat → Ev Tm LT → Ev Tm LT := fun _ e => e) : Form Tm LT → Form Tm LT
   | .plain => .plain

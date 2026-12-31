@@ -104,7 +104,7 @@ pub fn type_id_of(dict: &dyn Fn(&str) -> Tm, t: &Ty) -> Option<Tm> {
         } => spine(12, vec![atom(*n)]),
         Ty::Value { r#type, arg } => match &**arg {
             ValueArg::Data { d } => spine(14, vec![type_id_of(dict, r#type)?, data_key(d)?]),
-            ValueArg::Param { .. } => return None,
+            ValueArg::Param { .. } | ValueArg::Named { .. } => return None,
         },
         _ => return None,
     })

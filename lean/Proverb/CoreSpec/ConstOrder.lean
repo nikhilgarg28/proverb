@@ -42,12 +42,6 @@ def Node.key : Node → String
   | .run i => s!"run {i.key}"
   | .static d => s!"static {d.name}"
 
-def Node.shown : Node → String
-  | .type _ T => s!"the type {Instances.key T}"
-  | .const _ (.mk g ts _) => if ts.isEmpty then g else s!"{g}<{Instances.key.keys ts}>"
-  | .fn i | .run i => i.fn
-  | .static d => d.name
-
 /-- What a node leads to: all that it names, and of that what it needs. -/
 structure Out where
   names : List Node := []
@@ -183,10 +177,10 @@ def applies : Bool := !P.constants.isEmpty
 then a circle is looked for among the needs. -/
 def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Unit := do
   unless applies P do return
-  let bad (n : Node) (detail : String) : Chk Unit := throw { decl := n.shown, rule := "core.check.const.order", detail }
+  let bad (detail : String) : Chk Unit := throw { decl := "", rule := "core.check.const.order", detail }
   -- without the table, a constant is named also where its value is known
   let P := { P with constValues := [] }
-  let mut found : Std.HashMap String (Node × List String) := {}
+  let mut found : Std.HashMap String (List String) := {}
   let mut order : List String := []
   let mut todo := roots P
   while !todo.isEmpty do
@@ -198,13 +192,13 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
       | .const _ (.mk _ ts _) => ts.any (nesting · > limit)
       | .fn i | .run i => i.types.any (nesting · > limit)
       | .static _ => false
-    if deep then bad n s!"{n.shown} nests more than {limit} deep"
-    if found.size ≥ many then bad n s!"the program names more than {many} types, constants and functions"
+    if deep then bad s!"the program names a type that nests more than {limit} deep"
+    if found.size ≥ many then bad s!"the program names more than {many} types, constants and functions"
     let o := n.out P
-    found := found.insert n.key (n, o.needs.map (·.key))
+    found := found.insert n.key (o.needs.map (·.key))
     order := n.key :: order
     todo := o.names ++ o.needs ++ todo
-  -- depth first; `open'` are those on the way here, the nearest first
+  -- depth first; `onWay` are those on the way here
   let mut done : Std.HashSet String := {}
   for root in order.reverse do
     let mut stack : List (String × List String) := [(root, [])]
@@ -214,13 +208,9 @@ def checkAt (limit : Nat := nestingLimit) (many : Nat := instanceLimit) : Chk Un
       if done.contains k && !onWay.contains k then
         stack := rest
         continue
-      let some (_, needs) := found[k]? | stack := rest; continue
+      let some needs := found[k]? | stack := rest; continue
       onWay := onWay.insert k
-      if let some again := needs.find? onWay.contains then
-        let way := k :: (rest.map (·.1)).filter onWay.contains
-        let circle := (way.takeWhile (· != again) ++ [again]).reverse.filterMap (found[·]?.map (·.1))
-        let some n := circle.head? | throw { decl := "", rule := "core.check.const.order", detail := "a circle" }
-        bad n s!"{n.shown} needs itself: {" needs ".intercalate ((circle ++ [n]).map Node.shown)}"
+      if needs.any onWay.contains then bad "a constant, a static or a type needs itself"
       match needs.find? (!done.contains ·) with
       | some next => stack := (next, []) :: stack
       | none =>

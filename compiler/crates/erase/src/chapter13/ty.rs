@@ -400,6 +400,7 @@ pub(super) fn number(n: &Len) -> Result<u64> {
     match n {
         Len::Lit { n } => Ok(*n),
         Len::Param { .. } => Err(unsupported("an unsubstituted const parameter")),
+        Len::Named { .. } => Err(unsupported("a constant without a value")),
     }
 }
 
@@ -1020,6 +1021,9 @@ impl<'p> Cx<'p> {
                 c::ValueArg::Param { .. } => {
                     return Err(unsupported("an unsubstituted const parameter"));
                 }
+                c::ValueArg::Named { .. } => {
+                    return Err(unsupported("a constant without a value"));
+                }
             },
             Ty::Slice { elem } => RTyKind::Slice(self.rty(elem)?),
             Ty::Str => RTyKind::Str,
@@ -1234,7 +1238,7 @@ impl<'p> Cx<'p> {
             let mut found: FxSet<Name> = (self.p.structs.iter())
                 .filter(|d| match d.align {
                     Some(Len::Lit { n }) => proverb_target::alignment(n).is_none(),
-                    Some(Len::Param { .. }) => true,
+                    Some(Len::Param { .. } | Len::Named { .. }) => true,
                     None => false,
                 })
                 .map(|d| Name::from(&d.name))

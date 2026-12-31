@@ -8,6 +8,13 @@ fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
 }
 
+/// The walk computes with associated types, which ends for programs that
+/// pass this rule. It runs after it.
+fn endless(f: &Fixture) -> bool {
+    let rule = Rule::CheckImplFoundedAssoc;
+    f.error.as_ref().is_some_and(|e| e.rule == rule)
+}
+
 #[test]
 fn the_check_agrees_with_the_model_on_every_program() {
     let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
@@ -26,6 +33,9 @@ fn the_check_agrees_with_the_model_on_every_program() {
     for path in paths {
         let text = read(&path);
         let fixture: Fixture = terms::with_store(&mut st, || terms::from_json(&text).unwrap());
+        if endless(&fixture) {
+            continue;
+        }
         let whole = fixture.program.complete_after(&mut st, &prelude);
         let found = check(&whole).map(Rejected::error);
         // a program that the rest of Core refuses may be refused here too
@@ -140,6 +150,9 @@ fn an_edited_declaration_leaves_no_instance_out() {
     for path in paths {
         let text = read(&path);
         let fixture: Fixture = terms::with_store(&mut st, || terms::from_json(&text).unwrap());
+        if endless(&fixture) {
+            continue;
+        }
         let whole = fixture.program.complete_after(&mut st, &prelude);
         let mut kept = Instances::default();
         if kept.check(&whole, Library::Follow).rejected.is_some() {

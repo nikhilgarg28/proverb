@@ -11,7 +11,7 @@ use super::check::BodyFills;
 use super::ids::Ids;
 use super::snaps::SnapDecl;
 use super::terms::{self, Packed};
-use super::{Shape, Stmt, Target, Tm, Ty, exact, exactly};
+use super::{Shape, Stmt, Target, Tm, Ty, const_types, exact, exactly};
 use crate::generics::instances::{Ask, InstanceUse, asks};
 use crate::layered::LayeredVec;
 use proverb_store::{Bytes, terms::Store};
@@ -61,6 +61,7 @@ impl<'a> From<&'a SavedUse> for InstanceUse<'a> {
 fn names_a_type(t: &Ty) -> bool {
     match t {
         Ty::Named { .. } | Ty::Assoc { .. } => true,
+        _ if const_types(t).iter().any(names_a_type) => true,
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
         | Ty::Slice { elem: t }

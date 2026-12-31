@@ -1359,9 +1359,17 @@ def constKey : ConstAt KTm KTy → String
 where
   bareKey (T : Ty) : String := tyKey (T.mapAt (fun _ _ => .bound 0) (fun _ A => A) 0 fun _ e => e)
 
+/-- The types at which `T` itself names a constant, as its length or as a
+const argument. -/
+def constTypes : Ty → List Ty
+  | .array _ (.named (.mk _ Ts _)) | .const (.named (.mk _ Ts _)) | .value _ (.named (.mk _ Ts _)) => Ts
+  | _ => []
+
 /-- Every logical argument in a type, outside its evidence. -/
 partial def logicalArgs : Ty → List KTm
-  | .ptr T | .static T | .slice T | .array T _ | .value T _ => logicalArgs T
+  | U@(.array T _) | U@(.value T _) => logicalArgs T ++ (constTypes U).flatMap logicalArgs
+  | U@(.const _) => (constTypes U).flatMap logicalArgs
+  | .ptr T | .static T | .slice T => logicalArgs T
   | .tuple Ts _ => Ts.flatMap logicalArgs
   | .named _ Ts is _ | .assoc _ _ Ts is _ => is ++ Ts.flatMap logicalArgs
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap logicalArgs
@@ -2154,7 +2162,9 @@ def positional (name : String) (shapes : List Shape) : Shape :=
 stands in (`lvl` more were entered inside it). -/
 partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .param n => (anyBinderDepth? n).any fun d => d ≥ lvl && d < lvl + k
-  | .ptr t | .static t | .slice t | .array t _ => mentionsAnyBinder k lvl t
+  | .ptr t | .static t | .slice t => mentionsAnyBinder k lvl t
+  | U@(.array t _) => mentionsAnyBinder k lvl t || (constTypes U).any (mentionsAnyBinder k lvl)
+  | U@(.const _) | U@(.value ..) => (constTypes U).any (mentionsAnyBinder k lvl)
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn _ ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
@@ -2372,7 +2382,9 @@ than in an argument that is a proof (`mach.type`). -/
 partial def namesPart (P : Program) (x : String) (T : Ty) : Bool :=
   let term (t : KTm) : Bool := t.anyVar (· == x)
   match T with
-  | .ptr t | .static t | .slice t | .array t _ => namesPart P x t
+  | .ptr t | .static t | .slice t => namesPart P x t
+  | .array t _ => namesPart P x t || (constTypes T).any (namesPart P x)
+  | .const _ | .value .. => (constTypes T).any (namesPart P x)
   | .tuple ts _ => ts.any (namesPart P x)
   | .named n ts is _ => ts.any (namesPart P x) || (valueArgs P n is).any (term ·.2)
   | .assoc _ _ ts is _ => ts.any (namesPart P x) || is.any term
@@ -2420,7 +2432,9 @@ private def ctorOf (v : String) : KTm → KTm
 partial def mentioned : Ty → List String
   | .named n Ts _ _ => n :: Ts.flatMap mentioned
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.flatMap mentioned
-  | .array T _ | .slice T | .ptr T | .static T | .any _ _ T | .value T _ => mentioned T
+  | U@(.array T _) | U@(.value T _) => mentioned T ++ (constTypes U).flatMap mentioned
+  | U@(.const _) => (constTypes U).flatMap mentioned
+  | .slice T | .ptr T | .static T | .any _ _ T => mentioned T
   | _ => []
 
 /-- The structs and enums whose values a value of the type holds, in its
@@ -5842,10 +5856,10 @@ def isSealedFrom (P : Program) (t : Ty) (m : Option String) : Bool :=
   | _ => false
 
 mutual
-/-- A runtime type determines its entry once it has no type parameter or
-associated type left (`core.entry.held`). -/
+/-- A runtime type determines its entry once it has no type parameter,
+associated type or constant left (`core.entry.held`). -/
 def tyKnown : Ty → Bool
-  | .param _ | .assoc .. => false
+  | .param _ | .assoc .. | .array _ (.named _) | .const (.named _) | .value _ (.named _) => false
   | .ptr T | .static T | .slice T | .array T _ => tyKnown T
   | .tuple Ts .. | .named _ Ts _ _ => typesKnown Ts
   | .fnPtr _ Ts R | .externFn _ Ts R => tyKnown R && typesKnown Ts
@@ -6453,13 +6467,17 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .assoc n _ ts _ es =>
     (P.traits.find? (·.name == n)).all (fun t => levelsOk P L t.lead ts) &&
       es.all (evidenceLevelsOk P L) && ts.all (typeLevelsOk P L)
-  | .ptr t | .static t | .slice t | .array t _ => typeLevelsOk P L t
+  | .ptr t | .static t | .slice t => typeLevelsOk P L t
+  | U@(.array t _) => typeLevelsOk P L t && constLevelsOk U
+  | U@(.const _) | U@(.value ..) => constLevelsOk U
   | .tuple ts .. => ts.all (typeLevelsOk P L)
   | .fnPtr _ ts r | .externFn _ ts r => (r :: ts).all (typeLevelsOk P L)
   | .any bs _ body =>
     let under := P.inAny bs
     (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (typeLevelsOk under L)) && typeLevelsOk under L body
   | _ => true
+where
+  constLevelsOk (U : Ty) : Bool := (constTypes U).all (typeLevelsOk P L)
 
 
 def oracle (P : Program) : Oracle KTm KTy where
@@ -6546,12 +6564,6 @@ def erasedAcyclic (P : Program) (fns : List (String × Stmt KTm KTy)) : Chk Unit
         if left.isEmpty then .ok ()
         else .error (err "fn.erase.body" s!"the erased functions {left.map (·.1)} call each other in a cycle")
   go (calls.length + 1) calls
-
-/-- The types at which `T` itself names a constant, as its length or as a
-const argument. -/
-def constTypes : Ty → List Ty
-  | .array _ (.named (.mk _ Ts _)) | .const (.named (.mk _ Ts _)) | .value _ (.named (.mk _ Ts _)) => Ts
-  | _ => []
 
 /-- The const parameters a type mentions, as an argument or as the length
 of an array. -/
@@ -6909,14 +6921,15 @@ as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
 known for it (`isAbstract`). -/
 partial def assocGoals : Ty → List (List Ty)
   | .assoc _ _ Ts _ _ => if Ts.head?.any hidden then Ts.tail.flatMap assocGoals else [Ts]
-  | .ptr T | .static T | .slice T | .array T _ => assocGoals T
+  | .ptr T | .static T | .slice T => assocGoals T
+  | U@(.array T _) | U@(.value T _) => assocGoals T ++ (constTypes U).flatMap assocGoals
+  | U@(.const _) => (constTypes U).flatMap assocGoals
   | .tuple Ts .. | .named _ Ts _ _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap assocGoals
   | .any bs _ body =>
     (bs.flatMap fun b => b.1.flatMap fun e => (e.2.1 ++ e.2.2.map Prod.snd).flatMap assocGoals) ++ assocGoals body
   | .logical _ f => inForm f
-  | .value T _ => assocGoals T
-  | .int .. | .bool | .char | .float _ | .str | .never | .param _ | .const _ => []
+  | .int .. | .bool | .char | .float _ | .str | .never | .param _ => []
 where
   hidden (T : Ty) : Bool := isAbstract T && match T with
     | .param a | .assoc _ _ (.param a :: _) _ _ => (anyBinderDepth? a).isSome
@@ -7997,6 +8010,8 @@ def Program.check (P : Program) : Chk Unit := do
     for S in t.supers do
       if (P.boundClosure S.trait).contains t.name then
         throw { decl := t.name, rule := "core.check.trait", detail := s!"{t.name} is its own supertrait" }
+  -- Termination by form (RFC 0044): what follows computes with associated types.
+  P.foundedOk
   let P ← P.prepareTypes
   P.argumentsOk (levels := false)
   P.foreignOk
@@ -8007,11 +8022,10 @@ def Program.check (P : Program) : Chk Unit := do
   -- environment. Report a failed admission before using it for inference.
   P.argumentsOk (levels := true)
   P.constantsOk
-  -- termination by form (RFC 0044) and finite types (RFC 0045)
+  -- finite types (RFC 0045)
   for d in P.statics do
     unless levelsOk P [] [{ name := d.name }] [d.ty] do
       throw { decl := d.name, rule := "core.level.check", detail := "a static must have ordinary type" }
-  P.foundedOk
   P.finiteOk
   P.constValuesOk
   P.boundOk

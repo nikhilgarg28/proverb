@@ -41,11 +41,12 @@ def instanceLimit : Nat := 1000000
 left of an associated type after normalizing has no definition here, and is
 an unknown type. -/
 partial def nesting : Ty → Nat
-  | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
+  | .array t n => 1 + deepest [t, .const n]
+  | .ptr t | .static t | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
   | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
   | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
-  | _ => 1
+  | T => 1 + deepest (constTypes T)
 where
   deepest (ts : List Ty) : Nat := (ts.map nesting).foldl max 0
 
@@ -118,6 +119,8 @@ structure Instance where
 partial def shown : Ty → List String
   | .param a | .const (.param a) | .value _ (.param a) => [a]
   | .array t (.param n) => n :: shown t
+  | U@(.array t (.named _)) => (t :: constTypes U).flatMap shown
+  | U@(.const (.named _)) | U@(.value _ (.named _)) => (constTypes U).flatMap shown
   | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
   | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown

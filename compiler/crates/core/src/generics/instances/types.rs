@@ -26,6 +26,8 @@ pub(super) enum Head {
     Fn(Sym),
     /// The parts are the arguments of the binders' bounds, then the body.
     Any(Sym),
+    /// A type of the logic, with the types that it names as parts.
+    Logical,
     /// Any other type without parts.
     Leaf(Sym),
     /// A type parameter of the declaration that the type is written in.
@@ -36,6 +38,9 @@ pub(super) enum Head {
     Unknown(Sym, bool),
     /// An associated type, of the first part.
     Assoc(Sym, Sym),
+    /// A constant at its arguments, as a const argument, where no value is
+    /// known for it.
+    Constant(Sym),
     /// Every associated type that has no definition, outside the instance
     /// that found it, and whether it is one of a type that a trait value
     /// hides.
@@ -45,6 +50,7 @@ pub(super) enum Head {
 /// What a type mentions.
 pub(super) mod has {
     pub const PARAM: u8 = 1;
+    /// An associated type or a constant, which may have a definition.
     pub const ASSOC: u8 = 2;
     pub const BINDER: u8 = 4;
     pub const UNKNOWN: u8 = 8;
@@ -155,13 +161,14 @@ impl Types {
             Head::Param(_) => (0, has::PARAM),
             Head::Binder(..) => (0, has::BINDER),
             Head::Unknown(..) => (0, has::UNKNOWN),
-            Head::Assoc(..) => (0, has::ASSOC),
+            Head::Assoc(..) | Head::Constant(_) => (0, has::ASSOC),
             _ => (0, 0),
         };
         for &part in self.lists[parts as usize].iter() {
             let part = &self.nodes[part as usize];
-            // an associated type without a definition has no parts
-            if !matches!(head, Head::Assoc(..)) {
+            // an associated type without a definition has no parts, and a
+            // type of the logic is not at run time
+            if !matches!(head, Head::Assoc(..) | Head::Logical) {
                 depth = depth.max(part.depth);
             }
             has |= part.has;
@@ -282,7 +289,7 @@ impl Types {
             }
         };
         match n.head {
-            Head::Named(s) => {
+            Head::Named(s) | Head::Constant(s) => {
                 out.push_str(&last(s));
                 if !parts.is_empty() {
                     out.push('<');
@@ -330,6 +337,7 @@ impl Types {
                 self.write(*parts.last().expect("a body"), levels - 1, out);
                 out.push('>');
             }
+            Head::Logical => out.push_str("logical"),
             Head::Leaf(s) => out.push_str(&last(s)),
             // `f'T` stands for the parameter `T` of `f`
             Head::Unknown(s, _) => {

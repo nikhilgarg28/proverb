@@ -16,11 +16,12 @@ use super::exact::parts_named;
 use super::followed::{self, Current, Followed, Logic, Marks};
 use super::lookup::declared;
 use super::lower::{Memo, Scope, TypeDecls, changes_meaning, lower_id, lower_ty_id};
+use super::named::{self, ConstTerms};
 use super::snaps::SnapDecl;
 use super::terms::{ShapeId, ShapeView, Terms, TmId, View, mk};
 use super::{
-    Bound, Callee, Const, EnumDecl, Ev, Form, Integer, Len, List, LogicalTy, Name, Program, Shape,
-    StructDecl, Tm, Ty, TyParam, ValueArg, exactly, form,
+    Bound, Callee, Const, ConstAt, EnumDecl, Ev, Form, Integer, Len, List, LogicalTy, Name,
+    Program, Shape, StructDecl, Tm, Ty, TyParam, ValueArg, const_types, exactly, form,
 };
 use crate::layered::LayeredVec;
 use crate::proof_kernel::{
@@ -35,6 +36,14 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 impl super::exact::Declarations for Kernel<'_> {
+    fn number(&self, st: &mut Store, n: &Len) -> Tm {
+        self.len_term(st, n)
+    }
+
+    fn argument(&self, st: &mut Store, t: &Ty, a: &std::sync::Arc<ValueArg>) -> Tm {
+        self.value_term(st, t, a)
+    }
+
     fn large_inductive(&self, name: &str) -> bool {
         declared(&self.program.inductives, name).is_some_and(|i| {
             matches!(
@@ -1261,10 +1270,13 @@ fn carries_evidence(t: &Ty) -> bool {
     let any = |ts: &[Ty]| ts.iter().any(carries_evidence);
     match t {
         Ty::Assoc { .. } => true,
+        // a constant's are for the bounds of its parameters
+        Ty::Array { elem, len } => len.constant().is_some() || carries_evidence(elem),
+        Ty::Const { arg } => arg.constant().is_some(),
+        Ty::Value { arg, .. } => arg.constant().is_some(),
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
         | Ty::Slice { elem: t }
-        | Ty::Array { elem: t, .. }
         | Ty::Any { body: t, .. } => carries_evidence(t),
         Ty::Tuple { elems, .. } => any(elems),
         Ty::Named { args, evidence, .. } => !evidence.is_empty() || any(args),
@@ -1320,6 +1332,35 @@ impl super::Ev {
     }
 }
 
+impl super::ConstAt {
+    /// [`Ty::map_free`] on its arguments and its evidence.
+    fn map_free(
+        &self,
+        st: &mut Store,
+        d: u32,
+        f: &mut dyn FnMut(&mut Store, u32, u32) -> Tm,
+    ) -> super::ConstAt {
+        super::ConstAt {
+            name: self.name,
+            args: self.args.iter().map(|t| t.map_free(st, d, f)).collect(),
+            evidence: self.evidence.map_free(st, d, f),
+        }
+    }
+
+    /// [`Ty::map_ev`] on its arguments, and `f` on its evidence.
+    fn map_ev<C: ?Sized>(
+        &self,
+        st: &mut C,
+        f: &mut dyn FnMut(&mut C, &super::Ev) -> super::Ev,
+    ) -> super::ConstAt {
+        super::ConstAt {
+            name: self.name,
+            args: self.args.iter().map(|t| t.map_ev(st, f)).collect(),
+            evidence: super::Evidence(self.evidence.0.iter().map(|e| f(st, e)).collect()),
+        }
+    }
+}
+
 /// The types whose values a value of `t` holds or points to, where `t` is
 /// built in. A pointer to a function holds none of those it takes.
 fn held_in(t: &Ty) -> &[Ty] {
@@ -1368,7 +1409,14 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem, f),
-                len: len.clone(),
+                len: len.map(|k| k.map_free(st, d, f)),
+            },
+            Ty::Const { arg } => Ty::Const {
+                arg: arg.map(|k| k.map_free(st, d, f)),
+            },
+            Ty::Value { r#type, arg } => Ty::Value {
+                r#type: r#type.clone(),
+                arg: arg.map(|k| k.map_free(st, d, f)),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem, f),
@@ -1500,7 +1548,14 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(elem.map_ev(st, f)),
-                len: len.clone(),
+                len: len.map(|k| k.map_ev(st, f)),
+            },
+            Ty::Const { arg } => Ty::Const {
+                arg: arg.map(|k| k.map_ev(st, f)),
+            },
+            Ty::Value { r#type, arg } => Ty::Value {
+                r#type: r#type.clone(),
+                arg: arg.map(|k| k.map_ev(st, f)),
             },
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(elem.map_ev(st, f)),
@@ -1588,7 +1643,7 @@ impl Ty {
             Ty::Const { arg } => Ty::Const {
                 arg: arg.subst(types),
             },
-            Ty::Value { r#type, arg } => arg.subst(r#type, types),
+            Ty::Value { r#type, arg } => arg.subst(r#type, types, |k| k.with_args(all(&k.args))),
             Ty::Slice { elem } => Ty::Slice { elem: one(elem) },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
                 elems: all(elems).into(),
@@ -1690,12 +1745,14 @@ impl Ty {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
-                len: len.subst(types),
+                len: len.subst_with(types, |k| k.with_args(all(st, &k.args))),
             },
             Ty::Const { arg } => Ty::Const {
-                arg: arg.subst(types),
+                arg: arg.subst_with(types, |k| k.with_args(all(st, &k.args))),
             },
-            Ty::Value { r#type, arg } => arg.subst(r#type, types),
+            Ty::Value { r#type, arg } => {
+                arg.subst(r#type, types, |k| k.with_args(all(st, &k.args)))
+            }
             Ty::Slice { elem } => Ty::Slice {
                 elem: one(st, elem),
             },
@@ -1913,14 +1970,6 @@ fn const_var_context(st: &mut Store, width: u32, a: &str) -> [(String, LogicalTy
     ]
 }
 
-/// A const argument's number (`Kernel.lenTm`).
-pub fn len_term(st: &mut Store, n: &Len) -> Tm {
-    match n {
-        Len::Lit { n } => mk::nat(st, n),
-        Len::Param { name } => mk::var(st, name),
-    }
-}
-
 /// The constructor `v` of the inductive type `t`, at `t`'s arguments
 /// (`Kernel.ctorOf`).
 fn ctor_of(st: &mut Store, t: Tm, v: &str) -> Option<Tm> {
@@ -1932,16 +1981,6 @@ fn ctor_of(st: &mut Store, t: Tm, v: &str) -> Option<Tm> {
     let us = st.items(levels).to_vec();
     let ctor = c(st, &name, &us);
     Some(apps(st, ctor, args))
-}
-
-/// What a const parameter `a` replaced by the argument `n` puts for the
-/// variables of [`const_var_context`] (`Kernel.constVarTerms`).
-pub(super) fn const_var_terms(st: &mut Store, width: u32, a: &str, n: &Len) -> [(String, Tm); 2] {
-    let fits = match n {
-        Len::Lit { n } => embed(st, &numeral_le(u128::from(*n), usize_max(width))),
-        Len::Param { name } => mk::var(st, &fits_var(name)),
-    };
-    [(a.to_string(), len_term(st, n)), (fits_var(a), fits)]
 }
 
 /// The logical variables of the parameters `types` replaces by other type
@@ -2510,6 +2549,9 @@ pub struct Kernel<'p> {
     definition_levels: u32,
     /// The type and const parameters this kernel is under.
     pub(super) scope: Vec<TyParam>,
+    /// The constants whose terms are being worked out
+    /// ([`Kernel::const_unfolded`]), by their keys.
+    pub(super) unfolding: Vec<String>,
     /// [`Self::scope_context`] of `scope`, once asked for.
     context: RefCell<Option<ScopeContext>>,
 }
@@ -2785,6 +2827,7 @@ impl<'p> Shared<'_, 'p> {
             context: RefCell::default(),
             definition_levels: 0,
             scope: vec![],
+            unfolding: vec![],
         }
     }
 
@@ -3156,6 +3199,16 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(Name, Ty)>, p: &Ty, t: &Ty) -> Optio
         {
             bind_to(s, a, t)
         }
+        (Ty::Const { arg: n }, Ty::Const { arg: m })
+            if let (Some(n), Some(m)) = (n.constant(), m.constant()) =>
+        {
+            match_constants(vars, s, n, m)
+        }
+        (Ty::Value { arg: n, .. }, Ty::Value { arg: m, .. })
+            if let (Some(n), Some(m)) = (n.constant(), m.constant()) =>
+        {
+            match_constants(vars, s, n, m)
+        }
         (Ty::Ptr { target: p }, Ty::Ptr { target: t })
         | (Ty::Static { target: p }, Ty::Static { target: t }) => match_ty(vars, s, p, t),
         (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => match_ty(vars, s, p, t),
@@ -3208,6 +3261,11 @@ pub fn match_ty(vars: &[&str], s: &mut Vec<(Name, Ty)>, p: &Ty, t: &Ty) -> Optio
     }
 }
 
+fn match_constants(vars: &[&str], s: &mut Vec<(Name, Ty)>, n: &ConstAt, m: &ConstAt) -> Option<()> {
+    (n.name == m.name).then_some(())?;
+    match_tys(vars, s, &n.args, &m.args)
+}
+
 pub fn match_tys(vars: &[&str], s: &mut Vec<(Name, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
     if ps.len() != ts.len() {
         return None;
@@ -3225,7 +3283,11 @@ impl Ty {
         match self {
             Ty::Param { .. } | Ty::Any { .. } => false,
             Ty::Const { arg } | Ty::Array { len: arg, .. } if arg.param().is_some() => false,
-            Ty::Value { arg, .. } => arg.param().is_none(),
+            Ty::Array { len: arg, .. } if !arg.constant().is_none_or(ConstAt::is_closed) => false,
+            Ty::Const { arg } => arg.constant().is_none_or(ConstAt::is_closed),
+            Ty::Value { arg, .. } => {
+                arg.param().is_none() && arg.constant().is_none_or(ConstAt::is_closed)
+            }
             Ty::Ptr { target: t }
             | Ty::Static { target: t }
             | Ty::Slice { elem: t }
@@ -3240,6 +3302,13 @@ impl Ty {
             Ty::Logical { form, .. } => !form.any(&mut |t| !t.is_closed()),
             _ => true,
         }
+    }
+}
+
+impl ConstAt {
+    /// Its arguments and its evidence name no type parameter.
+    fn is_closed(&self) -> bool {
+        self.args.iter().all(Ty::is_closed) && self.evidence.0.iter().all(Ev::is_closed)
     }
 }
 
@@ -3263,6 +3332,7 @@ fn const_arg(n: &Len) -> Ty {
 /// The const parameters a type mentions, as an argument or as the length of
 /// an array (`Kernel.constParamsOf`).
 pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
+    const_types(t).iter().for_each(|t| const_params_of(t, out));
     match t {
         Ty::Const { arg } => out.extend(arg.param().map(Name::new)),
         Ty::Value { arg, .. } => out.extend(arg.param().map(Name::new)),
@@ -3299,6 +3369,7 @@ impl Ty {
 
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
+    const_types(t).iter().for_each(|t| ty_params_of(t, out));
     match t {
         Ty::Param { name } => out.push(*name),
         Ty::Ptr { target: t }
@@ -3320,6 +3391,9 @@ pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
 /// [`ty_params_of`] does, and also in a logical type ([`logical_names`],
 /// `Kernel.tyParamsIn`, `core.check.impl.founded`).
 pub fn ty_params_in(st: &Store, vars: &[Name], t: &Ty, out: &mut Vec<Name>) {
+    const_types(t)
+        .iter()
+        .for_each(|t| ty_params_in(st, vars, t, out));
     match t {
         Ty::Param { name } => out.push(*name),
         Ty::Ptr { target: t }
@@ -3487,6 +3561,8 @@ pub struct Impls<'p, 's> {
     known: Option<&'s Known>,
     /// The functions by name, when there is a table of them.
     functions: Option<&'s Functions<'p>>,
+    /// The kernel this is a view of, which knows the terms of constants.
+    constants: Option<&'s dyn named::Constants>,
 }
 
 impl<'p, 's> Impls<'p, 's> {
@@ -3497,6 +3573,7 @@ impl<'p, 's> Impls<'p, 's> {
             scope,
             known: None,
             functions: None,
+            constants: None,
         }
     }
 }
@@ -3529,6 +3606,23 @@ impl Supertraits for TypesOnly {
     }
 }
 
+impl ConstTerms for Impls<'_, '_> {
+    fn program(&self) -> &Program {
+        self.program
+    }
+
+    fn normal(&self, st: &mut Store, t: &Ty) -> Ty {
+        self.norm_ty(st, t)
+    }
+
+    fn snapshot(&self, st: &mut Store, k: &ConstAt) -> Tm {
+        match self.constants {
+            Some(constants) => constants.snapshot_under(st, self.scope, k),
+            None => named::without_term(st, k, "which is read without a kernel"),
+        }
+    }
+}
+
 impl<'p> Impls<'p, '_> {
     /// The same implementations under a declaration's own type parameters.
     pub(super) fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
@@ -3537,6 +3631,7 @@ impl<'p> Impls<'p, '_> {
             scope,
             known: None,
             functions: self.functions,
+            constants: self.constants,
         }
     }
 
@@ -3880,14 +3975,9 @@ impl<'p> Impls<'p, '_> {
     /// The terms for the const parameters among those `types` replaces
     /// (`Kernel.constTerms`).
     fn const_terms(&self, st: &mut Store, types: &[(Name, Ty)]) -> Vec<(String, Tm)> {
-        let width = self.program.pointer_width.unwrap_or(64);
         let mut out = vec![];
         for (a, t) in types {
-            out.extend(
-                super::values::arg_terms(st, width, a, t)
-                    .into_iter()
-                    .flatten(),
-            );
+            out.extend(self.arg_terms(st, a, t).into_iter().flatten());
         }
         out
     }
@@ -5063,6 +5153,13 @@ impl<'p> Impls<'p, '_> {
         u
     }
 
+    /// A const argument with its constant's arguments in their normal form,
+    /// and its number if the program's table has it (`Kernel.normLen`).
+    fn norm_len(&self, st: &mut Store, n: &Len, seen: &[Ty]) -> Len {
+        let n = n.map(|k| k.with_args(k.args.iter().map(|t| self.norm_in(st, t, seen)).collect()));
+        named::valued_len(st, self.program, n)
+    }
+
     fn find_norm(&self, st: &mut Store, t: &Ty, seen: &[Ty]) -> Ty {
         let all = |st: &mut Store, ts: &[Ty]| {
             ts.iter()
@@ -5078,8 +5175,18 @@ impl<'p> Impls<'p, '_> {
             },
             Ty::Array { elem, len } => Ty::Array {
                 elem: Box::new(self.norm_in(st, elem, seen)),
-                len: len.clone(),
+                len: self.norm_len(st, len, seen),
             },
+            Ty::Const { arg } => Ty::Const {
+                arg: self.norm_len(st, arg, seen),
+            },
+            Ty::Value { r#type, arg } => {
+                let arg = arg.map(|k| k.with_args(all(st, &k.args)));
+                Ty::Value {
+                    r#type: Box::new(self.norm_in(st, r#type, seen)),
+                    arg: named::valued_arg(st, self.program, arg),
+                }
+            }
             Ty::Slice { elem } => Ty::Slice {
                 elem: Box::new(self.norm_in(st, elem, seen)),
             },
@@ -5113,7 +5220,12 @@ impl<'p> Impls<'p, '_> {
                 logicals,
                 body,
             } => Ty::Any {
-                binders: binders.clone(),
+                binders: (binders.iter())
+                    .map(|(bounds, marks)| {
+                        let bounds = bounds.iter().map(|b| b.map(|t| self.norm_in(st, t, seen)));
+                        (bounds.collect(), *marks)
+                    })
+                    .collect(),
                 logicals: logicals.clone(),
                 body: Box::new(self.norm_in(st, body, seen)),
             },
@@ -5472,6 +5584,7 @@ impl<'p> Kernel<'p> {
             context: RefCell::default(),
             definition_levels: 0,
             scope: vec![],
+            unfolding: vec![],
         }
     }
 
@@ -5597,7 +5710,18 @@ impl<'p> Kernel<'p> {
             context: RefCell::default(),
             definition_levels: 0,
             scope,
+            unfolding: self.unfolding.clone(),
         }
+    }
+
+    /// This kernel while the term of the constant `key` is worked out. A
+    /// constant on the way has no term there, so what types are is found
+    /// anew.
+    pub(super) fn unfolding(&self, key: String) -> Kernel<'p> {
+        let mut under = self.scoped(self.scope.clone());
+        under.types = Known::default();
+        under.unfolding.push(key);
+        under
     }
 
     /// Go on under the type parameters `scope`.
@@ -5772,6 +5896,7 @@ impl<'p> Kernel<'p> {
             scope: &self.scope,
             known: Some(&self.types),
             functions: Some(&self.functions),
+            constants: Some(self),
         }
     }
 
@@ -6229,7 +6354,7 @@ impl<'p> Kernel<'p> {
 
     /// Arguments as terms for the logical variables of the parameters
     /// `params` (`Kernel.typeTermsWith`): a const parameter's
-    /// ([`const_var_terms`]); snapshot types, and with `models` model types
+    /// ([`ConstTerms::const_var_terms`]); snapshot types, and with `models` model types
     /// and model functions (`Kernel.typeModelTerms`), for each type
     /// parameter and each associated type of a bound it brings; and the
     /// bounds' dictionaries, by `evs`, the evidence of each parameter's
@@ -6237,7 +6362,7 @@ impl<'p> Kernel<'p> {
     /// declaration's field and payload types need for their shapes
     /// (`Kernel.typeTerms`). Of all these, those `asked` for.
     #[allow(clippy::too_many_arguments)]
-    fn type_terms(
+    pub(super) fn type_terms(
         &self,
         st: &mut Store,
         walk: Walk<'_>,
@@ -6270,7 +6395,7 @@ impl<'p> Kernel<'p> {
         };
         let mut out = vec![];
         for (a, t) in types.iter().filter(|(a, _)| asked.of(a)) {
-            if let Some(terms) = super::values::arg_terms(st, self.usize(), a, t) {
+            if let Some(terms) = self.arg_terms(st, a, t) {
                 out.extend(terms.into_iter().filter(|(x, _)| asked.has(x)));
                 continue;
             }
@@ -6406,6 +6531,13 @@ impl<'p> Kernel<'p> {
             ) -> Ty {
                 self.kernel.part_ty(self.st, params, types, es, t)
             }
+            fn length(&mut self, n: Len) -> Len {
+                self.kernel.normal_len(self.st, &n)
+            }
+            fn number(&mut self, k: &ConstAt) -> super::TmTree {
+                let number = self.kernel.number_part(self.st, "PSigma.fst", k);
+                super::tree::tree(self.st, number)
+            }
             fn open(&mut self, t: &Ty) -> Option<super::TmTree> {
                 match t {
                     Ty::Param { name } => Some(super::tree::var(&layout_name(name))),
@@ -6501,7 +6633,7 @@ impl<'p> Kernel<'p> {
     /// any other a type. A bound is read at the arguments, its logical
     /// variables and the declaration's indices `iota` included, as an
     /// implementation's requirement is.
-    fn bounds_met_by(
+    pub(super) fn bounds_met_by(
         &self,
         st: &mut Store,
         params: &[TyParam],
@@ -7137,7 +7269,7 @@ impl<'p> Kernel<'p> {
         let mut levels = vec![];
         let mut sigma = Vec::with_capacity(2 * args.len());
         for (a, u) in params.iter().zip(args) {
-            if let Some(terms) = super::values::arg_terms(st, self.usize(), &a.name, u) {
+            if let Some(terms) = self.arg_terms(st, &a.name, u) {
                 sigma.extend(terms);
                 continue;
             }
@@ -7186,8 +7318,7 @@ impl<'p> Kernel<'p> {
                 {
                     let mut sigma = vec![];
                     for (a, u) in d.type_params.iter().zip(args) {
-                        if let Some(terms) = super::values::arg_terms(st, self.usize(), &a.name, u)
-                        {
+                        if let Some(terms) = self.arg_terms(st, &a.name, u) {
                             sigma.extend(terms);
                             continue;
                         }
@@ -7585,7 +7716,7 @@ impl<'p> Kernel<'p> {
                 {
                     let mut xs = vec![];
                     for (_, u) in d.type_params.iter().zip(args) {
-                        if let Some(terms) = super::values::arg_terms(st, self.usize(), "", u) {
+                        if let Some(terms) = self.arg_terms(st, "", u) {
                             xs.extend(terms.into_iter().map(|(_, t)| t));
                             continue;
                         }
@@ -9352,7 +9483,7 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn len_of(&self, st: &mut Store, n: &Len) -> Tm {
-        len_term(st, n)
+        self.len_term(st, n)
     }
 
     /// The content of the const parameter `n` as a value: the `usize` whose
@@ -9525,7 +9656,7 @@ impl<'p> Kernel<'p> {
     /// `[t; n]`, of the element type `u`.
     pub fn repeated(&self, st: &mut Store, u: &Ty, t: &Tm, n: &Len) -> Tm {
         let e = self.image(st, u);
-        let n = len_term(st, n);
+        let n = self.len_term(st, n);
         let r = array_range(st, e, n);
         let rep = c(st, "List.replicate", &[1]);
         let xs = apps(st, rep, [e, n, *t]);

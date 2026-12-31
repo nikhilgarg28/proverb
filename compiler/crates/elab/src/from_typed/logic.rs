@@ -7395,6 +7395,7 @@ impl Types<'_> {
                 Some((_, s)) => shape_type((*s).clone()),
                 None => t_::var(name),
             },
+            c::Len::Named { .. } => constant_length(),
         };
         match u {
             c::Ty::Bool => scalar(t_::bool_ty()),
@@ -7411,7 +7412,7 @@ impl Types<'_> {
             // another snapshot. Only free arguments contribute images.
             c::Ty::Any { .. } if u.is_logical() => scalar(t_::unit_ty()),
             c::Ty::Any { .. } => {
-                let Some((skeleton, holes)) = c::any::any_skeleton(u) else {
+                let Some((skeleton, holes)) = c::any::any_skeleton_without_values(u) else {
                     return unsupported(node, "the snapshot of this trait value");
                 };
                 let args = holes
@@ -7624,6 +7625,7 @@ impl Types<'_> {
                     let fits = match arg {
                         c::Len::Lit { n } => Some(t_::const_fits(self.env.pointer_width, *n)),
                         c::Len::Param { name } => lookup(k::fits_var(name)),
+                        c::Len::Named { .. } => None,
                     };
                     return ArgTerms::Const { fits };
                 }
@@ -11988,6 +11990,15 @@ pub(super) fn const_terms(w: u32, n: &c::Len) -> [c::TmTree; 2] {
     match n {
         c::Len::Lit { n } => [t_::nat(u128::from(*n)), t_::const_fits(w, *n)],
         c::Len::Param { name } => const_vars(name).map(|x| t_::var(&x)),
+        c::Len::Named { .. } => [constant_length(), constant_length()],
+    }
+}
+
+/// The number of a constant that is a length. The type checker has no such
+/// length yet, and Core refuses this.
+pub(super) fn constant_length() -> c::TmTree {
+    c::TmTree::Unrepresented {
+        what: "a constant as a length".into(),
     }
 }
 

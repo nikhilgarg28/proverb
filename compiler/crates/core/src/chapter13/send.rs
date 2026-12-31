@@ -344,6 +344,21 @@ impl<'p> Kernel<'p> {
         known && reqs.iter().all(|r| self.evidence_classes(st, r))
     }
 
+    /// The types have the classes that the parameters ask for, and the
+    /// evidence proves their bounds, one for each in order.
+    pub(super) fn proves_bounds(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+        types: &[Ty],
+        es: &[Ev],
+    ) -> bool {
+        let classes = |(q, t): (&TyParam, &Ty)| self.has_classes(st, q, t);
+        params.iter().zip(types).all(classes)
+            && self.bounds_met_by(st, params, types, es, vec![])
+            && es.iter().all(|e| self.evidence_classes(st, e))
+    }
+
     /// The evidence proves the bound, and the types in it have the classes
     /// they need (`Kernel.provesBound`).
     pub fn proves_bound(&self, st: &mut Store, e: &Ev, t: &Ty, b: &Bound) -> bool {

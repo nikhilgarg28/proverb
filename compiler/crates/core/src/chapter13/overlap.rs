@@ -318,7 +318,7 @@ fn param(t: &Ty) -> Option<Name> {
         } => Some(*name),
         Ty::Value { arg, .. } => match &**arg {
             ValueArg::Param { name } => Some(*name),
-            ValueArg::Data { .. } => None,
+            ValueArg::Data { .. } | ValueArg::Named { .. } => None,
         },
         _ => None,
     }

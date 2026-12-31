@@ -2721,6 +2721,12 @@ impl Env {
             ) -> c::Ty {
                 t.subst_types(types)
             }
+            fn length(&mut self, n: c::Len) -> c::Len {
+                n
+            }
+            fn number(&mut self, _: &c::ConstAt) -> c::TmTree {
+                logic::constant_length()
+            }
             fn open(&mut self, t: &c::Ty) -> Option<c::TmTree> {
                 match t {
                     c::Ty::Param { name } => (self.open)(name),
@@ -6166,6 +6172,8 @@ fn declarations_of(p: &c::Program) -> c::Program {
         during_trait: p.during_trait.clone(),
         during_trait_mut: p.during_trait_mut.clone(),
         one_thread: p.one_thread.clone(),
+        constants: p.constants.clone(),
+        const_values: p.const_values.clone(),
     }
 }
 
@@ -24634,6 +24642,7 @@ impl<'a> Body<'a> {
                     maybe_foreign: false,
                     name: x.as_str().into(),
                     r#const: false,
+                    ty: None,
                     phantom: false,
                     bounds: c::any::bounds_at(self.st, &cs, &[], &b.0),
                     maybe_linear: b.1.maybe_linear,

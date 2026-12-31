@@ -207,7 +207,14 @@ def cases (P : Program) : List Case :=
      impls := [{ name := "flag_four", ty := bytes (len (at_ "FOUR")), trait := "Flag", witness := star
                  assocTys := [("Out", .bool)], members := [("get", "four_get")] }]
      fns := [("four_get", { params := [("x", .shr, bytes (len (at_ "FOUR")))], ret := .owned .bool }, some (retBool true))]
-     expect := "core.check.impl.founded" }]
+     expect := "core.check.impl.founded" },
+   -- `impl<T> Flag for Pad<T> { type Out = [u8; SIZE::<<Pad<Ptr<T>> as Flag>::Out>]; }`
+   { name := "an associated type whose constant needs it at a larger type", constants := [size], structs := [padStruct]
+     impls := [{ name := "flag_growing", typeParams := [{ name := "T" }], ty := pad T, trait := "Flag", witness := star
+                 assocTys := [("Out", bytes (len (at_ "SIZE" [.assoc "Flag" "Out" [pad (.ptr T)] [] [.impl "flag_growing" [.ptr T] [] []]])))]
+                 members := [("get", "growing_get")] }]
+     fns := [("growing_get", { typeParams := [{ name := "T" }], params := [("x", .shr, pad T)], ret := .owned .bool }, some (retBool true))]
+     expect := "core.check.impl.founded.assoc" }]
 
 def programs (base : Program) : List (String × Program) :=
   let P := withDecls base

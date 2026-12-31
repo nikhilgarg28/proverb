@@ -632,8 +632,14 @@ pub fn rejected(
         types => format!("`{}<{}>`", last(name), types.join(", ")),
     };
     let nests = format!("nests more than {NESTING} deep");
-    if let Limit::Block(bad) = found.limit {
-        return bad_block(found, bad, origins, resolved);
+    match found.limit {
+        Limit::Block(bad) => return bad_block(found, bad, origins, resolved),
+        // No source program has a constant of the core yet.
+        Limit::Circle => {
+            let rule = Rule::CheckConstOrder;
+            return Err(compiler_bug(&CoreError::new(rule, found.detail.clone())));
+        }
+        Limit::Nesting | Limit::Instances => {}
     }
     let message = match (found.limit, found.steps.first().map(|s| &s.needs)) {
         (Limit::Nesting, Some(Needs::Function { name, .. })) => {
@@ -651,7 +657,7 @@ pub fn rejected(
                 last(&found.function)
             )
         }
-        (Limit::Instances | Limit::Block(_), _) => {
+        (_, _) => {
             format!("`{}` is needed at a million types", last(&found.function))
         }
     };
