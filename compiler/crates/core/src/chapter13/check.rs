@@ -5589,8 +5589,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     .iter()
                     .cloned()
                     .partition(|g| k.mentions_final(self.st, &g.1));
-                let (s3, inst2) =
-                    self.gives(s2b, inst2, &binds[bn..], &plain, Some((f, &fs)))?;
+                let (s3, inst2) = self.gives(s2b, inst2, &binds[bn..], &plain, Some((f, &fs)))?;
                 need!(
                     !binds.contains(x) && own.iter().all(|v| !binds.contains(v)),
                     Rule::CheckAccessor,
