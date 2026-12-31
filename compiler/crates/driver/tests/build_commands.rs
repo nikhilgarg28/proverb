@@ -951,6 +951,47 @@ Checked main.prvb
     );
 }
 
+#[test]
+fn unused_struct_pattern_name_fixes_preserve_field_labels() {
+    let w = Workspace::new();
+    let source = "\
+struct P { a: u32, b: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 1, b: 2 };
+    let P { a, b } = p;
+    a
+}
+";
+    let shorthand = "let P { a, b } = p;";
+    for (statement, expected) in [
+        (shorthand, "let P { a, b: _b } = p;"),
+        (
+            "let (P { a, b }, _) = (p, 0u32);",
+            "let (P { a, b: _b }, _) = (p, 0u32);",
+        ),
+        ("let P { a, b: spare } = p;", "let P { a, b: _spare } = p;"),
+    ] {
+        let program = source.replace(shorthand, statement);
+        w.write("main.prvb", &program);
+
+        let out = success(w.run(&["check", "main.prvb", "--json"]));
+        let warning: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(warning["code"], "W0003");
+        let edit = &warning["help"][0]["edits"][0];
+        let start = edit["start"].as_u64().unwrap() as usize;
+        let end = edit["end"].as_u64().unwrap() as usize;
+        let mut fixed = program.clone();
+        fixed.replace_range(start..end, edit["replacement"].as_str().unwrap());
+        assert_eq!(fixed, source.replace(shorthand, expected));
+
+        let rendered = text(&success(w.run(&["check", "main.prvb"])));
+        assert!(rendered.contains(expected), "{rendered}");
+        w.write("main.prvb", fixed);
+        success(w.run(&["check", "main.prvb", "--deny-warnings"]));
+    }
+}
+
 /// A proposition of a type uses the trait its method call goes through,
 /// and the library's own imports are never reported to a user.
 #[test]
