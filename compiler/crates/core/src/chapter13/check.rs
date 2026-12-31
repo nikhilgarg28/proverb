@@ -6228,7 +6228,7 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
         }
         let same = p
             .overlap_candidates(i)
-            .filter(|j| super::kernel::impls_overlap(j, i))
+            .filter(|j| super::overlap::impls_overlap(k, st, j, i))
             .count();
         if same != 1 {
             fail!(

@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1897;
+const CORPUS_SIZE: usize = 1906;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -2396,8 +2396,10 @@ fn implementation_overlap_keeps_the_two_binder_scopes_disjoint() {
     let left = head("T'", json!({"param": {"name": "T'"}}), json!("bool"));
     let right = head("T", json!("char"), json!({"param": {"name": "T"}}));
 
-    assert!(super::kernel::impls_overlap(&left, &right));
-    assert!(super::kernel::impls_overlap(&right, &left));
+    let k = super::kernel::Kernel::new(&mut store, super::prelude());
+    let mut overlap = |i, j| super::overlap::impls_overlap(&k, &mut store, i, j);
+    assert!(overlap(&left, &right));
+    assert!(overlap(&right, &left));
 }
 
 /// The program emitted by TypeLevelTests.lean. The argument disappears

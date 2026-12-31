@@ -3077,6 +3077,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 mod naming;
+mod overlap;
 pub mod print;
 mod retyped;
 mod send;

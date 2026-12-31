@@ -104,6 +104,63 @@ partial def receiverMayMatch (w : World) (head actual : Ty) : Bool :=
       | _ => true
     | _, _ => true
 
+/-- `Snap` or `ModelOf`, a type of the logic made from another type. -/
+def ofType (head : String) : Bool := head == "Snap" || head == "structural-model"
+
+/-- Whether types with this head are types of the logic; `bool` is one too. -/
+def logicalHead (w : World) (head : String) : Bool :=
+  ofType head || ["nat", "logicInt", "prop", "@", "arrow", "bool"].contains head ||
+    (w.adts[head]?).any fun a => hasClass w a.file a.node "Logical"
+
+/-- The type that a pattern is to the logic, with `Snap` of a type that is
+known applied. A head names `ModelOf` only of a struct or enum whose model is
+a type of its own. -/
+partial def applied (w : World) : Pattern → Pattern
+  | .node "Snap" [arg] =>
+    match applied w arg with
+    | arg@(.node head _) =>
+      if logicalHead w head then arg
+      else if !intNames.contains head then .node "Snap" [arg]
+      -- a pointer-sized integer has the snapshots of the integer of its width
+      else .node "Snap" [.node s!"{if signed head then "i" else "u"}{width head w.pointerBits}" []]
+    | arg => .node "Snap" [arg]
+  | p => p
+
+/-- Whether `v` stands in a pattern outside what `Snap` and `ModelOf` are
+applied to: such a type may not depend on it. -/
+partial def standsIn (v : Nat) : Pattern → Bool
+  | .variable n => v == n
+  | .node head xs => !ofType head && xs.any (standsIn v)
+
+/-- Whether some types for the variables make each pair one, as types are
+compared (`gen.impl.coherence`). `later` has the pairs of which one side is
+`Snap` of a variable: they are looked at again when a variable is
+known, and in the end each is every type of the logic for some type. -/
+partial def solveTypes (w : World) (later : List (Pattern × Pattern)) :
+    List (Pattern × Pattern) → Bool
+  | [] => later.all fun (a, b) => [a, b].all fun
+      | .variable _ => true
+      | .node head _ => logicalHead w head
+  | (a, b) :: rest =>
+    let (a, b) := (applied w a, applied w b)
+    let isOpen : Pattern → Bool
+      | .node "Snap" [.variable _] => true
+      | _ => false
+    if a == b then solveTypes w later rest else
+    match a, b with
+    | .variable v, t | t, .variable v =>
+      if standsIn v t then false
+      else if occurs v t then solveTypes w later rest
+      else solveTypes w [] ((later ++ rest).map fun (x, y) => (replace v t x, replace v t y))
+    | .node x xs, .node y ys =>
+      if isOpen a || isOpen b then solveTypes w ((a, b) :: later) rest
+      else x == y && xs.length == ys.length && solveTypes w later (xs.zip ys ++ rest)
+
+/-- Whether two heads can be one type. -/
+def shareAType (w : World) (left right : List Pattern) : Bool :=
+  left.length == right.length &&
+    solveTypes w [] ((left.map (rename 0)).zip (right.map (rename 1)))
+
 structure ImplHead where
   file : Nat
   node : Nat
@@ -160,7 +217,7 @@ def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id
   for i in [:heads.size] do
     let h := heads[i]!
     if (heads.toList.take i).any (fun g =>
-        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && overlap g.parts h.parts) then
+        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && shareAType w g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 

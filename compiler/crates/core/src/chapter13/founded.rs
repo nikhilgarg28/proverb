@@ -135,7 +135,7 @@ impl<'a> Goal<'a> {
 /// The goals, receiver first, of the projections a type names, outermost,
 /// wherever in it they stand. One whose receiver a trait value type hides, such
 /// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
-/// known for it (`Kernel.assocGoals`).
+/// known for it (`Ty::is_abstract`, `Kernel.assocGoals`).
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     match t {
         Ty::Assoc { args, .. } => match &**args {
@@ -172,13 +172,14 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     }
 }
 
-/// The type is one that a trait value type hides, or an associated type of one.
+/// The type is one that a trait value type hides, or an associated type of one:
+/// evidence computes any deeper one.
 fn hidden(t: &Ty) -> bool {
-    match t {
-        Ty::Param { name } => any_binder_depth(name).is_some(),
-        Ty::Assoc { args, .. } => args.first().is_some_and(hidden),
-        _ => false,
-    }
+    let of = match t {
+        Ty::Assoc { args, .. } => args.first(),
+        t => Some(t),
+    };
+    t.is_abstract() && matches!(of, Some(Ty::Param { name }) if any_binder_depth(name).is_some())
 }
 
 /// The type parameters of an implementation that only a binding fixes, `X`
