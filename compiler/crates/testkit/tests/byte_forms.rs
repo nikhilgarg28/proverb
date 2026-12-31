@@ -156,8 +156,9 @@ fn c_checks_the_layout_of_a_type_whose_size_is_not_named() {
     })];
     p.functions[0].body = Some(StmtId(0));
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
+    let ty = proverb_backend_c::c_type(&p, TypeId(2));
     assert!(
-        c.contains("sizeof(pv_t2) == 16 && _Alignof(pv_t2) == 8"),
+        c.contains(&format!("sizeof({ty}) == 16 && _Alignof({ty}) == 8")),
         "{c}"
     );
 }

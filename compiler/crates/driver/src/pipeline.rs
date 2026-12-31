@@ -175,6 +175,7 @@ pub struct Metadata {
     pub restored_declarations: Option<usize>,
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
+    pub c_sources: proverb_backend_c::Sources,
     /// Those of the program's functions.
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
@@ -1309,6 +1310,7 @@ pub fn load_in(
                 restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
+                c_sources: Default::default(),
                 origins: Default::default(),
                 tests: Default::default(),
                 inputs: SourcePaths::from_iter([path.clone()]),
@@ -1953,6 +1955,30 @@ pub fn load_in(
             "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed,"source_splice":source
         }));
     }
+    let mut c_sources = proverb_backend_c::Sources::default();
+    if options.emit == crate::build_options::Emit::C && !options.ahead {
+        let world = &resolved.world;
+        c_sources.modules = world
+            .files
+            .iter()
+            .map(|file| world.module(file.module).path.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for origin in origins.iter() {
+            let file = &world.files[origin.file as usize];
+            let module = world.module(file.module).path.clone();
+            let docs = proverb_source_print::Documentation::of(
+                file.parsed.tree.node(origin.decl.0),
+                &file.text,
+                &file.parsed.comments,
+            );
+            c_sources.declarations.insert(
+                origin.name.clone(),
+                proverb_backend_c::Source { module, docs },
+            );
+        }
+    }
     Ok(Loaded {
         core: Chapter13 {
             target: options.target,
@@ -1974,6 +2000,7 @@ pub fn load_in(
             restored_declarations,
             pending_std,
             files: source_files(resolved),
+            c_sources,
             origins,
             tests,
             inputs,

@@ -7,8 +7,19 @@ struct Emit<'p> {
     depth: usize,
     next: usize,
     borrowed: Vec<bool>,
-    breaks: Vec<bool>,
+    locals: Vec<String>,
+    loops: Vec<Loop>,
+    switches: usize,
+    folds: fold::Folds,
+    folded: Option<(LocalId, String)>,
 }
+struct Loop {
+    id: usize,
+    switches: usize,
+    break_label: bool,
+    continue_label: bool,
+}
+
 impl Emit<'_> {
     fn line(&mut self, s: impl AsRef<str>) {
         for _ in 0..self.depth {
@@ -18,10 +29,11 @@ impl Emit<'_> {
         self.out.push('\n');
     }
     fn local(&self, id: LocalId) -> String {
+        let name = &self.locals[id.0];
         if self.borrowed[id.0] {
-            format!("(*pv_l{})", id.0)
+            format!("(*{name})")
         } else {
-            format!("pv_l{}", id.0)
+            name.clone()
         }
     }
     fn index(&self, i: Index) -> String {
@@ -32,18 +44,37 @@ impl Emit<'_> {
         }
     }
     fn place(&self, p: &Place) -> String {
-        let mut out = match p.root {
-            Root::Static(i) => format!("pv_static{i}"),
-            Root::Local(id) => self.local(id),
+        let (mut out, mut indirect) = match p.root {
+            Root::Static(i) => (names::data(self.p, i), None),
+            Root::Local(id) => (
+                self.local(id),
+                self.borrowed[id.0].then(|| self.locals[id.0].clone()),
+            ),
         };
         let mut ty = self.p.root_ty(self.f, p.root);
         for &proj in &p.path {
+            let base = indirect.take();
             out = match proj {
-                Proj::Deref => format!("(*({out}))"),
-                Proj::Element(ix) => format!("{out}.data[{}]", self.index(ix)),
-                Proj::Field(_) | Proj::Payload { .. } | Proj::Tag => {
-                    within(self.p, out, ty, &[proj])
+                Proj::Deref => {
+                    let dereferenced = format!("(*({out}))");
+                    indirect = Some(out);
+                    dereferenced
                 }
+                Proj::Element(ix) => match base {
+                    Some(base) => format!("({base})->data[{}]", self.index(ix)),
+                    None => format!("{out}.data[{}]", self.index(ix)),
+                },
+                Proj::Field(field) => {
+                    let Type::Struct(s) = self.p.types[ty.0] else {
+                        unreachable!()
+                    };
+                    let field = field_name(self.p, s, field);
+                    match base {
+                        Some(base) => format!("({base})->{field}"),
+                        None => format!("{out}.{field}"),
+                    }
+                }
+                Proj::Payload { .. } | Proj::Tag => within(self.p, out, ty, &[proj]),
             };
             ty = self.p.project(ty, proj).expect("verified place");
         }
@@ -51,13 +82,20 @@ impl Emit<'_> {
     }
     fn operand(&self, o: &Operand) -> String {
         match *o {
-            Operand::Read(ref p) => self.place(p),
+            Operand::Read(ref p) => {
+                if let Some((id, expression)) = &self.folded
+                    && p.as_local() == Some(*id)
+                {
+                    return expression.clone();
+                }
+                self.place(p)
+            }
             // A zero-sized type has no C declaration; by the layout rule it
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
             Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
-            Operand::Function(id) => c_function(id),
+            Operand::Function(id) => c_function(self.p, id),
             Operand::ForeignFn(id) => {
                 format!("((pv_foreign){})", foreign::foreign_name(self.p, id))
             }
@@ -74,6 +112,29 @@ impl Emit<'_> {
     fn prim(&self, op: Op, mode: Overflow, a: &Operand, b: &Operand) -> String {
         let ty = &self.p.types[self.operand_ty(a).0];
         let (x, mut y) = (self.operand(a), self.operand(b));
+        if let Some((bits, signed)) = integer_tag(ty)
+            && bits < 128
+        {
+            let op = match (mode, op, signed) {
+                (Overflow::Proved, Op::Add, _) | (Overflow::Wrapping, Op::Add, false) => Some("+"),
+                (Overflow::Proved, Op::Sub, _) | (Overflow::Wrapping, Op::Sub, false) => Some("-"),
+                (Overflow::Proved, Op::Mul, _) | (Overflow::Wrapping, Op::Mul, false) => Some("*"),
+                (Overflow::Proved, Op::Div, _) => Some("/"),
+                (Overflow::Proved, Op::Mod, false) => Some("%"),
+                _ => None,
+            };
+            if let Some(op) = op {
+                // Small unsigned operands promote to signed int on common
+                // targets. An unsigned carrier keeps wrapping products and
+                // subtraction defined before truncation to the result width.
+                let prefix = if signed { "" } else { "u" };
+                return if !signed && mode == Overflow::Wrapping {
+                    format!("((uint{bits}_t)((uintmax_t)({x}) {op} (uintmax_t)({y})))")
+                } else {
+                    format!("(({prefix}int{bits}_t)({x} {op} {y}))")
+                };
+            }
+        }
         // A shift's count is clamped first; `>>` has one form in every mode.
         if matches!(op, Op::Shl | Op::Shr) {
             let (bits, signed) = integer_tag(&self.p.types[self.operand_ty(b).0])
@@ -168,7 +229,7 @@ impl Emit<'_> {
                     };
                     // Checked Core only lends immutable statics by shared reference.
                     let data = if place.path.is_empty() && matches!(place.root, Root::Static(_)) {
-                        format!("(({} *){data})", c_type(t))
+                        format!("(({} *){data})", c_type(self.p, t))
                     } else {
                         data
                     };
@@ -238,9 +299,10 @@ impl Emit<'_> {
             Value::Call(id, args) => {
                 let f = &self.p.functions[*id];
                 let args = self.arguments(args, f.params.iter().map(|q| f.locals[q.local.0].ty));
-                format!("{}({args})", c_function(*id))
+                format!("{}({args})", c_function(self.p, *id))
             }
             Value::Struct(id, fields) => {
+                let name = names::aggregate(self.p, false, *id);
                 let fs = fields
                     .iter()
                     .enumerate()
@@ -248,7 +310,7 @@ impl Emit<'_> {
                     .map(|(i, o)| format!(".{} = {}", field_name(self.p, *id, i), self.operand(o)))
                     .collect::<Vec<_>>();
                 format!(
-                    "(pv_s{id}){{{}}}",
+                    "({name}){{{}}}",
                     if fs.is_empty() {
                         "0".into()
                     } else {
@@ -259,6 +321,8 @@ impl Emit<'_> {
             Value::Enum(id, v, fields)
                 if self.p.enums[*id].untagged || self.p.nullable(*id).is_some() =>
             {
+                let name = names::aggregate(self.p, true, *id);
+                let member = names::variant(self.p, *id, *v);
                 // a union stores no tag (`types.union`), nor does an enum
                 // stored as a nullable pointer
                 let fs = fields
@@ -271,18 +335,21 @@ impl Emit<'_> {
                 if fs.is_empty() {
                     // The C declaration omits variants with no stored fields.
                     // Initialize storage without naming an absent member.
-                    format!("(pv_e{id}){{0}}")
+                    format!("({name}){{0}}")
                 } else {
-                    format!("(pv_e{id}){{.payload.v{v} = {{{fs}}}}}")
+                    format!("({name}){{.payload.{member} = {{{fs}}}}}")
                 }
             }
             Value::Enum(id, v, fields) => {
+                let name = names::aggregate(self.p, true, *id);
+                let member = names::variant(self.p, *id, *v);
+                let tag = names::tag(self.p, *id, *v);
                 if self.p.enums[*id].variants[*v]
                     .fields
                     .iter()
                     .all(|t| self.p.zero_sized(*t))
                 {
-                    format!("(pv_e{id}){{.tag = UINT32_C({v})}}")
+                    format!("({name}){{.tag = {tag}}}")
                 } else {
                     let fs = fields
                         .iter()
@@ -293,7 +360,7 @@ impl Emit<'_> {
                         .map(|(i, o)| format!(".f{i} = {}", self.operand(o)))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("(pv_e{id}){{.tag = UINT32_C({v}), .payload.v{v} = {{{fs}}}}}")
+                    format!("({name}){{.tag = {tag}, .payload.{member} = {{{fs}}}}}")
                 }
             }
             Value::Address(p) => {
@@ -303,13 +370,13 @@ impl Emit<'_> {
                     // Checked Core only reads an immutable static through
                     // its address (a member table, for one).
                     let t = self.p.place_ty(self.f, p);
-                    format!("(({} *)&({}))", c_type(t), self.place(p))
+                    format!("(({} *)&({}))", c_type(self.p, t), self.place(p))
                 } else {
                     format!("&({})", self.place(p))
                 }
             }
             Value::Load(id) => format!("*({})", self.local(*id)),
-            Value::PointerCast(o, t) => format!("(({})({}))", c_type(*t), self.operand(o)),
+            Value::PointerCast(o, t) => format!("(({})({}))", c_type(self.p, *t), self.operand(o)),
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
             }
@@ -412,7 +479,7 @@ impl Emit<'_> {
         if self.p.types[ty.0] == Type::Bool {
             (format!("(unsigned char *)&({at})"), "unsigned char".into())
         } else {
-            (format!("&({at})"), c_type(ty))
+            (format!("&({at})"), c_type(self.p, ty))
         }
     }
     /// An atomic step other than an exchange with a condition. The order of
@@ -486,11 +553,7 @@ impl Emit<'_> {
     fn stmt(&mut self, id: StmtId) {
         let s = &self.f.statements[id.0];
         match s {
-            Stmt::Block(ss) => {
-                for s in ss {
-                    self.stmt(*s);
-                }
-            }
+            Stmt::Block(ss) => self.block(ss),
             Stmt::Assign(p, v) => {
                 let copies: Vec<_> = match v {
                     Value::Call(_, args) | Value::CallPtr(_, args) => args
@@ -504,7 +567,11 @@ impl Emit<'_> {
                     self.line("{");
                     self.depth += 1;
                     for &(i, t, p) in &copies {
-                        self.line(format!("{} pv_arg{i} = {};", c_type(t), self.place(p)));
+                        self.line(format!(
+                            "{} pv_arg{i} = {};",
+                            c_type(self.p, t),
+                            self.place(p)
+                        ));
                     }
                 }
                 if self.p.zero_sized(self.p.place_ty(self.f, p)) {
@@ -518,7 +585,11 @@ impl Emit<'_> {
                     let dst = self.place(p);
                     self.line("{");
                     self.depth += 1;
-                    self.line(format!("{} pv_elem = {};", c_type(t), self.operand(o)));
+                    self.line(format!(
+                        "{} pv_elem = {};",
+                        c_type(self.p, t),
+                        self.operand(o)
+                    ));
                     self.line(format!(
                         "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
                     ));
@@ -526,7 +597,11 @@ impl Emit<'_> {
                     self.line("}");
                 } else {
                     let value = if matches!(v, Value::Array(_) | Value::Range(..)) {
-                        format!("({}){}", c_type(self.p.place_ty(self.f, p)), self.value(v))
+                        format!(
+                            "({}){}",
+                            c_type(self.p, self.p.place_ty(self.f, p)),
+                            self.value(v)
+                        )
                     } else {
                         self.value(v)
                     };
@@ -537,17 +612,7 @@ impl Emit<'_> {
                     self.line("}");
                 }
             }
-            Stmt::If(o, a, b) => {
-                self.line(format!("if ({}) {{", self.operand(o)));
-                self.depth += 1;
-                self.stmt(*a);
-                self.depth -= 1;
-                self.line("} else {");
-                self.depth += 1;
-                self.stmt(*b);
-                self.depth -= 1;
-                self.line("}");
-            }
+            Stmt::If(o, a, b) => self.conditional("if", o, *a, *b),
             Stmt::Case(_, arms)
             | Stmt::CasePlace(_, arms)
             | Stmt::CaseMove(_, arms)
@@ -560,7 +625,7 @@ impl Emit<'_> {
                     Stmt::Case(o, _) => {
                         self.line(format!(
                             "{} pv_case{tmp} = {};",
-                            c_type(self.operand_ty(o)),
+                            c_type(self.p, self.operand_ty(o)),
                             self.operand(o)
                         ));
                         (format!("pv_case{tmp}"), self.operand_ty(o))
@@ -584,8 +649,10 @@ impl Emit<'_> {
                 };
                 self.line(format!("switch ({variant}) {{"));
                 self.depth += 1;
+                self.switches += 1;
                 for arm in arms {
-                    self.line(format!("case {}:", arm.variant));
+                    let tag = names::tag(self.p, id, arm.variant);
+                    self.line(format!("case {tag}:"));
                     self.depth += 1;
                     for (field, id) in arm
                         .binds
@@ -593,7 +660,8 @@ impl Emit<'_> {
                         .enumerate()
                         .filter(|(_, id)| !self.p.zero_sized(self.f.locals[id.0].ty))
                     {
-                        let member = format!("{source}.payload.v{}.f{field}", arm.variant);
+                        let variant = names::variant(self.p, id, arm.variant);
+                        let member = format!("{source}.payload.{variant}.f{field}");
                         let value = if matches!(s, Stmt::CaseShared(..)) {
                             let Type::Pointer(ty) = self.p.types[self.f.locals[id.0].ty.0] else {
                                 unreachable!()
@@ -612,6 +680,7 @@ impl Emit<'_> {
                     self.line("break;");
                     self.depth -= 1;
                 }
+                self.switches -= 1;
                 self.line("default: pv_abort(\"invalid enum tag\");");
                 self.depth -= 1;
                 self.line("}");
@@ -619,15 +688,52 @@ impl Emit<'_> {
                 self.line("}");
             }
             Stmt::Loop(id, body) => {
-                self.line(format!("pv_continue{id}:;"));
-                self.stmt(*body);
-                self.line(format!("goto pv_continue{id};"));
-                if self.breaks.get(*id).copied().unwrap_or(false) {
+                let mut rest = None;
+                if let Stmt::Block(ss) = &self.f.statements[body.0]
+                    && let Some((first, tail)) = ss.split_first()
+                    && let Stmt::If(o, yes, no) = &self.f.statements[first.0]
+                {
+                    let exits = |branch| matches!(self.branch(branch), Stmt::Break(to) if to == id);
+                    let empty =
+                        |branch| matches!(self.branch(branch), Stmt::Block(ss) if ss.is_empty());
+                    if (exits(*yes) && empty(*no)) || (exits(*no) && empty(*yes)) {
+                        let test = self.operand(o);
+                        let test = if exits(*yes) {
+                            format!("!({test})")
+                        } else {
+                            test
+                        };
+                        self.line(format!("while ({test}) {{"));
+                        rest = Some(tail);
+                    }
+                }
+                if rest.is_none() {
+                    self.line("while (true) {");
+                }
+                self.depth += 1;
+                self.loops.push(Loop {
+                    id: *id,
+                    switches: self.switches,
+                    break_label: false,
+                    continue_label: false,
+                });
+                if let Some(tail) = rest {
+                    self.block(tail);
+                } else {
+                    self.stmt(*body);
+                }
+                let frame = self.loops.pop().unwrap();
+                if frame.continue_label {
+                    self.line(format!("pv_continue{id}:;"));
+                }
+                self.depth -= 1;
+                self.line("}");
+                if frame.break_label {
                     self.line(format!("pv_break{id}:;"));
                 }
             }
-            Stmt::Break(id) => self.line(format!("goto pv_break{id};")),
-            Stmt::Continue(id) => self.line(format!("goto pv_continue{id};")),
+            Stmt::Break(id) => self.jump(*id, true),
+            Stmt::Continue(id) => self.jump(*id, false),
             Stmt::Return(o) => {
                 if self.p.zero_sized(self.f.result) {
                     self.line("return;")
@@ -723,19 +829,99 @@ impl Emit<'_> {
             )),
         }
     }
+    fn block(&mut self, ss: &[StmtId]) {
+        for s in ss {
+            if self.folds.next[s.0] {
+                let Stmt::Assign(place, v) = &self.f.statements[s.0] else {
+                    unreachable!()
+                };
+                let id = place.as_local().unwrap();
+                let ty = self.f.locals[id.0].ty;
+                let value = self.value(v);
+                let expression = match self.p.types[ty.0] {
+                    Type::Array(..) | Type::Slice(_)
+                        if matches!(v, Value::Array(_) | Value::Range(..)) =>
+                    {
+                        format!("(({}){value})", c_type(self.p, ty))
+                    }
+                    Type::Struct(_)
+                    | Type::Enum(_)
+                    | Type::Array(..)
+                    | Type::Slice(_)
+                    | Type::Integer { bits: 128, .. } => format!("({value})"),
+                    _ => format!("(({})({value}))", c_type(self.p, ty)),
+                };
+                self.folded = Some((id, expression));
+            } else {
+                self.stmt(*s);
+                self.folded = None;
+            }
+        }
+    }
+
+    fn jump(&mut self, id: usize, breaks: bool) {
+        let inner = self.loops.last().unwrap();
+        if inner.id == id && (!breaks || inner.switches == self.switches) {
+            self.line(if breaks { "break;" } else { "continue;" });
+            return;
+        }
+        let target = self
+            .loops
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.id == id)
+            .unwrap();
+        if breaks {
+            target.break_label = true;
+            self.line(format!("goto pv_break{id};"));
+        } else {
+            target.continue_label = true;
+            self.line(format!("goto pv_continue{id};"));
+        }
+    }
+
+    fn conditional(&mut self, head: &str, o: &Operand, yes: StmtId, no: StmtId) {
+        let mut condition = self.operand(o);
+        let (mut head, mut yes, mut no) = (head, yes, no);
+        loop {
+            self.line(format!("{head} ({condition}) {{"));
+            self.depth += 1;
+            self.stmt(yes);
+            self.depth -= 1;
+            match self.branch(no) {
+                Stmt::If(o, a, b) => {
+                    head = "} else if";
+                    condition = self.operand(o);
+                    (yes, no) = (*a, *b);
+                }
+                Stmt::Block(ss) if ss.is_empty() => break,
+                Stmt::Start(_) | Stmt::End(_) => break,
+                _ => {
+                    self.line("} else {");
+                    self.depth += 1;
+                    self.stmt(no);
+                    self.depth -= 1;
+                    break;
+                }
+            }
+        }
+        self.line("}");
+    }
+
+    fn branch(&self, mut id: StmtId) -> &Stmt {
+        loop {
+            match &self.f.statements[id.0] {
+                Stmt::Block(ss) if ss.len() == 1 => id = ss[0],
+                stmt => return stmt,
+            }
+        }
+    }
 }
-pub(super) fn function(p: &Program, id: usize) -> String {
+pub(super) fn function(p: &Program, id: usize, prefix: &str) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
         borrowed[p.local.0] = p.mode != Mode::Value;
-    }
-    let mut breaks = Vec::new();
-    for s in &f.statements {
-        if let Stmt::Break(id) = s {
-            breaks.resize(breaks.len().max(id + 1), false);
-            breaks[*id] = true;
-        }
     }
     let mut e = Emit {
         p,
@@ -744,22 +930,25 @@ pub(super) fn function(p: &Program, id: usize) -> String {
         depth: 0,
         next: 0,
         borrowed,
-        breaks,
+        locals: names::locals(p, f),
+        loops: Vec::new(),
+        switches: 0,
+        folds: fold::Folds::new(p, f),
+        folded: None,
     };
     e.line(format!(
-        "static inline {} {{",
-        prototype(p, f, &c_function(id))
+        "{prefix}{} {{",
+        prototype(p, f, &c_function(p, id), Some(&e.locals))
     ));
     e.depth = 1;
     for (id, local) in f.locals.iter().enumerate() {
-        if p.zero_sized(local.ty) {
+        if e.folds.omitted[id] || p.zero_sized(local.ty) {
             continue;
         }
+        let name = e.locals[id].clone();
         if !f.params.iter().any(|p| p.local.0 == id) {
-            e.line(format!("{} pv_l{id};", c_type(local.ty)));
+            e.line(format!("{} {name} PV_UNUSED;", c_type(p, local.ty)));
         }
-        // sizeof is a use without reading uninitialized storage.
-        e.line(format!("(void)sizeof(pv_l{id});"));
     }
     e.stmt(f.body.unwrap());
     e.line("pv_abort(\"core function reached its end\");");
@@ -846,8 +1035,8 @@ pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) ->
     if p.zero_sized(t) {
         format!("UINT{bits}_C({})", u8::from(!size))
     } else if size {
-        format!("((uint{bits}_t)sizeof({}))", c_type(t))
+        format!("((uint{bits}_t)sizeof({}))", c_type(p, t))
     } else {
-        format!("((uint{bits}_t)_Alignof({}))", c_type(t))
+        format!("((uint{bits}_t)_Alignof({}))", c_type(p, t))
     }
 }
