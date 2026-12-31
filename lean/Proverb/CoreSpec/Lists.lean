@@ -25,19 +25,11 @@ namespace Proverb.CoreSpec.Kernel.Lists
 open Proverb.CoreSpec Proverb.CoreSpec.Kernel Integers
 
 def listInductive : ProofKernel.Inductive :=
-  let ty : KTerm := .sort 1
-  let L (t : KTerm) : KTerm := .app (.constant "List" []) t
+  let ty : KTerm := .sort (.param 0)
+  let L (t : KTerm) : KTerm := .app (.constant "List" [.param 0]) t
   let nil : ProofKernel.Ctor := { name := "List.Nil", type := .pi ty (L (.bound 0)) }
   let cons : ProofKernel.Ctor := { name := "List.Cons", type := .pi ty (.pi (.bound 0) (.pi (L (.bound 1)) (L (.bound 2)))) }
-  { name := "List", params := 1, type := .pi ty ty, ctors := [nil, cons] }
-
-/-- `List.length T l`: `0`, and the length of the rest plus one. -/
-def length : ProofKernel.Definition :=
-  let L (t : N) : N := .app (.c "List") t
-  defn "List.length" (.pi "T" (.sort 1) (.pi "_" (L (.v "T")) nat))
-    (.lam "T" (.sort 1) (.lam "l" (L (.v "T"))
-      (ap (.c "List.rec" [1]) [.v "T", .lam "_" (L (.v "T")) nat, .nat 0,
-        .lam "x" (.v "T") (.lam "r" (L (.v "T")) (.lam "ih" nat (ap (.c "Nat.add") [.v "ih", .nat 1]))), .v "l"])))
+  { name := "List", levelParams? := some 1, params := 1, type := .pi ty ty, ctors := [nil, cons] }
 
 /-- The motive of a logical if carries its branch equality.
 Use that motive so the step agrees even on a symbolic byte. -/
@@ -72,18 +64,18 @@ def textStep : ProofKernel.Definition :=
 def textState : ProofKernel.Definition :=
   let range := N.c (fitsName 8 false)
   let byte := ap (.c "PSigma" [1,0]) [nat, range]
-  let bytes := N.app (.c "List") byte
+  let bytes := N.app (.c "List" [1]) byte
   let predicate := N.pi "_" nat (.sort 0)
   let x := ap (.c "PSigma.fst" [1,0]) [nat, range, .v "x"]
   let endState := N.lam "s" nat (eqT nat (.v "s") (.nat 0))
   let step := N.lam "x" byte <| .lam "xs" bytes <| .lam "ih" predicate <|
     .lam "s" nat <| .app (.v "ih") (ap (.c "Bytes.advance") [.v "s", x])
   defn "Bytes.remaining" (.pi "_" bytes predicate) <| .lam "bs" bytes <|
-    ap (.c "List.rec" [1]) [byte, .lam "_" bytes predicate, endState, step, .v "bs"]
+    ap (.c "List.rec" [1, 1]) [byte, .lam "_" bytes predicate, endState, step, .v "bs"]
 
 /-- A program with the prelude's list. -/
 def withLists (P : Program) : Program :=
   { P with inductives := listInductive :: P.inductives,
-           definitions := Exported.merge (P.definitions ++ [length, textBelow, textStep, textState]) ListLemmas.definitions }
+           definitions := Exported.merge (P.definitions ++ [textBelow, textStep, textState]) ListLemmas.definitions }
 
 end Proverb.CoreSpec.Kernel.Lists

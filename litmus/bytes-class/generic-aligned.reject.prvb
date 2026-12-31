@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 #[repr(C, align(64))]
-#[derive(IntoBytes)] //~ error[P0297]: there may be bytes after `a`
+#[derive(IntoBytes)] //~ error[P0341]: there may be bytes after `a`
 struct Line<T: IntoBytes> {
     a: T,
 }

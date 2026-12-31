@@ -124,6 +124,16 @@ def fixedRepr (f : SFile) (decl : Nat) : Option (String × Nat) :=
     guard (name == "C" || name == "transparent")
     return (name, a)
 
+/-- The type that an enum names for its tag, and whether `C` is before it, in
+`#[repr(u8)]` and `#[repr(C, u8)]` (`layout.repr.tag`). -/
+def declaredTag (f : SFile) (n : Nat) : Option (Bool × Nat) :=
+  ((f.nodes n).filter (f.kind · == "Attr")).findSome? fun a =>
+    match ((f.children a).filter (f.kind · == "Ident")).toList with
+    | word :: rest => if f.text word != "repr" then none else match rest with
+      | [_, ty] => some (true, ty)
+      | [ty] => some (false, ty)
+      | _ => none
+    | [] => none
 
 /-- The line, from 1, of an element's start. -/
 def line (f : SFile) (i : Nat) : Nat := Id.run do
@@ -244,5 +254,17 @@ def packageOfJson (kinds : Array String) (tokens : Array Bool) (j : Json) : Exce
 /-- Whether a type parameter is the hidden one that stands for the type of a
 closure parameter. No list of arguments writes it. -/
 def isClosureGeneric (name : String) : Bool := name.startsWith "$Closure"
+
+/-- Imported C declarations belong to the surrounding module. The header
+itself introduces neither a module nor a source function body. -/
+partial def fileDecls (f : SFile) (root : Nat) : Array Nat := Id.run do
+  let nodes := f.nodes root
+  if !nodes.any (fun n => f.kind n == "ForeignBlock") then return nodes
+  let mut out := #[]
+  for n in nodes do
+    if f.kind n == "ForeignBlock" then
+      if let some l := f.child n "ItemList" then out := out ++ fileDecls f l
+    else out := out.push n
+  return out
 
 end Reference

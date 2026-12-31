@@ -15,8 +15,7 @@ impl<'a> Emit<'a> {
     pub(super) fn pointer_ty(
         &mut self,
         at: Node<'_>,
-        list: crate::ty::List,
-        ret: Ty,
+        (list, ret, ext): (crate::ty::List, Ty, bool),
         args: Option<&[t::TyId]>,
     ) -> R<t::Ty> {
         let (mut modes, mut params) = (vec![], vec![]);
@@ -29,39 +28,109 @@ impl<'a> Emit<'a> {
                 continue;
             };
             let (m, declared) = self.lent(entry);
-            if self.view.kind(declared) == Kind::Proof {
-                return unsupported(at, "a proof in the contract of a function pointer type");
-            }
             let ty = self.ty_in(at, declared, args)?;
             match (given, m) {
                 (true, Mode::Val) => gives.push(ty),
                 (true, _) => return unsupported(at, "a borrowed entry in `gives`"),
-                (false, Mode::Shr) => {
-                    self.shared_parts(declared, ty, &mut vec![], &mut |part, _| {
-                        needs.push((t::Mode::Shr, part));
-                    });
-                }
                 (false, _) => needs.push((mode(m), ty)),
             }
+        }
+        let ret = self.ty_in(at, ret, args)?;
+        if ext {
+            if !needs.is_empty() || !gives.is_empty() {
+                return unsupported(at, "a contract of an `extern fn` pointer type");
+            }
+            return Ok(t::Ty::ExternFn { modes, params, ret });
         }
         Ok(t::Ty::FnPtr {
             modes,
             params,
-            ret: self.ty_in(at, ret, args)?,
+            ret,
             needs,
             gives,
+            result: None,
         })
     }
 
-    /// The pointer that the call `n` goes through, its type's list, and
-    /// whether that is an `extern fn` type.
-    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List, bool)> {
+    /// The function pointer type written at `syntax`, whose parameters and
+    /// entries checking found to be `list` and whose result is `ret`: each
+    /// proof in it takes its proposition from what is written. `None` where
+    /// the type has no proof.
+    pub(super) fn written_pointer_ty(
+        &mut self,
+        syntax: Node<'a>,
+        list: crate::ty::List,
+        ret: Ty,
+    ) -> R<Option<t::TyId>> {
+        let entries: Vec<Ty> = (self.view.list(list).iter())
+            .filter_map(|&p| match self.view.kind(p) {
+                Kind::Entry(t, _) => Some(t),
+                _ => None,
+            })
+            .collect();
+        if !entries.iter().any(|&t| self.view.kind(t) == Kind::Proof) {
+            return Ok(None);
+        }
+        let outer = self.proofs_at.replace(syntax);
+        let compact = self.pointer_ty(syntax, (list, ret, false), None);
+        self.proofs_at = outer;
+        let t::Ty::FnPtr {
+            modes,
+            params,
+            ret,
+            mut needs,
+            mut gives,
+            ..
+        } = compact?
+        else {
+            unreachable!("a pointer type")
+        };
+        let proofs = |emit: &mut Self, clause: K, list: Vec<&mut t::TyId>| -> R<()> {
+            let written = crate::items::contract_entries(syntax, clause)
+                .filter_map(|e| e.children().find(|c| c.kind() == K::ProofType));
+            let open = (list.into_iter())
+                .filter(|ty| matches!(emit.tys[ty.0 as usize], t::Ty::Proof(_)))
+                .collect::<Vec<_>>();
+            for (ty, proof) in open.into_iter().zip(written) {
+                *ty = emit.proof_ty(proof)?;
+            }
+            Ok(())
+        };
+        proofs(self, K::Needs, needs.iter_mut().map(|(_, ty)| ty).collect())?;
+        let mut names = (syntax.children().skip_while(|c| c.kind() != K::Arrow))
+            .filter(|c| c.kind() == K::TupleType)
+            .flat_map(|c| c.children().filter(|p| p.kind() == K::Param));
+        let result = match (names.next(), names.next()) {
+            (Some(p), None) => p
+                .child(K::Ident)
+                .map(|name| self.declare(name, name.text(self.text), ret, false)),
+            (Some(_), Some(_)) => {
+                return unsupported(
+                    syntax,
+                    "a proof in the contract of a pointer whose result has several parts",
+                );
+            }
+            _ => None,
+        };
+        proofs(self, K::Gives, gives.iter_mut().collect())?;
+        Ok(Some(self.intern(t::Ty::FnPtr {
+            modes,
+            params,
+            ret,
+            needs,
+            gives,
+            result,
+        })))
+    }
+
+    /// The pointer that the call `n` goes through, and its type's list.
+    pub(super) fn pointer_callee(&self, n: Node<'a>) -> Option<(Node<'a>, crate::ty::List)> {
         if n.kind() != K::CallExpr {
             return None;
         }
         let f = n.children().find(|c| !c.is_token())?;
         match self.view.kind(*self.body.exprs.get(&f.index())?) {
-            Kind::FnPtr(list, _, ext) => Some((f, list, ext)),
+            Kind::FnPtr(list, ..) => Some((f, list)),
             _ => None,
         }
     }
@@ -103,28 +172,25 @@ impl<'a> Emit<'a> {
         let mut needs = vec![];
         for (i, entry) in entries.into_iter().enumerate() {
             let (m, declared) = self.lent(entry);
-            let ty = self.ty(n, declared)?;
             let written = slots.get(i).copied().flatten();
             let written = written.filter(|a| a.kind() != K::Hole);
-            let explicit = written.and_then(|a| self.permission_local(a));
-            if let (Some(arg), None) = (written, explicit) {
-                let parts = (m == Mode::Shr).then_some(declared);
-                self.pass_written(arg, m, ty, parts, &mut needs)?;
+            if self.view.kind(declared) == Kind::Proof {
+                needs.push(match written {
+                    Some(proof) => t::Entry::Given(Box::new(self.expr(proof)?)),
+                    None => t::Entry::Hole,
+                });
                 continue;
             }
-            let mut emit = |ty, path: &[(t::TyId, u32)]| {
-                needs.push(t::Entry::Perm {
+            let ty = self.ty(n, declared)?;
+            let explicit = written.and_then(|a| self.permission_local(a));
+            needs.push(match (written, explicit) {
+                (Some(arg), None) => t::Entry::Passed(Box::new(self.argument(arg, m)?)),
+                _ => t::Entry::Perm {
                     ty,
                     explicit,
                     mode: mode(m),
-                    projection: (!path.is_empty()).then(|| path.into()),
-                });
-            };
-            if m == Mode::Shr {
-                self.shared_parts(declared, ty, &mut vec![], &mut emit);
-            } else {
-                emit(ty, &[]);
-            }
+                },
+            });
         }
         let names: Vec<Option<Node<'a>>> = match self.pointer_binds.take() {
             Some((at, list)) if at == n.index() => list
@@ -139,7 +205,10 @@ impl<'a> Emit<'a> {
         };
         let mut outputs = vec![];
         for (i, ty) in given.into_iter().enumerate() {
-            let ty = self.ty(n, ty)?;
+            let ty = match self.view.kind(ty) {
+                Kind::Proof => self.proof_from_callee(names.get(i).copied().flatten().unwrap_or(n)),
+                _ => self.ty(n, ty)?,
+            };
             let local = match names.get(i).copied().flatten() {
                 Some(name) => {
                     let mutable = self.written_mut(name);

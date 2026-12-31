@@ -93,6 +93,7 @@ def memSig (op : MemOp) : Sg :=
     { typeParams := [{ name := "T" }]
       params := [("p", .val, ptr), ("c", .mut, permission)], ret := .places [(true, T)]
       intrinsic := some (.mem .viaMut) }
+  | .staticGet => { one [("h", .val, .static T)] (.places [(false, T)]) with typeParams := [{ name := "T" }] }
   | .sliceBound => one [("s", .shr, .slice T)] (.owned unit)
   | .sizeOf | .alignOf | .viewStride => one [] (.owned usize)
 

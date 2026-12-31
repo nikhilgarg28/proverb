@@ -17,7 +17,7 @@ fn main() -> u32 {
     using x.lend() as a {
         using y.lend() as b {
             let r = first(a, b);
-            *r
+            r.*
         }
     }
 }

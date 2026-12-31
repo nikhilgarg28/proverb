@@ -23,8 +23,13 @@ pub(super) fn none_reserved(
     for (name, sig) in functions.signatures(known(|p| p.fns.len())) {
         function(name, sig)?;
     }
-    let bodies: Vec<_> = functions.named_bodies(library).collect();
-    proverb_work::try_for_each_index(bodies.len(), threads, |i| body(bodies[i].0, bodies[i].1))?;
+    let bodies: Vec<_> = (functions.named_bodies(library))
+        .filter(|(_, body)| !body.inert())
+        .collect();
+    proverb_work::try_for_each_index(bodies.len(), threads, |i| {
+        let (name, statements) = &bodies[i];
+        body(name, &statements.read())
+    })?;
     (p.structs.iter().skip(known(|p| p.structs.len()))).try_for_each(structure)?;
     (p.enums.iter().skip(known(|p| p.enums.len()))).try_for_each(enumeration)?;
     (p.traits.iter().skip(known(|p| p.traits.len()))).try_for_each(interface)?;
@@ -135,16 +140,9 @@ fn statement(mut s: &Stmt, f: &mut dyn FnMut(&str)) {
                 binds.iter().for_each(|x| f(x));
                 rest
             }
-            Stmt::Enter {
-                v,
-                key,
-                facts,
-                rest,
-                ..
-            } => {
+            Stmt::Enter { v, binds, rest, .. } => {
                 f(v);
-                f(key);
-                facts.iter().for_each(|x| f(x));
+                binds.iter().for_each(|x| f(x));
                 rest
             }
             Stmt::Case { h, arms, .. } => {

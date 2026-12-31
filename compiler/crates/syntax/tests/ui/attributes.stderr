@@ -47,14 +47,14 @@ error[P0020]: unknown attribute `inline`
    |
    = the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, `decreases`, `decidable`, `check`, `repr` and `attr`
 
-error[P0297]: `#[check]` needs a proof field
+error[P0341]: `#[check]` needs a proof field
   --> attributes.prvb:28:5
    |
 28 |     #[check(false)]
    |     ^^^^^^^^^^^^^^^ this is not a proof field
 help: put the test before the field it proves, such as `#[check(n != 0)] h: @(n !== 0)`
 
-error[P0297]: a proof field has one test
+error[P0341]: a proof field has one test
   --> attributes.prvb:31:5
    |
 31 |     #[check(true)]

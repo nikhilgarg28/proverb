@@ -53,8 +53,8 @@ fn exact<'a>(
                 && imp.equalities.is_empty()
                 && imp.generics.iter().zip(&owner.generics).all(|(p, q)| {
                     matches!(p.kind, crate::items::GenericKind::Type | crate::items::GenericKind::Const) && q.kind == p.kind
-                        && p.maybe_linear == q.maybe_linear && p.copy == q.copy
-                        && p.logical == q.logical && !p.closed && (p.bound_nodes.is_empty() || (p.maybe_linear && p.bound_nodes.len() == 1))
+                        && p.maybe_linear == q.maybe_linear && p.maybe_local == q.maybe_local && p.copy == q.copy
+                        && p.logical == q.logical && !p.closed && p.bound_nodes.len() == usize::from(p.maybe_linear) + usize::from(p.maybe_local)
                 })
                 && owner.application().and_then(|a| sigs.traits.get(&a.interface))
                     .is_some_and(|tr| tr.bounds.iter().any(|b| {
@@ -349,12 +349,13 @@ fn declared_model(
     {
         return None;
     }
-    // Logic members carry their inherited bounds explicitly. Compare
-    // against the same closure of the type's declared requirements.
-    if !crate::same_set(&imp.bounds, &adt.bounds) {
-        let mut declared = adt.bounds.clone();
-        crate::items::explicit_supers(store, &sigs.traits, sigs.model_trait, &mut declared);
-        if !crate::same_set(&imp.bounds, &declared) {
+    // The type's own bounds, and what they require, hold of every type that
+    // is written.
+    if !imp.bounds.is_empty() {
+        let mut known = adt.bounds.clone();
+        crate::queries::close_bounds(sigs, store, &mut known, crate::queries::CLOSURE_LIMIT)
+            .ok()?;
+        if imp.bounds.iter().any(|b| !known.contains(b)) {
             return None;
         }
     }
@@ -372,6 +373,7 @@ fn declared_model(
             || (formal.copy && !actual.copy)
             || (formal.logical && !actual.logical)
             || (!formal.maybe_linear && actual.maybe_linear)
+            || (!formal.maybe_local && actual.maybe_local)
         {
             return None;
         }

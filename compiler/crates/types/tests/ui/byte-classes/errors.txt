@@ -1,32 +1,32 @@
-error[P0297]: cannot derive `IntoBytes` for `Gap`
+error[P0341]: cannot derive `IntoBytes` for `Gap`
  --> app/main.prvb:4:10
   |
 4 | #[derive(IntoBytes)]
   |          ^^^^^^^^^ 3 bytes after `a` belong to no field
 help: use a fixed layout with no padding and require every field to be `IntoBytes`
 
-error[P0297]: cannot derive `FromBytes` for `Flags`
+error[P0341]: cannot derive `FromBytes` for `Flags`
  --> app/main.prvb:8:10
   |
 8 | #[derive(FromBytes)]
   |          ^^^^^^^^^ field `on`: `bool` is not known to be `FromBytes`
 help: use `TryFromBytes` if only some byte sequences are values
 
-error[P0297]: cannot derive `TryFromBytes` for `Secret`
+error[P0341]: cannot derive `TryFromBytes` for `Secret`
   --> app/main.prvb:14:10
    |
 14 | #[derive(TryFromBytes)]
    |          ^^^^^^^^^^^^ field `key`: `Seal` is not known to be `TryFromBytes`
 help: use a fixed layout, provide a test for each proof, and require every other field to be `TryFromBytes`
 
-error[P0297]: cannot derive `TryFromBytes` for `Unchecked`
+error[P0341]: cannot derive `TryFromBytes` for `Unchecked`
   --> app/main.prvb:18:10
    |
 18 | #[derive(TryFromBytes)]
    |          ^^^^^^^^^^^^ `h` has no `#[check(..)]`
 help: use a fixed layout, provide a test for each proof, and require every other field to be `TryFromBytes`
 
-error[P0297]: a field test needs `TryFromBytes`
+error[P0341]: a field test needs `TryFromBytes`
   --> app/main.prvb:23:5
    |
 23 |     #[check(n > 0)]

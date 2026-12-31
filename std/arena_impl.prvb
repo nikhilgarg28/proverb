@@ -763,25 +763,27 @@ impl Model for Page {
 // The bytes of a list of pages, `x` giving each one's place. The proofs
 // about it take any type of page, so that none of them repeats what a page
 // holds.
-logic fn pages<P: Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
+logic fn pages<P: ?Send + Logical + Copy>(l: List<P>, x: P -> Span) -> HeapStake {
     match l {
         List::Nil => no_bytes(),
         List::Cons(p, more) => both(bytes_of(x(p)), pages(more, x)),
     }
 }
 
-logic fn pages_nil<P: Logical + Copy>(x: P -> Span) -> @(pages<P>(List::Nil, x) === no_bytes()) {
+logic fn pages_nil<P: ?Send + Logical + Copy>(x: P -> Span) -> @(
+    pages<P>(List::Nil, x) === no_bytes()
+) {
     prove!(pages<P>(List::Nil, x) === unfold!(pages<P>(List::Nil, x)))
 }
 
-logic fn pages_cons<P: Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
+logic fn pages_cons<P: ?Send + Logical + Copy>(p: P, more: List<P>, x: P -> Span) -> @(
     pages(List::Cons(p, more), x) === both(bytes_of(x(p)), pages(more, x))
 ) {
     prove!(pages(List::Cons(p, more), x) === unfold!(pages(List::Cons(p, more), x)))
 }
 
 // One page more at the end.
-logic fn pages_push<P: Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
+logic fn pages_push<P: ?Send + Logical + Copy>(l: List<P>, p: P, x: P -> Span) -> @(
     pages(append(l, List::Cons(p, List::Nil)), x) === both(bytes_of(x(p)), pages(l, x))
 ) {
     match l {
@@ -874,20 +876,20 @@ logic fn later_push(
 
 // Every page of a list is from the allocator `from`, `by` giving each one's.
 // The proofs take any type of page, as those about `pages` do.
-logic fn all_by<P: Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
+logic fn all_by<P: ?Send + Logical + Copy>(l: List<P>, by: P -> Issuer, from: Issuer) -> Prop {
     match l {
         List::Nil => true,
         List::Cons(p, more) => by(p) === from && all_by(more, by, from),
     }
 }
 
-logic fn all_by_nil<P: Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
+logic fn all_by_nil<P: ?Send + Logical + Copy>(by: P -> Issuer, from: Issuer) -> @(
     all_by<P>(List::Nil, by, from)
 ) {
     _
 }
 
-logic fn all_by_cons<P: Logical + Copy>(
+logic fn all_by_cons<P: ?Send + Logical + Copy>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -898,7 +900,7 @@ logic fn all_by_cons<P: Logical + Copy>(
     _
 }
 
-logic fn all_by_prepend<P: Logical + Copy>(
+logic fn all_by_prepend<P: ?Send + Logical + Copy>(
     p: P,
     more: List<P>,
     by: P -> Issuer,
@@ -910,7 +912,7 @@ logic fn all_by_prepend<P: Logical + Copy>(
 }
 
 // One page more at the end, and one less.
-logic fn all_by_push<P: Logical + Copy>(
+logic fn all_by_push<P: ?Send + Logical + Copy>(
     l: List<P>,
     p: P,
     by: P -> Issuer,
@@ -931,7 +933,12 @@ logic fn all_by_push<P: Logical + Copy>(
     }
 }
 
-logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: Issuer) -> @(
+logic fn all_by_pop<P: ?Send + Logical + Copy>(
+    l: List<P>,
+    p: P,
+    by: P -> Issuer,
+    from: Issuer,
+) -> @(
     all_by(append(l, List::Cons(p, List::Nil)), by, from) ==> all_by(l, by, from) && by(p) === from
 ) {
     match l {
@@ -974,7 +981,7 @@ logic fn all_by_pop<P: Logical + Copy>(l: List<P>, p: P, by: P -> Issuer, from: 
     }
 }
 
-logic fn all_by_same<P: Logical + Copy>(
+logic fn all_by_same<P: ?Send + Logical + Copy>(
     l: List<P>,
     m: List<P>,
     by: P -> Issuer,
@@ -2000,7 +2007,7 @@ logic fn issued_by(
 }
 
 // Gives one page back.
-fn free_page<B: ?Discard + Allocator>(
+fn free_page<B: ?Discard + ?Send + Allocator>(
     page: Page,
     x: Span,
     from: Issuer,
@@ -2014,7 +2021,9 @@ fn free_page<B: ?Discard + Allocator>(
     >,
     pages: &mut B,
     named: @(B::id() === from),
-) {
+)
+    needs(&B::Needs, &mut B::NeedsMut)
+{
     let (_at, _size, raw, h) = page_into(page, x, from, is, claim);
     let own = issued_by(Receipt::issuer(snap!(raw.ticket)), from, B::id(), _, named);
     pages.free(raw)
@@ -2155,7 +2164,7 @@ logic fn shelf_kept(
 
 // Puts the page lent from on the list of those left. If the list can't
 // grow, everything stays as it was.
-fn shelve<B: ?Discard + Allocator>(
+fn shelve<B: ?Discard + ?Send + Allocator>(
     top: Option<Page>,
     left: Parts<Page>,
     from: Issuer,
@@ -2165,7 +2174,7 @@ fn shelve<B: ?Discard + Allocator>(
     pages: &mut B,
     named: @(B::id() === from),
 ) -> (ok: bool, now: Option<Page>, more: Parts<Page>)
-    needs(&Heap)
+    needs(&Heap, &B::Needs, &mut B::NeedsMut)
     gives(
         @(
             ok
@@ -2376,7 +2385,7 @@ logic fn no_later(
 
 // Gives the pages on the list back to their allocator, and leaves the claim
 // to `root`.
-fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
+fn free_pages<c: HeapStake, B: ?Discard + ?Send + Allocator>(
     left: Vec<Page, B>,
     root: HeapStake,
     from: Issuer,
@@ -2386,6 +2395,7 @@ fn free_pages<c: HeapStake, B: ?Discard + Allocator>(
     pages: &mut B,
     named: @(B::id() === from),
 ) -> (none: Vec<Page, B>, claim: Holding<HeapStake, Heap, root>)
+    needs(&B::Needs, &mut B::NeedsMut)
     gives(@(Vec::elems(snap!(none)) === List::Nil))
 {
     let mut left = left;
@@ -3113,14 +3123,14 @@ impl Body {
     // Goes on to a new page from `pages`, with room for `size` bytes aligned
     // to `align`. What is left of the old one waits for the end. Nothing
     // changes if there is no such page.
-    fn turn<B: ?Discard + Allocator>(
+    fn turn<B: ?Discard + ?Send + Allocator>(
         self,
         size: usize,
         align: usize,
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (ok: bool, next: Body)
-        needs(&Heap, some: @(size > 0), power: @(is_pow2(align)))
+        needs(&Heap, &B::Needs, &mut B::NeedsMut, some: @(size > 0), power: @(is_pow2(align)))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
             @(next.live === self.live),
@@ -3141,7 +3151,7 @@ impl Body {
         (false, self)
     }
 
-    fn onto<B: ?Discard + Allocator, a: Loc, n: Nat>(
+    fn onto<B: ?Discard + ?Send + Allocator, a: Loc, n: Nat>(
         self,
         raw: Raw<a, n>,
         len: usize,
@@ -3151,6 +3161,8 @@ impl Body {
     ) -> (ok: bool, next: Body)
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(len > 0 && n === len),
             mine: @(raw.ticket.issuer() === B::id()),
             least: @(al <= raw.bytes.align()),
@@ -3373,10 +3385,12 @@ impl Body {
 
     // Empties the arena once nothing is lent. The page it lends from stays,
     // and the page it was made with. The others go back.
-    fn clear<B: ?Discard + Allocator>(self, pages: &mut B, named: @(B::id() === self.from)) -> (
-        next: Body,
-    )
-        needs(none: @(self.says.busy === 0))
+    fn clear<B: ?Discard + ?Send + Allocator>(
+        self,
+        pages: &mut B,
+        named: @(B::id() === self.from),
+    ) -> (next: Body)
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.says.busy === 0))
         gives(
             @(next.says.root === self.says.root && next.loans === self.loans),
             @(next.says.busy === 0),
@@ -3475,7 +3489,7 @@ impl Body {
 
     // Everything back, once nothing is lent: `c` is the claim to `x`, the
     // page it was made with.
-    fn end<B: ?Discard + Allocator>(
+    fn end<B: ?Discard + ?Send + Allocator>(
         self,
         x: Span,
         c: HeapStake,
@@ -3484,7 +3498,7 @@ impl Body {
         pages: &mut B,
         named: @(B::id() === self.from),
     ) -> (claim: Holding<HeapStake, Heap, c>)
-        needs(none: @(self.says.busy === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.says.busy === 0))
     {
         let same_from: Issuer = self.from;
         let own = self.says_is();
@@ -3943,7 +3957,7 @@ logic fn lease_is(
 impl Body {
     // Lends `size` bytes aligned to `align`, if this page has room.
     // Otherwise it goes on to a new page. None if there is no such page.
-    fn take<B: ?Discard + Allocator>(
+    fn take<B: ?Discard + ?Send + Allocator>(
         self,
         size: usize,
         align: usize,
@@ -3955,6 +3969,8 @@ impl Body {
     ) -> (next: Body, r: Option<Lease<loans, s, al>>)
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === self.loans),
@@ -4147,7 +4163,7 @@ logic fn is_page_some(
 }
 
 // `says` comes first, as it does in the body.
-struct Arena<k: ArenaKey, B: ?Discard + Allocator> {
+struct Arena<k: ArenaKey, B: ?Discard + ?Send + Allocator> {
     says: Says,
     body: Body,
     // the page a caller gave it, if one did, and the receipt that gives it
@@ -4260,7 +4276,7 @@ logic fn key_page(
 
 // The arena goes on with the body `next`, which says the same of its ledger
 // and its home.
-fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
+fn go_on<k: ArenaKey, B: ?Discard + ?Send + Allocator, s: ArenaBook>(
     seen: Seen,
     is: @(s === all_of_it(seen)),
     share: Share<
@@ -4306,7 +4322,7 @@ fn go_on<k: ArenaKey, B: ?Discard + Allocator, s: ArenaBook>(
 
 // An arena that lends from the page `x`, which `source` takes back, and then
 // takes pages from `pages`. `x` starts at `base`, aligned to `align`.
-fn start<B: ?Discard + Allocator, c: HeapStake>(
+fn start<B: ?Discard + ?Send + Allocator, c: HeapStake>(
     x: Span,
     source: Issuer,
     given: Option<Given>,
@@ -4357,7 +4373,7 @@ fn start<B: ?Discard + Allocator, c: HeapStake>(
     (key, arena)
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
     logic fn live(self: Snap<Self>) -> Nat {
         self.says.busy
     }
@@ -4433,13 +4449,16 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     }
 
     fn reset(&mut self)
-        needs(none: @(self.live() === 0))
+        needs(&B::Needs, &mut B::NeedsMut, none: @(self.live() === 0))
         gives(@(Self::live(snap!(final!(self))) === 0))
     {
         self = self.cleared(none);
     }
 
-    fn cleared(self, none: @(self.live() === 0)) -> (next: Self) gives(@(next.live() === 0)) {
+    fn cleared(self, none: @(self.live() === 0)) -> (next: Self)
+        needs(&B::Needs, &mut B::NeedsMut)
+        gives(@(next.live() === 0))
+    {
         let live = Self::live_is(snap!(self));
         let Arena { says, body, given, pages, same, owned, held, stake: _stake, is, share } = self;
         let known = belongs_parts(k, B::id(), says, owned);
@@ -4478,6 +4497,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
         >,
         pages: B,
     )
+        needs(&B::Needs, &mut B::NeedsMut)
         gives(@(is_page(snap!(given), first_page(k), k.source)))
     {
         let live = Self::live_is(snap!(self));
@@ -4511,7 +4531,9 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
         (given, restate(claim, bytes_of(first_page(k)), of), pages)
     }
 
-    fn finish(self) -> (pages: B) needs(own: @(k.room === 0), none: @(self.live() === 0)) {
+    fn finish(self) -> (pages: B)
+        needs(&B::Needs, &mut B::NeedsMut, own: @(k.room === 0), none: @(self.live() === 0))
+    {
         let (given, claim, pages) = self.ended(none);
         let x: Span = first_page(k);
         let shape = spans_is(x, k.page, k.room, k.align, _);
@@ -4539,7 +4561,12 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     }
 
     fn finish_in<page: Loc, room: Nat>(self) -> (first: Raw<page, room>, pages: B)
-        needs(here: @(k.page === page && k.room === room && room > 0), none: @(self.live() === 0))
+        needs(
+            &B::Needs,
+            &mut B::NeedsMut,
+            here: @(k.page === page && k.room === room && room > 0),
+            none: @(self.live() === 0),
+        )
         gives(@(first.ticket.issuer() === k.source && first.bytes.block_align() === k.align))
     {
         let (given, claim, pages) = self.ended(none);
@@ -4586,6 +4613,8 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Arena<k, B> {
     )
         needs(
             &Heap,
+            &B::Needs,
+            &mut B::NeedsMut,
             some: @(size > 0),
             power: @(is_pow2(align)),
             mine: @(loans === k.loans),
@@ -4690,7 +4719,7 @@ logic fn seen_given(x: Seen, y: Seen, e: @(x === y)) -> @(x.given === y.given) {
     prove!(_) by search
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Fungible for Arena<k, B> {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         let either: @(
             a.stake === b.stake
@@ -4725,7 +4754,8 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Fungible for Arena<k, B> {
     }
 }
 
-impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
+impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
+
     logic fn id() -> Issuer {
         Issuer::Ledger(k.loans)
     }
@@ -4738,7 +4768,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         let loans: Asset<Loans> = k.loans;
@@ -4754,7 +4784,7 @@ impl<k: ArenaKey, B: ?Discard + Allocator> Allocator for Arena<k, B> {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
         self = self.settle_from(raw);

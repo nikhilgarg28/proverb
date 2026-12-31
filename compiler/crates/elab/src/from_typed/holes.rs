@@ -24,14 +24,13 @@ use std::sync::Arc;
 // (`super::strategy::request`).
 pub(super) const LIMIT: u32 = PAYLOADS / 2;
 
-/// A written proof met along the rewrites in force (`logic.rewrite.compare`):
-/// its hole is filled from that proof alone, which a marker fact names
-/// ([`super::search::WRITTEN_FACT`]).
-pub(super) fn written_proof(id: u32) -> u32 {
+/// The hole of the proof a `?` continues with (`ops.try.fact`), whose
+/// operand's fact a marker names ([`super::search::CONTINUED_FACT`]).
+pub(super) fn continued(id: u32) -> u32 {
     id | LIMIT
 }
 
-pub(super) fn is_written(id: u32) -> bool {
+pub(super) fn is_continued(id: u32) -> bool {
     id >= LIMIT
 }
 
@@ -42,6 +41,10 @@ pub struct Hole {
     pub node: proverb_typed::NodeId,
     /// The fn whose `needs` it proves, for the message.
     pub callee: String,
+    /// Where it proves that the measure of `callee` at a call is below that
+    /// of the fn that calls it, that other fn (`logic.fn.total.group`).
+    #[serde(default)]
+    pub below: Option<String>,
 }
 
 /// `let h : goal := hole in h`, the form of a hole whose type is `goal`.
@@ -331,7 +334,7 @@ fn map_written(t: &c::TmTree, scope: &mut Vec<Around>, f: &mut PutFor<'_>) -> c:
                 s: s.clone(),
                 t,
                 r,
-                u: *u,
+                u: u.clone(),
                 arms,
             };
         }
@@ -517,6 +520,9 @@ pub(super) fn subst_under(t: &c::TmTree, s: &[(String, c::TmTree)]) -> c::TmTree
 
 /// `t` moved under `by` more binders.
 pub(super) fn shift(t: &c::TmTree, by: u32) -> c::TmTree {
+    if by == 0 {
+        return t.clone();
+    }
     map_free(t, 0, &|j, d| c::TmTree::Bound { i: j + by + d })
 }
 
@@ -615,7 +621,6 @@ pub(super) fn each<W, F: FnOnce() -> W + Send, T: Send>(
     let Ok(()) = proverb_work::ordered_with(
         jobs,
         threads,
-        |i| [i as u8; 32],
         || {
             let (worker, job) = (fork(sealed.clone()), &job);
             move || {
@@ -681,7 +686,6 @@ struct Walk<'a, 'p> {
     /// The law entries of the first entries of `l` ([`laws::entries`]),
     /// read when a hole first needs them.
     laws: Vec<Vec<laws::Entry>>,
-    applications: laws::Applications,
     /// The names in `l` of the binders the walk is under, outermost first.
     names: Vec<String>,
     /// Whether the term the walk began at names a `Nat` quotient at all.
@@ -718,7 +722,6 @@ impl<'a, 'p> Walk<'a, 'p> {
             l: l.to_vec(),
             fresh: 0,
             laws: vec![],
-            applications: laws::Applications::default(),
             names: vec![],
             divides: st.info(t.0).has_hole() && quotient::divides(st, t),
             open: vec![],
@@ -821,7 +824,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         goal: c::Tm,
     ) -> Result<c::Tm, Unfilled> {
         let proof = self
-            .solve(st, id, hole, goal)
+            .solve(st, hole, goal)
             .map_err(|why| Unfilled::Unproved {
                 id,
                 l: std::mem::take(&mut self.l),
@@ -840,17 +843,10 @@ impl<'a, 'p> Walk<'a, 'p> {
     /// `m`, and `a = q * m + r`) as it does in a body: they join the
     /// context the search reads, each bound by a `let` around the proof
     /// found.
-    fn solve(
-        &mut self,
-        st: &mut Store,
-        id: u32,
-        hole: c::Tm,
-        goal: c::Tm,
-    ) -> Result<c::Tm, Option<Why>> {
-        // `rewrite x => unfold!(f(y));` asks for `x === u` with `u` the body
-        // of `x`: true by conversion, so it needs none of the facts below
-        if !is_written(id)
-            && matches!(st.tm_view(hole), View::Hole { .. })
+    fn solve(&mut self, st: &mut Store, hole: c::Tm, goal: c::Tm) -> Result<c::Tm, Option<Why>> {
+        // `p === unfold!(p)` is true by conversion, so it needs none of the
+        // facts below
+        if matches!(st.tm_view(hole), View::Hole { .. })
             && let Some((_, [ty, ..])) = term::eq_at(st, goal)
             && matches!(st.tm_view(ty), View::Sort { u: 0 })
             && let Some(proof) = search::reflexivity(self.k, st, &self.l, goal)
@@ -877,16 +873,15 @@ impl<'a, 'p> Walk<'a, 'p> {
             self.laws.push(laws::entries(self.k, st, x, a));
         }
         facts.extend(self.laws.iter().flatten().cloned());
-        facts.extend(self.applications.entries(self.k, st, &self.l, goal));
+        facts.extend(laws::concrete_entries(self.k, st, &self.l, goal));
         let mut l = self.l.clone();
         l.extend(facts.iter().map(|(x, p, _)| (x.clone(), search::prop(*p))));
         let target = search::prop(goal);
-        let found = self.search.solution(id, hole, self.k, st, &l, &target);
+        let found = self.search.solution(hole, self.k, st, &l, &target);
         // A logic body uses this walk instead of the body checker's
         // by_laws fallback. Both extend only an automatic hole.
         let found = found.or_else(|why| {
-            if !is_written(id)
-                && matches!(st.tm_view(hole), View::Hole { .. })
+            if matches!(st.tm_view(hole), View::Hole { .. })
                 && let Some(p) = laws::validity(self.k, st, &l, goal)
                 && search::has_type(self.k, st, &l, p, &target)
             {
@@ -896,9 +891,7 @@ impl<'a, 'p> Walk<'a, 'p> {
         });
         found
             .and_then(|proof| term::lets(st, proof, &facts).ok_or(None))
-            .map_err(|why| {
-                why.or_else(|| self.search.why(id, self.k, st, &l, &target, &self.written))
-            })
+            .map_err(|why| why.or_else(|| self.search.why(self.k, st, &l, &target, &self.written)))
     }
 
     /// The body of a binder of type `ty`, its variable a named local while
@@ -935,7 +928,6 @@ impl<'a, 'p> Walk<'a, 'p> {
         self.names.pop();
         self.l.pop();
         self.laws.truncate(self.l.len());
-        self.applications.truncate(self.l.len());
         filled
     }
 

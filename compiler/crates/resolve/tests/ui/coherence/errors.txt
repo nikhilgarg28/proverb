@@ -23,7 +23,7 @@ error[P0109]: `Copy` is implemented for `Vec` in a module that declares neither
     |      ^^^^^^^^^^^^^^^^^^^^^^^^^ written here
    ::: std/vec_impl.prvb:460:8
     |
-460 | struct Vec<T: ?Discard, A: ?Discard + Allocator> {
+460 | struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     |        --- the type, declared here
     |
     = the trait is declared in `std::marker`, the type in `std::vec`, and this module is `app::misc`
@@ -33,11 +33,11 @@ help: wrap `Vec` in a struct of this module and implement `Copy` for that
 error[P0109]: `Drop` is implemented for `Square` in a module that declares neither
   --> app/misc/misc.prvb:11:6
    |
-11 | impl Drop for Square { fn drop(&mut self) {} }
+11 | impl Drop for Square { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {} }
    |      ^^^^^^^^^^^^^^^ written here
-  ::: foundation/marker/drop.prvb:11:11
+  ::: foundation/marker/drop.prvb:17:11
    |
-11 | pub trait Drop {
+17 | pub trait Drop: ?Send {
    |           ---- the trait, declared here
   ::: app/shapes/shapes.prvb:1:12
    |

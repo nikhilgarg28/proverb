@@ -217,6 +217,20 @@ fn callbacks(row: impl Fn(u32) -> Elem, rows: std::ops::Range<u32>) -> impl Iter
         while at < rows.end {
             let (i, e) = (at, row(at));
             at = if is_logic(&row, i, e) { e.next } else { i + 1 };
+            // Some and Any use a closure-shaped type as their first
+            // generic argument. This is a binder, not a callback parameter.
+            // Continue walking it to find actual nested callbacks.
+            if e.kind == Kind::ClosureType
+                && i >= rows.start + 2
+                && row(i - 2).kind == Kind::GenericArgs
+                && row(i - 1).kind == Kind::Lt
+                && i + 4 < e.next
+                && row(i + 2).kind == Kind::Param
+                && row(i + 3).kind == Kind::Ident
+                && row(i + 4).kind == Kind::Colon
+            {
+                continue;
+            }
             if matches!(e.kind, Kind::ClosureExpr | Kind::ClosureType) {
                 return Some(i);
             }
@@ -232,8 +246,7 @@ fn is_logic(row: impl Fn(u32) -> Elem, i: u32, e: Elem) -> bool {
         | Kind::ProveExpr
         | Kind::AssumeExpr
         | Kind::UnfoldExpr
-        | Kind::QuantExpr
-        | Kind::RewriteStmt => true,
+        | Kind::QuantExpr => true,
         // `logic` stands before the keyword of the declaration
         Kind::FnItem | Kind::ConstItem => {
             let children = std::iter::successors(Some(i + 1), |&at| Some(row(at).next));

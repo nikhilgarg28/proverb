@@ -230,8 +230,8 @@ mod tests {
     fn wrapper(name: &str, t: Ty) -> Ty {
         Ty::Named {
             name: name.into(),
-            args: vec![t],
-            indices: vec![],
+            args: vec![t].into(),
+            indices: vec![].into(),
             evidence: Default::default(),
         }
     }
@@ -253,6 +253,9 @@ mod tests {
                     copy: false,
                     byte_extent: false,
                     phantom: false,
+                    any_level: false,
+                    maybe_foreign: false,
+                    maybe_local: false,
                 }],
                 indices: vec![],
                 proof_indices: vec![],
@@ -260,8 +263,8 @@ mod tests {
                     (
                         "empty".into(),
                         Ty::Tuple {
-                            elems: vec![],
-                            proofs: vec![],
+                            elems: vec![].into(),
+                            proofs: vec![].into(),
                         },
                     ),
                     ("inner".into(), leaf("T")),
@@ -276,6 +279,10 @@ mod tests {
                 phantom: false,
                 sealed: (name == "Local").then(|| "vault".into()),
                 align: None,
+                derived_drop: false,
+                foreign: false,
+                merged: false,
+                order: None,
             });
         }
         p
@@ -294,8 +301,8 @@ mod tests {
             known: &[],
         };
         let unit = Ty::Tuple {
-            elems: vec![],
-            proofs: vec![],
+            elems: vec![].into(),
+            proofs: vec![].into(),
         };
         let secret = wrapper("Local", unit.clone());
         let wrapped = wrapper("Public", secret.clone());

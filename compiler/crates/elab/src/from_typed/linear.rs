@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use c::terms::{Terms, TmIds, View, mk};
+use c::terms::{ShapeView, Terms, TmIds, View, mk};
 use num_bigint::BigInt;
 use num_traits::Zero;
 use proverb_core::chapter13 as c;
@@ -860,7 +860,14 @@ impl<'a, 'k> Scope<'a, 'k> {
             // the number itself. Any other model stays as written: the
             // facts in scope state models so, and the kernel's form of one
             // unfolds the fields under it.
-            View::Field { .. } | View::ShapeTy { .. } | View::Lam { .. } => self.as_read(st, t),
+            View::Field { .. } | View::ShapeTy { .. } => self.as_read(st, t),
+            // A function reads so too, its redexes reduced: a contract
+            // instantiated at a type whose model is made of its fields'
+            // models holds one for each field, a goal does not.
+            View::Lam { .. } => {
+                let t = term::beta_all(st, t);
+                self.as_read(st, t)
+            }
             View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
             // A variable defined as another one, as a captured local is, is
             // that one: the kernel reads it so (zeta), and facts about either
@@ -922,7 +929,7 @@ impl<'a, 'k> Scope<'a, 'k> {
         let is_model = |a: &Tm| matches!(st.tm_view(*a), View::Model { .. });
         let (f, mut args) = mk::spine(st, t);
         let name = mk::as_const(st, f)?;
-        if !name.ends_with(".rec") || !args.iter().any(is_model) {
+        if c::snaps::eliminates(name).is_none() || !args.iter().any(is_model) {
             return None;
         }
         let of = Eliminator::named(self.k, st, name)?.of();
@@ -957,7 +964,7 @@ impl<'a, 'k> Scope<'a, 'k> {
             return Some(self.normal(st, value));
         }
         let (head, args) = spine(st, t)?;
-        let (number, field) = (head == "PSigma.fst", head.ends_with(".rec"));
+        let (number, field) = (head == "PSigma.fst", c::snaps::eliminates(head).is_some());
         if !number && !field {
             return None;
         }
@@ -1108,9 +1115,9 @@ pub(super) enum Eliminator<'p> {
     Part(usize),
     /// The field at a place of a struct's snapshot.
     Field(&'p c::snaps::SnapDecl, usize),
-    /// A match on a value of the type: its recursor, or for a snapshot type
-    /// that mentions itself (`cases`) a definition by that.
-    Match { of: &'p Inductive, cases: bool },
+    /// A match on a value of the type, whose cases may take what is known of
+    /// its parts.
+    Match { of: &'p Inductive, hypotheses: bool },
 }
 
 impl<'p> Eliminator<'p> {
@@ -1124,16 +1131,12 @@ impl<'p> Eliminator<'p> {
         {
             return Some(Self::Field(d, i));
         }
-        let cases = decl.filter(|d| d.cases_by(name)).map(|d| d.type_name());
-        let of = match &cases {
-            Some(name) => name,
-            None => name.strip_suffix(".rec")?,
-        };
+        let (of, by) = c::snaps::Eliminator::read(name)?;
         let of = k.inductive(of)?;
         // a type with indices is matched on after its value's
         (!indexed(of)).then_some(Self::Match {
             of,
-            cases: cases.is_some(),
+            hypotheses: by.hypotheses(),
         })
     }
 
@@ -1160,8 +1163,7 @@ fn indexed(ind: &Inductive) -> bool {
 /// `y`, and a recursor at a constructor of an inductive type of the program
 /// is that constructor's case at its fields (iota, which the kernel's
 /// conversion confirms). So is a field read from a struct's snapshot written
-/// out, and case analysis on a snapshot type that mentions itself, each by its
-/// definition.
+/// out, and case analysis that is a definition ([`c::snaps::Eliminator`]).
 /// `None` for a constructor with a field of the type itself, whose case
 /// also takes the recursor there.
 pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
@@ -1175,24 +1177,57 @@ pub(super) fn projected(k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Opt
         Eliminator::Field(d, i) => {
             (ctor == d.ctor("mk")).then(|| fields.get(d.params.len() + i).copied())??
         }
-        Eliminator::Match { of, cases } => {
+        Eliminator::Match { of, hypotheses } => {
             let j = of.ctors.iter().position(|c| c.name == ctor)?;
             let params = of.params as usize;
-            if fields.len() < params || !cases && recursive(of, j) {
+            if fields.len() < params || hypotheses && recursive(of, j) {
                 return None;
             }
             let mut case = args[params + 1 + j];
             for field in &fields[params..] {
-                let View::Lam { body, .. } = st.tm_view(case) else {
+                let View::Lam { domain, body } = st.tm_view(case) else {
                     return None;
                 };
-                case = c::terms::instantiate(st, body, *field);
+                let field = as_typed(st, domain, *field);
+                case = c::terms::instantiate(st, body, field);
             }
             case
         }
     };
     // what is read may be a function, and applied at once
     Some(mk::apps(st, read, args[by.of() + 1..].iter().copied()))
+}
+
+/// `value` as a value of the type `ty`. The kernel writes a tuple as nested
+/// pairs, and a term reads the fields only of a value whose type names them,
+/// so a tuple's pairs are written as its fields' values.
+fn as_typed(st: &mut Store, ty: Tm, value: Tm) -> Tm {
+    fn tuple(st: &mut Store, ty: Tm, value: Tm) -> Option<Tm> {
+        let View::ShapeTy { s } = st.tm_view(ty) else {
+            return None;
+        };
+        let ShapeView::Record { fields, .. } = st.shape_view(s) else {
+            return None;
+        };
+        let (mut values, mut pairs) = (vec![], value);
+        for (_, field) in st.parts_items(fields) {
+            let ("PSigma.mk", args) = spine(st, pairs)? else {
+                return None;
+            };
+            let [_, _, first, rest] = args[..] else {
+                return None;
+            };
+            let ty = mk::shape_ty(st, field);
+            // a type that names a field before it keeps its value's pairs
+            values.push(match term::has_loose(st, ty) {
+                true => first,
+                false => as_typed(st, ty, first),
+            });
+            pairs = rest;
+        }
+        Some(mk::record(st, s, &values))
+    }
+    tuple(st, ty, value).unwrap_or(value)
 }
 
 /// What the variable `x` is defined as, where its definition is a path:
@@ -1734,6 +1769,11 @@ impl Scope<'_, '_> {
             let h = mk::var(st, NEGATED);
             let start = comparisons(st, h, domain);
             let body = self.absurd(st, start, fresh)?;
+            // Sharing an atom with an inconsistent pair puts both facts
+            // in reach. Their contradiction alone cannot deny the equality.
+            if !body.any_var(st, &|x| x == NEGATED) {
+                return Err(GaveUp::NotImplied);
+            }
             return lam(st, domain, NEGATED, body);
         }
         let Some((head, args)) = spine(st, goal) else {

@@ -8,6 +8,41 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn some_results_and_locals_supply_any_witnesses() {
+    assert_source_returns_42(include_str!("source-runs/some-into-any.prvb"));
+}
+
+#[test]
+fn some_pointer_rehidden_in_any() {
+    assert_source_returns_42(include_str!("source-runs/some-pointer.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_survives_vector_growth() {
+    assert_source_returns_42(include_str!("source-runs/any-vec.prvb"));
+}
+
+#[test]
+fn trait_value_with_a_generic_struct_payload() {
+    assert_source_returns_42(include_str!("source-runs/any-packet.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_reads_the_packaged_word() {
+    assert_source_returns_42(include_str!("source-runs/any-payload.prvb"));
+}
+
+#[test]
+fn trait_value_with_closed_generic_witnesses() {
+    assert_source_returns_42(include_str!("source-runs/any-closed.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_survives_borrowing_and_moving() {
+    assert_source_returns_42(include_str!("source-runs/any-dispatch.prvb"));
+}
+
+#[test]
 fn a_type_with_no_runtime_value_chooses_an_implementation() {
     assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
 }
@@ -26,6 +61,46 @@ fn a_box_conversion_restores_a_proof_after_checking_the_layout() {
         include_str!("../../elab/tests/representation.prvb"),
         include_str!("representation-box.prvb"),
     ));
+}
+
+#[test]
+fn an_enum_s_own_drop_takes_its_payload() {
+    assert_source_returns_42(include_str!("source-runs/drop-of-an-enum.prvb"));
+}
+
+#[test]
+fn what_a_drop_gives_is_found_at_each_way_out() {
+    assert_source_returns_42(include_str!("source-runs/drop-gives.prvb"));
+}
+
+#[test]
+fn vectors_and_boxes_are_dropped() {
+    assert_source_returns_42(include_str!("source-runs/dropped-vectors.prvb"));
+}
+
+#[test]
+fn a_using_block_drops_what_it_declares_under_its_permission() {
+    assert_source_returns_42(include_str!("source-runs/drops-inside-using.prvb"));
+}
+
+#[test]
+fn a_value_is_dropped_early() {
+    assert_source_returns_42(include_str!("source-runs/drop-early.prvb"));
+}
+
+#[test]
+fn split_loop_exits_drop_a_value_once_before_the_join() {
+    assert_source_returns_42(include_str!("source-runs/loop-exit-drop.prvb"));
+}
+
+#[test]
+fn derived_drops_borrow_what_their_parts_need() {
+    assert_source_returns_42(include_str!("source-runs/drop-with-permissions.prvb"));
+}
+
+#[test]
+fn each_part_of_a_tuple_is_dropped_once() {
+    assert_source_returns_42(include_str!("source-runs/tuple-parts-dropped-once.prvb"));
 }
 
 #[test]
@@ -51,6 +126,11 @@ fn a_snapshot_type_names_the_implementation_of_a_parameter_s_bound() {
 }
 
 #[test]
+fn main_acts_on_the_thread_it_runs_on() {
+    assert_source_returns_42(include_str!("source-runs/entry-thread.prvb"));
+}
+
+#[test]
 fn part_of_a_block_is_a_cell_and_the_whole_goes_back() {
     assert_source_returns_42(include_str!("source-runs/split-bytes.prvb"));
 }
@@ -63,6 +143,26 @@ fn an_arena_lends_from_its_first_page_and_from_later_ones() {
 #[test]
 fn lists_grow_in_an_arena_and_in_an_arena_inside_it() {
     assert_source_returns_42(include_str!("source-runs/arena-vec.prvb"));
+}
+
+#[test]
+fn both_sides_of_a_merged_permission_are_one_arena() {
+    assert_source_returns_42(include_str!("source-runs/merged-sides.prvb"));
+}
+
+#[test]
+fn atomic_steps_wrap_around_and_go_by_the_sign() {
+    assert_source_returns_42(include_str!("source-runs/atomic-steps.prvb"));
+}
+
+#[test]
+fn the_last_owner_gets_the_value_and_the_last_handle_frees_the_block() {
+    assert_source_returns_42(include_str!("source-runs/arc-owners.prvb"));
+}
+
+#[test]
+fn two_owners_change_one_number() {
+    assert_source_returns_42(include_str!("source-runs/arc-of-atomic.prvb"));
 }
 
 #[test]
@@ -79,8 +179,8 @@ fn an_index_written_as_a_term_is_the_index_it_names() {
     let first = text.find("let named").unwrap();
     assert_eq!(text[first..].matches(term).count(), 3);
     for (nth, says) in [
-        (0, "no local of type `Claim`"),
-        (1, "no local of type `Claim`"),
+        (0, "no local of type `Claim<"),
+        (1, "no local of type `Claim<"),
         (2, "the argument for f has another type"),
     ] {
         let (at, _) = text[first..].match_indices(term).nth(nth).unwrap();
@@ -482,6 +582,11 @@ fn a_matches_fact_is_read_at_a_value_that_is_known() {
 }
 
 #[test]
+fn a_match_fact_is_read_at_a_variant_that_holds_a_tuple() {
+    assert_source_returns_42(include_str!("source-runs/match-facts-over-tuples.prvb"));
+}
+
+#[test]
 fn an_inherent_implementation_can_ask_more_than_its_type() {
     assert_source_returns_42(include_str!("source-runs/inherent-impl-bounds.prvb"));
 }
@@ -853,6 +958,35 @@ fn lists_and_trees_have_facts() {
     assert_source_returns_42(include_str!("source-runs/facts-about-lists-and-trees.prvb"));
 }
 
+/// Runtime types that contain each other have facts, and logic fns that call
+/// each other describe them (`types.group`, `logic.fn.total.group`).
+#[test]
+fn types_that_contain_each_other_have_facts() {
+    assert_source_returns_42(include_str!(
+        "source-runs/types-that-contain-each-other.prvb"
+    ));
+}
+
+#[test]
+fn logic_fns_in_a_cycle_end_by_their_measures() {
+    assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
+}
+
+#[test]
+fn proof_fields_quantify() {
+    assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
+}
+
+#[test]
+fn recursion_on_run_time_values_ends_by_their_measure() {
+    assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
+}
+
+#[test]
+fn a_measure_works_at_the_upper_type_level() {
+    assert_source_returns_42(include_str!("source-runs/measure-at-the-upper-level.prvb"));
+}
+
 /// The model of a type depends on its arguments' models alone where its
 /// fields do, so a fact about an `Option<Nat>` is one about an
 /// `Option<usize>` (`types.logical.model.structural`).
@@ -875,6 +1009,13 @@ fn models_that_keep_snapshots() {
 #[test]
 fn a_measured_logic_fn_matches_on_its_measured_value() {
     assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
+}
+
+/// The core has case analysis of every type into every level, not only into
+/// the levels of propositions and ordinary types.
+#[test]
+fn a_logic_match_gives_a_type_of_any_level() {
+    assert_source_returns_42(include_str!("source-runs/match-into-any-level.prvb"));
 }
 
 #[test]
@@ -1044,16 +1185,30 @@ fn erased_member_calls_select_the_override_or_default() {
             )
             .replace("<bool as CertifyDeed>", "<S as CertifyDeed>")
             + "\nfn main() -> u32 { certify<bool>() }";
-        let relay = program.replace(
-            "<bool as CertifyDeed>::observe<Piece, key, e>(&share)",
-            "certify<bool, Piece, key, e>(&share)",
-        ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
-        assert!(relay.contains("certify<bool, Piece, key, e>(&share)"));
-        for call in [program, &generic, &relay] {
+        // Method parameters have ordinary level. Exercise both bodies at
+        // Piece, and test the level-polymorphic relay separately below.
+        for call in [program, &generic] {
             source::compare_with(call, "returns 42", false, |ir| {
                 assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
             });
         }
+    }
+}
+
+#[test]
+fn erased_member_calls_relay_a_generic_charter() {
+    let laws = include_str!("../../elab/tests/charter-laws.prvb");
+    let member = include_str!("../../elab/tests/deed-charter-trait.prvb");
+    let source = laws.replace("fn main() -> u32 { 42 }", member);
+    let relay = source.replace(
+        "<By<Piece> as CertifyDeed<Piece>>::observe<key, e>(&share)",
+        "certify<Piece, By<Piece>, key, e>(&share)",
+    ) + include_str!("../../elab/tests/deed-charter-relay.prvb");
+    assert!(relay.contains("certify<Piece, By<Piece>, key, e>(&share)"));
+    for call in [&source, &relay] {
+        source::compare_with(call, "returns 42", false, |ir| {
+            assert!(ir.functions.iter().all(|f| !f.name.contains("observe")));
+        });
     }
 }
 
@@ -1603,6 +1758,27 @@ fn const_parameters_size_types_and_functions() {
     assert_source_returns_42(include_str!("source-runs/const-parameters.prvb"));
 }
 
+/// `ops.deref`: what the examples of `litmus-packages/deref` leave out.
+#[test]
+fn an_assignment_evaluates_its_value_then_the_indices_of_its_place() {
+    assert_source_returns_42(include_str!("source-runs/step-order.prvb"));
+}
+
+#[test]
+fn an_index_has_the_value_from_when_it_is_evaluated() {
+    assert_source_returns_42(include_str!("source-runs/index-read-in-time.prvb"));
+}
+
+#[test]
+fn parts_of_a_value_behind_a_step_are_places() {
+    assert_source_returns_42(include_str!("source-runs/step-parts.prvb"));
+}
+
+#[test]
+fn generic_code_follows_a_step_by_its_bounds() {
+    assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
+}
+
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));
@@ -1701,4 +1877,130 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+#[test]
+fn some_static_bounds_follow_the_hidden_type() {
+    assert_source_returns_42(include_str!("source-runs/some-static.prvb"));
+}
+
+#[test]
+fn some_associated_item_follows_each_generic_instantiation() {
+    assert_source_returns_42(include_str!("source-runs/some-associated.prvb"));
+}
+
+#[test]
+fn trait_value_drops_its_tagged_payload_before_or_after_opening() {
+    source::compare_with(
+        include_str!("source-runs/any-drop.prvb"),
+        "returns 42",
+        false,
+        |ir| {
+            // The write in Drop cannot be observed after the payload dies.
+            // Check the call itself so deleting it cannot pass this test.
+            use proverb_erase::{Stmt, Value};
+            let drops = |f: &proverb_erase::Function| {
+                f.statements
+                    .iter()
+                    .filter(|s| {
+                        matches!(s,
+                            Stmt::Assign(_, Value::Call(id, args))
+                            if ir.functions[*id].name.ends_with("<shared>") && args.len() == 3
+                        )
+                    })
+                    .count()
+            };
+            // The generic consumer must invoke the element record inside
+            // the loop, including for a zero-sized element.
+            fn indirect_calls(stmts: &[Stmt], stmt: &Stmt) -> usize {
+                match stmt {
+                    Stmt::Block(ids) => ids
+                        .iter()
+                        .map(|id| indirect_calls(stmts, &stmts[id.0]))
+                        .sum(),
+                    Stmt::Assign(_, Value::CallPtr(..)) => 1,
+                    _ => 0,
+                }
+            }
+            for length in [1, 2] {
+                let name = format!("$drop.shared<array {length}>");
+                let f = ir
+                    .functions
+                    .iter()
+                    .find(|f| f.name == name)
+                    .expect("array glue");
+                let loops: Vec<_> = f
+                    .statements
+                    .iter()
+                    .filter_map(|stmt| match stmt {
+                        Stmt::Loop(_, body) => {
+                            Some(indirect_calls(&f.statements, &f.statements[body.0]))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(loops, [1], "{name}");
+            }
+            let mut glue: Vec<_> = ir
+                .functions
+                .iter()
+                .filter(|f| f.name.starts_with("$drop<Any<"))
+                .map(|f| {
+                    (
+                        drops(f),
+                        f.statements
+                            .iter()
+                            .filter(|s| matches!(s, Stmt::Loop(..)))
+                            .count(),
+                    )
+                })
+                .collect();
+            glue.sort_unstable();
+            assert_eq!(
+                glue,
+                [(1, 0), (1, 1), (2, 0)],
+                "drop each field of each unopened package"
+            );
+            let batch = ir
+                .functions
+                .iter()
+                .find(|f| f.name.ends_with("::opened_batch"))
+                .unwrap();
+            assert_eq!(drops(batch), 1);
+            assert!(batch.statements.iter().any(|s| matches!(s, Stmt::Loop(..))));
+            for (name, fields) in [("::opened", 1), ("::opened_pair", 2)] {
+                let opened = ir
+                    .functions
+                    .iter()
+                    .find(|f| f.name.ends_with(name))
+                    .unwrap();
+                assert_eq!(drops(opened), 2 * fields, "both exits of {name}");
+            }
+        },
+    );
+}
+
+#[test]
+fn boxed_witness_dispatches_after_opening() {
+    assert_source_returns_42(include_str!("source-runs/any-box.prvb"));
+}
+
+#[test]
+fn trait_values_in_nested_layouts_and_inner_scopes() {
+    assert_source_returns_42(include_str!("source-runs/any-nested.prvb"));
+}
+
+#[test]
+fn trait_values_in_opened_aggregates() {
+    assert_source_returns_42(include_str!("source-runs/any-opened.prvb"));
+}
+
+#[test]
+fn trait_value_patterns_preserve_the_opened_evidence() {
+    assert_source_returns_42(include_str!("source-runs/any-patterns.prvb"));
+}
+
+#[test]
+fn trait_values_with_associated_outputs() {
+    assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
 }

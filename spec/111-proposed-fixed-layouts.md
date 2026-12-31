@@ -83,7 +83,7 @@ bits, or `usize` or `isize`. In such an enum a variant may be followed by `= n`,
 for an integer literal `n` with or without a `-`, which is its tag. A variant
 without one has the tag of the variant before it plus 1, and the first has 0.
 Two variants with one tag, and a tag that is not a value of the integer type,
-are errors (P0298), as is `= n` in a union, or in an enum whose `repr` names no
+are errors (P0342), as is `= n` in a union, or in an enum whose `repr` names no
 integer type.
 
 With an integer type alone, the enum has the size, the alignment and the bytes
@@ -224,7 +224,7 @@ r[bytes.class.derive]
 The three are derived by the compiler, as `Copy` is (`types.class.derive.compiler`),
 and not through a shape, so `gen.derive.shape.no-mut` does not concern them:
 an implementation that a program writes is an error (P0223), and the derive is an
-error (P0297) unless
+error (P0341) unless
 
 - the type is a struct or an enum with a fixed layout, or a struct with `align(N)`
   alone and at most one field with bytes, which is then at offset 0;
@@ -247,10 +247,10 @@ error (P0297) unless
 In `#[check(c)]` before a proof field `h: @(P)`, `c` is an expression of type `bool` over
 the fields with bytes, in which each is a shared place. It needs no permission. The
 derive proves `c <==> P` for all values of the fields, as a hole does with what `c`
-gives, and is an error (P0297) where it can't. The proof fields are taken in their order: `c`, `P` and
+gives, and is an error (P0341) where it can't. The proof fields are taken in their order: `c`, `P` and
 the proof of `c <==> P` may use the ones before as facts, and a test runs only where all tests
 before it hold. In `valid` too, each proposition is asked for where those before it hold. `#[check(..)]` anywhere else is an error
-(P0297). A proof does not count as a field that must have the class. So a type that keeps
+(P0341). A proof does not count as a field that must have the class. So a type that keeps
 a fact about its fields can come out of bytes, and the fact is proved or tested each time:
 
 ```
@@ -674,7 +674,7 @@ logic fn zero_reads<T: Zeroable + TryFromBytes>() -> @(T::reads(zeros(layout_siz
 `Zeroable` of `foundation::mem` is a class like those of `bytes.class`. The integers and floats
 have it with 0, `bool` with `false`, `char` with the character 0, `()`, and `Option<Ptr<T>>` and
 an `Option` of a function pointer with `None`. `[T; N]` has it where `T` has. Any other type derives
-it. The derive is an error (P0297) unless the type is
+it. The derive is an error (P0341) unless the type is
 
 - a struct each of whose fields has the class or is a proof, or an enum with an integer in its
   `repr` that has a variant of tag 0, for whose payload the same holds;

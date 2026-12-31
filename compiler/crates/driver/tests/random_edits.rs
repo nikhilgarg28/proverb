@@ -10,13 +10,17 @@
 //! keeps every stage's result in memory and patches it, down to the program
 //! that runs the tests. After each edit it must report what a session that
 //! has seen no other revision reports.
+//!
+//! The third test gives one daemon other commands between such edits, and
+//! compares each with a daemon that knows nothing.
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    thread,
+    time::Duration,
 };
 
-#[cfg(feature = "kv")]
 use serde_json::Value;
 
 /// A small deterministic generator (xorshift64*), so a failing seed and
@@ -53,7 +57,7 @@ struct Function {
 
 /// Parts of a body that lean on more than signatures.
 #[derive(Clone, Copy, PartialEq)]
-#[cfg_attr(not(feature = "kv"), expect(dead_code, reason = "for live sessions"))]
+#[cfg_attr(not(unix), expect(dead_code, reason = "for live sessions"))]
 enum Extra {
     /// the length of a text
     Text(usize),
@@ -65,15 +69,17 @@ enum Extra {
     Closure,
     /// the generic function of its module
     Generic,
-    /// an error in the parser, a name, a type or a proof
+    /// an error in the parser, a name, a type, a proof or the lowering
     Error(usize),
 }
 
-const ERRORS: [&str; 4] = [
+/// `#` stands for the number of the module.
+const ERRORS: [&str; 5] = [
     "let e = ; ",
     "let e = nowhere(1u32); ",
     "let e: u32 = true; ",
     "let e = 4294967295u32 + 1u32; ",
+    "let limit = LIMIT#; let e = peek#(&limit); ",
 ];
 
 #[derive(Clone)]
@@ -88,6 +94,8 @@ struct Impl {
     trait_name: String,
     struct_name: String,
     constant: u32,
+    /// what its own `twice` gives, in place of the trait's default
+    twice: Option<u32>,
 }
 
 /// One module of the package. Every name is unique in the package.
@@ -111,6 +119,8 @@ struct Package {
     /// Whether its tests run. Then no function may call itself, by any
     /// route, and sums wrap.
     runs: bool,
+    /// Whether its modules hold a specification with its implementation.
+    stated: bool,
 }
 
 impl Package {
@@ -119,6 +129,7 @@ impl Package {
             modules: vec![Module::default(); 3],
             fresh: 0,
             runs,
+            stated: false,
         };
         for m in 0..package.modules.len() {
             let name = package.name("T");
@@ -191,6 +202,7 @@ impl Package {
             trait_name,
             struct_name,
             constant,
+            twice: None,
         });
     }
 
@@ -218,7 +230,7 @@ impl Package {
 
     /// One edit of a package that runs. An error is mended soon, so most
     /// revisions run their tests.
-    #[cfg(feature = "kv")]
+    #[cfg(unix)]
     fn live_edit(&mut self, random: &mut Random) -> String {
         let wrong = |e: &Extra| matches!(e, Extra::Error(_));
         let broken = (self.modules.iter_mut())
@@ -277,7 +289,7 @@ impl Package {
     fn edit(&mut self, random: &mut Random) -> String {
         let functions = self.functions();
         let (m, f) = functions[random.below(functions.len())];
-        match random.below(13) {
+        match random.below(14) {
             0 => {
                 self.modules[m].functions[f].constant += 1;
                 "change a body".into()
@@ -386,6 +398,19 @@ impl Package {
                 module.functions.swap(f, other);
                 "reorder functions".into()
             }
+            12 => {
+                let mut impls: Vec<&mut Impl> =
+                    self.modules.iter_mut().flat_map(|m| &mut m.impls).collect();
+                if impls.is_empty() {
+                    return "nothing".into();
+                }
+                let i = random.below(impls.len());
+                if impls[i].twice.take().is_some() {
+                    return "leave a method to its default".into();
+                }
+                impls[i].twice = Some(random.below(100) as u32);
+                "override a default method".into()
+            }
             _ => {
                 let function = self.modules[m].functions.remove(f);
                 let to = random.below(self.modules.len());
@@ -399,7 +424,9 @@ impl Package {
         self.modules.iter().position(|m| {
             m.functions.iter().any(|f| f.name == name)
                 || m.structs.iter().any(|s| s.name == name)
-                || m.traits.iter().any(|t| t == name)
+                || m.traits
+                    .iter()
+                    .any(|t| t == name || name.strip_prefix("via") == Some(t))
         })
     }
 
@@ -417,6 +444,23 @@ impl Package {
             .flat_map(|m| &m.structs)
             .find(|s| s.name == name)
             .map_or(0, |s| s.fields)
+    }
+
+    /// A specification and its implementation, which has a closure and
+    /// functions of its own.
+    fn stated(&self, m: usize) -> String {
+        let Module { limit, note, .. } = self.modules[m];
+        let (more, call) = match note % 2 {
+            0 => (String::new(), "x"),
+            _ => ("fn more(x: u32) -> u32 { x }\n".into(), "more(x)"),
+        };
+        format!(
+            "spec mod s{m} {{ pub fn stated(x: u32) -> u32; }}\n\
+             impl mod s{m} {{\n\
+             fn stated(x: u32) -> u32 {{\n\
+             super::apply{m}([x] |y| y.wrapping_add(x).wrapping_add({limit}u32), held({call})) }}\n\
+             fn held(x: u32) -> u32 {{ x.wrapping_add({note}u32) }}\n{more}}}\n"
+        )
     }
 
     fn render(&self, m: usize) -> String {
@@ -438,11 +482,23 @@ impl Package {
             }
         };
         let mut body = "// one more line\n".repeat(module.comments);
+        // Before the declarations of one module, and after those of others.
+        let stated = if self.stated {
+            self.stated(m)
+        } else {
+            String::new()
+        };
+        if m == 0 {
+            body += &stated;
+        }
         if self.runs {
             body += &format!(
                 "static LIMIT{m}: u32 = {};\n\
                  fn same{m}<T: ?Discard>(x: T) -> T {{\n// {}\nx }}\n\
-                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n",
+                 fn apply{m}(f: |u32| -> u32, n: u32) -> u32 {{ f(n) }}\n\
+                 trait At{m} {{ fn at(&self) -> &u32; }}\n\
+                 impl At{m} for u32 {{ fn at(&self) -> &u32 {{ self }} }}\n\
+                 fn peek{m}<T: At{m}>(p: &T) -> u32 {{ p.at() }}\n",
                 module.limit, module.note
             );
         }
@@ -451,7 +507,11 @@ impl Package {
             body += &format!("pub struct {} {{ {} }}\n", s.name, fields.join(", "));
         }
         for t in &module.traits {
-            body += &format!("pub trait {t} {{ fn get(&self) -> u32; }}\n");
+            body += &format!(
+                "pub trait {t} {{ fn get(&self) -> u32; \
+                 fn twice(&self) -> u32 {{ self.get().wrapping_mul(2u32) }} }}\n\
+                 pub fn via{t}<A: {t}>(x: &A) -> u32 {{ x.twice() }}\n"
+            );
         }
         for i in &module.impls {
             import(&i.trait_name);
@@ -462,8 +522,10 @@ impl Package {
             } else {
                 constant
             };
+            let own = |n| format!("fn twice(&self) -> u32 {{ {n}u32 }} ");
+            let own = i.twice.map(own).unwrap_or_default();
             body += &format!(
-                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} }}\n",
+                "impl {} for {} {{ fn get(&self) -> u32 {{ {value} }} {own}}}\n",
                 i.trait_name, i.struct_name
             );
         }
@@ -481,10 +543,12 @@ impl Package {
             }
             if let Some(s) = &f.method {
                 import(s);
-                for i in self.modules.iter().flat_map(|m| &m.impls) {
-                    if i.struct_name == *s {
-                        import(&i.trait_name);
-                    }
+                let impls = self.modules.iter().flat_map(|m| &m.impls);
+                for i in impls.filter(|i| i.struct_name == *s) {
+                    import(&i.trait_name);
+                    let via = format!("via{}", i.trait_name);
+                    import(&via);
+                    value = add(value, &format!("{via}(&v)"));
                 }
                 let fields: Vec<String> = (0..self.fields_of(s))
                     .map(|i| format!("f{i}: 2u32"))
@@ -502,7 +566,7 @@ impl Package {
                     }
                     Extra::Generic => format!("same{m}<u32>({}u32)", f.constant),
                     Extra::Error(kind) => {
-                        lets += ERRORS[*kind];
+                        lets += &ERRORS[*kind].replace('#', &m.to_string());
                         continue;
                     }
                 };
@@ -515,11 +579,21 @@ impl Package {
             );
         }
         if self.runs {
-            let sum = module.functions.iter().fold("1u32".into(), |sum, f| {
+            let start = match self.stated {
+                true => format!("s{m}::stated(1u32)"),
+                false => "1u32".into(),
+            };
+            let sum = module.functions.iter().fold(start, |sum, f| {
                 let args = vec!["1u32"; f.params.len()].join(", ");
                 add(sum, &format!("{}({args})", f.name))
             });
-            body += &format!("#[test] fn report{m}() -> Result<(), u32> {{ Err({sum}) }}\n");
+            body += &format!(
+                "pub fn total{m}() -> u32 {{ {sum} }}\n\
+                 #[test] fn report{m}() -> Result<(), u32> {{ Err(total{m}()) }}\n"
+            );
+        }
+        if m > 0 {
+            body += &stated;
         }
         imports.sort();
         let mut text = String::new();
@@ -551,6 +625,13 @@ impl Package {
             .map(|m| format!("pub mod m{m};\n"))
             .collect();
         fs::write(src.join("lib.prvb"), lib).unwrap();
+        if self.runs {
+            let total = (0..self.modules.len()).fold("0u32".into(), |sum: String, m| {
+                format!("{sum}.wrapping_add(edits::m{m}::total{m}())")
+            });
+            let main = format!("fn main() -> u32 {{ {total} }}\n");
+            fs::write(src.join("main.prvb"), main).unwrap();
+        }
         for m in 0..self.modules.len() {
             let path = src.join(format!("m{m}.prvb"));
             let text = self.render(m);
@@ -591,6 +672,8 @@ fn report(output: &Output, root: &Path) -> (bool, String) {
     let report: String = report
         .lines()
         .filter(|line| !line.starts_with("Checked "))
+        // On a busy machine the daemon may still get an edit ready.
+        .filter(|line| !line.starts_with("Waiting for another command"))
         .map(|line| format!("{line}\n"))
         .collect();
     (output.status.success(), report)
@@ -671,7 +754,6 @@ fn random_edits_check_the_same_as_a_cold_check() {
 /// Drop the byte offsets of a diagnostic, and keep its lines and columns.
 /// The offsets count the text that closures were lowered into. A package
 /// whose first revision has an error stops before that.
-#[cfg(feature = "kv")]
 fn without_offsets(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -685,7 +767,6 @@ fn without_offsets(value: &mut Value) {
 }
 
 /// A `proverb test --session` process over one package.
-#[cfg(feature = "kv")]
 struct Live {
     child: std::process::Child,
     input: Option<std::process::ChildStdin>,
@@ -695,16 +776,14 @@ struct Live {
     read: usize,
 }
 
-#[cfg(feature = "kv")]
 impl Live {
     fn start(root: &Path) -> Self {
         use std::{io::BufRead, process::Stdio};
         let mut child = Command::new(env!("CARGO_BIN_EXE_proverb"))
             .current_dir(root)
             .env("PROVERB_CACHE_DIR", root.join("cache"))
-            .env("PROVERB_KV_DIR", root.join("db"))
-            .args(["test", "--session"])
-            .args(cfg!(feature = "jitter").then_some("--jitter"))
+            .args(["test", "--session", "--lib"])
+            .args(cfg!(jit).then_some("--jit"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(fs::File::create(root.join("log")).unwrap())
@@ -755,7 +834,6 @@ impl Live {
     }
 }
 
-#[cfg(feature = "kv")]
 #[test]
 fn random_edits_run_the_same_in_a_live_session() {
     let first = setting("PROVERB_EDIT_FIRST", 1);
@@ -767,6 +845,7 @@ fn random_edits_run_the_same_in_a_live_session() {
         let cold = directory(&format!("{seed}-alone"));
         let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
         let mut package = Package::new(&mut random, true);
+        package.stated = seed % 2 == 0;
         let mut edits = Vec::new();
         package.write(&warm);
         let mut live = Live::start(&warm);
@@ -805,9 +884,104 @@ fn random_edits_run_the_same_in_a_live_session() {
     assert!(ran > failed, "{ran} ran, {failed} had an error");
 }
 
+/// A package and the daemon that all commands on it share.
+#[cfg(unix)]
+struct Served(PathBuf);
+
+#[cfg(unix)]
+impl Served {
+    /// The exit code of a command, and what it says.
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .current_dir(&self.0)
+            .env("PROVERB_CACHE_DIR", self.0.join("cache"))
+            .env("PROVERB_DAEMON_IDLE", "600")
+            .args(args)
+            .output()
+            .unwrap();
+        let said = |text: &[u8]| {
+            let text = String::from_utf8_lossy(text).replace(self.0.to_str().unwrap(), "<root>");
+            // On a busy machine the daemon may still get an edit ready.
+            let waiting = |line: &&str| line.starts_with("Waiting for another command");
+            let mut lines: Vec<_> = text.lines().filter(|line| !waiting(line)).collect();
+            // Tests end in any order.
+            if args[0] == "test" {
+                lines.sort_unstable();
+            }
+            lines.join("\n")
+        };
+        (out.status.code(), said(&out.stdout), said(&out.stderr))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.run(&["daemon", "stop"]);
+        let _ = fs::remove_dir_all(self.0.parent().unwrap());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn random_edits_give_the_same_through_one_daemon() {
+    const COMMANDS: &[&[&str]] = &[
+        &["check", "--lib"],
+        &["check", "--bin", "edits"],
+        &["run"],
+        &["run"],
+        &["build", "--lib"],
+        &["test"],
+        &["test", "--lib", "report1"],
+        #[cfg(jit)]
+        &["test", "--jit"],
+        #[cfg(jit)]
+        &["test", "--jit", "--skip", "report0"],
+    ];
+    let first = setting("PROVERB_EDIT_FIRST", 1);
+    let seeds = setting("PROVERB_EDIT_SEEDS", 2);
+    let steps = setting("PROVERB_EDIT_STEPS", 14);
+    let (mut worked, mut failed) = (0, 0);
+    for seed in first..first + seeds {
+        let mut random = Random(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let mut package = Package::new(&mut random, true);
+        package.stated = seed % 2 == 0;
+        let mut log = Vec::new();
+        // Both directories have the same name, as an executable does too.
+        let warm = Served(directory(&format!("{seed}-served")).join("p"));
+        for step in 0..=steps {
+            if step > 0 {
+                log.push(package.live_edit(&mut random));
+            }
+            package.write(&warm.0);
+            let command = COMMANDS[random.below(COMMANDS.len())];
+            log.push(command.join(" "));
+            // The daemon may be ahead, or on its way, or find both together.
+            thread::sleep(Duration::from_millis(random.below(4) as u64 * 15));
+            let actual = warm.run(command);
+            let cold = Served(directory(&format!("{seed}-served-once")).join("p"));
+            package.write(&cold.0);
+            let expected = cold.run(command);
+            if expected.2.contains("error") {
+                failed += 1;
+            } else {
+                worked += 1;
+            }
+            assert_eq!(
+                actual,
+                expected,
+                "seed {seed}, step {step}, {log:?}\n{}",
+                package.text()
+            );
+        }
+    }
+    eprintln!("{worked} commands found no error, {failed} did");
+    assert!(worked > failed, "{worked} found no error, {failed} did");
+}
+
 /// A trait, one below it whose contracts call its logic fn, and a type that
 /// implements both. `OWN`, `LENT` and `BACK` are what its contracts say.
-#[cfg(feature = "kv")]
+#[cfg(jit)]
 const LEAD: &str = r#"
 use foundation::perm::Fungible;
 pub trait Lead {
@@ -843,7 +1017,7 @@ impl<U> LeadMut for Hold<U> {
 /// Constants, statics that change, and contracts that open the logic fns of
 /// another implementation: what one declaration says of another here is not
 /// in the signature of a function.
-#[cfg(feature = "kv")]
+#[cfg(jit)]
 #[test]
 fn edits_of_constants_and_contracts_run_the_same_in_a_live_session() {
     const OWN: &str = "unfold!(Self::shows(snap!(self), snap!(r)))";
@@ -931,6 +1105,58 @@ pub fn told(h: High<u32>) -> u32 needs(@(about(h))) { 1 }
 pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
 ";
     const KEPT: &str = "{ pub v: T, pub s: Snap<T> }";
+    // Logic fns that call each other, defined by one recursion.
+    const CYCLES: &str = "
+#[decreases(n)]
+pub logic fn even(n: Nat) -> bool { if decide!(n === 0) { true } else { odd(n - 1) } }
+#[decreases(n)]
+pub logic fn odd(n: Nat) -> bool { if decide!(n === 0) { false } else { even(n - 1) } }
+pub logic fn four() -> @(even(4) === true) { prove!(even(4) === true) by compute }
+pub fn told(n: u32) -> u32 needs(@(odd(3) === true)) { n }
+pub fn passed() -> u32 { let h = prove!(odd(3) === true) by compute; told(1) }
+";
+    const THIRD: &str = "#[decreases(n)]
+pub logic fn third(n: Nat) -> bool { if decide!(n === 0) { true } else { odd(n - 1) } }
+pub logic fn four";
+    const MEASURED: &str = "#[decreases(n)]\npub logic fn odd";
+    const LARGER: &str = "#[decreases(2 * n)]\npub logic fn odd";
+    // Types that contain each other, whose snapshot types are declared
+    // together.
+    const GROUPS: &str = "
+use std::boxed::Box;
+use std::logical::Snap;
+#[derive(!Discard)]
+pub struct Expr { pub value: u32, pub body: Option<Box<Block, Malloc>> }
+#[derive(!Discard)]
+pub struct Block { pub line: u32, pub of: Option<Box<Expr, Malloc>> }
+pub fn plain(value: u32) -> (e: Expr) gives(@(e.value === value), @(e.body === None)) {
+    Expr { value, body: None }
+}
+pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + Block::measure(b) }
+";
+    const HELD: &str = "of: Option<Box<Expr, Malloc>>";
+    const ALONE: &str = "of: Option<Box<u32, Malloc>>";
+    const TWICE: &str = "of: [Option<Box<Expr, Malloc>>; 2]";
+    // A type whose measure a logic fn reads, or none does.
+    const MEASURES: &str = "
+use std::logical::Snap;
+pub struct Pair { pub a: u32, pub b: Option<bool> }
+pub logic fn of(p: Snap<Pair>) -> Nat { Pair::measure(p) }
+";
+    // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
+    const COPIES: &str = "
+use std::mem::Ptr;
+#[derive(Copy)]
+pub struct Name { pub id: u32 }
+#[derive(Copy)]
+pub struct Inner<T> { pub a: Option<T> }
+#[derive(Copy)]
+pub struct Outer<T> { pub inner: Inner<T> }
+pub fn twice(o: Outer<Name>) -> (Outer<Name>, Outer<Name>) { (o, o) }
+pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
+";
+    const NAME: &str = "pub struct Name {";
+    const COPIED: &str = "#[derive(Copy)]\npub struct Name {";
     const FACT: (&str, &str) = ("= 9;", "= 9; prove!(h.value === 9);");
     let lead = [("OWN", OWN), ("LENT", LENT), ("BACK", BACK)]
         .iter()
@@ -987,6 +1213,12 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
         ("sizes", WHOLE, "n === n }", true),
         ("models", "{ pub v: T }", KEPT, false),
         ("models", KEPT, "{ pub v: T }", true),
+        ("copies", COPIED, NAME, false),
+        ("copies", "a: Option<T>", "a: Ptr<T>", true),
+        ("copies", "both<T: Copy>", "both<T>", true),
+        ("copies", "a: Ptr<T>", "a: (Ptr<T>, T)", false),
+        ("copies", "both<T>", "both<T: Copy>", false),
+        ("copies", NAME, COPIED, true),
         ("items", "Box<u32", "Box<Item", true),
         ("items", "keep(h: Held) -> Held {", TOLD, false),
         ("items", TOLD, "keep(h: Held) -> Held {", true),
@@ -994,6 +1226,10 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
         ("items", "Box<Item", "Box<u32", true),
         ("items", "Box<u32", "Box<Item", false),
         ("items", "Box<Item", "Box<u32", true),
+        ("measures", "a: u32", "a: u64", true),
+        ("measures", "{ Pair::measure(p) }", "{ 0 }", true),
+        ("measures", "a: u64", "a: u32", true),
+        ("measures", "{ 0 }", "{ Pair::measure(p) }", true),
         (
             "values",
             "BOTH: (u32, u32) = (5, 60)",
@@ -1001,13 +1237,58 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
             true,
         ),
         ("values", "(8, 90)", "(8, 45 * 2)", true),
+        // `odd` leaves the cycle, and comes back
+        ("cycles", "{ even(n - 1) }", "{ odd(n - 1) }", false),
+        (
+            "cycles",
+            "{ false } else { odd(n - 1) }",
+            "{ false } else { even(n - 1) }",
+            true,
+        ),
+        ("cycles", MEASURED, LARGER, false),
+        ("cycles", LARGER, MEASURED, true),
+        ("cycles", MEASURED, "pub logic fn odd", false),
+        ("cycles", "pub logic fn odd", MEASURED, true),
+        // another takes the place of `even`
+        ("cycles", "pub logic fn four", THIRD, true),
+        ("cycles", "{ even(n - 1) }", "{ third(n - 1) }", true),
+        (
+            "cycles",
+            "third(n: Nat) -> bool { if decide!(n === 0) { true }",
+            "third(n: Nat) -> bool { if decide!(n === 0) { false }",
+            false,
+        ),
+        (
+            "cycles",
+            "third(n: Nat) -> bool { if decide!(n === 0) { false }",
+            "third(n: Nat) -> bool { if decide!(n === 0) { true }",
+            true,
+        ),
+        ("cycles", "{ third(n - 1) }", "{ even(n - 1) }", true),
+        ("groups", HELD, ALONE, true),
+        ("groups", "line: u32", "line: u64", true),
+        ("groups", ALONE, HELD, true),
+        ("groups", HELD, TWICE, false),
+        ("groups", TWICE, HELD, true),
+        (
+            "groups",
+            "value: u32, pub body",
+            "value: u32, pub more: bool, pub body",
+            false,
+        ),
+        (
+            "groups",
+            "Expr { value, body",
+            "Expr { value, more: true, body",
+            true,
+        ),
     ];
     let warm = directory("constants-live");
     let cold = directory("constants-alone");
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod measures;\npub mod models;\npub mod copies;\npub mod cycles;\npub mod groups;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1017,6 +1298,10 @@ pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
         ("sizes", SIZES.to_owned()),
         ("items", ITEMS.to_owned()),
         ("models", MODELS.to_owned()),
+        ("cycles", CYCLES.to_owned()),
+        ("groups", GROUPS.to_owned()),
+        ("measures", MEASURES.to_owned()),
+        ("copies", COPIES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {
         fs::create_dir_all(root.join("src")).unwrap();

@@ -3,12 +3,15 @@
 //!
 //! Such a declaration states what a function the checker never reads does.
 //! Private fields keep a permission's meaning with the module that declares
-//! it, so only that module may state that one appears or changes. Two types
+//! it, so only that module may state that one appears or changes. Three types
 //! are exempt. A `Fresh` says that a block of memory is new, which a C
-//! allocator knows. A `Share` is a claim at an asset, and the trusted
-//! reason answers for it.
+//! allocator knows. A `Foreign` says that foreign code made an object, which
+//! that code knows. A `Share` is a claim at an asset, and the trusted reason
+//! answers for it. An imported function may also return a `Box`: it gives back
+//! one that it was given (`foreign.frame`).
 
 use crate::codes;
+use crate::foreign::holds_root;
 use crate::items::{AdtSig, FnSig, GenericKind, Mode, Reader, Sigs, last_segment};
 use crate::ty::{FastMap, Kind, Ty};
 use crate::typed_out::sealed_scope;
@@ -18,12 +21,22 @@ use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 /// The language items of the types the rules name (`mod.std.lang`).
 const FRESH: &str = "mem.fresh";
 const SHARE: &str = "share";
+const FOREIGN: &str = "foreign";
+const C_STR: &str = "c.str";
 /// The origin of a `MemBlock`'s bytes, which no allocator takes back.
 const INLINE: &str = "mem.inline_origin";
 /// The function that names an allocator.
 const OF: &str = "mem.alloc_id.of";
+/// The right to wait, which whatever waits takes by `&mut`.
+const SUSPEND: &str = "suspend";
 /// `trust.import.roots.give` says who may give and change these.
-const ROOTS: [&str; 3] = ["root.abort", "root.heap", "root.globals"];
+const ROOTS: [&str; 5] = [
+    "root.abort",
+    "root.heap",
+    "root.globals",
+    "root.spawn",
+    "root.deadlock",
+];
 
 pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let world = &reader.resolved().world;
@@ -41,8 +54,8 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
             .collect(),
         found: FastMap::default(),
     };
-    let mut given = sealed(&[FRESH, SHARE]);
-    let mut changed = sealed(&[SHARE]);
+    let mut given = sealed(&[FRESH, SHARE, FOREIGN, C_STR]);
+    let mut changed = sealed(&[SHARE, SUSPEND]);
     let fresh = world.lang_item(FRESH).and_then(|id| {
         let inline = world.lang_item(INLINE);
         let block = Block {
@@ -70,16 +83,15 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         let span = |node: u32| reader.node(f.file, node).span();
         let outputs = std::iter::once((f.ret, f.ret_span.unwrap_or(f.name_span)))
             .chain(gives.iter().map(|q| (q.ty, span(q.node))));
-        for (ty, at) in outputs {
+        for (i, (ty, at)) in outputs.enumerate() {
+            if i == 0 && returns_box(reader, sigs, f) {
+                continue;
+            }
             if let Some(id) = given.within(f.file, ty, &[]) {
                 errors.push((f.file, foreign(reader, &sigs.adts[&id], at, Does::Give)));
             }
         }
-        let receiver = f
-            .receiver
-            .zip(f.written_receiver.or(f.self_ty))
-            .map(|((mode, _), ty)| (ty, mode, f.name_span));
-        let inputs = receiver
+        let inputs = receiver(f)
             .into_iter()
             .chain(f.params.iter().map(|p| (p.ty, p.mode, p.span)))
             .chain(needs.iter().map(|q| (q.ty, q.mode, span(q.node))));
@@ -99,6 +111,63 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic
         }
     }
     errors
+}
+
+/// Whether `f` is an imported function that returns a `Box`, or an `Option` of
+/// one, which is what a `Box` that comes back from foreign code looks like
+/// (`foreign.own.cross`).
+fn returns_box(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig) -> bool {
+    let resolved = reader.resolved();
+    let types = &sigs.interner;
+    let held = match types.global_kind(f.ret) {
+        Kind::Adt(id, args) if resolved.world.is_lang(id, "option") => types.global_list(args)[0],
+        _ => f.ret,
+    };
+    matches!(types.global_kind(held), Kind::Adt(id, _) if Some(id) == sigs.box_adt)
+        && resolved.files[f.file.0 as usize]
+            .trusted_c_imports
+            .contains(&f.node)
+}
+
+/// A thread keeps its `Current`, and lends it with `&` alone
+/// (`thread.current`): an error for each parameter, result and entry of a
+/// function, with a body or without, that holds one or takes one by `&mut`.
+pub(crate) fn current(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let Some(id) = reader.resolved().world.lang_item("current") else {
+        return vec![];
+    };
+    let mut held = FastMap::default();
+    let mut errors = vec![];
+    for f in sigs.pending_functions() {
+        let entries = f.contract_tys.iter();
+        let written = std::iter::once((f.ret, Mode::Val, f.ret_span.unwrap_or(f.name_span)))
+            .chain(receiver(f))
+            .chain(f.params.iter().map(|p| (p.ty, p.mode, p.span)))
+            .chain(entries.map(|q| (q.ty, q.mode, reader.node(f.file, q.node).span())));
+        for (ty, mode, at) in written {
+            if matches!(mode, Mode::Val | Mode::Mut) && holds_root(sigs, id, ty, &[], &mut held) {
+                let d = Diagnostic::new(
+                    codes::FOREIGN_PERMISSION,
+                    "a thread only lends its `Current`, with `&`",
+                    at,
+                    match mode {
+                        Mode::Mut => "this could replace the thread's `Current`",
+                        _ => "this holds a `Current`",
+                    },
+                )
+                .note("each thread has one `Current`, and keeps it while it runs")
+                .help("list `&Current<t>` in `needs`");
+                errors.push((f.file, d));
+            }
+        }
+    }
+    errors
+}
+
+/// The receiver of `f`: its type, how it is taken, and where.
+fn receiver(f: &FnSig) -> Option<(Ty, Mode, Span)> {
+    (f.receiver.zip(f.written_receiver.or(f.self_ty)))
+        .map(|((mode, _), ty)| (ty, mode, f.name_span))
 }
 
 /// What a trusted declaration does to a permission of another module.
@@ -168,7 +237,7 @@ fn taken(at: Span, open: &Open) -> Diagnostic {
 
 /// Whether the module `file` is in sees every field of `adt`, and so could
 /// build a value of it (`mod.vis`).
-fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
+pub(crate) fn sees_fields(reader: &Reader<'_>, adt: &AdtSig, file: FileId) -> bool {
     let world = &reader.resolved().world;
     sealed_scope(reader.resolved(), adt).is_none_or(|scope| {
         world

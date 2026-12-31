@@ -1,4 +1,4 @@
-error[P0298]: two variants have the tag 1
+error[P0342]: two variants have the tag 1
  --> app/main.prvb:2:29
   |
 2 | enum Repeat { A = 1, B = 0, C }
@@ -6,7 +6,7 @@ error[P0298]: two variants have the tag 1
   |                             ^ `C` has the tag 1, as `A` has
 help: give the second variant a different tag
 
-error[P0298]: this tag does not fit `i8`
+error[P0342]: this tag does not fit `i8`
  --> app/main.prvb:5:26
   |
 5 | enum Overflow { A = 127, B }

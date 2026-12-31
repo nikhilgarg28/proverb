@@ -50,7 +50,7 @@ trait Say { fn say() -> u32; }
 impl Say for North { fn say() -> u32 { 1 } }
 impl Say for South { fn say() -> u32 { 2 } }
 struct Held<T: Say> { t: T, n: u32 }
-impl<T: Say> Drop for Held<T> { fn drop(&mut self) { let _ = T::say(); } }
+impl<T: Say> Drop for Held<T> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = T::say(); } }
 fn north(h: Held<North>) {}
 fn south(h: Held<South>) {}
 ",
@@ -146,7 +146,7 @@ fn llvm_text(source: &str, roots: &[&str], optimize: bool) -> String {
     let mut ir = checked::with_program(source, target, |checked, main| {
         let module = main.strip_suffix("main").unwrap();
         let roots: Vec<String> = roots.iter().map(|f| format!("{module}{f}")).collect();
-        let roots: Vec<&str> = roots.iter().map(String::as_str).collect();
+        let roots = checked.roots(roots.iter().map(String::as_str)).unwrap();
         Erasure::new(&checked, target, Specialization::AlwaysSpecialize)
             .unwrap()
             .collect_roots(&roots, 1)
@@ -219,6 +219,37 @@ pub fn main() -> u32 {{ kernel(7) }}"
     let rejected = checked::with_program(&source("set(p, &q, &mut q)"), Target::host(), |_, _| ());
     let error = format!("{:?}", rejected.unwrap_err());
     assert!(error.contains("two places overlap"), "{error}");
+}
+
+/// Both sides of a `Merged` may be one place (`perm.merged`), so LLVM is told
+/// nothing about where they lie. The other places are still exclusive.
+#[test]
+fn llvm_may_not_assume_that_the_sides_of_a_merged_differ() {
+    let source = "use std::perm::Merged;
+struct Ten { a: u32, rest: [u32; 9] }
+fn set(m: &mut Merged<Ten, (Ten, u32)>, to: &mut Ten) -> u32 {
+    m.left.a = to.a;
+    m.right.0.a
+}
+pub fn kernel(n: u32) -> u32 {
+    let mut p = Ten { a: n, rest: [5; 9] };
+    let mut q = Ten { a: 1, rest: [6; 9] };
+    let mut k = 3u32;
+    set(Merged(&mut p, (&mut p, &mut k)), &mut q)
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let set = text
+        .lines()
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("writable"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = set.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 4, "{set}");
+    for side in &params[..3] {
+        assert!(!side.contains("noalias"), "{set}");
+        assert!(side.contains("writable dereferenceable"), "{set}");
+    }
+    assert!(params[3].contains("noalias"), "{set}");
 }
 
 /// A value of up to four words travels as its words, and a larger one by
@@ -592,6 +623,81 @@ pub fn main() -> u32 { kernel(7) }",
     );
     assert!(text.contains("@kernel"), "{text}");
     assert!(!text.contains("abort"), "{text}");
+}
+
+/// A match on an enum that only checked code can write trusts its tag in a
+/// release build: no range check, no abort. Development still checks it, and
+/// an `extern enum`, whose tag C can write, is checked in both.
+#[test]
+fn llvm_trusts_a_tag_only_checked_code_can_write() {
+    let ordinary = |optimize: bool| {
+        llvm_kernel(
+            "enum Pick { Left(u32), Right(u32) }
+pub fn kernel(n: u32) -> u32 {
+    let pick = if n == 0 { Pick::Left(n) } else { Pick::Right(n) };
+    match pick { Pick::Left(x) => x, Pick::Right(x) => x.wrapping_add(1) }
+}
+pub fn main() -> u32 { kernel(7) }",
+            optimize,
+        )
+    };
+    // Development checks every tag. (The declaration of `@abort` and the
+    // `@pv_message6` global are emitted unconditionally, so the call is
+    // what counts.)
+    let text = ordinary(false);
+    assert!(text.contains("call void @abort"), "{text}");
+    assert!(text.contains("@pv_message6"), "{text}");
+    // Release trusts a tag that checked code alone wrote. LLVM may
+    // fold the match away altogether, so nothing is asserted about the
+    // `unreachable` arm itself: only that no check remains.
+    let text = ordinary(true);
+    assert!(!text.contains("call void @abort"), "{text}");
+    assert!(!text.contains("@pv_message6"), "{text}");
+
+    let foreign = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub fn kernel(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+pub fn main() -> u32 { kernel(Kind::Value) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = foreign(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
+
+    // An `extern enum` inside an ordinary one is still checked when the
+    // inner value is matched, in release as in development.
+    let nested = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Color { Red, Green }
+pub fn kernel(c: &Option<Color>) -> u32 {
+    match c {
+        Some(color) => match color { Color::Red => 1, Color::Green => 2 },
+        None => 0,
+    }
+}
+pub fn main() -> u32 { let c = Some(Color::Red); kernel(&c) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = nested(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
 }
 
 /// A conversion that Core proved exact says so to LLVM; one that drops bits

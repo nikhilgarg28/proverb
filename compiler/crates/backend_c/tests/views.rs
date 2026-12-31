@@ -11,6 +11,7 @@ fn write_half() -> Program {
         local: LocalId(i),
         mode: Mode::Value,
         limits: None,
+        apart: false,
     };
     let at = |i| Place::local(LocalId(i)).deref();
     Program {

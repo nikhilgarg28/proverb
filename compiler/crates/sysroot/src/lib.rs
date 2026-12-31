@@ -308,9 +308,7 @@ pub fn prepare_session(target: Target, trace: &Startup<'_>, work: impl FnOnce() 
     let Some(bytes) = trace.measure("map", 0, || Bytes::map(&file(&dir()?, target))) else {
         return false;
     };
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
+    let threads = proverb_work::workers(0).min(4);
     let Some((library, prefix)) = restore_session(bytes, target, trace, threads, work) else {
         return false;
     };
@@ -838,9 +836,11 @@ mod tests {
             };
             for (name, after) in [("First", None), ("Second", Some("first"))] {
                 p.inductives.push(Inductive {
+                    group: vec![],
+                    level_params: 0,
                     name: name.into(),
                     params: 0,
-                    r#type: Term::Sort { level: 1 }.into(),
+                    r#type: Term::Sort { level: 1.into() }.into(),
                     ctors: vec![],
                     after: after.map(str::to_owned),
                 });
@@ -867,6 +867,7 @@ mod tests {
                     }),
                     tag_values: if declared { vec![1, 9] } else { vec![] },
                     phantom: false,
+                    derived_drop: false,
                 });
             }
             c::terms::with_ids(&mut st, || {
@@ -912,7 +913,7 @@ mod tests {
         // when the enclosing body has not been materialized.
         let calls = |bodies: &c::Bodies, i| {
             let mut result = Vec::new();
-            bodies.imports(i, |u| result.push(format!("{u:?}")));
+            bodies.uses(i).visit(|u| result.push(format!("{u:?}")));
             result
         };
         for i in 0..clone.bodies.len() {
@@ -920,8 +921,14 @@ mod tests {
         }
         assert_eq!(clone.bodies.image_work(), (rows, 0));
         let mut fork = clone.clone();
-        fork.bodies[0].0.push_str("_edited");
-        assert_ne!(fork.bodies[0].0, clone.bodies[0].0);
+        fork.bodies.replace(
+            0,
+            &c::Stmt::RetPlaces {
+                ps: vec![],
+                gives: vec![],
+            },
+        );
+        assert_ne!(fork.bodies.row(0), clone.bodies.row(0));
         assert_eq!(clone.definitions[0], library.program.definitions[0]);
         assert_eq!(back.program, library.program);
         assert_eq!(back.program.bodies.image_work(), (rows, rows));

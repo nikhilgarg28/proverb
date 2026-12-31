@@ -6,6 +6,7 @@ use super::usefulness::{self as u, Ctor, Int, Pat, Shape, Shapes, Usefulness, Wi
 use super::{Fcx, and_list, is_pattern};
 use crate::codes;
 use crate::constants::ConstValue;
+use crate::dropping::{Ending, ending};
 use crate::items::{AdtKind, Mode};
 use crate::ty::{IntTy, Kind, Store, Ty};
 use proverb_resolve::{Def, ItemId, LocalKind};
@@ -964,30 +965,58 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
     }
 
-    /// Whether values of `ty` must be used exactly once
-    /// (`types.class.discard`): a type declared `!Discard`, or built of one.
-    pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
+    /// Only the positions that affect Discard carry an opaque obligation.
+    /// In particular a pointer to a linear witness is still discardable.
+    pub(super) fn opaque_linear(&self, ty: Ty) -> bool {
         match self.kind(ty) {
-            Kind::Tuple(l) => {
-                let parts = self.tys.list(l).to_vec();
-                parts.into_iter().any(|t| self.linear_ty(t))
+            Kind::Opaque(f, k, _) => {
+                self.cx.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear
             }
-            Kind::Array(e, _) | Kind::Slice(e) => self.linear_ty(e),
-            Kind::Adt(id, l) => {
-                let Some(adt) = self.cx.sigs.adts.get(&id) else {
-                    return false;
-                };
-                if adt.not_discard {
-                    return true;
+            Kind::Param(i) => {
+                self.local_witness(i).is_some() && self.f.generics[i as usize].maybe_linear
+            }
+            Kind::Associated(id, member, l, _) => {
+                let mut receiver = self.tys.list(l).first().copied();
+                while let Some(t) = receiver {
+                    match self.kind(t) {
+                        Kind::Associated(_, _, args, _) => {
+                            receiver = self.tys.list(args).first().copied()
+                        }
+                        Kind::Opaque(..) | Kind::Param(_) => {
+                            if let Kind::Param(i) = self.kind(t)
+                                && self.local_witness(i).is_none()
+                            {
+                                return false;
+                            }
+                            return self.cx.sigs.traits.get(&id).is_some_and(|tr| {
+                                tr.associated
+                                    .iter()
+                                    .any(|a| a.token == member && !a.discard)
+                            });
+                        }
+                        _ => return false,
+                    }
                 }
-                let open: Vec<bool> = adt.generics.iter().map(|g| g.maybe_linear).collect();
-                let args = self.tys.list(l).to_vec();
-                args.into_iter()
-                    .zip(open)
-                    .any(|(t, open)| open && self.linear_ty(t))
+                false
             }
+            Kind::Tuple(l) => self.tys.list(l).iter().any(|&t| self.opaque_linear(t)),
+            Kind::Array(e, _) | Kind::Slice(e) => self.opaque_linear(e),
+            Kind::Adt(id, l) => self.cx.sigs.adts.get(&id).is_some_and(|a| {
+                a.generics
+                    .iter()
+                    .zip(self.tys.list(l))
+                    .any(|(g, &t)| g.maybe_linear && self.opaque_linear(t))
+            }),
             _ => false,
         }
+    }
+
+    /// Whether values of `ty` must be used exactly once: nothing lets one
+    /// go (`values.drop.discard`).
+    pub(super) fn linear_ty(&mut self, ty: Ty) -> bool {
+        let ty = self.final_type(ty);
+        self.opaque_linear(ty)
+            || ending(&mut self.tys, self.cx.sigs, &self.f.bounds, ty) == Some(Ending::Linear)
     }
 
     /// Whether values of `ty` are copied rather than moved.

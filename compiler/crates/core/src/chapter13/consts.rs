@@ -4,6 +4,7 @@
 
 use super::check::Chk;
 use super::error::{CoreError, Rule};
+use super::foreign::Foreign;
 use super::functions::{Body, Functions};
 use super::kernel::{lead, usize_max};
 use super::lookup::declared;
@@ -16,18 +17,35 @@ use proverb_store::terms::Store;
 /// What a body writes where a type or a const argument stands.
 pub(super) enum Written<'t> {
     Ty(&'t Ty),
+    /// The `usize`th type argument to the function named.
+    Argument(&'t str, usize, &'t Ty),
     /// The length of `[o; n]`.
     Const(&'t Len),
 }
 
+impl<'t> Written<'t> {
+    pub(super) fn ty(&self) -> Option<&'t Ty> {
+        match self {
+            Self::Ty(t) | Self::Argument(_, _, t) => Some(t),
+            Self::Const(_) => None,
+        }
+    }
+}
+
 type Visit<'f, 't> = &'f mut dyn FnMut(Written<'t>);
+
+fn type_arguments<'t>(callee: &'t str, types: &'t [Ty], f: Visit<'_, 't>) {
+    for (i, t) in types.iter().enumerate() {
+        f(Written::Argument(callee, i, t));
+    }
+}
 
 fn operand<'t>(o: &'t Operand, f: Visit<'_, 't>) {
     if let Operand::OffsetOf { record, .. } = o {
         f(Written::Ty(record));
     }
-    if let Operand::FnAddr { types, .. } = o {
-        types.iter().for_each(|t| f(Written::Ty(t)));
+    if let Operand::FnAddr { g, types, .. } = o {
+        type_arguments(g, types, f);
     }
 }
 
@@ -40,9 +58,12 @@ fn arguments<'t>(args: &'t [Arg], f: Visit<'_, 't>) {
 }
 
 fn target<'t>(t: &'t Target, f: Visit<'_, 't>) {
-    t.types.iter().for_each(|t| f(Written::Ty(t)));
-    if let Callee::Member { args, .. } = &t.callee {
-        args.iter().for_each(|t| f(Written::Ty(t)));
+    match &t.callee {
+        Callee::Fn { g } => type_arguments(g, &t.types, f),
+        Callee::Member { args, .. } => {
+            let types = t.types.iter().chain(args);
+            types.for_each(|t| f(Written::Ty(t)));
+        }
     }
 }
 
@@ -97,16 +118,13 @@ fn right_side<'t>(r: &'t RVal, f: Visit<'_, 't>) {
 /// The types and lengths a body writes, in order (`stmtTys`).
 pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
     loop {
+        written_here(s, f);
         s = match s {
-            Stmt::Var { ty, rest, .. } => {
-                f(Written::Ty(ty));
-                rest
-            }
-            Stmt::Assign { r, rest, .. } => {
-                right_side(r, f);
-                rest
-            }
-            Stmt::LetE { rest, .. }
+            Stmt::Var { rest, .. }
+            | Stmt::Assign { rest, .. }
+            | Stmt::Enter { rest, .. }
+            | Stmt::HoldCall { rest, .. }
+            | Stmt::LetE { rest, .. }
             | Stmt::Unpack { rest, .. }
             | Stmt::Destruct { rest, .. }
             | Stmt::Pack { rest, .. }
@@ -117,22 +135,6 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
             | Stmt::Bind { rest, .. }
             | Stmt::Hold { rest, .. }
             | Stmt::Release { rest, .. } => rest,
-            Stmt::HoldCall {
-                f: callee,
-                args,
-                rest,
-                ..
-            } => {
-                target(callee, f);
-                arguments(args, f);
-                rest
-            }
-            Stmt::Enter {
-                f: callee, rest, ..
-            } => {
-                target(callee, f);
-                rest
-            }
             Stmt::Case { arms, .. } => {
                 arms.iter().for_each(|a| written(&a.1.1, f));
                 return;
@@ -145,12 +147,9 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
                 written(body, f);
                 rest
             }
-            Stmt::OpenAny { ty, body, .. } => {
-                f(Written::Ty(ty));
-                body
-            }
-            Stmt::Ret { o, .. } => return operand(o, f),
-            Stmt::Jump { .. }
+            Stmt::OpenAny { body, .. } => body,
+            Stmt::Ret { .. }
+            | Stmt::Jump { .. }
             | Stmt::Continue { .. }
             | Stmt::Break { .. }
             | Stmt::RetPlaces { .. }
@@ -159,11 +158,33 @@ pub(super) fn written<'t>(mut s: &'t Stmt, f: Visit<'_, 't>) {
     }
 }
 
+/// Only the annotations whose variables are in scope at this statement.
+pub(super) fn written_here<'t>(s: &'t Stmt, f: Visit<'_, 't>) {
+    match s {
+        Stmt::Var { ty, .. } | Stmt::OpenAny { ty, .. } => f(Written::Ty(ty)),
+        Stmt::Assign { r, .. } => right_side(r, f),
+        Stmt::HoldCall {
+            f: callee, args, ..
+        } => {
+            target(callee, f);
+            arguments(args, f);
+        }
+        Stmt::Enter {
+            f: callee, args, ..
+        } => {
+            target(callee, f);
+            arguments(args, f);
+        }
+        Stmt::Ret { o, .. } => operand(o, f),
+        _ => {}
+    }
+}
+
 impl Stmt {
     /// The types this body writes, in order.
     pub fn written_types<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
         written(self, &mut |w| {
-            if let Written::Ty(t) = w {
+            if let Some(t) = w.ty() {
                 f(t);
             }
         });
@@ -216,13 +237,15 @@ impl<'p> Consts<'p> {
             Ty::Param { name } => !scope.iter().any(|q| q.r#const && q.name == *name),
             Ty::Const { .. } => false,
             Ty::Array { elem, len } => self.arg(scope, len) && self.ty(scope, elem),
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => self.ty(scope, t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => {
+                self.ty(scope, t)
+            }
             Ty::Named { name, args, .. } => match self.declared(name) {
                 Some(params) => kinds_match(params, args) && self.args(scope, args),
                 None => all(args),
             },
             Ty::Tuple { elems: ts, .. } | Ty::Assoc { args: ts, .. } => all(ts),
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
                 all(params) && self.ty(scope, ret)
             }
             Ty::Any { binders, body, .. } => {
@@ -247,10 +270,10 @@ impl<'p> Consts<'p> {
         scope: &[TyParam],
         ts: impl IntoIterator<Item = &'t Ty>,
     ) -> Chk<()> {
-        if scope
-            .iter()
-            .any(|q| q.r#const && (!q.bounds.is_empty() || q.maybe_linear || q.copy || q.phantom))
-        {
+        if scope.iter().any(|q| {
+            let marked = q.maybe_linear || q.maybe_local || q.copy || q.phantom;
+            q.r#const && (marked || q.any_level || !q.bounds.is_empty())
+        }) {
             return Err(bad("a const parameter with a bound or a mark").in_decl(decl));
         }
         let mut bounds = scope.iter().flat_map(|q| &q.bounds);
@@ -303,7 +326,10 @@ impl<'p> Consts<'p> {
             }
             Table::Impl => {
                 let i = &p.impls[i];
-                let decl = i.members.first().map_or(&i.r#trait, |(_, f)| f);
+                let decl = i
+                    .members
+                    .first()
+                    .map_or(i.r#trait.as_str(), |(_, f)| f.as_str());
                 let head = std::iter::once(&i.ty).chain(&i.args);
                 let types = head.chain(i.assoc_tys.iter().map(|(_, t)| t));
                 self.declaration(decl, &i.type_params, types)?;
@@ -317,19 +343,21 @@ impl<'p> Consts<'p> {
         self.declaration(name, &sig.type_params, sig.signature_types())
     }
 
-    pub fn body(&self, job: &Body<'_>) -> Chk<()> {
-        let scope = &job.sig.type_params;
+    /// The body of a function with the type parameters `scope`.
+    pub fn body(&self, scope: &[TyParam], body: &Stmt) -> Chk<()> {
         let mut ok = true;
-        written(job.body, &mut |w| {
+        written(body, &mut |w| {
             ok = ok
                 && match w {
-                    Written::Ty(Ty::Const { arg }) | Written::Const(arg) => self.arg(scope, arg),
-                    Written::Ty(t) => self.ty(scope, t),
+                    Written::Ty(Ty::Const { arg })
+                    | Written::Argument(_, _, Ty::Const { arg })
+                    | Written::Const(arg) => self.arg(scope, arg),
+                    Written::Ty(t) | Written::Argument(_, _, t) => self.ty(scope, t),
                 }
         });
         match ok {
             true => Ok(()),
-            false => Err(misplaced().in_decl(job.name)),
+            false => Err(misplaced()),
         }
     }
 }
@@ -344,32 +372,66 @@ fn misplaced() -> CoreError {
     )
 }
 
-/// `core.check.const` for every type the program writes after those of the
-/// checked library `base` it extends. A const parameter has no bounds and no
-/// marks, and a trait's member takes none.
-pub(super) fn consts_ok(
-    functions: &Functions<'_>,
-    st: &mut Store,
+/// The error of a program whose check ended with `error`: the written
+/// constants of `bodies`, and then where they have a foreign object, are
+/// checked before anything else about them, so a misplaced one is reported
+/// first. A check that succeeds has looked at both where it read each body.
+pub(super) fn first_error<'p>(
+    p: &'p Program,
+    functions: &Functions<'p>,
+    bodies: impl IntoIterator<Item = Body<'p>>,
+    error: CoreError,
+) -> CoreError {
+    let (consts, foreign) = (Consts::of(p), Foreign::of(p));
+    let mut misplaced = None;
+    for job in bodies.into_iter().filter(|job| !job.checked) {
+        let (scope, body) = (&job.sig.type_params, job.body.read());
+        if let Err(e) = consts.body(scope, &body) {
+            return e.in_decl(job.name);
+        }
+        if misplaced.is_none() {
+            misplaced = foreign.body(functions, job.name, scope, &body).err();
+        }
+    }
+    misplaced.unwrap_or(error)
+}
+
+/// `core.check.const` for every type that the declarations of the program
+/// write, after those of the checked library `base` it extends. A const
+/// parameter has no bounds and no marks, and a trait's member takes none.
+/// What a body writes is checked with the body ([`Consts::body`]).
+pub(super) fn consts_ok(st: &mut Store, p: &Program, base: Option<&Program>) -> Chk<()> {
+    let consts = Consts::of(p);
+    rows_after(p, base).try_for_each(|(table, i)| consts.row(st, table, i))?;
+    signatures_after(p, base).try_for_each(|(name, sig)| consts.signature(name, sig))
+}
+
+/// The types, statics, traits and implementations the program declares after
+/// those of `base`.
+pub(super) fn rows_after(
     p: &Program,
     base: Option<&Program>,
-) -> Chk<()> {
-    let consts = Consts::of(p);
+) -> impl Iterator<Item = (Table, usize)> {
     let after = |n: fn(&Program) -> usize| base.map_or(0, n);
-    for (table, rows) in [
+    [
         (Table::Struct, after(|b| b.structs.len())..p.structs.len()),
         (Table::Enum, after(|b| b.enums.len())..p.enums.len()),
         (Table::Static, after(|b| b.statics.len())..p.statics.len()),
         (Table::Trait, after(|b| b.traits.len())..p.traits.len()),
         (Table::Impl, after(|b| b.impls.len())..p.impls.len()),
-    ] {
-        rows.into_iter()
-            .try_for_each(|i| consts.row(st, table, i))?;
-    }
+    ]
+    .into_iter()
+    .flat_map(|(table, rows)| rows.map(move |i| (table, i)))
+}
+
+/// The signatures of the functions the program declares after those of
+/// `base`.
+pub(super) fn signatures_after<'p>(
+    p: &'p Program,
+    base: Option<&Program>,
+) -> impl Iterator<Item = (&'p str, &'p FnSig)> {
+    let after = |n: fn(&Program) -> usize| base.map_or(0, n);
     let ordinary = p.fns.iter().skip(after(|b| b.fns.len()));
     let erased = p.erased_fns.iter().skip(after(|b| b.erased_fns.len()));
-    let sigs = (ordinary.map(|(n, s)| (n, s))).chain(erased.map(|(n, (s, _))| (n, s)));
-    for (name, sig) in sigs {
-        consts.signature(name, sig)?;
-    }
-    (functions.jobs(base).filter(|job| !job.checked)).try_for_each(|job| consts.body(&job))
+    (ordinary.map(|(n, s)| (n.as_str(), s))).chain(erased.map(|(n, (s, _))| (n.as_str(), s)))
 }

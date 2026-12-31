@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 #[repr(C)]
-#[derive(IntoBytes)] //~ error[P0297]: `Drop`
+#[derive(IntoBytes)] //~ error[P0341]: `Drop`
 struct File {
     fd: i32,
 }

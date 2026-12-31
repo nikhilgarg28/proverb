@@ -36,7 +36,7 @@ impl<'a> layout::Declarations<'a> for Decls<'a> {
     fn phantom(&mut self, _: &Ty) -> bool {
         false
     }
-    fn part(&mut self, _: &[TyParam], args: &[(String, Ty)], _: &[Ev], t: &Ty) -> Ty {
+    fn part(&mut self, _: &[TyParam], args: &[(proverb_core::chapter13::Name, Ty)], _: &[Ev], t: &Ty) -> Ty {
         t.subst_types(args)
     }
     fn open(&mut self, _: &Ty) -> Option<TmTree> {
@@ -245,13 +245,13 @@ fn random_aggregate_layouts() {
                 let (x, y) = (name(a), name(b));
                 cases.push((i, case));
                 let nominal = Ty::Named {
-                    name: n.clone(),
+                    name: n.clone().into(),
                     args: if shape == Triple {
-                        vec![types[a].clone()]
+                        vec![types[a].clone()].into()
                     } else {
-                        vec![]
+                        vec![].into()
                     },
-                    indices: vec![],
+                    indices: vec![].into(),
                     evidence: Default::default(),
                 };
                 match shape {
@@ -310,6 +310,9 @@ fn random_aggregate_layouts() {
                                     copy: true,
                                     byte_extent: false,
                                     phantom: false,
+                                    any_level: false,
+                                    maybe_foreign: false,
+                                    maybe_local: false,
                                 }]
                             } else {
                                 vec![]
@@ -327,6 +330,10 @@ fn random_aggregate_layouts() {
                             phantom: false,
                             sealed: None,
                             align: align.map(|n| Len::Lit { n }),
+                            derived_drop: false,
+                            foreign: false,
+                            merged: false,
+                            order: None,
                         });
                         p.types.push(Type::Struct(p.structs.len()));
                         p.structs.push(Struct {
@@ -337,6 +344,7 @@ fn random_aggregate_layouts() {
                             has_erased_fields: shape == WithEmpty,
                             align,
                             shared_writes: false,
+                            foreign: false,
                             fields: erased,
                         });
                     }
@@ -404,8 +412,16 @@ fn random_aggregate_layouts() {
                             drop: None,
                             model: None,
                             phantom: false,
+                            derived_drop: false,
                         });
                         let e = p.enums.len();
+                        let tag = tag.map(|bits| {
+                            p.types.push(Type::Integer {
+                                bits,
+                                signed: false,
+                            });
+                            TypeId(p.types.len() - 1)
+                        });
                         p.types.push(Type::Enum(e));
                         p.enums.push(proverb_erase::Enum {
                             name: n,

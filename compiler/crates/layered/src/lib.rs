@@ -41,6 +41,11 @@ impl<K: Ord + Clone, V: Clone> LayeredMap<K, V> {
         self.base = Arc::new(self.take());
     }
 
+    /// The entries added over the frozen base.
+    pub fn own(&self) -> &BTreeMap<K, V> {
+        &self.own
+    }
+
     /// Every entry, leaving the map empty. Only a base that something else
     /// shares is copied.
     fn take(&mut self) -> BTreeMap<K, V> {
@@ -780,7 +785,16 @@ impl<T: Clone> std::ops::IndexMut<usize> for LayeredVec<T> {
 
 impl<T: Clone> Extend<T> for LayeredVec<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, items: I) {
-        self.own.edit().dense().extend(items)
+        let mut items = items.into_iter().peekable();
+        if items.peek().is_none() {
+            return;
+        }
+        if self.own.is_indexed() || self.shared_clients() {
+            // an edit, which leaves the index and the pages of the others
+            items.for_each(|item| self.push(item));
+        } else {
+            self.own.edit().dense().extend(items)
+        }
     }
 }
 
@@ -1161,6 +1175,8 @@ mod tests {
 mod index;
 pub use index::Keyed;
 mod layer;
+mod list;
 use layer::Layer;
+pub use list::List;
 mod pages;
 pub use pages::Pages;

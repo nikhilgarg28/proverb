@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 #[repr(C, u8)]
-#[derive(IntoBytes)] //~ error[P0297]: `Line` has a payload
+#[derive(IntoBytes)] //~ error[P0341]: `Line` has a payload
 enum Shape {
     Dot,
     Line(u32),

@@ -27,7 +27,7 @@ pub const SIGNATURE_GATE: Code = Code(23);
 /// A `repr` that does not fit its declaration (`layout.repr.align`).
 pub const REPR: Code = Code(296);
 /// A misplaced or repeated `#[check]` (`bytes.class.derive`).
-pub const BYTE_DERIVE: Code = Code(297);
+pub const BYTE_DERIVE: Code = Code(341);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[

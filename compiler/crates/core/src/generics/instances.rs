@@ -16,8 +16,10 @@
 //! need no evidence of their own then.
 //!
 //! What a check finds is kept for the next one. An instance is followed again
-//! only if what its function's body asks for has changed.
+//! only if what its function's body asks for has changed, or a declaration
+//! that it reads.
 mod declared;
+mod edited;
 mod types;
 
 use crate::chapter13::error::{CoreError, Rule};
@@ -146,6 +148,11 @@ pub struct Checked {
 }
 
 impl Instances {
+    /// Whether nothing is kept, so that the next check follows everything.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// How many instances of each function are kept.
     pub fn counts(&self) -> std::collections::BTreeMap<String, u32> {
         let kept = self.0.iter();
@@ -158,16 +165,15 @@ impl Instances {
     pub fn check(&mut self, p: &Program, library: Library) -> Checked {
         if let Some(kept) = self.0.take().filter(|k| k.serves(p, library)) {
             let mut follow = Follow::new(p, *kept, NESTING, INSTANCES);
-            if follow.revise() {
-                let rejected = follow.run().err();
+            // What is kept may be more than the program needs. Only a check
+            // from the start may refuse it, and say why.
+            if follow.revise() && follow.run_all().is_ok() {
                 let followed = follow.followed;
-                // What is kept may be more than the program needs. Only a
-                // check from the start may refuse it.
-                if rejected.is_none() && !follow.kept.stale() {
+                if !follow.kept.stale() {
                     let reused = follow.kept.instances.len() - followed;
                     self.0 = Some(Box::new(follow.kept));
                     return Checked {
-                        rejected,
+                        rejected: None,
                         kept: true,
                         followed,
                         reused,
@@ -259,10 +265,19 @@ struct Kept {
     traits_read: FxMap<Sym, Arc<Trait>>,
     declared_ids: FxMap<Sym, (bool, u32)>,
     declared_read: FxMap<Sym, Arc<Declared>>,
-    /// Those of the program, then the built-in ones.
+    /// Those of the program and the built-in ones, by the numbers that they
+    /// got when they were first seen.
     implementations: Vec<Option<Arc<Implementation>>>,
+    /// The number of each row of `Program::impls`, and the row of each
+    /// number.
+    rows: Vec<u32>,
+    places: Vec<u32>,
     by_head: FxMap<(Sym, Head), Vec<u32>>,
     scope_trait: Option<Sym>,
+    drop_trait: Option<Sym>,
+    /// The implementation of it that a type which is `Discard` has, once one
+    /// is asked for.
+    drop_of_discard: Option<u32>,
 
     scopes: Vec<Arc<[Unknown]>>,
     scope_ids: FxMap<Arc<[Unknown]>, Scope>,
@@ -303,10 +318,6 @@ impl Kept {
         self.library == library
             && self.library_fns.same_library(&p.fns)
             && self.library_bodies.same_library(&p.bodies)
-            && self.structs == p.structs
-            && self.enums == p.enums
-            && self.traits == p.traits
-            && self.impls == p.impls
             && self.scope_trait.map(|s| self.types.name(s)) == p.scope_trait.as_deref()
     }
 
@@ -450,6 +461,7 @@ impl<'p> Follow<'p> {
     fn empty(p: &'p Program, library: Library, depth: u32, many: u32) -> Self {
         let mut types = Types::default();
         let scope_trait = p.scope_trait.as_deref().map(|t| types.sym(t));
+        let drop_trait = c::kernel::drop_trait(p).map(|t| types.sym(&t.name));
         let none: Arc<[Unknown]> = Arc::new([]);
         let mut kept = Kept {
             structs: p.structs.clone(),
@@ -470,8 +482,12 @@ impl<'p> Follow<'p> {
             declared_ids: FxMap::default(),
             declared_read: FxMap::default(),
             implementations: vec![None; p.impls.len()],
+            rows: (0..p.impls.len() as u32).collect(),
+            places: (0..p.impls.len() as u32).collect(),
             by_head: FxMap::default(),
             scope_trait,
+            drop_trait,
+            drop_of_discard: None,
             scopes: vec![none.clone()],
             scope_ids: [(none, EMPTY)].into_iter().collect(),
             chosen: FxMap::default(),
@@ -547,10 +563,13 @@ impl<'p> Follow<'p> {
         self.todo.extend(roots.rev());
     }
 
-    /// Bring what is kept up to date with the program's functions. False if
-    /// it can't be: a function has other type parameters, or none runs under
-    /// its name any more.
+    /// Bring what is kept up to date with the program. False if it can't be:
+    /// a trait is another one now, or a function has other type parameters,
+    /// or none runs under its name any more.
     fn revise(&mut self) -> bool {
+        let Some(reached) = self.revise_declarations() else {
+            return false;
+        };
         let touched = self.kept.place_changed(self.p);
         let mut changed: FxSet<FnId> = FxSet::default();
         for s in touched {
@@ -586,6 +605,18 @@ impl<'p> Follow<'p> {
                 self.at_unknown(name);
             }
         }
+        let lives = |f: &Self, g: FnId| f.kept.functions[g as usize].at.is_some();
+        for f in reached.starts {
+            let runs = self.kept.functions[f as usize].callable == Some(Kind::Runs);
+            if runs && lives(self, f) {
+                let name = self.name(f).to_string();
+                self.at_unknown(&name);
+            }
+        }
+        for i in reached.implementations {
+            self.inherited(i);
+        }
+        changed.extend(reached.bodies.into_iter().filter(|&f| lives(self, f)));
         self.start_with_asked();
         if !changed.is_empty() {
             for i in 0..self.kept.instances.len() {
@@ -833,7 +864,7 @@ impl<'p> Follow<'p> {
                 ty => ty,
             };
             if let c::Ty::Named { name, .. } = first {
-                let name = name.clone();
+                let name = name.to_string();
                 if function.callable == Some(Kind::Lends) {
                     return Needs::Bytes { name, types };
                 }
@@ -867,6 +898,13 @@ impl<'p> Follow<'p> {
             Kind::Drop => Callable::Drop,
             Kind::Lends => Callable::Lends(f),
         })
+    }
+
+    /// The signature of a function that the program declares.
+    fn signature_of(&mut self, name: &str) -> Option<&'p c::FnSig> {
+        let s = self.kept.types.sym(name);
+        let (sig, _) = self.kept.index.get(&s)?.at()?;
+        Some(&self.p.fns[sig as usize].1)
     }
 
     fn add_function(
@@ -936,8 +974,9 @@ impl<'p> Follow<'p> {
             return vec![];
         };
         let sig = &p.fns[sig as usize].1;
-        let body = &p.bodies[body as usize].1;
-        self.place_of(&sig.type_params, body, n).unwrap_or_default()
+        let body = p.bodies.read(body as usize);
+        self.place_of(&sig.type_params, &body, n)
+            .unwrap_or_default()
     }
 
     fn trait_named(&self, name: Sym) -> Option<&'p c::TraitDecl> {
@@ -975,7 +1014,8 @@ impl<'p> Follow<'p> {
             return imp.clone();
         }
         let p = self.p;
-        let imp = Arc::new(self.read_implementation(&p.impls[i as usize]));
+        let row = self.kept.places[i as usize];
+        let imp = Arc::new(self.read_implementation(&p.impls[row as usize]));
         self.kept.implementations[i as usize] = Some(imp.clone());
         imp
     }
@@ -1144,6 +1184,23 @@ impl<'p> Follow<'p> {
         if let Some(&found) = self.kept.chosen.get(&key) {
             return found;
         }
+        // A `Discard` tuple meets `Drop` through the built-in implementation,
+        // as the type checker supplies it (`values.drop.discard`), not
+        // through the generated implementation for tuples.
+        if Some(i) == self.kept.drop_trait && head == Head::Tuple && self.discard(recv, scope, FUEL)
+        {
+            let c = self.kept.drop_of_discard.unwrap_or_else(|| {
+                let imp = Arc::new(self.drop_of_discard(i));
+                self.kept.implementations.push(Some(imp));
+                // built in, so it has no row in the program
+                self.kept.places.push(u32::MAX);
+                self.kept.implementations.len() as u32 - 1
+            });
+            self.kept.drop_of_discard = Some(c);
+            let found = self.applies(c, args, scope).map(|env| (c, env));
+            self.kept.chosen.insert(key, found);
+            return found;
+        }
         let candidates = self.kept.by_head.get(&(i, head)).cloned();
         let mut found = candidates
             .into_iter()
@@ -1159,9 +1216,24 @@ impl<'p> Follow<'p> {
                 let imp = Arc::new(self.scope_of_tuples(i, n));
                 let c = self.kept.implementations.len() as u32;
                 self.kept.implementations.push(Some(imp));
+                self.kept.places.push(u32::MAX);
                 self.kept.by_head.entry((i, head)).or_default().push(c);
                 found = self.applies(c, args, scope).map(|env| (c, env));
             }
+        }
+        // a checked program asks for the `drop` of a type without one only
+        // where the type is `Discard`
+        if found.is_none() && Some(i) == self.kept.drop_trait {
+            let c = self.kept.drop_of_discard.unwrap_or_else(|| {
+                let imp = Arc::new(self.drop_of_discard(i));
+                self.kept.implementations.push(Some(imp));
+                // built in, so it has no row in the program
+                self.kept.places.push(u32::MAX);
+                self.kept.implementations.len() as u32 - 1
+            });
+            self.kept.drop_of_discard = Some(c);
+            self.kept.by_head.entry((i, head)).or_default().push(c);
+            found = self.applies(c, args, scope).map(|env| (c, env));
         }
         self.kept.chosen.insert(key, found);
         found
@@ -1288,22 +1360,26 @@ impl<'p> Follow<'p> {
         let form = self.kept.forms[&form].clone();
         let parts = self.kept.types.parts(n.parts).clone();
         let mut parts = parts.iter();
-        let mut bounds = |f: &mut Self, all: &[(Sym, usize)]| -> Vec<Bound> {
+        let mut bounds = |f: &mut Self, all: &[(Sym, usize, Vec<Sym>)]| -> Vec<Bound> {
             all.iter()
-                .map(|&(r#trait, len)| {
+                .map(|&(r#trait, len, ref names)| {
                     let args = parts.by_ref().take(len);
                     let args: Vec<Id> = args.map(|&t| f.kept.types.unbind(t, 0, by)).collect();
                     Bound {
                         r#trait,
                         args: f.kept.types.list(&args),
-                        fixed: Arc::new([]),
+                        fixed: names
+                            .iter()
+                            .zip(parts.by_ref())
+                            .map(|(&n, &t)| (n, f.kept.types.unbind(t, 0, by)))
+                            .collect(),
                     }
                 })
                 .collect()
         };
         form.0
             .iter()
-            .map(|(all, linear)| (bounds(self, all), *linear))
+            .map(|(all, marks)| (bounds(self, all), marks.maybe_linear))
             .collect()
     }
 
@@ -1395,6 +1471,11 @@ impl<'p> Follow<'p> {
             f.kept.types.list(&all)
         };
         if let Some((imp, env)) = self.implementation(i, args, scope) {
+            if Some(imp) == self.kept.drop_of_discard {
+                // the primitive `drop`, which ends the value
+                let recv = self.kept.types.parts(args)[0];
+                return self.ends(recv, scope, 0);
+            }
             let imp = self.implementation_at(imp);
             let (g, types) = match imp.members.iter().find(|m| m.0 == name) {
                 Some(&(_, g)) => (g, all(self, env)),
@@ -1513,7 +1594,10 @@ impl<'p> Follow<'p> {
                 let Some(d) = self.declared_type(name) else {
                     return;
                 };
-                if let Some(f) = d.drop {
+                if let Some(f) = d.drop
+                    && !d.derived_drop
+                    && self.drops_freely(&d, n.parts, scope, FUEL)
+                {
                     self.ask(f, n.parts, scope);
                 }
                 for &field in &d.fields {
@@ -1565,7 +1649,7 @@ impl<'p> Follow<'p> {
         self.ask(f, types, scope);
     }
 
-    /// The default methods that the implementation number `i` inherits, if it
+    /// The default methods that the implementation in row `i` inherits, if it
     /// meets the bounds that they have beyond the trait's.
     fn inherited(&mut self, i: usize) {
         let p = self.p;
@@ -1593,7 +1677,7 @@ impl<'p> Follow<'p> {
     /// own, except for one that stands for an associated type of an earlier
     /// one, which is that type (`gen.trait.where`).
     fn inherits(&mut self, i: usize, imp: &c::Impl, f: FnId) -> Option<(Vec<Id>, Scope)> {
-        let read = self.implementation_at(i as u32);
+        let read = self.implementation_at(self.kept.rows[i]);
         let own = self.unknown_named(&imp.name, &read.params);
         let mut scope = self.unknown(&read.params, &own, &own, EMPTY);
         let lead = self.close_list(read.head, &own, scope);
@@ -1716,6 +1800,35 @@ impl<'p> Follow<'p> {
         self.class(t, scope, fuel, Class::Discard)
     }
 
+    /// The type's own `drop` borrows no permission and gives none at `args`
+    /// (`values.drop.discard`), as the model's `isDiscardByDrop`; a bound that
+    /// only the `drop` has was checked with the type.
+    fn drops_freely(&mut self, d: &Declared, args: List, scope: Scope, fuel: u32) -> bool {
+        let args = self.kept.types.parts(args).clone();
+        d.drop_asks.iter().all(|&t| {
+            let t = self.close(t, &args, scope);
+            self.partless(t, scope, fuel)
+        })
+    }
+
+    /// A normalized type of permissions with none in it, as the model's
+    /// `isPartless`: a type that is `Discard` asks for none, known or not.
+    fn partless(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
+        let n = self.kept.types.node(t);
+        let parts = self.kept.types.parts(n.parts).clone();
+        match n.head {
+            Head::Tuple => parts.iter().all(|&t| self.partless(t, scope, fuel)),
+            Head::Named(s) => {
+                self.declared_type(s).is_some_and(|d| d.merged)
+                    && parts.iter().all(|&t| self.partless(t, scope, fuel))
+            }
+            Head::Assoc(i, _) => {
+                Some(i) == self.kept.drop_trait && self.discard(parts[0], scope, fuel)
+            }
+            _ => false,
+        }
+    }
+
     /// `types.class.copy`, as the model's `isCopyF`.
     fn copy(&mut self, t: Id, scope: Scope, fuel: u32) -> bool {
         self.class(t, scope, fuel, Class::Copy)
@@ -1733,7 +1846,7 @@ impl<'p> Follow<'p> {
                 NEVER => class != Class::Copy,
                 _ => true,
             },
-            Head::Ptr | Head::Fn(_) => true,
+            Head::Ptr | Head::Static | Head::Fn(_) => true,
             Head::Slice => class == Class::Discard,
             Head::Array => self.class(parts[0], scope, fuel, class),
             Head::Const(_) => true,
@@ -1773,7 +1886,9 @@ impl<'p> Follow<'p> {
                 let (holds, fields) = match class {
                     Class::Discard if d.linear => return false,
                     Class::Discard if d.union => (d.plain, Class::Plain),
-                    Class::Discard if d.drop.is_some() => return true,
+                    Class::Discard if d.drop.is_some() => {
+                        return self.drops_freely(&d, n.parts, scope, fuel);
+                    }
                     Class::Discard => (true, Class::Discard),
                     Class::Copy => (d.copy, Class::Copy),
                     Class::Plain => (d.plain, Class::Plain),

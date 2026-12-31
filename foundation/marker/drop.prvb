@@ -1,16 +1,34 @@
-// `Drop`: what runs when a value goes out of scope (`values.drop`). A type
-// that implements it is `Discard`, whatever its fields are, and its `drop`
-// consumes every linear field (`values.drop.discharges`).
+// `Drop`: what runs when a value goes out of scope (`values.drop`), and the
+// permissions that takes. `drop` borrows `Needs` shared and `NeedsMut` alone,
+// and what it leaves behind is `Gives`. All three are `()` for a type whose
+// values any code may let go: that type is `Discard`
+// (`values.drop.discard`). A value of another type can go only where what its
+// `drop` borrows is in scope. A written `drop` consumes every field that
+// cannot go by itself (`values.drop.fields`). A type that is `Discard` and has
+// no implementation meets `Drop` too, with all three `()`.
 //
-// `Copy`, `Discard` and `Logical`, the other classes of this module, are
+// `Copy`, `Discard`, `Send` and `Logical`, the other classes of this module, are
 // declared by `mod.std.builtin` and have no source.
 
+use foundation::perm::Fungible;
 use foundation::proof::Goal;
 
 #[attr(Lang { item: "drop" })]
-pub trait Drop {
-    fn drop(&mut self);
+pub trait Drop: ?Send {
+    type Needs: ?Discard + ?Send + Fungible;
+
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
+    type Gives: ?Discard + ?Send + Fungible;
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives);
 }
+
+// A value of a type that has this as a part stays on the thread that made it:
+// the type has no `Send` (`types.class.send`).
+#[derive(Phantom, Copy)]
+#[attr(Lang { item: "one_thread" })]
+pub struct OneThread;
 
 // `typeid` (`logic.typeid`): a key the compiler gives each type without
 // logical indices, different for different types, like Rust's `TypeId`.
@@ -29,12 +47,12 @@ pub enum TypeId {
 }
 
 #[attr(Lang { item: "typed" })]
-pub trait Typed {
+pub trait Typed: ?Send {
     logic fn id() -> TypeId;
 }
 
 // The key of `T`.
-pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
+pub logic fn typeid<T: ?Discard + ?Send + Typed>() -> TypeId {
     <T as Typed>::id()
 }
 
@@ -42,7 +60,7 @@ pub logic fn typeid<T: ?Discard + Typed>() -> TypeId {
 // argument does not have a key, even inside a type argument.
 #[attr(Lang { item: "marker.same_type" })]
 pub trusted "The machine compares the two structural keys of Typed"
-fn same_type<T: ?Discard + Typed, U: ?Discard + Typed>() -> (b: bool)
+fn same_type<T: ?Discard + ?Send + Typed, U: ?Discard + ?Send + Typed>() -> (b: bool)
     gives(@(b <==> typeid<T>() === typeid<U>()));
 
 // Whether two keys are equal, for logical code that branches on it
@@ -77,10 +95,10 @@ pub logic fn id_eq_sound(a: TypeId, b: TypeId, h: @(id_eq(a, b) === true)) -> @(
     match a {
         TypeId::Atom(_m) => match b {
             TypeId::Atom(_n) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
-            TypeId::App(_, _) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::App(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
         },
         TypeId::App(_f, _x) => match b {
-            TypeId::Atom(_) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
+            TypeId::Atom(_) => unreachable(prove!(_) by |g: Goal| g.search(names!(id_eq))),
             TypeId::App(_g, _y) => prove!(_) by |g: Goal| g.search(names!(id_eq)),
         },
     }

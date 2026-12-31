@@ -135,7 +135,7 @@ pub(super) fn of(st: &mut Store, goal: Tm) -> Option<Decider> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::search::{has_type, solve};
+    use super::super::search::{check, has_type};
     use super::super::trees::prop;
     use super::*;
     use c::TmTree;
@@ -182,7 +182,7 @@ mod tests {
         let fun = |body: TmTree| lam(named("Nat"), lam(positive(0), body));
         let ble = apps(named("Nat.ble"), [bound(1), nine.clone()]);
         let by = |lemma: &str| apps(named(lemma), [bound(2), nine.clone(), bound(0)]);
-        let sort = TmTree::Sort { u: 0 };
+        let sort = TmTree::Sort { u: 0.into() };
         let not = |p: TmTree| arrow(p, named("False"));
         let definitions = [
             (
@@ -218,6 +218,7 @@ mod tests {
             program
                 .definitions
                 .push(proverb_core::proof_kernel::Definition {
+                    level_params: 0,
                     name: name.into(),
                     r#type: lower(&ty),
                     value: lower(&value),
@@ -276,7 +277,7 @@ mod tests {
                 ("h".to_string(), prop(st, &fact)),
             ];
             let ty = prop(st, &goal);
-            let proof = solve(&k, st, &l, &ty);
+            let proof = check(&k, st, &l, &ty, &mut None);
             assert_eq!(proof.is_some(), proved, "{fact:?} gives {goal:?}");
             if let Some(proof) = proof {
                 assert!(has_type(&k, st, &l, proof, &ty));

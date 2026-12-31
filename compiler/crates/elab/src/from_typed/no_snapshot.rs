@@ -9,6 +9,7 @@
 use super::visit::Visit;
 use super::{BTreeMap, BTreeSet, Env, R, SourceError, SourceMessage, Unsupported, c, holes, t};
 use c::{ShapeTree, TmTree};
+use proverb_work::graph::components;
 
 /// A type without a snapshot type, by what its declaration says.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -19,7 +20,7 @@ pub struct NoSnapshot {
     why: String,
 }
 
-/// The fields of a run-time struct, enum or union, a payload's by its
+/// The fields of a struct, enum or union, a payload's by its
 /// variant's name.
 fn fields(d: &t::TypedDecl) -> Vec<(&str, t::TyId)> {
     match &d.kind {
@@ -34,6 +35,19 @@ fn fields(d: &t::TypedDecl) -> Vec<(&str, t::TyId)> {
 /// A declaration's name without its module.
 fn short(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
+}
+
+/// Whether a value of `ty` has no value in proofs: a function, or what holds
+/// a type that has no snapshot type.
+pub(super) fn has_no_value(env: &Env, d: &t::TypedDecl, ty: t::TyId) -> bool {
+    let any = |tys: &[t::TyId]| tys.iter().any(|u| has_no_value(env, d, *u));
+    match d.ty(ty) {
+        t::Ty::FnPtr { .. } | t::Ty::Arrow { .. } => true,
+        t::Ty::Adt { path, args, .. } => env.unnamed.contains_key(d.path_of(*path)) || any(args),
+        t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
+        t::Ty::Array { elem: u, .. } | t::Ty::Slice(u) | t::Ty::Snap(u) => any(&[*u]),
+        _ => false,
+    }
 }
 
 /// Whether a value of the type `ty` holds, or is about, one of a declaration
@@ -62,6 +76,40 @@ fn is_about(d: &t::TypedDecl, e: &t::Expr, is: &dyn Fn(&str) -> bool) -> bool {
     };
     walk.expr(e);
     walk.found
+}
+
+/// The variables that the proposition `e` names.
+fn locals(d: &t::TypedDecl, e: &t::Expr) -> BTreeSet<u32> {
+    struct Locals<'a>(&'a t::TypedDecl, BTreeSet<u32>);
+    impl<'a> Visit<'a> for Locals<'a> {
+        fn tree(&self) -> &'a t::TypedDecl {
+            self.0
+        }
+        fn ty(&mut self, _: t::TyId) {}
+        fn call(&mut self, callee: &'a t::Callee) {
+            self.exprs(&callee.logical);
+        }
+        fn unread(&mut self) {}
+        fn local(&mut self, x: t::LocalId) {
+            self.1.insert(x.0);
+        }
+    }
+    let mut walk = Locals(d, BTreeSet::new());
+    walk.expr(e);
+    walk.1
+}
+
+/// Whether the proposition `prop` of a field of the struct `d` names another
+/// field, one that holds the declaration `about`.
+fn names_field_of(d: &t::TypedDecl, prop: &t::Expr, about: &str) -> bool {
+    let t::DeclKind::Struct(s) = &d.kind else {
+        return false;
+    };
+    let named = locals(d, prop);
+    // the variables of the fields come after those of the indices
+    (s.indices.len() as u32..)
+        .zip(&s.fields)
+        .any(|(x, f)| named.contains(&x) && mentions(d, f.ty, &|q| q == about))
 }
 
 struct About<'a, 'f> {
@@ -96,9 +144,36 @@ impl<'a> Visit<'a> for About<'a, '_> {
     fn unread(&mut self) {}
 }
 
+/// Each of `left`, the types that got no snapshot type, with those
+/// that it contains, or has a proof about, and that do the same to it, itself
+/// among them.
+pub(super) fn groups(left: &[&t::TypedDecl]) -> BTreeMap<String, BTreeSet<String>> {
+    let paths: Vec<&str> = left.iter().map(|d| d.path_of(d.path)).collect();
+    let uses: Vec<Vec<usize>> = (left.iter())
+        .map(|d| {
+            let held = |p: &str| {
+                fields(d).iter().any(|(_, ty)| match d.ty(*ty) {
+                    t::Ty::Proof(prop) => is_about(d, d.term(*prop), &|q| q == p),
+                    _ => mentions(d, *ty, &|q| q == p),
+                })
+            };
+            (0..paths.len()).filter(|&i| held(paths[i])).collect()
+        })
+        .collect();
+    let mut out = BTreeMap::new();
+    components(&uses, |group| {
+        let names: BTreeSet<String> = group.iter().map(|&i| paths[i].to_string()).collect();
+        for &i in group {
+            out.insert(paths[i].to_string(), names.clone());
+        }
+    });
+    out
+}
+
 /// Of `left`, the run-time types that got no snapshot type, those that
 /// contain themselves in a way proofs cannot follow, and those that hold one
-/// of them, or of those that `env` has already, by path.
+/// of them, or of those that `env` has already, by path. `env.unnamed` has the
+/// group of each.
 pub(super) fn explain(env: &Env, left: &[&t::TypedDecl]) -> BTreeMap<String, NoSnapshot> {
     let mut out = BTreeMap::new();
     let holds = |d: &t::TypedDecl, is: &dyn Fn(&str) -> bool| {
@@ -106,13 +181,6 @@ pub(super) fn explain(env: &Env, left: &[&t::TypedDecl]) -> BTreeMap<String, NoS
     };
     for d in left {
         let me = d.path_of(d.path);
-        // types that contain each other (`types.snapshot.recursive.held`)
-        // wait for groups of declarations
-        let grouped = (left.iter().map(|u| (u.path_of(u.path), u)))
-            .any(|(other, u)| other != me && holds(d, &|p| p == other) && holds(u, &|p| p == me));
-        if grouped {
-            continue;
-        }
         let mut fields = fields(d).into_iter();
         if let Some(why) = fields.find_map(|(f, ty)| in_type(env, d, me, f, ty, true)) {
             let of = short(me).to_string();
@@ -137,8 +205,9 @@ pub(super) fn explain(env: &Env, left: &[&t::TypedDecl]) -> BTreeMap<String, NoS
     }
 }
 
-/// Why the field `f` of the type `me`, which `d` declares, does not hold it
-/// where its type has the part `ty`; `whole` where that is all of its type.
+/// Why the field `f` of the type `me`, which `d` declares, does not hold a
+/// type of its group where its type has the part `ty`; `whole` where that is
+/// all of its type.
 fn in_type(
     env: &Env,
     d: &t::TypedDecl,
@@ -147,14 +216,20 @@ fn in_type(
     ty: t::TyId,
     whole: bool,
 ) -> Option<String> {
-    let itself = |p: &str| p == me;
-    if !mentions(d, ty, &itself) {
-        return None;
-    }
+    let group = &env.unnamed[me];
+    let itself = |p: &str| group.contains(p);
+    // the type itself first
+    let (named, held) = match mentions(d, ty, &|p| p == me) {
+        true => (me, "it".to_string()),
+        false => {
+            let other = group.iter().find(|q| mentions(d, ty, &|p| p == **q))?;
+            (other.as_str(), format!("`{}`", short(other)))
+        }
+    };
     let what = |what: &str| {
-        Some(match whole {
+        Some(match whole && named == me {
             true => format!("its field `{f}` is {what}"),
-            false => format!("its field `{f}` holds it in {what}"),
+            false => format!("its field `{f}` holds {held} in {what}"),
         })
     };
     match d.ty(ty) {
@@ -177,7 +252,10 @@ fn in_type(
                 _ => false,
             };
             let uniform = args.len() == own.len() && args.iter().zip(own).all(same);
-            (!uniform).then(|| format!("its field `{f}` holds it at other type arguments"))
+            (!uniform).then(|| match named == me {
+                true => format!("its field `{f}` holds it at other type arguments"),
+                false => format!("its field `{f}` names {held} at other arguments"),
+            })
         }
         t::Ty::Adt { path, args, .. } => {
             if let Some(why) = args.iter().find_map(|u| in_type(env, d, me, f, *u, false)) {
@@ -323,12 +401,18 @@ fn in_term(
 }
 
 fn error(d: &t::TypedDecl, node: t::NodeId, message: String, help: String) -> Unsupported {
+    let code = match &d.kind {
+        // `types.logical.recursive.contents`, where the type declared is one
+        t::DeclKind::Struct(t::StructDecl { logical: true, .. })
+        | t::DeclKind::Enum(t::EnumDecl { logical: true, .. }) => crate::codes::RECURSIVE_PROP,
+        _ => crate::codes::NO_SNAPSHOT,
+    };
     Unsupported {
         node,
         construct: "a fact about a type that proofs cannot follow".into(),
         diagnostic: Some(SourceError {
             file: d.file,
-            code: crate::codes::NO_SNAPSHOT.0,
+            code: code.0,
             message: SourceMessage::Text(message.into()),
             help,
         }),
@@ -397,26 +481,37 @@ impl Env {
                 let entries = entries.chain(f.gives.iter().map(|g| g.ty));
                 (types.into_iter().chain(entries)).try_for_each(|ty| self.sees(d, ty))
             }
-            t::DeclKind::Struct(s) => {
+            t::DeclKind::Struct(_) | t::DeclKind::Enum(_) => {
                 let me = d.path_of(d.path);
-                for f in &s.fields {
-                    let t::Ty::Proof(p) = d.ty(f.ty) else {
+                for (f, ty) in fields(d) {
+                    let t::Ty::Proof(p) = d.ty(ty) else {
                         continue;
                     };
                     let prop = d.term(*p);
-                    // `types.snapshot.recursive.proof`
-                    if self.unnamed.contains(me) && is_about(d, prop, &|q| q == me) {
-                        let (f, me) = (&f.name, short(me));
+                    // `types.snapshot.recursive.proof`,
+                    // `types.logical.recursive.contents`
+                    let group = self.unnamed.get(me);
+                    let about = (group.into_iter().flatten())
+                        .find(|m| is_about(d, prop, &|q| q == m.as_str()));
+                    if let Some(about) = about {
+                        let own = about == me || names_field_of(d, prop, about);
+                        let me = short(me);
                         return Err(error(
                             d,
                             prop.node,
-                            format!("`{f}` is about parts that contain `{me}` itself"),
+                            match own {
+                                true => format!("`{f}` is about parts that contain `{me}` itself"),
+                                false => {
+                                    let about = short(about);
+                                    format!("`{f}` is about `{about}`, which contains `{me}`")
+                                }
+                            },
                             format!(
                                 "State this in a logic fn over `{me}` without the field, and keep a `{me}` and the proof together in another struct."
                             ),
                         ));
                     }
-                    self.sees(d, f.ty)?;
+                    self.sees(d, ty)?;
                 }
                 Ok(())
             }

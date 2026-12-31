@@ -5,7 +5,7 @@
 use foundation::mem::TryFromBytes;
 
 #[repr(transparent)]
-#[derive(TryFromBytes)] //~ error[P0297]: `h` has no `#[check(..)]`
+#[derive(TryFromBytes)] //~ error[P0341]: `h` has no `#[check(..)]`
 struct Even {
     n: u32,
     h: @(n % 2 === 0),

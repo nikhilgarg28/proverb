@@ -297,7 +297,9 @@ fn mentions(d: &t::TypedDecl, ty: t::TyId, a: &str) -> bool {
         t::Ty::Tuple(parts) | t::Ty::Dependent { parts, .. } => any(parts),
         t::Ty::Adt { args, .. } | t::Ty::Assoc { args, .. } => any(args),
         t::Ty::Arrow { param, ret } => any(&[*param, *ret]),
-        t::Ty::FnPtr { params, ret, .. } => any(params) || any(&[*ret]),
+        t::Ty::FnPtr { params, ret, .. } | t::Ty::ExternFn { params, ret, .. } => {
+            any(params) || any(&[*ret])
+        }
         _ => false,
     }
 }
@@ -452,7 +454,9 @@ impl<'a, K: Known> Walk<'a, K> {
             t::Ty::Proof(p) => self.expr(self.d.term(*p)),
             // found from the call's arguments, which are read
             t::Ty::Infer => {}
-            t::Ty::FnPtr { .. } | t::Ty::Closure(_) => self.every(),
+            t::Ty::Any { .. } => self.every(),
+            t::Ty::Bound { .. } => {}
+            t::Ty::FnPtr { .. } | t::Ty::ExternFn { .. } | t::Ty::Closure(_) => self.every(),
         }
     }
 }

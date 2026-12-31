@@ -5,7 +5,7 @@
 use foundation::mem::FromBytes;
 
 #[repr(C)]
-#[derive(FromBytes)] //~ error[P0297]: `bool`
+#[derive(FromBytes)] //~ error[P0341]: `bool`
 struct Flags {
     on: bool,
     level: u8,

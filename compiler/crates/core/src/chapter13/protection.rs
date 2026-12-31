@@ -34,6 +34,7 @@ pub fn treatment(ty: &Ty) -> Treatment {
         } => Treatment::Pure,
         Ty::Tuple { elems, .. } if elems.is_empty() => Treatment::Pure,
         Ty::Ptr { .. }
+        | Ty::Static { .. }
         | Ty::Named { .. }
         | Ty::Param { .. }
         | Ty::Tuple { .. }
@@ -364,7 +365,7 @@ fn installed(k: &Kernel<'_>) -> bool {
 }
 
 fn sealed(k: &Kernel<'_>, name: &str, arity: usize) -> bool {
-    use crate::proof_kernel::Term;
+    use crate::proof_kernel::{Level, Term};
     let defs = &k.program.definitions;
     let Some(d) = defs.position(name).and_then(|i| defs.get(i)) else {
         return false;
@@ -376,7 +377,13 @@ fn sealed(k: &Kernel<'_>, name: &str, arity: usize) -> bool {
         };
         t = body;
     }
-    d.opaque_body && matches!(t, Term::Sort { level: 0 })
+    d.opaque_body
+        && matches!(
+            t,
+            Term::Sort {
+                level: Level::Num(0)
+            }
+        )
 }
 
 /// Decode the exact types and reproduce their entire argument lists.
@@ -616,9 +623,9 @@ mod tests {
     use crate::chapter13::{Len, Program};
     fn named(name: &str) -> Ty {
         Ty::Named {
-            name: name.to_owned(),
-            args: vec![],
-            indices: vec![],
+            name: name.to_owned().into(),
+            args: vec![].into(),
+            indices: vec![].into(),
             evidence: Default::default(),
         }
     }
@@ -721,6 +728,10 @@ mod tests {
             phantom: false,
             sealed: Some("vault".into()),
             align: None,
+            derived_drop: false,
+            foreign: false,
+            merged: false,
+            order: None,
         };
         for mutate in [
             |d: &mut StructDecl| d.linear = true,
@@ -786,15 +797,23 @@ mod tests {
             phantom: false,
             sealed: Some("vault".into()),
             align: None,
+            derived_drop: false,
+            foreign: false,
+            merged: false,
+            order: None,
         });
-        use crate::proof_kernel::{Definition, Term};
-        let mut ty = Term::Sort { level: 0 };
+        use crate::proof_kernel::{Definition, Level, Term};
+        let mut ty = Term::Sort {
+            level: Level::Num(0),
+        };
         let mut value = Term::Constant {
             name: "True".into(),
             levels: vec![],
         };
         for _ in 0..18 {
-            let domain = Box::new(Term::Sort { level: 0 });
+            let domain = Box::new(Term::Sort {
+                level: Level::Num(0),
+            });
             ty = Term::Pi {
                 domain: domain.clone(),
                 body: Box::new(ty),
@@ -811,6 +830,7 @@ mod tests {
             r#type: ty.into(),
             value: value.into(),
             opaque_body: false,
+            level_params: 0,
         };
         p.definitions.push(d.clone());
         assert!(!installed(&Kernel::new(&mut st, &p)));
@@ -900,8 +920,8 @@ mod tests {
             named("DropGuard"),
             named("Linear"),
             Ty::Tuple {
-                elems: vec![named("Grant"), named("Claim")],
-                proofs: vec![],
+                elems: vec![named("Grant"), named("Claim")].into(),
+                proofs: vec![].into(),
             },
         ];
         let mut seed = 187u64;
@@ -923,7 +943,8 @@ mod tests {
                 (
                     "unsupported".into(),
                     Ty::ExternFn {
-                        params: vec![],
+                        modes: vec![].into(),
+                        params: vec![].into(),
                         ret: Box::new(Ty::Bool),
                     },
                 ),

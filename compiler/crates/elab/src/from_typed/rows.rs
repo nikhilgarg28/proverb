@@ -23,14 +23,12 @@ pub(super) struct Rows {
     pub restated: Option<Restated>,
     pub inductives: Vec<Inductive>,
     pub bound: Vec<(String, c::BoundDecl)>,
-    /// the traits that can have an instance at a large carrier beside them
-    pub candidates: Vec<c::TraitDecl>,
-    /// Whether it and the rest of its program make such instances together:
-    /// those are rows of no declaration ([`semantic_memory`]).
-    pub shared: bool,
     pub origins: Vec<FnOrigins>,
     /// the primitive operations that its body calls
-    pub prims: BTreeMap<String, c::FnSig>,
+    pub prims: BTreeMap<String, Arc<c::FnSig>>,
+    /// the functions whose address its body takes at a pointer type with
+    /// proofs
+    pub pointers: BTreeMap<String, pointers::Wanted>,
     /// What needs the search before it is a row.
     pub unfilled: Unfilled,
 }
@@ -70,6 +68,7 @@ impl Restated {
                 .or_else(|_| unsupported(node, "a restated logical member"))
         };
         Ok(Definition {
+            level_params: 0,
             name: self.name.clone(),
             r#type: lower(&self.adapter.0)?,
             value: lower(&self.adapter.1)?,
@@ -129,17 +128,19 @@ impl Rows {
                     body,
                     origins: _,
                     prims,
+                    pointers,
                     strings,
                     sig_holes,
                     unwritten: _,
                 } = *f;
                 rows.prims = prims;
+                rows.pointers = pointers;
                 let texts = strings.iter().map(|(name, value)| text_place(name, value));
                 rows.statics.extend(texts);
                 if let Some(pair) = adapter {
                     let restate::Adapter { sig, body, origins } = *pair;
-                    rows.fns.push((origins.name.clone(), sig));
-                    rows.bodies.push(Arc::new((origins.name, body)));
+                    rows.fns.push((origins.name, sig));
+                    rows.bodies.push(body);
                 }
                 rows.bodies.extend(body);
                 rows.unfilled.signature = sig_holes;
@@ -149,17 +150,13 @@ impl Rows {
                 rows.origins.push(FnOrigins::of_static(identity, d, &s));
                 rows.statics.push(s);
             }
-            Elaborated::Struct(s, special) => {
-                rows.structs.extend(special.map(|special| *special));
+            Elaborated::Struct(s) => {
                 rows.structs.push(s);
             }
             Elaborated::Enum(e) => rows.enums.push(e),
             Elaborated::Trait(t, interface, deciders) => {
-                if env.semantic_traits.contains(path) {
-                    rows.candidates.push(t.clone());
-                }
                 rows.r#trait = Some(t);
-                rows.inductives.extend(interface);
+                rows.inductives.extend(interface.map(|i| *i));
                 rows.definitions.extend(deciders);
             }
             Elaborated::Impl(i) => rows.r#impl = Some((path.to_owned(), i)),
@@ -170,20 +167,10 @@ impl Rows {
             Elaborated::Inductive(i) => rows.inductives.push(i),
             Elaborated::Prop(prop) => rows.unfilled.proposition = Some(*prop),
             Elaborated::Bound(b) => {
-                if d.lang.as_deref() == Some("charter") {
-                    rows.candidates
-                        .extend(b.iter().filter_map(|(_, bound)| match bound {
-                            c::BoundDecl::Trait { d } => Some((**d).clone()),
-                            _ => None,
-                        }));
-                }
                 rows.bound = b;
             }
             Elaborated::Nothing => {}
         }
-        rows.shared = !rows.candidates.is_empty()
-            || env.semantic_access.contains(path)
-            || (rows.r#impl.as_ref()).is_some_and(|(_, i)| i.r#trait.starts_with("$semantic."));
         Ok(rows)
     }
 }
@@ -230,9 +217,10 @@ pub(super) fn join(
     for (name, path) in &tr.members {
         let path = d.path_of(*path);
         if let Some(Declared { sig, default }) = member(path) {
-            row.members.push((name.clone(), sig));
+            row.members.push((name.clone().into(), sig));
             if default {
-                row.defaults.push((name.clone(), path.to_owned()));
+                row.defaults
+                    .push((name.clone().into(), path.to_owned().into()));
             }
         }
     }

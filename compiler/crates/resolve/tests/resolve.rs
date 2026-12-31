@@ -111,14 +111,17 @@ fn litmus() -> Vec<PathBuf> {
 /// is completed; none should join it.
 #[test]
 fn the_litmus_programs_resolve_as_recorded() {
+    let paths = litmus();
     // Select the declarations for this target before collecting names.
     // Two definitions for opposite byte orders never coexist in a build.
     let configuration = proverb_resolve::organization::standard_configuration(false);
-    let library = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
-    let mut out = String::new();
-    for path in litmus() {
+    // `resolving_beside_the_prefix_is_resolving_with_the_library` holds this
+    // way of resolving to the one that starts from the library's source.
+    let prefix = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 0);
+    // the programs are independent: several at a time, read in order
+    let lines = proverb_resolve::in_parallel(paths.len(), 0, |i| {
         // a program of several files marks each with `// file:`
-        let text = fs::read_to_string(&path).unwrap();
+        let text = fs::read_to_string(&paths[i]).unwrap();
         let sources = PackageSource::from_example(&text);
         let parsed = proverb_resolve::parse_all(&sources, 1)
             .into_iter()
@@ -133,7 +136,7 @@ fn the_litmus_programs_resolve_as_recorded() {
                 selected
             })
             .collect();
-        let resolved = proverb_resolve::resolve_beside(&library, sources, parsed, 1);
+        let resolved = proverb_resolve::resolve_beside(&prefix, sources, parsed, 1);
         let mut found: Vec<String> = Vec::new();
         for d in resolved.files.iter().flat_map(|f| &f.diags) {
             found.push(if d.code == codes::UNRESOLVED {
@@ -142,11 +145,14 @@ fn the_litmus_programs_resolve_as_recorded() {
                 d.code.to_string()
             });
         }
-        if !found.is_empty() {
-            let name = path.strip_prefix(here().join("../../../litmus")).unwrap();
-            out.push_str(&format!("{}: {}\n", name.display(), found.join(" ")));
-        }
-    }
+        (!found.is_empty()).then(|| {
+            let name = paths[i]
+                .strip_prefix(here().join("../../../litmus"))
+                .unwrap();
+            format!("{}: {}\n", name.display(), found.join(" "))
+        })
+    });
+    let out: String = lines.into_iter().flatten().collect();
     let mut wrong = Vec::new();
     recorded(&here().join("tests/litmus.txt"), &out, &mut wrong);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -447,7 +453,8 @@ fn written(r: &proverb_resolve::Resolved) -> String {
 
 /// A program resolved after the standard library resolved alone is
 /// resolved as it is with the library: every litmus program and test
-/// package.
+/// package. Each case resolves the library again, so the litmus programs
+/// share a few.
 #[test]
 fn resolving_beside_the_prefix_is_resolving_with_the_library() {
     let prefix = proverb_resolve::StdPrefix::new(proverb_target::Target::host(), 1);
@@ -462,20 +469,16 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
             (case.display().to_string(), sources)
         })
         .collect();
-    for path in litmus() {
-        let text = fs::read_to_string(&path).unwrap();
-        cases.push((
-            path.display().to_string(),
-            PackageSource::from_example(&text),
-        ));
-    }
-    for (name, sources) in cases {
+    cases.extend(fixture::together(&litmus()));
+    // the cases are independent: several at a time
+    proverb_resolve::in_parallel(cases.len(), 0, |i| {
+        let (name, sources) = &cases[i];
         if sources.iter().any(|s| s.standard) {
-            continue;
+            return;
         }
         let whole = resolve(sources.clone());
-        let parsed = proverb_resolve::parse_all(&sources, 1);
-        let beside = proverb_resolve::resolve_beside(&prefix, sources, parsed, 1);
+        let parsed = proverb_resolve::parse_all(sources, 1);
+        let beside = proverb_resolve::resolve_beside(&prefix, sources.clone(), parsed, 1);
         let (a, b) = (written(&whole), written(&beside));
         if a != b {
             let at = a
@@ -489,7 +492,7 @@ fn resolving_beside_the_prefix_is_resolving_with_the_library() {
                 b.lines().nth(at)
             );
         }
-    }
+    });
 }
 
 #[test]

@@ -3,6 +3,82 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2026-12-30
+
+### The kernel reads an element of a known list directly (RFC 0214, accepted)
+
+- For an array or a slice that is written out, the kernel finds the element at a known index without walking the list
+  (`logic.index.list.known`). It accepted the same proofs before, but took half a minute for one on each element of 1,024.
+- The trust model has a row for it, `trusted.kernel.list`.
+
+### A constant of a type parameter as a length (RFC 0213, accepted)
+
+- A const argument in the core may be a constant that names a generic parameter, such as `C::BLOCK` in `[u8; C::BLOCK]`
+  (`core.syntax.const.arg`). It becomes a value when its arguments are known (`core.check.const.value`).
+- The core follows what a program names, and refuses a constant or a size that needs itself (`core.check.const.order`).
+- That order now also follows the types that a trait value hides (`const.eval.order`).
+
+### Spare values, small tags and the order of fields (RFC 0212, accepted)
+
+- An enum without a `repr` stores no tag where its largest variant has values to spare (`layout.enum.spare`), so `Option<bool>` takes
+  1 byte and `Option<NonZero<u32>>` takes 4. RFC 0112 allowed that for a single pointer only, and RFC 0111 said that an `Option` keeps its tag.
+- A tag has 1 byte, and more only for more than 256 variants or where it costs nothing (`layout.enum`). It had 4.
+- A struct can declare spare values with `#[spare(..)]`, and the compiler proves them (`layout.spare.declare`).
+- Fields without a fixed layout stand in the order that takes least space, as in Rust (`layout.order`).
+
+### Const parameters of any plain type in the core (RFC 0211, accepted)
+
+- A const argument in the core is a finished value of the parameter's type, such as `true`, `'x'` or a text, or a const parameter
+  (`core.syntax.const.arg`). Two are the same when they are equal part by part (`core.check.const.arg`).
+- The type of a const parameter may not lead back to the declaration that has the parameter (`types.param.const`).
+
+### Constants need no declaration in the core (RFC 0210, accepted)
+
+- A constant with parameters is a logic fn and a function in the core, and so is a constant of a trait
+  (`core.syntax.const.item`, `core.check.const.item`). RFC 0138 had a declaration for them.
+- In generic code, an initializer may no longer name a constant by a path with an associated type of a type
+  parameter in it, such as `C::Unsigned::BITS` (`const.impl.projected`). A constant could be defined by itself that way.
+- An implementation may not need itself to meet a supertrait that has a run-time constant, as it may not for a supertrait with
+  a law (`core.check.trait.acyclic`). A small Lean model proves that every constant then has a value.
+
+### `Static<T>` in the core, and the order of `x += e` (RFC 0161, accepted)
+
+- Every assignment runs its right side first, `x += e` too (`ops.assign.order`).
+- The core forms a handle with `&static p` and reads it with `static_get` (`core.check.static-addr`), and a static
+  may hold the address of another. No static may lead back to itself.
+
+### Drop outer locals on try exits (RFC 0206, accepted)
+
+- A reaching `try` exit drops a retained outer local when another exit
+  consumed it and the ordinary join permits the drop (`ops.try.join`).
+
+### Ignored fields in by-value let stay in the place (RFC 0207, accepted)
+
+- In a by-value `let` from an owned place, `_` and `..` leave the covered
+  fields in that place (`ops.pat.let-place`).
+
+### Equal terms are the same to a hole (RFC 0201, accepted)
+
+- Where the facts make two terms equal, `_` treats them as the same term everywhere: from `i === j` and `v[i] < 7`
+  it proves `v[j] < 7` (`logic.hole.equal`). Definitions stay closed, and `forall` facts are left alone.
+
+## 2026-12-29
+
+### The permissions of threads and fibers need no import (RFC 0192, accepted)
+
+- `Spawn`, `Suspend`, `Deadlock` and `Schedule` are used without an import, like `Abort`, `Heap` and `Globals`
+  (`mod.prelude`).
+
+### One boundary for every other language (RFC 0115, accepted, being built)
+
+- Foreign declarations are written `import c "header.h" { .. }`, and `use` is for Proverb modules only (`mod.import`).
+- Borrows, slices, `Box`, foreign objects (`Foreign<T>`), `&CStr`, `Option`, `Result` and callbacks cross in both
+  directions, besides plain values. Exported functions may borrow or take the roots they need
+  ([chapter 115](spec/115-proposed-foreign-boundary.md)).
+- What a foreign caller and a foreign function promise is written out (`foreign.caller`, `foreign.frame`), and the trust
+  report lists it. A foreign object stays on its thread unless its declaration claims otherwise.
+- Ordinary code may call an `extern fn` pointer (`trust.abi.call`).
+
 ## 2026-12-27
 
 ### Four more steps for claims (RFC 0174, accepted)
@@ -23,6 +99,30 @@ only the current rules; the history lives here.
   (`fn.contract.determined`) ([chapter 111](spec/111-proposed-fixed-layouts.md)).
 
 ## 2026-12-26
+
+### `measure`, for recursion on lists and trees (RFC 0154, accepted, not on main yet)
+
+- The number that the compiler gives each value of a struct or enum, so that a recursive logic fn can say
+  why it ends, is `T::measure(x)` and `T::measure_by(x, ..)`, not `size` and `size_by`
+  (`types.logical.size`, `types.snapshot.size`).
+- A type's own member of that name wins. It was the error P0219.
+- `measure_by` asks for a function only for a type parameter whose values the type holds, and an array
+  counts as the list of its elements.
+
+### Types that contain each other (RFC 0127, accepted, not on main yet)
+
+- Structs, enums and unions may contain each other, and facts about their values work as for a type that
+  contains itself (`types.group.snapshot`). Logical types may too (`types.group.logical`), which was the error P0239.
+- Logic fns may call each other when each has `#[decreases(e)]` and each call has a smaller measure
+  (`logic.fn.total.group`). It was the error P0326.
+- `litmus/types-logical/recursive-mutual`, where `Even` and `Odd` hold each other, is accepted now.
+
+### Which logic bodies proofs see (RFC 0063, accepted, being built)
+
+- `open logic fn` lets callers rely on the function's body: proof search reads a call as the body, and `unfold!` opens
+  it from anywhere (`logic.fn.open`, `logic.search.bodies`). In a trait, the trait decides it.
+- `Index::in_bounds` is open, so `v[i]` is proved from what the container says its bound is, and a write to one index
+  keeps the others in bounds (`ops.index.bound`).
 
 ### Asm code for RISC-V (RFC 0172, accepted)
 
@@ -53,11 +153,11 @@ waiting fiber then holds only that, and `std::fiber` can exist on every target. 
 - A generic type that derives `Copy` is `Copy` where its fields are (`types.class.copy.param`), so an `Option<u32>`
   can be used twice ([chapter 162](spec/162-proposed-copy-for-generic-types.md)).
 
-### Generic code works at `Heap` (RFC 0159, accepted, not built)
+### Generic code works at `Heap` (RFC 0159, accepted)
 
 - A definition is checked once and works for types that hold typed memory's records, such as `Heap`'s stakes
   (`logic.level`). Type parameters of types, and those bounded by `Logical`, take them (`logic.level.param`).
-- Any other type parameter takes ordinary types, and P0336 says so ([chapter 159](spec/159-proposed-type-levels.md)).
+- Any other type parameter takes ordinary types, and P0336 says so ([chapter 5](spec/05-logic.md) and [chapter 13](spec/13-core.md)).
 
 ### Forms of operands in asm code (RFC 0169, accepted, not built)
 
@@ -339,7 +439,7 @@ waiting fiber then holds only that, and `std::fiber` can exist on every target. 
 - A program can still lose a linear value through a Corp it writes itself:
   [issue](issues/a-corp-can-lose-a-linear-value.md).
 
-### `rewrite` goes (RFC 0120, accepted, being built)
+### `rewrite` goes (RFC 0120, accepted, built)
 
 - `rewrite t => u;` is no longer a statement. Equals are replaced where a proof asks for
   it, by a step of a strategy: `open`, `learn`, `substitute`, `simplify` or `search`
@@ -746,6 +846,20 @@ on main through the landing steps.
   `False`. The owner accepted the RFC on 2026-12-13.
 
 ## 2026-12-12
+
+### `Some`, the static trait value type (RFC 0066)
+
+- `gen.some.*` (new, chapter 23): `Some<|S: B| -> Body>` hides a type
+  where a function's parameter, result or `let` type says so. A result
+  hides one type per function and generic arguments; a parameter is an
+  anonymous type parameter; a `let` has its own opaque type. Hiding is
+  implicit, there is no constructor, and a `Some` has no run-time
+  representation. A compile-time-only function hides a type per call,
+  and in it the opaque type of a `let` or call does not leave its block.
+  The type checker enforces opacity; the core sees hidden types.
+- `syntax.any.type` and `mod.prelude` (revised): `Some` is declared in
+  `std::any`, is in the prelude, and takes the binder form.
+- The owner accepted the RFC on PR #196.
 
 ### Numerals as values of bounded integer types ([RFC 0068](design/rfcs/0068-bounded-integer-numerals.md))
 

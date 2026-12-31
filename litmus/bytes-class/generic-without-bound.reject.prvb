@@ -5,7 +5,7 @@
 use foundation::mem::FromBytes;
 
 #[repr(C)]
-#[derive(FromBytes)] //~ error[P0297]: `T` is not known to be `FromBytes`
+#[derive(FromBytes)] //~ error[P0341]: `T` is not known to be `FromBytes`
 struct Pair<T> {
     a: T,
     b: T,

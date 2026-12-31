@@ -79,3 +79,11 @@ The owner asked for an RFC and a plan for the first way.
 
 The owner accepted it the same day. [type-levels-build](type-levels-build.md) has the
 plan and the hand-off notes.
+
+### RFC 0159 implementation
+
+The driver accepts `function-at-heap`, `lemma-at-heap`, `subtrait-of-corp`
+and `trait-at-record` in [the package suite](../litmus-packages/type-levels).
+These examples now run in the driver regression test. The Lean checks cover
+the Core rules and the exported std proofs. They do not run the source
+packages directly.

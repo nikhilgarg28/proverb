@@ -775,9 +775,9 @@ impl<'w> R<'w> {
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
                 Def::Local(l) => l.kind == LocalKind::Generic,
-                // `Self::Key` or `T::Key`: an associated type, never a
-                // trait, so a parameter it bounds is a value of it
-                Def::Member => true,
+                // `Self`, or `Self::Key` or `T::Key`, an associated type:
+                // never a trait, so a parameter it bounds is a value of it
+                Def::SelfType | Def::Member => true,
                 Def::Item(id) => {
                     let it = self.w.item(id);
                     if it.kind == ItemKind::Interface {
@@ -808,11 +808,23 @@ impl<'w> R<'w> {
         is_any_builtin(self.canonical(def))
     }
 
-    /// The one type argument of `Any`: `<|S: B, ..| -> Body>`
+    fn invalid_trait_value_argument(&mut self, head: &str, span: Span, what: &str) {
+        self.error(
+            Diagnostic::new(
+                codes::TRAIT_VALUE_FORM,
+                format!("`{head}` is written `{head}<|S: B| -> Body>`"),
+                span,
+                what,
+            )
+            .help("name each hidden type with its bounds between the bars, then give the body after `->`"),
+        );
+    }
+
+    /// The one type argument of `Any` or `Some`: `<|S: B, ..| -> Body>`
     /// (`syntax.any.type`). Its names are hidden types, or logical values
     /// when a bound is a logical type, in scope in every bound and in the
     /// body.
-    fn any_argument(&mut self, n: Node<'w>) {
+    fn any_argument(&mut self, n: Node<'w>, head: &str) {
         let args: Vec<Node<'w>> = n.children().filter(|c| !c.is_token()).collect();
         let form = match args.as_slice() {
             [c] if c.kind() == Kind::ClosureType => *c,
@@ -824,15 +836,7 @@ impl<'w> R<'w> {
                 } else {
                     "not hidden types and a body"
                 };
-                self.error(
-                    Diagnostic::new(
-                        codes::TRAIT_VALUE_FORM,
-                        "`Any` is written `Any<|S: B| -> Body>`",
-                        n.span(),
-                        what,
-                    )
-                    .help("name each hidden type with its bounds between the bars, then give the body after `->`"),
-                );
+                self.invalid_trait_value_argument(head, n.span(), what);
                 self.arguments_in(n, &[]);
                 return;
             }
@@ -844,7 +848,7 @@ impl<'w> R<'w> {
         if params.is_empty() {
             self.error(Diagnostic::new(
                 codes::TRAIT_VALUE_FORM,
-                "`Any` names at least one hidden type",
+                format!("`{head}` names at least one hidden type"),
                 form.span(),
                 "no hidden type between the bars",
             ));
@@ -853,11 +857,11 @@ impl<'w> R<'w> {
             self.error(
                 Diagnostic::new(
                     codes::TRAIT_VALUE_FORM,
-                    "`Any` needs a body after `->`",
+                    format!("`{head}` needs a body after `->`"),
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`"),
+                .help(format!("write the type that holds the hidden types after `->`, as in `{head}<|S: Show| -> Box<S, Malloc>>`")),
             );
         }
         let old = self.type_namespace;
@@ -1062,9 +1066,12 @@ impl<'w> R<'w> {
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
-        if is_any_builtin(def) {
-            self.any_argument(n);
-            return;
+        if let Def::Builtin(i) = def {
+            let (head, module, _) = BUILTIN[i as usize];
+            if matches!((head, module), names::ANY | names::SOME) {
+                self.any_argument(n, head);
+                return;
+            }
         }
         let spaces = self.argument_namespaces(def);
         self.arguments_in(n, &spaces);
@@ -1173,13 +1180,7 @@ impl<'w> R<'w> {
                     })
                     .map(|id| Def::Item(*id))
             })
-            .or_else(|| {
-                self.w
-                    .prelude
-                    .get(name)
-                    .copied()
-                    .filter(|d| self.in_namespace(*d, ty))
-            })
+            .or_else(|| self.w.prelude_name(name, ty))
     }
 
     fn in_namespace(&self, def: Def, ty: bool) -> bool {
@@ -1669,10 +1670,7 @@ impl<'w> R<'w> {
             return Some(Def::Builtin(i as u16));
         }
         self.w
-            .prelude
-            .get(text)
-            .copied()
-            .filter(|d| self.in_namespace(*d, self.type_namespace))
+            .prelude_name(text, self.type_namespace)
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports
@@ -1842,7 +1840,17 @@ impl<'w> R<'w> {
                     .map(|id| self.w.item(*id))
                     .filter(|item| item.module != self.f.module)
             };
-            let elsewhere = same_name().find(|item| self.w.visible(item, self.id));
+            // One that an import can reach: another package's only through
+            // modules that it exports. `foundation` is what std is made of,
+            // so a name that std has too is meant from there.
+            let here = self.w.module(self.f.module).package;
+            let elsewhere = same_name()
+                .filter(|item| {
+                    self.w.visible(item, self.id)
+                        && (self.w.module(item.module).package == here
+                            || self.w.exported_module(item.module))
+                })
+                .min_by_key(|item| self.w.module(item.module).path[0] == "foundation");
             let hidden = same_name().find(|item| !self.w.visible(item, self.id));
             if m.gone.is_some() {
                 // the declaration that is out of scope is the likely intent
@@ -3009,7 +3017,26 @@ impl<'w> R<'w> {
 
     // ---- declarations --------------------------------------------------
 
+    /// The language of an `import` is one that the compiler has a provider
+    /// for (`mod.import.language`).
+    fn provider(&mut self, language: Node<'w>) {
+        let name = language.text(&self.f.text);
+        if name != "c" {
+            self.error(Diagnostic::new(
+                codes::NO_PROVIDER,
+                format!("no provider for `{name}`; this compiler has `c`"),
+                language.span(),
+                "a language this compiler cannot import from",
+            ));
+        }
+    }
+
     fn header(&mut self, header: Node<'w>, site: DeclarationSite) {
+        if header.kind() == Kind::ForeignBlock
+            && let Some(language) = header.child(Kind::Ident)
+        {
+            self.provider(language);
+        }
         let Some(list) = header.child(Kind::ItemList) else {
             return;
         };
@@ -3109,7 +3136,10 @@ impl<'w> R<'w> {
                 }
                 self.function(n, site);
             }
-            Kind::StructItem => self.structure(n, vis),
+            Kind::StructItem => {
+                self.claim(n, site);
+                self.structure(n, vis);
+            }
             Kind::TraitItem | Kind::ImplItem => self.container(n),
             Kind::PropItem => {
                 for c in n.children() {
@@ -3185,11 +3215,7 @@ impl<'w> R<'w> {
                 Some("a trusted declaration outside a C import is allowed only in `std`")
             } else if self.in_header && has_body {
                 Some("a trusted declaration ends in `;` and cannot have a body")
-            } else if !note
-                .child(Kind::Str)
-                .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
-                .is_some_and(|reason| !reason.trim().is_empty())
-            {
+            } else if !self.gives_reason(note) {
                 Some("a trusted declaration needs a nonempty reason")
             } else {
                 None
@@ -3285,6 +3311,34 @@ impl<'w> R<'w> {
         }
     }
 
+    /// Whether the string after `trusted` says something.
+    fn gives_reason(&self, note: Node<'w>) -> bool {
+        note.child(Kind::Str)
+            .and_then(|reason| proverb_syntax::lex::string_value(self.text(reason)))
+            .is_some_and(|reason| !reason.trim().is_empty())
+    }
+
+    /// `trusted ".." struct x`: any thread may use the objects that foreign
+    /// code makes of the type (`foreign.thread.object`).
+    fn claim(&mut self, n: Node<'w>, site: DeclarationSite) {
+        let Some(note) = n.child(Kind::TrustedNote) else {
+            return;
+        };
+        let message = if !matches!(site, DeclarationSite::Header | DeclarationSite::BlockHeader) {
+            "`trusted` stands only before a struct that an `import` declares"
+        } else if !self.gives_reason(note) {
+            "a trusted declaration needs a nonempty reason"
+        } else {
+            return;
+        };
+        self.error(Diagnostic::new(
+            codes::TRUSTED_DECLARATION,
+            message,
+            note.span(),
+            "trusted declaration",
+        ));
+    }
+
     fn structure(&mut self, n: Node<'w>, vis: Vis) {
         let name = n.child(Kind::Ident).map_or("", |i| self.text(i));
         let checked = self.signature.is_some();
@@ -3368,7 +3422,7 @@ impl<'w> R<'w> {
                 codes::CONST_MARK,
                 "`const` marks a pointer type only in a C import block",
                 mark.span(),
-                "outside a `use \"..\" { .. }` block",
+                "outside an `import c` block",
             ));
         } else if !matches!(def, Def::Builtin(i) if crate::names::BUILTIN[i as usize].0 == "Ptr") {
             self.error(Diagnostic::new(
@@ -3381,6 +3435,26 @@ impl<'w> R<'w> {
     }
 
     fn path_type(&mut self, n: Node<'w>) -> Def {
+        let def = self.resolve_segments(n);
+        // A bare constructor in an expression infers the type from its
+        // target. In a type the binder list is mandatory (syntax.any.type).
+        if self.type_namespace
+            && n.kind() == Kind::PathType
+            && let Def::Builtin(i) = def
+        {
+            let (head, module, _) = BUILTIN[i as usize];
+            if matches!((head, module), names::ANY | names::SOME)
+                && let Some(seg) = n.children().filter(|c| c.kind() == Kind::PathSeg).last()
+                && seg.child(Kind::GenericArgs).is_none()
+                && n.child(Kind::GenericArgs).is_none()
+            {
+                self.invalid_trait_value_argument(self.text(seg), seg.span(), "no type argument");
+            }
+        }
+        def
+    }
+
+    fn resolve_segments(&mut self, n: Node<'w>) -> Def {
         // Most paths are one name with nothing else to resolve in it.
         if let Some(segment) = n.only_child()
             && segment.kind() == Kind::PathSeg
@@ -3961,7 +4035,12 @@ impl<'w> R<'w> {
     fn walk(&mut self, n: Node<'w>) {
         match n.kind() {
             k if k.is_token() => {}
-            Kind::Error | Kind::Attr | Kind::Vis | Kind::UseItem | Kind::TrustedNote => {}
+            Kind::Error
+            | Kind::Attr
+            | Kind::Vis
+            | Kind::UseItem
+            | Kind::TrustedNote
+            | Kind::OpenMark => {}
             Kind::AssumeExpr => {
                 let diagnostic = if let Some((declaration, marker)) = self.trusted_body {
                     self.owned_assumptions.push(crate::AssumptionSite {
@@ -4080,6 +4159,24 @@ impl<'w> R<'w> {
                 // nowhere else (`types.tuple.dependent`)
                 let scope = self.locals.len();
                 self.params(n, LocalKind::Component);
+                self.leave(scope);
+            }
+            Kind::FnType => {
+                // only `gives` sees the names of the result (`fn.pointer`)
+                let mut arrow = false;
+                let (named, rest): (Vec<_>, Vec<_>) = n.children().partition(|c| {
+                    arrow |= c.kind() == Kind::Arrow;
+                    c.kind() == Kind::Gives
+                        || arrow && c.kind() == Kind::TupleType && c.child(Kind::Param).is_some()
+                });
+                rest.into_iter().for_each(|c| self.walk(c));
+                let scope = self.locals.len();
+                for c in named {
+                    match c.kind() {
+                        Kind::Gives => self.walk(c),
+                        _ => self.params(c, LocalKind::Component),
+                    }
+                }
                 self.leave(scope);
             }
             Kind::ProofType => {

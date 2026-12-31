@@ -4,17 +4,17 @@
 //! know already.
 use super::super::rows::{self, Declared, Rows};
 use super::super::said::{Withdrawn, model_name};
-use super::super::{FnOrigins, bound_name, computes, declarations_of, described};
+use super::super::{FnOrigins, bound_name, computes, declarations_of, described, has_cases, sizes};
 use super::admission::{Admission, Logic};
 use super::names::{Names, Reach, Trees};
 use super::*;
 use crate::entry::{self, Functions};
 use proverb_core::chapter13::lookup::{self, declared};
-use proverb_core::chapter13::snaps::{self, SnapDecl};
+use proverb_core::chapter13::snaps::{self, Eliminator, SnapDecl};
 use proverb_core::layered::LayeredVec;
 use proverb_types::Replacement;
 use proverb_types::identity::Identity;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Where a session keeps each row of a table, by name. Later stages know a
 /// row by its position, so one that stays keeps its place when others are
@@ -53,18 +53,18 @@ trait Table {
 }
 
 macro_rules! tables {
-    ($($table:ty [$given:ty] { ($there:pat, $row:pat) => $same:expr })+) => {$(
+    ($($table:ty [$given:ty] { ($this:ident, $i:ident) => $there:expr, $push:ident })+) => {$(
         impl Table for $table {
             type Row = $given;
             fn len(&self) -> usize {
                 self.len()
             }
-            fn holds(&self, i: usize, $row: &Self::Row) -> bool {
-                let $there = &self[i];
-                c::exactly(|| $same)
+            fn holds(&self, $i: usize, row: &Self::Row) -> bool {
+                let $this = self;
+                c::exactly(|| $there == *row)
             }
             fn push(&mut self, row: Self::Row) {
-                self.push(row)
+                self.$push(row)
             }
             fn set(&mut self, i: usize, row: Self::Row) {
                 self.set(i, row)
@@ -77,15 +77,15 @@ macro_rules! tables {
 }
 
 tables! {
-    c::Signatures [(String, c::FnSig)] { (there, row) => there == row }
-    c::Bodies [c::SharedBody] { (there, row) => *there == **row }
-    LayeredVec<c::StaticDecl> [c::StaticDecl] { (there, row) => there == row }
-    LayeredVec<c::StructDecl> [c::StructDecl] { (there, row) => there == row }
-    LayeredVec<c::EnumDecl> [c::EnumDecl] { (there, row) => there == row }
-    LayeredVec<SnapDecl> [SnapDecl] { (there, row) => there == row }
-    LayeredVec<c::TraitDecl> [c::TraitDecl] { (there, row) => there == row }
-    LayeredVec<c::Impl> [c::Impl] { (there, row) => there == row }
-    LayeredVec<FnOrigins> [FnOrigins] { (there, row) => there == row }
+    c::Signatures [(String, c::FnSig)] { (table, i) => table[i], push }
+    c::Bodies [c::SharedBody] { (table, i) => table.row(i), push_shared }
+    LayeredVec<c::StaticDecl> [c::StaticDecl] { (table, i) => table[i], push }
+    LayeredVec<c::StructDecl> [c::StructDecl] { (table, i) => table[i], push }
+    LayeredVec<c::EnumDecl> [c::EnumDecl] { (table, i) => table[i], push }
+    LayeredVec<SnapDecl> [SnapDecl] { (table, i) => table[i], push }
+    LayeredVec<c::TraitDecl> [c::TraitDecl] { (table, i) => table[i], push }
+    LayeredVec<c::Impl> [c::Impl] { (table, i) => table[i], push }
+    LayeredVec<FnOrigins> [FnOrigins] { (table, i) => table[i], push }
 }
 
 /// What an edit does to one table.
@@ -295,7 +295,7 @@ struct Changes {
     logic: Vec<String>,
     now: Logic,
     /// by how much the number of functions that call each primitive grows
-    prims: BTreeMap<String, (i64, Option<c::FnSig>)>,
+    prims: BTreeMap<String, (i64, Option<Arc<c::FnSig>>)>,
     /// what the trait members that come give their traits
     members: FxMap<String, Declared>,
     /// how many declarations are elaborated for it
@@ -306,7 +306,7 @@ impl Changes {
     fn leave(&mut self, rows: Rows) {
         self.fns.left(rows.fns.into_iter().map(|(name, _)| name));
         let bodies = rows.bodies.iter();
-        self.bodies.left(bodies.map(|body| body.0.clone()));
+        self.bodies.left(bodies.map(|body| body.name().to_owned()));
         self.statics.left(rows.statics.into_iter().map(|s| s.name));
         self.structs.left(rows.structs.into_iter().map(|s| s.name));
         self.enums.left(rows.enums.into_iter().map(|e| e.name));
@@ -325,7 +325,7 @@ impl Changes {
 
     fn come(&mut self, rows: Rows) {
         self.fns.come(rows.fns, |(name, _)| name);
-        self.bodies.come(rows.bodies, |body| &body.0);
+        self.bodies.come(rows.bodies, c::SharedBody::name);
         self.statics.come(rows.statics, |s| &s.name);
         self.structs.come(rows.structs, |s| &s.name);
         self.enums.come(rows.enums, |e| &e.name);
@@ -357,6 +357,18 @@ impl Changes {
 }
 
 impl ElaborationCache {
+    /// Learn now what the declarations say of each other. The first edit
+    /// that changes one would do it otherwise.
+    pub fn prepare(&mut self) {
+        if let Some(last) = &mut self.previous
+            && let Some(assembly) = &mut last.assembly
+        {
+            assembly.names.get_or_insert_with(|| Names::of(&last.items));
+            let of = || Admission::of(&assembly.library, &assembly.program);
+            assembly.admission.get_or_insert_with(of);
+        }
+    }
+
     /// Order a program's own rows as this session keeps them, and what is
     /// known of each function in the same way.
     pub fn place(
@@ -446,6 +458,12 @@ impl ElaborationCache {
             let Elaborated::Fn(f) = &entry.output else {
                 continue;
             };
+            // A function made for a pointer with proofs follows the
+            // signature of the one it calls, which an edit of rows would
+            // leave behind. Such a program is assembled whole each time.
+            if !f.pointers.is_empty() {
+                return;
+            }
             for name in f.prims.keys() {
                 match prims.get_mut(name) {
                     Some(calls) => *calls += 1,
@@ -551,6 +569,10 @@ impl ElaborationCache {
     ) {
         let old = self.previous.as_ref().expect("a revision was replaced");
         assert!(old.env.agrees(env), "an edit left another environment");
+        if old.assembly.is_none() {
+            // The host refused an entry, so the caller rejects the program.
+            return;
+        }
         let (edited, edited_origins) = edited;
         self.place_named(library, &mut program, &mut origins);
         fn same_rows<T: Clone + PartialEq + std::fmt::Debug>(
@@ -672,6 +694,7 @@ impl Assembly {
             match (before, *calls) {
                 (0, 1..) if own() => {
                     let sig = sig.expect("a primitive that a new body calls");
+                    let sig = Arc::unwrap_or_clone(sig);
                     fns.now.push((name.clone(), (name, sig)));
                 }
                 (1.., 0) if own() => fns.old.push(name),
@@ -704,7 +727,9 @@ impl Assembly {
             old.retain(|old| *old != name);
             self.entries.insert(function, name.clone());
             sigs.now.push((name.clone(), (name.clone(), sig)));
-            bodies.now.push((name.clone(), Arc::new((name, body))));
+            bodies
+                .now
+                .push((name.clone(), c::SharedBody::new(name, &body)));
         }
         (sigs.old, bodies.old) = (old.clone(), old);
         tables.fns.revise(&mut program.fns, sigs);
@@ -754,6 +779,21 @@ impl Snapshot {
         if !old.chain(new).all(|d| followed(base, d)) {
             return None;
         }
+        // Only a whole assembly defines the measures that a program names.
+        let measured = |d: &t::TypedDecl| -> BTreeSet<String> {
+            let paths = d.sized.iter();
+            paths.map(|path| d.path_of(*path).to_owned()).collect()
+        };
+        let before = |key| self.items.get(key).map(|entry| measured(&entry.input));
+        if changed
+            .iter()
+            .any(|c| before(&c.key).unwrap_or_default() != measured(&c.tree))
+            || gone
+                .iter()
+                .any(|key| before(key).is_some_and(|names| !names.is_empty()))
+        {
+            return None;
+        }
         Some(Edits {
             gone,
             changed: changed.into_iter().map(|c| (c.key, c)).collect(),
@@ -789,7 +829,7 @@ impl Snapshot {
             if let Some(entry) = self.items.get(key) {
                 let rows = entry.rows(&self.env, *key);
                 rows.unfilled.is_empty().then_some(())?;
-                (rows.bound.is_empty() && !rows.shared).then_some(())?;
+                (rows.bound.is_empty()).then_some(())?;
                 changes.leave(rows);
             }
         }
@@ -812,7 +852,7 @@ impl Snapshot {
         let width = env.pointer_width;
         let mut now = std::mem::replace(env, Env::empty(width)).source(&decls);
         for name in &reach.names {
-            if let Some(opened) = now.source_logic.get_mut(name) {
+            if let Some(opened) = now.source_logic.get_mut(&**name) {
                 *opened = reach.opens(name);
             }
         }
@@ -871,7 +911,6 @@ impl Snapshot {
             };
             let mut rows = entry.rows(&self.env, *key);
             if !rows.bound.is_empty()
-                || rows.shared
                 || !rows.unfilled.definitions.is_empty()
                 || rows.unfilled.decider.is_some()
                 || rows.unfilled.proposition.is_some()
@@ -924,7 +963,7 @@ impl Snapshot {
                 rows.fns.clear();
                 rows.unfilled.signature.clear();
             }
-            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || rows.shared {
+            if !rows.unfilled.is_empty() || !rows.bound.is_empty() || !rows.pointers.is_empty() {
                 return None;
             }
             // A decider can call it, and may not come to use `classical!`:
@@ -963,8 +1002,9 @@ impl Snapshot {
 
     /// The snapshot types of the structs, enums and unions that the edits
     /// reach, with what the kernel declares for each. None if one that
-    /// mentions itself is another one: its case analysis is written from the
-    /// type of its recursor, which a kernel gives that has admitted it.
+    /// mentions itself or one of its group is another one: its case analysis
+    /// is written from the type of its recursor, which a kernel gives that has
+    /// admitted it.
     fn snapshots(
         &self,
         st: &mut Store,
@@ -1013,17 +1053,27 @@ impl Snapshot {
                 return None;
             }
             d.recursive = read.recursive;
+            d.group.clone_from(&read.group);
             declare(&mut linked, &d);
             found.push(d);
         }
         let mut same = HashSet::new();
         for mut d in found {
             let made = d.inductive(st, linked.types(), None).ok()?;
-            d.recursive = snaps::mentions_itself(&made.inductive);
+            d.recursive = snaps::mentions_group(&made.inductive);
             declare(&mut linked, &d);
             let now = &made.inductive;
-            let kept = declared(&program.inductives, &now.name).is_some_and(|old| {
-                (old.params, &old.r#type, &old.ctors) == (now.params, &now.r#type, &now.ctors)
+            let old = declared(&program.inductives, &now.name);
+            // Field getters use the result sort of nested snapshots. The
+            // linked declarations still have the previous sorts, so rebuild
+            // together if a snapshot changed its level binders or type.
+            if old
+                .is_some_and(|old| old.level_params != now.level_params || old.r#type != now.r#type)
+            {
+                return None;
+            }
+            let kept = old.is_some_and(|old| {
+                (old.params, &old.ctors, &old.group) == (now.params, &now.ctors, &now.group)
             });
             if kept && declared(&program.snaps, &d.name) == Some(&d) {
                 same.insert(d.name);
@@ -1058,6 +1108,15 @@ impl Snapshot {
         let (library, program) = (&assembly.library, &mut assembly.program);
         let of = || Admission::of(library, program);
         let mut admission = assembly.admission.take().unwrap_or_else(of);
+        // What only a whole assembly writes for a type: its measure, and its
+        // case analysis when its recursor has more motives.
+        let written = |ty: &String| {
+            let defined = |name: &String| admission.has(name) && !old.contains(name);
+            defined(&sizes::by_name(ty)) || defined(&Eliminator::Cases.name(ty, true))
+        };
+        if old.iter().any(written) || now.inductives.iter().any(has_cases) {
+            return None;
+        }
         let names =
             (now.definitions.iter().map(|d| &d.name)).chain(now.inductives.iter().map(|i| &i.name));
         let mut come = HashSet::new();

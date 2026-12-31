@@ -11,6 +11,8 @@ impl Iterator for Cursor {
 
     type Needs = ();
 
+    type NeedsMut = ();
+
     logic fn step(b: ModelOf<Self>, item: ModelOf<Option<usize>>, a: ModelOf<Self>) -> Prop {
         true
     }
@@ -39,7 +41,7 @@ impl Iterator for Cursor {
     }
 
     fn next(&mut self) -> (item: Option<usize>)
-        needs(&())
+        needs(&(), &mut ())
         gives(@(unfold!(Self::step(self, item, final!(self)))))
     {
         if self.lo >= self.hi {
@@ -52,7 +54,7 @@ impl Iterator for Cursor {
 }
 
 impl Back for Cursor {
-    fn next_back(&mut self) -> Option<usize> needs(&()) {
+    fn next_back(&mut self) -> Option<usize> needs(&(), &mut ()) {
         if self.lo >= self.hi {
             return None;
         }

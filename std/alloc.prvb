@@ -68,7 +68,14 @@ impl<a: Loc, n: Nat> Raw<a, n> {
 
 // An allocator (`mem.alloc.trait`). It is `Fungible`: two values of one
 // allocator type never exist together, so `needs(&mut A)` finds the one.
-pub trait Allocator: Fungible {
+pub trait Allocator: ?Send + Fungible {
+    // What its methods use beside the allocator itself and `Heap`: another
+    // allocator that it asks for memory and doesn't own, or what it takes to
+    // wait for a lock (`mem.alloc.needs`).
+    type Needs: ?Discard + ?Send + Fungible;
+
+    type NeedsMut: ?Discard + ?Send + Fungible;
+
     // the identity every block this allocator hands out records
     logic fn id() -> Issuer;
 
@@ -82,11 +89,11 @@ pub trait Allocator: Fungible {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     // gives a block back to the allocator that handed it out
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // The C library's allocator (`mem.alloc.malloc`). A call without one in
@@ -104,6 +111,10 @@ impl Fungible for Malloc {
 }
 
 impl Allocator for Malloc {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
@@ -114,10 +125,10 @@ impl Allocator for Malloc {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()));
 }
 
 // An allocator that never has memory. An arena over it lends the page it was
@@ -129,6 +140,10 @@ impl Fungible for NoPages {
 }
 
 impl Allocator for NoPages {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer;
 
     fn alloc(&mut self, size: usize, align: usize) -> Option<
@@ -139,8 +154,8 @@ impl Allocator for NoPages {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)));
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)));
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()));
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()));
 }

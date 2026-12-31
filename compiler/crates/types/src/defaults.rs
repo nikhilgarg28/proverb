@@ -7,7 +7,7 @@
 use crate::check::int_value;
 use crate::codes;
 use crate::items::{
-    Generic, GenericKind, Lower, Reader, Sigs, TraitApplication, last_segment, self_generic,
+    Generic, GenericKind, Lower, Reader, Sigs, SomeAt, TraitApplication, last_segment, self_generic,
 };
 use crate::queries::{RequirementFailure, default_requirements};
 use crate::revise::Row;
@@ -54,7 +54,7 @@ fn declarations<'s>(reader: &Reader<'_>, sigs: &'s Sigs, self_param: Ty) -> Vec<
         if !defaults(&tr.generics) {
             continue;
         }
-        let mut generics = vec![self_generic()];
+        let mut generics = vec![self_generic(tr.local)];
         generics.extend(tr.generics.iter().cloned());
         declarations.push(Declaration {
             row: Row::Trait(id),
@@ -156,6 +156,7 @@ pub(crate) fn lower(reader: &Reader<'_>, sigs: &mut Sigs) {
             short_queries: vec![],
             filled: None,
             equalities: Vec::new(),
+            some: SomeAt::No,
         };
         let node = reader.node(file, node);
         let ty = if kind == GenericKind::Const {
@@ -254,6 +255,7 @@ fn default_error(
             let requirement = match failure {
                 RequirementFailure::Copy(_) => "Copy".to_string(),
                 RequirementFailure::Discard(_) => "Discard".to_string(),
+                RequirementFailure::Send(_) => "Send".to_string(),
                 RequirementFailure::Endless(i) => {
                     let name = &reader.resolved().world.item(goals[i].interface).name;
                     let written = format!("`{written}: {name}`");
@@ -292,7 +294,8 @@ fn default_error(
     }
 }
 
-fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
+/// Whether a type mentions the generic parameter `i`.
+pub(crate) fn mentions(types: &Types<'_>, t: Ty, i: u32) -> bool {
     match types.kind(t) {
         Kind::Param(j) => j == i,
         Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {

@@ -1,3 +1,4 @@
+use proverb_codegen::c_call::Convention;
 use std::path::PathBuf;
 
 pub const HELP: &str = "\
@@ -11,16 +12,24 @@ A <path> to a .prvb file is a single-file package: its manifest is the
 file's `---proverb` frontmatter, and its lock and build output are kept in
 the per-user cache (PROVERB_CACHE_DIR, or the platform's cache directory).
 
-Results of checking each item are kept in target/ within a size budget:
+Results are also kept in target/ for later, within a size budget:
 PROVERB_CACHE_BUDGET (bytes, or with a K, M or G suffix; default 2G).
-Over it, the least recently used results are removed.
+Over it, the least recently used ones are removed.
 
   --profile dev|release       optimization profile (default: dev)
-  --backend cranelift|llvm|c   Linux x86-64: dev uses Cranelift, release LLVM O3;
+  --cache | --no-cache        go on from what earlier commands left in memory and in
+                              target/, or do everything again but the standard library
+                              (default: --cache for dev, --no-cache for release)
+  --jit | --aot               run: compile into memory, or write an executable first
+                              (default: --jit for dev on Linux x86-64, else --aot)
+  --backend cranelift|llvm|c   dev uses Cranelift, release LLVM O3, on Linux on
+                              x86-64 and 64-bit ARM and on macOS on Apple silicon;
                               other hosts default to C
-  --target-cpu <cpu>          processors an LLVM build may run on: x86-64 (default),
-                              x86-64-v2, x86-64-v3, x86-64-v4, or native (this one);
-                              also sets cfg(target_feature = ..), so check takes it
+  --target-cpu <cpu>          processors an LLVM build may run on: x86-64, x86-64-v2,
+                              x86-64-v3, x86-64-v4, generic (64-bit ARM), apple-m1, or
+                              native (this one); the default is the oldest that the
+                              system runs on; also sets cfg(target_feature = ..), so
+                              check takes it
   --emit <kind>               exe (default), obj, c, header, clif, or llvm-ir;
                               all except exe are libraries with no host launcher
   -o, --output <path>          output file (default: target/<profile>/<name>[suffix])
@@ -65,6 +74,8 @@ pub enum Mode {
     Build,
     Check,
     Run,
+    /// Checks targets as `Check` does, and builds those with tests.
+    Test,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Backend {
@@ -138,6 +149,10 @@ pub struct Options {
     pub default_features: bool,
     pub test_build: bool,
     pub release: bool,
+    /// Go on from what earlier commands left, and leave this one's results.
+    pub cache: bool,
+    /// Compile what this command runs into memory.
+    pub jit: bool,
     pub backend: Backend,
     /// Only an LLVM build takes one; the default is every x86-64 processor.
     pub target_cpu: Option<proverb_backend_llvm::TargetCpu>,
@@ -160,8 +175,20 @@ pub struct Options {
     /// Every reused per-item result is computed again and compared
     /// (RFC 0056).
     pub verify_incremental: bool,
+    /// Nobody asked yet: get ready for this command, and leave out what
+    /// others would see of it.
+    pub ahead: bool,
 }
 impl Options {
+    /// Whether what earlier commands left is of no use.
+    pub fn afresh(&self) -> bool {
+        !self.cache
+            || self.core
+            || self.types
+            || self.standard.is_some()
+            || self.trust_report.is_some()
+    }
+
     pub fn parse(mode: Mode, raw: &[String]) -> Result<Self, String> {
         let mut args = Vec::new();
         for a in raw {
@@ -195,6 +222,8 @@ impl Options {
             default_features: true,
             test_build: false,
             release: false,
+            cache: true,
+            jit: false,
             backend: Backend::C,
             target_cpu: None,
             emit: Emit::Exe,
@@ -212,8 +241,9 @@ impl Options {
             json: false,
             deny_warnings: false,
             verify_incremental: false,
+            ahead: false,
         };
-        let mut backend = None;
+        let (mut backend, mut cache, mut jit) = (None, None, None);
         let mut i = 0;
         while i < args.len() {
             let a = &args[i];
@@ -260,6 +290,10 @@ impl Options {
                         s => return Err(format!("unknown profile {s:?}; use dev or release")),
                     }
                 }
+                "--cache" => cache = Some(true),
+                "--no-cache" => cache = Some(false),
+                "--jit" => jit = Some(true),
+                "--aot" => jit = Some(false),
                 "--target-cpu" => result.target_cpu = Some(value()?.parse()?),
                 "--backend" => {
                     backend = Some(match value()? {
@@ -393,17 +427,38 @@ impl Options {
         if mode != Mode::Check && (result.executable_check || result.types) {
             return Err("--executable and --types belong to check".into());
         }
+        result.cache = cache.unwrap_or(!result.release);
+        if jit.is_some() && !matches!(mode, Mode::Run | Mode::Test) {
+            return Err(
+                "--jit and --aot belong to run and test; build always writes a file".into(),
+            );
+        }
+        // Compiling into memory takes the backend that is quickest to compile.
+        let possible = cfg!(jit)
+            && matches!(mode, Mode::Run | Mode::Test)
+            && backend.is_none_or(|backend| backend == Backend::Cranelift);
+        result.jit = match jit {
+            Some(true) if !cfg!(jit) => {
+                return Err("--jit needs Linux on x86-64 or ARM, or macOS on ARM".into());
+            }
+            Some(true) if !possible => {
+                return Err(
+                    "--jit compiles with Cranelift; leave out --backend and --toolchain".into(),
+                );
+            }
+            Some(jit) => jit,
+            None => possible && !result.release,
+        };
+        if result.jit {
+            backend = Some(Backend::Cranelift);
+        }
         result.backend = backend.unwrap_or(match result.emit {
             Emit::C | Emit::Header => Backend::C,
             Emit::Clif => Backend::Cranelift,
             Emit::LlvmIr => Backend::Llvm,
-            _ if result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
-                Backend::Llvm
-            }
-            _ if !result.release && cfg!(all(target_os = "linux", target_arch = "x86_64")) => {
-                Backend::Cranelift
-            }
-            _ => Backend::C,
+            _ if Convention::host().is_none() => Backend::C,
+            _ if result.release => Backend::Llvm,
+            _ => Backend::Cranelift,
         });
         if let Some(cpu) = result.target_cpu {
             let llvm = result.emit != Emit::Header && result.backend == Backend::Llvm;
@@ -441,7 +496,7 @@ impl Options {
                 "a program for `{target}` cannot run here, on `{host}`; check it or build it instead"
             ));
         }
-        if mode == Mode::Check || matches!(self.emit, Emit::C | Emit::Header) {
+        if matches!(mode, Mode::Check | Mode::Test) || matches!(self.emit, Emit::C | Emit::Header) {
             return Ok(());
         }
         if self.backend != Backend::C {
@@ -484,6 +539,10 @@ impl Options {
         } else {
             Passes::One
         }
+    }
+    /// Whether nothing of this target is built.
+    pub fn only_checks(&self) -> bool {
+        matches!(self.mode, Mode::Check | Mode::Test) && !self.test_build
     }
     pub fn needs_entry(&self) -> bool {
         self.mode == Mode::Run

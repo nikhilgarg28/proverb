@@ -33,35 +33,42 @@ pub(super) type Row = (Table, usize);
 
 /// Every name in the text and the terms of the rows of a program. A name
 /// that a local variable has too only makes more rows look related.
+///
+/// Each row is in one part. The parts share nothing, so that they can be
+/// filled side by side.
+pub(super) struct Naming(pub Vec<Part>);
+
+/// The names in some of the rows, by numbers of its own.
 #[derive(Default)]
-pub(super) struct Naming {
-    numbers: FxMap<Box<str>, u32>,
+pub(super) struct Part {
+    pub numbers: Numbers,
     /// the rows that hold each name
     rows: Vec<FxSet<Row>>,
     /// the names in each row
     names: FxMap<Row, Box<[u32]>>,
 }
 
-/// The names in one row. A constant of a block, like a constructor or a
+/// Numbers for names. A constant of a block, like a constructor or a
 /// recursor, also counts as its type, and a model's as the modeled type:
 /// each is named `T.x`.
-struct Names<'m> {
-    numbers: &'m mut FxMap<Box<str>, u32>,
-    found: FxSet<u32>,
-}
+#[derive(Default)]
+pub(super) struct Numbers(FxMap<Box<str>, u32>);
 
-impl Names<'_> {
-    fn add(&mut self, name: &str) {
+impl Numbers {
+    fn number(&mut self, name: &str) -> u32 {
+        let next = self.0.len() as u32;
+        match self.0.get(name) {
+            Some(&number) => number,
+            None => *self.0.entry(name.into()).or_insert(next),
+        }
+    }
+
+    fn add(&mut self, name: &str, found: &mut FxSet<u32>) {
         let mut end = name.len();
         loop {
             let part = &name[..end];
-            let next = self.numbers.len() as u32;
-            let number = match self.numbers.get(part) {
-                Some(&number) => number,
-                None => *self.numbers.entry(part.into()).or_insert(next),
-            };
             // the shorter ones went in with it
-            if !self.found.insert(number) {
+            if !found.insert(self.number(part)) {
                 return;
             }
             match part.rfind('.') {
@@ -70,40 +77,40 @@ impl Names<'_> {
             }
         }
     }
-}
 
-impl Naming {
-    /// Note what the row `at` holds now, with the `proofs` found for it.
-    /// The nodes at the first `library` places of the store hold no name of
-    /// the program's own.
-    pub fn set<'t>(
+    /// The names in a row, with the `proofs` found for it. The nodes at the
+    /// first `library` places of the store hold no name of the program's own.
+    pub fn read<'t>(
         &mut self,
         st: &mut Store,
         library: u32,
-        at: Row,
         row: &impl Serialize,
         proofs: impl Iterator<Item = &'t Tm>,
-    ) {
-        self.remove(at);
-        let mut names = Names {
-            numbers: &mut self.numbers,
-            found: FxSet::default(),
-        };
+    ) -> Box<[u32]> {
+        let mut found = FxSet::default();
         let mut written = Written {
-            text: &mut |text| names.add(text),
+            text: &mut |text| self.add(text, &mut found),
             ids: proofs.map(|t| t.0).collect(),
             id: false,
         };
+        // A tree is put into the store to be written as an id.
         with_ids(st, || row.serialize(&mut written)).expect("rows can be written");
         let ids = written.ids;
         let mut seen = FxSet::default();
         for id in ids {
             let own = |id: Id| id.place().is_none_or(|place| place >= library);
             let mut enter = |id: Id| own(id) && seen.insert(id);
-            st.names_in(id, &mut enter, &mut |name| names.add(name));
+            st.names_in(id, &mut enter, &mut |name| self.add(name, &mut found));
         }
-        let found: Box<[u32]> = names.found.into_iter().collect();
-        self.rows.resize_with(self.numbers.len(), FxSet::default);
+        found.into_iter().collect()
+    }
+}
+
+impl Part {
+    /// Note the names that the row `at` holds now.
+    pub fn set(&mut self, at: Row, found: Box<[u32]>) {
+        self.remove(at);
+        self.rows.resize_with(self.numbers.0.len(), FxSet::default);
         for &name in &found {
             self.rows[name as usize].insert(at);
         }
@@ -117,10 +124,25 @@ impl Naming {
     }
 
     /// The rows that hold a name.
-    pub fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
-        let number = self.numbers.get(name);
+    fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
+        let number = self.numbers.0.get(name);
         let rows = number.map(|&number| &self.rows[number as usize]);
         rows.into_iter().flatten().copied()
+    }
+}
+
+impl Naming {
+    /// The part that a row is in, or the one that a new row goes to.
+    pub fn part(&mut self, at: Row) -> &mut Part {
+        let parts = &self.0;
+        let last = parts.len() - 1;
+        let its = parts.iter().position(|part| part.names.contains_key(&at));
+        &mut self.0[its.unwrap_or(last)]
+    }
+
+    /// The rows that hold a name.
+    pub fn holding(&self, name: &str) -> impl Iterator<Item = Row> {
+        self.0.iter().flat_map(move |part| part.holding(name))
     }
 
     /// The rows that lead to one of `names`, and those names with the ones
@@ -152,25 +174,31 @@ impl Naming {
     #[cfg(debug_assertions)]
     pub fn assert_same(&self, other: &Self) {
         let texts = |m: &Self| {
-            let mut texts = vec![""; m.numbers.len()];
-            for (text, &number) in &m.numbers {
-                texts[number as usize] = text;
+            let mut all = std::collections::BTreeMap::new();
+            for part in &m.0 {
+                let mut texts = vec![""; part.numbers.0.len()];
+                for (text, &number) in &part.numbers.0 {
+                    texts[number as usize] = text;
+                }
+                for (&row, names) in &part.names {
+                    let text = |&n: &u32| Box::<str>::from(texts[n as usize]);
+                    let mut names: Vec<_> = names.iter().map(text).collect();
+                    names.sort_unstable();
+                    assert!(all.insert(row, names).is_none(), "{row:?} in two parts");
+                }
             }
-            let rows = m.names.iter().map(|(&row, names)| {
-                let mut names: Vec<_> = names.iter().map(|&n| texts[n as usize].into()).collect();
-                names.sort_unstable();
-                (row, names)
-            });
-            rows.collect::<std::collections::BTreeMap<_, Vec<Box<str>>>>()
+            all
         };
         let (a, b) = (texts(self), texts(other));
         for (row, names) in &a {
             assert_eq!(Some(names), b.get(row), "the names in {row:?}");
         }
         assert_eq!(a.len(), b.len(), "the rows with names");
-        for (number, rows) in self.rows.iter().enumerate() {
-            for row in rows {
-                assert!(self.names[row].contains(&(number as u32)));
+        for part in &self.0 {
+            for (number, rows) in part.rows.iter().enumerate() {
+                for row in rows {
+                    assert!(part.names[row].contains(&(number as u32)));
+                }
             }
         }
     }
@@ -192,9 +220,10 @@ pub(super) fn found_by<'p>(
                 out.push(name);
                 args.iter().for_each(|t| named(t, out));
             }
-            Ty::Ptr { target: t } | Ty::Array { elem: t, .. } | Ty::Slice { elem: t } => {
-                named(t, out)
-            }
+            Ty::Ptr { target: t }
+            | Ty::Static { target: t }
+            | Ty::Array { elem: t, .. }
+            | Ty::Slice { elem: t } => named(t, out),
             Ty::Tuple { elems, .. } => elems.iter().for_each(|t| named(t, out)),
             // What stands in another type can be equal to more than itself.
             _ => {}

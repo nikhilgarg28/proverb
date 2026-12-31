@@ -3,7 +3,7 @@
 //! hold the two side by side.
 
 use super::kernel::{Inst, lookup};
-use super::{LogicalTy, Mode, Target, Tm, Ty};
+use super::{LogicalTy, Mode, Name, Target, Tm, Ty};
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
@@ -36,6 +36,20 @@ impl<T> Deref for Shared<T> {
     type Target = Vec<T>;
     fn deref(&self) -> &Vec<T> {
         &self.0
+    }
+}
+
+impl<T: Clone> Shared<T> {
+    /// Add `items` at the end. A copy that this needs has room for them, so
+    /// that a long list is not moved right after it was copied.
+    pub fn extend(&mut self, items: impl IntoIterator<Item = T>) {
+        let items = items.into_iter();
+        if Rc::get_mut(&mut self.0).is_none() {
+            let mut own = Vec::with_capacity(self.0.len() + items.size_hint().0);
+            own.extend_from_slice(&self.0);
+            self.0 = Rc::new(own);
+        }
+        self.deref_mut().extend(items);
     }
 }
 
@@ -339,10 +353,10 @@ pub struct State {
     /// The names bound by the enclosing `open`s, type and logical, each
     /// with the trait value type of the place it was opened from
     /// (`core.any.open`).
-    pub opened: Shared<(String, Ty)>,
+    pub opened: Shared<(Name, Ty)>,
     /// The function's type and const parameters not bounded `Closed`, and
     /// the logical variables declared `Closed` (`core.any.witness`).
-    pub open_params: Shared<String>,
+    pub open_params: Shared<Name>,
     pub closed_vars: Shared<String>,
 }
 
@@ -379,15 +393,16 @@ impl State {
     /// The open names (`core.any.witness`): a type or const parameter not
     /// bounded `Closed`, a name bound by an enclosing `open`, or a logical
     /// variable not declared `Closed`.
-    pub fn open_names(&self) -> impl Iterator<Item = &String> {
+    pub fn open_names(&self) -> impl Iterator<Item = &str> {
         self.open_params
             .iter()
-            .chain(self.opened.iter().map(|e| &e.0))
+            .map(|x| &**x)
+            .chain(self.opened.iter().map(|e| &*e.0))
             .chain(
                 self.logic
                     .iter()
-                    .map(|e| &e.0)
-                    .filter(|x| !self.closed_vars.contains(x)),
+                    .filter(|e| !self.closed_vars.contains(&e.0))
+                    .map(|e| &*e.0),
             )
     }
 

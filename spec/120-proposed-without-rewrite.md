@@ -2,9 +2,10 @@
 
 **Every rule in this chapter is from
 [RFC 0120](../design/rfcs/0120-remove-rewrite.md), which the owner accepted on
-2026-12-24. None is implemented yet.** When they are, these rules join chapters 5
-and 30, and the amendments at the end are made. The choices behind them are on
-[retire-rewrite](../issues/retire-rewrite.md).
+2026-12-24. All of it is implemented.** The rules `logic.rewrite`, `logic.rewrite.by`,
+`logic.rewrite.compare` and `logic.rewrite.limits` of chapter 5 no longer apply, and
+the amendments at the end hold where an older chapter says otherwise. The choices
+behind them are on [retire-rewrite](../issues/retire-rewrite.md).
 
 r[logic.eq.replace]
 Where `a === b` is known, `b` is put for `a` by asking for it, at the proof or the
@@ -20,8 +21,7 @@ value that needs it:
 - **In the type of a value**, by `t by h` (`logic.transport`).
 - **In a proof written out**, by a lemma such as `trans` or `subst` (`logic.eq.use`).
 
-What a hole does with an equation by itself is in `logic.hole.goal` and
-`logic.hole.fact`, and what a call does when it infers an argument is in
+What a hole does with an equation by itself is in `logic.hole.equal` (RFC 0201), and what a call does when it infers an argument is in
 `logic.call.infer.agree`. No statement replaces equals from its place to the end of its
 block. What several proofs need is proved once and kept as a fact.
 
@@ -41,7 +41,7 @@ logic fn moved(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(b))) -> @(p
 }
 
 logic fn carried(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(a))) -> @(p(b)) {
-    subst(e, p, h)                                 // or `g.search(names!())`: `a` is in the fact `h`
+    subst(e, p, h)                                 // or `_` (`logic.hole.equal`)
 }
 
 fn smaller(xs: [u32; 4], ys: [u32; 4], i: usize) -> u32 needs(@(within(i))) {
@@ -76,8 +76,8 @@ so is what RFC 0101 says of `logic.rewrite.by`.
 `===` or `<==>` and nothing else" becomes "it is the only relation that permits
 substitution (`logic.eq.replace`)".
 
-`logic.eq.use`: the last sentence, "Rewriting is asked for with `rewrite`
-(logic.rewrite)", becomes "Replacing equals anywhere else is asked for
+`logic.eq.use`: "Rewriting is asked for with `rewrite`
+(logic.rewrite)" becomes "Replacing equals anywhere else is asked for
 (`logic.eq.replace`)".
 
 `logic.transport`: "`h` proves `a == b`" becomes "`h` proves `a === b`". At a type
@@ -101,11 +101,6 @@ parentheses".
 
 `logic.strategy.goal`: "An active `rewrite` changes the proposition and not the
 facts" goes.
-
-`logic.hole.goal`: "needs a `rewrite` or `g.substitute()`" becomes "needs
-`g.substitute()`", and "`x === y` does not, and `rewrite` and the steps of
-`logic.strategy.steps` do" becomes "`x === y` does not, and the steps of
-`logic.strategy.steps` do".
 
 `logic.fn.opaque`: "using that proof follows the existing explicit equality and
 rewrite rules" becomes "using that proof follows `logic.eq.replace`".

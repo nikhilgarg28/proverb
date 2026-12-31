@@ -53,11 +53,11 @@ pub const USIZE_MAX: usize = 18446744073709551615usize;
 // A bounded logical list describes the contents of a slice. Constructing
 // the snapshot gives no permission to access a place in memory.
 #[attr(Lang { item: "slice.of_snapshots" })]
-pub logic fn slice_of<T: ?Discard>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> Snap<
+pub logic fn slice_of<T: ?Discard + ?Send>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> Snap<
     [T],
 >;
 
-pub logic fn slice_of_list<T: ?Discard>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> @(
+pub logic fn slice_of_list<T: ?Discard + ?Send>(xs: List<Snap<T>>, bound: @(length(xs) <= USIZE_MAX)) -> @(
     snapshots<T>(slice_of<T>(xs, bound)) === xs
 ) {
     _
@@ -70,32 +70,34 @@ pub logic fn slice_of_list<T: ?Discard>(xs: List<Snap<T>>, bound: @(length(xs) <
 // a type parameter are unknown. Of any layout the alignment is a power of
 // two and divides the size (`layout_align_pow`, `layout_size_mul`).
 #[attr(Lang { item: "layout.size" })]
-pub logic fn layout_size<T: ?Discard>() -> Nat;
+pub logic fn layout_size<T: ?Discard + ?Send>() -> Nat;
 
 #[attr(Lang { item: "layout.align" })]
-pub logic fn layout_align<T: ?Discard>() -> Nat;
+pub logic fn layout_align<T: ?Discard + ?Send>() -> Nat;
 
 // The whole value and each of its parts fit the target's size limit.
 // An oversized part has size zero in a proof, even in an empty array.
 #[attr(Lang { item: "layout.fits" })]
-pub logic fn layout_fits<T: ?Discard>() -> Prop;
+pub logic fn layout_fits<T: ?Discard + ?Send>() -> Prop;
 
 // The exponent of `T`'s alignment, and its size in units of its alignment:
 // the kernel's `Layout.log` and `Layout.count`, of which `layout_align`
 // and `layout_size` are made.
 #[attr(Lang { item: "layout.log" })]
-pub logic fn layout_log<T: ?Discard>() -> Nat;
+pub logic fn layout_log<T: ?Discard + ?Send>() -> Nat;
 
 #[attr(Lang { item: "layout.count" })]
-pub logic fn layout_count<T: ?Discard>() -> Nat;
+pub logic fn layout_count<T: ?Discard + ?Send>() -> Nat;
 
 // `T`'s alignment is two to the power `layout_log<T>()`.
-pub logic fn layout_align_pow<T: ?Discard>() -> @(layout_align<T>() === pow(2, layout_log<T>())) {
+pub logic fn layout_align_pow<T: ?Discard + ?Send>() -> @(
+    layout_align<T>() === pow(2, layout_log<T>())
+) {
     _
 }
 
 // `T`'s size is a whole number of its alignments: the alignment divides it.
-pub logic fn layout_size_mul<T: ?Discard>() -> @(
+pub logic fn layout_size_mul<T: ?Discard + ?Send>() -> @(
     layout_size<T>() === layout_count<T>() * layout_align<T>()
 ) {
     prove!(layout_size<T>() === layout_count<T>() * layout_align<T>())
@@ -142,7 +144,7 @@ pub logic fn pow2_some(n: Nat, power: @(is_pow2(n))) -> @(0 < n) {
 }
 
 // `T`'s alignment is a power of two.
-pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())) {
+pub logic fn layout_align_is_pow2<T: ?Discard + ?Send>() -> @(is_pow2(layout_align<T>())) {
     let found = pow2_is_pow2(layout_log<T>());
     prove!(_) by |g: Goal| g.substitute().check()
 }
@@ -150,10 +152,10 @@ pub logic fn layout_align_is_pow2<T: ?Discard>() -> @(is_pow2(layout_align<T>())
 // The size and alignment of `T` on the target, in bytes: constants of the
 // target (`mach.value`), the machine's `size_of` and `align_of`.
 #[attr(Lang { item: "mem.size_of" })]
-pub fn size_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_size<T>()));
+pub fn size_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_size<T>()));
 
 #[attr(Lang { item: "mem.align_of" })]
-pub fn align_of<T: ?Discard>() -> (s: usize) gives(@(s === layout_align<T>()));
+pub fn align_of<T: ?Discard + ?Send>() -> (s: usize) gives(@(s === layout_align<T>()));
 
 // An address and a location are layer 0's and layer 1's (RFC 0082
 // `mach.model`).
@@ -172,7 +174,9 @@ pub struct Frac {
 #[attr(Lang { item: "mem.base" })]
 logic fn base(blk: Nat) -> Nat;
 
-impl<T: ?Discard> Ptr<T> {
+// A pointer's logical description (RFC 0082 `mach.model`): `p.loc`, with
+// `p.loc.addr() === p.addr()`.
+impl<T: ?Discard + ?Send> Ptr<T> {
     pub logic fn loc(self) -> Loc {
         ..
     }
@@ -190,7 +194,7 @@ impl<T: ?Discard> Ptr<T> {
     pub fn address(self) -> (n: usize) gives(@(n === self.addr()));
 }
 
-impl<T: ?Discard> Option<Ptr<T>> {
+impl<T: ?Discard + ?Send> Option<Ptr<T>> {
     #[attr(Lang { item: "mem.option_addr" })]
     pub logic fn addr(self) -> Nat {
         match self {
@@ -219,11 +223,11 @@ pub logic fn aligned(a: Loc, al: Nat) -> Prop {
 
 // The range-based add method lives in std::heap.
 // Its offset proof needs the bound and the stake of the borrowed run.
-impl<T: ?Discard> Ptr<T> {
+impl<T: ?Discard + ?Send> Ptr<T> {
     // A pointer cast preserves the whole logical location, including the
     // zero-size cell index. It neither accesses nor retags the allocation.
     #[attr(Lang { item: "mem.ptr_cast" })]
-    pub fn cast<U: ?Discard>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
+    pub fn cast<U: ?Discard + ?Send>(self) -> (q: Ptr<U>) gives(@(q.loc() === self.loc()));
 }
 
 use foundation::logical;
@@ -231,23 +235,23 @@ use foundation::logical;
 // A type parameter here is sized. At a call with unsized contents
 // the compiler uses the element stride and slice length (bytes.value).
 #[attr(Lang { item: "bytes.fits" })]
-pub logic fn fits<T: ?Discard>(n: Nat) -> Prop {
+pub logic fn fits<T: ?Discard + ?Send>(n: Nat) -> Prop {
     n === layout_size<T>()
 }
 
 #[attr(Lang { item: "bytes.value_size" })]
-pub logic fn value_size<T: ?Discard>(_x: Snap<T>) -> Nat {
+pub logic fn value_size<T: ?Discard + ?Send>(_x: Snap<T>) -> Nat {
     layout_size<T>()
 }
 
 // A change of element type has to preserve the live prefix and the
 // full capacity separately. This arithmetic fact grants no access.
-pub logic fn partition_fits<A: ?Discard, B: ?Discard>(n: Nat, c: Nat, m: Nat, d: Nat) -> Prop {
+pub logic fn partition_fits<A: ?Discard + ?Send, B: ?Discard + ?Send>(n: Nat, c: Nat, m: Nat, d: Nat) -> Prop {
     n <= c && m <= d && n * layout_size<A>() === m * layout_size<B>()
         && c * layout_size<A>() === d * layout_size<B>()
 }
 
-pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
+pub logic fn partition_by_counts<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     n: Nat,
     c: Nat,
     m: Nat,
@@ -262,7 +266,7 @@ pub logic fn partition_by_counts<A: ?Discard, B: ?Discard>(
 
 // A positive target stride lets us recover the second inequality.
 // At zero stride it has to come from independent count evidence.
-pub logic fn partition_by_extent<A: ?Discard, B: ?Discard>(
+pub logic fn partition_by_extent<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     n: Nat,
     c: Nat,
     m: Nat,
@@ -284,7 +288,7 @@ pub logic fn partition_by_extent<A: ?Discard, B: ?Discard>(
 
 // A structural change leaves every count alone, including when
 // the stride is zero. No division or nonempty hypothesis is needed.
-pub logic fn structural_partition<A: ?Discard, B: ?Discard>(
+pub logic fn structural_partition<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     c: Nat,
     layout: @(coerces<A, B>()),
 ) -> @(forall |n: Nat| n <= c ==> partition_fits<A, B>(n, c, n, c)) {
@@ -300,7 +304,7 @@ pub logic fn structural_partition<A: ?Discard, B: ?Discard>(
 // The byte extent of a borrowed slice fits the address space
 // (transmute.view). There is no such law for an arbitrary snapshot.
 #[attr(Lang { item: "mem.slice_bound" })]
-fn slice_bound<T: ?Discard>(s: &T)
+fn slice_bound<T: ?Discard + ?Send>(s: &T)
     gives(@(value_size<T>(snap!(s)) <= USIZE_MAX && 0 < layout_align<T>()));
 
 // The bytes of a field or element, in address order (`bytes.value`).
@@ -313,26 +317,26 @@ pub logic fn part(b: List<Snap<u8>>, i: Nat, n: Nat) -> List<Snap<u8>> {
 // snapshot types. The public relations package the laws that a match
 // supplies, so each projection can be checked in ordinary logic.
 #[attr(Lang { item: "parts.coerces" })]
-logic fn matched<A: ?Discard, B: ?Discard>() -> Prop;
+logic fn matched<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop;
 
 #[attr(Lang { item: "parts.takes" })]
-pub logic fn takes<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop;
+pub logic fn takes<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<A>) -> Prop;
 
 #[attr(Lang { item: "parts.returns" })]
-pub logic fn returns<A: ?Discard, B: ?Discard>() -> Prop;
+pub logic fn returns<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop;
 
 #[attr(Lang { item: "parts.same" })]
-logic fn related<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop;
+logic fn related<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<A>, b: Snap<B>) -> Prop;
 
-logic fn image<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop {
+logic fn image<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<A>, b: Snap<B>) -> Prop {
     related<A, B>(a, b) && (forall |c: Snap<B>| related<A, B>(a, c) ==> b === c)
 }
 
-pub logic fn same_parts<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>) -> Prop {
+pub logic fn same_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<A>, b: Snap<B>) -> Prop {
     image<A, B>(a, b) && image<B, A>(b, a)
 }
 
-pub logic fn parts_back<A: ?Discard, B: ?Discard>(
+pub logic fn parts_back<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     b: Snap<B>,
     h: @(same_parts<A, B>(a, b)),
@@ -342,7 +346,7 @@ pub logic fn parts_back<A: ?Discard, B: ?Discard>(
 
 // A result authorizes equations only through this projection. The
 // converse would also have to establish both uniqueness conditions.
-logic fn parts_related<A: ?Discard, B: ?Discard>(
+logic fn parts_related<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     b: Snap<B>,
     h: @(same_parts<A, B>(a, b)),
@@ -350,7 +354,7 @@ logic fn parts_related<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.search(names!(same_parts, image))
 }
 
-pub logic fn parts_one<A: ?Discard, B: ?Discard>(
+pub logic fn parts_one<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     b: Snap<B>,
     c: Snap<B>,
@@ -363,7 +367,7 @@ pub logic fn parts_one<A: ?Discard, B: ?Discard>(
     one(c)(next)
 }
 
-logic fn each<A: ?Discard, B: ?Discard>() -> Prop {
+logic fn each<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop {
     (
         forall |a: Snap<[A]>|
             takes<[A], [B]>(a)
@@ -391,7 +395,7 @@ logic fn each<A: ?Discard, B: ?Discard>() -> Prop {
 
 // For a fitted pair the structural relation supplies both validity
 // and transport. The uniqueness proof comes from parts_one.
-logic fn structural_move<A: ?Discard, B: ?Discard>() -> Prop {
+logic fn structural_move<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop {
     forall |a: Snap<A>|
         layout_fits<A>()
             ==> layout_fits<B>()
@@ -407,11 +411,11 @@ logic fn structural_move<A: ?Discard, B: ?Discard>() -> Prop {
 
 // If every replacement can be converted back, the same holds for
 // every replacement reachable through an exclusive loan.
-logic fn structural_returns<A: ?Discard, B: ?Discard>() -> Prop {
+logic fn structural_returns<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop {
     (forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>()
 }
 
-pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
+pub logic fn coerces<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> Prop {
     matched<A, B>() && matched<B, A>()
         && (layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>())
         && each<A, B>()
@@ -422,17 +426,17 @@ pub logic fn coerces<A: ?Discard, B: ?Discard>() -> Prop {
         && structural_returns<B, A>()
 }
 
-pub logic fn coerces_layout<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(
+pub logic fn coerces_layout<A: ?Discard + ?Send, B: ?Discard + ?Send>(h: @(coerces<A, B>())) -> @(
     layout_size<A>() === layout_size<B>() && layout_align<A>() === layout_align<B>()
 ) {
     prove!(_) by |g: Goal| g.search(names!(coerces))
 }
 
-pub logic fn coerces_back<A: ?Discard, B: ?Discard>(h: @(coerces<A, B>())) -> @(coerces<B, A>()) {
+pub logic fn coerces_back<A: ?Discard + ?Send, B: ?Discard + ?Send>(h: @(coerces<A, B>())) -> @(coerces<B, A>()) {
     prove!(_) by |g: Goal| g.search(names!(coerces))
 }
 
-pub logic fn takes_each<A: ?Discard, B: ?Discard>(a: Snap<[A]>, h: @(coerces<A, B>())) -> @(
+pub logic fn takes_each<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<[A]>, h: @(coerces<A, B>())) -> @(
     takes<[A], [B]>(a)
         <==> forall |i: Nat|
             forall |ha: @(i < len(snapshots(a)))| takes<A, B>(get(snapshots(a), i) # (ha))
@@ -446,7 +450,7 @@ pub logic fn takes_each<A: ?Discard, B: ?Discard>(a: Snap<[A]>, h: @(coerces<A, 
     rule(a)
 }
 
-pub logic fn parts_each<A: ?Discard, B: ?Discard>(
+pub logic fn parts_each<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<[A]>,
     b: Snap<[B]>,
     h: @(coerces<A, B>()),
@@ -485,16 +489,16 @@ pub logic fn parts_each<A: ?Discard, B: ?Discard>(
     rule(a)(b)
 }
 
-pub trait Coerce {
-    fn coerce<B: ?Discard>(self) -> (b: B)
+pub trait Coerce: ?Send {
+    fn coerce<B: ?Discard + ?Send>(self) -> (b: B)
         needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
         gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
 
-    fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
+    fn coerce_ref<B: ?Discard + ?Send>(&self) -> (b: &B)
         needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))))
         gives(@(same_parts<Self, B>(snap!(self), snap!(b))));
 
-    fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
+    fn coerce_mut<B: ?Discard + ?Send>(&mut self) -> (b: &mut B)
         needs(@(coerces<Self, B>()), @(takes<Self, B>(snap!(self))), @(returns<Self, B>()))
         gives(
             @(same_parts<Self, B>(snap!(self), snap!(b))),
@@ -805,7 +809,7 @@ logic fn mismatch(fuel: Nat, x: Shape, y: Shape) -> Disagreement {
 
 // A consuming operation fixes the result predicate before the move.
 // Keep the witness inside Prop. Erasure never extracts a value from it.
-logic fn request<B: ?Discard>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
+logic fn request<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, post: Snap<B> -> Prop) -> Prop {
     exists |b: Snap<B>| accepts(b) && post(b) && (forall |c: Snap<B>| post(c) ==> b === c)
 }
 
@@ -845,7 +849,7 @@ pub logic fn select_key<X: Logical + Copy, K: Logical + Copy>(
 
 // An operation can name a postcondition weaker than equality to a
 // particular witness. Check transport and uniqueness independently.
-logic fn select_result<B: ?Discard>(
+logic fn select_result<B: ?Discard + ?Send>(
     accepts: Snap<B> -> Prop,
     post: Snap<B> -> Prop,
     transport: @(forall |b: Snap<B>| post(b) ==> accepts(b)),
@@ -862,13 +866,13 @@ logic fn select_result<B: ?Discard>(
     }
 }
 
-logic fn request_exact<B: ?Discard>(accepts: Snap<B> -> Prop, y: Snap<B>, h: @(accepts(y))) -> @(
+logic fn request_exact<B: ?Discard + ?Send>(accepts: Snap<B> -> Prop, y: Snap<B>, h: @(accepts(y))) -> @(
     exists |b: Snap<B>| accepts(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)
 ) {
     Exists::Witness(y) @ _
 }
 
-logic fn request_parts<A: ?Discard, B: ?Discard>(
+logic fn request_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     accepts: Snap<B> -> Prop,
     transport: @(forall |b: Snap<B>| same_parts<A, B>(a, b) ==> accepts(b)),
@@ -889,7 +893,7 @@ logic fn request_parts<A: ?Discard, B: ?Discard>(
     )
 }
 
-logic fn request_bytes<B: ?Discard + TryFromBytes>(
+logic fn request_bytes<B: ?Discard + ?Send + TryFromBytes>(
     bytes: List<Snap<u8>>,
     accepts: Snap<B> -> Prop,
     transport: @(forall |b: Snap<B>| B::reads(bytes, b) ==> accepts(b)),
@@ -913,12 +917,12 @@ logic fn request_bytes<B: ?Discard + TryFromBytes>(
 // This relation has no defining equation. Only the caller can supply
 // authority to open both records, or a previously checked theorem.
 #[attr(Lang { item: "parts.reinterprets" })]
-pub logic fn reinterprets<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>) -> Prop;
+pub logic fn reinterprets<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: Snap<A>, y: Snap<B>) -> Prop;
 
 // Only a built move supplies both layout guards. The selector and
 // its existence and uniqueness proof are entirely logical.
 #[attr(Lang { item: "mem.coerce" })]
-fn move_image<A: ?Discard, B: ?Discard>(a: A, post: Snap<B> -> Prop) -> (b: B)
+fn move_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: A, post: Snap<B> -> Prop) -> (b: B)
     needs(
         cert: @(
             layout_fits<A>()
@@ -928,7 +932,7 @@ fn move_image<A: ?Discard, B: ?Discard>(a: A, post: Snap<B> -> Prop) -> (b: B)
     )
     gives(@(post(snap!(b))));
 
-logic fn exact_certificate<A: ?Discard, B: ?Discard>(
+logic fn exact_certificate<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     y: Snap<B>,
     h: @(reinterprets<A, B>(a, y)),
@@ -944,7 +948,7 @@ logic fn exact_certificate<A: ?Discard, B: ?Discard>(
     )
 }
 
-logic fn parts_certificate<A: ?Discard, B: ?Discard>(
+logic fn parts_certificate<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     layout: @(coerces<A, B>()),
     valid: @(takes<A, B>(a)),
@@ -977,7 +981,7 @@ logic fn parts_certificate<A: ?Discard, B: ?Discard>(
 
 // An initialized owner slot has the same selection obligation as
 // a by-value move. Empty slots have no snapshot to select.
-pub logic fn structural_reading<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop {
+pub logic fn structural_reading<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: Snap<A>) -> Prop {
     layout_fits<A>()
         ==> layout_fits<B>()
             ==> request<B>(
@@ -986,7 +990,7 @@ pub logic fn structural_reading<A: ?Discard, B: ?Discard>(a: Snap<A>) -> Prop {
             )
 }
 
-pub logic fn select_parts<A: ?Discard, B: ?Discard>(
+pub logic fn select_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     layout: @(coerces<A, B>()),
     valid: @(takes<A, B>(a)),
@@ -995,7 +999,7 @@ pub logic fn select_parts<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.open(names!(structural_reading)).check()
 }
 
-pub fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
+pub fn reinterpret<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: A, y: Snap<B>) -> (z: B)
     needs(h: @(reinterprets<A, B>(snap!(x), y)))
     gives(@(snap!(z) === y))
 {
@@ -1006,7 +1010,7 @@ pub fn reinterpret<A: ?Discard, B: ?Discard>(x: A, y: Snap<B>) -> (z: B)
 // The original shared loan remains the source of every read. The
 // selector and its proof carry no permission to retag a cell.
 #[attr(Lang { item: "mem.coerce_ref" })]
-fn project_image<A: ?Discard, B: ?Discard>(a: &A, post: Snap<B> -> Prop) -> (b: &B)
+fn project_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: &A, post: Snap<B> -> Prop) -> (b: &B)
     needs(
         @(layout_align<B>() <= layout_align<A>()),
         @(
@@ -1017,7 +1021,7 @@ fn project_image<A: ?Discard, B: ?Discard>(a: &A, post: Snap<B> -> Prop) -> (b: 
     )
     gives(@(post(snap!(b))));
 
-pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
+pub fn view_as<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: &A, y: Snap<B>) -> (b: &B)
     needs(
         h: @(reinterprets<A, B>(snap!(x), y)),
         aligned_target: @(layout_align<B>() <= layout_align<A>()),
@@ -1031,7 +1035,7 @@ pub fn view_as<A: ?Discard, B: ?Discard>(x: &A, y: Snap<B>) -> (b: &B)
 
 // A reversible presentation uses the source snapshot as its key.
 // A proof of the round trips alone says nothing about the layout.
-logic fn key_certificate<A: ?Discard, B: ?Discard>(
+logic fn key_certificate<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<A>,
     build: Snap<A> -> Snap<B>,
     key: Snap<B> -> Snap<A>,
@@ -1056,7 +1060,7 @@ logic fn key_certificate<A: ?Discard, B: ?Discard>(
         by |g: Goal| g.open(names!(request)).check()
 }
 
-pub fn coerce_with<A: ?Discard, B: ?Discard>(
+pub fn coerce_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: A,
     build: Snap<A> -> Snap<B>,
     key: Snap<B> -> Snap<A>,
@@ -1078,7 +1082,7 @@ pub fn coerce_with<A: ?Discard, B: ?Discard>(
     y
 }
 
-pub fn coerce_ref_with<A: ?Discard, B: ?Discard>(
+pub fn coerce_ref_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: &A,
     build: Snap<A> -> Snap<B>,
     key: Snap<B> -> Snap<A>,
@@ -1102,7 +1106,7 @@ pub fn coerce_ref_with<A: ?Discard, B: ?Discard>(
 }
 
 #[attr(Erase)]
-fn replacement_images<X: ?Discard, A: ?Discard, B: ?Discard>(
+fn replacement_images<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send>(
     get: Snap<X> -> Snap<A>,
     put: Snap<X> -> Snap<B>,
 )
@@ -1117,14 +1121,14 @@ fn replacement_images<X: ?Discard, A: ?Discard, B: ?Discard>(
 {}
 
 #[attr(Erase)]
-fn certify_image<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>)
+fn certify_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(x: Snap<A>, y: Snap<B>)
     needs(@(reinterprets<A, B>(x, y)))
     gives(@(reinterprets<A, B>(x, y)))
 {}
 
 // The two endpoints present a common key. The value proofs compose by
 // congruence. The images must also compose at the very same middle snapshot.
-pub fn coerce_via<A: ?Discard, B: ?Discard, K: ?Discard>(
+pub fn coerce_via<A: ?Discard + ?Send, B: ?Discard + ?Send, K: ?Discard + ?Send>(
     a: A,
     left: Snap<A> -> Snap<K>,
     build_left: Snap<K> -> Snap<A>,
@@ -1158,7 +1162,7 @@ pub fn coerce_via<A: ?Discard, B: ?Discard, K: ?Discard>(
     b
 }
 
-pub logic fn map_slice<A: ?Discard, B: ?Discard>(
+pub logic fn map_slice<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     bound: @(length(snapshots(x)) <= USIZE_MAX),
@@ -1169,7 +1173,7 @@ pub logic fn map_slice<A: ?Discard, B: ?Discard>(
     )
 }
 
-logic fn map_slice_at<A: ?Discard, B: ?Discard>(
+logic fn map_slice_at<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     bound: @(length(snapshots(x)) <= USIZE_MAX),
@@ -1211,7 +1215,7 @@ logic fn map_slice_at<A: ?Discard, B: ?Discard>(
     _
 }
 
-logic fn map_slice_images<A: ?Discard, B: ?Discard>(
+logic fn map_slice_images<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     bound: @(length(snapshots(x)) <= USIZE_MAX),
@@ -1253,7 +1257,7 @@ logic fn map_slice_images<A: ?Discard, B: ?Discard>(
 // checked image of each element is needed even for an empty input.
 // The view still checks the physical layout and borrows the original.
 #[attr(Erase)]
-pub fn slice_image<A: ?Discard, B: ?Discard>(
+pub fn slice_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     xs: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     y: Snap<[B]>,
@@ -1285,7 +1289,7 @@ pub fn slice_image<A: ?Discard, B: ?Discard>(
 
 // Establish the bound from a real loan before constructing its image.
 #[attr(Erase)]
-fn slice_limit<A: ?Discard>(x: Snap<[A]>)
+fn slice_limit<A: ?Discard + ?Send>(x: Snap<[A]>)
     needs(@(length(snapshots(x)) <= USIZE_MAX))
     gives(@(length(snapshots(x)) <= USIZE_MAX))
 {}
@@ -1293,7 +1297,7 @@ fn slice_limit<A: ?Discard>(x: Snap<[A]>)
 // A reversible element presentation is valid independently of the
 // current slice length. Both image proofs refer to the same pairing.
 #[attr(Erase)]
-pub fn slice_presentation<A: ?Discard, B: ?Discard>(
+pub fn slice_presentation<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: Snap<[A]>,
     f: Snap<A> -> Snap<B>,
     g: Snap<B> -> Snap<A>,
@@ -1361,7 +1365,7 @@ pub fn slice_presentation<A: ?Discard, B: ?Discard>(
 // Relate each index of the live result to the same index of the
 // original loan. The bounds can use different proof terms.
 #[attr(Erase)]
-fn slice_projections<A: ?Discard, B: ?Discard>(
+fn slice_projections<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     xs: Snap<[A]>,
     ys: Snap<[B]>,
     f: Snap<A> -> Snap<B>,
@@ -1404,7 +1408,7 @@ fn slice_projections<A: ?Discard, B: ?Discard>(
 
 // Transfer a proved observation of the selected snapshot to the loan.
 // The two directions still require separate image evidence.
-pub fn view_preserving<A: ?Discard, B: ?Discard>(
+pub fn view_preserving<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: &A,
     y: Snap<B>,
     before: Snap<A> -> Nat,
@@ -1424,7 +1428,7 @@ pub fn view_preserving<A: ?Discard, B: ?Discard>(
     b
 }
 
-logic fn reverse_request<A: ?Discard, B: ?Discard>(
+logic fn reverse_request<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     y: Snap<B>,
     found: @(
         request<A>(|x: Snap<A>| reinterprets<B, A>(y, x), |x: Snap<A>| same_parts<B, A>(y, x))
@@ -1458,7 +1462,7 @@ logic fn reverse_request<A: ?Discard, B: ?Discard>(
 // A reachable replacement has the same part count as the original
 // owner. The returns law gives takes in the reverse direction there.
 // Select the owner using the forward postcondition at both endpoints.
-logic fn restore_parts<A: ?Discard, B: ?Discard>(layout: @(coerces<A, B>())) -> @(
+logic fn restore_parts<A: ?Discard + ?Send, B: ?Discard + ?Send>(layout: @(coerces<A, B>())) -> @(
     forall |y: Snap<B>|
         layout_fits<B>()
             ==> layout_fits<A>()
@@ -1476,7 +1480,7 @@ logic fn restore_parts<A: ?Discard, B: ?Discard>(layout: @(coerces<A, B>())) -> 
 }
 
 // Structural edits use the part count fixed when the loan starts.
-logic fn parts_edit<A: ?Discard, B: ?Discard>(post: Snap<A> -> Snap<B> -> Prop) -> Prop {
+logic fn parts_edit<A: ?Discard + ?Send, B: ?Discard + ?Send>(post: Snap<A> -> Snap<B> -> Prop) -> Prop {
     coerces<A, B>() && returns<A, B>()
         && (forall |x: Snap<A>| forall |y: Snap<B>| post(x)(y) ==> same_parts<A, B>(x, y))
         && (
@@ -1494,7 +1498,7 @@ logic fn parts_edit<A: ?Discard, B: ?Discard>(post: Snap<A> -> Snap<B> -> Prop) 
 // Freeze the setter at the input. Its range is a closed domain for
 // this loan. Every replacement must have the same image in both
 // directions. Only the initial value has to be in the range.
-logic fn whole_edit<A: ?Discard, B: ?Discard>(
+logic fn whole_edit<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     post: Snap<A> -> Snap<B> -> Prop,
 ) -> Prop {
@@ -1514,7 +1518,7 @@ logic fn whole_edit<A: ?Discard, B: ?Discard>(
 }
 
 #[attr(Lang { item: "mem.coerce_mut" })]
-fn edit_image<A: ?Discard, B: ?Discard>(a: &mut A, post: Snap<A> -> Snap<B> -> Prop) -> (b: &mut B)
+fn edit_image<A: ?Discard + ?Send, B: ?Discard + ?Send>(a: &mut A, post: Snap<A> -> Snap<B> -> Prop) -> (b: &mut B)
     needs(
         @(parts_edit<A, B>(post) || whole_edit<A, B>(snap!(a), post)),
         @(
@@ -1525,7 +1529,7 @@ fn edit_image<A: ?Discard, B: ?Discard>(a: &mut A, post: Snap<A> -> Snap<B> -> P
     )
     gives(@(post(snap!(a))(snap!(b))), @(post(snap!(final!(a)))(snap!(final!(b)))));
 
-logic fn structural_edit<A: ?Discard, B: ?Discard>(
+logic fn structural_edit<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     layout: @(coerces<A, B>()),
     back: @(returns<A, B>()),
 ) -> @(parts_edit<A, B>(|a: Snap<A>| |b: Snap<B>| same_parts<A, B>(a, b))) {
@@ -1534,7 +1538,7 @@ logic fn structural_edit<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.open(names!(parts_edit)).check()
 }
 
-logic fn whole_lens<A: ?Discard, B: ?Discard>(
+logic fn whole_lens<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     start: Snap<B>,
     write: Snap<B> -> Snap<A>,
@@ -1557,7 +1561,7 @@ logic fn whole_lens<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.open(names!(whole_edit)).check()
 }
 
-logic fn whole_entry<A: ?Discard, B: ?Discard>(
+logic fn whole_entry<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     a: Snap<A>,
     start: Snap<B>,
     write: Snap<B> -> Snap<A>,
@@ -1581,7 +1585,7 @@ logic fn whole_entry<A: ?Discard, B: ?Discard>(
     prove!(_) by |g: Goal| g.open(names!(request)).check()
 }
 
-pub fn view_mut_from<A: ?Discard, B: ?Discard>(
+pub fn view_mut_from<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     owner: &mut A,
     start: Snap<B>,
     write: Snap<B> -> Snap<A>,
@@ -1608,7 +1612,7 @@ pub fn view_mut_from<A: ?Discard, B: ?Discard>(
         # (can, whole_entry<A, B>(a, start, write, first, one, front))
 }
 
-pub fn view_mut_with<A: ?Discard, B: ?Discard>(
+pub fn view_mut_with<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     owner: &mut A,
     read: Snap<A> -> Snap<B>,
     write: Snap<B> -> Snap<A>,
@@ -1635,7 +1639,7 @@ pub fn view_mut_with<A: ?Discard, B: ?Discard>(
 
 // Automatic record builders prove both round trips universally.
 // Specialize just the first one to the actual loan entry.
-pub fn view_mut_iso<A: ?Discard, B: ?Discard>(
+pub fn view_mut_iso<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     owner: &mut A,
     read: Snap<A> -> Snap<B>,
     write: Snap<B> -> Snap<A>,
@@ -1656,7 +1660,7 @@ pub fn view_mut_iso<A: ?Discard, B: ?Discard>(
     view_mut_with<A, B>(&mut owner, read, write) # (aligned, start, again, back, front)
 }
 
-logic fn parts_post<A: ?Discard, B: ?Discard>() -> @(
+logic fn parts_post<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> @(
     forall |x: Snap<A>| forall |y: Snap<B>| same_parts<A, B>(x, y) ==> same_parts<A, B>(x, y)
 ) {
     |x: Snap<A>| |y: Snap<B>| |h: @(same_parts<A, B>(x, y))| h
@@ -1665,7 +1669,7 @@ logic fn parts_post<A: ?Discard, B: ?Discard>() -> @(
 // For the structural lens the two directions of same_parts are
 // functional. Its certificate turns a proof for every replacement
 // into the restoration obligation of the exclusive loan.
-pub logic fn field_lens<A: ?Discard, B: ?Discard>() -> @(
+pub logic fn field_lens<A: ?Discard + ?Send, B: ?Discard + ?Send>() -> @(
     coerces<A, B>() ==> ((forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>())
 ) {
     |h: @(coerces<A, B>())| {
@@ -1674,7 +1678,7 @@ pub logic fn field_lens<A: ?Discard, B: ?Discard>() -> @(
     }
 }
 
-pub fn view_mut_as<A: ?Discard, B: ?Discard>(
+pub fn view_mut_as<A: ?Discard + ?Send, B: ?Discard + ?Send>(
     x: &mut A,
     lens: @(coerces<A, B>() ==> ((forall |b: Snap<B>| takes<B, A>(b)) ==> returns<A, B>())),
 ) -> (z: &mut B)
@@ -1692,8 +1696,8 @@ pub fn view_mut_as<A: ?Discard, B: ?Discard>(
     x.coerce_mut<B>() # (layout, valid, back)
 }
 
-derive impl<T: ?Discard> Coerce for T {
-    fn coerce<B: ?Discard>(self) -> (b: B)
+derive impl<T: ?Discard + ?Send> Coerce for T {
+    fn coerce<B: ?Discard + ?Send>(self) -> (b: B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
     {
@@ -1702,7 +1706,7 @@ derive impl<T: ?Discard> Coerce for T {
             # (parts_certificate<T, B>(a, layout, valid))
     }
 
-    fn coerce_ref<B: ?Discard>(&self) -> (b: &B)
+    fn coerce_ref<B: ?Discard + ?Send>(&self) -> (b: &B)
         needs(layout: @(coerces<T, B>()), valid: @(takes<T, B>(snap!(self))))
         gives(@(same_parts<T, B>(snap!(self), snap!(b))))
     {
@@ -1712,7 +1716,7 @@ derive impl<T: ?Discard> Coerce for T {
             # (_, parts_certificate<T, B>(a, layout, valid))
     }
 
-    fn coerce_mut<B: ?Discard>(&mut self) -> (b: &mut B)
+    fn coerce_mut<B: ?Discard + ?Send>(&mut self) -> (b: &mut B)
         needs(
             layout: @(coerces<T, B>()),
             valid: @(takes<T, B>(snap!(self))),
@@ -1738,7 +1742,7 @@ derive impl<T: ?Discard> Coerce for T {
 // Deriving one is a promise about every field, including empty fields.
 // The common relation lets two independent bounds refer to the
 // same representation, even where the implementation is unknown.
-pub trait ByteRepresentation {
+pub trait ByteRepresentation: ?Send {
     logic fn represents(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;
 }
 
@@ -1850,7 +1854,7 @@ impl ByteRepresentation for str {
     }
 }
 
-impl<T: ByteRepresentation, const N: usize> ByteRepresentation for [T; N] {
+impl<T: ?Send + ByteRepresentation, const N: usize> ByteRepresentation for [T; N] {
     logic fn represents(b: List<Snap<u8>>, x: Snap<[T; N]>) -> Prop {
         fits<[T; N]>(len(b))
             && (
@@ -1865,7 +1869,7 @@ impl<T: ByteRepresentation, const N: usize> ByteRepresentation for [T; N] {
     }
 }
 
-impl<T: ByteRepresentation> ByteRepresentation for [T] {
+impl<T: ?Send + ByteRepresentation> ByteRepresentation for [T] {
     logic fn represents(b: List<Snap<u8>>, x: Snap<[T]>) -> Prop {
         fits<[T]>(len(b)) && length(snapshots(x)) === len(b) / layout_size<T>()
             && (
@@ -1880,7 +1884,7 @@ impl<T: ByteRepresentation> ByteRepresentation for [T] {
 }
 
 #[attr(Lang { item: "bytes.into" })]
-pub trait IntoBytes: ByteRepresentation {
+pub trait IntoBytes: ?Send + ByteRepresentation {
     logic fn bytes(x: Snap<Self>) -> List<Snap<u8>>;
 
     logic fn bytes_count(x: Snap<Self>) -> @(len(Self::bytes(x)) === value_size<Self>(x));
@@ -1895,7 +1899,7 @@ pub trait IntoBytes: ByteRepresentation {
         r: @(Self::represents(b, x)),
     ) -> @(b === Self::bytes(x) && fits<Self>(len(b)));
 
-    fn transmute<B: TryFromBytes>(self) -> (b: B)
+    fn transmute<B: ?Send + TryFromBytes>(self) -> (b: B)
         needs(
             size: @(layout_size<Self>() === layout_size<B>()),
             valid: @(B::valid(Self::bytes(snap!(self)))),
@@ -1906,7 +1910,7 @@ pub trait IntoBytes: ByteRepresentation {
         take_representation<Self, B>(self) # (size, cert)
     }
 
-    fn try_transmute<B: TryFromBytes>(self) -> (r: Result<B, Self>)
+    fn try_transmute<B: ?Send + TryFromBytes>(self) -> (r: Result<B, Self>)
         needs(size: @(layout_size<Self>() === layout_size<B>()), fits: @(layout_fits<B>()))
         gives(
             @(
@@ -1926,7 +1930,7 @@ pub trait IntoBytes: ByteRepresentation {
     }
 
     #[attr(Lang { item: "bytes.view" })]
-    fn view<B: ?Discard + TryFromBytes>(&self) -> (b: &B)
+    fn view<B: ?Discard + ?Send + TryFromBytes>(&self) -> (b: &B)
         needs(
             size: @(fits<B>(value_size<Self>(snap!(self)))),
             align: @(layout_align<B>() <= layout_align<Self>()),
@@ -1942,7 +1946,7 @@ pub trait IntoBytes: ByteRepresentation {
     }
 
     #[attr(Lang { item: "bytes.view_mut" })]
-    fn view_mut<B: ?Discard + IntoBytes + TryFromBytes>(&mut self) -> (b: &mut B)
+    fn view_mut<B: ?Discard + ?Send + IntoBytes + TryFromBytes>(&mut self) -> (b: &mut B)
     where Self: FromBytes
         needs(
             size: @(fits<B>(value_size<Self>(snap!(self)))),
@@ -1976,14 +1980,14 @@ pub trait IntoBytes: ByteRepresentation {
 }
 
 #[attr(Lang { item: "bytes.len" })]
-pub logic fn bytes_len<T: ?Discard + IntoBytes>(x: Snap<T>) -> @(
+pub logic fn bytes_len<T: ?Discard + ?Send + IntoBytes>(x: Snap<T>) -> @(
     len(T::bytes(x)) === value_size<T>(x)
 ) {
     T::bytes_count(x)
 }
 
 #[attr(Lang { item: "bytes.try" })]
-pub trait TryFromBytes: ByteRepresentation {
+pub trait TryFromBytes: ?Send + ByteRepresentation {
     logic fn valid(b: List<Snap<u8>>) -> Prop;
 
     logic fn reads(b: List<Snap<u8>>, x: Snap<Self>) -> Prop;
@@ -2016,13 +2020,13 @@ pub trait TryFromBytes: ByteRepresentation {
 }
 
 #[attr(Lang { item: "bytes.from" })]
-pub trait FromBytes: TryFromBytes {
+pub trait FromBytes: ?Send + TryFromBytes {
     logic fn any(b: List<Snap<u8>>, n: @(fits<Self>(len(b)))) -> @(Self::valid(b));
 }
 
 // A successful read fixes a unique snapshot whose representation
 // accepts exactly this input. This includes inputs with unused padding.
-pub logic fn readable<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>) -> Prop {
+pub logic fn readable<B: ?Discard + ?Send + TryFromBytes>(bs: List<Snap<u8>>) -> Prop {
     layout_fits<B>() ==> request<B>(|b: Snap<B>| B::represents(bs, b), |b: Snap<B>| B::reads(bs, b))
 }
 
@@ -2039,7 +2043,7 @@ pub logic fn map_reading<X: Logical + Copy, Y: Logical + Copy>(
     }
 }
 
-pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B::valid(bs))) -> @(
+pub logic fn reading<B: ?Discard + ?Send + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B::valid(bs))) -> @(
     readable<B>(bs)
 ) {
     reading_at<B>(bs, |_f: @(layout_fits<B>())| valid)
@@ -2047,7 +2051,7 @@ pub logic fn reading<B: ?Discard + TryFromBytes>(bs: List<Snap<u8>>, valid: @(B:
 
 // A validator's guarantee is conditional on a fitted target. Retain
 // that guard all the way to the proof of a unique reading.
-pub logic fn reading_at<B: ?Discard + TryFromBytes>(
+pub logic fn reading_at<B: ?Discard + ?Send + TryFromBytes>(
     bs: List<Snap<u8>>,
     valid: @(layout_fits<B>() ==> B::valid(bs)),
 ) -> @(readable<B>(bs)) {
@@ -2069,7 +2073,7 @@ pub logic fn reading_at<B: ?Discard + TryFromBytes>(
 }
 
 #[attr(Lang { item: "mem.view" })]
-fn borrow_view<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b: &B)
+fn borrow_view<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>(a: &A) -> (b: &B)
     needs(
         @(fits<B>(value_size<A>(snap!(a)))),
         @(layout_align<B>() <= layout_align<A>()),
@@ -2081,7 +2085,7 @@ fn borrow_view<A: ?Discard + IntoBytes, B: ?Discard + TryFromBytes>(a: &A) -> (b
     );
 
 #[attr(Lang { item: "mem.view_mut" })]
-fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes + TryFromBytes>(
+fn borrow_view_mut<A: ?Discard + ?Send + IntoBytes + FromBytes, B: ?Discard + ?Send + IntoBytes + TryFromBytes>(
     a: &mut A,
 ) -> (b: &mut B)
     needs(
@@ -2104,7 +2108,7 @@ fn borrow_view_mut<A: ?Discard + IntoBytes + FromBytes, B: ?Discard + IntoBytes 
 // accept that list, including any bytes ignored by the destination.
 // CoreSpec.Kernel.Protection.request_common uses the sealed classes'
 // empty protected occurrences to turn this proof into a move.
-logic fn byte_move<A: ?Discard + IntoBytes, B: TryFromBytes>(a: Snap<A>) -> Prop {
+logic fn byte_move<A: ?Discard + ?Send + IntoBytes, B: ?Send + TryFromBytes>(a: Snap<A>) -> Prop {
     layout_fits<B>()
         ==> request<B>(
             |b: Snap<B>| A::represents(A::bytes(a), a) && B::represents(A::bytes(a), b),
@@ -2112,7 +2116,7 @@ logic fn byte_move<A: ?Discard + IntoBytes, B: TryFromBytes>(a: Snap<A>) -> Prop
         )
 }
 
-logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
+logic fn byte_certificate<A: ?Discard + ?Send + IntoBytes, B: ?Send + TryFromBytes>(
     a: Snap<A>,
     valid: @(B::valid(A::bytes(a))),
 ) -> @(byte_move<A, B>(a)) {
@@ -2141,12 +2145,12 @@ logic fn byte_certificate<A: ?Discard + IntoBytes, B: TryFromBytes>(
 }
 
 #[attr(Lang { item: "mem.transmute" })]
-fn take_representation<A: ?Discard + IntoBytes, B: TryFromBytes>(a: A) -> (b: B)
+fn take_representation<A: ?Discard + ?Send + IntoBytes, B: ?Send + TryFromBytes>(a: A) -> (b: B)
     needs(@(layout_size<A>() === layout_size<B>()), @(byte_move<A, B>(snap!(a))))
     gives(@(B::reads(A::bytes(snap!(a)), snap!(b))));
 
 #[attr(Lang { item: "mem.read_representation" })]
-fn read_representation<B: TryFromBytes>(a: &[u8]) -> (b: B)
+fn read_representation<B: ?Send + TryFromBytes>(a: &[u8]) -> (b: B)
     needs(
         @(len(<[u8] as IntoBytes>::bytes(snap!(a))) === layout_size<B>()),
         @(readable<B>(<[u8] as IntoBytes>::bytes(snap!(a)))),
@@ -2171,7 +2175,7 @@ logic fn text_bytes(x: Snap<str>) -> List<Snap<u8>> {
 }
 
 #[attr(Lang { item: "bytes.elements" })]
-logic fn elements<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> {
+logic fn elements<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> List<Snap<T>> {
     ..
 }
 
@@ -2832,7 +2836,7 @@ impl IntoBytes for str {
 }
 
 // The native representations of the elements, in sequence.
-pub logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
+pub logic fn sequence<T: ?Send + IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
     match xs {
         List::Nil => List::Nil,
         List::Cons(x, rest) => logical::append(T::bytes(x), sequence<T>(rest)),
@@ -2841,18 +2845,18 @@ pub logic fn sequence<T: IntoBytes>(xs: List<Snap<T>>) -> List<Snap<u8>> {
 
 // Each array snapshot carries the count of its list.
 #[attr(Lang { item: "bytes.element_count" })]
-logic fn element_count<T: ?Discard, const N: usize>(x: Snap<[T; N]>) -> @(
+logic fn element_count<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>) -> @(
     len(elements<T, N>(x)) === N
 ) {
     ..
 }
 
 #[attr(Lang { item: "layout.nonempty_array" })]
-pub logic fn nonempty_array<T, const N: usize>(_h: @(!(layout_size<[T; N]>() === 0))) -> @(
+pub logic fn nonempty_array<T: ?Discard + ?Send, const N: usize>(_h: @(!(layout_size<[T; N]>() === 0))) -> @(
     layout_size<[T; N]>() === N * layout_size<T>()
 );
 
-pub logic fn sequence_size<T: IntoBytes>(xs: List<Snap<T>>) -> @(
+pub logic fn sequence_size<T: ?Send + IntoBytes>(xs: List<Snap<T>>) -> @(
     len(sequence<T>(xs)) === len(xs) * layout_size<T>()
 ) {
     match xs {
@@ -2877,7 +2881,7 @@ pub logic fn sequence_size<T: IntoBytes>(xs: List<Snap<T>>) -> @(
     }
 }
 
-impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
+impl<T: ?Send + IntoBytes, const N: usize> IntoBytes for [T; N] {
     logic fn bytes(x: Snap<[T; N]>) -> List<Snap<u8>> {
         if decide!(layout_size<[T; N]>() === 0) {
             List::Nil
@@ -3065,7 +3069,7 @@ impl<T: IntoBytes, const N: usize> IntoBytes for [T; N] {
     }
 }
 
-impl<T: IntoBytes> IntoBytes for [T] {
+impl<T: ?Send + IntoBytes> IntoBytes for [T] {
     logic fn bytes(x: Snap<[T]>) -> List<Snap<u8>> {
         sequence<T>(logical::snapshots<T>(x))
     }
@@ -4786,14 +4790,14 @@ impl TryFromBytes for char {
 // This is Layout.array_size from the kernel's checked prelude. The
 // premise includes the element's layout even at a count of zero.
 #[attr(Lang { item: "layout.array_size" })]
-pub logic fn array_size<T, const N: usize>(_f: @(layout_fits<[T; N]>())) -> @(
+pub logic fn array_size<T: ?Discard + ?Send, const N: usize>(_f: @(layout_fits<[T; N]>())) -> @(
     layout_fits<T>() && layout_size<[T; N]>() === N * layout_size<T>()
 );
 
 // Equal extents survive repetition, including when both arrays
 // overflow and their logical sizes are zero.
 #[attr(Lang { item: "layout.same_array" })]
-pub logic fn same_array_size<T, U, const N: usize>(
+pub logic fn same_array_size<T: ?Discard + ?Send, U: ?Discard + ?Send, const N: usize>(
     _size: @(layout_size<T>() === layout_size<U>()),
     _align: @(layout_align<T>() === layout_align<U>()),
 ) -> @(layout_size<[T; N]>() === layout_size<[U; N]>());
@@ -4910,7 +4914,7 @@ logic fn later_part(
     logical::trans(logical::trans(e, _p), logical::sym(t))
 }
 
-logic fn sequence_part<T: IntoBytes>(xs: List<Snap<T>>, i: Nat) -> @(
+logic fn sequence_part<T: ?Send + IntoBytes>(xs: List<Snap<T>>, i: Nat) -> @(
     forall |h: @(i < length(xs))|
         part(sequence<T>(xs), i * layout_size<T>(), layout_size<T>())
             === T::bytes(read_at(xs, i, h))
@@ -4918,8 +4922,7 @@ logic fn sequence_part<T: IntoBytes>(xs: List<Snap<T>>, i: Nat) -> @(
     match xs {
         List::Nil => |_h| {
             let _z: @(length<Snap<T>>(List::Nil) === 0) = _;
-            let _no: @(False) = _;
-            _
+            unreachable(_)
         },
         List::Cons(x, rest) => {
 
@@ -4964,7 +4967,7 @@ logic fn sequence_part<T: IntoBytes>(xs: List<Snap<T>>, i: Nat) -> @(
     }
 }
 
-pub logic fn slice_part<T: IntoBytes>(x: Snap<[T]>, i: Nat, h: @(i < len(snapshots(x)))) -> @(
+pub logic fn slice_part<T: ?Send + IntoBytes>(x: Snap<[T]>, i: Nat, h: @(i < len(snapshots(x)))) -> @(
     part(<[T] as IntoBytes>::bytes(x), i * layout_size<T>(), layout_size<T>()) === T::bytes(x[i])
 ) {
     let xs = snapshots<T>(x);
@@ -4978,7 +4981,7 @@ pub logic fn slice_part<T: IntoBytes>(x: Snap<[T]>, i: Nat, h: @(i < len(snapsho
 // An empty representation can also come from nonempty arrays of
 // zero-sized elements. For these the sequence of all the parts is
 // empty, too. Overflow is excluded by the layout premise.
-logic fn array_sequence<T: IntoBytes, const N: usize>(
+logic fn array_sequence<T: ?Send + IntoBytes, const N: usize>(
     x: Snap<[T; N]>,
     _size: @(layout_size<[T; N]>() === N * layout_size<T>()),
 ) -> @(<[T; N] as IntoBytes>::bytes(x) === sequence<T>(elements<T, N>(x))) {
@@ -5028,7 +5031,7 @@ logic fn array_sequence<T: IntoBytes, const N: usize>(
     }
 }
 
-pub logic fn array_part<T: IntoBytes, const N: usize>(
+pub logic fn array_part<T: ?Send + IntoBytes, const N: usize>(
     x: Snap<[T; N]>,
     i: Nat,
     h: @(i < N),
@@ -5053,7 +5056,7 @@ logic fn transfer(p: Nat -> Prop, i: Nat, j: Nat, eq: @(j === i), next: @(p(i)))
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-logic fn carry<T: TryFromBytes>(
+logic fn carry<T: ?Send + TryFromBytes>(
     a: List<Snap<u8>>,
     b: List<Snap<u8>>,
     eq: @(b === a),
@@ -5062,7 +5065,7 @@ logic fn carry<T: TryFromBytes>(
     prove!(_) by |g: Goal| g.substitute().check()
 }
 
-fn check_items<T: TryFromBytes>(b: &[u8], count: usize) -> (ok: bool)
+fn check_items<T: ?Send + TryFromBytes>(b: &[u8], count: usize) -> (ok: bool)
     gives(
         @(
             (layout_fits<T>() && count * layout_size<T>() === b.len())
@@ -5225,11 +5228,11 @@ fn check_items<T: TryFromBytes>(b: &[u8], count: usize) -> (ok: bool)
 
 // Name the index proof so the law for the reader opens without a
 // fresh proof obligation for each access.
-logic fn array_at<T, const N: usize>(x: Snap<[T; N]>, i: Nat, _h: @(i < N)) -> Snap<T> {
+logic fn array_at<T: ?Discard + ?Send, const N: usize>(x: Snap<[T; N]>, i: Nat, _h: @(i < N)) -> Snap<T> {
     x[i]
 }
 
-impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
+impl<T: ?Send + TryFromBytes, const N: usize> TryFromBytes for [T; N] {
     logic fn valid(b: List<Snap<u8>>) -> Prop {
         fits<[T; N]>(len(b))
             && (
@@ -5462,7 +5465,7 @@ impl<T: TryFromBytes, const N: usize> TryFromBytes for [T; N] {
     }
 }
 
-impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
+impl<T: ?Send + FromBytes, const N: usize> FromBytes for [T; N] {
     logic fn any(b: List<Snap<u8>>, n: @(fits<[T; N]>(len(b)))) -> @(
         <[T; N] as TryFromBytes>::valid(b)
     ) {
@@ -5489,7 +5492,7 @@ impl<T: FromBytes, const N: usize> FromBytes for [T; N] {
 
 // A collection can expose its live values without fabricating a
 // borrowed slice or copying any runtime data.
-pub logic fn reads_sequence<T: TryFromBytes>(b: List<Snap<u8>>, xs: List<Snap<T>>) -> Prop {
+pub logic fn reads_sequence<T: ?Send + TryFromBytes>(b: List<Snap<u8>>, xs: List<Snap<T>>) -> Prop {
     fits<[T]>(len(b)) && len(xs) === len(b) / layout_size<T>()
         && (
             forall |j: Nat|
@@ -5498,7 +5501,7 @@ pub logic fn reads_sequence<T: TryFromBytes>(b: List<Snap<u8>>, xs: List<Snap<T>
         )
 }
 
-impl<T: TryFromBytes> TryFromBytes for [T] {
+impl<T: ?Send + TryFromBytes> TryFromBytes for [T] {
     logic fn valid(b: List<Snap<u8>>) -> Prop {
         fits<[T]>(len(b))
             && (
@@ -5748,7 +5751,7 @@ impl<T: TryFromBytes> TryFromBytes for [T] {
     }
 }
 
-impl<T: FromBytes> FromBytes for [T] {
+impl<T: ?Send + FromBytes> FromBytes for [T] {
     logic fn any(b: List<Snap<u8>>, n: @(fits<[T]>(len(b)))) -> @(<[T] as TryFromBytes>::valid(b)) {
         let _positive = prove!(0 < layout_size<T>());
         let _exact = prove!(len(b) % layout_size<T>() === 0);
@@ -6195,7 +6198,7 @@ impl TryFromBytes for str {
 
 // Each field check reads only its own bytes, even when they are empty.
 // Padding does not enter its precondition or its test.
-pub fn check_field<T: TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
+pub fn check_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
     gives(
         @(yes ==> i + layout_size<T>() <= b.len()),
         @(
@@ -6253,7 +6256,7 @@ pub fn check_field<T: TryFromBytes>(b: &[u8], i: usize) -> (yes: bool)
 // A derived reader tests every field before interpreting any of
 // them. A guard is given a fresh value even when its field's bytes
 // are not aligned in the input slice.
-pub fn read_field<T: TryFromBytes>(b: &[u8], i: usize) -> (x: T)
+pub fn read_field<T: ?Send + TryFromBytes>(b: &[u8], i: usize) -> (x: T)
     needs(
         @(i + layout_size<T>() <= b.len()),
         valid: @(T::valid(part(<[u8] as IntoBytes>::bytes(snap!(b)), i, layout_size<T>()))),
@@ -6310,7 +6313,7 @@ pub fn both(a: bool, b: bool) -> (ok: bool) gives(@(ok <==> (a && b))) {
 // Place the next member of a variant's payload. At runtime, subtract
 // the remainder from the upper bound. The proof uses the same rounded
 // size as Layout.field, even for a field of size zero.
-pub fn payload_offset<T>(n: usize) -> (at: usize)
+pub fn payload_offset<T: ?Discard + ?Send>(n: usize) -> (at: usize)
     needs(_align: @(1 <= layout_align<T>()), _size: @(n + layout_align<T>() <= USIZE_MAX))
     gives(
         @(at === (n + pred(layout_align<T>())) / layout_align<T>() * layout_align<T>()),
@@ -6745,7 +6748,7 @@ logic fn same_u32(x: Snap<u32>, y: Snap<u32>, _h: @(x.as_nat() === y.as_nat())) 
 }
 
 // Prepending a witness shifts the predicates on the tail by one.
-logic fn reads_cons<T>(
+logic fn reads_cons<T: ?Discard + ?Send>(
     x: Snap<T>,
     xs: List<Snap<T>>,
     p: Nat -> Snap<T> -> Prop,
@@ -6770,7 +6773,7 @@ logic fn reads_cons<T>(
 
 // Finite existential elimination. The list fixes the number of steps.
 // Each witness is in scope only while proving another proposition.
-logic fn collect_reads<T>(
+logic fn collect_reads<T: ?Discard + ?Send>(
     positions: List<Nat>,
     p: Nat -> Snap<T> -> Prop,
     each: @(forall |i: Nat| i < len(positions) ==> (exists |x: Snap<T>| p(i)(x))),
@@ -6816,14 +6819,14 @@ logic fn collect_reads<T>(
 // Pair the list with its exact length in the array snapshot type.
 // This uses the same PSigma constructor as an array literal.
 #[attr(Lang { item: "array.of_snapshots" })]
-logic fn array_of<T: ?Discard, const N: usize>(
+logic fn array_of<T: ?Discard + ?Send, const N: usize>(
     xs: List<Snap<T>>,
     size: @(length(xs) === N),
 ) -> Snap<[T; N]> {
     ..
 }
 
-logic fn array_of_at<T, const N: usize>(
+logic fn array_of_at<T: ?Discard + ?Send, const N: usize>(
     xs: List<Snap<T>>,
     size: @(length(xs) === N),
     i: Nat,
@@ -6835,7 +6838,7 @@ logic fn array_of_at<T, const N: usize>(
 
 // The fixed count is independent of the byte extent, including when
 // T has size zero. The layout premise covers the element even at N=0.
-pub logic fn valid_array_reads<T: TryFromBytes, const N: usize>(
+pub logic fn valid_array_reads<T: ?Send + TryFromBytes, const N: usize>(
     b: List<Snap<u8>>,
     valid: @(<[T; N] as TryFromBytes>::valid(b)),
     ready: @(layout_fits<[T; N]>()),
@@ -7486,7 +7489,7 @@ pub logic fn valid_isize_reads(b: List<Snap<u8>>, valid: @(<isize as TryFromByte
 
 // Lift the element law to any representable slice. The element count
 // is an explicit bound. No proof supplies runtime length metadata.
-pub logic fn valid_slice_reads<T: TryFromBytes>(
+pub logic fn valid_slice_reads<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     valid: @(<[T] as TryFromBytes>::valid(b)),
     bound: @(len(b) / layout_size<T>() <= USIZE_MAX),
@@ -7701,16 +7704,14 @@ logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
             List::Cons(y, vy) => |_size, _at| {
                 let _x0: @(length<X>(List::Nil) === 0) = _;
                 let _y1: @(length(List::Cons(y, vy)) === length(vy) + 1) = _;
-                let _no: @(False) = _;
-                _
+                unreachable(_)
             },
         },
         List::Cons(x, vx) => |ys: List<X>| match ys {
             List::Nil => |_size, _at| {
                 let _y0: @(length<X>(List::Nil) === 0) = _;
                 let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
-                let _no: @(False) = _;
-                _
+                unreachable(_)
             },
             List::Cons(y, vy) => |_size, at| {
                 let _x1: @(length(List::Cons(x, vx)) === length(vx) + 1) = _;
@@ -7733,7 +7734,7 @@ logic fn same_list<X: Logical + Copy>(xs: List<X>) -> @(
 }
 
 #[attr(Lang { item: "bytes.same_array" })]
-logic fn same_elements<T: ?Discard, const N: usize>(
+logic fn same_elements<T: ?Discard + ?Send, const N: usize>(
     x: Snap<[T; N]>,
     y: Snap<[T; N]>,
     _equal: @(elements<T, N>(x) === elements<T, N>(y)),
@@ -7742,7 +7743,7 @@ logic fn same_elements<T: ?Discard, const N: usize>(
 }
 
 // Equal array snapshots follow from pointwise equality, including N = 0.
-logic fn same_array<T, const N: usize>(
+logic fn same_array<T: ?Discard + ?Send, const N: usize>(
     x: Snap<[T; N]>,
     y: Snap<[T; N]>,
     at: @(forall |i: Nat| i < N ==> x[i] === y[i]),
@@ -7769,7 +7770,7 @@ logic fn same_array<T, const N: usize>(
 // The builder may read other fields from the original snapshot, so the
 // result of lifting one field is the base case for the next.
 #[attr(Erase)]
-pub fn lift_roundtrip<A: ?Discard, X: ?Discard>(
+pub fn lift_roundtrip<A: ?Discard + ?Send, X: ?Discard + ?Send>(
     get: Snap<A> -> Snap<X>,
     put: Snap<A> -> Snap<X> -> Snap<A>,
     change: Snap<X> -> Snap<X>,
@@ -7787,7 +7788,7 @@ pub fn lift_roundtrip<A: ?Discard, X: ?Discard>(
 // Map an array snapshot without inspecting the physical stride. The
 // element proof is needed even at N = 0. Only the caller's concrete
 // image check establishes layout compatibility.
-pub logic fn map_array<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>) -> Snap<
+pub logic fn map_array<A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>) -> Snap<
     [B; N],
 > {
     let xs = elements<A, N>(x);
@@ -7795,7 +7796,7 @@ pub logic fn map_array<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap
     array_of<B, N>(project(xs, f), trans(project_length(xs, f), count))
 }
 
-pub logic fn map_array_at<A, B, const N: usize>(
+pub logic fn map_array_at<A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(
     x: Snap<[A; N]>,
     f: Snap<A> -> Snap<B>,
     i: Nat,
@@ -7811,7 +7812,7 @@ pub logic fn map_array_at<A, B, const N: usize>(
     prove!(_) by |g: Goal| g.search(names!(map_array, array_at))
 }
 
-pub logic fn map_array_back<A, B, const N: usize>(
+pub logic fn map_array_back<A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(
     x: Snap<[A; N]>,
     f: Snap<A> -> Snap<B>,
     g: Snap<B> -> Snap<A>,
@@ -7831,7 +7832,7 @@ pub logic fn map_array_back<A, B, const N: usize>(
 }
 
 #[attr(Erase)]
-pub fn array_images<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>)
+pub fn array_images<A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>)
     needs(point: @(forall |v: Snap<A>| reinterprets<A, B>(v, f(v))))
     gives(
         @(
@@ -7852,7 +7853,7 @@ pub fn array_images<A, B, const N: usize>(x: Snap<[A; N]>, f: Snap<A> -> Snap<B>
 // request the two image premises refer to the same pair of arrays.
 // The element round trips must hold even when this array is empty.
 #[attr(Erase)]
-pub fn array_presentation<A, B, const N: usize>(
+pub fn array_presentation<A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(
     x: Snap<[A; N]>,
     f: Snap<A> -> Snap<B>,
     g: Snap<B> -> Snap<A>,
@@ -7893,7 +7894,7 @@ pub fn array_presentation<A, B, const N: usize>(
 }
 
 #[attr(Erase)]
-fn array_replacements<X: ?Discard, A, B, const N: usize>(
+fn array_replacements<X: ?Discard + ?Send, A: ?Discard + ?Send, B: ?Discard + ?Send, const N: usize>(
     get: Snap<X> -> Snap<[A; N]>,
     f: Snap<A> -> Snap<B>,
     g: Snap<B> -> Snap<A>,
@@ -7952,7 +7953,7 @@ fn array_replacements<X: ?Discard, A, B, const N: usize>(
         };
 }
 
-logic fn same_items<T: TryFromBytes, const N: usize>(
+logic fn same_items<T: ?Send + TryFromBytes, const N: usize>(
     b: List<Snap<u8>>,
     x: Snap<[T; N]>,
     y: Snap<[T; N]>,
@@ -8016,7 +8017,7 @@ logic fn same_items<T: TryFromBytes, const N: usize>(
 // Equal list projections determine a slice or text snapshot. The
 // second component just proves the length bound.
 #[attr(Lang { item: "bytes.same_slice" })]
-logic fn same_slice<T: ?Discard>(
+logic fn same_slice<T: ?Discard + ?Send>(
     x: Snap<[T]>,
     y: Snap<[T]>,
     _h: @(snapshots(x) === snapshots(y)),
@@ -8031,7 +8032,7 @@ logic fn same_text(x: Snap<str>, y: Snap<str>, _h: @(text_bytes(x) === text_byte
     ..
 }
 
-logic fn unique_sequence<T: TryFromBytes>(
+logic fn unique_sequence<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     xs: List<Snap<T>>,
     ys: List<Snap<T>>,
@@ -8073,7 +8074,7 @@ logic fn unique_sequence<T: TryFromBytes>(
     same_list(xs)(ys, _, at)
 }
 
-pub logic fn reads_one<T: ?Discard + TryFromBytes>(
+pub logic fn reads_one<T: ?Discard + ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     x: Snap<T>,
     y: Snap<T>,
@@ -8371,17 +8372,21 @@ logic fn read_char_code(
     logical::trans(_code, _bytes)
 }
 
-// Both word sizes use the decoder for their native width.
+// The decoder of the target's word.
+#[cfg(target_pointer_width = "32")]
 logic fn decode_word(v: Nat, _bound: @(v <= USIZE_MAX)) -> @(
     v === code_word(digits(v, layout_size<usize>()))
 ) {
-    if decide!(layout_size<usize>() === 4) {
-        let _decoded = decode32(v, _);
-        prove!(_) by |g: Goal| g.open(names!(code_word)).check()
-    } else {
-        let _decoded = decode64(v, _);
-        prove!(_) by |g: Goal| g.open(names!(code_word)).check()
-    }
+    let _decoded = decode32(v, _);
+    prove!(_) by |g: Goal| g.open(names!(code_word)).check()
+}
+
+#[cfg(target_pointer_width = "64")]
+logic fn decode_word(v: Nat, _bound: @(v <= USIZE_MAX)) -> @(
+    v === code_word(digits(v, layout_size<usize>()))
+) {
+    let _decoded = decode64(v, _);
+    prove!(_) by |g: Goal| g.open(names!(code_word)).check()
 }
 
 #[attr(Lang { item: "bytes.same_usize" })]
@@ -8703,6 +8708,7 @@ pub logic fn same_code64(
     )
 }
 
+#[cfg(target_pointer_width = "32")]
 pub logic fn same_code_word(
     xs: List<Snap<u8>>,
     ys: List<Snap<u8>>,
@@ -8710,13 +8716,20 @@ pub logic fn same_code_word(
     right: @(len(ys) === layout_size<usize>()),
     same: @(code_word(xs) === code_word(ys)),
 ) -> @(xs === ys) {
-    if decide!(layout_size<usize>() === 4) {
-        let eq = prove!(code32(xs) === code32(ys)) by |g: Goal| g.open(names!(code_word)).check();
-        same_code32(xs, ys, _, _, eq)
-    } else {
-        let eq = prove!(code64(xs) === code64(ys)) by |g: Goal| g.open(names!(code_word)).check();
-        same_code64(xs, ys, _, _, eq)
-    }
+    let eq = prove!(code32(xs) === code32(ys)) by |g: Goal| g.open(names!(code_word)).check();
+    same_code32(xs, ys, _, _, eq)
+}
+
+#[cfg(target_pointer_width = "64")]
+pub logic fn same_code_word(
+    xs: List<Snap<u8>>,
+    ys: List<Snap<u8>>,
+    left: @(len(xs) === layout_size<usize>()),
+    right: @(len(ys) === layout_size<usize>()),
+    same: @(code_word(xs) === code_word(ys)),
+) -> @(xs === ys) {
+    let eq = prove!(code64(xs) === code64(ys)) by |g: Goal| g.open(names!(code_word)).check();
+    same_code64(xs, ys, _, _, eq)
 }
 
 logic fn scalar_digits(
@@ -9586,12 +9599,12 @@ pub logic fn signed_bytes(
 // The class is sealed. For a proof field, the derive must establish
 // the proposition at the zero snapshots of all earlier fields.
 #[attr(Lang { item: "bytes.zero" })]
-pub trait Zeroable {
+pub trait Zeroable: ?Send {
     logic fn zero() -> Snap<Self>;
 }
 
 #[attr(Lang { item: "mem.zeroed" })]
-pub fn zeroed<T: Zeroable>() -> (x: T) gives(@(snap!(x) === T::zero()));
+pub fn zeroed<T: ?Send + Zeroable>() -> (x: T) gives(@(snap!(x) === T::zero()));
 
 impl Zeroable for u8 {
     logic fn zero() -> Snap<u8> {
@@ -9695,13 +9708,13 @@ impl Zeroable for bool {
     }
 }
 
-impl<T: ?Discard> Zeroable for Option<Ptr<T>> {
+impl<T: ?Discard + ?Send> Zeroable for Option<Ptr<T>> {
     logic fn zero() -> Snap<Option<Ptr<T>>> {
         None
     }
 }
 
-impl<T: Zeroable, const N: usize> Zeroable for [T; N] {
+impl<T: ?Send + Zeroable, const N: usize> Zeroable for [T; N] {
     logic fn zero() -> Snap<[T; N]> {
         [T::zero(); N]
     }
@@ -9762,7 +9775,7 @@ pub logic fn read_octets(
 
 // Check the exact byte sequence a subsequent consuming conversion will
 // read. The loan ends here, before either branch moves the source.
-fn check_input<A: ?Discard + IntoBytes, B: TryFromBytes>(a: &A) -> (ok: bool)
+fn check_input<A: ?Discard + ?Send + IntoBytes, B: ?Send + TryFromBytes>(a: &A) -> (ok: bool)
     needs(fits: @(layout_fits<B>()))
     gives(@(ok <==> B::valid(A::bytes(snap!(a)))))
 {
@@ -9779,7 +9792,7 @@ fn check_input<A: ?Discard + IntoBytes, B: TryFromBytes>(a: &A) -> (ok: bool)
 
 // A derive supplies the offset and proves its bounds. The same proof
 // of the part's length works at every field of every record.
-pub logic fn any_part<T: FromBytes>(
+pub logic fn any_part<T: ?Send + FromBytes>(
     b: List<Snap<u8>>,
     i: Nat,
     h: @(i + layout_size<T>() <= len(b)),
@@ -9790,7 +9803,7 @@ pub logic fn any_part<T: FromBytes>(
 
 // Apply check_field's guarantee once the enclosing record is known
 // to fit. The derive proves that the offset belongs to this record.
-pub logic fn checked_part<T: TryFromBytes>(
+pub logic fn checked_part<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     n: Nat,
     i: Nat,
@@ -9816,7 +9829,7 @@ logic fn append_empty(xs: List<Snap<u8>>) -> @(logical::append(xs, List::Nil) ==
     }
 }
 
-pub logic fn singleton_bytes<T: IntoBytes>(
+pub logic fn singleton_bytes<T: ?Send + IntoBytes>(
     a: Snap<[T]>,
     x: Snap<T>,
     h: @(snapshots<T>(a) === List::Cons(x, List::Nil)),
@@ -9856,7 +9869,7 @@ logic fn single_count(n: Nat, m: Nat, same: @(n === m), pos: @(0 < m)) -> @(
     }
 }
 
-pub logic fn singleton_valid<T: TryFromBytes>(
+pub logic fn singleton_valid<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     size: @(len(b) === layout_size<T>()),
     pos: @(0 < layout_size<T>()),
@@ -9881,7 +9894,7 @@ pub logic fn singleton_valid<T: TryFromBytes>(
     prove!(_) by |g: Goal| g.open(names!(<[T] as TryFromBytes>::valid)).check()
 }
 
-pub logic fn singleton_reads<T: TryFromBytes>(
+pub logic fn singleton_reads<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     a: Snap<[T]>,
     x: Snap<T>,
@@ -9921,13 +9934,13 @@ pub logic fn singleton_reads<T: TryFromBytes>(
     subst(whole, |bs: List<Snap<u8>>| T::reads(bs, x), cell)
 }
 
-pub logic fn sequence_bytes<T: IntoBytes>(s: Snap<[T]>) -> @(
+pub logic fn sequence_bytes<T: ?Send + IntoBytes>(s: Snap<[T]>) -> @(
     <[T] as IntoBytes>::bytes(s) === sequence<T>(snapshots(s))
 ) {
     prove!(_) by |g: Goal| g.open(names!(<[T] as IntoBytes>::bytes)).check()
 }
 
-pub logic fn sequence_read<T: TryFromBytes>(
+pub logic fn sequence_read<T: ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     s: Snap<[T]>,
     h: @(<[T] as TryFromBytes>::reads(b, s)),
@@ -9963,19 +9976,19 @@ pub logic fn clear<const MASK: usize>(n: Nat) -> Prop {
 // original pointer in the model, since a numeric address cannot recover
 // the allocation or distinguish zero-sized cells.
 #[derive(Logical, Copy)]
-struct TagOrigin<T: ?Discard> {
+struct TagOrigin<T: ?Discard + ?Send> {
     pointer: Option<Ptr<T>>,
 }
 
 #[repr(transparent)]
 #[derive(Copy)]
-pub struct Tagged<T: ?Discard, const MASK: usize> {
+pub struct Tagged<T: ?Discard + ?Send, const MASK: usize> {
     word: Option<Ptr<T>>,
     original: TagOrigin<T>,
     number: Nat,
 }
 
-impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
+impl<T: ?Discard + ?Send, const MASK: usize> Tagged<T, MASK> {
     pub logic fn ptr(self) -> Option<Ptr<T>> {
         self.original.pointer
     }
@@ -10023,7 +10036,7 @@ impl<T: ?Discard, const MASK: usize> Tagged<T, MASK> {
 // A fixed union has no runtime tag. The caller must establish coverage
 // in every variant and validity for the target as separate obligations.
 #[attr(Lang { item: "parts.common_at" })]
-pub logic fn common_at<U: ?Discard, B: ?Discard>(o: Nat) -> Prop;
+pub logic fn common_at<U: ?Discard + ?Send, B: ?Discard + ?Send>(o: Nat) -> Prop;
 
 // A record without a writer can still have readable fields. Fill gaps
 // only to place the next field. No common range includes those gaps.
@@ -10043,15 +10056,15 @@ logic fn common_join(first: List<Snap<u8>>, rest: List<Snap<u8>>) -> List<Snap<u
 // Without an equation the representation stays opaque, including
 // where the fields are known only through a bound.
 #[attr(Lang { item: "parts.common_storage" })]
-logic fn common_storage<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
+logic fn common_storage<U: ?Discard + ?Send>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>>;
 
 #[attr(Lang { item: "parts.common_observe" })]
-logic fn common_observe<U: ?Discard>(unknown: List<Snap<u8>>, u: Snap<U>, o: Nat, n: Nat) -> List<
+logic fn common_observe<U: ?Discard + ?Send>(unknown: List<Snap<u8>>, u: Snap<U>, o: Nat, n: Nat) -> List<
     Snap<u8>,
 >;
 
 #[attr(Lang { item: "parts.common_bytes" })]
-pub logic fn common_bytes<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>> {
+pub logic fn common_bytes<U: ?Discard + ?Send>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<u8>> {
     part(
         logical::append(
             common_observe<U>(common_storage<U>(u, o, n), u, o, n),
@@ -10062,7 +10075,7 @@ pub logic fn common_bytes<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> List<Snap<
     )
 }
 
-logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
+logic fn common_count<U: ?Discard + ?Send>(u: Snap<U>, o: Nat, n: Nat) -> @(
     len(common_bytes<U>(u, o, n)) === n
 ) {
     let _copies = logical::repeat_spec(n, snap!(0u8));
@@ -10085,7 +10098,7 @@ logic fn common_count<U: ?Discard>(u: Snap<U>, o: Nat, n: Nat) -> @(
     prove!(_) by |g: Goal| g.open(names!(common_bytes)).check()
 }
 
-pub logic fn common_len<U: ?Discard, B: ?Discard>(
+pub logic fn common_len<U: ?Discard + ?Send, B: ?Discard + ?Send>(
     u: Snap<U>,
     o: Nat,
     _h: @(common_at<U, B>(o)),
@@ -10093,8 +10106,8 @@ pub logic fn common_len<U: ?Discard, B: ?Discard>(
     common_count<U>(u, o, layout_size<B>())
 }
 
-pub trait Common {
-    fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+pub trait Common: ?Send {
+    fn common<B: ?Send + TryFromBytes>(&self, o: usize) -> (b: B)
         needs(
             @(common_at<Self, B>(o)),
             @(B::valid(common_bytes<Self>(snap!(self), o, layout_size<B>()))),
@@ -10102,15 +10115,15 @@ pub trait Common {
         gives(@(B::reads(common_bytes<Self>(snap!(self), o, layout_size<B>()), snap!(b))));
 }
 
-derive impl<U: ?Discard> Common for U {
+derive impl<U: ?Discard + ?Send> Common for U {
     #[attr(Lang { item: "mem.common" })]
-    fn common<B: TryFromBytes>(&self, o: usize) -> (b: B)
+    fn common<B: ?Send + TryFromBytes>(&self, o: usize) -> (b: B)
         needs(@(common_at<U, B>(o)), @(B::valid(common_bytes<U>(snap!(self), o, layout_size<B>()))))
         gives(@(B::reads(common_bytes<U>(snap!(self), o, layout_size<B>()), snap!(b))));
 }
 
 // Equal parts determine the stream even when the stride is zero.
-logic fn whole_sequence<T: IntoBytes>(xs: List<Snap<T>>) -> @(
+logic fn whole_sequence<T: ?Send + IntoBytes>(xs: List<Snap<T>>) -> @(
     forall |b: List<Snap<u8>>|
         len(b) === length(xs) * layout_size<T>()
             ==> (
@@ -10212,7 +10225,7 @@ logic fn whole_sequence<T: IntoBytes>(xs: List<Snap<T>>) -> @(
     }
 }
 
-pub logic fn reads_valid<T: ?Discard + TryFromBytes>(
+pub logic fn reads_valid<T: ?Discard + ?Send + TryFromBytes>(
     b: List<Snap<u8>>,
     x: Snap<T>,
     r: @(T::reads(b, x)),
@@ -10221,7 +10234,7 @@ pub logic fn reads_valid<T: ?Discard + TryFromBytes>(
 }
 
 #[attr(Lang { item: "bytes.reads_bytes" })]
-pub logic fn reads_bytes<T: ?Discard + IntoBytes + TryFromBytes>(
+pub logic fn reads_bytes<T: ?Discard + ?Send + IntoBytes + TryFromBytes>(
     x: Snap<T>,
     f: @(fits<T>(value_size<T>(x))),
 ) -> @(T::reads(T::bytes(x), x)) {
@@ -10234,7 +10247,7 @@ pub logic fn reads_bytes<T: ?Discard + IntoBytes + TryFromBytes>(
 // For a slice the premise fits(value_size(x)) reduces to a positive
 // stride. Recover the full count condition for the generic writer.
 #[attr(Lang { item: "bytes.slice_reads_bytes" })]
-logic fn slice_reads_bytes<T: IntoBytes + TryFromBytes>(
+logic fn slice_reads_bytes<T: ?Send + IntoBytes + TryFromBytes>(
     x: Snap<[T]>,
     h: @(0 < layout_size<T>()),
 ) -> @(<[T] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(x), x)) {
@@ -10254,7 +10267,7 @@ logic fn slice_reads_bytes<T: IntoBytes + TryFromBytes>(
 }
 
 #[attr(Lang { item: "bytes.bytes_read" })]
-pub logic fn bytes_read<T: ?Discard + IntoBytes + TryFromBytes>(
+pub logic fn bytes_read<T: ?Discard + ?Send + IntoBytes + TryFromBytes>(
     b: List<Snap<u8>>,
     x: Snap<T>,
     _r: @(T::reads(b, x)),
@@ -10274,13 +10287,11 @@ logic fn stride_count(n: Nat, s: Nat, _positive: @(0 < s)) -> @(
     if decide!(n < n * s / s) {
         let _le = mul_le(n + 1, n * s / s, s, _);
         let _add = succ_mul(n, s);
-        let _absurd: @(False) = _;
-        _
+        unreachable(_)
     } else if decide!(n * s / s < n) {
         let _le = mul_le(n * s / s + 1, n, s, _);
         let _add = succ_mul(n * s / s, s);
-        let _absurd: @(False) = _;
-        _
+        unreachable(_)
     } else {
         let same = prove!(n * s / s === n);
         let _mul = logical::congr(same, |k: Nat| k * s);
@@ -10290,8 +10301,8 @@ logic fn stride_count(n: Nat, s: Nat, _positive: @(0 < s)) -> @(
 
 #[attr(Lang { item: "bytes.there_and_back" })]
 pub logic fn there_and_back<
-    A: ?Discard + IntoBytes + TryFromBytes,
-    B: ?Discard + IntoBytes + TryFromBytes,
+    A: ?Discard + ?Send + IntoBytes + TryFromBytes,
+    B: ?Discard + ?Send + IntoBytes + TryFromBytes,
 >(
     x: Snap<A>,
     y: Snap<B>,
@@ -10441,7 +10452,7 @@ logic fn split_at_field(
     _
 }
 
-logic fn field_read<T: IntoBytes + TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>) -> @(
+logic fn field_read<T: ?Send + IntoBytes + TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>) -> @(
     b === T::bytes(x) <==> T::reads(b, x)
 ) {
     let _p: @(T::reads(b, x) ==> b === T::bytes(x)) = |h| logical::sym(bytes_read<T>(b, x, h));
@@ -10452,7 +10463,7 @@ logic fn field_read<T: IntoBytes + TryFromBytes>(b: List<Snap<u8>>, x: Snap<T>) 
 }
 
 // The rest of the record starts immediately after this field.
-pub logic fn read_prefix<T: IntoBytes + TryFromBytes>(
+pub logic fn read_prefix<T: ?Send + IntoBytes + TryFromBytes>(
     b: List<Snap<u8>>,
     i: Nat,
     x: Snap<T>,
@@ -10470,7 +10481,7 @@ pub logic fn read_prefix<T: IntoBytes + TryFromBytes>(
     _
 }
 
-pub logic fn read_suffix<T: IntoBytes + TryFromBytes>(
+pub logic fn read_suffix<T: ?Send + IntoBytes + TryFromBytes>(
     b: List<Snap<u8>>,
     i: Nat,
     x: Snap<T>,
@@ -10491,7 +10502,7 @@ pub logic fn read_suffix<T: IntoBytes + TryFromBytes>(
     )
 }
 
-pub logic fn equal_tags<T: IntoBytes + TryFromBytes>(
+pub logic fn equal_tags<T: ?Send + IntoBytes + TryFromBytes>(
     b: List<Snap<u8>>,
     x: Snap<T>,
     y: Snap<T>,
@@ -10506,7 +10517,7 @@ pub logic fn equal_tags<T: IntoBytes + TryFromBytes>(
 
 // Supply the following offset explicitly. An offset_of! and the
 // preceding offset plus the field width agree by layout, not by syntax.
-pub logic fn next_field<T: IntoBytes + TryFromBytes>(
+pub logic fn next_field<T: ?Send + IntoBytes + TryFromBytes>(
     b: List<Snap<u8>>,
     i: Nat,
     j: Nat,

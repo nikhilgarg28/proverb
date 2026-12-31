@@ -275,17 +275,17 @@ mod tests {
     fn nested_indices_and_parameters_stay_local() {
         let mut store = Store::new();
         let pair = |ty| Ty::Tuple {
-            elems: vec![Ty::Char, ty],
-            proofs: vec![],
+            elems: vec![Ty::Char, ty].into(),
+            proofs: vec![].into(),
         };
         let tag = |indices| Ty::Named {
             name: "Tag".into(),
-            args: vec![],
+            args: vec![].into(),
             indices,
             evidence: Default::default(),
         };
-        assert!(store_free(&pair(tag(vec![]))));
-        assert!(!store_free(&pair(tag(vec![mk::nat(&mut store, 1)]))));
+        assert!(store_free(&pair(tag(vec![].into()))));
+        assert!(!store_free(&pair(tag(vec![mk::nat(&mut store, 1)].into()))));
         assert!(!store_free(&pair(Ty::Param { name: "T".into() })));
         assert!(!store_free(&Ty::Array {
             elem: Box::new(Ty::Bool),

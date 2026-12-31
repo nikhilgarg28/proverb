@@ -8,13 +8,14 @@
 //! [`any_logical`]`(d, j)`. The bounds of a binder, the types of the
 //! logical binders and the body all stand inside the binders.
 
-use super::consts::{Written, written};
+use super::bodies::BodyRef;
+use super::consts::written;
 use super::kernel::{Kernel, apps, c, unit_ty};
 use super::naming::Table;
 use super::terms::{ShapeView, Terms, View, mk};
 use super::{
-    AnyBinder, Bound, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape, Stmt, Tm, Ty,
-    TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
+    AnyBinder, Bound, Ev, Evidence, FnResult, FnSig, Form, Len, LogicalTy, Mode, Program, Shape,
+    Stmt, Tm, Ty, TyParam, any_binder, any_binder_depth, any_binder_in, any_logical,
 };
 use crate::proof_kernel::{Definition, Term};
 use proverb_store::terms::{Store, Sym};
@@ -45,13 +46,19 @@ fn field_keys(st: &Store, fs: &[(String, Shape)]) -> String {
 pub fn key(st: &Store, t: Tm) -> String {
     let k = |t: Tm| key(st, t);
     let n = |s: Sym| key_name(st.name(s));
+    // a level by what it is, not by its id in this store
+    let level = |u| crate::proof_kernel::Level::read(st, u);
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
         View::Local { .. } => unreachable!("a program's terms name their variables"),
-        View::Sort { u } => format!("(sort {u})"),
+        View::Sort { u } => format!("(sort {})", level(u)),
         View::Const { name, levels } => {
-            let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
+            let ls: String = st
+                .items(levels)
+                .iter()
+                .map(|&l| format!(" {}", level(l)))
+                .collect();
             format!("(const {}{ls})", n(name))
         }
         View::App { f, args } => {
@@ -81,10 +88,11 @@ pub fn key(st: &Store, t: Tm) -> String {
         ),
         View::ShapeTy { s } => format!("(shape {})", shape_key(st, s)),
         View::Cases { s, t, r, u, arms } => format!(
-            "(cases {} {} {} {u}{})",
+            "(cases {} {} {} {}{})",
             shape_key(st, s),
             k(t),
             k(r),
+            level(u),
             keys(st, &st.tms_items(arms))
         ),
         View::Model { t, r } => format!("(model {} {})", k(t), k(r)),
@@ -145,6 +153,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
         Ty::Str => "str".into(),
         Ty::Never => "never".into(),
         Ty::Ptr { target } => format!("(ptr {})", k(target)),
+        Ty::Static { target } => format!("(static {})", k(target)),
         Ty::Slice { elem } => format!("(slice {})", k(elem)),
         Ty::Array { elem, len: n } => format!("(array {} {})", k(elem), len(n)),
         Ty::Const { arg } => format!("(const {})", len(arg)),
@@ -181,7 +190,7 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
             types(args),
             keys(st, indices)
         ),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let modes: Vec<&str> = (modes.iter())
                 .map(|m| match m {
                     Mode::Val => "val",
@@ -189,18 +198,35 @@ pub fn ty_key(st: &Store, t: &Ty) -> String {
                     Mode::Mut => "mut",
                 })
                 .collect();
-            format!("(fn [{}]{} {})", modes.join(", "), types(params), k(ret))
+            let head = match t {
+                Ty::ExternFn { .. } => "extern",
+                _ => "fn",
+            };
+            format!(
+                "({head} [{}]{} {})",
+                modes.join(", "),
+                types(params),
+                k(ret)
+            )
         }
-        Ty::ExternFn { params, ret } => format!("(extern{} {})", types(params), k(ret)),
+
         Ty::Any {
             binders,
             logicals,
             body,
         } => {
-            let bound =
-                |(i, args): &(String, Vec<Ty>)| format!(" ({}{})", key_name(i), types(args));
+            let bound = |b: &super::AnyBound| {
+                let fixed: String =
+                    b.2.iter()
+                        .map(|(n, t)| format!(" (= {} {})", key_name(n), k(t)))
+                        .collect();
+                format!(" ({}{}{fixed})", key_name(&b.0), types(&b.1))
+            };
             let binders: String = (binders.iter())
-                .map(|b| format!(" ({}{})", b.1, b.0.iter().map(bound).collect::<String>()))
+                .map(|(bounds, marks)| {
+                    let bounds: String = bounds.iter().map(bound).collect();
+                    format!(" ({} {}{bounds})", marks.maybe_linear, marks.maybe_local)
+                })
                 .collect();
             let logicals: String = logicals.iter().map(|a| format!(" {}", a.key(st))).collect();
             format!("(any{binders}{logicals} {})", k(body))
@@ -244,6 +270,31 @@ pub struct AnyInst<'a> {
     pub lt: &'a dyn Fn(&mut Store, usize, &LogicalTy) -> LogicalTy,
 }
 
+// The receiver of a bound inside the payload must be renamed along
+// with the field's type, or it still names the unopened binder.
+fn inst_evidence(st: &mut Store, d: usize, tys: &[Ty], inst: &AnyInst<'_>, es: &[Ev]) -> Vec<Ev> {
+    es.iter()
+        .map(|e| match e {
+            Ev::Bound { recv, k, via } => Ev::Bound {
+                recv: recv.inst_any(st, d, tys, inst),
+                k: *k,
+                via: via.clone(),
+            },
+            Ev::Impl {
+                name,
+                types,
+                indices,
+                reqs,
+            } => Ev::Impl {
+                name: *name,
+                types: types.iter().map(|t| t.inst_any(st, d, tys, inst)).collect(),
+                indices: indices.iter().map(|t| (inst.tm)(st, d, t)).collect(),
+                reqs: inst_evidence(st, d, tys, inst, reqs).into(),
+            },
+        })
+        .collect()
+}
+
 impl Ty {
     /// A trait value type's body with the binders of the trait value type
     /// `d` levels out replaced (`core.any.type`): type binder `i` by
@@ -265,6 +316,9 @@ impl Ty {
             Ty::Ptr { target } => Ty::Ptr {
                 target: one(st, target),
             },
+            Ty::Static { target } => Ty::Static {
+                target: one(st, target),
+            },
             Ty::Array { elem, len } => Ty::Array {
                 elem: one(st, elem),
                 len: len.clone(),
@@ -273,7 +327,7 @@ impl Ty {
                 elem: one(st, elem),
             },
             Ty::Tuple { elems, proofs } => Ty::Tuple {
-                elems: all(st, elems),
+                elems: all(st, elems).into(),
                 proofs: proofs.clone(),
             },
             Ty::Named {
@@ -282,18 +336,19 @@ impl Ty {
                 indices,
                 evidence,
             } => Ty::Named {
-                name: name.clone(),
-                args: all(st, args),
-                indices: tms(st, indices),
-                evidence: evidence.clone(),
+                name: *name,
+                args: all(st, args).into(),
+                indices: tms(st, indices).into(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::FnPtr { modes, params, ret } => Ty::FnPtr {
                 modes: modes.clone(),
-                params: all(st, params),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
-            Ty::ExternFn { params, ret } => Ty::ExternFn {
-                params: all(st, params),
+            Ty::ExternFn { modes, params, ret } => Ty::ExternFn {
+                modes: modes.clone(),
+                params: all(st, params).into(),
                 ret: one(st, ret),
             },
             Ty::Assoc {
@@ -303,11 +358,11 @@ impl Ty {
                 indices,
                 evidence,
             } => Ty::Assoc {
-                r#trait: r#trait.clone(),
-                name: name.clone(),
-                args: all(st, args),
-                indices: tms(st, indices),
-                evidence: evidence.clone(),
+                r#trait: *r#trait,
+                name: *name,
+                args: all(st, args).into(),
+                indices: tms(st, indices).into(),
+                evidence: Evidence(inst_evidence(st, d, tys, inst, &evidence.0).into()),
             },
             Ty::Param { name } => (0..tys.len())
                 .find(|i| any_binder(d, *i) == *name)
@@ -328,13 +383,7 @@ impl Ty {
                     .map(|(bounds, m)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| {
-                                let args = args
-                                    .iter()
-                                    .map(|t| t.inst_any(st, d + 1, tys, inst))
-                                    .collect();
-                                (i.clone(), args)
-                            })
+                            .map(|b| b.map(|t| t.inst_any(st, d + 1, tys, inst)))
                             .collect();
                         (bounds, *m)
                     })
@@ -364,6 +413,11 @@ impl Ty {
         self.any_part(p, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
     }
 
+    /// Some variable of a term or logical type in the type satisfies `p`.
+    pub fn any_term_var(&self, st: &Store, p: &dyn Fn(&str) -> bool) -> bool {
+        self.any_part(&|_| false, &|t| t.any_var(st, p), &|a| a.any_var(st, p))
+    }
+
     /// The type mentions an earlier element of a tuple type that it stands in,
     /// or is a tuple type with an element that does.
     pub(super) fn names_element(&self, st: &Store) -> bool {
@@ -386,14 +440,16 @@ impl Ty {
         let one = |t: &Ty| t.any_part(name, term, logical);
         let all = |ts: &[Ty]| ts.iter().any(one);
         match self {
-            Ty::Ptr { target: t } | Ty::Slice { elem: t } => one(t),
+            Ty::Ptr { target: t } | Ty::Static { target: t } | Ty::Slice { elem: t } => one(t),
             Ty::Array { elem, len } => len.param().is_some_and(name) || one(elem),
             Ty::Const { arg } => arg.param().is_some_and(name),
             Ty::Tuple { elems, .. } => all(elems),
             Ty::Named { args, indices, .. } | Ty::Assoc { args, indices, .. } => {
                 all(args) || indices.iter().any(term)
             }
-            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => all(params) || one(ret),
+            Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
+                all(params) || one(ret)
+            }
             Ty::Param { name: a } => name(a),
             Ty::Logical { ty, form } => logical(ty) || form.any(&mut |t| one(t)),
             Ty::Any {
@@ -401,12 +457,28 @@ impl Ty {
                 logicals,
                 body,
             } => {
-                binders.iter().any(|b| b.0.iter().any(|e| all(&e.1)))
+                binders
+                    .iter()
+                    .any(|b| b.0.iter().any(|e| e.types().any(one)))
                     || logicals.iter().any(logical)
                     || one(body)
             }
             _ => false,
         }
+    }
+}
+
+/// The same inline-parameter relation used by Core admission, cached
+/// once per program for consumers that need a fixed runtime layout.
+pub struct InlineParameters(super::founded::Held);
+
+impl InlineParameters {
+    pub fn new(p: &Program) -> Self {
+        Self(super::founded::held_params(p))
+    }
+
+    pub fn fixed(&self, ty: &Ty) -> bool {
+        super::founded::inline_params(&self.0, ty).is_empty()
     }
 }
 
@@ -432,14 +504,9 @@ pub fn any_at(st: &mut Store, cs: &[Ty], ts: &[Tm], body: &Ty) -> Ty {
 }
 
 /// The bounds of a binder at the witnesses given (`boundsAt`).
-pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[(String, Vec<Ty>)]) -> Vec<Bound> {
+pub fn bounds_at(st: &mut Store, cs: &[Ty], ts: &[Tm], bs: &[super::AnyBound]) -> Vec<Bound> {
     bs.iter()
-        .map(|b| Bound {
-            r#trait: b.0.clone(),
-            args: b.1.iter().map(|t| any_at(st, cs, ts, t)).collect(),
-            indices: vec![],
-            bindings: vec![],
-        })
+        .map(|b| b.map(|t| any_at(st, cs, ts, t)).bound())
         .collect()
 }
 
@@ -451,27 +518,20 @@ pub fn in_any(scope: &[TyParam], bs: &[AnyBinder]) -> Vec<TyParam> {
     scope
         .iter()
         .map(|p| TyParam {
-            name: any_binder_in(&p.name),
+            name: any_binder_in(&p.name).into(),
             ..p.clone()
         })
-        .chain(bs.iter().enumerate().map(|(i, (bounds, maybe_linear))| {
-            TyParam {
-                name: any_binder(0, i),
-                r#const: false,
-                bounds: bounds
-                    .iter()
-                    .map(|(i, args)| Bound {
-                        r#trait: i.clone(),
-                        args: args.clone(),
-                        indices: vec![],
-                        bindings: vec![],
-                    })
-                    .collect(),
-                maybe_linear: *maybe_linear,
-                copy: false,
-                byte_extent: false,
-                phantom: false,
-            }
+        .chain(bs.iter().enumerate().map(|(i, (bounds, marks))| TyParam {
+            name: any_binder(0, i).into(),
+            r#const: false,
+            bounds: bounds.iter().cloned().map(super::AnyBound::bound).collect(),
+            maybe_linear: marks.maybe_linear,
+            maybe_local: marks.maybe_local,
+            copy: false,
+            byte_extent: false,
+            phantom: false,
+            any_level: false,
+            maybe_foreign: false,
         }))
         .collect()
 }
@@ -485,20 +545,21 @@ fn mentions_any_binder(k: usize, lvl: usize, t: &Ty) -> bool {
     let all = |ts: &[Ty], lvl: usize| ts.iter().any(|t| mentions_any_binder(k, lvl, t));
     match t {
         Ty::Param { name } => any_binder_depth(name).is_some_and(|d| d >= lvl && d < lvl + k),
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            mentions_any_binder(k, lvl, t)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => mentions_any_binder(k, lvl, t),
         Ty::Tuple { elems: ts, .. } | Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             all(ts, lvl)
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             all(params, lvl) || mentions_any_binder(k, lvl, ret)
         }
         Ty::Any { binders, body, .. } => {
-            binders
-                .iter()
-                .any(|b| b.0.iter().any(|e| all(&e.1, lvl + 1)))
-                || mentions_any_binder(k, lvl + 1, body)
+            binders.iter().any(|b| {
+                b.0.iter()
+                    .any(|e| e.types().any(|t| mentions_any_binder(k, lvl + 1, t)))
+            }) || mentions_any_binder(k, lvl + 1, body)
         }
         _ => false,
     }
@@ -530,8 +591,9 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
         )
     };
     match t {
-        Ty::Param { name } => Some(name.clone()),
+        Ty::Param { name } => Some(name.to_string()),
         Ty::Ptr { target } => Some(format!("Ptr<{}>", any_skeleton_at(k, target, holes)?)),
+        Ty::Static { target } => Some(format!("#static<{}>", any_skeleton_at(k, target, holes)?)),
         Ty::Slice { elem } => Some(format!("[{}]", any_skeleton_at(k, elem, holes)?)),
         Ty::Array {
             elem,
@@ -551,7 +613,7 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
             indices,
             ..
         } if indices.is_empty() => Some(format!("{trait}::{name}<{}>", list(args, holes)?)),
-        Ty::FnPtr { modes, params, ret } => {
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => {
             let ps = params
                 .iter()
                 .map(|t| any_skeleton_at(k, t, holes))
@@ -570,12 +632,12 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
                 })
                 .collect();
             let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("fn({}) -> {r}", ps.join(", ")))
-        }
-        Ty::ExternFn { params, ret } => {
-            let ps = list(params, holes)?;
-            let r = any_skeleton_at(k, ret, holes)?;
-            Some(format!("extern fn({ps}) -> {r}"))
+            let c = if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            };
+            Some(format!("{c}fn({}) -> {r}", ps.join(", ")))
         }
         Ty::Any {
             binders,
@@ -591,16 +653,20 @@ fn any_skeleton_at(k: usize, t: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
 fn binder_key(k: usize, b: &AnyBinder, holes: &mut Vec<Ty>) -> Option<String> {
     let bounds =
         b.0.iter()
-            .map(|(i, args)| {
-                let args = args
+            .map(|super::AnyBound(i, args, bindings)| {
+                let mut args = args
                     .iter()
                     .map(|t| any_skeleton_at(k, t, holes))
                     .collect::<Option<Vec<_>>>()?;
+                for (n, t) in bindings {
+                    args.push(format!("{n} = {}", any_skeleton_at(k, t, holes)?));
+                }
                 Some(format!("{i}<{}>", args.join(", ")))
             })
             .collect::<Option<Vec<_>>>()?;
-    let discard = if b.1 { "?Discard + " } else { "" };
-    Some(format!("{discard}{}", bounds.join(" + ")))
+    let discard = if b.1.maybe_linear { "?Discard + " } else { "" };
+    let send = if b.1.maybe_local { "?Send + " } else { "" };
+    Some(format!("{discard}{send}{}", bounds.join(" + ")))
 }
 
 fn any_skeleton_any(k: usize, bs: &[AnyBinder], body: &Ty, holes: &mut Vec<Ty>) -> Option<String> {
@@ -639,13 +705,17 @@ pub fn any_const(skeleton: &str) -> String {
 /// so nothing is known of its values but equality. It is a definition, not
 /// an axiom: its body is `PUnit`.
 fn any_definition(skeleton: &str, n: usize) -> Definition {
-    let sort = || Box::new(Term::Sort { level: 1 });
-    let mut r#type = Term::Sort { level: 1 };
+    let mut r#type = Term::Sort { level: 1.into() };
     let mut value = Term::Constant {
         name: "PUnit".into(),
-        levels: vec![1],
+        levels: vec![1.into()],
     };
-    for _ in 0..n {
+    for i in (0..n).rev() {
+        let sort = || {
+            Box::new(Term::Sort {
+                level: crate::proof_kernel::Level::param(i as u32),
+            })
+        };
         r#type = Term::Pi {
             domain: sort(),
             body: Box::new(r#type),
@@ -656,6 +726,7 @@ fn any_definition(skeleton: &str, n: usize) -> Definition {
         };
     }
     Definition {
+        level_params: n as u32,
         name: any_const(skeleton),
         r#type: r#type.into(),
         value: value.into(),
@@ -680,7 +751,13 @@ impl Kernel<'_> {
         }
         let (skeleton, holes) = any_skeleton(&self.norm_ty(st, t))?;
         let args: Vec<Tm> = holes.iter().map(|h| image(st, h)).collect();
-        let f = c(st, &any_const(&skeleton), &[]);
+        let mut levels = vec![];
+        {
+            for a in &args {
+                levels.push(self.sort_of(st, &[], a)?);
+            }
+        }
+        let f = c(st, &any_const(&skeleton), &levels);
         let ty = apps(st, f, args);
         Some(mk::scalar(st, ty))
     }
@@ -708,7 +785,14 @@ impl Kernel<'_> {
         let ordered = binders.iter().all(|(bounds, _)| {
             let Some(is) = bounds
                 .iter()
-                .map(|b| index(&b.0))
+                .map(|b| {
+                    let i = index(&b.0)?;
+                    let mut names = self.program.traits[i].assocs.iter();
+                    for (n, _) in &b.2 {
+                        names.find(|m| *m == n)?;
+                    }
+                    Some(i)
+                })
                 .collect::<Option<Vec<_>>>()
             else {
                 return false;
@@ -736,9 +820,10 @@ impl Kernel<'_> {
 /// including nested ones (`admissionNodes`).
 fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
     match t {
-        Ty::Ptr { target: t } | Ty::Slice { elem: t } | Ty::Array { elem: t, .. } => {
-            admission_nodes(t, out)
-        }
+        Ty::Ptr { target: t }
+        | Ty::Static { target: t }
+        | Ty::Slice { elem: t }
+        | Ty::Array { elem: t, .. } => admission_nodes(t, out),
         Ty::Tuple { elems, proofs } => {
             if !proofs.is_empty() {
                 out.push(t);
@@ -748,7 +833,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
         Ty::Named { args: ts, .. } | Ty::Assoc { args: ts, .. } => {
             ts.iter().for_each(|t| admission_nodes(t, out))
         }
-        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret } => {
+        Ty::FnPtr { params, ret, .. } | Ty::ExternFn { params, ret, .. } => {
             params.iter().for_each(|t| admission_nodes(t, out));
             admission_nodes(ret, out)
         }
@@ -756,7 +841,7 @@ fn admission_nodes<'t>(t: &'t Ty, out: &mut Vec<&'t Ty>) {
             out.push(t);
             for b in binders {
                 for e in &b.0 {
-                    e.1.iter().for_each(|t| admission_nodes(t, out));
+                    e.types().for_each(|t| admission_nodes(t, out));
                 }
             }
             admission_nodes(body, out)
@@ -776,7 +861,7 @@ pub(super) fn collect<'t>(types: impl IntoIterator<Item = &'t Ty>, out: &mut Vec
 /// The types of [`collect`] that a body writes.
 pub(super) fn stmt_tys<'t>(body: &'t Stmt, out: &mut Vec<&'t Ty>) {
     written(body, &mut |w| {
-        if let Written::Ty(t) = w {
+        if let Some(t) = w.ty() {
             admission_nodes(t, out);
         }
     });
@@ -827,18 +912,13 @@ pub(super) struct BodyTypes {
 
 impl BodyTypes {
     pub(super) fn index(p: &Program) -> Self {
-        let mut nodes = Vec::new();
-        let mut contributes = |body| {
-            nodes.clear();
+        let contributes = |body: &Stmt| {
+            let mut nodes = Vec::new();
             stmt_tys(body, &mut nodes);
             !nodes.is_empty()
         };
         Self {
-            ordinary: p
-                .bodies
-                .admission()
-                .filter_map(|(i, body)| contributes(body).then_some(i))
-                .collect(),
+            ordinary: p.bodies.admission().map(|(i, _)| i).collect(),
             ordinary_len: p.bodies.len(),
             inline: p
                 .erased_fns
@@ -852,22 +932,14 @@ impl BodyTypes {
 
     // Body order is significant for generated constants. All ordinary
     // bodies, including the client's, precede the first inline body.
-    fn bodies<'a>(&'a self, p: &'a Program) -> impl Iterator<Item = &'a Stmt> {
-        self.ordinary
-            .iter()
-            .map(|&i| &p.bodies[i].1)
-            .chain(p.bodies.iter_after(self.ordinary_len).map(|(_, body)| body))
-            .chain(
-                self.inline
-                    .iter()
-                    .filter_map(|&i| p.erased_fns[i].1.1.as_ref()),
-            )
-            .chain(
-                p.erased_fns
-                    .iter()
-                    .skip(self.inline_len)
-                    .filter_map(|(_, (_, body))| body.as_ref()),
-            )
+    fn bodies<'a>(&'a self, p: &'a Program) -> impl Iterator<Item = BodyRef<'a>> {
+        let ordinary = self.ordinary.iter().map(|&i| p.bodies.row(i));
+        let clients = p.bodies.iter_after(self.ordinary_len);
+        let clients = clients.filter(|row| !row.inert());
+        let inline = self.inline.iter().map(|&i| &p.erased_fns[i]);
+        let inline = inline.chain(p.erased_fns.iter().skip(self.inline_len));
+        let inline = inline.filter_map(|(_, (_, body))| body.as_ref());
+        (ordinary.chain(clients).map(BodyRef::Row)).chain(inline.map(BodyRef::Erased))
     }
 }
 
@@ -962,20 +1034,21 @@ pub(super) fn prepare_types<'p>(
     }
     // Check the structural part even when there is no constructor. The
     // literal checks the propositions after instantiating earlier fields.
-    fn select(mut nodes: Vec<&Ty>) -> Option<Vec<&Ty>> {
+    fn select(nodes: &[&Ty]) -> Option<Vec<Ty>> {
         let positions = nodes.iter().all(|t| proof_positions_ok(t));
-        nodes.retain(|t| matches!(t, Ty::Any { .. }));
-        positions.then_some(nodes)
+        let values = nodes.iter().filter(|t| matches!(t, Ty::Any { .. }));
+        positions.then(|| values.map(|&t| t.clone()).collect())
     }
     let empty = BodyTypes::default();
     let bodies: Vec<_> = library.unwrap_or(&empty).bodies(p).collect();
     let groups: Vec<_> = bodies.chunks(64).collect();
     let of_bodies = proverb_work::map_items(groups.len(), threads, |i| {
+        let bodies: Vec<_> = groups[i].iter().map(|body| body.read()).collect();
         let mut nodes = vec![];
-        groups[i].iter().for_each(|body| stmt_tys(body, &mut nodes));
-        select(nodes)
+        bodies.iter().for_each(|body| stmt_tys(body, &mut nodes));
+        select(&nodes)
     });
-    let nodes = std::iter::once(select(nodes)).chain(of_bodies);
+    let nodes = std::iter::once(select(&nodes)).chain(of_bodies);
     let Some(nodes) = nodes.collect::<Option<Vec<_>>>() else {
         return Err(super::error::CoreError::new(
             super::error::Rule::TypesTupleDependent,
@@ -990,7 +1063,7 @@ pub(super) fn prepare_types<'p>(
     let k = Kernel::new(st, p);
     let mut defs: Vec<Definition> = vec![];
     for t in nodes {
-        let t = k.norm_ty(st, t);
+        let t = k.norm_ty(st, &t);
         if let Some((skeleton, holes)) = any_skeleton(&t) {
             let name = any_const(&skeleton);
             if defs.iter().any(|d| d.name == name) {
@@ -1074,17 +1147,22 @@ fn opened_scope(st: &mut Store, mut s: &Stmt, out: &mut Vec<TyParam>) {
                 if let Ty::Any { binders, .. } = ty {
                     let cs: Vec<Ty> = types
                         .iter()
-                        .map(|x| Ty::Param { name: x.clone() })
+                        .map(|x| Ty::Param {
+                            name: x.clone().into(),
+                        })
                         .collect();
                     let ts: Vec<Tm> = logicals.iter().map(|x| mk::var(st, x)).collect();
                     out.extend(types.iter().zip(binders).map(|(x, b)| TyParam {
-                        name: x.clone(),
+                        any_level: false,
+                        name: x.clone().into(),
                         r#const: false,
                         bounds: bounds_at(st, &cs, &ts, &b.0),
-                        maybe_linear: b.1,
+                        maybe_linear: b.1.maybe_linear,
+                        maybe_local: b.1.maybe_local,
                         copy: false,
                         byte_extent: false,
                         phantom: false,
+                        maybe_foreign: false,
                     }));
                 }
                 body
@@ -1107,8 +1185,36 @@ pub fn fn_scope(st: &mut Store, sig: &FnSig, body: &Stmt) -> Vec<TyParam> {
     scope
 }
 
+/// Register the opaque constants referenced by snapshot inductives before
+/// elaboration admits those inductives. Use the same normalization and
+/// definitions as the final program check.
+pub fn field_definitions(st: &mut Store, p: &Program, base: &Program) -> Vec<Definition> {
+    let mut nodes = vec![];
+    for d in p.structs.iter().skip(base.structs.len()) {
+        collect(d.fields.iter().map(|f| &f.1), &mut nodes);
+    }
+    for d in p.enums.iter().skip(base.enums.len()) {
+        collect(d.variants.iter().flat_map(|v| &v.1), &mut nodes);
+    }
+    // Only projection normalization is needed here. Constructing a
+    // kernel would admit the entire library again on every elaboration,
+    // including programs with no trait value fields.
+    let impls = super::kernel::Impls::new(p, &[]);
+    let mut seen = std::collections::BTreeSet::new();
+    nodes
+        .into_iter()
+        .filter(|t| matches!(t, Ty::Any { .. }))
+        .filter_map(|t| {
+            let (s, holes) = any_skeleton(&impls.norm_ty(st, t))?;
+            (seen.insert(s.clone()) && base.definitions.position(&any_const(&s)).is_none())
+                .then(|| any_definition(&s, holes.len()))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::List;
     use super::*;
 
     #[test]
@@ -1131,8 +1237,8 @@ mod tests {
         };
         let any = |name: &str| {
             body(Ty::Any {
-                binders: vec![],
-                logicals: vec![],
+                binders: List::new(),
+                logicals: List::new(),
                 body: Box::new(Ty::Param { name: name.into() }),
             })
         };
@@ -1148,8 +1254,8 @@ mod tests {
         let mut client = Program::default();
         client.bodies.push(("client".into(), any("second")));
         let invalid = body(Ty::Tuple {
-            elems: vec![],
-            proofs: vec![1],
+            elems: List::new(),
+            proofs: [1].into(),
         });
         client
             .erased_fns
@@ -1159,9 +1265,8 @@ mod tests {
         assert_eq!(index.bodies(&p).count(), 4);
         let project = |index: &BodyTypes| {
             let mut nodes = vec![];
-            for body in index.bodies(&p) {
-                stmt_tys(body, &mut nodes);
-            }
+            let bodies: Vec<_> = index.bodies(&p).map(BodyRef::read).collect();
+            bodies.iter().for_each(|body| stmt_tys(body, &mut nodes));
             nodes.into_iter().cloned().collect::<Vec<_>>()
         };
         assert_eq!(project(&index), project(&full));

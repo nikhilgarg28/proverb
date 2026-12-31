@@ -1,0 +1,25 @@
+//~ question: Does a false while condition drop the value moved by a break?
+//~ spec: values.open.join, core.check.loop
+
+struct Guard {
+    n: u32,
+}
+
+impl Drop for Guard {
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+
+fn consume(_r: Guard) {}
+
+fn until_false(c: bool, r: Guard) {
+    while c {
+        consume(r);
+        break;
+    }
+}

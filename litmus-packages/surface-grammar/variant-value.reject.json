@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "error[P0298]: a tag needs an enum with an integer `repr`"
+    "contains": "error[P0342]: a tag needs an enum with an integer `repr`"
   }
 }

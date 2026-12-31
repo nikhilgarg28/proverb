@@ -70,16 +70,18 @@ theorem accessor_checked {l : Local M L} {ts : List M}
 /-- The executable check for outstanding holds cannot be bypassed by
 using an accessor or a shared projection. -/
 theorem no_live_child [DecidableEq M] {K : Logic M L} {D : Decls M L} {O : Oracle M L}
-    {before after : State M L} {name : String} {binds : List String}
-    (release : releases K D O before name binds = .ok after) :
+    {before after : State M L} {name : String} {binds : List String} {g g' : Gen M L}
+    (release : releases K D O before name binds g = .ok (after, g')) :
     ∀ e ∈ before.held, e.1.root ≠ .loc name := by
   by_cases ok : before.held.all (fun e => e.1.root != .loc name) = true
   · simpa [List.all_eq_true] using ok
   have refused := Bool.eq_false_iff.mpr ok
   unfold releases at release
-  split at release <;> try contradiction
-  simp only [refused, need] at release
-  split at release <;> cases release
+  cases found : before.holds.find? (·.name == name) with
+  | none => simp only [found] at release; cases release
+  | some h =>
+    cases entered : (!h.entered || h.exited) <;>
+      simp only [found, entered, refused, need] at release <;> cases release
 
 /-- The checker of the representation operation must require a
 reassembled record at its precise snapshot type. This is a condition
@@ -106,17 +108,18 @@ value, after all children have been closed. -/
 theorem released_snapshot [DecidableEq M]
     {K : Logic M L} {D : Decls M L} {O : Oracle M L}
     {before after : State M L} {name : String} {binds : List String}
-    {h : Hold M L} {l : Local M L} {σ : Inst M L}
+    {h : Hold M L} {l : Local M L} {σ : Inst M L} {g g' : Gen M L}
     {finals : List (String × L)} {ws : List (RPlace M × M)} {result : String}
     (held : before.holds.find? (·.name == name) = some h)
     (accessor : h.kind = .accessor σ finals ws result)
     (look : before.lookup name = some l) (single : l.access = .lent true)
     (typed : ∀ t, l.content = .whole t → K.hasType before.logic t (K.snap l.ty))
-    (release : releases K D O before name binds = .ok after) :
+    (release : releases K D O before name binds g = .ok (after, g')) :
     (∀ e ∈ before.held, e.1.root ≠ .loc name) ∧
     ∃ t s ι, reassembled K before.logic l.ty l.content t ∧
-      writesAll K D O (before.dropHold name) ws = .ok s ∧
-      gives K s (σ.bind (finalName result) t) binds finals = .ok (after, ι) := by
+      writesAll K D O (before.dropHold name) ws g = .ok (s, g') ∧
+      gives K s (σ.bind (finalName result) (resultTerm K l.ty [t])) binds finals =
+        .ok (after, ι) := by
   have free := no_live_child release
   refine ⟨free, ?_⟩
   have children : (before.held.all fun e => e.1.root != .loc name) = true := by
@@ -134,19 +137,22 @@ theorem released_snapshot [DecidableEq M]
     | ok ts =>
       obtain ⟨t,ready,rfl⟩ := restore_single single typed values
       rw [values] at release
-      cases stored : writesAll K D O (before.dropHold name) ws with
-      | error => rw [stored] at release; cases release
-      | ok s =>
-        rw [stored] at release
-        change (do
-          let out ← gives K s (σ.bind (finalName result) t) binds finals
-          pure out.1) = (Except.ok after : Chk _) at release
-        cases provided : gives K s (σ.bind (finalName result) t) binds finals with
-        | error => rw [provided] at release; cases release
+      cases stored : writesAll K D O (before.dropHold name) ws g with
+      | error =>
+        simp [bind, StateT.bind, StateT.pure, StateT.lift, liftM, monadLift, MonadLift.monadLift,
+          Except.bind, pure, Except.pure, stored] at release
+      | ok r =>
+        obtain ⟨s, g''⟩ := r
+        cases provided :
+            gives K s (σ.bind (finalName result) (resultTerm K l.ty [t])) binds finals with
+        | error =>
+          simp [bind, StateT.bind, StateT.pure, StateT.lift, liftM, monadLift,
+            MonadLift.monadLift, Except.bind, pure, Except.pure, stored, provided] at release
         | ok pair =>
           obtain ⟨actual, ι⟩ := pair
-          rw [provided] at release
-          cases release
+          simp [bind, StateT.bind, StateT.pure, StateT.lift, liftM, monadLift,
+            MonadLift.monadLift, Except.bind, pure, Except.pure, stored, provided] at release
+          obtain ⟨rfl, rfl⟩ := release
           exact ⟨t,s,ι,ready,rfl,provided⟩
 
 theorem one_result {K : Logic M L} {scope : List (String × L)} {ty : CTy M L}

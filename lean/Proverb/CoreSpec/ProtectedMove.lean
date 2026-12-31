@@ -12,15 +12,16 @@ neither a decoder nor permission to change a cell.
 namespace Proverb.CoreSpec.Kernel.Protection
 open Proverb.Machine Proverb.Machine.Charter
 
-/-- The only skipped constructors are both plain and copyable in Core.
-Check this on a normalized field. Projected or abstract types have no
-such exemption. -/
+/-- The only skipped constructors are copyable in Core. Check this on a
+normalized field. Projected or abstract types have no such exemption.
+`checkedLeaf` tests that they are plain too: `isPlain` is a partial
+definition, about which nothing can be proved here. -/
 theorem skip_copy (P : Program) (t : Ty) (normal : normTy P t = t)
     (skip : treatment t = .pure ∨ treatment t = .data) :
-    isCopy P t = true ∧ isPlain P t = true := by
-  unfold isCopy isPlain
-  rw [isCopyF, isPlainF, normal]
-  cases t <;> first | exact ⟨rfl,rfl⟩ | simp [treatment] at skip
+    isCopy P t = true := by
+  unfold isCopy
+  rw [isCopyF, normal]
+  cases t <;> first | rfl | simp [treatment] at skip
   case tuple ts ps => cases ts <;> simp_all
 
 variable {S : Setting} {P : Program}

@@ -1,0 +1,21 @@
+//~ question: May a contract name a field of the element at a variable index, and a caller use it for that element?
+//~ spec: logic.capture, logic.index.list, logic.matches
+
+use std::heap::Slot;
+
+struct Pair { x: Slot<u32>, y: Slot<u64> }
+
+fn ready(p: &Pair) -> u32 needs(@(matches!(p.x, Slot::Init(_)))) { 0 }
+
+fn at(a: &[Pair], i: usize) -> u32
+    needs(@(i < a.len()), @(matches!(a[i].x, Slot::Init(_))))
+{
+    ready(&a[i])
+}
+
+fn each(a: [Pair; 2]) -> u32
+    needs(h: @(forall |i: Nat| i < 2 ==> matches!(a[i].x, Slot::Init(_))))
+{
+    let _g: @(matches!(a[1].x, Slot::Init(_))) = h(1, _);
+    0
+}

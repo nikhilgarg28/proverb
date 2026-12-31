@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 #[repr(C, align(ALIGN))]
-#[derive(IntoBytes)] //~ error[P0297]: there may be bytes after `n`
+#[derive(IntoBytes)] //~ error[P0341]: there may be bytes after `n`
 struct Line<const ALIGN: usize> {
     n: u32,
 }

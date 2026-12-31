@@ -5,7 +5,7 @@
 use foundation::mem::TryFromBytes;
 
 #[repr(u8)]
-#[derive(TryFromBytes)] //~ error[P0297]: a proof
+#[derive(TryFromBytes)] //~ error[P0341]: a proof
 enum Claim {
     No,
     Yes(@(1 === 2)),

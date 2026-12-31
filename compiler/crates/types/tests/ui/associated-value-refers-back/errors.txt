@@ -1,0 +1,9 @@
+error[P0225]: `Statement` is linear, and `Child` is not declared `?Discard`
+ --> app/main.prvb:4:37
+  |
+2 | trait Syntax { type Child; }
+  |                ----------- declared here
+...
+4 | impl Syntax for Tree { type Child = Statement; }
+  |                                     ^^^^^^^^^ `Statement` is linear
+

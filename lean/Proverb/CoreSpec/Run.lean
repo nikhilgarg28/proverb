@@ -167,9 +167,9 @@ def frameAt (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evs : List Kernel.Ev
 
 /-- The type parameters a trait value's binders stand for once opened at
 `names`, with their bounds (`core.any.dyn`). -/
-def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty) × Bool)) : List Kernel.TyParam :=
+def binderParams (names : List String) (bs : List (List (String × List Kernel.Ty × List (String × Kernel.Ty)) × BinderMarks)) : List Kernel.TyParam :=
   (names.zip bs).map fun (x, (bounds, _)) =>
-    { name := x, bounds := bounds.map fun (I, args) => { trait := I, args } }
+    { name := x, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings } }
 
 /-- A const argument as the number it is at run time. -/
 def constValue (fr : Frame) (n : Len) : M Nat :=
@@ -179,7 +179,9 @@ def constValue (fr : Frame) (n : Len) : M Nat :=
 
 /-- The number of cells of a value P of a sized type. -/
 partial def size (P : Kernel.Program) : Kernel.Ty → Except Stop Nat
-  | .int .. | .bool | .char | .float _ | .ptr _ | .fnPtr .. | .externFn .. => pure 1
+  -- the address of a slice or text comes with its length
+  | .static (.slice _) | .static .str => pure 2
+  | .int .. | .bool | .char | .float _ | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure 1
   | .array T (Len.lit n) => return n * (← size P T)
   | .tuple Ts .. => Ts.foldlM (fun n T => return n + (← size P T)) 0
   | .never | .logical .. => pure 0
@@ -273,6 +275,8 @@ right kind, each enum's tag in range, then that variant's payload. -/
 partial def decodes (P : Kernel.Program) : Kernel.Ty → List Cell → Except Stop (Bool × List Cell)
   | .int .., .int _ :: rest | .float _, .int _ :: rest | .bool, .bool _ :: rest
   | .char, .char _ :: rest | .ptr _, .ptr .. :: rest => pure (true, rest)
+  | .static (.slice _), .ptr .. :: .int _ :: rest | .static .str, .ptr .. :: .int _ :: rest => pure (true, rest)
+  | .static _, .ptr .. :: rest => pure (true, rest)
   | .fnPtr .., .fn .. :: rest | .externFn .., .fn .. :: rest => pure (true, rest)
   | .never, _ => pure (false, [])
   | .logical .., cs => pure (true, cs)
@@ -452,7 +456,8 @@ partial def filled (P : Kernel.Program) (b : Nat) : Kernel.Ty → Except Stop (L
   | .char =>
     let c := (repeatByte b 32 false).toNat
     pure [if c < 0xD800 ∨ (0xDFFF < c ∧ c < 0x110000) then .char c else .empty]
-  | .ptr _ | .fnPtr .. | .externFn .. => pure [.empty]
+  | .static (.slice _) | .static .str => pure [.empty, .empty]
+  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure [.empty]
   | .never | .logical .. => pure []
   | .array T (Len.lit n) => do
     let one ← filled P b T
@@ -567,14 +572,21 @@ def ofPrim : Prim.Result → M (List Cell)
   | .abort => throw .abort
   | .undefined why => stuck why
 
-/-- The function of the `Drop` implementation of a struct or enum type,
-with the type's arguments and the evidence it carries for the bounds the
-function shares with the type (`core.check.drop-def`). -/
+/-- The function of the `Drop` implementation of a struct or enum type that
+is `Discard`, with the type's arguments and the evidence for its bounds: what
+the type carries for those they share, and for a `Drop` that only the
+function asks of an argument, that the argument is `Discard`
+(`values.drop.discard`). -/
 def dropFnOf (P : Kernel.Program) : Kernel.Ty → Option (String × List Kernel.Ty × List Kernel.Ev)
-  | .named n ts _ es =>
-    match (P.structs.find? (·.name == n)).map (·.drop), (P.enums.find? (·.name == n)).map (·.drop) with
-    | some (some f), _ | _, some (some f) => some (f, ts, es)
-    | _, _ => none
+  | .named n ts _ es => do
+    let (f, ps) ← ((P.structs.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams)) <|>
+      ((P.enums.find? (·.name == n)).bind fun d => d.drop.map (·, d.typeParams))
+    let sig ← P.fns.lookup f
+    let own := evidenceFor ps es
+    let evs := (sig.typeParams.zip ts).flatMap fun (q, T) =>
+      let held := (own.lookup q.name).getD []
+      held ++ (q.bounds.drop held.length).map fun _ => .impl Kernel.discardImplName [T] [] []
+    pure (f, ts, evs)
   | _ => none
 
 /-- A slice's descriptor is not part of its byte representation. -/
@@ -711,6 +723,36 @@ def writeView (P : Kernel.Program) (v : BytePlace) (U : Kernel.Ty) (cs : List Ce
     stuck "invalid write through a view"
   let changed := (bs.take v.off ++ part ++ bs.drop stop).toArray
   writeCells v.root (← liftM (readDigits P v.source changed 0))
+/-- Whether two scalars are the same: what `compareExchange` compares. -/
+def sameCell : Cell → Cell → Bool
+  | .int a, .int b => a == b
+  | .bool a, .bool b => a == b
+  | .ptr a x, .ptr b y => a == b && x == y
+  | _, _ => false
+
+/-- What an atomic step leaves where `a` was, given `b` (`mach.atomic`): on
+integers of the width and signedness `int`, or on booleans. -/
+def atomicResult (op : AtomicOp) (int : Option (Nat × Bool)) (a b : Cell) : Option Cell :=
+  match int, a, b with
+  | some (w, s), .int a, .int b =>
+    let arith (o : ArithOp) := match Prim.arith o .wrapping w s a b with
+      | .int n => some (Cell.int n)
+      | _ => none
+    match op with
+    | .add => arith .add
+    | .sub => arith .sub
+    | .and => arith .and
+    | .or => arith .or
+    | .xor => arith .xor
+    | .min => some (.int (if a ≤ b then a else b))
+    | .max => some (.int (if a ≤ b then b else a))
+    | _ => none
+  | none, .bool a, .bool b => match op with
+    | .and => some (.bool (a && b))
+    | .or => some (.bool (a || b))
+    | .xor => some (.bool (a != b))
+    | _ => none
+  | _, _, _ => none
 
 mutual
 
@@ -731,7 +773,7 @@ partial def place (P : Kernel.Program) (fr : Frame) : Place KTm KTy → M Bindin
       pure (.at ⟨l.block, l.off + off⟩ U (payloadLen P T f len))
     | .view v T len => viewField P v T f len
     | .parts bs _ =>
-      match f.toNat?.bind (bs[·]?) with
+      match (componentOf f).bind (bs[·]?) with
       | some b => pure b
       | none => stuck s!"no component P {f}"
   | .elem p o _ => do
@@ -804,6 +846,9 @@ partial def operand (P : Kernel.Program) (fr : Frame) : Operand KTm KTy → M (L
       pos := start + bytes
     stuck "no such record field"
   | .fnAddr g ts _ es => pure [.fn g (ts.map (close P fr)) (es.map (closeEv P fr))]
+  | .staticAddr p => do
+    let .at l _ len ← place P fr p | stuck "the address of a tuple of places"
+    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
 
 partial def read (P : Kernel.Program) : Binding → M (List Cell)
   | .at l T _ => do readCells l (← sizeM P T)
@@ -827,6 +872,9 @@ component, that of a proof having no parts. -/
 partial def bindGroup (P : Kernel.Program) (T : Kernel.Ty) : Grouped KTm Binding → M Binding
   | .leaf b => pure b
   | .node parts _ => do
+    if let some (A, B) := sidesOf P T then
+      let [a, b] := parts | stuck "a `Merged` without its two sides"
+      return .parts [← bindGroup P A a, ← bindGroup P B b] T
     let T@(.tuple Us _) := normTy P T | stuck "a tuple of places for a parameter not a tuple"
     let mut parts := parts
     let mut out := []
@@ -852,7 +900,11 @@ partial def bindArg (P : Kernel.Program) (fr : Frame) (T : Kernel.Ty) : Arg KTm 
     let some g := groupPlaces shape proofs (← ps.mapM (place P fr))
       | stuck "invalid shared tuple shape"
     bindGroup P T g
-  | .shrs ps | .muts ps => do
+  | .muts ps shape => do
+    let some g := mutGroup shape (← ps.mapM (place P fr))
+      | stuck "invalid shape of a tuple of places"
+    bindGroup P T g
+  | .shrs ps => do
     pure (.parts (← ps.mapM (place P fr)) T)
 
 /-- A primitive operation on its operands' cells, giving a value P of type
@@ -907,7 +959,9 @@ partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   let .at l T _ := b | stuck "a drop of a tuple of places"
   if isPlain P T || (← sizeM P T) == 0 then return
   if let some (f, ts, es) := dropFnOf P T then
-    let _ ← callFn P f ts es [b]
+    -- what it borrows has no parts, so nothing is there to lend
+    let lent := ((P.fns.lookup f).map (·.params.length - 1)).getD 0
+    let _ ← callFn P f ts es (b :: List.replicate lent (.parts [] (.tuple [])))
     return
   -- `core.any.dyn`: the body at the witnesses its cell holds.
   if let .any _ _ body := T then
@@ -1081,6 +1135,12 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
   if op == .ptrAddress then
     let [p] := args | stuck "an address query with the wrong arguments"
     return .ret [.int (virtualAddress P.usize (← ptrAt p))]
+  if op == .staticGet then
+    let [h] := args | stuck "a static's place with the wrong arguments"
+    match ← read P h with
+    | [.ptr blk off] => return .retPlaces [.at ⟨blk, off⟩ T none]
+    | [.ptr blk off, .int n] => return .retPlaces [.at ⟨blk, off⟩ T (some n.toNat)]
+    | _ => stuck "a handle that is not an address"
   if op == .ptrCast then
     let [p] := args | stuck "a pointer cast with the wrong arguments"
     let l ← ptrAt p
@@ -1151,6 +1211,39 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     pure (.retPlaces [.at l T none])
   | _, _ => stuck "a memory operation with the wrong arguments"
 
+/-- An atomic step (`mach.atomic`) at the type `T` of its place. One thread
+runs, so a step is what it does alone, whatever its order. -/
+partial def atomicOp (P : Kernel.Program) (op : AtomicOp) (args : List Binding) (ins : List Kernel.Ty) : M (List Cell) := do
+  let orders := (ins.take op.own).drop (op.own - op.orders)
+  unless orders.all fun | .named n .. => P.structs.any (fun d => d.name == n && d.order.isSome) | _ => false do
+    stuck "an atomic step whose order is not one"
+  if op == .fence then return []
+  let p :: rest := args | stuck "an atomic step without its place"
+  let some (.ptr T) := ins.head? | stuck "an atomic step without its place"
+  unless T matches .int .. | .bool | .ptr _ do stuck "an atomic step on a value of this type"
+  let [.ptr blk off] ← read P p | stuck "an atomic step on a value that is not a pointer"
+  let l : Loc := ⟨blk, off⟩
+  let _ ← machineRange P T l 1
+  let old ← readCells l 1
+  -- a `store` alone needs no value there
+  if op != .store then
+    let (ok, _) ← liftM (decodes P T old)
+    if !ok then stuck "an atomic step on memory that does not hold a value of its type"
+  let vs ← (rest.take op.values).mapM (read P)
+  match op, old, vs with
+  | .load, _, [] => return old
+  | .store, _, [v] => writeCells l v; return []
+  | .swap, _, [v] => writeCells l v; return old
+  | .compareExchange, [a], [[e], v] =>
+    if sameCell a e then writeCells l v
+    return .bool (sameCell a e) :: old
+  | _, [a], [[b]] =>
+    let int := match T with | .int w s _ => some (w, s) | _ => none
+    let some new := atomicResult op int a b | stuck "an atomic step on values of this type"
+    writeCells l [new]
+    return old
+  | _, _, _ => stuck "an atomic step with the wrong arguments"
+
 /-- Run a function at type arguments with its parameters bound. -/
 partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (evs : List Kernel.Ev)
     (args : List Binding) : M Flow := do
@@ -1171,6 +1264,7 @@ partial def callFn (P : Kernel.Program) (g : String) (types : List Kernel.Ty) (e
   if let some i := sig.intrinsic then
     let .owned R := sig.ret | stuck "a primitive operation that returns places"
     let ins := sig.params.map fun (_, _, t) => normTy P (t.subst ((sig.typeParams.map TyParam.name).zip types) id id)
+    if let .atomic op := i then return .ret (← atomicOp P op args ins)
     return .ret (← prim i R ins (← args.mapM (read P)))
   let some body := P.bodyOf g | stuck s!"{g} has no body to run"
   let fr : Frame := { frameAt sig types evs with names := (sig.params.map Prod.fst).zip args }
@@ -1272,15 +1366,27 @@ partial def exec (P : Kernel.Program) (fr : Frame) : Stmt KTm KTy → M Flow
     | some (.retPlaces [b]) => exec P { fr with names := (x, b) :: fr.names } s
     | some (.retPlaces bs) =>
       exec P { fr with names := (x, .parts bs (.tuple [])) :: fr.names } s
+    -- An erased accessor (`fn.erase`): each place has no cells.
+    | none =>
+      let .fn g := f.callee | stuck "an erased accessor of a trait"
+      let some sig := P.fnSig g | stuck s!"no function {g}"
+      let .places cs := sig.ret | stuck "an accessor that yields no place"
+      let callee := frameAt sig (f.types.map (close P fr)) (f.evidence.map (closeEv P fr))
+      let bs ← cs.mapM fun (_, T) => do
+        let T := close P callee T
+        if (← sizeM P T) != 0 then stuck "an erased accessor of a runtime place"
+        pure (Binding.at (← alloc []) T none)
+      let b := match bs with | [b] => b | _ => .parts bs (.tuple [])
+      exec P { fr with names := (x, b) :: fr.names } s
     | _ => stuck "an accessor that yields no place"
   -- `core.check.enter`: calls `enter` on the held place and binds `v`, a new
   -- local of the result's type. `&` and `&mut` pass the same place.
-  | .enter v f x _ _ s => do
+  | .enter v f x args _ s => do
     let some (g, types, evs) ← resolve P fr f | stuck "enter names no function"
     let some sig := runtimeSig P g | stuck s!"{g} is not a runtime function"
     let .owned T := sig.ret | stuck "enter returns no value"
     let T := close P (frameAt sig types evs) T
-    let l ← alloc (← value P fr (.call f [.shr (.loc x)] [] [] []))
+    let l ← alloc (← value P fr (.call f (.shr (.loc x) :: args) [] [] []))
     exec P { fr with names := (v, .at l T none) :: fr.names } s
   -- `core.any.dyn`: the opened type names are bound to the witnesses in the
   -- frame, as a call binds its type arguments; `pack` has no effect.
@@ -1397,10 +1503,16 @@ partial def datumCells (P : Kernel.Program) (T : Kernel.Ty) : Datum → M (List 
     let cs ← datumCells P U x
     return (List.replicate n cs).flatten
   | .within _ x => datumCells P T x
+  | .address x => do
+    let some (.at l U len) := (← get).statics.lookup x | stuck s!"no static {x}"
+    let len := match T, Kernel.normTy P U with
+      | .static (.slice _), .array _ (.lit n) => some n
+      | _, _ => len
+    pure (.ptr l.block l.off :: (len.map fun n => .int n).toList)
 
 /-- Store every static before the run starts. -/
 def allocStatics (P : Kernel.Program) : M Unit :=
-  P.statics.forM fun d => do
+  (Kernel.staticsInOrder P).forM fun d => do
     if let some T := if d.mutable then staticMutOf P d.ty else none then
       let cs ← datumCells P (Kernel.normTy P T) d.init
       let (size, align) ← bytesM P T

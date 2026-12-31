@@ -24,6 +24,7 @@ use super::term::{
 };
 use super::trees;
 use proverb_core::chapter13::TmTree;
+use proverb_core::chapter13::snaps::Eliminator;
 use proverb_core::chapter13::terms::{Terms, View, instantiate, mk, unshift};
 use proverb_core::chapter13::tree::{self, apps, nat};
 use proverb_store::terms::Store;
@@ -131,6 +132,14 @@ fn without(t: &TmTree, drop: &dyn Fn(&str) -> bool) -> TmTree {
             value: go(value),
             body: go(body),
         },
+        // the arms of a `matches!` on a snapshot
+        TmTree::Cases { s, t, r, u, arms } => TmTree::Cases {
+            s: s.clone(),
+            t: t.clone(),
+            r: r.clone(),
+            u: u.clone(),
+            arms: arms.iter().map(|arm| without(arm, drop)).collect(),
+        },
         // a mark stands under no other form
         _ => t.clone(),
     }
@@ -212,8 +221,9 @@ type R = Result<Decision, Undecided>;
 
 /// What the declarations tell a reader.
 pub(super) trait Declarations {
-    /// The constructors of the inductive type `name`.
-    fn constructors(&self, name: &str) -> Option<Constructors>;
+    /// The constructors of the inductive type `name`, as case analysis `by`
+    /// this takes them.
+    fn constructors(&self, name: &str, by: Eliminator) -> Option<Constructors>;
     /// Whether `name` is a logic fn whose decider is written from its body.
     fn decidable(&self, name: &str) -> bool;
     /// The proof that states the decider of the logic fn `name`.
@@ -238,7 +248,7 @@ pub(super) fn shown(path: &str) -> String {
 
 /// The decision of the proposition `p`, which may have marks.
 pub(super) fn decide(env: &dyn Declarations, p: &TmTree) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let (p, outside) = Open::outside(st, p);
     let d = Reader { env, st }.decide(p, &mut Open::default())?;
@@ -253,7 +263,7 @@ pub(super) fn decide_with(
     p: &TmTree,
     h: &str,
 ) -> Result<Decision<TmTree>, Undecided> {
-    let st = &mut proverb_core::chapter13::new_store();
+    let st = &mut Store::new();
     let p = tree::id(st, p);
     let mut open = Open::with(st, h);
     let d = Reader { env, st }.decide(p, &mut open)?;
@@ -403,7 +413,9 @@ impl Reader<'_, '_> {
             return Ok(self.leaf(by, p));
         }
         let env = self.env;
-        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name| env.constructors(name)) {
+        if let Some(rec) = Recursor::read(self.st, p, Into::Prop, |name, by| {
+            env.constructors(name, by)
+        }) {
             let decided = rec.decision(self.st, open, |st, open, body| {
                 Reader { env, st }.decide(body, open)
             })?;
@@ -578,6 +590,7 @@ mod tests {
     use super::{Constructors, Declarations, at, decide, named, t};
     use proverb_core::chapter13 as c;
     use proverb_core::chapter13::TmTree as Tm;
+    use proverb_core::chapter13::snaps::Eliminator;
     use proverb_core::chapter13::tree::{
         app, apps, bool_ty, bound, eq, lam, nat, nat_le, nat_lt, not_prop, pi, var,
     };
@@ -587,7 +600,7 @@ mod tests {
     struct Program;
 
     impl Declarations for Program {
-        fn constructors(&self, name: &str) -> Option<Constructors> {
+        fn constructors(&self, name: &str, _: Eliminator) -> Option<Constructors> {
             match name {
                 "Bool" => Some(Constructors::bool()),
                 "test::Tree" => Some(Constructors {
@@ -620,10 +633,12 @@ mod tests {
         program
             .inductives
             .push(proverb_core::proof_kernel::Inductive {
+                group: vec![],
+                level_params: 0,
                 name: "test::Tree".into(),
                 params: 0,
                 after: None,
-                r#type: lower(&Tm::Sort { u: 1 }),
+                r#type: lower(&Tm::Sort { u: 1.into() }),
                 ctors: vec![ctor("Leaf", tree()), ctor("Node", node)],
             });
         program
@@ -643,7 +658,7 @@ mod tests {
     }
 
     fn into_prop(of: Tm, taken: Option<Tm>) -> Tm {
-        let sort = Tm::Sort { u: 0 };
+        let sort = Tm::Sort { u: 0.into() };
         lam(
             of,
             match taken {
@@ -724,7 +739,7 @@ mod tests {
                     konst("True"),
                     [konst("test::Tree"), konst("Nat"), konst("test::Tree")]
                         .into_iter()
-                        .chain([Tm::Sort { u: 0 }, Tm::Sort { u: 0 }])
+                        .chain([Tm::Sort { u: 0.into() }, Tm::Sort { u: 0.into() }])
                         .rev()
                         .fold(
                             and(and(bound(1), nat_le(bound(3), nat(3))), bound(0)),

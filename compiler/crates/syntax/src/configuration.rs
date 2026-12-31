@@ -725,11 +725,14 @@ impl Selector<'_> {
                         }
                         index = self.elems[index].next as usize;
                     }
-                    if self.elems[start..].windows(2).any(|w| {
-                        w[0].kind == Kind::Attr
-                            && w[1].kind == Kind::Ident
-                            && &self.text[w[1].start as usize..w[1].end as usize] == "test"
-                    }) {
+                    let named = |name: &str| {
+                        self.elems[start..].windows(2).any(|w| {
+                            w[0].kind == Kind::Attr
+                                && w[1].kind == Kind::Ident
+                                && &self.text[w[1].start as usize..w[1].end as usize] == name
+                        })
+                    };
+                    if named("test") {
                         test_marker = Some(attr_span);
                     }
                     if child.child(Kind::FieldCheck).is_some() && self.elems.len() > start {

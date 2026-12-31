@@ -96,3 +96,13 @@ pub(super) fn fields(p: &c::Place) -> Vec<String> {
     steps.reverse();
     steps
 }
+
+/// The part of `path`, the fields to a place written, that a write changes by
+/// itself. The sides of a `Merged` may be one place, so a write in one of them
+/// is a write to all of it (`core.check.merged`).
+pub(super) fn apart(mut path: Vec<String>) -> Vec<String> {
+    if let Some(n) = path.iter().position(|f| c::other_side(f).is_some()) {
+        path.truncate(n);
+    }
+    path
+}

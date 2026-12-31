@@ -146,29 +146,52 @@ def implementationHeads (w : World) : Array ImplHead × Array (Nat × Nat) := Id
       | some parts => heads := heads.push {file := fi, node := n, traitId := key, parts}
   return (heads, skipped)
 
+/-- Whether one of the traits is `Scope` or `ScopeMut` and the other `During`
+or `DuringMut`: no type implements both (`ops.using.period`). -/
+def rivalScopes (w : World) (a b : String) : Bool :=
+  let among (t : String) (items : List String) := items.any (isLang w (.item t))
+  let own := ["scope", "scope_mut"]
+  let shared := ["during", "during_mut"]
+  (among a own && among b shared) || (among a shared && among b own)
+
 def coherenceErrors (w : World) : Array (Nat × Nat) × Array (Nat × Nat) := Id.run do
   let (heads, skipped) := implementationHeads w
   let mut errors := #[]
   for i in [:heads.size] do
     let h := heads[i]!
-    if (heads.toList.take i).any (fun g => g.traitId == h.traitId && overlap g.parts h.parts) then
+    if (heads.toList.take i).any (fun g =>
+        (g.traitId == h.traitId || rivalScopes w g.traitId h.traitId) && overlap g.parts h.parts) then
       errors := errors.push (h.file,h.node)
   return (errors,skipped)
 
-/-- The const arguments a type gives to structs and enums. -/
+/-- The written array lengths and nominal const arguments in a type. -/
 partial def constArguments (w : World) : Ty → List Ty
   | .adt k ts =>
     let gs := ((w.adts[k]?).map (·.generics)).getD #[]
     ts.zipIdx.flatMap fun (t, i) =>
       if gs[i]?.any (·.kind == .const) then [t] else constArguments w t
-  | .tuple ts | .assoc _ _ ts => ts.flatMap (constArguments w)
-  | .array t _ | .slice t | .ptr t => constArguments w t
+  | .tuple ts | .assoc _ _ ts | .hidden ts _ | .trait _ ts => ts.flatMap (constArguments w)
+  | .array t n => constArguments w t ++ [n]
+  | .slice t | .ptr t | .snap t | .lent t _ | .entry t _ | .hiddenValue t | .equal _ t => constArguments w t
   | .arrow a b => constArguments w a ++ constArguments w b
-  | .fnPtr ps r _ => (ps ++ [r]).flatMap (constArguments w)
+  | .fnPtr ps r _ | .any ps r => (ps ++ [r]).flatMap (constArguments w)
   | _ => []
 
-/-- `gen.impl.const`: in the head of an implementation each const argument
-of a struct or enum is a const parameter, written once (`P0295`), as (file,
+/-- The written trait arguments in their declared positions. Logical
+arguments do not contribute const occurrences to an implementation head. -/
+-- spec: gen.impl.const
+def traitHeadSlots (w : World) (fi head : Nat) : List (GKind × Nat) :=
+  let tf := w.files[fi]!
+  let (names, args) := segments tf.src head
+  let declared := match names.back?.bind (tf.names[·]?) with
+    | some (.item key) => traitGenerics w key
+    | _ => #[]
+  (argNodes tf.src args).toList.zipIdx.filterMap fun (node, i) =>
+    let kind := (declared[i]?.map (·.kind)).getD .type
+    if kind == .logical then none else some (kind, node)
+
+/-- `gen.impl.const`: in the head of an implementation each array length and each const
+argument of a struct or enum is a const parameter, written once (`P0295`), as (file,
 the type that holds a wrong one). -/
 def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
@@ -182,8 +205,13 @@ def constHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
       let mut seen : List Ty := []
       for (head, i) in heads.toList.zipIdx.reverse do
         -- the implemented trait is no type: its arguments are
-        let types := if f.has n "For" && i == 0 then (argNodes f (segments f head).2).toList else [head]
-        for a in types.flatMap (fun t => constArguments w (readTy w sc t)) do
+        let slots := if f.has n "For" && i == 0 then traitHeadSlots w fi head else [(.type,head)]
+        let counts := slots.flatMap fun (kind, site) =>
+          match kind with
+          | .type => constArguments w (readTy w sc site)
+          | .const => [constArg w sc site]
+          | .logical | .other => []
+        for a in counts do
           match a with
           -- the first wrong one of each type is reported
           | .number _ =>
@@ -232,8 +260,10 @@ private def sameSet [BEq α] (a b : Array α) : Bool := a.all b.contains && b.al
 
 /-- The `Drop` implementations that are not for their type at its own
 parameters, in order, each with exactly the bounds the type declares
-(`core.check.drop-def`): the file and type node of each. An omitted default fixes an argument.
-Only an arity error is left to the type use. -/
+(`core.check.drop-def`): the file and type node of each. A parameter marked
+`?Discard` may have the bound `Drop` or `Drop<Gives = ()>` besides, which says
+which instances the implementation is for (`values.drop.param`). An omitted
+default fixes an argument. Only an arity error is left to the type use. -/
 def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
   let mut out := #[]
   for fi in [:w.files.size] do
@@ -259,10 +289,18 @@ def dropHeadErrors (w : World) : Array (Nat × Nat) := Id.run do
         (written.zip generics).all (fun (arg, g) => argumentParameter tf arg == some g.decl)
       let implScope : TyScope := {file := fi, generics, selfTy := none}
       let typeScope : TyScope := {file := a.file, generics := a.generics, selfTy := none}
-      let bindings := fun sc decl => (declarationEqualities w sc decl).map fun e => (e.projection, e.value)
+      let onDrop := fun (b : TraitApplication) =>
+        w.lang.get? "drop" == some b.key &&
+          (classBounds w fi generics).any fun (i, _, question) => question && b.receiver == .param i
+      let givesNothing := fun (e : Equality) =>
+        match e.projection, e.value with
+        | .assoc owner "Gives" _, .tuple [] => w.lang.get? "drop" == some owner
+        | _, _ => false
+      let bindings := fun (es : Array Equality) => es.map fun e => (e.projection, e.value)
       let same := own &&
-        sameSet (bindings implScope n) (bindings typeScope a.node) &&
-        sameSet (declarationBounds w implScope n) (declarationBounds w typeScope a.node) &&
+        sameSet (bindings ((declarationEqualities w implScope n).filter (!givesNothing ·)))
+          (bindings (declarationEqualities w typeScope a.node)) &&
+        sameSet ((declarationBounds w implScope n).filter (!onDrop ·)) (declarationBounds w typeScope a.node) &&
         sameSet (classBounds w fi generics) (classBounds w a.file a.generics)
       if !same then out := out.push (fi, selfPath)
   return out

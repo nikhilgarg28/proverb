@@ -6,13 +6,14 @@ use foundation::logical::{DecidableEq, Equiv, ExactEquiv, False, ModelOf, Partia
 use foundation::proof::Goal;
 use foundation::ops::abort;
 
-#[derive(Copy, Literal, Model(derive(DecidableEq)))]
-pub enum Result<T: ?Discard, E: ?Discard> {
+#[attr(Lang { item: "result" })]
+#[derive(Copy, Drop, Literal, Model(derive(DecidableEq)))]
+pub enum Result<T: ?Discard + ?Send, E: ?Discard + ?Send> {
     Ok(T),
     Err(E),
 }
 
-impl<T: ?Discard, E: ?Discard> Result<T, E> {
+impl<T: ?Discard + ?Send, E: ?Discard + ?Send> Result<T, E> {
     pub fn is_ok(&self) -> (r: bool)
         gives(
             @(
@@ -68,7 +69,9 @@ impl<T: ?Discard, E: ?Discard> Result<T, E> {
     }
 }
 
-impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<Result<T, E>> {
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEquiv for ModelOf<
+    Result<T, E>,
+> {
     logic fn equiv(a: Self, b: Self) -> Prop {
         match a {
             Ok(x) => match b {
@@ -126,12 +129,16 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
                     },
                 },
                 Err(_) => {
-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
                 Err(y) => match c {
                     Ok(_) => {
@@ -151,7 +158,7 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEquiv for ModelOf<
     }
 }
 
-impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E> {
+impl<T: ?Discard + ?Send + PartialEq, E: ?Discard + ?Send + PartialEq> PartialEq for Result<T, E> {
     fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
         match &self {
             Ok(a) => match &other {
@@ -166,7 +173,7 @@ impl<T: ?Discard + PartialEq, E: ?Discard + PartialEq> PartialEq for Result<T, E
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Equiv for ModelOf<Result<T, E>> {
     logic fn refl(a: Self) -> @(a == a) {
         match a {
             Ok(x) => {
@@ -182,7 +189,7 @@ impl<T: ?Discard + Eq, E: ?Discard + Eq> Equiv for ModelOf<Result<T, E>> {
 }
 
 // Two results are the same when what they hold is (`gen.std.exact-equiv`).
-impl<T: ?Discard + Eq, E: ?Discard + Eq> ExactEquiv for ModelOf<Result<T, E>>
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> ExactEquiv for ModelOf<Result<T, E>>
 where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
 {
     logic fn exact(a: Self, b: Self, h: @(a == b)) -> @(a === b) {
@@ -195,12 +202,16 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
                     _
                 },
                 Err(_) => {
-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
             },
             Err(x) => match b {
                 Ok(_) => {
-                    prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv))
+                    unreachable(
+                        prove!(_) by |g: Goal| g.search(names!(<Self as PartialEquiv>::equiv)),
+                    )
                 },
                 Err(y) => {
                     let k: @(x == y) = prove!(_)
@@ -213,4 +224,4 @@ where ModelOf<T>: ExactEquiv, ModelOf<E>: ExactEquiv
     }
 }
 
-impl<T: ?Discard + Eq, E: ?Discard + Eq> Eq for Result<T, E> {}
+impl<T: ?Discard + ?Send + Eq, E: ?Discard + ?Send + Eq> Eq for Result<T, E> {}

@@ -5,7 +5,7 @@
 //! so that the test needs neither installed. Each ends the program with 99
 //! where a block is misaligned, is given back to the wrong library or is
 //! never given back.
-#![cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[path = "common/workspace.rs"]
 mod workspace;
@@ -76,7 +76,7 @@ struct Wide {
     value: u32,
 }
 
-fn total<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A) {
+fn total<A: ?Discard + Allocator>() -> u32 needs(&Heap, &Abort, &mut A, &A::Needs, &mut A::NeedsMut) {
     let mut v: Vec<u32, A> = Vec::new();
     v.push(3).or_abort();
     v.push(4).or_abort();

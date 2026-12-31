@@ -1,4 +1,5 @@
 use super::*;
+use proverb_erase::{AtomicOp, Order};
 use std::collections::HashSet;
 
 // The index owns its keys so keeping it cannot pin a previous linked image.
@@ -72,7 +73,9 @@ fn covers(patch: &chapter13::LinkedPatch, p: &Program) -> bool {
     for (i, f) in p.functions.iter().enumerate() {
         if patch.functions.binary_search(&i).is_err() {
             references(f, |r| {
-                stale |= matches!(r, Reference::Function(id) if moved[id]);
+                stale |= matches!(
+                    r, Reference::Function(id) | Reference::ForeignFn(id) if moved[id]
+                );
             });
         }
     }
@@ -198,25 +201,25 @@ fn check_types(
                 Type::Struct(s) => work.extend(p.structs[s].fields.iter().map(|f| (f.ty, false))),
                 Type::Enum(e) => {
                     let d = &p.enums[e];
-                    let valid = match d.tag {
-                        None => d.tag_values.is_empty(),
-                        Some(bits @ (8 | 16 | 32 | 64)) => {
-                            !d.untagged
-                                && !d.variants.is_empty()
-                                && d.tag_values.len() == d.variants.len()
-                                && d.tag_values
-                                    .iter()
-                                    .all(|&v| u128::from(v) < (1u128 << bits))
-                                && d.tag_values
-                                    .iter()
-                                    .collect::<std::collections::HashSet<_>>()
-                                    .len()
-                                    == d.variants.len()
+                    if let Some(tag) = d.tag {
+                        let bits = match p.types.get(tag.0) {
+                            Some(Type::U32) => 32,
+                            Some(Type::Integer {
+                                bits: bits @ (8 | 16 | 32 | 64),
+                                ..
+                            }) => *bits,
+                            _ => return Err(format!("{}: invalid type of a tag", d.name)),
+                        };
+                        let values: std::collections::HashSet<_> = d.tag_values.iter().collect();
+                        if d.untagged
+                            || d.tag_values.len() != d.variants.len()
+                            || values.len() != d.variants.len()
+                            || values.iter().any(|&&v| u128::from(v) >= (1u128 << bits))
+                        {
+                            return Err(format!("{}: invalid stored enum tags", d.name));
                         }
-                        _ => false,
-                    };
-                    if !valid {
-                        return Err(format!("{}: invalid stored enum tags", d.name));
+                    } else if !d.tag_values.is_empty() {
+                        return Err(format!("{}: tag values without a tag", d.name));
                     }
                     work.extend(
                         d.variants
@@ -250,6 +253,12 @@ fn verify_program(
         .is_some_and(|(&id, _)| id >= p.functions.len())
     {
         return Err("generated symbol without a function".into());
+    }
+    if p.imported_instances
+        .last_key_value()
+        .is_some_and(|(&id, _)| id >= p.functions.len())
+    {
+        return Err("imported instance without a function".into());
     }
     if p.generated_data
         .last_key_value()
@@ -300,6 +309,14 @@ fn verify_program(
                 }
             }
         }
+        if f.linkage == Linkage::Through
+            && (f.body.is_some()
+                || !parameters(f).next().is_some_and(|(mode, t)| {
+                    mode == Mode::Value && p.types[t.0] == Type::ForeignFn
+                }))
+        {
+            return Err(format!("{}: no address to call through", f.name));
+        }
         if f.body.is_none()
             && f.statements
                 .iter()
@@ -342,8 +359,9 @@ fn verify_program(
             }
             return Ok(());
         }
-        // A static holds closed constants: each scalar in it is a constant
-        // or a function address (a member table of a shared generic body).
+        // A static holds closed constants: each scalar in it is a constant or
+        // the address of a function or static (a member table of a shared
+        // generic body).
         if s.init.iter().any(|o| matches!(o, Operand::Read(_))) {
             return Err(format!(
                 "{}: static initializer is not a closed constant",
@@ -446,6 +464,7 @@ impl Verify<'_> {
                 Proj::Payload { variant, field } => self.p.project(ty, proj).ok_or_else(|| {
                     format!("payload field {field} of variant {variant} of a non-enum or unknown variant")
                 })?,
+                Proj::Tag => return Err("a place in a tag".into()),
             };
         }
         Ok(ty)
@@ -477,6 +496,15 @@ impl Verify<'_> {
                     .ok_or_else(|| format!("unknown function {id}"))?;
                 self.ty(f.pointer_type())
             }
+            Operand::ForeignFn(id) => {
+                let f = self.p.functions.get(id);
+                let f = f.ok_or_else(|| format!("unknown function {id}"))?;
+                if f.body.is_some() && f.linkage.is_internal() || f.through().is_some() {
+                    return Err(format!("{}: foreign code cannot call it", f.name));
+                }
+                self.ty(Type::ForeignFn)
+            }
+            Operand::Address(_) => Err("the address of a static outside a static".into()),
             Operand::Read(ref p) => self.place(p),
             Operand::U32(_) => self.ty(Type::U32),
             Operand::Bool(_) => self.ty(Type::Bool),
@@ -565,12 +593,53 @@ impl Verify<'_> {
                     self.initializer(s, *t, rest)?;
                 }
             }
+            Type::Slice(element) => {
+                let data = self.held_static(s, rest.0.next())?;
+                let len = rest.0.next().ok_or_else(|| differs(s))?;
+                let whole = match *len {
+                    Operand::U32(n) => u128::from(n),
+                    Operand::Integer { value, .. } => value.bits(),
+                    _ => return Err(differs(s)),
+                };
+                if !matches!(self.p.types[data.0], Type::Array(t, n)
+                    if t == element && u128::from(n) == whole)
+                {
+                    return Err(format!("{}: a slice is not of its whole static", s.name));
+                }
+                self.expect(self.operand(len)?, self.ty(self.p.usize_type())?)?;
+            }
             _ => {
                 let o = rest.0.next().ok_or_else(|| differs(s))?;
-                self.expect(self.operand(o)?, t)?;
+                if !matches!(o, Operand::Address(_)) {
+                    return self.expect(self.operand(o)?, t);
+                }
+                let Type::Pointer(target) = self.p.types[t.0] else {
+                    return Err(differs(s));
+                };
+                let held = self.held_static(s, Some(o))?;
+                // a member table holds the addresses of others as byte pointers
+                let byte = Type::Integer {
+                    bits: 8,
+                    signed: false,
+                };
+                if self.p.types[target.0] != byte {
+                    self.expect(held, target)?;
+                }
             }
         }
         Ok(())
+    }
+    /// The type of the static whose address `s` holds as `o`. Its bytes never
+    /// change.
+    fn held_static(&self, s: &Static, o: Option<&Operand>) -> Result<TypeId> {
+        let Some(&Operand::Address(id)) = o else {
+            return Err(differs(s));
+        };
+        let t = self.static_ty(id)?;
+        if self.p.shared_writes(t) {
+            return Err(format!("{}: holds the address of a static mut", s.name));
+        }
+        Ok(t)
     }
     fn operands(&self, values: &[Operand], types: impl IntoIterator<Item = TypeId>) -> Result<()> {
         let mut types = types.into_iter();
@@ -822,6 +891,22 @@ impl Verify<'_> {
                 self.pointer(o)?;
                 self.ty(Type::Bool)
             }
+            Value::StartThread(run, arg) => {
+                if !matches!(run, Operand::Read(_)) {
+                    return Err("a thread runs a function pointer that a place holds".into());
+                }
+                let Type::FnPtr(params, result) = &self.p.types[self.operand(run)?.0] else {
+                    return Err("a thread runs a function pointer".into());
+                };
+                let [(Mode::Value, param)] = params[..] else {
+                    return Err("a thread's function takes one value".into());
+                };
+                if !self.p.holds_one_pointer(param) || !self.p.holds_one_pointer(*result) {
+                    return Err("a thread's function takes and gives one pointer".into());
+                }
+                self.pointer(arg)
+            }
+            Value::JoinThread(thread) => self.pointer(thread),
             Value::Slot(size, align) | Value::TryAlloc(size, align) => {
                 self.expect(self.operand(size)?, self.word()?)?;
                 self.expect(self.operand(align)?, self.word()?)?;
@@ -878,6 +963,29 @@ impl Verify<'_> {
             return Err("call argument count differs from signature".into());
         }
         Ok(())
+    }
+    /// The type at the place of an atomic step, on which the target has such
+    /// a step.
+    fn atomic_place(&self, at: &Place, op: AtomicOp) -> Result<TypeId> {
+        use AtomicOp as A;
+        self.writable(at)?;
+        let ty = self.place(at)?;
+        let fits = match self.p.types[ty.0] {
+            Type::U32 => op != A::Fence,
+            Type::Integer { bits, .. } => op != A::Fence && bits <= 64,
+            Type::Bool => matches!(
+                op,
+                A::Load | A::Store | A::Swap | A::CompareExchange | A::And | A::Or | A::Xor
+            ),
+            Type::Pointer(_) => {
+                matches!(op, A::Load | A::Store | A::Swap | A::CompareExchange)
+            }
+            _ => false,
+        };
+        if !fits {
+            return Err("an atomic step on a value of this type".into());
+        }
+        Ok(ty)
     }
     fn writable(&self, p: &Place) -> Result<()> {
         match p.root {
@@ -1019,11 +1127,67 @@ impl Verify<'_> {
                     Stmt::Free(o) => {
                         self.pointer(o)?;
                     }
+                    Stmt::Wait(at, old) => {
+                        self.pointer(at)?;
+                        self.expect(self.operand(old)?, self.ty(Type::U32)?)?;
+                    }
+                    Stmt::Wake { at, .. } => {
+                        self.pointer(at)?;
+                    }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;
                         self.pointer(src)?;
                         self.expect(self.operand(n)?, self.word()?)?;
+                    }
+                    Stmt::Atomic {
+                        op,
+                        order,
+                        old,
+                        at,
+                        value,
+                    } => {
+                        let ty = self.atomic_place(at, *op)?;
+                        if !step_order(*op, *order) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        if old.is_some() == (*op == AtomicOp::Store)
+                            || value.is_some() == (*op == AtomicOp::Load)
+                        {
+                            return Err("an atomic step with the wrong operands".into());
+                        }
+                        if let Some(old) = old {
+                            self.writable(old)?;
+                            self.expect(self.place(old)?, ty)?;
+                        }
+                        if let Some(value) = value {
+                            self.expect(self.operand(value)?, ty)?;
+                        }
+                    }
+                    Stmt::CompareExchange {
+                        failed,
+                        done,
+                        old,
+                        at,
+                        expected,
+                        new,
+                        ..
+                    } => {
+                        let ty = self.atomic_place(at, AtomicOp::CompareExchange)?;
+                        if !step_order(AtomicOp::Load, *failed) {
+                            return Err("an atomic step has no such order".into());
+                        }
+                        self.writable(done)?;
+                        self.expect(self.place(done)?, self.ty(Type::Bool)?)?;
+                        self.writable(old)?;
+                        self.expect(self.place(old)?, ty)?;
+                        self.expect(self.operand(expected)?, ty)?;
+                        self.expect(self.operand(new)?, ty)?;
+                    }
+                    Stmt::Fence(order) => {
+                        if *order == Order::Relaxed {
+                            return Err("a fence without an order".into());
+                        }
                     }
                     Stmt::SetBytes(dst, b, n) => {
                         self.pointer(dst)?;
@@ -1047,5 +1211,15 @@ impl Verify<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether an atomic step has an order: a load leaves nothing, and a store
+/// takes nothing.
+fn step_order(op: AtomicOp, order: Order) -> bool {
+    match op {
+        AtomicOp::Load => !matches!(order, Order::Release | Order::AcqRel),
+        AtomicOp::Store => !matches!(order, Order::Acquire | Order::AcqRel),
+        _ => true,
     }
 }

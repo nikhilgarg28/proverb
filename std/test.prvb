@@ -9,11 +9,11 @@ pub enum Report {
     Failed(TestFailure),
 }
 
-pub trait Termination {
+pub trait Termination: ?Send {
     fn report(self) -> Report;
 }
 
-pub trait IntoTestFailure {
+pub trait IntoTestFailure: ?Send {
     fn into_test_failure(self) -> TestFailure;
 }
 
@@ -35,7 +35,10 @@ impl IntoTestFailure for u32 {
     }
 }
 
-impl<T: ?Discard + Termination, E: ?Discard + IntoTestFailure> Termination for Result<T, E> {
+impl<
+    T: ?Discard + ?Send + Termination,
+    E: ?Discard + ?Send + IntoTestFailure,
+> Termination for Result<T, E> {
     fn report(self) -> Report {
         match self {
             Ok(value) => Termination::report(value),

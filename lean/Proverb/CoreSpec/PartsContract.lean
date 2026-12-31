@@ -11,7 +11,7 @@ the two ordinary library operations used by the slice laws.
 namespace Proverb.CoreSpec.PartsContract
 open ProofKernel
 private abbrev T := Term
-private def c (s : String) (ls : List Nat := []) : T := .constant s ls
+private def c (s : String) (ls : List Univ := []) : T := .constant s ls
 private def n (i : Nat) : T := .nat (toString i)
 private def b (i : Nat) : T := .bound i
 private def ap (f : T) (xs : List T) := xs.foldl Term.app f
@@ -19,7 +19,7 @@ private def fn (s : String) (xs : List T) := ap (c s) xs
 private def conj (p q : T) := fn "And" [p,q]
 private def eq (ty x y : T) := ap (c "Eq" [1]) [ty,x,y]
 private def lt (x y : T) := fn "Nat.le" [fn "Nat.succ" [x], y]
-private def list (i : Nat) := fn "List" [b i]
+private def list (i : Nat) := ap (c "List" [1]) [b i]
 private def maxSize (w : Nat) := n (2 ^ (w - 1) - 1)
 private def layout (w : Nat) := fn "Layout" [maxSize w]
 private def observe (w : Nat) (op : String) (i : Nat) : T :=
@@ -37,7 +37,7 @@ private def rel (name : String) (i j : Nat) (vs : List T := []) :=
   fn (mem name) (args i ++ args j ++ vs)
 
 private def range (w i : Nat) : T :=
-  .lam (list i) (fn ("u" ++ toString w ++ ".fits") [fn "List.length" [b (i+1),b 0]])
+  .lam (list i) (fn ("u" ++ toString w ++ ".fits") [ap (c "List.length" [1]) [b (i+1),b 0]])
 private def slice (w i : Nat) := ap (c "PSigma" [1,0]) [list i, range w i]
 private def elements (w i : Nat) := ap (c "PSigma.fst" [1,0]) [list i, range w i, b 0]
 private def snapshots (w i x : Nat) :=
@@ -50,9 +50,9 @@ private def atIndex (w i x k h : Nat) :=
 -- projection over the list, even at zero stride.
 private def sliceArgs (w i : Nat) : List T :=
   let f : T := .lam (b (i+4)) (.app (b (i+3)) (b 0))
-  let cons := fn "List.Cons" [b (i+3), .app f (b 2), b 0]
-  let proj := ap (c "List.rec" [1]) [b (i+1), .lam (list (i+1)) (list (i+1)),
-    fn "List.Nil" [b i], .lam (b (i+1)) (.lam (list (i+2)) (.lam (list (i+2)) cons)),
+  let cons := ap (c "List.Cons" [1]) [b (i+3), .app f (b 2), b 0]
+  let proj := ap (c "List.rec" [1, 1]) [b (i+1), .lam (list (i+1)) (list (i+1)),
+    ap (c "List.Nil" [1]) [b i], .lam (b (i+1)) (.lam (list (i+2)) (.lam (list (i+2)) cons)),
     elements w (i+1)]
   let descriptor := fn "Layout.make" [maxSize w, n (Nat.log2 (w/8)), n 2]
   let key := fun k t => fn "ExactType.Apply" [fn "ExactType.Name" [n k], t]
@@ -92,9 +92,9 @@ private def compatibility (w : Nat) :=
   laws.foldl conj (conj (conj (rel "matched" 15 7) (rel "matched" 7 15)) fits)
 
 private def reading : T :=
-  let x := fn "List.get" [b 4,b 3,b 2,b 1]
+  let x := ap (c "List.get" [1]) [b 4,b 3,b 2,b 1]
   let y := fn (logic "get") [b 4,b 3,b 2,b 0]
-  [ty, list 0, c "Nat", lt (b 0) (fn "List.length" [b 2,b 1]),
+  [ty, list 0, c "Nat", lt (b 0) (ap (c "List.length" [1]) [b 2,b 1]),
     lt (b 1) (fn (logic "len") [b 3,b 2])].foldr Term.pi (eq (b 4) x y)
 
 def existsType : T := .pi ty (.pi (.pi (b 0) (.sort 0)) (.sort 0))
@@ -112,7 +112,7 @@ def signature (w : Nat) : List (String × T × Option T) :=
     (.pi (b 9) (.pi (rel "related" 18 10 [b 2,b 0]) (eq (b 11) (b 2) (b 1))))
   let same := conj (rel "image" 17 9 [b 1,b 0]) (rel "image" 9 17 [b 0,b 1])
   let back := Term.pi (.pi (b 7) (rel "takes" 8 16 [b 0])) (rel "returns" 16 8)
-  let len := Term.pi ty (.pi (list 0) (eq (c "Nat") (fn "List.length" [b 1,b 0])
+  let len := Term.pi ty (.pi (list 0) (eq (c "Nat") (ap (c "List.length" [1]) [b 1,b 0])
     (fn (logic "len") [b 1,b 0])))
   [spec "matched" [] none, spec "takes" [b 15] none, spec "returns" [] none,
    spec "related" xy none, spec "reinterprets" xy none,

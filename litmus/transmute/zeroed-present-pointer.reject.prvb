@@ -4,7 +4,7 @@
 
 use foundation::mem::Zeroable;
 
-#[derive(Zeroable)] //~ error[P0297]: `p`
+#[derive(Zeroable)] //~ error[P0341]: `p`
 struct Item {
     p: Ptr<u8>,
 }

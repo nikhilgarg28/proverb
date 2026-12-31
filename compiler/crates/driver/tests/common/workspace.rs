@@ -9,7 +9,10 @@ pub struct Workspace(pub PathBuf);
 impl Workspace {
     pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let p = std::env::temp_dir().join(format!(
+        // Diagnostics name the folder as the system does, which on macOS is
+        // not how `TMPDIR` names it.
+        let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let p = tmp.join(format!(
             "proverb-cli-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -35,6 +38,12 @@ impl Workspace {
     }
     pub fn cache(&self) -> PathBuf {
         self.0.with_extension("cache")
+    }
+    /// Delete what earlier commands left, also of scripts.
+    #[allow(dead_code)]
+    pub fn forget(&self) {
+        let _ = fs::remove_dir_all(self.0.join("target/proverb-cache"));
+        let _ = fs::remove_dir_all(self.cache());
     }
 }
 impl Drop for Workspace {

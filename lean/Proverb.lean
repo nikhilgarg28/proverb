@@ -3,6 +3,7 @@ import Proverb.Check
 import Proverb.Dyn
 import Proverb.Litmus
 import Proverb.GenericLitmus
+import Proverb.ThreadClassLitmus
 import Proverb.TypedPostconditionLitmus
 import Proverb.TypedRequirementLitmus
 import Proverb.Ledger
@@ -56,6 +57,8 @@ import Proverb.CoreSpec.GenericRunLitmus
 import Proverb.CoreSpec.MemRunLitmus
 import Proverb.CoreSpec.MemBlockLitmus
 import Proverb.CoreSpec.StaticMutLitmus
+import Proverb.CoreSpec.AtomicLitmus
+import Proverb.CoreSpec.StaticLitmus
 import Proverb.CoreSpec.ConstParamLitmus
 import Proverb.CoreSpec.TraitValueLitmus
 import Proverb.CoreSpec.Instances

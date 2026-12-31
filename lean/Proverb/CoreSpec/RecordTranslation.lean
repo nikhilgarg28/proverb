@@ -116,7 +116,7 @@ def Payload : Ty → Type
 
 def extraMarks : (t : Ty) → Payload t → List Mark
   | .int .. | .bool | .char | .float .. | .logical .. | .tuple [] _ => fun _ => []
-  | .ptr .. | .named .. | .tuple (_ :: _) _ | .array .. | .assoc .. | .param ..
+  | .ptr .. | .static .. | .named .. | .tuple (_ :: _) _ | .array .. | .assoc .. | .param ..
   | .slice .. | .str | .never | .externFn .. | .fnPtr .. | .any .. | .const .. => id
 
 /-- Preserve a nominal occurrence even when the ghost is empty. This

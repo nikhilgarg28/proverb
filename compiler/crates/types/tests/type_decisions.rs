@@ -56,6 +56,18 @@ fn integer_methods_use_declared_signatures() {
     assert!(errors("fn f(x: u8) -> u8 { x.leading_zeros() }").contains("P0200"));
 }
 
+/// `std::integers` gives each slice of integers a `count` of its own; a call
+/// takes the one for its receiver's elements (`mod.method.clash`).
+#[test]
+fn slice_methods_are_found_by_their_element() {
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u16) }").is_empty());
+    assert!(errors("fn f(xs: &[i64]) -> usize { xs.count(-7i64) }").is_empty());
+    assert!(errors("fn f() -> usize { [7i8, 7][..].count(7) }").is_empty());
+    assert!(errors("fn f(xs: &[u16]) -> usize { xs.count(7u8) }").contains("P0200"));
+    assert!(errors("fn f(xs: &[bool]) -> usize { xs.count(true) }").contains("P0203"));
+    assert!(errors("fn f(xs: &[u32]) -> u64 { xs.wrapping_sum() }").contains("P0203"));
+}
+
 #[test]
 fn operators_retain_only_their_selected_dictionaries() {
     let source = "use std::cmp::PartialEq as Equal;
@@ -595,10 +607,49 @@ fn declaration_lengths_and_tags_use_the_target_pointer_width() {
         let out = c.render(&r);
         if width == PointerWidth::W32 {
             assert_eq!(out.matches("P0207").count(), 1, "{out}");
-            assert_eq!(out.matches("P0298").count(), 2, "{out}");
+            assert_eq!(out.matches("P0342").count(), 2, "{out}");
             assert_eq!(c.errors(), 3, "{out}");
         } else {
             assert_eq!(c.errors(), 0, "{out}");
+        }
+    }
+}
+
+#[test]
+fn trait_const_slots_share_the_receivers_parameter_history() {
+    let declarations = "struct Buf<const N:usize> { items:[u8;N] } trait Tag<T,const N:usize> {}";
+    for head in [
+        "impl Tag<u8,4> for u16 {}",
+        "impl<const N:usize> Tag<u8,N> for Buf<N> {}",
+        "impl<const N:usize> Tag<Buf<N>,N> for u16 {}",
+        "impl<const N:usize,const M:usize> Tag<Buf<4>,M> for Buf<N> {}",
+    ] {
+        let diagnostics = errors(&format!("{declarations} {head}"));
+        assert!(diagnostics.contains("P0295"), "{head}: {diagnostics}");
+    }
+    let head = "impl<const N:usize,const M:usize> Tag<u8,M> for Buf<N> {}";
+    assert!(errors(&format!("{declarations} {head}")).is_empty());
+}
+
+#[test]
+fn implementation_heads_admit_each_array_length_parameter_once() {
+    let prefix = "trait Tag {} trait View<A> {} struct Boxed<T> { value: T }";
+    for (head, rejected) in [
+        ("impl Tag for [u16; 4]", true),
+        ("impl<const N: usize> Tag for [u16; N]", false),
+        ("impl<const N: usize> View<[u8; N]> for [u16; N]", true),
+        (
+            "impl<const N: usize, const M: usize> View<[u8; M]> for [u16; N]",
+            false,
+        ),
+        ("impl Tag for Boxed<fn() -> u32 needs([u16; 4])>", true),
+    ] {
+        let report = errors(&format!("{prefix} {head} {{}}"));
+        if rejected {
+            assert!(report.contains("P0295"), "{head}: {report}");
+            assert_eq!(report.matches("error[").count(), 1, "{report}");
+        } else {
+            assert!(report.is_empty(), "{head}: {report}");
         }
     }
 }

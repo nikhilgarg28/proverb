@@ -1,21 +1,26 @@
 //! Shared backend preparation. This is an invariant check, not a proof checker.
+pub mod c_call;
 mod entry;
 mod foreign;
+pub use foreign::{
+    beside as c_beside, identifier as c_identifier, member as c_member, pointer as c_pointer,
+};
 pub mod frame;
 pub mod native_layout;
-pub use entry::{Entry, EntrySource13, Executable, validate_entry_roots};
+pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
+pub mod wait;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 pub use unit::{
-    ImageData, ImageDataKey, ImageDefinition, Unit, UnitCatalog, UnitPlan, UnitRequest,
-    image_symbol,
+    ImageData, ImageDataKey, ImageDefinition, Layouts, Unit, UnitCatalog, UnitPlan, UnitRequest,
+    image_symbol, unit_symbol,
 };
 pub use verify::verify;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Binding {
     AllocU32,
     InitU32,
@@ -45,12 +50,30 @@ impl Options {
                 ("take", Binding::TakeU32),
                 ("free", Binding::Free),
                 ("aligned_alloc", Binding::AlignedAlloc),
+                // what std itself imports from the C library
+                ("std::ffi::strlen", Binding::External("strlen".into())),
             ]
             .into_iter()
             .map(|(n, b)| (n.to_string(), b))
             .collect(),
             threads: 0,
         }
+    }
+
+    /// These functions as well are C functions of these names, which the
+    /// linker finds (`trust.import`). C has one function for all the
+    /// instances in `p` of a generic import.
+    pub fn with_imports(mut self, p: &Program, imports: &[(String, String)]) -> Self {
+        let external = |symbol: &String| Binding::External(symbol.clone());
+        let instances = p.imported_instances.iter().filter_map(|(&id, declared)| {
+            let (_, symbol) = imports.iter().find(|(name, _)| name == declared)?;
+            Some((p.functions[id].name.clone(), external(symbol)))
+        });
+        let imports = imports
+            .iter()
+            .map(|(name, symbol)| (name.clone(), external(symbol)));
+        self.bindings.extend(imports.chain(instances));
+        self
     }
 }
 pub type Result<T> = std::result::Result<T, String>;
@@ -110,6 +133,17 @@ impl Exports {
                 program.functions[*slot].linkage = Linkage::Export(name.clone());
             }
         }
+    }
+
+    /// The functions that only one of the two publishes, or each under a name
+    /// of its own. None if they publish other structs.
+    fn differences<'a>(&'a self, other: &'a Self) -> Option<impl Iterator<Item = usize>> {
+        let of = |a: &'a Self, b: &'a Self| {
+            let differs =
+                move |(slot, name): &(&usize, &String)| b.functions.get(slot) != Some(name);
+            a.functions.iter().filter(differs).map(|(&slot, _)| slot)
+        };
+        (self.structs == other.structs).then(|| of(self, other).chain(of(other, self)))
     }
 
     /// Give what these published the linkage that it has in `ir`.
@@ -257,12 +291,12 @@ impl VerifiedProgram {
             let same = |old: &Arc<Exports>| Arc::ptr_eq(old, &exports) || *old == exports;
             let renamed = !old.exports.as_ref().is_some_and(same);
             reused_foreign = !renamed && verify::stable_interface(delta, ir, Some(&exports));
-            // An importer sees the names that a declaration is published
-            // under. A cached plan has none of the new ones.
-            if renamed {
-                drop(old.plans);
-            } else {
+            let before = old.exports.as_deref();
+            if let Some(changed) = before.and_then(|old| old.differences(&exports)) {
                 plans = old.plans.after_patch(delta, ir);
+                if renamed {
+                    plans.republish(changed);
+                }
             }
             reuse = Arc::try_unwrap(old.program).ok().map(|mut program| {
                 if let Some(old) = old.exports.filter(|_| renamed) {
@@ -375,6 +409,10 @@ impl VerifiedProgram {
             };
             (i, name.as_str())
         })
+    }
+
+    pub fn program(&self) -> &Arc<Program> {
+        &self.program
     }
 
     pub fn interface(&self) -> Interface<'_> {
@@ -493,30 +531,38 @@ impl Selection {
                 let function = program.functions.get(id).ok_or_else(|| {
                     PreparationError::Invalid("compiler bug: invalid executable root".into())
                 })?;
+                let mut held = vec![];
                 references(function, |referenced| match referenced {
-                    Reference::Function(id) => {
+                    Reference::Function(id) | Reference::ForeignFn(id) => {
                         called.insert(id);
                         todo.push(id);
                     }
-                    Reference::Static(id) => {
-                        // A dictionary stores addresses of methods and drop glue.
-                        // Their bodies may themselves reference further tables.
-                        if statics.as_mut().unwrap().insert(id) {
-                            for operand in &program.statics[id].init {
-                                if let Operand::Function(g) = operand {
-                                    called.insert(*g);
-                                    todo.push(*g);
-                                }
+                    Reference::Static(id) => held.push(id),
+                });
+                while let Some(id) = held.pop() {
+                    if !statics.as_mut().unwrap().insert(id) {
+                        continue;
+                    }
+                    // A dictionary stores addresses of methods, drop glue and
+                    // other dictionaries. The methods' bodies may themselves
+                    // reference further tables.
+                    for operand in &program.statics[id].init {
+                        match operand {
+                            Operand::Function(g) => {
+                                called.insert(*g);
+                                todo.push(*g);
                             }
+                            Operand::Address(id) => held.push(*id),
+                            _ => {}
                         }
                     }
-                });
+                }
             }
             Some(selected)
         } else {
             for function in &program.functions {
                 references(function, |referenced| {
-                    if let Reference::Function(id) = referenced {
+                    if let Reference::Function(id) | Reference::ForeignFn(id) = referenced {
                         called.insert(id);
                     }
                 });
@@ -536,6 +582,8 @@ impl Selection {
                 .iter()
                 .copied()
                 .filter(|&id| program.functions[id].body.is_none())
+                // a call through a pointer needs no binding
+                .filter(|&id| program.functions[id].through().is_none())
                 .collect(),
             called,
             selected,
@@ -564,6 +612,14 @@ impl<'p> Prepared<'p> {
     ) -> std::result::Result<Self, PreparationError> {
         let interface =
             Interface::new(program, options.threads).map_err(PreparationError::Invalid)?;
+        Self::for_all(interface, options)
+    }
+
+    /// Every function and all data of a verified program.
+    pub fn for_all(
+        interface: Interface<'p>,
+        options: &'p Options,
+    ) -> std::result::Result<Self, PreparationError> {
         Self::prepare(interface, options, None)
     }
 
@@ -631,6 +687,16 @@ impl<'p> Prepared<'p> {
     pub fn interface(&self) -> Interface<'p> {
         self.interface
     }
+    /// The symbol by which foreign code calls a function that it can call: its
+    /// exported name, the C function of an import, or a name of this program's.
+    pub fn foreign_symbol(&self, id: usize) -> String {
+        let f = &self.interface.program.functions[id];
+        match (&f.linkage, self.options.bindings.get(&f.name)) {
+            (Linkage::Export(name), _) => name.clone(),
+            (_, Some(Binding::External(symbol))) if f.body.is_none() => symbol.clone(),
+            _ => format!("pv_c{id}"),
+        }
+    }
     pub fn called(&self) -> &BTreeSet<usize> {
         &self.selection.called
     }
@@ -680,6 +746,8 @@ impl<'p> Prepared<'p> {
 #[derive(PartialEq, Eq)]
 pub enum Reference {
     Function(usize),
+    /// A function by the address that foreign code calls.
+    ForeignFn(usize),
     Static(usize),
 }
 
@@ -690,6 +758,7 @@ pub fn references(function: &Function, mut visit: impl FnMut(Reference)) {
         let Ok(()) = stmt.try_for_each_global(|reference| {
             match reference {
                 GlobalRef::Function(i) => visit(Reference::Function(*i)),
+                GlobalRef::ForeignFn(i) => visit(Reference::ForeignFn(*i)),
                 GlobalRef::Static(i) => visit(Reference::Static(*i)),
                 GlobalRef::Struct(_) | GlobalRef::Enum(_) | GlobalRef::Type(_) => {}
             }

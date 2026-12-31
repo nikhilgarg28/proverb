@@ -5,7 +5,7 @@
 use foundation::mem::IntoBytes;
 
 #[repr(C)]
-#[derive(IntoBytes)] //~ error[P0297]: there may be bytes between `a` and `b`
+#[derive(IntoBytes)] //~ error[P0341]: there may be bytes between `a` and `b`
 struct Tagged<T: IntoBytes> {
     a: u8,
     b: T,

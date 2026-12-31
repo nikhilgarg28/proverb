@@ -408,11 +408,11 @@ impl Body<'_> {
         let r = c::RVal::Call {
             f: c::Target {
                 callee: c::Callee::Fn {
-                    g: format!("foundation::mem::{name}"),
+                    g: format!("foundation::mem::{name}").into(),
                 },
-                types,
+                types: types.into(),
                 indices: indices.iter().map(|x| self.id(x)).collect(),
-                evidence: vec![],
+                evidence: vec![].into(),
             },
             args: vec![],
             largs: (0..needs)
@@ -552,7 +552,8 @@ impl Body<'_> {
                 self.id(&y),
                 self.id(&count(&pair.right)),
                 self.id(&count(&pair.left)),
-            ];
+            ]
+            .into();
             *largs = (0..4).map(|_| c::LArg::Term { t: self.hole() }).collect();
             binds.push(self.fresh("count"));
             return Ok(Some(projected));
@@ -577,7 +578,7 @@ impl Body<'_> {
             pair.images(self, &x, a, b)?;
         }
         f.callee = c::Callee::Fn { g: op.into() };
-        f.indices = vec![self.id(&pair.map(false)), self.id(&pair.map(true))];
+        f.indices = vec![self.id(&pair.map(false)), self.id(&pair.map(true))].into();
         *largs = (0..count)
             .map(|_| c::LArg::Term { t: self.hole() })
             .collect();

@@ -167,7 +167,7 @@ fn a_block_holds_its_permission_again_at_every_exit() {
             "let _ = eat<t>(go); if go { return 1u32; } issue<t>(); x.v",
             "P0316",
         ),
-        ("while go { let _ = eat<t>(go); break; } x.v", "P0316"),
+        ("while go { let _ = eat<t>(go); break; } x.v", "P0311"),
         ("if go { let _ = eat<t>(go); } x.v", "P0311"),
         (
             "let _ = eat<t>(go); let u = Turn { n: 1 }; issue<u>(); x.v",
@@ -324,4 +324,27 @@ fn a_result_is_at_the_key_it_returns() {
          fn f() { let mut w = two(1u32); let z = two(2u32); w.1 = z.1; }",
         "P0200",
     );
+}
+
+#[test]
+fn hiding_a_reference_does_not_hide_its_key() {
+    let prelude = "
+        use std::lifetime::{Lifetime, Ref};
+        trait Peek {}
+        impl Peek for u32 {}
+        impl<k: Lifetime> Peek for Ref<k, u32> {}
+        fn hide<T: Peek>(t: T) -> Some<|S: Peek| -> S> { t }
+    ";
+    for body in [
+        "let m = using t.lend() as r { hide(r) };",
+        "let m = using t.lend() as r { let y: Some<|S: Peek| -> S> = r; y };",
+        "let m = using<k> t.lend() as r { let y: Any<|S: Peek| -> Ref<k, S>> = Any(r); y };",
+        "let m; using t.lend() as r { m = hide(r); }",
+        "let m = loop { using t.lend() as r { break hide(r); } };",
+    ] {
+        rejected(&format!("{prelude} fn f(t: &u32) {{ {body} }}"), "P0234");
+    }
+    accepted(&format!(
+        "{prelude} fn f(t: &u32) {{ let m = using t.lend() as r {{ let x = hide(r); hide(1u32) }}; }}"
+    ));
 }

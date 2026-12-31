@@ -28,8 +28,8 @@ fn slice(t: Ty) -> Ty {
 fn named(name: &str) -> Ty {
     Ty::Named {
         name: name.into(),
-        args: vec![],
-        indices: vec![],
+        args: vec![].into(),
+        indices: vec![].into(),
         evidence: Default::default(),
     }
 }
@@ -54,6 +54,10 @@ fn wrapper(name: &str, payload: Ty, private: bool) -> StructDecl {
         phantom: false,
         sealed: private.then(|| "vault".into()),
         align: None,
+        derived_drop: false,
+        foreign: false,
+        merged: false,
+        order: None,
     }
 }
 

@@ -59,11 +59,11 @@ fn quote(s: &str) -> String {
     out
 }
 
-fn levels(name: &str, ls: &[u32]) -> String {
+fn levels(name: &str, ls: &[crate::proof_kernel::Level]) -> String {
     if ls.is_empty() {
         name.to_string()
     } else {
-        format!("{name}.{{{}}}", commas(ls.iter().map(u32::to_string)))
+        format!("{name}.{{{}}}", commas(ls.iter().map(ToString::to_string)))
     }
 }
 
@@ -151,7 +151,7 @@ fn t_raw(t: &TTm) -> String {
             "cases {} : {}{} {{{}}}",
             t_atom(t),
             t_atom(r),
-            if *u == 1 {
+            if *u == 1.into() {
                 String::new()
             } else {
                 format!(" in Sort {u}")
@@ -221,7 +221,7 @@ pub fn logical_ty(st: &Store, a: &LogicalTy) -> String {
 fn embed(t: &Term) -> TTm {
     let b = |t: &Term| Arc::new(embed(t));
     match t {
-        Term::Sort { level } => TTm::Sort { u: *level },
+        Term::Sort { level } => TTm::Sort { u: level.clone() },
         Term::Bound { index } => TTm::Bound { i: *index },
         Term::Constant { name, levels } => TTm::Const {
             name: name.clone(),
@@ -286,7 +286,7 @@ fn int_width(width: u32, size: bool) -> String {
 fn const_arg(n: &Len) -> String {
     match n {
         Len::Lit { n } => n.to_string(),
-        Len::Param { name } => name.clone(),
+        Len::Param { name } => name.to_string(),
     }
 }
 
@@ -301,6 +301,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
         Ty::Char => "char".into(),
         Ty::Float { width } => format!("f{width}"),
         Ty::Ptr { target } => format!("Ptr<{}>", ty(st, target)),
+        Ty::Static { target } => format!("static {}", ty(st, target)),
         Ty::Array { elem, len } => format!("[{}; {}]", ty(st, elem), const_arg(len)),
         Ty::Const { arg } => const_arg(arg),
         Ty::Slice { elem } => format!("[{}]", ty(st, elem)),
@@ -321,8 +322,13 @@ pub fn ty(st: &Store, t: &Ty) -> String {
                 )
             )
         }
-        Ty::FnPtr { modes, params, ret } => format!(
-            "fn({}) -> {}",
+        Ty::FnPtr { modes, params, ret } | Ty::ExternFn { modes, params, ret } => format!(
+            "{}fn({}) -> {}",
+            if matches!(t, Ty::ExternFn { .. }) {
+                "extern "
+            } else {
+                ""
+            },
             commas(
                 modes
                     .iter()
@@ -331,41 +337,29 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             ),
             ty(st, ret)
         ),
-        Ty::ExternFn { params, ret } => {
-            format!(
-                "extern fn({}) -> {}",
-                commas(params.iter().map(|x| ty(st, x))),
-                ty(st, ret)
-            )
-        }
         // binders are printed by their position names (`core.any.type`)
         Ty::Any {
             binders,
             logicals,
             body,
         } => {
-            let tys = binders
-                .iter()
-                .enumerate()
-                .map(|(i, (bounds, maybe_linear))| {
-                    let bs: Vec<String> = maybe_linear
-                        .then(|| "?Discard".to_string())
-                        .into_iter()
-                        .chain(bounds.iter().map(|(i, args)| {
-                            if args.is_empty() {
-                                i.clone()
-                            } else {
-                                format!("{i}<{}>", commas(args.iter().map(|x| ty(st, x))))
-                            }
-                        }))
-                        .collect();
-                    let name = super::any_binder(0, i);
-                    if bs.is_empty() {
-                        name
-                    } else {
-                        format!("{name}: {}", bs.join(" + "))
-                    }
-                });
+            let tys = binders.iter().enumerate().map(|(i, (bounds, marks))| {
+                let bs: Vec<String> = [
+                    (marks.maybe_linear, "?Discard"),
+                    (marks.maybe_local, "?Send"),
+                ]
+                .into_iter()
+                .filter(|m| m.0)
+                .map(|m| m.1.to_string())
+                .chain(bounds.iter().map(|b| bound(st, &b.clone().bound())))
+                .collect();
+                let name = super::any_binder(0, i);
+                if bs.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {}", bs.join(" + "))
+                }
+            });
             let ls = logicals
                 .iter()
                 .enumerate()
@@ -392,7 +386,7 @@ pub fn ty(st: &Store, t: &Ty) -> String {
             )
         ),
         Ty::Never => "!".into(),
-        Ty::Param { name } => name.clone(),
+        Ty::Param { name } => name.to_string(),
         Ty::Logical { ty: a, .. } => logical_ty(st, a),
     }
 }
@@ -406,6 +400,7 @@ fn datum(d: &Datum) -> String {
         Datum::Array { xs } => format!("[{}]", all(xs)),
         Datum::Repeated { x } => format!("[{}; _]", datum(x)),
         Datum::Within { m, x } => format!("{m}{{{}}}", datum(x)),
+        Datum::Address { x } => format!("&static {x}"),
     }
 }
 
@@ -464,6 +459,7 @@ pub fn operand(st: &Store, o: &Operand) -> String {
         Operand::Const { c } => constant(c),
         Operand::OffsetOf { record, field } => format!("offset_of!({}, {field})", ty(st, record)),
         Operand::Param { n } => n.clone(),
+        Operand::StaticAddr { p } => format!("&static {}", place(st, p)),
         Operand::FnAddr {
             g, types, indices, ..
         } => format!(
@@ -504,7 +500,19 @@ fn arg(st: &Store, a: &Arg) -> String {
                 .map_or_else(|| "?".into(), |g| grouped(st, &g))
         ),
         Arg::Shrs { ps } => format!("&{}", places(st, ps)),
-        Arg::Muts { ps } => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } if shape.is_empty() => format!("&mut {}", places(st, ps)),
+        Arg::Muts { ps, shape } => {
+            let parts = ps.iter().map(|p| place(st, p));
+            let joined = super::group_fold(shape, parts, |j, parts| {
+                let name = if j == super::Join::Merged {
+                    "merged"
+                } else {
+                    ""
+                };
+                Some(format!("{name}({})", commas(parts.into_iter())))
+            });
+            format!("&mut {}", joined.unwrap_or_else(|| "?".into()))
+        }
     }
 }
 
@@ -516,7 +524,7 @@ fn larg(st: &Store, a: &LArg) -> String {
 
 fn target(st: &Store, f: &Target) -> String {
     let head = match &f.callee {
-        Callee::Fn { g } => g.clone(),
+        Callee::Fn { g } => g.to_string(),
         Callee::Member {
             r#trait,
             args,
@@ -907,18 +915,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 v,
                 f,
                 x,
-                key,
-                facts,
+                args,
+                binds: bs,
                 rest,
             } => (
                 format!(
-                    "enter {v} := {}(&{x}) -> ({});",
+                    "enter {v} := {}({}) -> ({});",
                     target(st, f),
-                    std::iter::once(key)
-                        .chain(facts)
-                        .cloned()
+                    std::iter::once(format!("&{x}"))
+                        .chain(args.iter().map(|a| arg(st, a)))
                         .collect::<Vec<_>>()
                         .join(", "),
+                    bs.join(", "),
                 ),
                 rest,
             ),
@@ -954,7 +962,7 @@ fn arm(st: &Store, out: &mut String, d: usize, head: &str, body: &Stmt) {
 /// `I`, or `I<T, ..>` with its arguments.
 pub fn bound(st: &Store, b: &Bound) -> String {
     if b.args.is_empty() && b.bindings.is_empty() {
-        b.r#trait.clone()
+        b.r#trait.to_string()
     } else {
         let args = b.args.iter().map(|x| ty(st, x));
         let bindings = b
@@ -977,13 +985,19 @@ fn ty_param(st: &Store, p: &TyParam) -> String {
     if p.maybe_linear {
         bounds.push("?Discard");
     }
+    if p.maybe_local {
+        bounds.push("?Send");
+    }
     if p.copy {
         bounds.push("Copy");
+    }
+    if p.maybe_foreign {
+        bounds.push("?Foreign");
     }
     let named: Vec<String> = p.bounds.iter().map(|x| bound(st, x)).collect();
     bounds.extend(named.iter().map(String::as_str));
     if bounds.is_empty() {
-        p.name.clone()
+        p.name.to_string()
     } else {
         format!("{}: {}", p.name, bounds.join(" + "))
     }
@@ -1088,6 +1102,7 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::Coerce => "coerce",
             MemOp::CoerceRef => "coerce_ref",
             MemOp::CoerceMut => "coerce_mut",
+            MemOp::StaticGet => "static_get",
             MemOp::FreshEmpty => "fresh_empty",
             MemOp::ReserveSystem => "reserve_system",
             MemOp::ReturnSystem => "return_system",
@@ -1105,6 +1120,21 @@ fn intrinsic(i: Intrinsic) -> String {
             MemOp::SameType => "same_type",
             MemOp::ViewStride => "view_stride",
             MemOp::AlignOf => "align_of",
+        }
+        .into(),
+        Intrinsic::Atomic { op } => match op {
+            AtomicOp::Load => "atomic load",
+            AtomicOp::Store => "atomic store",
+            AtomicOp::Swap => "atomic swap",
+            AtomicOp::CompareExchange => "atomic compare_exchange",
+            AtomicOp::Add => "atomic add",
+            AtomicOp::Sub => "atomic sub",
+            AtomicOp::And => "atomic and",
+            AtomicOp::Or => "atomic or",
+            AtomicOp::Xor => "atomic xor",
+            AtomicOp::Min => "atomic min",
+            AtomicOp::Max => "atomic max",
+            AtomicOp::Fence => "atomic fence",
         }
         .into(),
     }
@@ -1231,23 +1261,23 @@ fn enum_decl(st: &Store, e: &EnumDecl) -> String {
 }
 
 fn trait_decl(st: &Store, t: &TraitDecl) -> String {
-    let supers = if t.supers.is_empty() {
+    // As in the model, print the declared parameters after Self. Only
+    // Self's bound needs the indices.
+    let params = kernel::lead_at(t, vec![])
+        .iter()
+        .skip(1)
+        .map(|p| ty_param(st, p))
+        .collect();
+    let mut bounds: Vec<String> = t.supers.iter().map(|x| bound(st, x)).collect();
+    if t.maybe_local {
+        bounds.insert(0, "?Send".to_string());
+    }
+    let supers = if bounds.is_empty() {
         String::new()
     } else {
-        format!(
-            ": {}",
-            t.supers
-                .iter()
-                .map(|x| bound(st, x))
-                .collect::<Vec<_>>()
-                .join(" + ")
-        )
+        format!(": {}", bounds.join(" + "))
     };
-    let mut out = format!(
-        "trait {}{}{supers} {{\n",
-        t.name,
-        generics(t.params.clone(), vec![])
-    );
+    let mut out = format!("trait {}{}{supers} {{\n", t.name, generics(params, vec![]));
     line(
         &mut out,
         1,
@@ -1257,6 +1287,9 @@ fn trait_decl(st: &Store, t: &TraitDecl) -> String {
         let mut bounds = vec![];
         if t.maybe_linear_assocs.contains(n) {
             bounds.push("?Discard".to_string());
+        }
+        if t.maybe_local_assocs.contains(n) {
+            bounds.push("?Send".to_string());
         }
         if t.copy_assocs.contains(n) {
             bounds.push("Copy".to_string());
@@ -1325,7 +1358,7 @@ fn static_decl(st: &Store, s: &StaticDecl) -> String {
 /// bodies are printed last, even when the input fails admission.
 pub fn program(st: &Store, p: &Program) -> String {
     let functions = super::Functions::new(p);
-    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1);
+    let lookup = |n: &str| Some(functions.ordinary_by_name(n)?.body?.1.read());
     let mut decls: Vec<String> = Vec::new();
     decls.extend(p.definitions.iter().map(definition));
     decls.extend(p.structs.iter().map(|x| struct_decl(st, x)));
@@ -1341,13 +1374,13 @@ pub fn program(st: &Store, p: &Program) -> String {
     decls.extend(
         functions
             .ordinary()
-            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n))),
+            .map(|(n, s, _)| signature(st, "fn", n, s) + &body(st, lookup(n).as_deref())),
     );
     decls.extend(
         p.bodies
             .iter()
-            .filter(|(n, _)| functions.ordinary_by_name(n).is_none())
-            .map(|(n, b)| format!("body {n}{}", body(st, Some(b)))),
+            .filter(|row| functions.ordinary_by_name(row.name()).is_none())
+            .map(|row| format!("body {}{}", row.name(), body(st, Some(&row.read())))),
     );
     hashed(&decls.join("\n"))
 }

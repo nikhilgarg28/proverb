@@ -177,11 +177,11 @@ impl<'a> Formatter<'a> {
                     | ChainExpr
                     | ByExpr
                     | QuantExpr
-                    | RewriteStmt
                     | ProveExpr
                     | WithPerms
                     | MethodCall
                     | FieldExpr
+                    | DerefExpr
                     | LetStmt
             ) {
                 if !inside && matches!(sep, Wrap | Soft) {
@@ -325,6 +325,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         return Tight;
     }
     if p == Dot
+        || c == DotStar
         || matches!(
             c,
             GenericArgs | Generics | ValueArgs | TupleFieldList | AnyNames
@@ -347,7 +348,6 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (k == WithPerms && c == Hash && p != Kind::Break)
         || (k == ByExpr && c == Ident)
         || (k == ProveExpr && c == Ident)
-        || (k == RewriteStmt && matches!(c, FatArrow | Ident))
     {
         return Wrap;
     }

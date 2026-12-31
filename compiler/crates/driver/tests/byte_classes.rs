@@ -69,9 +69,9 @@ fn a_field_test_is_equivalent_in_both_directions() {
     // Equality distinguishes strict from weak order. An always-true
     // check fails the other direction.
     for test in ["lo < hi", "true"] {
-        refused(&span(test), "P0297", "`ordered`");
+        refused(&span(test), "P0341", "`ordered`");
     }
-    refused(&span("hi"), "P0297", "boolean");
+    refused(&span("hi"), "P0341", "boolean");
 }
 
 #[test]
@@ -122,7 +122,7 @@ struct Entry {
 fn main() {}"#;
     accepted(program);
     let wrong = program.replace("] == 0)", "] == 1)");
-    refused(&wrong, "P0297", "`z`");
+    refused(&wrong, "P0341", "`z`");
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn a_written_test_cannot_use_an_offset_reserved_for_the_derive() {
          #[derive(TryFromBytes)]
          struct Test { #[check(offset_of!(Empty, x) == 0)] h: @(0 === 0) }
          fn main() {}",
-        "P0297",
+        "P0341",
         "has no known offset",
     );
 }
@@ -1081,21 +1081,21 @@ fn only_the_selected_variant_has_to_have_zero_fields() {
     ));
     refused(
         include_str!("../../../../litmus/transmute/zeroed-present-pointer.reject.prvb"),
-        "P0297",
+        "P0341",
         "`p`",
     );
     refused(
         "use foundation::mem::Zeroable;
         #[repr(i16)] #[derive(Zeroable)] enum Missing { A = -1, B = 1 }
         fn main() {}",
-        "P0297",
+        "P0341",
         "tag 0",
     );
     refused(
         "use foundation::mem::Zeroable;
         #[derive(Zeroable)] enum Unspecified { A, B }
         fn main() {}",
-        "P0297",
+        "P0341",
         "integer representation",
     );
     runs::runs(
@@ -1144,7 +1144,7 @@ fn main() -> u32 {
 fn zero_must_establish_each_proof_before_construction() {
     refused(
         include_str!("../../../../litmus/transmute/zeroed-proof.reject.prvb"),
-        "P0297",
+        "P0341",
         "`h`",
     );
     accepted(

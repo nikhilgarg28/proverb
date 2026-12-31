@@ -78,13 +78,16 @@ mod tests {
                 r#type: ctor.clone().into(),
             }],
             after: None,
+            level_params: 0,
+            group: vec![],
         });
         for (name, (ty, body)) in defs {
             p.definitions.push(Definition {
                 name: name.clone(),
                 r#type: ty.clone().into(),
-                value: body.clone().unwrap_or(Term::Sort { level: 0 }).into(),
+                value: body.clone().unwrap_or(Term::Sort { level: 0.into() }).into(),
                 opaque_body: body.is_none(),
+                level_params: 0,
             });
         }
         p
@@ -101,7 +104,7 @@ mod tests {
             assert_eq!(contract.bodies().count(), 6);
             for (i, d) in p.definitions.iter().enumerate() {
                 let mut q = p.clone();
-                let wrong = Term::Sort { level: 3 };
+                let wrong = Term::Sort { level: 3.into() };
                 q.definitions[i].r#type = wrong.clone().into();
                 assert!(!contract.installed(&q), "wrong type of {}", d.name);
                 let mut q = p.clone();
@@ -116,7 +119,7 @@ mod tests {
                 assert!(!contract.installed(&q), "wrong definition of {}", d.name);
             }
             let mut q = p.clone();
-            q.inductives[0].ctors[0].r#type = Term::Sort { level: 0 }.into();
+            q.inductives[0].ctors[0].r#type = Term::Sort { level: 0.into() }.into();
             assert!(!contract.installed(&q));
         }
     }

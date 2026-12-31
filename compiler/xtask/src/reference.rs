@@ -148,19 +148,22 @@ fn corpus(root: &Path) -> Vec<Case> {
             });
         }
     }
-    // the examples of bounds on associated types, each a package of one file
-    for path in repo::files(&root.join("litmus-packages/projected-bounds"), "json") {
-        let case: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
-                .unwrap_or_default();
-        let text = case["files"]["app/src/lib.prvb"]
-            .as_str()
-            .unwrap_or_default();
-        cases.push(Case {
-            pointer_bits: 64,
-            name: repo::rel(root, &path),
-            packages: PackageSource::from_example(text),
-        });
+    // the examples of these topics are packages of one file
+    for topic in ["deref", "projected-bounds"] {
+        let topic = root.join("litmus-packages").join(topic);
+        for path in repo::files(&topic, "json") {
+            let case: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(&path).unwrap_or_default())
+                    .unwrap_or_default();
+            let text = ["app/src/lib.prvb", "app/src/main.prvb"]
+                .iter()
+                .find_map(|file| case["files"][file].as_str());
+            cases.push(Case {
+                pointer_bits: 64,
+                name: repo::rel(root, &path),
+                packages: PackageSource::from_example(text.unwrap_or_default()),
+            });
+        }
     }
     for path in repo::files(&root.join("diagnostics"), "md") {
         let text = fs::read_to_string(&path).unwrap_or_default();
@@ -199,7 +202,7 @@ fn method_scopes(r: &Resolved, file: FileId) -> Vec<((u32, u32), String)> {
     for &id in w.module(f.module).names.values().flatten() {
         add((all.start, all.end), id);
     }
-    for def in w.prelude.values() {
+    for def in w.prelude.values().flatten().flatten() {
         if let Def::Item(id) = def {
             add((all.start, all.end), *id);
         }
@@ -219,7 +222,7 @@ fn method_scopes(r: &Resolved, file: FileId) -> Vec<((u32, u32), String)> {
 fn package_json(
     p: &PackageSource,
     kinds: &mut Vec<(&'static str, bool)>,
-    resolved: &Resolved,
+    resolved: Option<&Resolved>,
     stage: Stage,
 ) -> Value {
     let files: Vec<Value> = p
@@ -246,28 +249,41 @@ fn package_json(
             // A token index only has meaning in the tree that assigned it.
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
-            let w = &resolved.world;
-            let selected = w.files.iter().enumerate().find_map(|(i, f)| {
-                    let module = w.module(f.module);
-                    if w.is_library(module.package) != p.standard
-                        || w.packages[module.package.0 as usize].name != p.name
-                        || file_key(w, FileId(i as u32)).1 != path
-                    {
-                        return None;
-                    }
-                    let expansion = f.expansion.as_ref();
-                    let derives: Vec<_> = expansion.into_iter()
-                        .flat_map(|e| &e.origins)
-                        .filter(|o| f.expanded_derives.iter().any(|&n| f.parsed.tree.node(n).span() == o.at))
-                        .map(|o| ((o.generated.start, o.generated.end), o.at.start))
-                        .collect();
-                    let scopes = if stage == Stage::Types {
-                        method_scopes(resolved, FileId(i as u32))
-                    } else {
-                        Vec::new()
-                    };
-                    Some((f.text.as_str(), &f.parsed, expansion.map(|e| e.written), derives, scopes))
-                });
+            let selected = resolved.and_then(|resolved| {
+ let w = &resolved.world;
+ w.files.iter().enumerate().find_map(|(i, f)| {
+                let module = w.module(f.module);
+                if w.is_library(module.package) != p.standard
+                    || w.packages[module.package.0 as usize].name != p.name
+                    || file_key(w, FileId(i as u32)).1 != path
+                {
+                    return None;
+                }
+                let expansion = f.expansion.as_ref();
+                let derives: Vec<_> = expansion
+                    .into_iter()
+                    .flat_map(|e| &e.origins)
+                    .filter(|o| {
+                        f.expanded_derives
+                            .iter()
+                            .any(|&n| f.parsed.tree.node(n).span() == o.at)
+                    })
+                    .map(|o| ((o.generated.start, o.generated.end), o.at.start))
+                    .collect();
+                let scopes = if stage == Stage::Types {
+                    method_scopes(resolved, FileId(i as u32))
+                } else {
+                    Vec::new()
+                };
+                Some((
+                    f.text.as_str(),
+                    &f.parsed,
+                    expansion.map(|e| e.written),
+                    derives,
+                    scopes,
+                ))
+            })
+});
             let raw;
             let (text, parsed, generated_from, derives, scopes) = match selected {
                 Some(selected) => selected,
@@ -300,7 +316,9 @@ fn package_json(
                 }
                 _ => None,
             };
-            json!({ "path": path, "text": text, "elems": elems, "block": block, "generatedFrom": generated_from, "deriveItems": derives, "methodScopes": scopes })
+            json!({ "path": path, "text": text, "elems": elems, "block": block,
+                    "generatedFrom": generated_from, "deriveItems": derives,
+                    "methodScopes": scopes, "syntaxErrors": parsed.diags.len() })
         })
         .collect();
     json!({ "name": p.name, "standard": p.standard, "files": files })
@@ -362,7 +380,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
     // Serialize the selected syntax once per target, as for client files.
     let mut library_json = |library: &PackageSource| {
         let selected = proverb_resolve::resolve(vec![library.clone()]);
-        package_json(library, &mut kinds, &selected, stage)
+        package_json(library, &mut kinds, Some(&selected), stage)
     };
     let std = library_json(&standard);
     let std32 = library_json(&standard32);
@@ -386,7 +404,7 @@ fn input(cases_in: &[Case], resolved: &[Resolved], stage: Stage) -> Value {
                     // the shipped foundation crate is given once, beside the cases
                     !shipped(&shipped_foundation) && (stage != Stage::Types || !shipped(shared))
                 })
-                .map(|p| package_json(p, &mut kinds, r, stage))
+                .map(|p| package_json(p, &mut kinds, Some(r), stage))
                 .collect();
             let mut case =
                 json!({ "name": c.name, "packages": packages, "pointer_bits": c.pointer_bits, "alone": c.packages.is_empty() || c.packages.iter().all(|p| p.standard) });
@@ -548,8 +566,8 @@ fn answer_of(r: &Resolved, alone: bool) -> Answer {
 }
 
 /// A type in the written form both sides use.
-fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
-    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, *t)).collect() };
+fn ty_text(v: View<'_>, w: &World, sigs: &proverb_types::items::Sigs, t: Ty) -> String {
+    let list = |l| -> Vec<String> { v.list(l).iter().map(|t| ty_text(v, w, sigs, *t)).collect() };
     let args = |l| -> String {
         let parts = list(l);
         if parts.is_empty() {
@@ -573,8 +591,8 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
                 format!("({})", parts.join(", "))
             }
         }
-        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, e), ty_text(v, w, n)),
-        Kind::Slice(e) => format!("[{}]", ty_text(v, w, e)),
+        Kind::Array(e, n) => format!("[{}; {}]", ty_text(v, w, sigs, e), ty_text(v, w, sigs, n)),
+        Kind::Slice(e) => format!("[{}]", ty_text(v, w, sigs, e)),
         Kind::Adt(id, l) => format!("{}{}", item_key(w, id), args(l)),
         Kind::Std(s, l) => format!("{}{}", s.name(), args(l)),
         // the Lean reference does not represent an associated type's own
@@ -588,7 +606,7 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::Param(p) => format!("param {p}"),
         Kind::ScopedIndex(scope, _) => format!("scope {scope}"),
         Kind::ScopeKey(using) => format!("scope key {using}"),
-        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, key)),
+        Kind::KeyPart(key, i) => format!("{}.{i}", ty_text(v, w, sigs, key)),
         Kind::LocalIndex(decl, _) => format!("logical binder {decl}"),
         Kind::Never => "!".to_string(),
         Kind::Var(_) => "_".to_string(),
@@ -598,8 +616,22 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
         Kind::LogicInt => "Int".to_string(),
         Kind::Prop => "Prop".to_string(),
         Kind::Proof => "proof".to_string(),
-        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, a), ty_text(v, w, b)),
-        Kind::Any(l, body) => format!("Any<|{}| -> {}>", list(l).join(", "), ty_text(v, w, body)),
+        Kind::Arrow(a, b) => format!("({} -> {})", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
+        Kind::Some(l, body) => format!(
+            "Some<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
+        Kind::Opaque(f, k, l) => {
+            let f = &sigs.fns[f.0 as usize];
+            let (pkg, path) = file_key(w, f.file);
+            format!("opaque {pkg}/{path}#{}.{k}{}", f.node, args(l))
+        }
+        Kind::Any(l, body) => format!(
+            "Any<|{}| -> {}>",
+            list(l).join(", "),
+            ty_text(v, w, sigs, body)
+        ),
         Kind::Hidden(l, flags) => {
             let mut parts = list(l);
             for (bit, name) in [
@@ -613,20 +645,24 @@ fn ty_text(v: View<'_>, w: &World, t: Ty) -> String {
             }
             format!("hidden({})", parts.join(" + "))
         }
-        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, t)),
+        Kind::HiddenValue(t) => format!("value {}", ty_text(v, w, sigs, t)),
         Kind::Trait(id, l) => format!("trait {}{}", item_key(w, id), args(l)),
-        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, a), ty_text(v, w, b)),
+        Kind::Equal(a, b) => format!("{} = {}", ty_text(v, w, sigs, a), ty_text(v, w, sigs, b)),
         Kind::BoundVar(depth, i) => format!("bound {depth}.{i}"),
         Kind::FnPtr(l, r, ext) => format!(
             "{}fn({}) -> {}",
             if ext { "extern " } else { "" },
             list(l).join(", "),
-            ty_text(v, w, r)
+            ty_text(v, w, sigs, r)
         ),
-        Kind::Lent(t, m) => format!("{}{}", if m { "&mut " } else { "&" }, ty_text(v, w, t)),
+        Kind::Lent(t, m) => format!(
+            "{}{}",
+            if m { "&mut " } else { "&" },
+            ty_text(v, w, sigs, t)
+        ),
         Kind::Entry(t, gives) => {
             let word = if gives { "gives" } else { "needs" };
-            format!("{word} {}", ty_text(v, w, t))
+            format!("{word} {}", ty_text(v, w, sigs, t))
         }
         Kind::Numeral(n) => n.to_string(),
         Kind::ValueParam(i) => format!("param{i}"),
@@ -685,12 +721,16 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             let mut receiver = format!("{}self", mode_text(m));
             if let Some(ty) = f.written_receiver {
                 receiver.push(':');
-                receiver.push_str(&ty_text(v, w, ty));
+                receiver.push_str(&ty_text(v, w, sigs, ty));
             }
             params.push(receiver);
         }
         for p in &f.params {
-            params.push(format!("{}{}", mode_text(p.mode), ty_text(v, w, p.ty)));
+            params.push(format!(
+                "{}{}",
+                mode_text(p.mode),
+                ty_text(v, w, sigs, p.ty)
+            ));
         }
         fa.uses.insert(
             f.node,
@@ -701,7 +741,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                 f.generics.len(),
                 params.join(", "),
                 mode_text(f.ret_mode),
-                ty_text(v, w, f.ret)
+                ty_text(v, w, sigs, f.ret)
             ),
         );
         let Some(body) = checked.bodies[i].as_ref().or(checked.logical[i].as_ref()) else {
@@ -712,7 +752,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
         for (d, l) in &body.locals {
             fa.uses.insert(
@@ -721,7 +762,7 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
                     "local {}{}{}",
                     if l.mutable { "mut " } else { "" },
                     mode_text(l.mode),
-                    ty_text(v, w, l.ty)
+                    ty_text(v, w, sigs, l.ty)
                 ),
             );
         }
@@ -747,7 +788,8 @@ fn types_of(r: &Resolved, alone: bool, pointer_bits: u32) -> Answer {
             local: &body.local,
         };
         for (n, t) in &body.exprs {
-            fa.uses.insert(*n, format!("expr {}", ty_text(v, w, *t)));
+            fa.uses
+                .insert(*n, format!("expr {}", ty_text(v, w, sigs, *t)));
         }
     }
     for (i, ft) in checked.files.iter().enumerate() {
@@ -863,9 +905,144 @@ fn theirs(v: &Value) -> BTreeMap<String, Answer> {
     out
 }
 
+/// Export only the compiler trees. The shared rule model derives its
+/// own binding IDs and types, and runs independently of compiler answers.
+pub fn shared_input(
+    root: &Path,
+    out: &Path,
+    filter: Option<&str>,
+    fixtures: bool,
+    generated: Option<&Path>,
+) -> bool {
+    let mut kinds = Vec::new();
+    let mut cases = Vec::new();
+    let directory = if fixtures {
+        "lean/Reference/finish"
+    } else {
+        "litmus"
+    };
+    let directory = generated
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| root.join(directory));
+    for path in repo::files(&directory, "prvb") {
+        let name = repo::rel(generated.unwrap_or(root), &path);
+        if filter.is_some_and(|needle| !name.contains(needle)) {
+            continue;
+        }
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(e) => {
+                eprintln!("cannot read {name}: {e}");
+                return false;
+            }
+        };
+        let packages = PackageSource::from_example(&source);
+        let packages: Vec<_> = packages
+            .iter()
+            .map(|package| package_json(package, &mut kinds, None, Stage::Resolve))
+            .collect();
+        cases.push(json!({ "name": name, "packages": packages }));
+    }
+    let value = json!({
+        "kinds": kinds.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        "tokens": kinds.iter().map(|(_, token)| token).collect::<Vec<_>>(),
+        "cases": cases,
+    });
+    if let Err(e) = fs::write(out, value.to_string()) {
+        eprintln!("cannot write {}: {e}", out.display());
+        return false;
+    }
+    true
+}
+
+/// Export the structural prefix and its separately checked proof declarations.
+pub fn shared_library(out: &Path) -> bool {
+    let export = || -> Result<(), Box<dyn std::error::Error>> {
+        crate::proof_library::export_declarations(out)?;
+        let library = proverb_sysroot::ensure(proverb_target::Target::LITTLE_64, &mut |warning| {
+            eprintln!("{warning}");
+        })?;
+        let mut store = library.new_store();
+        let json = proverb_core::chapter13::terms::with_store(&mut store, || {
+            serde_json::to_vec(&library.program)
+        })?;
+        fs::write(out, json)?;
+        Ok(())
+    };
+    if let Err(error) = export() {
+        eprintln!("shared-library: {error}");
+        return false;
+    }
+    true
+}
+
+/// Check generated single-file programs through the compiler's Core checker.
+pub fn shared_check(list: &Path, out: &Path, jobs: usize) -> bool {
+    let run = || -> Result<(), Box<dyn std::error::Error>> {
+        let paths: Vec<String> = serde_json::from_slice(&fs::read(list)?)?;
+        let target = proverb_target::Target::LITTLE_64;
+        let library = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}"))?;
+        let rows = proverb_resolve::in_parallel(paths.len(), jobs, |i| {
+            let (verdict, detail) = match fs::read_to_string(&paths[i]) {
+                Err(error) => ("unavailable", vec![error.to_string()]),
+                Ok(source) => match proverb_testkit::checked::finished(&source, target, &library) {
+                    Ok(_) => ("accept", vec![]),
+                    Err(error) => ("reject", vec![error]),
+                },
+            };
+            serde_json::json!({ "verdict": verdict, "detail": detail })
+        });
+        fs::write(out, serde_json::to_vec(&rows)?)?;
+        Ok(())
+    };
+    if let Err(error) = run() {
+        eprintln!("shared-check: {error}");
+        return false;
+    }
+    true
+}
+
+/// Run the compiler through source elaboration, stopping before Core
+/// checking or hole filling. The input lists the cases the model read.
+pub fn shared_lower(root: &Path, list: &Path, out: &Path) -> bool {
+    fn answers(root: &Path, list: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+        let names: Vec<String> = serde_json::from_str(&fs::read_to_string(list)?)?;
+        let mut replies = BTreeMap::new();
+        for name in names {
+            let source = fs::read_to_string(root.join(&name))?;
+            let result = match proverb_testkit::checked::elaborated(
+                &source,
+                proverb_target::Target::LITTLE_64,
+            ) {
+                Ok(_) => json!({ "verdict": "accept", "detail": [] }),
+                Err(why) => json!({ "verdict": "reject", "detail": [why.trim_end()] }),
+            };
+            replies.insert(name, result);
+        }
+        Ok(json!(replies))
+    }
+    match answers(root, list).and_then(|value| {
+        fs::write(out, value.to_string())?;
+        Ok(())
+    }) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("shared-lower: {e}");
+            false
+        }
+    }
+}
+
 /// Compare the stage with its reference. `filter` keeps only the cases
-/// whose name contains it.
-pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) -> bool {
+/// whose name contains it, and `pointer_bits` one of the two widths that
+/// type checking is compared for.
+pub fn compare(
+    root: &Path,
+    stage: &str,
+    filter: Option<&str>,
+    verbose: bool,
+    pointer_bits: Option<u32>,
+) -> bool {
     if stage == "configuration" {
         return crate::configuration_reference::compare(root);
     }
@@ -875,9 +1052,13 @@ pub fn compare(root: &Path, stage: &str, filter: Option<&str>, verbose: bool) ->
     if stage == "types" {
         // Drop one target's resolved corpus before building the other. This
         // keeps independent-width coverage without doubling peak memory.
-        let a = compare_target(root, stage, filter, verbose, 32);
-        let b = compare_target(root, stage, filter, verbose, 64);
-        a && b
+        let mut agree = true;
+        for bits in [32, 64] {
+            if pointer_bits.is_none_or(|only| only == bits) {
+                agree &= compare_target(root, stage, filter, verbose, bits);
+            }
+        }
+        agree
     } else {
         compare_target(root, stage, filter, verbose, 64)
     }

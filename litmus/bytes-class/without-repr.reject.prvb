@@ -4,7 +4,7 @@
 
 use foundation::mem::FromBytes;
 
-#[derive(FromBytes)] //~ error[P0297]: `Free` has no fixed layout
+#[derive(FromBytes)] //~ error[P0341]: `Free` has no fixed layout
 struct Free {
     a: u8,
     b: u8,

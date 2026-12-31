@@ -2,7 +2,7 @@
 //
 use std::marker::Phantom;
 
-pub use foundation::perm::{Fungible, Charter, Asset, Share, Abort};
+pub use foundation::perm::{Abort, Fungible, Merged, Charter, Asset, Share};
 pub use std::heap::Heap;
 
 // The roots (`perm.root`): the authority to end the process, to use the
@@ -19,10 +19,18 @@ pub struct Globals {
 #[attr(Lang { item: "start" })]
 #[attr(Erase)]
 trusted "Start grants the roots once, to the entry"
-fn start() -> (Abort, Heap, Globals);
+fn start() -> (Abort, Heap, Globals, Spawn, Deadlock);
 
 impl Fungible for Globals {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
+}
+
+impl Globals {
+    // A second right of the same kind, for a thread that needs one of its
+    // own. Who is lent this one with `&` can't make another.
+    #[attr(Erase)]
+    pub trusted "There may be any number of `Globals`: what is taken from a global is a value of its own"
+    fn duplicate(&mut self) -> Self;
 }

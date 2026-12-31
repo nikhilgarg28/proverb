@@ -34,6 +34,9 @@ impl<'a> Emit<'a> {
             };
             let was = std::mem::replace(&mut self.logic, true);
             let term = self.prop(p);
+            if let Ok(term) = &term {
+                self.public_proposition(p, term.node);
+            }
             self.logic = was;
             term?
         };
@@ -208,6 +211,12 @@ impl<'a> Emit<'a> {
             && let Kind::Tuple(l) = self.view.kind(ty)
         {
             return self.dependent_tuple_ty(syntax, l);
+        }
+        if syntax.kind() == K::FnType
+            && let Kind::FnPtr(list, ret, false) = self.view.kind(ty)
+            && let Some(id) = self.written_pointer_ty(syntax, list, ret)?
+        {
+            return Ok(id);
         }
         // a tuple's parts, each as written
         if syntax.kind() == K::TupleType
@@ -481,6 +490,46 @@ impl<'a> Emit<'a> {
     }
 
     /// A proposition: a `bool` there is `b === true`.
+    fn public_proposition(&mut self, p: Node<'a>, node: t::NodeId) {
+        if self.public.is_none()
+            && self.locals.iter().any(|l| {
+                self.body.locals.get(&l.node.0).is_some_and(|local| {
+                    self.opaque_paths(self.source_type(l.node.0, local.ty), None, &mut vec![])
+                        .is_some()
+                })
+            })
+        {
+            // Re-read the proposition where source types are still available.
+            // In particular an empty constructor has no operand from which
+            // its type argument could be reconstructed.
+            let names = self.local_index.clone();
+            let locals = self.locals.clone();
+            self.public = Some(vec![]);
+            for (i, l) in locals.iter().enumerate() {
+                if let Some(local) = self.body.locals.get(&l.node.0) {
+                    let ty = self.source_type(l.node.0, local.ty);
+                    if (self.opaque_paths(ty, None, &mut vec![]).is_some()
+                        || matches!(self.view.kind(ty), Kind::Std(crate::ty::Std::Snap, _)))
+                        && let Ok(ty) = self.ty(p, ty)
+                    {
+                        self.locals[i].ty = ty;
+                    }
+                }
+            }
+            let public = self.prop(p);
+            let params = self.public.take().unwrap();
+            self.local_index = names;
+            self.locals[..locals.len()].clone_from_slice(&locals);
+            if !params.is_empty()
+                && let Ok(public) = public
+            {
+                let id = t::TermId(self.terms.len() as u32);
+                self.terms.push(public);
+                self.public_proofs.insert(node, id);
+            }
+        }
+    }
+
     pub(super) fn prop(&mut self, n: Node<'a>) -> R<t::Expr> {
         let e = self.term(n)?;
         Ok(self.as_prop(n, e))
@@ -676,6 +725,43 @@ impl<'a> Emit<'a> {
             K::Lit => return self.lit_term(n),
             K::PathExpr if self.unit_variant(n).is_some() => self.unit_variant(n).unwrap(),
             K::FieldExpr if !self.field_of_place(n) => return self.logic_field(n),
+            K::CallExpr | K::PathExpr
+                if let Some(&(crate::BuiltinOp::Size(member), at)) =
+                    self.body.builtins.get(&n.index()) =>
+            {
+                let Some(&of) = self.body.exprs.get(&at) else {
+                    return unsupported(n, "a size of a type that is not known");
+                };
+                let of = self.ty(n, of)?;
+                let args = match n.kind() {
+                    K::CallExpr => Some(
+                        n.child(K::Args)
+                            .map(crate::check::exprs)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|a| self.term(a))
+                            .collect::<R<Vec<_>>>()?,
+                    ),
+                    _ => None,
+                };
+                let proof = args.is_some() && matches!(member, t::SizeMember::Equation(_));
+                if let t::Ty::Adt { path, .. } = self.tys[of.0 as usize]
+                    && !self.sized.contains(&path)
+                {
+                    self.sized.push(path);
+                }
+                let kind = t::ExprKind::Size { member, of, args };
+                if proof {
+                    let ty = self.proof_from_callee(n);
+                    return Ok(t::Expr {
+                        node: t::NodeId(n.index()),
+                        ty,
+                        role: t::Role::Proof,
+                        kind,
+                    });
+                }
+                kind
+            }
             K::PathExpr if crate::items::pointer_width_path(n, self.text, |i| self.def_at(i)) => {
                 return Ok(t::Expr {
                     node: t::NodeId(n.index()),
@@ -1231,6 +1317,9 @@ impl<'a> Emit<'a> {
         }
         let was = std::mem::replace(&mut self.logic, true);
         let prop = self.prop(p);
+        if let Ok(prop) = &prop {
+            self.public_proposition(p, prop.node);
+        }
         self.logic = was;
         let prop = prop?;
         let id = t::TermId(self.terms.len() as u32);
@@ -1593,6 +1682,17 @@ impl<'a> Emit<'a> {
         if let t::ExprKind::Local(id) = e.kind {
             e.ty = self.locals[id.0 as usize].ty;
         }
+        // The checked expression may already have normalized an
+        // associated type. The model and its operand must both use
+        // the source projection when reading the public proposition.
+        let checked = if self.public.is_some()
+            && let t::ExprKind::Local(id) = e.kind
+        {
+            let decl = self.locals[id.0 as usize].node.0;
+            self.source_type(decl, checked)
+        } else {
+            checked
+        };
         // a logical value, of a built-in or a declared logical type
         let Some(model) = self.model_ty(n, checked)? else {
             e.role = self.role(e.ty);
@@ -1664,7 +1764,7 @@ impl<'a> Emit<'a> {
             // a parameter's, a projection's and a run-time struct's or
             // enum's model, `Self`'s included, is its projection
             // `<T as Model>::M` (`types.logical.model.structural`)
-            Kind::Param(_) | Kind::Associated(..) | Kind::Adt(..) => {
+            Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) | Kind::Adt(..) => {
                 match self.model_projection(at, ty)? {
                     Some(m) => m,
                     None => {
@@ -1693,10 +1793,26 @@ impl<'a> Emit<'a> {
     }
 
     /// Whether `n`, a field, is of a place, which is read as run-time code.
+    /// An element of a logical `List` is a value of the logic, not a place.
     fn field_of_place(&self, n: Node<'a>) -> bool {
-        n.children()
-            .find(|c| !c.is_token())
-            .is_some_and(|base| self.place_expr(base))
+        self.base(n)
+            .is_some_and(|base| self.place_expr(base) && !self.in_logical_list(base))
+    }
+
+    /// Whether the path `n` goes through an element of a logical `List`.
+    fn in_logical_list(&self, n: Node<'a>) -> bool {
+        let Some(base) = self.base(n) else {
+            return false;
+        };
+        let list = n.kind() == K::IndexExpr
+            && self.body.exprs.get(&base.index()).is_some_and(|&ty| {
+                matches!(self.view.kind(ty), Kind::Adt(id, _)
+                    if Some(id) == self.resolved.world.lang_item("list"))
+            });
+        match n.kind() {
+            K::FieldExpr | K::IndexExpr | K::ParenExpr => list || self.in_logical_list(base),
+            _ => false,
+        }
     }
 
     /// Field `field` of the value at `base`, of type `ty` there, as a
@@ -1962,9 +2078,15 @@ impl<'a> Emit<'a> {
                 continue;
             }
             // a struct written in logic is built there, as a logical
-            // value: its fields are terms (a closure among them)
-            let built = m == Mode::Val && a.kind() == K::StructExpr;
-            args.push(if logical || built {
+            // value: its fields are terms (a closure among them). What a
+            // borrow holds at its end is no place of this call either
+            let built = m == Mode::Val && matches!(a.kind(), K::StructExpr | K::FinalExpr);
+            // A logical index reads the list model. Even when inference
+            // chose an opaque element, there is no runtime Index call.
+            let indexed = m == Mode::Val
+                && a.kind() == K::IndexExpr
+                && !self.body.calls.contains_key(&a.index());
+            args.push(if logical || built || indexed {
                 // a logical value has no place: `&v` passed to a borrowed
                 // parameter is `v` itself, as a borrowed parameter of a
                 // logical type reads its argument's value

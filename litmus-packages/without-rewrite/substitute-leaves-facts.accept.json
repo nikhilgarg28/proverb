@@ -1,0 +1,13 @@
+{
+  "question": "Does `check` after `g.substitute()` use the equation inside a fact?",
+  "spec": [
+    "logic.hole.equal",
+    "logic.eq.replace"
+  ],
+  "rfc": "0201",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "use std::proof::Goal;\n\nlogic fn carried(p: Nat -> Prop, a: Nat, b: Nat, e: @(a === b), h: @(p(a))) -> @(p(b)) {\n    prove!(_) by |g: Goal| g.substitute().check()\n}\n"
+  }
+}

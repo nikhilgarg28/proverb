@@ -5,7 +5,7 @@
 use foundation::mem::TryFromBytes;
 
 #[repr(C)]
-#[derive(TryFromBytes)] //~ error[P0297]: `Ptr<u32>`
+#[derive(TryFromBytes)] //~ error[P0341]: `Ptr<u32>`
 struct Node {
     next: Ptr<u32>,
 }
