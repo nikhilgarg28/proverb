@@ -99,7 +99,7 @@ less than 2 percent, and the incremental suite shows that a change to a type reb
 
 ### 3. Bounds in proof fields, and `NonZero`
 
-[RFC 0219](../design/rfcs/0219-niches-from-proofs.md) is proposed, and this milestone waits for the owner's decision on it. It
+[RFC 0219](../design/rfcs/0219-niches-from-proofs.md) is accepted. It
 replaces the attribute `#[spare(..)]` of RFC 0212.
 
 - The elaborator reads the proof fields (`layout.spare.read`) and gives the kernel the comparisons with a proof for each (`core.check.spare`). Core programs in

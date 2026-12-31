@@ -6,4 +6,4 @@
 - **Source:** the owner in the project chat: "it's such a rare thing that no one will do this and will leave optimization behind", "we don't need to do proof search - we just look at fields of struct and see if any places a bound on value of other field(s)", and "yep sg" to leaving the attribute out
 - **Serves:** —
 - **Recorded in:** RFC 0219
-- **Audit:** new; changes RFC 0212, whose `#[spare(..)]` goes. The text of RFC 0219 is not accepted yet
+- **Audit:** new; changes RFC 0212, whose `#[spare(..)]` goes. RFC 0219 was accepted later that day

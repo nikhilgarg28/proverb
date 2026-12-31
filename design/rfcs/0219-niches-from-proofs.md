@@ -1,6 +1,6 @@
 # RFC 0219: Enums use the bounds in proof fields
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/niches-from-proofs.md
 - **Supersedes:** none
 

@@ -1,7 +1,8 @@
 # Does an enum use a bound in a proof field with nothing declared?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0219, accepted 2026-12-31
 - **Blocks:** [milestone 3 of the build](spare-values-build.md)
 - **Rules:** `layout.spare`, `layout.spare.read`, `const.eval.order`, `core.check.const.order`, `core.check.const.value`, `core.check.spare`, `mach.value`, `syntax.attr`, `mod.spec.fields`
 
@@ -25,3 +26,7 @@ we just look at fields of struct and see if any places a bound on value of other
 
 The owner then asked whether an annotation "would still make sense", "so that the programmer can assert something". To the
 proposal to leave it out, since a second proof field and a proof of the size do the same: "yep sg".
+
+### 2026-12-31, project thread, 04:33Z
+
+The owner accepted the RFC: "Sounds good - I accept the rfc".

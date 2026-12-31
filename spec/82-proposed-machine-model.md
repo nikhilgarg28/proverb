@@ -66,7 +66,7 @@ to that of a type the bounds fix them to; a hidden type of a trait value;
 a `Static` of any of these, since the parameter of `Static`'s own members may
 also be a slice or a text; and a trait value itself, whose layout is one for the same payload
 type under the same bounds. A type made of these has a layout computed from
-theirs. *(proposed, RFC 0219)* An enum without a `repr` is an exception. Its layout is not
+theirs. An enum without a `repr` is an exception. Its layout is not
 known if at least two of its variants are not known to be absent
 (`layout.enum.absent`), and it holds inline a part of which it is not known whether it
 has values, or which spare values it has. This is judged by that form alone. Such a layout is equal

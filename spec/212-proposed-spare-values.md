@@ -44,7 +44,7 @@ has to give that type no spare values, whatever it holds. A type around it then
 uses its other fields only.
 
 r[layout.spare.read]
-*(proposed, RFC 0219)* A field `f` of a struct gets spare values from the
+A field `f` of a struct gets spare values from the
 struct's proof fields, also where the struct has a `repr`. A component of a
 tuple or of a variant gets none this way. The declared type of `f` is an
 integer type, or a type parameter whose argument is one. A proof field whose
@@ -97,7 +97,7 @@ struct Below<k: Nat> { n: u32, ok: @(n < k) }               // none: `k` is logi
 ```
 
 r[core.check.spare]
-*(proposed, RFC 0219)* A struct declaration in the core lists *conditions* for
+A struct declaration in the core lists *conditions* for
 its fields of an integer type. A condition is one of `<`, `<=`, `>`, `>=`, `=`
 and `!=`, and a bound. The elaborator lists one for each comparison that
 `layout.spare.read` reads, with the opposite sign for `!C`. The bound is the
