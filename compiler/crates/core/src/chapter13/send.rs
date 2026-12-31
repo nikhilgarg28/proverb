@@ -101,7 +101,7 @@ impl<'p> Kernel<'p> {
             return Some(Declared {
                 params: &d.type_params,
                 phantom: d.phantom,
-                parts: d.fields.iter().map(|f| &f.1).collect(),
+                parts: d.parts().collect(),
             });
         }
         let d = declared(&program.enums, name)?;

@@ -3887,6 +3887,10 @@ fn elaborate_with_reads(
                 Some(_) => return unsupported(d.node, "the model type of this struct"),
                 None => None,
             };
+            let cell = d.lang.as_deref() == Some("cell.content");
+            let content = type_params
+                .first()
+                .map(|q: &c::TyParam| c::Ty::Param { name: q.name });
             let s = c::StructDecl {
                 c_abi: s.c_abi,
                 merged: s.merged,
@@ -3924,6 +3928,8 @@ fn elaborate_with_reads(
                 sealed: s.sealed.clone().filter(|_| !s.foreign_object),
                 align: s.align.as_ref().map(logic::core_len),
                 order: d.lang.as_deref().and_then(atomic_order),
+                // the content of a cell, which has no field (`cell.primitive`)
+                cell: cell.then_some(content).flatten(),
             };
             Ok(Elaborated::Struct(s))
         }

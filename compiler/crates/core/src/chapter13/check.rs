@@ -8358,7 +8358,7 @@ fn merged_ok(p: &Program) -> Chk<()> {
 /// fields, under its own type parameters.
 fn struct_phantom_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
     let under = k.scoped(d.type_params.clone());
-    if d.phantom && !d.fields.iter().all(|f| under.phantom(st, &f.1)) {
+    if d.phantom && !d.parts().all(|t| under.phantom(st, t)) {
         let detail = "a field of a type declared Phantom has a runtime representation";
         return Err(CoreError::new(Rule::TypesClassPhantom, detail).in_decl(&d.name));
     }
@@ -8375,6 +8375,34 @@ fn struct_order_ok(d: &super::StructDecl) -> Chk<()> {
         return Err(CoreError::new(Rule::CheckPrim, detail).in_decl(&d.name));
     }
     Ok(())
+}
+
+/// `cell.primitive`: the content of a cell is its one type parameter, and
+/// the declaration says nothing else of it.
+fn struct_cell_ok(d: &super::StructDecl) -> Chk<()> {
+    let Some(content) = &d.cell else {
+        return Ok(());
+    };
+    let own = matches!((&d.type_params[..], content), ([q], Ty::Param { name })
+        if q.name == *name && !q.r#const);
+    let classes = d.c_abi || d.linear || d.copy || d.phantom || d.foreign || d.merged;
+    let ok = own
+        && d.fields.is_empty()
+        && d.indices.is_empty()
+        && d.plain
+        && !classes
+        && d.drop.is_none()
+        && d.own.is_none()
+        && d.align.is_none()
+        && d.order.is_none()
+        && d.sealed.is_some();
+    match ok {
+        true => Ok(()),
+        false => {
+            let detail = "the declaration is not that of a cell's content";
+            Err(CoreError::new(Rule::CellPrimitive, detail).in_decl(&d.name))
+        }
+    }
 }
 
 /// `core.type.exact`: a parameter that a struct's declaration says is a proof
@@ -9769,6 +9797,7 @@ fn declaration_checks(
         .try_for_each(|d| struct_phantom_ok(k, st, d))?;
     merged_ok(p)?;
     p.structs.iter().try_for_each(struct_order_ok)?;
+    p.structs.iter().try_for_each(struct_cell_ok)?;
     p.structs
         .iter()
         .try_for_each(|d| proof_indices_ok(k, st, d))?;
@@ -9860,6 +9889,7 @@ fn struct_ok(k: &Kernel<'_>, st: &mut Store, d: &super::StructDecl) -> Chk<()> {
         merged_ok(k.program())?;
     }
     struct_order_ok(d)?;
+    struct_cell_ok(d)?;
     proof_indices_ok(k, st, d)?;
     own_model_ok(k, st, d)
 }

@@ -1470,16 +1470,23 @@ structure StructDecl where
   /-- The order of atomic steps that the struct is (`mach.atomic`), which has
   no type parameters, indices or fields. -/
   order : Option Order := none
-  /-- The content of a cell (`cell.primitive`): a value has the bytes of its
-  type parameter and no field, so nothing in the logic tells its content.
-  Nothing builds one, opens it or reaches a part, but by a trusted function. -/
-  cell : Bool := false
+  /-- What the content of a cell is (`cell.primitive`), its type parameter: a
+  value has the bytes of one and no field, so nothing in the logic tells its
+  content. Only a trusted function builds one, opens it or reaches a part. -/
+  cell : Option Ty := none
 
 /-- The types of what a value holds: its fields, and what a cell hides. A
 question about size, cleanup, `Send` or ownership goes over these, and one
 about its snapshot over the fields alone. -/
 def StructDecl.parts (d : StructDecl) : List Ty :=
-  d.fields.map (·.2) ++ if d.cell then d.typeParams.map (.param ·.name) else []
+  d.fields.map (·.2) ++ d.cell.toList
+
+/-- The name that a cell's content has at run time, where it is a field. -/
+def cellContent : String := "content"
+
+/-- The fields of a value at run time: a cell's content is one. -/
+def StructDecl.stored (d : StructDecl) : List (String × Ty) :=
+  d.fields ++ d.cell.toList.map (cellContent, ·)
 
 /-- The field of a foreign object that stands for what its declaration does
 not say. No source name has this form. -/
@@ -3954,7 +3961,7 @@ def fieldsOf (P : Program) : Ty → Option (List (String × Ty))
     let d ← P.structs.find? (·.name == n)
     -- nothing builds a foreign object or the content of a cell, takes it
     -- apart or reaches a part
-    guard (!d.foreign && !d.cell)
+    guard (!d.foreign && d.cell.isNone)
     d.fieldsNamed.fieldsAt P (image P) (modelImage P) (modelFn P) ts is es
   | _ => none
 
@@ -7330,8 +7337,8 @@ def Program.check (P : Program) : Chk Unit := do
   -- The content of a cell is its one type parameter, and the declaration says
   -- nothing else of it (`cell.primitive`).
   for d in P.structs do
-    if d.cell then
-      unless d.typeParams.length == 1 && d.typeParams.all (!·.const) && d.fields.isEmpty && d.indices.isEmpty
+    if let some content := d.cell then
+      unless d.typeParams.map (fun p => ((.param p.name : Ty), p.const)) == [(content, false)] && d.fields.isEmpty && d.indices.isEmpty
           && d.plain && !(d.cAbi || d.linear || d.copy || d.phantom || d.foreign || d.merged)
           && d.drop.isNone && d.own.isNone && d.align.isNone && d.order.isNone && d.sealed.isSome do
         throw { decl := d.name, rule := "cell.primitive", detail := "the declaration is not that of a cell's content" }

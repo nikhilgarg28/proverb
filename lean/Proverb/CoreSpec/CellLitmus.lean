@@ -19,7 +19,7 @@ open Proverb.CoreSpec.Kernel.ConstParamLitmus (held)
 
 def content (t : Ty) : Ty := .named "Content" [t] [] []
 def contentDecl : StructDecl :=
-  { name := "Content", typeParams := [{ name := "T", maybeLinear := true }], fields := [], plain := true, sealed := some "cell", cell := true }
+  { name := "Content", typeParams := [{ name := "T", maybeLinear := true }], fields := [], plain := true, sealed := some "cell", cell := some T }
 
 /-- `fn main(c: mode Content<t>) -> r { body }`, in the module of `Content`. -/
 def case_ (name : String) (t : Ty) (r : Ty) (body : S) (expect : String := "ok") (mode : Mode := .val)
@@ -40,7 +40,8 @@ def cases : List TraitCase := [
   case_ "a content is taken apart" u8 u8 (.destruct (loc "c") ret) "core.check.destruct",
   case_ "a cell's content with a field" u8 u8 ret "cell.primitive"
     (decl := { contentDecl with fields := [("v", T)] }),
-  case_ "a cell's content declared Copy" u8 u8 ret "core.check.copy" (decl := { contentDecl with copy := true }),
+  case_ "a cell's content declared Copy" u8 u8 ret "cell.primitive" (decl := { contentDecl with copy := true }),
+  case_ "a cell's content that is another type" u8 u8 ret "cell.primitive" (decl := { contentDecl with cell := some u8 }),
   case_ "a cell's content that is not sealed" u8 u8 ret "cell.primitive" (decl := { contentDecl with sealed := none }),
   -- a type that holds itself has no size, also through a cell
   case_ "a struct inside its own cell" u8 u8 ret "types.decl.finite"
