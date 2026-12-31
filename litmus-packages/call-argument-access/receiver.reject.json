@@ -1,0 +1,17 @@
+{
+  "question": "Does the enclosing receiver loan still exclude a write during argument evaluation?",
+  "spec": [
+    "values.exclusive.extent",
+    "elab.receiver.order"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::lifetime::{Lifetime, Ref, Alive};\nfn write(x: &mut u32) -> u32 { x = 4; x }\nfn use_both<k: Lifetime>(a: Ref<k, u32>, b: u32) -> u32 needs(&Alive<k>) { a.get().wrapping_add(b) }\nfn f() -> u32 {\n    let mut n = 3u32;\n    using n.lend_mut() as r { use_both(r.freeze(), write(&mut n)) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "held"
+  }
+}

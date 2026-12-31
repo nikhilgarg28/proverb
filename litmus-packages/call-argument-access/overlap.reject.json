@@ -1,0 +1,17 @@
+{
+  "question": "Can both borrows use the same field when one is exclusive?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct N { x: u32, y: u32 }\nfn two(x: &mut u32, y: &u32) {}\nfn e(n: N) { let mut n = n; two(&mut n.x, &n.x); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "held",
+    "code": "P0307"
+  }
+}
