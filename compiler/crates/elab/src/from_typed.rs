@@ -15050,6 +15050,9 @@ impl<'a> Body<'a> {
     /// `unpack` where it is whole. Anything else the move breaks, Core
     /// rejects; the flow then only stops tracking the local.
     fn moved(&mut self, node: t::NodeId, p: &c::Place) -> R<()> {
+        if self.yielded_parts(p).is_some() {
+            return Err(moved_from_yielded(node, self.tys.d.file));
+        }
         if matches!(p, c::Place::AnyPayload { .. }) {
             return self.any_payload_moved(node, p);
         }
@@ -15659,12 +15662,30 @@ impl<'a> Body<'a> {
         out
     }
 
+    /// Refuse a join point after here where the paths to it, which have
+    /// `written`, wrote a tuple of places that an accessor yields and that is
+    /// held across it: a join lists whole places, and Core takes no such
+    /// tuple as one ([`Self::yielded_parts`]).
+    fn joins_no_tuple(&self, written: &Writes) -> R<()> {
+        let mut held = self.alias_holds.iter().map(|(_, h)| h).chain(&self.holds);
+        if held.any(|h| {
+            self.tuples.contains_key(h) && !written.since(&self.seg.flow.written, h).is_empty()
+        }) {
+            return unsupported(
+                self.at,
+                "writing the places an accessor yields together on only some paths, or in a loop",
+            );
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
+        self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
         let holds = self
@@ -18667,6 +18688,7 @@ impl<'a> Body<'a> {
             .filter(|x| head.whole.contains(*x))
             .cloned()
             .collect();
+        self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;

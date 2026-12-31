@@ -1028,11 +1028,29 @@ fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
         ("let t = &p.both_mut(); t.0 = 1; t.0", "P0210"),
         // right, but not supported (issues/second-name-for-yielded-places.md)
         ("let t = &mut p.both_mut(); let u = &mut t; u.0", "P0300"),
+        (
+            "let t = &mut p.both_mut(); if t.1 == 2 { t.0 = 5; } t.0",
+            "P0300",
+        ),
+        (
+            "let t = &mut p.both_mut(); while t.1 == 2 { set(&mut t); } t.0",
+            "P0300",
+        ),
+        (
+            "match &mut p.both_mut() { (x, y) => { x = 5; } } p.a",
+            "P0300",
+        ),
     ] {
         let source =
             format!("{PAIR} fn f() -> u32 {{ let mut p = Pair {{ a: 1, b: 2 }}; {body} }}");
         assert_eq!(first_code(&source), code, "{body}");
     }
+    // nor is such a pair moved out through its name
+    let moved = "struct N { n: u32 }
+struct Pair { a: N, b: N }
+impl Pair { fn both(&self) -> (&N, &N) { (self.a, self.b) } }
+fn f(p: Pair) -> u32 { let t = &p.both(); let v = t; v.0.n }";
+    assert_eq!(first_code(moved), "P0308");
 }
 
 #[test]
