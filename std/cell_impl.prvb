@@ -80,9 +80,9 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
 
     fn swap_local<i: CellId, j: CellId>(
         &self,
-        r: &LocalRight<i, Free>,
+        _r: &LocalRight<i, Free>,
         other: &Self,
-        s: &LocalRight<j, Free>,
+        _s: &LocalRight<j, Free>,
     )
         needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j))
     {
