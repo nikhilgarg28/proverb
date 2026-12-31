@@ -1078,25 +1078,40 @@ impl<'p> Cx<'p> {
     pub(super) fn instance_at(&self, ts: &[Ty], es: &[c::Ev]) -> Result<(Vec<RTy>, Vec<Chosen>)> {
         let types = ts.iter().map(|t| self.rty(t)).collect::<Result<Vec<_>>>()?;
         let mut chosen = vec![];
-        if ts.iter().any(|t| self.shares_runtime_type(t)) {
-            for t in ts.iter().filter(|t| self.shares_runtime_type(t)) {
-                self.chosen_in(t, &mut chosen)?;
-            }
-            self.chosen_by(es, &mut chosen)?;
-        }
+        self.chosen_at(ts, es, &mut chosen)?;
         Ok((types, chosen))
     }
 
+    /// The implementations that tell apart what is at `ts`, with the evidence
+    /// `es`. Inside a trait value, `ts` may name the types that it hides.
+    fn chosen_at(&self, ts: &[Ty], es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        if !ts.iter().any(|t| self.shares_runtime_type(t)) {
+            return Ok(());
+        }
+        for t in ts.iter().filter(|t| self.shares_runtime_type(t)) {
+            self.chosen_in(t, chosen)?;
+        }
+        self.chosen_by(es, chosen)
+    }
+
+    /// The implementations that `es` names, at their types. A hidden type has
+    /// one placeholder there, as in `rty`: what runs for it comes with the
+    /// trait value.
     fn chosen_by(&self, es: &[c::Ev], chosen: &mut Vec<Chosen>) -> Result<()> {
+        let at = |t: &Ty| match t {
+            Ty::Param { .. } => Ok(RTy::int(8, false)),
+            _ => self.rty(t),
+        };
         for e in es {
             if let c::Ev::Impl {
                 name, types, reqs, ..
             } = e
             {
-                let (types, inner) = self.instance_at(types, reqs)?;
+                let mut inner = vec![];
+                self.chosen_at(types, reqs, &mut inner)?;
                 chosen.push(Chosen {
                     implementation: name.as_str().into(),
-                    types,
+                    types: types.iter().map(at).collect::<Result<_>>()?,
                     chosen: inner,
                 });
             }
@@ -1106,10 +1121,7 @@ impl<'p> Cx<'p> {
 
     /// The implementations in the evidence that the type `t` carries.
     fn chosen_in(&self, t: &Ty, out: &mut Vec<Chosen>) -> Result<()> {
-        let mut at = |ts: &[Ty], es: &[c::Ev]| {
-            out.extend(self.instance_at(ts, es)?.1);
-            Ok(())
-        };
+        let mut at = |ts: &[Ty], es: &[c::Ev]| self.chosen_at(ts, es, out);
         match t {
             Ty::Ptr { target } if matches!(**target, Ty::Param { .. }) => Ok(()),
             Ty::Ptr { target: u }

@@ -220,12 +220,10 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
 `t` has no value at run time, or is a trait value, whose runtime type leaves
 out what its bounds say. The runtime type alone does not show it, since a
 pointer to such a part is a pointer to `()`. -/
-partial def sharesRuntimeType (P : Kernel.Program) (t : Kernel.Ty) : Bool :=
-  isPhantom P t || match t with
+def sharesRuntimeType (P : Kernel.Program) : Kernel.Ty → Bool :=
+  anyComponent fun
     | .logical .. | .any .. => true
-    | .ptr u | .static u | .array u _ | .slice u => sharesRuntimeType P u
-    | .tuple ts .. | .named _ ts .. => ts.any (sharesRuntimeType P)
-    | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).any (sharesRuntimeType P)
+    | .named n .. => P.structs.any (fun d => d.name == n && d.phantom) || P.enums.any (fun d => d.name == n && d.phantom)
     | _ => false
 
 def instanceName (g : String) (keys : List RTy) (chosen : List String := []) : String :=
@@ -261,11 +259,15 @@ partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List 
     else chosen P ts es
   | _ => pure []
 
-/-- The implementation `e` names, at its types. -/
+/-- The implementation `e` names, at its types. A hidden type has one
+placeholder there, as in `rty`: what runs for it comes with the trait value. -/
 partial def chosenBy (P : Kernel.Program) (e : Kernel.Ev) : Except String (Option String) := do
   match e with
   | .impl name ts _ reqs =>
-    pure (some (instanceName name (← ts.mapM (rty P)) (← chosen P ts reqs)))
+    let key : Kernel.Ty → Except String RTy
+      | .param _ => pure (.int 8 false)
+      | t => rty P t
+    pure (some (instanceName name (← ts.mapM key) (← chosen P ts reqs)))
   | .bound .. => pure none
 
 end
