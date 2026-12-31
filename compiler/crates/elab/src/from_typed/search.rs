@@ -46,11 +46,11 @@ use super::embedded::SetAside;
 use super::linear::Eliminator;
 use super::readings::{Scoped, follows, reading};
 use super::term::{
-    Along, At, Sought, Tm, abstract_term, aligned, any, applied_after, args_of, beta_head,
-    bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of, elimination,
-    eliminator, eq_at, eq_parts, field, has_loose, head, head_const, holds, into, is_const,
-    is_elimination, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace, rewrite_term,
-    spine, split_last, subst_var, tm, under, used, value_parts, visit,
+    Along, At, Sought, Tm, abstract_term, aligned, any, any_part, applied_after, args_of,
+    beta_head, bind_var, bool_const, bool_eq, bool_value, by_place, closed, each, each_of,
+    elimination, eliminator, eq_at, eq_parts, field, has_loose, head, head_const, holds, into,
+    is_const, is_elimination, is_nat, konst, lets, negation, occurs, pi, plain_parts, replace,
+    rewrite_term, spine, split_last, subst_var, tm, under, used, value_parts, visit,
 };
 use super::{by_form, deciders, decisions, equations as steps, open_bodies};
 
@@ -330,7 +330,7 @@ impl FactSearch {
         let found = solve_hole(kernel, st, l, a);
         // The kernel reads no goal about such a value, so a proof found
         // for one fails its check.
-        if unrepresented(st, a) {
+        if unrepresented(kernel, st, a) {
             return match found {
                 Ok(p) if kernel.check(st, l, &p, a).is_ok() => Ok(p),
                 _ => Err(Some(Why::Note(UNREPRESENTED.into()))),
@@ -387,7 +387,9 @@ pub(super) fn check(
     // A goal that a fact states, and a closed one that computes, need no more
     // of the scope, which all that follows reads in full.
     if let Some(goal) = prop_of(a)
-        && let Some(p) = by_a_fact(st, l, goal).or_else(|| by_computation(k, st, l, goal))
+        && let Some(p) = by_a_fact(st, l, goal)
+            .or_else(|| by_computation(k, st, l, goal))
+            .or_else(|| by_the_case(k, st, l, goal))
     {
         return Some(p);
     }
@@ -615,10 +617,12 @@ const UNREPRESENTED: &str = "the compiler does not support facts about values of
 
 /// Whether the proposition `a` is about a value of a type that has no
 /// snapshot type yet.
-fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
+fn unrepresented(k: &c::kernel::Kernel<'_>, st: &mut Store, a: &c::LogicalTy) -> bool {
     prop_of(a).is_some_and(|goal| {
-        any(st, goal, &mut |t| {
-            matches!(st.tm_view(t), View::Unrepresented { .. })
+        super::readings::parts(k, st, |st, has| {
+            any_part(st, goal, &mut has.unrepresented, &mut |t| {
+                matches!(st.tm_view(t), View::Unrepresented { .. })
+            })
         })
     })
 }
@@ -5391,6 +5395,31 @@ fn by_computation(
     // `compute` proposes the decider's proof whatever the decider returns
     let t = compute(st, goal)?;
     has_type(k, st, l, t, &prop(goal)).then_some(t)
+}
+
+/// The proof of a goal by cases on a value, as `matches!` writes one (with a
+/// `let` for the value), where the scope has the value and its case says
+/// `True`.
+fn by_the_case(
+    k: &c::kernel::Kernel<'_>,
+    st: &mut Store,
+    l: &[(String, c::LogicalTy)],
+    goal: Tm,
+) -> Option<Tm> {
+    let (head, _) = mk::spine(st, goal);
+    let by_cases = matches!(st.tm_view(head), View::Cases { .. } | View::LetE { .. })
+        || mk::as_const(st, head).is_some_and(|h| h.ends_with(".rec"));
+    if !by_cases {
+        return None;
+    }
+    let said = k.whnf(st, l, &goal)?;
+    let proof = match spine(st, said)? {
+        ("True", ..) => konst(st, "True.intro"),
+        // as `True` is written in the logic of `bool`
+        ("Eq", _, args) if is_const(st, args[0], "Bool") => compute(st, said)?,
+        _ => return None,
+    };
+    has_type(k, st, l, proof, &prop(goal)).then_some(proof)
 }
 
 /// A proof of the closed proposition `goal` by its deciders, when the
