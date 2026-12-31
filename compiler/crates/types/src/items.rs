@@ -6674,6 +6674,62 @@ fn logical_tys<S: Store>(
         .collect()
 }
 
+/// The compiler-known class that the bound `b` asks for.
+fn class_of(reader: &Reader<'_>, file: FileId, b: Node<'_>) -> Option<&'static str> {
+    let last = b.child(K::PathType).and_then(last_segment)?;
+    std_name(reader.def(file, last.index())).map(|(name, _, _)| name)
+}
+
+/// A `where` clause may ask for no class of an associated type but `Copy`
+/// (`types.class.phantom`): the trait says it where it declares the type.
+pub(crate) fn projected_classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let fns = (sigs.pending_ids().into_iter()).map(|i| (sigs.fns[i].file, sigs.fns[i].node));
+    let impls =
+        (sigs.pending_impls().into_iter()).map(|i| (sigs.impls[i].file, sigs.impls[i].node));
+    let items = sigs.pending_adts().into_iter().chain(sigs.pending_traits());
+    let items = items.map(|id| (reader.item(id).file, reader.item(id).node));
+    let mut out = Vec::new();
+    for (file, node) in fns.chain(impls).chain(items) {
+        for pred in where_predicates(reader.node(file, node)) {
+            let associated = pred.child(K::QualifiedType).is_some()
+                || pred.child(K::PathType).is_some_and(|p| {
+                    last_segment(p)
+                        .is_some_and(|l| reader.def(file, l.index()) == Some(Def::Member))
+                });
+            if !associated {
+                continue;
+            }
+            let bounds = pred.child(K::Bounds).into_iter().flat_map(|b| b.children());
+            for bound in bounds {
+                if bound.kind() != K::Bound || bound.child(K::Question).is_some() {
+                    continue;
+                }
+                let Some(name @ ("Discard" | "Send" | "Phantom")) = class_of(reader, file, bound)
+                else {
+                    continue;
+                };
+                let help = if name == "Phantom" {
+                    "write the bound where the trait declares the type, `type Name: Phantom;`"
+                        .into()
+                } else {
+                    format!("the type has it if its trait declares it without `?{name}`")
+                };
+                out.push((
+                    file,
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        format!("a `where` clause cannot ask for `{name}` of an associated type"),
+                        bound.span(),
+                        "only `Copy` can be asked for here",
+                    )
+                    .help(help),
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// The predicates of `decl`'s `where` clause.
 fn where_predicates(decl: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     decl.child(K::WhereClause)
@@ -7022,41 +7078,17 @@ fn function(
         let Some(receiver) = pred.children().find(|c| is_type_node(c.kind())) else {
             continue;
         };
-        let reader = lower.reader;
-        let classes = (pred.child(K::Bounds).into_iter())
+        let copy = pred
+            .child(K::Bounds)
+            .into_iter()
             .flat_map(|b| b.children())
-            .filter(|b| b.kind() == K::Bound && b.child(K::Question).is_none())
-            .filter_map(|b| {
-                let last = b.child(K::PathType).and_then(last_segment)?;
-                let (name, _, _) = std_name(reader.def(file, last.index()))?;
-                Some((b, name))
-            });
-        for (bound, name) in classes {
-            if !matches!(name, "Copy" | "Discard" | "Send" | "Phantom") {
-                continue;
-            }
+            .filter(|b| b.kind() == K::Bound)
+            .any(|b| class_of(lower.reader, file, b) == Some("Copy"));
+        if copy {
             let ty = lower.ty(receiver);
-            if !matches!(lower.interner.kind(ty), Kind::Associated(..)) {
-                continue;
-            }
-            if name == "Copy" {
+            if matches!(lower.interner.kind(ty), Kind::Associated(..)) {
                 projected_copy.push(ty);
-                continue;
             }
-            lower.diags.push((
-                file,
-                Diagnostic::new(
-                    codes::GENERIC_REQUIREMENT,
-                    format!("a `where` clause cannot ask for `{name}` of an associated type"),
-                    bound.span(),
-                    "only `Copy` can be asked for here",
-                )
-                .help(if name == "Phantom" {
-                    "write the bound where the trait declares the type, `type Name: Phantom;`".into()
-                } else {
-                    format!("the type has it if its trait declares it without `?{name}`")
-                }),
-            ));
         }
     }
     let mut bounds = bounds.clone();

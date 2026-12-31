@@ -9917,6 +9917,21 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
     let sc : TyScope := {file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext}
     for (code, pos) in defaultErrors w sc (s.generics.size - own) s.bounds s.traitOwner.isSome do
       out := out.modify s.file fun r => {r with errors := r.errors.push (code, w.files[s.file]!.src.line pos)}
+  -- a `where` clause asks for no class of an associated type but `Copy`:
+  -- its trait does, where it declares the type (`types.class.phantom`)
+  for (fi, sc, node) in
+      (w.fns.map fun s => (s.file, ({file := s.file, generics := s.generics, selfTy := s.owner, traitContext := s.traitContext} : TyScope), s.node)) ++
+      (w.instances.map fun i => (i.file, Founded.instanceScope i, i.node)) ++
+      (w.adts.toList.toArray.map fun (_, a) => (a.file, ({file := a.file, generics := a.generics, selfTy := none} : TyScope), a.node)) ++
+      (w.kinds.toList.toArray.filterMap fun (k, kind) =>
+        if kind != "TraitItem" then none else (Founded.traitScope w k).map fun (fi, decl, sc) => (fi, sc, decl)) do
+    let f := w.files[fi]!.src
+    for p in ((f.child node "WhereClause").map f.nodes).getD #[] do
+      let some r := (f.nodes p).find? (fun c => isType (f.kind c)) | continue
+      let .assoc .. := readTy w sc r | continue
+      for b in ((f.child p "Bounds").map f.nodes).getD #[] do
+        if ["Discard", "Send", "Phantom"].any (Queries.namesClass w fi #[b]) then
+          out := out.modify fi fun r => {r with errors := r.errors.push ("P0225", f.line b)}
   -- an implementation's associated type has the classes its trait
   -- declares for it (`gen.assoc.discard`)
   for i in w.instances do

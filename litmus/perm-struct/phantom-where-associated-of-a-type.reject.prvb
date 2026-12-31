@@ -1,0 +1,33 @@
+//~ question: May the `where` clause of a struct, a trait or an implementation ask for `Phantom` of an associated type?
+//~ spec: types.class.phantom
+
+trait Rule {
+    type Kept;
+}
+
+trait Count {
+    fn count(&self) -> u32;
+}
+
+struct Held<R: Rule>
+where
+    <R as Rule>::Kept: Phantom, //~ error[P0225]
+{
+    rule: R,
+}
+
+trait Shows<R: Rule>
+where
+    <R as Rule>::Kept: Phantom, //~ error[P0225]
+{
+    fn show(&self, rule: &R) -> u32;
+}
+
+struct Pair<R: Rule> { rule: R, n: u32 }
+
+impl<R: Rule> Count for Pair<R>
+where
+    <R as Rule>::Kept: Phantom, //~ error[P0225]
+{
+    fn count(&self) -> u32 { self.n }
+}

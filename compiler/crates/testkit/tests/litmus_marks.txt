@@ -1152,7 +1152,14 @@ perm-struct/entry-runtime-type.reject.prvb:7 P0266: reported
 perm-struct/erase-runtime-parameter.reject.prvb:6 P0265: reported
 perm-struct/index-expression.reject.prvb:8 P0010: reported
 perm-struct/logic-reference-receiver.reject.prvb:8 P0269: reported
+perm-struct/phantom-associated-runtime-type.reject.prvb:11 P0225: reported
+perm-struct/phantom-bound-runtime-type.reject.prvb:7 P0225: reported
 perm-struct/phantom-runtime-field.reject.prvb:6 P0264: reported
+perm-struct/phantom-trait-argument-runtime-type.reject.prvb:12 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:14 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:21 P0225: reported
+perm-struct/phantom-where-associated-of-a-type.reject.prvb:30 P0225: reported
+perm-struct/phantom-where-associated.reject.prvb:10 P0225: reported
 perm-struct/remains-linear-dropped.reject.prvb:10 P0311: wrong: reports P0100
 perm-struct/transport-not-equality.reject.prvb:9 P0267: reported
 range-loops/for-range-bound-past.reject.prvb:9 P0312: reported

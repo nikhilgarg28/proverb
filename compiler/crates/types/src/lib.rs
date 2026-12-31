@@ -2367,7 +2367,7 @@ fn declaration_reports(
     threads: usize,
 ) -> Vec<(FileId, Diagnostic)> {
     type Pass = fn(&Reader<'_>, &Sigs) -> Vec<(FileId, Diagnostic)>;
-    const PASSES: [Pass; 19] = [
+    const PASSES: [Pass; 20] = [
         erased_signatures,
         growth::check,
         own_clashes,
@@ -2387,6 +2387,7 @@ fn declaration_reports(
         births::current,
         contract_permissions,
         send::check,
+        items::projected_classes,
     ];
     // One pass asks the trait solver about every implementation.
     let impls = sigs.pending_impls();
