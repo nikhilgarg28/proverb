@@ -33,6 +33,20 @@ enum Tree {
     Node(Tree, Nat, Tree),
 }
 
+// a derived relation with laws written by hand
+#[derive(Logical, Copy, PartialEquiv)]
+enum Mark {
+    Low(Nat),
+    High(Nat, Nat),
+    None,
+}
+
+impl Equiv for Mark {
+    logic fn refl(a: Self) -> @(a == a) {
+        _
+    }
+}
+
 fn on_known_variants(x: u8, y: u8, b: bool)
     gives(
         @(Shape::Dot == Shape::Dot),

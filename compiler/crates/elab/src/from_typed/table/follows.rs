@@ -315,7 +315,7 @@ impl Table {
             Op::Field(_) | Op::Cases(_) | Op::Model(_) => 0,
             Op::App => match mk::as_const(st, self.term(node.parts[0]))? {
                 "PSigma.fst" | "PSigma.snd" => 3,
-                name => scrutinee(cx.k, name)? + 1,
+                name => scrutinee(cx.k, name, node.parts.len() - 1)? + 1,
             },
             _ => return None,
         };
@@ -420,7 +420,7 @@ impl Table {
                 if is_value(cx.k, st, term) {
                     return None;
                 }
-                let scrutinee = scrutinee(cx.k, name);
+                let scrutinee = scrutinee(cx.k, name, args.len());
                 let mut known = false;
                 for i in 0..args.len() {
                     let part = self.of(n).parts[i + 1];
