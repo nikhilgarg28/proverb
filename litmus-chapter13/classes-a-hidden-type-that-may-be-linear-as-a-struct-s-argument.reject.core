@@ -115,8 +115,8 @@ fn hold_get<T>(x: &Hold<T>) -> (result: val bool) {
     return (true)
 }
 
-fn main(x: Any<|%any0.0: ?Discard| Hold<%any0.0>>) -> (result: val Any<|%any0.0: ?Discard| Hold<%any0.0>>) {
-    var r: Any<|%any0.0: ?Discard| Hold<%any0.0>>;
-    r := keep<Any<|%any0.0: ?Discard| Hold<%any0.0>>>(copy x);
+fn main(x: Any<|%any0.0: ?Discard| Ptr<Hold<%any0.0>>>) -> (result: val Any<|%any0.0: ?Discard| Ptr<Hold<%any0.0>>>) {
+    var r: Any<|%any0.0: ?Discard| Ptr<Hold<%any0.0>>>;
+    r := keep<Any<|%any0.0: ?Discard| Ptr<Hold<%any0.0>>>>(copy x);
     return (copy r)
 }

@@ -102,6 +102,6 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 }
 
 fn main() -> (result: val bool) {
-    var x: Any<|%any0.0| Hold<%any0.0>>;
+    var x: Any<|%any0.0| Ptr<Hold<%any0.0>>>;
     return (true)
 }

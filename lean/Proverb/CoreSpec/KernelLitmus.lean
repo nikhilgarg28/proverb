@@ -3409,8 +3409,8 @@ def classCases : List TraitCase :=
                    defaults := if default.isSome then [("keep", "dflt_keep")] else [] }]
       fns := default.toList.map fun l => ("dflt_keep", { typeParams := [self l], params, ret := .owned .bool })
       bodies := default.toList.map fun _ => ("dflt_keep", retBool true) }
-  -- `Any<|S| D<S>>`
-  let anyOf (D : String) (marks : BinderMarks) : Ty := .any [([], marks)] [] (s1 D (.param (anyBinder 0 0)))
+  -- `Any<|S| Ptr<D<S>>>`
+  let anyOf (D : String) (marks : BinderMarks) : Ty := .any [([], marks)] [] (.ptr (s1 D (.param (anyBinder 0 0))))
   [ within "a struct's Copy parameter at a Copy type" (s1 "Twice" .bool) "ok",
     within "a struct's Copy parameter at a type that isn't Copy" (s1 "Twice" tok) no,
     within "a struct's Copy parameter at a linear type" (s1 "Twice" linTok) no,
@@ -6618,6 +6618,7 @@ def unionCases : List TraitCase :=
 is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
+   "classes, a struct's bound met by an implementation for types with Discard",
    "classes, a type that names itself at ever larger types, with Send",
    "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 

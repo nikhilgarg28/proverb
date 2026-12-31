@@ -250,6 +250,7 @@ def cases : List (TraitCase × Option Int) := [
   (case_ "data of a linear struct" (ret 0) "core.check.static"
     (structs := [{ staticMutDecl with typeParams := [{ name := "T", maybeLinear := true }] }, turnDecl, heldDecl,
       { limitsDecl with linear := true, copy := false, plain := false }])
+    (slots := { slotDecl true with typeParams := [{ name := "T", maybeLinear := true }] })
     (statics := [static_ "LIMITS" limits tenToTwenty]), none),
   -- `static.align`
   (case_ "a static mut aligned to a page"
