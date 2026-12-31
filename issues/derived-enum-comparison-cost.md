@@ -75,3 +75,33 @@ Left: a variant with fields still has a leaf for every variant of the other
 side. Core's `case` has no default arm, so `_` is expanded once for each
 variant that is left. At each of those leaves the search moves the claim
 along `self === ..` and `other === ..`. That is nearly all of the 11 s.
+
+### 2026-12-31, the relation and its laws by the variants' numbers
+
+Found by a trial of an enum with 259 variants, which ran out of memory at 4 GB.
+Elaboration now writes a derived relation, its laws and the proof of `eq`'s
+numbers itself, as it did for `DecidableEq`: two values are equivalent when
+their variants have the same number and their fields are equivalent. So none of
+them has an arm for each pair of variants.
+
+Whole `proverb check` of one enum with `PartialEquiv` and `PartialEq`, on four
+cores, in a development build, with the most memory it used. In "fields", every
+second variant has a `u8` and a `bool`.
+
+| Variants | Before | After | Fields, before | Fields, after |
+|---|---|---|---|---|
+| 40 | 0.71 s, 245 MB | 0.21 s, 237 MB | 1.1 s, 311 MB | 0.7 s, 253 MB |
+| 80 | 2.5 s, 422 MB | 0.27 s, 248 MB | 6.2 s, 805 MB | 2.2 s, 311 MB |
+| 160 | not measured | 0.40 s, 262 MB | not measured | 12.6 s, 474 MB |
+| 259 | not measured | 0.74 s, 310 MB | not measured | 43 s, 869 MB |
+
+- A program sees one difference: where `==` is unfolded for a value that is not
+  known, it shows a comparison of numbers and not a `match`.
+- A derived relation on a logical enum that contains itself is no longer
+  refused.
+
+Left: the run-time `eq` still has a leaf for each pair of variants of which the
+first has fields. Written with `matches!` or `if let`, it has as many. Core's
+`select` takes the fields of a union once a proof says which variant it holds.
+The same for enums would leave one arm for each variant; that changes a rule of
+the core.
