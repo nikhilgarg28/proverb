@@ -1988,8 +1988,7 @@ pub(crate) fn needs_unrecorded_class(
             .zip(own.chain(of.generics.iter().cloned()))
         {
             unrecorded |= asked(g) != asked(&own);
-            (g.copy, g.maybe_linear, g.maybe_local) =
-                (own.copy, own.maybe_linear, own.maybe_local);
+            (g.copy, g.maybe_linear, g.maybe_local) = (own.copy, own.maybe_linear, own.maybe_local);
         }
     }
     if !unrecorded {
