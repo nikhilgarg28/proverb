@@ -1575,7 +1575,7 @@ impl Lower<'_> {
                 self.abort(4);
                 return false;
             }
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => {
                 let o = self.operand(&o);
                 let bit = self.expr(format!("icmp ne i8 {}, 0", o.v));

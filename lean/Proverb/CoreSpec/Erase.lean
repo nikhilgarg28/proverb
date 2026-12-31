@@ -458,6 +458,10 @@ inductive IStmt where
   | ret (o : IOperand)
   | unreachable
   | abort
+  /-- Where a local's lifetime starts: only for a local that also has an
+  `endE` in the function. The backend tells LLVM so that slots of locals
+  never live together may share one place; the run ignores it. -/
+  | startE (l : Nat)
   | endE (l : Nat)
   /-- Copy a number of bytes (a `u64`) from the second pointer to the
   first; the ranges do not overlap. -/
@@ -774,6 +778,11 @@ structure Fx where
   nextLabel : Nat := 0
   /-- Set when lowering a shared body. -/
   shared : Option Shared := none
+  /-- The names a statement of the body ends with `end`: a `var` of one of
+  these names gets a `startE` at its declaration. Set from the whole body
+  before it is lowered, since an `end` may lie in a loop or a branch
+  outside the declaration. -/
+  ended : List String := []
   /-- The type parameters a shared body keeps, whose bounds may fix their
   associated types; none in a body at closed types. -/
   scope : List Kernel.TyParam := []
@@ -4387,6 +4396,24 @@ def openPackage (p : Place KTm KTy) (types : List String) : LM Unit := do
     emit (.assign ⟨layout, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     modifyThe Fx fun fx => { fx with opened := (name, { record, layout, tables }) :: fx.opened }
 
+/-- The names the statements of a body end with `end`, in every nested
+chain: the `end` of a local may lie inside a loop or a branch outside its
+declaration. A `var` of one of these names gets a `startE`. -/
+partial def endedNames : Stmt KTm KTy → List String
+  | .endE x rest => x :: endedNames rest
+  | .case _ _ arms => arms.flatMap fun (_, _, s) => endedNames s
+  | .casePlace _ _ _ arms => arms.flatMap fun (_, s) => endedNames s
+  | .join _ _ _ body rest => endedNames body ++ endedNames rest
+  | .loop _ _ _ _ _ _ body rest => endedNames body ++ endedNames rest
+  | .openAny _ _ _ _ body => endedNames body
+  | .var _ _ rest | .assign _ _ rest | .letE _ _ _ rest | .bind _ _ rest
+      | .unpack _ rest | .destruct _ rest | .pack _ _ rest | .select _ _ _ rest
+      | .selectVal _ _ _ _ _ rest | .clear _ rest | .hold _ _ _ _ rest
+      | .holdCall _ _ _ _ _ _ rest | .release _ _ rest | .enter _ _ _ _ _ _ rest =>
+      endedNames rest
+  | .jump _ _ | .continue _ _ | .break _ _ | .ret _ _ | .retPlaces _ _
+      | .absurd _ => []
+
 mutual
 
 /-- The statements of a block, up to the statement that ends it. -/
@@ -4411,7 +4438,12 @@ partial def chain (s : Stmt KTm KTy) : LM Unit :=
 partial def step : Stmt KTm KTy → LM Unit
   | .var x ty rest => do
     let t ← liftM (closeTy P ty)
-    let _ ← bindLocal P x t
+    if let some l ← bindLocal P x t then
+      -- A local that also ends gets a `startE` here, at its declaration,
+      -- not at its first assignment: it may be written on two branches,
+      -- and its `end` may lie in a loop or a branch outside the
+      -- declaration. Shared bodies keep their own handling.
+      if (← getThe Fx).shared.isNone && (← getThe Fx).ended.contains x then emit (.startE l)
     next rest
   | .assign p r rest => do
     -- `abort` (RFC 0080 D24) has type `!`: the block ends there, since
@@ -4764,7 +4796,9 @@ def lowerSpecialized (shares : String → List Kernel.Ty → List Kernel.Ev → 
       out := out ++ ps
     let result ← liftM (resultRty P ret)
     let body ← match P.bodyOf inst.name with
-      | some b => do pure (some (← block P b))
+      | some b => do
+          modify fun fx => { fx with ended := endedNames b }
+          pure (some (← block P b))
       | none => pure none
     pure (out, limits, result, body)
   let ((ps, limits, result, body), fx) ← go.run
@@ -5588,6 +5622,7 @@ partial def IStmt.json : IStmt → Json
   | .ret o => tagged "return" o.json
   | .unreachable => "unreachable"
   | .abort => "abort"
+  | .startE l => tagged "start" (toJson l)
   | .endE l => tagged "end" (toJson l)
   | .copyBytes a b n => tagged "copyBytes" (arr [a.json, b.json, n.json])
   | .moveBytes a b n => tagged "moveBytes" (arr [a.json, b.json, n.json])

@@ -1702,7 +1702,7 @@ impl Lower<'_, '_> {
                 self.abort(4);
                 return Ok(false);
             }
-            Stmt::End(_) => (),
+            Stmt::Start(_) | Stmt::End(_) => (),
             Stmt::Assert(o) => {
                 let value = self.operand(o);
                 self.require(value.value, 3);

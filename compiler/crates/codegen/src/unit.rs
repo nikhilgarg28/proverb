@@ -956,6 +956,7 @@ fn eligible_body(
             | Stmt::Loop(..)
             | Stmt::Break(_)
             | Stmt::Continue(_)
+            | Stmt::Start(_)
             | Stmt::End(_)
             | Stmt::Abort
             | Stmt::Fence(_)

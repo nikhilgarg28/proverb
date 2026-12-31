@@ -1085,7 +1085,7 @@ impl Verify<'_> {
                     }
                     Stmt::Return(o) => self.expect(self.operand(o)?, self.f.result)?,
                     Stmt::Unreachable | Stmt::Abort => (),
-                    Stmt::End(l) => {
+                    Stmt::Start(l) | Stmt::End(l) => {
                         self.local(*l)?;
                     }
                     Stmt::Assert(o) => self.expect(self.operand(o)?, self.ty(Type::Bool)?)?,
