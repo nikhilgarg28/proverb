@@ -156,7 +156,7 @@ fn reach(
     match store.global_kind(t) {
         Kind::Tuple(l) => each(store, store.global_list(l).to_vec(), hidden),
         Kind::Array(e, _) | Kind::Slice(e) => each(store, vec![e], hidden),
-        Kind::Std(Std::Ptr, l) => each(store, store.global_list(l).to_vec(), hidden),
+        Kind::Std(Std::Ptr | Std::Static, l) => each(store, store.global_list(l).to_vec(), hidden),
         Kind::Adt(id, l) => {
             let Some(own) = table.get(&id) else { return };
             if own.one_thread {
@@ -471,7 +471,7 @@ pub(crate) fn why<S: Store>(
                 next.extend(parts);
             }
             Kind::Array(e, _) | Kind::Slice(e) => next.push((Link::Element, e)),
-            Kind::Std(Std::Ptr, l) => {
+            Kind::Std(Std::Ptr | Std::Static, l) => {
                 next.extend((0..store.len(l)).map(|i| (Link::Target, store.at(l, i))));
             }
             Kind::Any(binders, _) => {
