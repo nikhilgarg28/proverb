@@ -99,6 +99,19 @@ def blockStruct : StructDecl :=
     fields := ("next", .ptr (.named "Block" [.param "C"] [] [onC])) :: field (len (at_ "BLOCK" [.param "C"] [onC])), plain := true }
 def blockOf (t : Ty) (e : Ev) : Ty := .named "Block" [t] [] [e]
 
+/-- `Any<|S: Flag| u8>`, and `fn reveal(a: Any<|S: Flag| u8>) -> usize { size_of::<<S as Flag>::Out>() }`. -/
+def anyFlag : Ty := .any [([("Flag", [])], false)] [] u8
+def reveal : String × KernelLitmus.Sig × Option S :=
+  ("reveal", { params := [("a", .val, anyFlag)], ret := .owned usize },
+    some <| .openAny (loc "a") anyFlag ["S"] [] <|
+      let_ "n" usize (call "size_of" [.assoc "Flag" "Out" [.param "S"] [] [.bound (.param "S") 0 []]] []) <|
+      .pack (loc "a") [] <| .ret (.copy (loc "n")) [])
+/-- `impl Flag for Aes { type Out = <out>; }` -/
+def flagAes (out : Ty) : Impl :=
+  { name := "flag_aes", ty := aes, trait := "Flag", witness := star, assocTys := [("Out", out)], members := [("get", "aes_get")] }
+def aes_get : String × KernelLitmus.Sig × Option S :=
+  ("aes_get", { params := [("x", .shr, aes)], ret := .owned .bool }, some (retBool true))
+
 structure Case where
   name : String
   body : S := ret 1
@@ -134,6 +147,10 @@ def cases (P : Program) : List Case :=
   let atWide := at_ "BLOCK" [wide] [wideEv]
   -- `{ size_of::<A>(); 4 }`
   let after (A : Ty) : S := let_ "m" usize (call "size_of" [A] []) (plain P 4)
+  -- `{ reveal(Any(1u8)); 4 }`, which hides `A`
+  let hide (A : Ty) (i : String) : S :=
+    let_ "a" anyFlag (.anyMk anyFlag [A] [] [.impl i [] [] []] (int 1 8 false)) <|
+    let_ "m" usize (call "reveal" [] [.val (.copy (loc "a"))]) <| plain P 4
   let u32Size := at_ "SIZE" [u32]
   [{ name := "a length that a constant gives", constants := [four P], values := [(at_ "FOUR", 4)]
      structs := [fourStruct], body := make (.named "Four" [] [] []) 4 },
@@ -178,6 +195,14 @@ def cases (P : Program) : List Case :=
      structs := [blockStruct, wideStruct], impls := [cipherAes n4, cipherWide n4]
      fns := [aesBlock n4 (after (blockOf wide wideEv)), wideBlock n4 (after (blockOf aes aesEv))]
      expect := "core.check.const.order" },
+   -- `BLOCK`'s function hides a type in a trait value, whose reader asks for
+   -- the size of `<S as Flag>::Out`: the length's own struct, or a `bool`
+   { name := "a length that is the size of its struct through a hidden type", constants := [block]
+     structs := [blockStruct], impls := [cipherAes n4, flagAes (blockOf aes aesEv)]
+     fns := [reveal, aes_get, aesBlock n4 (hide aes "flag_aes")], expect := "core.check.const.order" },
+   { name := "a length that needs the size of another hidden type", constants := [block], values := [(atAes, 4)]
+     structs := [blockStruct], impls := [cipherAes n4, flagAes (blockOf aes aesEv)]
+     fns := [reveal, aes_get, aesBlock n4 (hide pair "flag_pair")] },
    { name := "an implementation for a type at a constant", constants := [four P], values := [(at_ "FOUR", 4)]
      impls := [{ name := "flag_four", ty := bytes (len (at_ "FOUR")), trait := "Flag", witness := star
                  assocTys := [("Out", .bool)], members := [("get", "four_get")] }]
