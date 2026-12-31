@@ -126,7 +126,7 @@ Written by hand as a bound with an associated type, it takes a small function wi
 |---|---|---|
 | In a parameter: `\|x: &T\| ..`, `fn(&T) -> u32` | Anew by each call | Rarely, as `for<'a>` |
 | In a capture: `[&x] \|y\| ..` | Part of the closure's type | Never, since the type has no name |
-| In a trait value | Part of its type | `dyn Trait + 'a` |
+| In a trait value | Part of its type | `Any<\|S: Trait + 'a\| -> Box<S>>` |
 
 A closure that borrows can be kept in a struct or returned, as long as its borrow lasts. Today it can only be passed to a call. The list of captures
 is still written, so what a closure depends on stays visible. Calling a closure needs the `Alive` of what it captured. A closure implements a
@@ -276,7 +276,10 @@ is built. The permission needs no tracking, and leaves the core as it is.
 
 **The same reference.** After `w.write(1)` on a `Writer { buf: &mut v }`, the method might have put another reference in `buf`. That is the ordinary way to use such a type, and nothing would be
 known of `v` any more. So the compiler looks at the body: if it leaves a stored reference alone, the function's interface promises that the origin is the same, and the core checks the promise like any other. A program doesn't write it. The price is that a change to
-a body can take a fact from its callers, as with the compiled form below. The alternative is a promise that the author writes. A trait's method has no body to look at, so nothing is known after it, and how to write the promise there is left for later.
+a body can take a fact from its callers, as with the compiled form below. The alternative is a promise that the author writes. A call of a trait's method on a type that the caller knows has a body to look at too. A call on a type parameter hasn't, and there the trait's method,
+or the generic function, would write the promise: `gives(@(kept!(self)))`, "every reference stored in `self` is the same one". Without it, nothing is known. The name is only a suggestion.
+
+A rough count over 235 Rust crates found 339 structs that hold a `&mut` and 1,311 `&mut self` methods on them. About 24 of the methods, 2%, may put another reference there. Well over a third of the methods belong to a trait.
 
 It has limits. Nothing is known of a place whose reference went into a `Vec`, was swapped, or was chosen by a branch. And a loop that replaces a reference on each pass, as a
 walk along a list does, needs an invariant that says how the rest of the list ends up. How to write that is **undecided**.
@@ -299,7 +302,7 @@ The interface now records the form, so a change to a body can change it and rech
 | No shortening inside a type | `Vec<&'long T>` isn't a `Vec<&'short T>` |
 | `Parser<'_>` can't be written `Parser` | |
 | Capture lists | As everywhere in Proverb |
-| `dyn Trait + 'a` | All lifetimes in the value have to be `'a`. `fn f<'a, T: Show + 'a>(t: T) -> Box<dyn Show + 'a>` can't be written, since `T`'s lifetimes aren't known |
+| Trait values | They stay `Any` and `Some`. `dyn Trait` isn't added. In `Any<\|S: Show + 'a\| -> Box<S>>`, the bound `'a` says that the hidden type names no other lifetime. So a value of a type parameter `T` can't become one, since `T`'s lifetimes aren't known. A `Some` in a result may hide a type with any lifetime of the signature, as `impl Trait` in Rust 2024, and nothing is written for it |
 | A collection's own `Drop` | It says `#[attr(OnlyDrops)]` where Rust has the unstable `may_dangle`. Here it is checked |
 | No `'static` | See [below](#calling-rust-crates) |
 | A proof is a use | Rust has no proofs |
@@ -443,7 +446,7 @@ out lifetimes follow [Rust's](https://doc.rust-lang.org/reference/lifetime-elisi
 For the owner, in [the issue](../../issues/references-with-lifetimes.md): the five choices named in the summary. They block the build, and don't block a
 review of this text.
 
-Left for later: `'static`, bounds between lifetimes that a signature writes out, how a trait's method promises that a stored reference is still the same one, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
+Left for later: `'static`, bounds between lifetimes that a signature writes out, invariants for a loop that walks along a list by exclusive references, and shortening inside a type.
 
 If this is accepted, the build goes in this order. The first two steps can still change the design:
 

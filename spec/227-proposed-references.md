@@ -70,8 +70,8 @@ that the type names, and of the `Live` of each of its type arguments. It is `()`
   is made of those of its parts, and that of a type parameter is unknown and can be had from its `Live`. A `Drop` implementation has the `Live` of its type without listing it. So [values.drop.discard](49-drop.md) stays as it
   is: a type with a `Drop` that lists nothing is `Discard`, and generic code may let it go.
 - `T: Closed` says that the `Live` of `T` is `()`.
-- The type of a trait value that holds a reference is `dyn Trait + 'a`, and its `Live` is `Alive<'a>`. A value can become
-  one if every lifetime in its type is `'a` and its type names no type parameter that isn't `Closed`.
+- A binder of an `Any` type may have a lifetime among its bounds: `Any<|S: Show + 'a| -> Box<S>>`. That is how the type mentions `'a`, as [gen.any.keys](23-trait-values.md) asks if the hidden type does. The hidden type names no lifetime
+  that isn't mentioned, and no type parameter that isn't `Closed`. The `Live` of the trait value is `Alive<'a>`. A `Some` type in a result needs none: its hidden type may name the lifetimes of the signature, and its `Live` is made of theirs.
 
 What a trait's methods need beyond this, such as a lock's permission, is still declared, as `type Needs`.
 
@@ -197,8 +197,8 @@ is itself borrowed exclusively by a function that may change it, as in `swap(&mu
 whose contract doesn't say, nothing is known of the place. Equal values never show that two references are the same.
 
 A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
-reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. Nothing is known in this way
-after a call of a trait's method or of a function pointer, or in a group of functions that call each other.
+reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. A call of a trait's method on a type that the caller knows goes by the implementation's method. For a call on a type parameter, for a function pointer and in a group of functions that call each other,
+nothing is known in this way. There a `gives` block may promise it, as `kept!(self)`: every reference that lies in `self` is the same one.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up

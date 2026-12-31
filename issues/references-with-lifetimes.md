@@ -25,7 +25,8 @@ the recommended option of each.
    `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
    term that depends on a final value. Without either, nothing is known of a place after a stored `&mut` to it.
 5. **Still the same reference.** *Recommended:* the compiler sees from a function's body that it leaves a stored `&mut` alone, and adds that to the function's interface (`refs.final`). The core checks it. Then a place
-   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. The alternative is a promise that the author writes in `gives`, on nearly every method of such a type.
+   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `kept!(self)`. The alternatives: the author writes `kept!` everywhere, on nearly every method of such a type; or a field is
+   declared fixed, so that no method can put another reference there. Then trait methods need no promise, but two such values can't be swapped or assigned whole, which Rust allows.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
 
@@ -93,3 +94,8 @@ changed in the text, or named there as a limit. Nobody has reviewed these change
 
 Final values with origins work by hand for two borrows at once, for methods on what holds a reference, and for a returned part. Choice 5 came from this, and removes the largest limit above. The rule for joins was put in a copy of the Lean model, with
 22 programs, and proved sound there for a small language. The RFC's section "What has been run" has the details. Nobody has reviewed these changes, and no option was decided.
+
+### 2026-12-31, the owner on trait values and on choice 5
+
+The owner is "less excited about exposing `dyn Trait` and will prefer Any/Some types for now". The RFC now keeps `Any` and `Some`, with a lifetime as a bound of `Any`'s binder. On "still the same reference" the owner asked for a few options. Choice 5 has them. None is decided.
+The owner agreed to begin with the risky parts, of which nothing is merged.

@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\nfn show<'a>(x: &(dyn Show + 'a)) -> u32 { x.show() }\n\nfn f(n: u32) -> u32 {\n    let v = View { n: &n };\n    show(&v)\n}\n\n// f(42) => 42\n"
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\nfn show<'a>(x: &Any<|S: Show + 'a| -> Box<S, Malloc>>) -> u32 {\n    let Any::<S>(b) = x;\n    b.show()\n}\n\nfn f(n: u32) -> u32 needs(Heap, Abort) {\n    let v = Any<|S: Show + '_| -> Box<S, Malloc>>(Box::new(View { n: &n }).or_abort());\n    show(&v)\n}\n\n// f(42) => 42\n"
   },
   "unparsed": {
     "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
