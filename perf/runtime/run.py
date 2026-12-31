@@ -42,6 +42,13 @@ def reference(algorithm, n):
         return (1 << (n + 3)) - 3
     if algorithm == "overhead":
         return n
+    if algorithm in ("scratch", "sparse", "build"):
+        count = n if algorithm == "sparse" else 1024
+        # Closed form for the generator and polynomial evaluation of the fold.
+        values = [n * 33**i + (33**i - 1) // 32 for i in range(count)]
+        if algorithm != "build":
+            values.reverse()
+        return sum(x * 31**i for i, x in enumerate(values)) % 2**32
     return COLLATZ[n]
 
 
@@ -105,8 +112,10 @@ def main():
         parser.error("--record requires a complete timing run")
     if args.counter_calls < 4 or args.counter_calls % 4:
         parser.error("--counter-calls must be a positive multiple of four")
-    if platform.system() != "Linux" or platform.machine() != "x86_64":
-        parser.error("this suite currently builds baseline x86-64 Linux programs")
+    arch = platform.machine()
+    if platform.system() != "Linux" or arch not in ("x86_64", "aarch64"):
+        parser.error("this suite requires x86-64 or AArch64 Linux")
+    march, rust_cpu = ("x86-64", "x86-64") if arch == "x86_64" else ("armv8-a", "generic")
     suite = json.loads((HERE / "suite.json").read_text())
     programs = {p["id"]: p for p in suite["programs"]}
     if args.only:
@@ -144,9 +153,9 @@ def main():
         "measurement": {"clock": "CLOCK_MONOTONIC_RAW", "scope": "kernel-call-loop",
                         "compilation": "fresh objects; no deliberate OS cache flushing; one build per configuration",
                         "counter_calls": args.counter_calls, "counter_validation_calls": 4},
-        "targets": {"c": {"triple": command([cc, "-dumpmachine"]).stdout.strip(), "cpu": "x86-64"},
-                    "rust": {"triple": next(line[6:] for line in command([rustc, "-vV"]).stdout.splitlines() if line.startswith("host: ")), "cpu": "x86-64"},
-                    "proverb": {"triple": "x86_64-unknown-linux-gnu", "cpu": "baseline x86-64"}},
+        "targets": {"c": {"triple": command([cc, "-dumpmachine"]).stdout.strip(), "cpu": march},
+                    "rust": {"triple": next(line[6:] for line in command([rustc, "-vV"]).stdout.splitlines() if line.startswith("host: ")), "cpu": rust_cpu},
+                    "proverb": {"triple": f"{arch}-unknown-linux-gnu", "cpu": f"baseline {march}"}},
         "cc": command([cc, "--version"]).stdout.splitlines()[0],
         "rustc": command([rustc, "--version", "--verbose"]).stdout,
         "proverb_revision": args.compiler_revision, "proverb_llvm": ".".join(str(n.value) for n in version),
@@ -167,7 +176,7 @@ def main():
     build([proverb, "check", setup], "prepare-std", timeout=900)
 
     harness = BUILD / "harness.o"
-    build([cc,"-std=c11","-O3","-march=x86-64","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")
+    build([cc,"-std=c11","-O3",f"-march={march}","-Wall","-Wextra","-Werror","-c",HERE/"harness.c","-o",harness],"harness")
     configs = ["c", "rust", "rust-checked", "proverb-dev", "proverb-release"]
     jobs = []
     for algorithm in programs:
@@ -175,12 +184,12 @@ def main():
             for config in configs:
                 name = f"{algorithm}-{variant}-{config}"
                 obj, exe = BUILD/(name+".o"), BUILD/name
-                source = HERE/algorithm/variant
+                source = HERE / ("build-array" if algorithm == "build" else algorithm) / variant
                 if config == "c":
-                    build([cc,"-std=c11","-O3","-march=x86-64","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
+                    build([cc,"-std=c11","-O3",f"-march={march}","-fPIC","-Wall","-Wextra","-Werror","-c",source.with_suffix(".c"),"-o",obj],name)
                 elif config.startswith("rust"):
                     obj=BUILD/(name+".a")
-                    build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3","-Ctarget-cpu=x86-64","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
+                    build([rustc,"--edition=2024","--crate-type=staticlib","-Copt-level=3",f"-Ctarget-cpu={rust_cpu}","-Cpanic=abort","-Ccodegen-units=1","-Crelocation-model=pic",f"-Coverflow-checks={'on' if config=='rust-checked' else 'off'}",source.with_suffix(".rs"),"-o",obj],name)
                 else:
                     release = config == "proverb-release"
                     build([proverb,"build",source.with_suffix(".prvb"),"--profile", "release" if release else "dev","--backend","llvm" if release else "cranelift","--emit=obj","--timings-json",BUILD/(name+".timings.json"),"-o",obj],name)
@@ -200,7 +209,7 @@ def main():
                              "compiler_timings": timings, "object_bytes": obj.stat().st_size, "executable_bytes": exe.stat().st_size})
     overhead = BUILD/"overhead.c"
     overhead.write_text("#include <stdint.h>\nuint32_t bench(uint32_t x) { return x; }\n")
-    build([cc,"-O3","-march=x86-64","-c",overhead,"-o",BUILD/"overhead.o"],"overhead")
+    build([cc,"-O3",f"-march={march}","-c",overhead,"-o",BUILD/"overhead.o"],"overhead")
     build([cc,harness,BUILD/"overhead.o","-o",BUILD/"overhead"],"overhead-link")
     jobs.append({"name":"overhead","algorithm":"overhead","variant":"identity","config":"c","exe":str(BUILD/"overhead"),"comparison":"harness-floor"})
     (BUILD/"manifest.json").write_text(json.dumps(metadata,indent=2)+"\n")
@@ -215,7 +224,8 @@ def main():
         if job["config"].startswith("proverb"):
             # An exported function cannot abort. Check the reserved error
             # result just beyond the domain and at the largest ABI input.
-            first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001}[alg]
+            first_invalid = {"fibonacci": 47, "ackermann": 13, "collatz": 100001,
+                             "scratch": 4097, "sparse": 4097, "build": 4097}[alg]
             checks += [(first_invalid, 0xffffffff), (0xffffffff, 0xffffffff)]
         for n, expected in checks:
             got=int(command(["taskset","-c",cpu,job["exe"],"--one",n],timeout=30).stdout)

@@ -1477,7 +1477,18 @@ partial def forcedSpecialize : List String :=
     else match P.bodies.lookup n with
       | none => some n
       | some b =>
-        if (sigTys sig ++ stmtTys b).any (misaligned P) || callsDynamicPointer sig b then some n
+        -- Borrowing an array passes just the address. Constructing one
+        -- by value needs the layout of its elements.
+        let needsStride := fun (t : Kernel.Ty) => match t with
+          | .array elem _ => mentionsParam elem
+          | _ => false
+        let owned := sig.params.any (fun (_, mode, t) => mode == .val && needsStride t) ||
+          match sig.ret with
+          | .owned t => needsStride t
+          | .places _ => false
+        if owned || (sigTys sig).any (misaligned P) ||
+           (stmtTys b).any (fun t => misaligned P t || needsStride t) ||
+           callsDynamicPointer sig b then some n
         else none
   go required
 
