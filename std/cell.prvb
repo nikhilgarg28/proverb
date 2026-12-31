@@ -1,0 +1,55 @@
+// A value that can change behind `&` (`cell.primitive`): the spec. The bodies
+// are in cell_impl.prvb.
+use std::logical::{Nat, Snap};
+use std::marker::Phantom;
+
+// Names a cell in proofs. A new cell has one that no cell had before, and it
+// stays with the cell when that is moved. It has no bytes.
+#[derive(Logical, Copy)]
+pub struct CellId {
+    ..,
+}
+
+// A `T` in place, which may change while the cell is lent with `&`. Using it
+// takes the cell's right, and all that a proof sees of a cell is its id.
+//
+//     let (_, c, mut right) = PrimitiveCell::new(5u32);
+//     let r = &c;
+//     r.get_mut(&mut right) = 6;
+//     let six = r.get(&right);
+pub struct PrimitiveCell<T: ?Discard> {
+    ..,
+}
+
+// The right to the content of the cell `i`. There is one, and it has no bytes.
+#[derive(Phantom)]
+pub struct Right<i: CellId, T: ?Discard> {
+    // What the cell holds.
+    pub value: Snap<T>,
+    ..,
+}
+
+impl<T: ?Discard> PrimitiveCell<T> {
+    pub logic fn id(self: Snap<Self>) -> CellId;
+
+    // The cell, the right to it, and the id that names both.
+    pub fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
+        gives(@(Self::id(snap!(c)) === i), @(r.value === snap!(v)));
+
+    pub fn into_inner(self) -> T;
+
+    // The content.
+    pub fn get<i: CellId>(&self, r: &Right<i, T>) -> (place: &T)
+        needs(@(Self::id(snap!(self)) === i))
+        gives(@(snap!(place) === r.value));
+
+    // The content, to change it.
+    pub fn get_mut<i: CellId>(&self, r: &mut Right<i, T>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i))
+        gives(@(snap!(place) === r.value), @(final!(r).value === snap!(final!(place))));
+}
+
+// What every new cell starts from.
+#[attr(Erase)]
+trusted "A new cell has an id that no cell had before, and one right goes with it"
+fn born<T: ?Discard, v: Snap<T>>() -> (i: CellId, right: Right<i, T>, is: @(right.value === v));

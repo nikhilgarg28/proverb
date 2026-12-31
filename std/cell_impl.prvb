@@ -1,0 +1,89 @@
+// Cells: the implementation of cell.prvb.
+
+struct CellId {
+    number: Nat,
+}
+
+struct PrimitiveCell<T: ?Discard> {
+    id: CellId,
+    held: Content<id, T>,
+}
+
+// The content of the cell `i`. The compiler knows this struct: its field is no
+// part that code or a proof can name, but it counts for the size, for cleanup
+// and for `Send`.
+#[attr(Lang { item: "cell.content" })]
+struct Content<i: CellId, T: ?Discard> {
+    content: T,
+}
+
+struct Right<i: CellId, T: ?Discard> {
+    value: Snap<T>,
+    seal: Seal<T, value>,
+}
+
+// Ties a right to what it says of the content. Only this module makes one, so
+// assigning the `value` of a right alone fits no seal.
+#[derive(Phantom)]
+struct Seal<T: ?Discard, v: Snap<T>> {
+    _seal: (),
+}
+
+impl<T: ?Discard> PrimitiveCell<T> {
+    logic fn id(self: Snap<Self>) -> CellId {
+        self.id
+    }
+
+    fn new(v: T) -> (i: CellId, c: PrimitiveCell<T>, r: Right<i, T>)
+        gives(@(Self::id(snap!(c)) === i), @(r.value === snap!(v)))
+    {
+        let (id, right, is) =
+            born<
+                T,
+                {
+                    snap!(v)
+                },
+            >();
+        let c = PrimitiveCell { id: id, held: put<T, id>(v) };
+        (id, c, right) # (_, is)
+    }
+
+    fn into_inner(self) -> T {
+        let PrimitiveCell { id: _i, held } = self;
+        take(held)
+    }
+
+    fn get<i: CellId>(&self, r: &Right<i, T>) -> (place: &T)
+        needs(@(Self::id(snap!(self)) === i))
+        gives(@(snap!(place) === r.value))
+    {
+        let out = &look(&self.held, &r);
+        out
+    }
+
+    fn get_mut<i: CellId>(&self, r: &mut Right<i, T>) -> (place: &mut T)
+        needs(@(Self::id(snap!(self)) === i))
+        gives(@(snap!(place) === r.value), @(final!(r).value === snap!(final!(place))))
+    {
+        let out = &mut open(&self.held, &mut r);
+        out
+    }
+}
+
+#[attr(Lang { item: "mem.cell_new" })]
+fn put<T: ?Discard, i: CellId>(v: T) -> Content<i, T>;
+
+#[attr(Lang { item: "mem.cell_into" })]
+fn take<T: ?Discard, i: CellId>(held: Content<i, T>) -> T;
+
+#[attr(Lang { item: "mem.cell_get" })]
+fn look<T: ?Discard, i: CellId, j: CellId>(held: &Content<i, T>, right: &Right<j, T>) -> (place: &T)
+    needs(@(i === j))
+    gives(@(snap!(place) === right.value));
+
+#[attr(Lang { item: "mem.cell_get_mut" })]
+fn open<T: ?Discard, i: CellId, j: CellId>(held: &Content<i, T>, right: &mut Right<j, T>) -> (
+    place: &mut T,
+)
+    needs(@(i === j))
+    gives(@(snap!(place) === right.value), @(final!(right).value === snap!(final!(place))));
