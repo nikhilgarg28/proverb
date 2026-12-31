@@ -1101,3 +1101,54 @@ unfinished declarations and rejected two wrong definitions. The
 program comparison accepted 1,019 programs (18,381 judgements).
 Instances agreed on 894 Core and 260 source programs, and erasure
 agreed on 854 programs under all three policies.
+
+### 2026-12-31, dropping the record rule
+
+The Rust and Lean structural checkers no longer have a record step.
+Foundation's route language no longer contains a record constructor.
+Matching names or field lists alone cannot introduce a canonical
+`coerces` proposition, including beneath a slice. The policy test
+and Lean's `recordsNeedEvidence` check this independently. A caller
+with an explicit structural assumption retains its declared result.
+For a fresh pair of records the automatic call instead proves the
+equations of its selected builders.
+
+[The slice test](../compiler/crates/driver/tests/coerce/record-slices.prvb)
+uses a record containing three bytes and another containing three
+units. Each view has two elements even though the latter occupies
+zero bytes. `Whole.slice` packages the length with a fixed array.
+Foundation obtains a bound before mapping the actual source, checks
+both element inverses and their images, and carries the proved count
+through the shared loan. A changed element width is refused.
+
+This does not authorize a change of descriptor convention. The
+erased structural primitive still scales by array factors, so the
+pointwise path must reject incompatible factors. These tests use a
+record on **both** sides. They do not demonstrate `[Slot<T>]` to
+`[T]` for arbitrary `T`. Nor do these changes retire the separate
+canonical contract used by transparent refinements, generic structural
+proofs, regrouping and container operations.
+
+The first run without the record step exposed a regression on
+`&[L<T>]` to `&[W<T>]`. The mapper now takes the actual element
+dictionaries at the borrow. For symbolic element layouts the premises
+include equality of the full layout terms, which carry the fit
+condition as well as stride and alignment. Two unknown dimensions do
+not suffice. The new rejection supplies the element image and the
+alignment bound but has unrelated prefix types. It fails at the
+proposed view. Concrete layouts still have their recursive limit
+checks. Neither path skips the count check.
+
+For a record containing an array, `array_replacements` proves both
+round trips and both images at the projection of **any** enclosing
+value. `array_presentation` specializes it to one array. The same
+universal proof works for a mutable borrow and for an element inside
+a slice. `view_mut_iso` specializes the first round trip to the owner
+at entry, retaining the other obligations for every replacement.
+
+The array-field and record-slice examples returned 42 on C, Cranelift
+and LLVM in dev and release. Both exported programs replayed. The
+79 conversion tests and six policy tests passed. The 107 rejection
+examples retained their diagnostics. The Lean audit covered 117
+theorems and rejected 37 mutations. Workspace Clippy passed with
+warnings denied. The repository check had no errors and three warnings.

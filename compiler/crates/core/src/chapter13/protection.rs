@@ -210,13 +210,35 @@ fn leaves(
         return Ok(kernel::eq(st, image, x, y));
     }
     if let (Ty::Slice { elem: t }, Ty::Slice { elem: u }) = (a, b) {
-        let left = layout::dimensions(&mut k.layout_declarations(st), t).ok_or(unknown)?;
-        let right = layout::dimensions(&mut k.layout_declarations(st), u).ok_or(unknown)?;
         let factors = count_factors(k, st, t).ok_or(unknown)?;
-        if left != right || count_factors(k, st, u).as_ref() != Some(&factors) {
+        if count_factors(k, st, u).as_ref() != Some(&factors) {
             return Err("a pointwise view must preserve the element layout and slice count");
         }
-        return super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown);
+        let point = super::coerce::rules::repeat_image(k, st, a, b, x, y).ok_or(unknown)?;
+        let (left, right) = {
+            let mut decls = k.layout_declarations(st);
+            if let (Some(left), Some(right)) = (
+                layout::dimensions(&mut decls, t),
+                layout::dimensions(&mut decls, u),
+            ) {
+                return (left == right)
+                    .then_some(point)
+                    .ok_or("a pointwise view must preserve the element layout and slice count");
+            }
+            // An unknown stride is not zero. Require a proof of the entire
+            // layout, including its fit predicate, before using a symbolic one.
+            if layout::exceeds_limit(&mut decls, t) || layout::exceeds_limit(&mut decls, u) {
+                return Err(unknown);
+            }
+            let left = layout::layout_of(&mut decls, t).ok_or(unknown)?;
+            let right = layout::layout_of(&mut decls, u).ok_or(unknown)?;
+            (left, right)
+        };
+        let ty = super::tree::id(st, &layout::layout_type(k.usize()));
+        let l = super::tree::id(st, &left);
+        let r = super::tree::id(st, &right);
+        let stride = kernel::eq(st, ty, l, r);
+        return Ok(super::coerce::rules::all(st, vec![stride, point]));
     }
     let (size, other) = {
         let mut decls = k.layout_declarations(st);

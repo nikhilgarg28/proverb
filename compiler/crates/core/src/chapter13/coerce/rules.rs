@@ -104,7 +104,6 @@ fn pairs(ctx: &mut At<'_, '_>, scope: &Scope, a: &Ty, b: &Ty) -> Pairs {
             // The keys locate the candidate types. They do not justify
             // substituting a different snapshot, model or layout.
             let expected = Rules {
-                module: ctx.module,
                 k: ctx.kernel,
                 st: ctx.store,
                 loan: false,
@@ -170,7 +169,6 @@ impl Built {
 }
 
 struct Rules<'a, 'p> {
-    module: Option<&'a str>,
     loan: bool,
     k: &'a Kernel<'p>,
     st: &'a mut Store,
@@ -184,13 +182,7 @@ pub(in crate::chapter13) fn repeat_image(
     x: Tm,
     y: Tm,
 ) -> Option<Tm> {
-    Rules {
-        k,
-        st,
-        module: None,
-        loan: false,
-    }
-    .pointwise(None, a, b, x, y)
+    Rules { k, st, loan: false }.pointwise(None, a, b, x, y)
 }
 
 impl Rules<'_, '_> {
@@ -312,47 +304,6 @@ impl Rules<'_, '_> {
                 }
                 Some(k::eq(st, ty, x, y))
             }
-            Step::Record => {
-                let left = self.k.fields_of_named(st, a)?;
-                let right = self.k.fields_of_named(st, b)?;
-                if left.len() != right.len() {
-                    return None;
-                }
-                let mut goals = Vec::with_capacity(left.len());
-                for ((f, t), (g, u)) in left.into_iter().zip(right) {
-                    let v = self.k.part(st, &x, &RProj::Field(f));
-                    let w = self.k.part(st, &y, &RProj::Field(g));
-                    // The introduction already checked authority and totality.
-                    // Preserve the stronger equality for an intact field.
-                    let (t, v, w) = if t == u {
-                        (t, v, w)
-                    } else {
-                        let mut at = At {
-                            kernel: self.k,
-                            store: st,
-                            module: self.module,
-                            equal: &[],
-                            known: &[],
-                        };
-                        let mut project = |t: Ty, v| {
-                            if let Some((f, u)) = at.total_field(&t) {
-                                (u, at.kernel.part(at.store, &v, &RProj::Field(f)))
-                            } else {
-                                (t, v)
-                            }
-                        };
-                        let (t, v) = project(t, v);
-                        let (u, w) = project(u, w);
-                        if t != u {
-                            return None;
-                        }
-                        (t, v, w)
-                    };
-                    let ty = self.k.image(st, &t);
-                    goals.push(k::eq(st, ty, v, w));
-                }
-                Some(all(st, goals))
-            }
             Step::Fact => Some(self.relation(SAME, a, b, &[x, y])),
             Step::Field(Side::Source, rest) => {
                 let (f, t, _) = self.field(a)?;
@@ -450,7 +401,7 @@ impl Rules<'_, '_> {
         let st = &mut *self.st;
         match step {
             Step::Identical => Some(x.map(Built::new)),
-            Step::TypeId | Step::Record => Some(None),
+            Step::TypeId => Some(None),
             Step::Fact => {
                 if kind == TAKES && x.is_none() {
                     return None;
@@ -725,23 +676,11 @@ pub(in crate::chapter13) fn entry(
         if matches!(step, Step::Fact) {
             return None;
         }
-        let q = Rules {
-            k,
-            st,
-            loan,
-            module,
-        }
-        .corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
+        let q = Rules { k, st, loan }.corresponding(&step, a, b, *args.get(16)?, *args.get(17)?)?;
         return Some(close(st, q));
     } else {
         let x = args.get(16).copied();
-        Rules {
-            k,
-            st,
-            loan,
-            module,
-        }
-        .conditions(kind, &step, a, b, x, &mut goals)?;
+        Rules { k, st, loan }.conditions(kind, &step, a, b, x, &mut goals)?;
     }
     let ty = all(st, goals);
     Some(close(st, ty))
@@ -765,7 +704,6 @@ mod tests {
             known: &[],
         };
         let original = Rules {
-            module: None,
             k: &k,
             st: ctx.store,
             loan: false,

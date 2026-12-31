@@ -9338,6 +9338,20 @@ impl Types<'_> {
         })
     }
 
+    /// A loan supplies the actual element types. Retain the caller's
+    /// model, layout and exact type parameters in both dictionaries.
+    pub(super) fn slice_mapper(&self, node: t::NodeId, args: [t::TyId; 2]) -> Option<c::TmTree> {
+        let path = "foundation::mem::map_slice";
+        let params = self.env.logic_generics.get(path)?;
+        let used = self.env.used_params.get(path);
+        let mut prefix = Vec::new();
+        for (id, param) in args.into_iter().zip(params.iter()) {
+            let usage = super::used_params::of_param(used, &param.name);
+            prefix.extend(usage.taken(self.type_arg_terms(node, id).ok()?));
+        }
+        Some(t_::apps(self.logical_constant(path), prefix))
+    }
+
     /// Specialize a logical function of two closed field types and a
     /// constant length. Use the same argument selection as a source call.
     pub(super) fn field_mapper(

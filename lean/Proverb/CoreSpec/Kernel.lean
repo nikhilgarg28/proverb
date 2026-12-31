@@ -5291,13 +5291,6 @@ def transparentField (P : Program) (m : Option String) (T : Ty) :
   let (f, u) ← (← fieldsOf P T)[i]?
   return (d, f, u)
 
-/-- The field of a total, reversible wrapper. A refinement requires
-a separate proof on construction, so it does not qualify here. -/
-def totalField (P : Program) (m : Option String) (t : Ty) : Option (String × Ty) := do
-  let (d, f, u) ← transparentField P m t
-  guard (opens d && d.proofs.isEmpty && d.indices.isEmpty)
-  return (f, u)
-
 /-- Unknown parameters are symbols, never zero. At concrete subtrees
 keep the recursive fit check, even for arrays of length zero. -/
 def layoutShape (P : Program) : Nat → Ty → Bool
@@ -5312,28 +5305,6 @@ def layoutShape (P : Program) : Nat → Ty → Bool
       | .error _ => (components P t).any
           (fun ts => !ts.isEmpty && ts.all (layoutShape P n))
 
-/-- Matching field layouts determine all offsets, even if the same
-abstract type occurs in both prefixes. Keep the outer alignment too. -/
-def recordKey (P : Program) (m : Option String) (t : Ty) :
-    Option (Option Len × List Ty) := do
-  let .named n .. := t | none
-  let d ← P.structs.find? (·.name == n)
-  guard (d.proofs.isEmpty && d.indices.isEmpty && d.coerceField.isNone)
-  let _ ← record P m t
-  let ts := (← fieldsOf P t).map Prod.snd
-  guard (ts.all fun u => (treatment u != .pure || u == .tuple [] []))
-  guard (layoutShape P 64 t)
-  return (d.align, ts.map fun u => ((totalField P m u).map Prod.snd).getD u)
-
-def matchRecords (P : Program) (m : Option String) (A B : Ty) : Bool :=
-  (recordKey P m A).any fun key => recordKey P m B == some key
-
-def projectTotal (K : Logic KTm KTy) (P : Program) (m : Option String)
-    (T : Ty) (x : KTm) : Ty × KTm :=
-  match totalField P m T with
-  | some (f,U) => (U,K.part x (.field f))
-  | none => (T,x)
-
 end Protection
 
 /-! ## The table of coerce.match
@@ -5344,7 +5315,7 @@ not authorize a different comparison. -/
 namespace MatchParts
 
 inductive Row where
-  | same | byId | given | record
+  | same | byId | given
   | each (next : Row)
   | field (source : Bool) (next : Row)
   | group (join : Bool) (n : Len) (next : Row)
@@ -5439,7 +5410,6 @@ partial def compare (P : Program) (m : Option String) (L : Facts) (A B : Ty) : O
     if let some r := recurse T U then return .group true n r
   if let some (U, n, T) := group B A then
     if let some r := recurse T U then return .group false n r
-  if Protection.matchRecords P m A B then return .record
   guard (known P L false A B)
   return .given
 
@@ -5507,19 +5477,6 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
     if image P A == image P B then some (eq (image P A) x y)
     else some (relation P sameParts A B [x, y])
   | .given, A, B, x, y => some (relation P sameParts A B [x, y])
-  | .record, A, B, x, y => do
-    let left ← fieldsOf P A
-    let right ← fieldsOf P B
-    guard (left.length == right.length)
-    let goals ← (left.zip right).mapM fun ((f,T),(g,U)) => do
-      let a := K.part x (.field f)
-      let b := K.part y (.field g)
-      if T == U then return eq (image P T) a b
-      let (t,v) := Protection.projectTotal K P m T a
-      let (u,w) := Protection.projectTotal K P m U b
-      guard (t == u)
-      return eq (image P t) v w
-    return all goals
   | .field true r, A, B, x, y => do
     let (_, f, T) ← field P m A
     corresponding K P m r T B (K.part x (.field f)) y
@@ -5553,7 +5510,7 @@ def corresponding (K : Logic KTm KTy) (P : Program) (m : Option String) :
 def conditions (K : Logic KTm KTy) (P : Program) (m : Option String) (loan : Bool) (kind : String) :
     Row → Ty → Ty → Option KTm → Option (Option Built × List KTm)
   | .same, _, _, x => some (x.map (fun value => { value }), [])
-  | .byId, _, _, _ | .record, _, _, _ => some (none, [])
+  | .byId, _, _, _ => some (none, [])
   | .given, A, B, x => do
     if kind == coerces then return (none, [])
     let args ← if kind == takes then do pure [← x] else pure []
@@ -5809,20 +5766,27 @@ def imagePremise (K : Logic KTm KTy) (P : Program) (m : Option String)
   if let some (t,u) := (match A,B with
       | .array t _, .array u _ | .slice t, .slice u => some (t,u)
       | _, _ => none) then
-    guard (fitsAt P 64 t && fitsAt P 64 u &&
-      (Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
+    let concrete := fitsAt P 64 t && fitsAt P 64 u
+    if concrete then
+      guard ((Storage.bytesOf P t).toOption == (Storage.bytesOf P u).toOption)
     if let (.array _ n, .array _ k) := (A,B) then
-      guard (n == k && fitsAt P 64 A && fitsAt P 64 B)
+      guard (concrete && n == k && fitsAt P 64 A && fitsAt P 64 B)
     else
       let fs ← countFactors P 64 t
       guard (countFactors P 64 u == some fs)
+      guard (concrete || (layoutShape P 64 t && layoutShape P 64 u))
     let (_, count) ← K.elems A x
     let (_, limit) ← K.elems B y
     let v := (MatchParts.element K A x).lift 1 0
     let w := K.elem B (y.lift 3 0) (.bound 2) (.bound 0)
     let child := MatchParts.relation P "foundation::mem::reinterprets" t u [v,w]
     let indexed := MatchParts.eachIndex count (.pi (natLt (.bound 1) (limit.lift 2 0)) child)
-    return andProp (eq (c "Nat") limit count) indexed
+    let point := andProp (eq (c "Nat") limit count) indexed
+    if concrete then return point
+    -- The entire layout includes fit. Equal byte sizes would lose
+    -- the distinction between overflow and a valid empty element.
+    let stride := eq (layoutType P.maxSize) (layoutTerm P t) (layoutTerm P u)
+    return andProp stride point
   let left ← exposed K P m A x
   let right ← exposed K P m B y
   if left.length == right.length then

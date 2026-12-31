@@ -2080,7 +2080,11 @@ fn array_fields_lift_element_evidence_through_the_record() {
     runs::refused(&empty, "P0312", "inner types");
     let changed = src.replace("ys: [Id; 4]", "ys: [Id; 3]");
     runs::refused(&changed, "P0312", "inner types");
-    let lost = src.replace("n: u32,", "n: u32, history: Nat,");
+    // Initialize the new field at the write site so the constructor
+    // itself remains valid. Only the reversible map must fail.
+    let lost = src
+        .replace("n: u32,", "n: u32, history: Nat,")
+        .replace("Id { n: 42 }", "Id { n: 42, history: 0 }");
     runs::refused(&lost, "P0312", "inner types");
 }
 
@@ -2143,4 +2147,41 @@ fn a_nested_record_lens_checks_every_replacement_and_restores_on_release() {
     runs::runs(src);
     let wrong = src.replace("snap!(final!(y)).value.bits", "snap!(y).value.bits");
     runs::refused(&wrong, "P0312", "cannot prove");
+}
+
+#[test]
+fn record_slice_views_keep_the_count_including_at_zero_stride() {
+    let src = include_str!("coerce/record-slices.prvb");
+    runs::runs(src);
+    let changed = src.replace("bytes: [u8; 3]", "bytes: [u8; 4]");
+    runs::refused(&changed, "P0312", "inner types");
+}
+
+#[test]
+fn a_symbolic_slice_needs_stride_agreement_even_with_an_element_proof() {
+    // A pointwise image and an alignment bound cannot certify an
+    // arbitrary stride, particularly for an empty slice.
+    runs::refused(
+        r#"
+use foundation::mem::{map_slice, slice_image, view_as, reinterprets, layout_align, USIZE_MAX};
+use foundation::logical::{length, snapshots};
+#[repr(C)] struct Cell<T> { prefix: T, n: u32 }
+
+fn bad<T, U>(xs: &[Cell<T>], f: Snap<Cell<T>> -> Snap<Cell<U>>) -> &[Cell<U>]
+    needs(
+        @(forall |v: Snap<Cell<T>>| reinterprets<Cell<T>, Cell<U>>(v, f(v))),
+        @(layout_align<[Cell<U>]>() <= layout_align<[Cell<T>]>()),
+    )
+{
+    let x = snap!(xs);
+    let bound: @(length(snapshots(x)) <= USIZE_MAX) = _;
+    let y = map_slice<Cell<T>, Cell<U>>(x, f, bound);
+    slice_image<Cell<T>, Cell<U>>(x, f, y, bound);
+    view_as<[Cell<T>], [Cell<U>]>(&xs, y)
+}
+fn main() {}
+"#,
+        "P0312",
+        "cannot prove the target image",
+    );
 }

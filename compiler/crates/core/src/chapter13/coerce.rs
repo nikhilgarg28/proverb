@@ -18,7 +18,6 @@ pub enum Side {
 pub enum Step {
     Identical,
     TypeId,
-    Record,
     Elements(Box<Step>),
     Field(Side, Box<Step>),
     /// The side containing the nested array, and its inner length.
@@ -32,9 +31,6 @@ pub trait Context {
     fn field(&mut self, ty: &Ty) -> Option<Ty>;
     fn same_type_id(&self, a: &Ty, b: &Ty) -> bool;
     fn coerces(&self, a: &Ty, b: &Ty) -> bool;
-    fn records(&mut self, _a: &Ty, _b: &Ty) -> bool {
-        false
-    }
 }
 
 /// The facts available at the entry, without an attempt at proof search.
@@ -52,52 +48,7 @@ fn either(facts: &[(Ty, Ty)], a: &Ty, b: &Ty) -> bool {
         .any(|(x, y)| (x == a && y == b) || (x == b && y == a))
 }
 
-/// Give the caller a field and, when available, its reversible
-/// projection. One guard on construction would make that projection
-/// partial. In particular a zero-size field is not a proof of totality.
-type RecordFields = (Option<Len>, Vec<(Ty, Ty)>);
-
 impl At<'_, '_> {
-    fn record_fields(&mut self, ty: &Ty) -> Option<RecordFields> {
-        use super::{layout, protection};
-        let Ty::Named { name, .. } = ty else {
-            return None;
-        };
-        let d = declared(&self.kernel.program.structs, name)?;
-        if !d.proofs.is_empty() || !d.indices.is_empty() || d.coerce_field.is_some() {
-            return None;
-        }
-        protection::record(self.kernel, self.store, self.module, ty)?;
-        {
-            let mut decls = self.kernel.layout_declarations(self.store);
-            layout::layout_of(&mut decls, ty)?;
-            if layout::exceeds_limit(&mut decls, ty) {
-                return None;
-            }
-        }
-        let fields = self.kernel.fields_of_named(self.store, ty)?;
-        let mut parts = Vec::with_capacity(fields.len());
-        for (_, t) in fields {
-            if matches!(t, Ty::Logical { .. }) {
-                return None;
-            }
-            let u = self.total_field(&t).map_or_else(|| t.clone(), |(_, u)| u);
-            parts.push((t, u));
-        }
-        Some((d.align.clone(), parts))
-    }
-
-    fn total_field(&mut self, ty: &Ty) -> Option<(String, Ty)> {
-        let Ty::Named { name, .. } = ty else {
-            return None;
-        };
-        let d = declared(&self.kernel.program.structs, name)?;
-        if !d.fixed_layout || d.c_abi || !d.proofs.is_empty() || !d.indices.is_empty() {
-            return None;
-        }
-        self.projection(ty)
-    }
-
     fn projection(&mut self, ty: &Ty) -> Option<(String, Ty)> {
         let Ty::Named { name, .. } = ty else {
             return None;
@@ -137,13 +88,6 @@ impl Context for At<'_, '_> {
 
     fn coerces(&self, a: &Ty, b: &Ty) -> bool {
         either(self.known, a, b)
-    }
-
-    fn records(&mut self, a: &Ty, b: &Ty) -> bool {
-        let (Some((la, x)), Some((lb, y))) = (self.record_fields(a), self.record_fields(b)) else {
-            return false;
-        };
-        la == lb && x.iter().map(|p| &p.1).eq(y.iter().map(|p| &p.1))
     }
 }
 

@@ -123,9 +123,6 @@ pub fn compare(cx: &mut impl Context, a: &Ty, b: &Ty) -> Result<Step, Mismatch> 
             }
         }
     }
-    if cx.records(a, b) {
-        return Ok(Step::Record);
-    }
     if cx.coerces(a, b) {
         return Ok(Step::Fact);
     }

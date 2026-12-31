@@ -198,6 +198,25 @@ impl Pair {
     /// Both facts range over the entire replacement, including fields
     /// not involved in this child projection.
     fn replacements(&self, body: &mut Body<'_>, root: &End, ty: &c::Ty, x: &Term) -> R<()> {
+        if let Some(arr) = &self.array {
+            // The replacement starts at the right endpoint. Prove the
+            // images of its projection for every enclosing record.
+            let mut types = arr.types.clone();
+            types.swap(0, 1);
+            types.insert(0, ty.clone());
+            body.prove_fields(
+                "array_replacements",
+                types,
+                &[
+                    lambda(root, x.clone()),
+                    arr.elem.map(true),
+                    arr.elem.map(false),
+                ],
+                4,
+                4,
+            )?;
+            return Ok(());
+        }
         for (i, child) in self.children.iter().enumerate() {
             let Some(pair) = child else { continue };
             let v = self.right.get(i, x);
@@ -220,13 +239,15 @@ impl Pair {
 
     fn images(&self, body: &mut Body<'_>, x: &Term, a: &c::Ty, b: &c::Ty) -> R<()> {
         if let Some(arr) = &self.array {
-            return body.prove_fields(
-                "array_presentation",
-                arr.types.clone(),
-                &[x.clone(), arr.elem.map(false), arr.elem.map(true)],
-                4,
-                4,
-            );
+            return body
+                .prove_fields(
+                    "array_presentation",
+                    arr.types.clone(),
+                    &[x.clone(), arr.elem.map(false), arr.elem.map(true)],
+                    4,
+                    4,
+                )
+                .map(|_| ());
         }
 
         for (i, child) in self.children.iter().enumerate() {
@@ -371,6 +392,7 @@ impl Body<'_> {
             1,
             1,
         )
+        .map(|_| ())
     }
 
     fn prove_fields(
@@ -380,7 +402,8 @@ impl Body<'_> {
         indices: &[Term],
         needs: usize,
         gives: usize,
-    ) -> R<()> {
+    ) -> R<Vec<String>> {
+        let names: Vec<_> = (0..gives).map(|_| self.fresh("image")).collect();
         let u = self.temp(c::Ty::unit());
         let r = c::RVal::Call {
             f: c::Target {
@@ -395,7 +418,7 @@ impl Body<'_> {
             largs: (0..needs)
                 .map(|_| c::LArg::Term { t: self.hole() })
                 .collect(),
-            binds: (0..gives).map(|_| self.fresh("image")).collect(),
+            binds: names.clone(),
             apart: vec![],
         };
         self.push(Frame::Assign {
@@ -403,7 +426,8 @@ impl Body<'_> {
             p: c::Place::Loc { x: u.clone() },
             r,
         });
-        self.end(&u)
+        self.end(&u)?;
+        Ok(names)
     }
 
     pub(super) fn present(
@@ -430,7 +454,7 @@ impl Body<'_> {
         }
         let (op, count) = match method {
             "coerce" => ("foundation::mem::coerce_with", 4),
-            "coerce_mut" => ("foundation::mem::view_mut_with", 5),
+            "coerce_mut" => ("foundation::mem::view_mut_iso", 5),
             "coerce_ref" => ("foundation::mem::coerce_ref_with", 5),
             _ => return Ok(()),
         };
@@ -441,6 +465,21 @@ impl Body<'_> {
         if a == b || !f.indices.is_empty() || !f.evidence.is_empty() || binds.len() != 1 {
             return Ok(());
         }
+        // Only pairs of records need a proposal here. Scalar newtypes
+        // and sequences of them retain their existing structural proof.
+        let endpoints = match (a, b) {
+            (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u })
+            | (c::Ty::Array { elem: t, .. }, c::Ty::Array { elem: u, .. }) => (&**t, &**u),
+            pair => pair,
+        };
+        for ty in [endpoints.0, endpoints.1] {
+            let c::Ty::Named { name, .. } = ty else {
+                return Ok(());
+            };
+            if declared(&self.tys.env.adts.0, name).is_none_or(|d| d.coerce_field.is_some()) {
+                return Ok(());
+            }
+        }
         let p = match args {
             [
                 c::Arg::Val {
@@ -450,20 +489,76 @@ impl Body<'_> {
             | [c::Arg::Shr { p } | c::Arg::Mut { p }] => p,
             _ => return Ok(()),
         };
+        // A slice loan needs the original count, even for empty
+        // elements. Ask Foundation to project the actual bounded
+        // snapshot. Replay still checks the two slice layouts.
+        if method == "coerce_ref"
+            && let (c::Ty::Slice { elem: t }, c::Ty::Slice { elem: u }) = (a, b)
+            && let Some(pair) = self.presentations(u, t, &mut 128, None)
+            && !structural_contract(self.tys.d, src, dst)
+            && let (t::Ty::Slice(left), t::Ty::Slice(right)) =
+                (self.tys.d.ty(src), self.tys.d.ty(dst))
+            && let Some(mapper) = self.tys.slice_mapper(self.at, [*left, *right])
+            && let Some(x) = self.place_snapshot(p)
+        {
+            let x = self.capture_now(&x, self.at)?;
+            let proof = self.prove_fields(
+                "slice_limit",
+                vec![(**t).clone()],
+                std::slice::from_ref(&x),
+                1,
+                1,
+            )?;
+            let bound = Term::Var {
+                x: proof[0].clone(),
+            };
+            let build = pair.map(true);
+            let y = c::tree::apps(mapper, [x.clone(), build.clone(), bound.clone()]);
+            pair.replacements(self, &pair.right, t, &Term::Bound { i: 0 })?;
+            if pair.needs_lift() {
+                pair.lift(self, u, false)?;
+                pair.lift(self, t, true)?;
+            }
+            self.prove_fields(
+                "slice_presentation",
+                vec![(**t).clone(), (**u).clone()],
+                &[x, build, pair.map(false), y.clone()],
+                6,
+                3,
+            )?;
+            let width = self.tys.env.pointer_width;
+            let count = |end: &End| {
+                let elem = logic::shape_type(end.shape.clone());
+                let xs = c::tree::slice_list(width, elem.clone(), Term::Bound { i: 0 });
+                Term::Lam {
+                    domain: c::tree::slice_ty(width, elem.clone()).into(),
+                    body: c::tree::list_len(elem, xs).into(),
+                }
+            };
+            f.callee = c::Callee::Fn {
+                g: "foundation::mem::view_preserving".into(),
+            };
+            f.indices = vec![
+                self.id(&y),
+                self.id(&count(&pair.right)),
+                self.id(&count(&pair.left)),
+            ];
+            *largs = (0..4).map(|_| c::LArg::Term { t: self.hole() }).collect();
+            binds.push(self.fresh("count"));
+            return Ok(());
+        }
         let Some(pair) = self.presentations(a, b, &mut 128, Some((src, dst))) else {
             return Ok(());
         };
-        if pair.left.scalar || pair.right.scalar || pair.left.wrapper || pair.right.wrapper {
-            return Ok(());
-        }
         if structural_contract(self.tys.d, src, dst) {
             return Ok(());
         }
         if method == "coerce_mut" {
-            if pair.needs_lift() {
-                return Ok(());
-            }
             pair.replacements(self, &pair.right, b, &Term::Bound { i: 0 })?;
+            if pair.needs_lift() {
+                pair.lift(self, a, false)?;
+                pair.lift(self, b, true)?;
+            }
         } else {
             let Some(x) = self.place_snapshot(p) else {
                 return Ok(());
@@ -476,7 +571,7 @@ impl Body<'_> {
         *largs = (0..count)
             .map(|_| c::LArg::Term { t: self.hole() })
             .collect();
-        if op != "foundation::mem::view_mut_with" {
+        if op != "foundation::mem::view_mut_iso" {
             binds.push(self.fresh("given"));
         }
         Ok(())

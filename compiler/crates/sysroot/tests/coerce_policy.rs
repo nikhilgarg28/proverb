@@ -77,6 +77,12 @@ fn foundation_matches_the_original_table() {
             .structs
             .push(wrapper(&format!("Id{i}"), Ty::Bool, false));
     }
+    for name in ["Local", "Wire"] {
+        program.structs.push(StructDecl {
+            coerce_field: None,
+            ..wrapper(name, Ty::Bool, false)
+        });
+    }
     let kernel =
         Admission::new_waiting(&mut store, &program, lib.base(), &Default::default()).finish();
     let a = Ty::Param { name: "A".into() };
@@ -92,6 +98,11 @@ fn foundation_matches_the_original_table() {
         known: &[],
         module: None,
     };
+    // The automatic field builders justify a particular conversion.
+    // Even two identical field lists do not establish canonical parts.
+    let (local, wire) = (named("Local"), named("Wire"));
+    assert_eq!(propose(&mut cx, &local, &wire), None);
+    assert_eq!(propose(&mut cx, &slice(local), &slice(wire)), None);
     // All 128 names quote the same closed question. Use the same
     // evaluator across sibling stores, but replay against each actual
     // declaration. Neither an inaccessible field nor another target

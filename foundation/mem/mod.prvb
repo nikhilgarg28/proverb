@@ -508,7 +508,6 @@ pub trait Coerce {
 #[derive(Logical)]
 enum Shape {
     Opaque(Nat),
-    Record(Nat, Nat, Evidence),
     Wrapper(Nat, Shape),
     Fixed(Nat, Nat, Nat, Shape),
     Slice(Nat, Shape),
@@ -554,7 +553,6 @@ enum Route {
     Missing,
     Same,
     ById,
-    Record,
     Given,
     Source(Route),
     Target(Route),
@@ -566,7 +564,6 @@ enum Route {
 logic fn shape_id(t: Shape) -> Nat {
     match t {
         Shape::Opaque(k) => k,
-        Shape::Record(k, _, _) => k,
         Shape::Wrapper(k, _) => k,
         Shape::Fixed(k, _, _, _) => k,
         Shape::Slice(k, _) => k,
@@ -583,40 +580,6 @@ logic fn contains_pair(edges: Evidence, a: Nat, b: Nat) -> bool {
         } else {
             contains_pair(more, a, b)
         },
-    }
-}
-
-// Each pair names an intact field and its visible, reversible part.
-// Compare in order. An inaccessible or partial wrapper has only the
-// identity option. Never drop an occurrence, even when it is empty.
-logic fn same_fields(xs: Evidence, ys: Evidence) -> bool {
-    match xs {
-        Evidence::Empty => match ys {
-            Evidence::Empty => true,
-            _ => false,
-        },
-        Evidence::Pair(t, a, rest) => match ys {
-            Evidence::Pair(u, b, more) => if decide!(t === u || a === b) {
-                same_fields(rest, more)
-            } else {
-                false
-            },
-            _ => false,
-        },
-    }
-}
-
-logic fn same_record(x: Shape, y: Shape) -> bool {
-    match x {
-        Shape::Record(_, a, xs) => match y {
-            Shape::Record(_, b, ys) => if decide!(a === b) {
-                same_fields(xs, ys)
-            } else {
-                false
-            },
-            _ => false,
-        },
-        _ => false,
     }
 }
 
@@ -767,9 +730,7 @@ logic fn coerce_route(fuel: Nat, x: Shape, y: Shape, ids: Evidence, facts: Evide
         if found_route(direct) {
             direct
         } else {
-            let fallback = if same_record(x, y) {
-                Route::Record
-            } else if contains_pair(facts, shape_id(x), shape_id(y)) {
+            let fallback = if contains_pair(facts, shape_id(x), shape_id(y)) {
                 Route::Given
             } else {
                 Route::Missing
@@ -1322,6 +1283,103 @@ pub fn slice_image<A: ?Discard, B: ?Discard>(
     let proj = map_slice_at<A, B>(xs, f, bound, y, selected);
 }
 
+// Establish the bound from a real loan before constructing its image.
+#[attr(Erase)]
+fn slice_limit<A: ?Discard>(x: Snap<[A]>)
+    needs(@(length(snapshots(x)) <= USIZE_MAX))
+    gives(@(length(snapshots(x)) <= USIZE_MAX))
+{}
+
+// A reversible element presentation is valid independently of the
+// current slice length. Both image proofs refer to the same pairing.
+#[attr(Erase)]
+pub fn slice_presentation<A: ?Discard, B: ?Discard>(
+    x: Snap<[A]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+    y: Snap<[B]>,
+    bound: @(length(snapshots(x)) <= USIZE_MAX),
+)
+    needs(
+        selected: @(y === map_slice<A, B>(x, f, bound)),
+        @(forall |a: Snap<A>| g(f(a)) === a),
+        @(forall |b: Snap<B>| f(g(b)) === b),
+        point: @(forall |v: Snap<A>| reinterprets<A, B>(v, f(v))),
+        reverse: @(forall |v: Snap<A>| reinterprets<B, A>(f(v), v)),
+    )
+    gives(
+        @(snapshots(y) === project(snapshots(x), f)),
+        @(
+            length(snapshots(y)) === length(snapshots(x))
+                && (
+                    forall |i: Nat|
+                        forall |a: @(i < length(snapshots(x)))|
+                            forall |b: @(i < length(snapshots(y)))|
+                                reinterprets<A, B>(
+                                    read_at(snapshots(x), i, a),
+                                    read_at(snapshots(y), i, b),
+                                )
+                )
+        ),
+        @(
+            length(snapshots(x)) === length(snapshots(y))
+                && (
+                    forall |i: Nat|
+                        forall |b: @(i < length(snapshots(y)))|
+                            forall |a: @(i < length(snapshots(x)))|
+                                reinterprets<B, A>(
+                                    read_at(snapshots(y), i, b),
+                                    read_at(snapshots(x), i, a),
+                                )
+                )
+        ),
+    )
+{
+    slice_image<A, B>(x, f, y, bound) # (selected, point);
+    let xs = snapshots(x);
+    let ys = snapshots(y);
+    let h = map_slice_at<A, B>(x, f, bound, y, selected);
+    let size: @(length(ys) === length(xs)) = _;
+    let count = sym(size);
+    let hit: @(
+        forall |i: Nat|
+            forall |a: @(i < length(xs))|
+                forall |b: @(i < length(ys))| read_at(ys, i, b) === f(read_at(xs, i, a))
+    ) = _;
+    let back: @(
+        forall |i: Nat|
+            forall |b: @(i < length(ys))|
+                forall |a: @(i < length(xs))|
+                    reinterprets<B, A>(read_at(ys, i, b), read_at(xs, i, a))
+    ) =
+        |i: Nat| |b: @(i < length(ys))| |a: @(i < length(xs))| {
+            let value = read_at(xs, i, a);
+            subst(sym(hit(i)(a)(b)), |z: Snap<B>| reinterprets<B, A>(z, value), reverse(value))
+        };
+}
+
+// Transfer a proved observation of the selected snapshot to the loan.
+// The two directions still require separate image evidence.
+pub fn view_preserving<A: ?Discard, B: ?Discard>(
+    x: &A,
+    y: Snap<B>,
+    before: Snap<A> -> Nat,
+    after: Snap<B> -> Nat,
+) -> (b: &B)
+    needs(
+        front: @(reinterprets<A, B>(snap!(x), y)),
+        @(reinterprets<B, A>(y, snap!(x))),
+        aligned: @(layout_align<B>() <= layout_align<A>()),
+        size: @(after(y) === before(snap!(x))),
+    )
+    gives(@(snap!(b) === y), @(after(snap!(b)) === before(snap!(x))))
+{
+    let b = &view_as<A, B>(&x, y) # (front, aligned);
+    let hit: @(snap!(b) === y) = _;
+    let count = trans(congr(hit, after), size);
+    b
+}
+
 logic fn reverse_request<A: ?Discard, B: ?Discard>(
     y: Snap<B>,
     found: @(
@@ -1529,6 +1587,29 @@ pub fn view_mut_with<A: ?Discard, B: ?Discard>(
             trans(congr(h, read), again(z)),
         );
     view_mut_from<A, B>(&mut owner, read(snap!(owner)), write) # (aligned, first, one, back, front)
+}
+
+// Automatic record builders prove both round trips universally.
+// Specialize just the first one to the actual loan entry.
+pub fn view_mut_iso<A: ?Discard, B: ?Discard>(
+    owner: &mut A,
+    read: Snap<A> -> Snap<B>,
+    write: Snap<B> -> Snap<A>,
+) -> (out: &mut B)
+    needs(
+        aligned: @(layout_align<B>() === layout_align<A>()),
+        first: @(forall |x: Snap<A>| write(read(x)) === x),
+        again: @(forall |y: Snap<B>| read(write(y)) === y),
+        back: @(forall |y: Snap<B>| reinterprets<B, A>(y, write(y))),
+        front: @(forall |y: Snap<B>| reinterprets<A, B>(write(y), y)),
+    )
+    gives(
+        @(snap!(owner) === write(snap!(out))),
+        @(snap!(final!(owner)) === write(snap!(final!(out)))),
+    )
+{
+    let start = first(snap!(owner));
+    view_mut_with<A, B>(&mut owner, read, write) # (aligned, start, again, back, front)
 }
 
 logic fn parts_post<A: ?Discard, B: ?Discard>() -> @(
@@ -7751,7 +7832,53 @@ pub fn array_presentation<A, B, const N: usize>(
         ),
     )
 {
-    array_images<A, B, N>(x, f) # (forward);
+    array_replacements<[A; N], A, B, N>(|v: Snap<[A; N]>| v, f, g)
+        # (left, right, forward, reverse);
+    let a: @(
+        forall |v: Snap<[A; N]>|
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<A, B>(v[i], map_array<A, B, N>(v, f)[i])
+    ) = _;
+    let b: @(
+        forall |v: Snap<[A; N]>|
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<B, A>(map_array<A, B, N>(v, f)[i], v[i])
+    ) = _;
+    let front = a(x);
+    let back = b(x);
+}
+
+#[attr(Erase)]
+fn array_replacements<X: ?Discard, A, B, const N: usize>(
+    get: Snap<X> -> Snap<[A; N]>,
+    f: Snap<A> -> Snap<B>,
+    g: Snap<B> -> Snap<A>,
+)
+    needs(
+        left: @(forall |a: Snap<A>| g(f(a)) === a),
+        right: @(forall |b: Snap<B>| f(g(b)) === b),
+        forward: @(forall |a: Snap<A>| reinterprets<A, B>(a, f(a))),
+        reverse: @(forall |a: Snap<A>| reinterprets<B, A>(f(a), a)),
+    )
+    gives(
+        @(forall |xs: Snap<[A; N]>| map_array<B, A, N>(map_array<A, B, N>(xs, f), g) === xs),
+        @(forall |ys: Snap<[B; N]>| map_array<A, B, N>(map_array<B, A, N>(ys, g), f) === ys),
+        @(
+            forall |v: Snap<X>|
+                forall |i: Nat|
+                    i < N
+                        ==> i < N
+                            ==> reinterprets<A, B>(get(v)[i], map_array<A, B, N>(get(v), f)[i])
+        ),
+        @(
+            forall |v: Snap<X>|
+                forall |i: Nat|
+                    i < N
+                        ==> i < N
+                            ==> reinterprets<B, A>(map_array<A, B, N>(get(v), f)[i], get(v)[i])
+        ),
+    )
+{
     let first: @(
         forall |xs: Snap<[A; N]>| map_array<B, A, N>(map_array<A, B, N>(xs, f), g) === xs
     ) =
@@ -7760,11 +7887,24 @@ pub fn array_presentation<A, B, const N: usize>(
         forall |ys: Snap<[B; N]>| map_array<A, B, N>(map_array<B, A, N>(ys, g), f) === ys
     ) =
         |ys: Snap<[B; N]>| map_array_back<B, A, N>(ys, g, f, right);
-    let y = map_array<A, B, N>(x, f);
-    let back: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<B, A>(y[i], x[i])) =
-        |i: Nat| |h: @(i < N)| |_k: @(i < N)| {
-            let hit = map_array_at<A, B, N>(x, f, i, h);
-            subst(sym(hit), |w: Snap<B>| reinterprets<B, A>(w, x[i]), reverse(x[i]))
+
+    let front: @(
+        forall |v: Snap<X>|
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<A, B>(get(v)[i], map_array<A, B, N>(get(v), f)[i])
+    ) =
+        |v: Snap<X>| |i: Nat| |a: @(i < N)| |_b: @(i < N)| {
+            let hit = map_array_at<A, B, N>(get(v), f, i, a);
+            subst(sym(hit), |w: Snap<B>| reinterprets<A, B>(get(v)[i], w), forward(get(v)[i]))
+        };
+    let back: @(
+        forall |v: Snap<X>|
+            forall |i: Nat|
+                i < N ==> i < N ==> reinterprets<B, A>(map_array<A, B, N>(get(v), f)[i], get(v)[i])
+    ) =
+        |v: Snap<X>| |i: Nat| |a: @(i < N)| |_b: @(i < N)| {
+            let hit = map_array_at<A, B, N>(get(v), f, i, a);
+            subst(sym(hit), |w: Snap<B>| reinterprets<B, A>(w, get(v)[i]), reverse(get(v)[i]))
         };
 }
 

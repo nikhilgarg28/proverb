@@ -11,8 +11,6 @@ use proverb_store::terms::Store;
 #[derive(Default)]
 struct Inputs {
     types: Vec<Ty>,
-    alignments: Vec<Option<Len>>,
-    fields: Vec<Ty>,
     lengths: Vec<Len>,
     fuel: usize,
 }
@@ -82,16 +80,6 @@ impl Inputs {
             };
             let Some(child) = child else {
                 let k = mk::nat(cx.store, id);
-                if let Some((align, fields)) = cx.record_fields(&t) {
-                    let id = mk::nat(cx.store, key(&mut self.alignments, &align));
-                    let mut slots = mk::c(cx.store, "foundation::mem::Evidence.Empty", &[]);
-                    for (ty, part) in fields.iter().rev() {
-                        let a = mk::nat(cx.store, key(&mut self.fields, ty));
-                        let b = mk::nat(cx.store, key(&mut self.fields, part));
-                        slots = call(cx.store, "foundation::mem::Evidence.Pair", [a, b, slots]);
-                    }
-                    break call(cx.store, "foundation::mem::Shape.Record", [k, id, slots]);
-                }
                 break call(cx.store, "foundation::mem::Shape.Opaque", [k]);
             };
             spine.push(id);
@@ -236,7 +224,6 @@ fn replay(cx: &mut At<'_, '_>, a: &Ty, b: &Ty, plan: &[String]) -> Option<Step> 
     match (tag, rest) {
         ("Same", []) if a == b => Some(Step::Identical),
         ("ById", []) if cx.same_type_id(a, b) => Some(Step::TypeId),
-        ("Record", []) => cx.records(a, b).then_some(Step::Record),
         ("Given", []) if cx.coerces(a, b) => Some(Step::Fact),
         ("Source", [_, ..]) => {
             let x = cx.field(a)?;

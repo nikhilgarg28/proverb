@@ -93,6 +93,25 @@ theorem Presents.array (src : Presents a left part) (n : Nat) :
     simp only [Whole.array, List.map_map]
     exact (PieceProof.repeat (mapPieces (f := part ∘ a.key) src.backward xs.val)).2
 
+/-- A slice packages its count with exactly that many elements.
+The count is independent of stride and survives even at zero width. -/
+abbrev Counted (A : Type) := Σ n, Fixed A n
+
+def Whole.slice (src : Whole A K) : Whole (Counted A) (Counted K) where
+  key xs := ⟨xs.1, (src.array xs.1).key xs.2⟩
+  build ks := ⟨ks.1, (src.array ks.1).build ks.2⟩
+  value xs := by rw [(src.array xs.1).value]
+  complete ks := by rw [(src.array ks.1).complete]
+
+theorem Whole.slice_count (src : Whole A K) (xs : Counted A) :
+    (src.slice.key xs).1 = xs.1 := rfl
+
+theorem Presents.slice (src : Presents a left part) :
+    Presents a.slice
+      (fun xs => Piece.pack (xs.2.val.map left))
+      (fun ks => Piece.pack (ks.2.val.map part)) :=
+  ⟨fun xs => (src.array xs.1).forward xs.2, fun xs => (src.array xs.1).backward xs.2⟩
+
 /-- Use the source as the key of the destination, as required by
 Foundation's coerce_with. Each endpoint knows only its own presentation. -/
 def Whole.via (src : Whole A K) (dst : Whole B K) : Whole B A where

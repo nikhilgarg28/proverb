@@ -160,10 +160,11 @@ private def directional (base : Program) : Bool := Id.run do
     if (plan a b).isSome then return false
   return true
 
-private def recordsAgree (base : Program) : Bool := Id.run do
+private def recordsNeedEvidence (base : Program) : Bool := Id.run do
   let arrayKey := fun t =>
     let d := {header with fields := [("prefix",t),("payload",word)]}
-    recordKey {base with structs := [d]} none (named "Header")
+    let P := {base with structs := [d]}
+    if layoutShape P 64 (named "Header") then fieldsOf P (named "Header") else none
   unless (arrayKey (.ptr word)).isSome &&
       arrayKey (.ptr word) != arrayKey (.ptr .bool) do return false
   let zero := arrayKey (.array word (.lit 0))
@@ -173,7 +174,9 @@ private def recordsAgree (base : Program) : Bool := Id.run do
   let other := {header with name := "Other", fields := [("tag",.int 8 false false),("n",word)]}
   let check := fun d => MatchParts.compare {base with structs := [header,d]} none []
     (.slice (named "Header")) (.slice (named "Other"))
-  let some (.each .record) := check other | return false
+  -- Even identical field types do not assert a canonical relation.
+  -- The client must actually construct both maps and prove their laws.
+  if (check other).isSome then return false
   for d in [{other with sealed := some "vault"}, {other with drop := some "bye"},
             {other with fields := [("tag",.int 8 false false),("n",.int 32 true false)]},
             {other with fields := [("n",word),("tag",.int 8 false false)]}] do
@@ -291,7 +294,7 @@ def main : IO UInt32 := do
   unless introductions P do IO.println "FAIL scoped image theorem"; return 1
   unless loanBound P do IO.println "FAIL loan origin"; return 1
   unless directional P do IO.println "FAIL directional padding"; return 1
-  unless recordsAgree P do IO.println "FAIL record key"; return 1
+  unless recordsNeedEvidence P do IO.println "FAIL record key"; return 1
   unless nested P do IO.println "FAIL nested proof witnesses"; return 1
   unless bounds P do IO.println "FAIL recursive layout bounds"; return 1
   unless samples do IO.println "FAIL ordered occurrences"; return 1
