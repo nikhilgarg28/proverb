@@ -1715,16 +1715,17 @@ pub(crate) fn check_impl_header(cx: &Cx<'_>, id: ImplId) -> FnResult {
     let mut fcx = Fcx::new(cx, &scope);
     // the types of the header, and those it gives the trait's associated
     // types, are applications that their declarations admit
-    let header = decl.children().find(|c| is_type_node(c.kind()));
-    let header = header.map_or(decl.span(), |ty| ty.span());
+    let mut written = decl.children().filter(|c| is_type_node(c.kind()));
+    let first = written.next().map_or(decl.span(), |ty| ty.span());
+    let own = written.last().map_or(first, |ty| ty.span());
     let mut visited = Vec::new();
-    let head = std::iter::once(imp.self_ty).chain(
-        imp.application()
-            .into_iter()
-            .flat_map(|a| a.arguments.to_vec()),
-    );
-    for ty in head {
-        fcx.type_application(ty, header, &mut visited);
+    fcx.type_application(imp.self_ty, own, &mut visited);
+    for ty in imp
+        .application()
+        .into_iter()
+        .flat_map(|a| a.arguments.to_vec())
+    {
+        fcx.type_application(ty, first, &mut visited);
     }
     for a in &imp.associated {
         if let Some(ty) = a.value {

@@ -52,8 +52,14 @@ impl Fcx<'_, '_> {
         }
     }
 
+    /// The types that need no check here: an implementation's own, which its
+    /// header is asked about.
+    fn checked_types(&self) -> Vec<Ty> {
+        self.f.owner.and(self.f.self_ty).into_iter().collect()
+    }
+
     pub(super) fn signature_arguments(&mut self) {
-        let mut visited = Vec::new();
+        let mut visited = self.checked_types();
         for i in 0..self.f.params.len() {
             let p = &self.f.params[i];
             self.type_application(p.ty, p.span, &mut visited);
@@ -79,7 +85,7 @@ impl Fcx<'_, '_> {
     /// arguments are known: each argument must meet the bounds of the
     /// parameter that it is given for (`core.check.instance`).
     pub(super) fn body_applications(&mut self) {
-        let mut visited = Vec::new();
+        let mut visited = self.checked_types();
         for (ty, span) in std::mem::take(&mut self.applied) {
             let ty = self.final_type(ty);
             let mut open = Vec::new();

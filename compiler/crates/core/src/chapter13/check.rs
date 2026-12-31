@@ -6016,14 +6016,7 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
                 }
             }
             scope.extend(sig.type_params.iter().cloned());
-            signature_levels(
-                k,
-                st,
-                m,
-                &scope,
-                &t.indices,
-                sig,
-            )?;
+            signature_levels(k, st, m, &scope, &t.indices, sig)?;
         }
     }
     need!(
