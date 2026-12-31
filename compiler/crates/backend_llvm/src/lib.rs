@@ -410,7 +410,7 @@ have:
         ));
     }
     if p.uses_waits() {
-        ir.push_str("declare i64 @syscall(i64, ...)\n");
+        lower::declare_waits(&mut ir);
     }
     if p.uses_threads() {
         ir.push_str(THREADS);

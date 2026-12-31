@@ -9204,6 +9204,99 @@ fn a_test_may_wait_for_a_thread_that_it_started() {
     success(w.run(&["test"]));
 }
 
+/// A thread that waits sleeps until it is woken. A wait may also return at
+/// once, so with a wrong system call programs still end well, but each waiting
+/// thread keeps a core busy.
+#[test]
+fn a_waiting_thread_uses_no_core() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdint.h>\nint32_t usleep(uint32_t microseconds);\nuint64_t clock(void);\n",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::alloc::Malloc;
+use std::sync::{Acquire, Arc, Atomic, Release};
+use std::task::{wait_until_woken, wake_all, wake_one};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+import c "c.h" {
+    trusted "lets this thread sleep" fn usleep(microseconds: u32) -> i32;
+    trusted "the microseconds that this process has run on any core" fn clock() -> u64;
+}
+
+#[derive(!Discard)]
+struct Sleeper { gate: Arc<Atomic<u32>>, deadlock: Deadlock }
+
+impl Job for Sleeper {
+    type Output = Arc<Atomic<u32>>;
+    fn run<t: ThreadId>(self) -> Arc<Atomic<u32>> needs(&Current<t>, &mut Suspend) {
+        let Sleeper { gate, deadlock } = self;
+        let _right = &deadlock;
+        while gate.get().load(Acquire {}) == 0 { wait_until_woken(&gate.get(), 0); }
+        gate
+    }
+}
+
+fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
+    match gate.into_inner() {
+        Some(n) => { let _ = n.into_inner(); }
+        None => {}
+    }
+}
+
+// The time that the process ran while a thread waited for half a second.
+fn waited(all: bool, deadlock: Deadlock) -> u64 needs(&Abort, &Heap, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Atomic::new(0u32) {
+        Err(_n) => std::ops::abort(),
+        Ok(n) => match Arc::new(n) {
+            Err(_n) => std::ops::abort(),
+            Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
+                Err(_job) => std::ops::abort(),
+                Ok(thread) => {
+                    let before = clock();
+                    let _ = usleep(500000);
+                    let ran = clock().wrapping_sub(before);
+                    gate.get().store(1, Release {});
+                    if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
+                    end(thread.join());
+                    end(gate);
+                    ran
+                }
+            }
+        }
+    }
+}
+fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    if waited(true, deadlock.duplicate()) > 20000 { return 1; }
+    if waited(false, deadlock) > 20000 { return 2; }
+    42
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
 #[test]
 fn chapter13_live_eager_requests_check_edits_and_recover() {
     exercise_live_requests(false, true);

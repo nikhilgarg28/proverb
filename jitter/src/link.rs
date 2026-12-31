@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 /// What compiled code may call besides functions of the program. A worker
 /// says where they are in the processes that it forks.
-pub(crate) const RUNTIME: [&str; 15] = [
+pub(crate) const RUNTIME: [&str; if cfg!(target_os = "linux") { 15 } else { 16 }] = [
     "jitter_abort",
     "jitter_scratch",
     "jitter_thread_start",
@@ -21,7 +21,13 @@ pub(crate) const RUNTIME: [&str; 15] = [
     "malloc",
     "aligned_alloc",
     "free",
+    // for waits
+    #[cfg(target_os = "linux")]
     "syscall",
+    #[cfg(target_os = "macos")]
+    "__ulock_wait",
+    #[cfg(target_os = "macos")]
+    "__ulock_wake",
     "__udivti3",
     "__divti3",
     "__umodti3",

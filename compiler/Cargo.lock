@@ -930,6 +930,7 @@ name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "libc",
  "proverb-core",
  "proverb-erase",
  "proverb-target",
