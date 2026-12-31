@@ -1,5 +1,5 @@
 {
-  "question": "Can a load on one thread bring back a deposit that is `Copy`?",
+  "question": "Can a load on one thread bring back the part of a deposit that its protocol shows?",
   "spec": [
     "cell.right.frozen",
     "cell.right.step"
@@ -9,6 +9,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::cell::{CellId, FrozenRight, LocalRight, PrimitiveCell, Protocol};\n\nfn read<w: CellId, v: CellId, P: Protocol<u32, Deposit = FrozenRight<v, u64>>>(\n    word: &PrimitiveCell<u32>,\n    value: &PrimitiveCell<u64>,\n    claim: &LocalRight<w, P>,\n) -> u64 needs(@(word.id() === w), @(value.id() === v)) {\n    let (_, frozen) = word.load(claim);\n    value.get_frozen(&frozen)\n}\n"
+    "app/main.prvb": "use std::cell::{CellId, FrozenRight, LocalRight, PrimitiveCell, Protocol};\n\nfn read<w: CellId, v: CellId, P: Protocol<u32, Shown = FrozenRight<v, u64>>>(\n    word: &PrimitiveCell<u32>,\n    value: &PrimitiveCell<u64>,\n    claim: &LocalRight<w, P>,\n) -> u64 needs(@(word.id() === w), @(value.id() === v)) {\n    let (_, frozen) = word.load(claim);\n    value.get_frozen(&frozen)\n}\n"
   }
 }
