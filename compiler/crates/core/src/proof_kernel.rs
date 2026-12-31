@@ -449,6 +449,10 @@ struct Kernel {
     at_levels: Memo<(Id, List), Id>,
     // The type being checked can name itself before it is admitted.
     pending_params: u32,
+    /// Set while a stored library is loaded: its inductive types were
+    /// checked when the library was built, so their universes are not
+    /// checked again ([`CheckedLogicEnv::with_stored_inductives_in`]).
+    stored_types: bool,
     primitive_types: Memo<(String, Vec<u32>), Id>,
     /// The identity of each telescope: of the one before its last variable,
     /// and that variable.
@@ -3337,6 +3341,28 @@ impl CheckedLogicEnv {
         inductives: impl IntoIterator<Item = &'a Inductive>,
         definitions: Vec<Definition>,
     ) -> Result<Self> {
+        Self::admitted_in(st, inductives, definitions, false)
+    }
+    /// The environment of the inductive types of a stored library, which
+    /// were checked when it was built: they are declared without checking
+    /// their universes again, and so are those [`Self::admit_following`]
+    /// admits, until [`Self::end_stored`]. Only for a library image.
+    pub(crate) fn with_stored_inductives_in<'a>(
+        st: &mut Store,
+        inductives: impl IntoIterator<Item = &'a Inductive>,
+    ) -> Result<Self> {
+        Self::admitted_in(st, inductives, vec![], true)
+    }
+    /// The stored library is loaded: what is admitted next is checked.
+    pub(crate) fn end_stored(&mut self) {
+        self.kernel.stored_types = false;
+    }
+    fn admitted_in<'a>(
+        st: &mut Store,
+        inductives: impl IntoIterator<Item = &'a Inductive>,
+        definitions: Vec<Definition>,
+        stored: bool,
+    ) -> Result<Self> {
         let inductives: LayeredVec<Inductive> = inductives.into_iter().cloned().collect();
         let mut env = Self {
             following: following(&inductives),
@@ -3350,6 +3376,7 @@ impl CheckedLogicEnv {
             before_trial: None,
         };
         env.kernel.lineage = st.lineage();
+        env.kernel.stored_types = stored;
         env.with_store(st, |env| {
             let first = env.inductives.iter().filter(|i| i.after.is_none());
             env.kernel.admit_inductives(first)?;
