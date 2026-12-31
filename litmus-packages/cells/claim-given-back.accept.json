@@ -1,0 +1,13 @@
+{
+  "question": "Can whoever has the claim by value get the right back?",
+  "spec": [
+    "cell.right.shared"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::{Free, PrimitiveCell};\nuse std::sync::Relaxed;\n\nfn count() -> u32 {\n    let (c, right) = PrimitiveCell::new(5u32);\n    let claim = right.into_atomic<Free>();\n    let _ = c.fetch_add(&claim, 1, Relaxed);\n    let (mut right, _) = claim.into_right(&c);\n    c.get_mut(&mut right) = 6;\n    c.into_inner()\n}\n"
+  }
+}

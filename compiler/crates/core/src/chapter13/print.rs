@@ -759,8 +759,18 @@ pub fn stmt(st: &Store, out: &mut String, d: usize, mut s: &Stmt) {
                 line(out, d, "}");
                 return;
             }
-            Stmt::Select { p, v, proof, rest } => (
-                format!("select {} as {v} using {};", place(st, p), term(st, proof)),
+            Stmt::Select {
+                p,
+                v,
+                proof,
+                h,
+                rest,
+            } => (
+                format!(
+                    "select {} as {v} using {} as {h};",
+                    place(st, p),
+                    term(st, proof)
+                ),
                 rest,
             ),
             Stmt::SelectVal {

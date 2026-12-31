@@ -3701,7 +3701,7 @@ impl Types<'_> {
     /// implements it; through a bound `a: I`, that member of the bound's
     /// witness, the variable Core gives it, at `a`, the trait's arguments
     /// and the bound's associated types.
-    fn member_at(
+    pub(super) fn member_at(
         &self,
         node: t::NodeId,
         m: &super::Member,
@@ -12237,7 +12237,7 @@ pub(super) fn compared(op: t::PrimOp, sort: Sort, a: c::TmTree, b: c::TmTree) ->
     }
 }
 
-fn sort_type(s: Sort) -> c::TmTree {
+pub(super) fn sort_type(s: Sort) -> c::TmTree {
     match s {
         Sort::Nat => t_::c("Nat", &[]),
         Sort::Int => t_::c("Int", &[]),
