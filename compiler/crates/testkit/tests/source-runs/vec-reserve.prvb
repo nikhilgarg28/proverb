@@ -55,7 +55,7 @@ impl Allocator for Counted {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+            h: @(n === size && snap!(raw.ticket).issuer() === Self::id() && snap!(raw.bytes).align() >= align),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -68,10 +68,10 @@ impl Allocator for Counted {
             match malloc.alloc(size, align) {
                 None => None,
                 Some((a, n, raw, h)) => {
-                    let from: @(raw.ticket.issuer() === Malloc::id()) = _;
-                    let ours: @(raw.ticket.issuer() === <Counted as Allocator>::id()) =
+                    let from: @(snap!(raw.ticket).issuer() === Malloc::id()) = _;
+                    let ours: @(snap!(raw.ticket).issuer() === <Counted as Allocator>::id()) =
                         trans(from, sym(Counted::id_is()));
-                    let _sized: @(n === size && raw.bytes.align() >= align) = _;
+                    let _sized: @(n === size && snap!(raw.bytes).align() >= align) = _;
                     Some((a, n, raw, _))
                 },
             }
@@ -79,10 +79,10 @@ impl Allocator for Counted {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && snap!(raw.ticket).issuer() === Self::id()))
     {
-        let ours: @(raw.ticket.issuer() === <Counted as Allocator>::id()) = _;
-        let from: @(raw.ticket.issuer() === Malloc::id()) = trans(ours, Counted::id_is());
+        let ours: @(snap!(raw.ticket).issuer() === <Counted as Allocator>::id()) = _;
+        let from: @(snap!(raw.ticket).issuer() === Malloc::id()) = trans(ours, Counted::id_is());
         let mut malloc = Malloc {};
         record(1000);
         malloc.free(raw)
