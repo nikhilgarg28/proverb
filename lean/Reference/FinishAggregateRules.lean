@@ -164,4 +164,32 @@ theorem partialRead (x : String) (found : s.flow.lookup x = some ⟨ty,m,.opened
     Option.any_some,partialValue,Bool.and_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
   constructor <;> rfl
 
+theorem join (site : JoinState.Site) (edges : At (Flow T L))
+    (seen : arrivingShapes w s.flow edges = some arrivals) :
+    complete (sourceRules K) ⟨.join site edges,w,s⟩ ["join agreement","unavailable locals"] := by
+  change complete [valuesOpenJoin] _ _
+  simp only [complete,RuleSite.claims,List.filter_cons,List.map_cons,allRules,Bool.true_and,
+    valuesOpenJoin,seen,Option.isSome_some,Bool.true_or,↓reduceIte]
+  constructor <;> rfl
+
+theorem mismatch (site : JoinState.Site) (edges : At (Flow T L))
+    (refused : partialJoinMismatch refusedPartialJoin w s.flow edges = true) :
+    complete (sourceRules K) ⟨.join site edges,w,s⟩ ["join agreement"] := by
+  change complete [valuesOpenJoin] _ _
+  cases shapes : arrivingShapes w s.flow edges <;>
+    simp only [complete,RuleSite.claims,List.filter_cons,List.map_cons,allRules,Bool.true_and,
+      valuesOpenJoin,shapes,refused,Bool.or_true,↓reduceIte] <;> constructor <;> rfl
+
+theorem loopAndJoin (writes unavailable : List String) (way : Direction) :
+    complete (sourceRules K) ⟨.joinLocals writes unavailable,w,s⟩ ["listed roots"] ∧
+    complete (sourceRules K) ⟨.loop writes,w,s⟩ ["loop writes"] ∧
+    complete (sourceRules K) ⟨.transfer way,w,s⟩ ["loop target"] := by
+  exact ⟨⟨rfl,rfl⟩,⟨rfl,rfl⟩,⟨rfl,rfl⟩⟩
+
+-- Negative controls exercise the two independent failure modes.
+#guard !(decide (keys (RuleSite.claims allRules
+  (⟨.patternCount 1 2 false,{},[],true⟩ : TypeInput) [opsPatForms,opsPatForms])).Nodup)
+#guard !(RuleSite.covered "pattern count" (RuleSite.claims allRules
+  (⟨.patternCount 1 2 false,{},[],true⟩ : TypeInput) (typingRules.filter (·.id != "ops.pat.forms"))))
+
 end Reference.Shared.AggregateRules
