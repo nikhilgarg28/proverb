@@ -618,10 +618,14 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
   | .proveEq x f rhs =>
     let lhs := f.elim (Atom.localVar x) (Atom.field x)
-    typeCheck p {here with node := .expect (atomType w env lhs) (some (.int 32 false))} ["type agreement"]
+    let actual := atomType w env lhs
+    let ty := if actual == some Ty.word then Ty.word else Ty.int 32 false
+    typeCheck p {here with node := .expect actual (some ty)} ["type agreement"]
     match rhs with
-    | .literal n => typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
-    | .localVar y => typeCheck p {here with node := .expect (env.lookup y) (some (.int 32 false))} ["type agreement"]
+    | .literal n =>
+      let atom := if ty == Ty.word then Atom.num n 64 false true else .num n 32 false
+      typeCheck p {here with node := .atom atom} ["literal fits"]
+    | .localVar y => typeCheck p {here with node := .expect (env.lookup y) (some ty)} ["type agreement"]
     return .unit
   | .callValue f value => typeValueCall w p f (some (← typeAtom w env (p ++ ".argument") value))
   | .record t fs =>

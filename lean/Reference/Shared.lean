@@ -240,6 +240,8 @@ structure JoinSummary (T L : Type) where
   unavailable : List String
   moved : List String
   listed : List (Listed T) := []
+  params : List (String × L) := []
+  args : List (LArg T L) := []
   facts : List (String × Origin T)
   entry : Flow T L
 

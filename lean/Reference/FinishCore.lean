@@ -17,9 +17,9 @@ def JoinSummary.shaped (j : JoinSummary T L) : List (String × Content T L) :=
   j.entry.locals.filterMap fun (x,l) => if isPartial l.content then some (x,l.content) else none
 
 theorem checkSplit {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved [] (enterFlow K D S j.listed j.unavailable))
-    (body : Checks K D h J (enterFlow K D S j.listed j.unavailable) k)
-    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := [], base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
+    (entry : Enters K D S j.listed j.params j.unavailable j.moved [] (enterFlow K D S j.listed j.unavailable j.params))
+    (body : Checks K D h J (enterFlow K D S j.listed j.unavailable j.params) k)
+    (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
 private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
@@ -30,14 +30,14 @@ private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
 private def shapedEntry (K : Logic T L) (D : Decls T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
-  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped}
+  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped ++ j.params}
 
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
-    (entry : Enters K D S j.listed [] j.unavailable j.moved j.shaped (shapedEntry K D S j))
+    (entry : Enters K D S j.listed j.params j.unavailable j.moved j.shaped (shapedEntry K D S j))
     (body : Checks K D h J (shapedEntry K D S j) k)
     (rest : Checks K D h (("$join" ++ site,
       { listed := j.listed
-        params := []
+        params := j.params
         base := S
         unavailable := j.unavailable
         moved := j.moved
@@ -48,13 +48,13 @@ theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
 theorem checkCycle {site b k} {top exit : JoinSummary T L}
     (first : Arrives K D S {listed := top.listed, params := [], base := S, unavailable := []} [])
     (entered : Enters K D S top.listed [] [] [] [] (enterFlow K D S top.listed []))
-    (leaving : Enters K D S exit.listed [] exit.unavailable exit.moved []
-      (enterFlow K D S exit.listed exit.unavailable))
+    (leaving : Enters K D S exit.listed exit.params exit.unavailable exit.moved []
+      (enterFlow K D S exit.listed exit.unavailable exit.params))
     (body : Checks K D h
       (("$loop" ++ site,{listed := top.listed, params := [], base := S, unavailable := []}) ::
-       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := [], base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
+       ("$loop" ++ site ++ ".exit",{listed := exit.listed, params := exit.params, base := S, unavailable := exit.unavailable,moved := exit.moved}) :: J)
       (enterFlow K D S top.listed []) b)
-    (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable) k) :
+    (rest : Checks K D h J (enterFlow K D S exit.listed exit.unavailable exit.params) k) :
     Checks K D h J S (cycle site top exit b k) := .loop first entered leaving body rest
 
 theorem checkCycleNoExit {site b} {top : JoinSummary T L}
@@ -353,9 +353,9 @@ macro "callProof" : tactic => `(tactic| (
   · freshId
   · repeat' first | exact GivesOk.nil | (apply GivesOk.cons; freshId)))
 
-theorem enterAt {ls xs ms} {after : Flow T L}
-    (fresh : (ls.map Listed.var).Nodup)
-    (names : ∀ v ∈ ls.map Listed.var, S.fresh v)
+theorem enterAt {ls xs ms} {ps : List (String × L)} {after : Flow T L}
+    (fresh : (ls.map Listed.var ++ ps.map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ ps.map Prod.fst, S.fresh v)
     (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
       vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
         match xv.value with
@@ -365,10 +365,10 @@ theorem enterAt {ls xs ms} {after : Flow T L}
     (written : WritesAll K D S (ls.map fun v => (v.resolved,K.var v.var)) after)
     (logic : after.logic = S.logic)
     (ok : ∀ x ∈ xs, (Mergeable D S x ∨ x ∈ ms) ∧ x ∉ ls.map Listed.place)
-    (eq : enterFlow K D S ls xs = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K D S ls})
+    (eq : enterFlow K D S ls xs ps = {after with locals := unlisted [] xs after, logic := S.logic ++ listedTypes K D S ls ++ ps})
     (holds : after.holds = S.holds)
     (base : after = {S with locals := after.locals, logic := after.logic}) :
-    Enters K D S ls [] xs ms [] (enterFlow K D S ls xs) := by
+    Enters K D S ls ps xs ms [] (enterFlow K D S ls xs ps) := by
   refine ⟨listedTypes K D S ls,[],after,by simpa using fresh,by simpa using names,
     typed,written,logic,ok,by emptyMem,.nil,?_⟩
   rw [eq]
@@ -400,9 +400,9 @@ macro "enterProof" : tactic => `(tactic| (
       | exact ⟨Or.inl ⟨_,rfl,rfl,rfl,by emptyMem⟩, by decideCore⟩)
   all_goals rfl))
 
-private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
-    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst).Nodup)
-    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst, S.fresh v)
+private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after entry : Flow T L}
+    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
     (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
       vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
         match xv.value with
@@ -423,7 +423,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
         | some c => (e.1, {e.2 with content := c})
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
-       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ []
+       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ ps
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>
@@ -432,7 +432,7 @@ private theorem enterOwnedAt {ls xs ms shaped} {after entry : Flow T L}
        openParams := S.openParams
        closedVars := S.closedVars
        module := S.module}) :
-    Enters K D S ls [] xs ms shaped entry := by
+    Enters K D S ls ps xs ms shaped entry := by
   exact ⟨_,_,after,by simpa using fresh,by simpa using names,
     typed,written,logic,ok,partly,leaves,entered⟩
 
@@ -490,7 +490,8 @@ macro "arriveProof" : tactic => `(tactic| (
     | (apply ListedWhole.cons
        · borrowPlace
        · first | exact True.intro | rfl)
-  refine ⟨JumpArgsOk.nil, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl⟩
+  · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.eq⟩
@@ -559,9 +560,9 @@ elab "rhsProof" : tactic => withMainContext do
 
 -- These are the choices retained by the rule proofs. The other join
 -- fields record source arrivals and are absent from the Core statement.
-private def proofJoin (listed : List (Listed T)) (unavailable moved : List String)
+private def proofJoin (listed : List (Listed T)) (params : List (String × L)) (unavailable moved : List String)
     (entry : Flow T L) : JoinSummary T L :=
-  {incoming := [], unavailable, moved, listed, facts := [], entry}
+  {incoming := [], unavailable, moved, listed, params, facts := [], entry}
 
 -- Reduce closed constructor data without normalizing proof arguments or
 -- unfolding the next statement. The kernel checks every resulting cast.
@@ -586,11 +587,12 @@ private def joinForProof (summary state : Expr) (hasExit hasShape : Bool) : Meta
     let value ← instantiateMVars (← mkAppM name #[summary])
     normalizeCoreData value
   let listed ← field ``JoinSummary.listed
+  let params ← field ``JoinSummary.params
   let empty := mkApp (mkConst ``List.nil [.zero]) (mkConst ``String)
   let unavailable ← if hasExit then field ``JoinSummary.unavailable else pure empty
   let moved ← if hasExit then field ``JoinSummary.moved else pure empty
   let entry ← if hasShape then field ``JoinSummary.entry else pure state
-  mkAppM ``proofJoin #[listed,unavailable,moved,entry]
+  mkAppM ``proofJoin #[listed,params,unavailable,moved,entry]
 
 open Lean Meta in
 private def closedOperands (statement : Expr) (hasTail : Bool) : MetaM Expr := do

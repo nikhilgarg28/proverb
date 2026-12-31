@@ -213,7 +213,7 @@ def forkBody (site c : String) (l r : Body T L) : Build (Body T L) := do
   Build.act (coreAt site "core.check.case") (.case guard ("$arm" ++ site) [("true",none,l),("false",none,r)])
 
 def split (site : String) (j : JoinSummary T L) (arms k : Body T L) : Body T L :=
-  .join ("$join" ++ site) j.listed [] k arms
+  .join ("$join" ++ site) j.listed j.params k arms
 
 def indexTerm (K : Logic T L) (s : Flow T L) (site x : String) : Build T := do
   let .term t ← RuleSite.one .lower site "index model" ⟨.index x,s⟩ (lowerRules K)
@@ -234,7 +234,7 @@ def elementArgs (p x i j : String) (first second : T) : Build (List (Arg T L)) :
   return [left,right]
 
 def cycle (p : String) (head exit : JoinSummary T L) (b k : Body T L) : Body T L :=
-  .loop ("$loop" ++ p) head.listed [] [] exit.listed [] b k
+  .loop ("$loop" ++ p) head.listed [] [] exit.listed exit.params b k
 
 -- A breakless loop's exit requires False (core.check.absurd). Neither
 -- a synthetic result value nor an abort authority is needed.
@@ -252,7 +252,7 @@ def transferAt (K : Logic T L) (p : String) (head exit : JoinSummary T L) (q : S
   let label := "$loop" ++ p
   let (j,out) := match d with
     | .again => (head,Stmt.continue label [])
-    | .leave => (exit,Stmt.break label [])
+    | .leave => (exit,Stmt.break label exit.args)
   let some edge := j.incoming.lookup q | return ← .blocked n "loop edge"
   closeAt K q (← Build.act n out) edge.before.names edge.cleanup
 
@@ -479,7 +479,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     forkBody p c l r
   | .branch c j a b next => do
     let cleanup := fun tag => ((j.incoming.lookup tag).map Arrival.cleanup).getD []
-    let jump := Stmt.jump ("$join" ++ p) []
+    let jump := Stmt.jump ("$join" ++ p) j.args
     let l ← lowerWith K s h edge (p ++ ".yes") (← closeAt K p jump live (cleanup "true")) live a
     let r ← lowerWith K s h edge (p ++ ".no") (← closeAt K p jump live (cleanup "false")) live b
     let body ← lowerWith K s h edge (p ++ ".next") k live next
@@ -496,7 +496,7 @@ def lowerMatchArms (K : Logic T L) (s : Search T L) (h : Header)
   | (variant,binds,body)::rest => do
     let names := binds.getD [] ++ live
     let arm := p ++ "." ++ variant
-    let jump := Stmt.jump ("$join" ++ p) []
+    let jump := Stmt.jump ("$join" ++ p) ((summary.map JoinSummary.args).getD [])
     let cleanup := (summary.bind (fun j => j.incoming.lookup variant)).map Arrival.cleanup
     let ending ← match cleanup with
       | some cs => closeAt K arm jump names cs
@@ -512,6 +512,8 @@ def lower (K : Logic T L) (s : Search T L) (h : Header)
   lowerWith K s h edge p k (headerNames h)
 
 variable [DecidableEq L]
+
+variable [JoinOps T L]
 
 def assemble (K : Logic T L) (s : Search T L) (p : Input)
     (rules : SourceRules T L := sourceRules K) : Build (Body T L) := do

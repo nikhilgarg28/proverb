@@ -6,7 +6,7 @@ namespace Reference.Shared.Sample
 set_option maxHeartbeats 1200000
 set_option maxRecDepth 8000
 
-abbrev task (p : Input) := program logic search p
+abbrev task (p : Input) := program (logicFor p.world) search p
 
 def File : List Input → Prop
   | [] => True
@@ -112,7 +112,7 @@ theorem File.ready {p : Input} {ps : List Input} (h : File ps) (m : p ∈ ps) :
     · exact ih h.2 t
 
 theorem Case.derivation (c : Case) (m : p ∈ c.inputs) :
-    Pipeline logic search allRules p (task p).result :=
+    Pipeline (logicFor p.world) search allRules p (task p).result :=
   Work.derive (File.ready c.checked m) allRules
 
 theorem Case.traceKnockout (c : Case) (m : p ∈ c.inputs) (hit : tag ∈ (task p).used) :

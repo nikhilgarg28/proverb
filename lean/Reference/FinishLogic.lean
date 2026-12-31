@@ -14,6 +14,8 @@ inductive Term where
   | symmetry (proof : Term)
   | trans (first second : Term)
   | unfoldDef (name : String)
+  | project (proof : Term) (field : String)
+  | recordBase (name : String)
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
@@ -33,17 +35,29 @@ def Term.index : Term → Term
 
 inductive SortOf where
   | equal (x y : Term)
+  | arbitrary (ty : Ty) | unknown (ty : Ty)
   | definition (ty : Ty) (rhs : Term)
   | snap (ty : Ty) | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
   deriving DecidableEq
 
-def infer (ctx : List (String × SortOf)) : Term → Option SortOf
+def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option SortOf
   | .var x => (ctx.lookup x).map fun
-    | .definition ty _ => .snap ty
+    | .arbitrary ty | .unknown ty | .definition ty _ => .snap ty
     | ty => ty
   | .value (.int _ w s z) => some (.snap (.int w s z))
   | .value (.bool _) => some (.snap .bool)
   | .value _ => some (.snap .unit)
+  | .recordBase name => some (.snap (.record name))
+  | .field base f => do
+    let .snap (.record name) ← inferIn world ctx base | none
+    let owner ← world.records.lookup name
+    return .snap (← owner.fields.lookup f)
+  | .setField base _ _ => do
+    let .snap (.record name) ← inferIn world ctx base | none
+    return .snap (.record name)
+  | .project p f => do
+    let .equal a b ← inferIn world ctx p | none
+    return .equal (a.readField f) (b.readField f)
   | .unfoldDef x => do
     let .definition _ t ← ctx.lookup x | none
     return .equal (.var x) t
@@ -51,17 +65,19 @@ def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
   | .reflexivity t => some (.equal t t)
   | .symmetry p => do
-    match ← infer ctx p with
+    match ← inferIn world ctx p with
     | .ne i j => return .ne j i
     | .equal i j => return .equal j i
     | _ => none
   | .trans p q => do
-    let .equal a b ← infer ctx p | none
-    match ← infer ctx q with
+    let .equal a b ← inferIn world ctx p | none
+    match ← inferIn world ctx q with
     | .equal c d => if b = c then some (.equal a d) else none
     | .lt c d => if b.index = c then some (.lt a.index d) else none
     | _ => none
   | _ => none
+
+abbrev infer := inferIn {}
 
 def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
   (ctx.find? fun p => decide (p.2 = q)).map (fun p => .var p.1)
@@ -101,7 +117,7 @@ def assigned (env : Env) (key : Key) (ty : Ty) : Eval (Ty × Nat) := do
 
 def value (w : World) (ctx : Ctx) (env : Env) : Term → Eval (Ty × Nat)
   | .var x => match ctx.lookup x with
-    | some (.snap ty) | some (.definition ty _) => assigned env (.var x) ty
+    | some (.snap ty) | some (.arbitrary ty) | some (.definition ty _) => assigned env (.var x) ty
     | _ => .error none
   | .numeral n => .ok (Ty.word,n)
   | .value (.int (.ofNat n) bits s z) =>
@@ -126,7 +142,7 @@ def scalar (w : World) (ctx : Ctx) (env : Env) (t : Term) : Eval Nat := do
   | _ => throw none
 
 def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
-  | .snap _ => .ok true
+  | .snap _ | .arbitrary _ => .ok true
   | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
   | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
   | .lt a b => do return decide ((← scalar w ctx env a) < (← scalar w ctx env b))
@@ -134,7 +150,7 @@ def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
     if tag != "true" && tag != "false" then throw none
     let (.bool,b) ← value w ctx env t | throw none
     return b == (if tag == "true" then 1 else 0)
-  | .definition .. | .unavailable => .error none
+  | .definition .. | .unknown _ | .unavailable => .error none
 
 def constraint (entry : String × SortOf) : SortOf :=
   match entry.2 with
@@ -144,7 +160,7 @@ def constraint (entry : String × SortOf) : SortOf :=
 def satisfies (w : World) (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
   ctx.allM fun entry =>
     match entry.2, env.lookup (.var entry.1) with
-    | .snap ty, some n => .ok (fits ty n)
+    | .snap ty, some n | .arbitrary ty, some n => .ok (fits ty n)
     | _, _ => holds w ctx env (constraint entry)
 
 def check (w : World) (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
@@ -200,7 +216,12 @@ def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := 
       | .definition .. => Term.unfoldDef entry.1
       | _ => Term.var entry.1
     match Counter.constraint entry with
-    | .equal a b => [(a,b,proof), (b,a,Term.symmetry proof)]
+    | .equal a b =>
+      let fields := [x,y].filterMap fun t => match t with
+        | .field _ f => some f
+        | _ => none
+      let pairs := (a,b,proof) :: fields.map fun f => (a.readField f,b.readField f,Term.project proof f)
+      pairs.flatMap fun (l,r,p) => [(l,r,p),(r,l,Term.symmetry p)]
     | _ => []
   let mut reached := [(x,Term.reflexivity x)]
   for _ in [:ctx.length] do
@@ -249,14 +270,61 @@ def snapTy : CTy Term SortOf → Ty
   | .array t (.lit n) => .array (snapTy t) n
   | _ => .unit
 
-def logic : Logic Term SortOf where
+-- Traverse supported data constructors. A variable may expand to a
+-- definition, so the number of declarations bounds the expansion depth.
+def Term.mapVars (resolve : String → Option Term) : Term → Option Term
+  | .var x => resolve x
+  | .field t f => (t.mapVars resolve).map (Term.readField f)
+  | .setField t f v => do return .setField (← t.mapVars resolve) f (← v.mapVars resolve)
+  | .elem t i => do return .elem (← t.mapVars resolve) (← i.mapVars resolve)
+  | .write t i v => do return .write (← t.mapVars resolve) (← i.mapVars resolve) (← v.mapVars resolve)
+  | t@(.recordBase _) | t@(.value _) | t@(.numeral _) => some t
+  | _ => none
+
+def expand (keep : String → Bool) (ctx : Counter.Ctx) : Nat → Term → Option Term
+  | 0, _ => none
+  | fuel+1, t => t.mapVars fun x =>
+    if keep x then some (.var x) else
+    match ctx.lookup x with
+    | some (.definition _ rhs) => expand keep ctx fuel rhs
+    | _ => none
+
+instance : JoinOps Term SortOf where
+  scope base edge t :=
+    let visible := fun x => (base.lookup x).isSome
+    let keep := fun x => match edge.lookup x with
+      | none | some (.unknown _) => false
+      | some (.arbitrary _) => true
+      | some _ => visible x
+    match expand keep edge (edge.length+1) t with
+    | none => .unknown
+    | some u =>
+      match u.mapVars (fun x => if visible x then some (.var x) else none) with
+      | some v => .known v
+      | none => .arbitrary
+  inferable w ctx t := match inferIn w ctx t with | some (.snap _) => true | _ => false
+  refl := Term.reflexivity
+  arbitrary := fun | .snap ty => .arbitrary ty | a => a
+  unknown := fun | .snap ty => .unknown ty | _ => .unavailable
+
+def sameValue (ctx : Counter.Ctx) (a b : Term) : Bool :=
+  let norm := expand (fun x => match ctx.lookup x with
+    | some (.definition ..) => false
+    | _ => true) ctx (ctx.length+1)
+  decide (a = b) || match norm a, norm b with
+    | some x, some y => decide (x = y)
+    | _, _ => false
+
+def logicFor (w : World) : Logic Term SortOf where
   var := .var
-  hasType ctx t A := infer ctx t = some A
+  same ctx a b := sameValue ctx a b = true
+  hasType ctx t A := inferIn w ctx t = some A
   snap t := .snap (snapTy t)
   eqAt _ x y := some (.equal x y)
   subst σ A := match A with
-    | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
-    | .equal (.var x) y => .equal ((σ.terms.lookup x).getD (.var x)) y
+    | .equal a b =>
+      let sub := fun t => (Term.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x))) t).getD t
+      .equal (sub a) (sub b)
     | other => other
   substTm _ t := t
   mentionsFinal _ := false
@@ -283,7 +351,9 @@ def logic : Logic Term SortOf where
   elem _ t i _ := .elem t i
   range _ _ _ _ _ := .opaque
   indexFits _ _ := .opaque
-  struct _ fields := fields.foldl (fun base (name,v) => .setField base name v) .opaque
+  struct ty fields :=
+    let start := match ty with | .named name .. => Term.recordBase name | _ => .opaque
+    fields.foldl (fun base (name,v) => .setField base name v) start
   variant _ _ _ := .opaque
   tuple _ _ := .opaque
   array _ _ := .opaque
@@ -300,6 +370,8 @@ def logic : Logic Term SortOf where
   ne := .ne
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
+
+abbrev logic := logicFor {}
 
 private theorem lookup_visible (hidden : List String) (ctx : List (String × SortOf)) (x : String)
     (found : (ctx.filter fun (name,_) => name ∉ hidden).lookup x = some ty) :
@@ -322,12 +394,12 @@ private theorem lookup_visible (hidden : List String) (ctx : List (String × Sor
       · simpa [List.lookup_cons,differs] using ih (by simpa [excluded] using found)
       · simpa [List.lookup_cons,differs] using ih (by simpa [excluded,List.lookup_cons,differs] using found)
 
-private theorem infer_visible (hidden : List String) (ctx : List (String × SortOf)) (proof : Term)
-    (found : infer (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
-    infer ctx proof = some ty := by
+private theorem infer_visible (w : World) (hidden : List String) (ctx : List (String × SortOf)) (proof : Term)
+    (found : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
+    inferIn w ctx proof = some ty := by
   induction proof generalizing ty with
   | var x =>
-    unfold infer at found ⊢
+    unfold inferIn at found ⊢
     cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
     | none => rw [hv] at found; cases found
     | some kind =>
@@ -336,7 +408,7 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
       exact found
   | value c => cases c <;> exact found
   | unfoldDef x =>
-    unfold infer at found ⊢
+    unfold inferIn at found ⊢
     cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
     | none => rw [hv] at found; cases found
     | some kind =>
@@ -346,9 +418,10 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
   | boundProof i n => exact found
   | apartProof i j => exact found
   | reflexivity t => exact found
-  | symmetry prior ih =>
-    unfold infer at found ⊢
-    cases premise : infer (ctx.filter fun (name,_) => name ∉ hidden) prior with
+  | recordBase _ => exact found
+  | field prior _ ih | project prior _ ih | setField prior _ _ ih _ | symmetry prior ih =>
+    unfold inferIn at found ⊢
+    cases premise : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) prior with
     | none =>
       rw [premise] at found
       cases found
@@ -357,13 +430,13 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
       rw [ih premise]
       exact found
   | trans p q ihp ihq =>
-    unfold infer at found ⊢
-    cases hp : infer (ctx.filter fun (name,_) => name ∉ hidden) p with
+    unfold inferIn at found ⊢
+    cases hp : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) p with
     | none => rw [hp] at found; cases found
     | some a =>
       rw [hp] at found
       rw [ihp hp]
-      cases hq : infer (ctx.filter fun (name,_) => name ∉ hidden) q with
+      cases hq : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) q with
       | none =>
         rw [hq] at found
         cases a <;> cases found
@@ -373,26 +446,28 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
         exact found
   | _ => cases found
 
-theorem fragmentLogicLaws : LogicLaws logic := by
+theorem worldLogicLaws (w : World) : LogicLaws (logicFor w) := by
   refine ⟨fun _ _ => rfl,?_,?_⟩
   · intro σ ty
     induction ty using Ty.rec (motive_2 := fun ts =>
-      CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ) (Ty.coreFields ts)
+      CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ) (Ty.coreFields ts)
         = Ty.coreFields ts) with
     | array elem n ih =>
-      change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
+      change CTy.array ((logicFor w).substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
       rw [ih]
     | tuple ts ih =>
-      change CTy.tuple (CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+      change CTy.tuple (CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ)
         (Ty.coreFields ts)) = CTy.tuple (Ty.coreFields ts)
       rw [ih]
     | cons t ts elem rest =>
-      change logic.substTy σ t.core ::
-        CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+      change (logicFor w).substTy σ t.core ::
+        CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ)
           (Ty.coreFields ts) = t.core :: Ty.coreFields ts
       rw [elem, rest]
     | _ => rfl
-  · exact fun hidden ctx proof _ => infer_visible hidden ctx proof
+  · exact fun hidden ctx proof _ => infer_visible w hidden ctx proof
+
+theorem fragmentLogicLaws : LogicLaws logic := worldLogicLaws {}
 
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
@@ -400,11 +475,11 @@ def oracle (w : World) : Oracle Term SortOf where
   memberBounds _ _ := true
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
-  proofType _ := fun | .snap _ | .definition .. => false | _ => true
-  hasType ctx t A := decide (infer ctx t = some A)
+  proofType _ := fun | .snap _ | .definition .. | .arbitrary _ | .unknown _ => false | _ => true
+  hasType ctx t A := decide (inferIn w ctx t = some A)
   conv _ _ a b := decide (a = b)
   convTy _ _ a b := a == b
-  same _ a b := decide (a = b)
+  same := sameValue
   implements _ _ := false
   proves _ _ _ _ := false
   copy := w.copies
@@ -420,12 +495,13 @@ def oracle (w : World) : Oracle Term SortOf where
 def checkedCore (p : Input) (task : Work (Body Term SortOf)) : Status := Id.run do
   match task.result with
   | .accept body =>
-    match checkFn logic (declarations logic p.world) (oracle p.world) (p.header.sig logic) body with
+    let K := logicFor p.world
+    match checkFn K (declarations K p.world) (oracle p.world) (p.header.sig K) body with
     | .ok _ => return none
     | .error e => return some (.modelError s!"Core at {e.path}: {e}")
   | out => return status out
 
-def checkedStatus (p : Input) : Status := checkedCore p (program logic search p)
+def checkedStatus (p : Input) : Status := checkedCore p (program (logicFor p.world) search p)
 
 def verdict (ps : List Input) : Status := ps.findSome? checkedStatus
 

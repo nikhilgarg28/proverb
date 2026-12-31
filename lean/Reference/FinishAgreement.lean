@@ -157,7 +157,7 @@ theorem Related.hasType (K : Logic T L) (laws : LogicLaws K)
 
 /-- An accepted bare value use has the same effect in Core. In the move
 case both states mark the same root unavailable. -/
-theorem Related.selectLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+theorem Related.selectLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p x : String) (ty : Ty)
     (localHere : source.flow.lookup x = some ⟨ty.core,m,.whole value⟩)
@@ -184,7 +184,7 @@ private theorem takeExtended [DecidableEq T] (s : State T L) (entry : Local T L)
 
 /-- An operand is evaluated with the destination slot already in scope
 in Core. Its selection and state edit agree with the unframed source. -/
-theorem Related.framedLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+theorem Related.framedLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p x tmp : String) (ty dest : Ty)
     (localHere : source.flow.lookup x = some ⟨ty.core,m,.whole value⟩)
@@ -359,10 +359,10 @@ theorem StraightState.restrict {source : Context T L}
     (subset : later ⊆ reserved) : StraightState types names source core live later :=
   {state with available := fun x mem => state.available x (subset mem)}
 
-theorem StraightState.addLocal {source : Context T L} {literals : List T} {core : State T L}
+theorem StraightState.addLocal {source : Context T L} {core : State T L}
     (state : StraightState types names source core live reserved)
     (fresh : core.fresh y) (entry : Local T L) (entryType : entry.ty = ty.core) :
-    StraightState ((x,ty)::types) ((x,y)::names) {source with literals, flow := source.flow.addLocal y entry}
+    StraightState ((x,ty)::types) ((x,y)::names) {source with flow := source.flow.addLocal y entry}
       (core.addLocal y entry) (y::live) reserved := by
   have sourceFresh : source.flow.fresh y := fun mem => fresh (state.related.visibleNames mem)
   have rel := state.related.addLocal fresh x entry
@@ -1034,7 +1034,7 @@ theorem Related.ignoredCallFreshStep [DecidableEq T] (K : Logic T L) (laws : Log
     noHoldsBefore noHoldsAfter noKnown noPayloads
   exact ⟨ghost,disjoint.2.1,disjoint.2.2,continued,fun _ _ rest => step _ _ _ rest⟩
 
-theorem Related.acceptedIgnoredCall [DecidableEq T] [DecidableEq L]
+theorem Related.acceptedIgnoredCall [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p f x param tmp : String) (argument : Ty)
@@ -1353,7 +1353,7 @@ private theorem PrimitiveLiteral.correct {T L : Type}
   | bool => exact .bool
   | int => exact CoreStage.literalRange _ _ _ (number_fits typing)
 
-theorem PrimitiveLiteral.selected [DecidableEq T] [DecidableEq L] (K : Logic T L)
+theorem PrimitiveLiteral.selected [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (literal : PrimitiveLiteral atom primitive constant)
     (accepted : Build.Yields (select K (sourceRules K) w s p atom) picked) :
     picked = ⟨primitive.core,.const constant,K.const constant,s.flow,none⟩ := by
@@ -1496,7 +1496,7 @@ private theorem typedLocal (accepted : Build.Yields (typeAtom w env p (.localVar
       rfl rfl (by simp [valuesPlace,atomType,localType])
     exact selected.symm.trans found
 
-private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
+private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World) (result : Ty)
     (fragment : LiteralBindings w result tree)
     (typed : Build.Yields (tree.fold (typeNode implicit w result) p types) ())
@@ -1639,7 +1639,7 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
 
 /-- Agreement for literal bindings and unit calls ending in a literal or
 local return. Candidate names, including a saved return slot, are free. -/
-theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
+theorem literalBindingsAgreement [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World) (raw : Tree)
     (fragment : LiteralBindings w result typedTree)
     (typing : TypingStage.Valid ⟨w,{params := [],result},raw⟩ typedTree)
@@ -1655,7 +1655,7 @@ theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
     (by intro _ impossible; cases impossible)
 
 /-- The one-return case of the literal binding agreement theorem. -/
-theorem literalAgreement [DecidableEq T] [DecidableEq L] (K : Logic T L)
+theorem literalAgreement [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (laws : LogicLaws K) (w : World) (raw : Tree) (literal : PrimitiveLiteral atom primitive constant)
     (typing : TypingStage.Valid ⟨w,{params := [], result := primitive},raw⟩ (.ret atom))
     (source : SourceStage.Valid K ⟨w,{params := [], result := primitive},.ret atom⟩ plan)

@@ -491,6 +491,29 @@ def joined_bound(rng, loop, contract):
             f"let mut xs = xs; let mut i = {initial}usize; {branch} set(&mut xs[i], 1); }}\n")
 
 
+def nested_join(rng, shape):
+    initial = rng.randrange(12)
+    if shape == "record":
+        other = rng.choice([initial, initial + 1])
+        return ("struct N { x: u32, y: u32 }\n"
+                "fn f(n: N, c: bool, v: u32) { let mut n = n; "
+                f"if c {{ n = N {{ x: v, y: {initial} }}; }} "
+                f"else {{ n = N {{ x: v, y: {other} }}; }} prove!(n.x === v); }}\n")
+    bound = shape.endswith("_bound")
+    length = rng.randint(2, 9)
+    rhs = "k" if bound else rng.choice(["k", str(rng.randrange(12))])
+    assign = f"x = {rhs};"
+    inner = f"if d {{ {assign} }} else {{ {assign} }}"
+    body = (f"loop {{ {inner} if c {{ break; }} }}" if shape.startswith("loop") else
+            f"if c {{ {inner} }} else {{ {assign} }}")
+    if bound:
+        return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+                f"fn f(xs: [u32; {length}], c: bool, d: bool, k: usize) needs(@(k < {length})) {{ "
+                f"let mut xs = xs; let mut x = {initial}usize; {body} set(&mut xs[x], 1); }}\n")
+    return (f"fn f(c: bool, d: bool, k: u32) {{ let mut x = {initial}u32; "
+            f"{body} prove!(x === {rhs}); }}\n")
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
@@ -523,6 +546,10 @@ def generate(seed, count):
     for index in (30, 31, 62, 63):
         if index < count:
             cases[index] = joined_bound(bounds, loop=index % 2, contract=index >= 62)
+    shapes = ("branch_eq", "loop_eq", "branch_bound", "loop_bound", "record")
+    for index, shape in enumerate(shapes, 64):
+        if index < count:
+            cases[index] = nested_join(bounds, shape)
     return cases
 
 

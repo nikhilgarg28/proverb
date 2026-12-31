@@ -130,7 +130,31 @@ witness bound_if from fixture% "finish/borrows/bound_if.prvb" expect none
 witness bound_loop from fixture% "finish/borrows/bound_loop.prvb" expect none
 witness bound_outer from fixture% "finish/borrows/bound_outer.prvb" expect none
 witness usize_need from fixture% "finish/borrows/usize_need.prvb" expect none
-def borrowCases := [usize_need,bound_outer,bound_loop,bound_if,join_head,join_exits,join_temporary,join_distinct,join_outer_fact,join_restore,join_outer,
+witness nested_nest from fixture% "finish/borrows/nested_nest.prvb" expect none
+witness nested_nestl from fixture% "finish/borrows/nested_nestl.prvb" expect none
+witness nested_lif from fixture% "finish/borrows/nested_lif.prvb" expect none
+witness nested_lnest from fixture% "finish/borrows/nested_lnest.prvb" expect none
+witness nested_ret2 from fixture% "finish/borrows/nested_ret2.prvb" expect none
+witness nested_w11 from fixture% "finish/borrows/nested_w11.prvb" expect none
+witness nested_bnest from fixture% "finish/borrows/nested_bnest.prvb" expect none
+witness nested_w12 from fixture% "finish/borrows/nested_w12.prvb" expect (some (.reject "logic.prove"))
+witness nested_w13 from fixture% "finish/borrows/nested_w13.prvb" expect (some (.reject "logic.prove"))
+witness nested_oself from fixture% "finish/borrows/nested_oself.prvb" expect none
+witness nested_whole2 from fixture% "finish/borrows/nested_whole2.prvb" expect none
+witness nested_w2 from fixture% "finish/borrows/nested_w2.prvb" expect none
+witness nested_whole from fixture% "finish/borrows/nested_whole.prvb" expect none
+witness nested_wmix from fixture% "finish/borrows/nested_wmix.prvb" expect none
+witness nested_w6 from fixture% "finish/borrows/nested_w6.prvb" expect none
+witness nested_usj from fixture% "finish/borrows/nested_usj.prvb" expect none
+witness nested_w7 from fixture% "finish/borrows/nested_w7.prvb" expect (some (.reject "logic.prove"))
+witness nested_opaque from fixture% "finish/nested_opaque.prvb" expect (some (.gap "equality search"))
+
+def borrowCases := [nested_opaque,
+  nested_nest,nested_nestl,nested_lif,nested_lnest,nested_ret2,
+  nested_w11,nested_bnest,nested_w12,nested_w13,nested_oself,
+  nested_whole2,nested_w2,nested_whole,nested_wmix,nested_w6,
+  nested_usj,nested_w7,
+  usize_need,bound_outer,bound_loop,bound_if,join_head,join_exits,join_temporary,join_distinct,join_outer_fact,join_restore,join_outer,
   if_put,if_same,usize_oob_block2,usize_lp_idx,usize_knownbad,usize_known2,usize_known,
   loop_return,keep_three,put_keep,put_twice,missing_pair,late_use,
   index_three_literals,index_three,index_mixed,index_nested_write,

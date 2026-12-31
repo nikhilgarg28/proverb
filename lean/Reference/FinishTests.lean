@@ -78,7 +78,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
   let w := task p
   tags.all fun id =>
     let enabled := withoutRule id
-    let r := (programWith logic search enabled p).replay enabled
+    let r := (programWith (logicFor p.world) search enabled p).replay enabled
     if id ∈ w.used then
       match r with
       | .unspecified n (.disabled why) => n.rule == id && why == id

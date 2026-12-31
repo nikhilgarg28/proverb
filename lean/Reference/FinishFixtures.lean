@@ -210,7 +210,8 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       discard (eat ";")
       return .matchPlace pat root arm (← block result outer)
     set (first :: (← get))
-    let arms ← commaList "}" do
+    let mut arms := []
+    while !(← eat "}") do
       let ty ← pop
       want ":"; want ":"
       let variant ← pop
@@ -218,9 +219,10 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
         commaList ")" (do let b ← pop; pure (if b == "_" then none else some b))
       else pure []
       want "="; want ">"; want "{"
-      return (⟨ty,variant,positions⟩,← block result false)
+      arms := (⟨ty,variant,positions⟩,← block result false) :: arms
+      discard (eat ",")
     discard (eat ";")
-    return .matchEnum root arms (← block result outer)
+    return .matchEnum root arms.reverse (← block result outer)
   if ← eat "let" then
     let mutable ← eat "mut"
     let x ← pop

@@ -26,7 +26,7 @@ theorem typing_valid (accepted : Build.Yields (typing p) typed) : Valid p typed.
 end TypingStage
 
 namespace SourceStage
-variable [DecidableEq T] [DecidableEq L]
+variable [DecidableEq T] [DecidableEq L] [JoinOps T L]
 
 /-- The candidate chooses binders. The operand, edit and cleanup commitments
 are the results of the source sites, including their registered checks. -/
@@ -45,7 +45,6 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
         ({s with
           flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}
-          literals := v.recordLiteral s.literals
           writes := (a.rename (TypingCandidate.name names)).written ++ s.writes}) next plan →
       BodyValid K rules w p names s (.bind x a next) (v.wrap (.bind y v.ty v.op plan))
   | call : Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
@@ -260,7 +259,7 @@ private theorem bareAnswers (K : Logic T L) (w : World) (s : Context T L) (x : S
   exact ⟨RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice]),
     RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice])⟩
 
-theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
+theorem selectedLocal [JoinOps T L] (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
     (localHere : s.flow.lookup x = some ⟨ty.core,m,.whole y⟩)
     (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
     (w.copies (ty.core : CTy T L) = true ∧
@@ -335,7 +334,7 @@ private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
 
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
-theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
+theorem copiedFieldSelection [JoinOps T L] (K : Logic T L) (laws : LogicLaws K) (w : World)
     (s : Context T L) (p x f : String) (ty : Ty)
     (root : s.flow.lookup x = some ⟨rootTy,m,.whole value⟩)
     (fields : w.fields rootTy = some table) (fieldTy : table.lookup f = some ty.core)
@@ -560,7 +559,7 @@ private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : St
   · exact .unpack straight
   · exact .prepare straight
 
-private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+private theorem straight_body [JoinOps T L] [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.BodyValid K rules w p names flow tree plan) : Straight plan := by
   induction valid with
   | finish => exact .done
@@ -572,7 +571,7 @@ private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
   | bindCall _ _ _ _ ih => exact .bindCall ih
   | elements _ _ ih => exact .elements ih
 
-theorem straight_source [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+theorem straight_source [JoinOps T L] [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.Valid K input plan) : Straight plan := straight_body valid
 
 def terminalWithoutIndexed : Plan T L → Prop
@@ -587,7 +586,7 @@ private theorem terminalWrap (v : Selected T L) (h : terminalWithoutIndexed rest
   unfold Selected.wrap
   split <;> exact h
 
-theorem terminal_body [DecidableEq L] {K : Logic T L}
+theorem terminal_body [JoinOps T L] [DecidableEq L] {K : Logic T L}
     (source : SourceStage.BodyValid K rules w p names flow tree plan)
     (scope : SourceStage.Straight false tree) : terminalWithoutIndexed plan := by
   induction source with
