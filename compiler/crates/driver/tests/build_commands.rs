@@ -564,9 +564,9 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     assert!(t["emit"].is_null());
     assert!(t["artifact"].is_null());
     assert!(!w.0.join("target").exists());
-    for artifact in ["c", "header"] {
+    for (artifact, output) in [("c", "lib.c"), ("c", "lib-c"), ("header", "header")] {
         success(
-            w.command(&["build", "main.prvb", "--emit", artifact, "-o", artifact])
+            w.command(&["build", "main.prvb", "--emit", artifact, "-o", output])
                 .env("CC", "/no/such/compiler")
                 .output()
                 .unwrap(),
@@ -574,8 +574,14 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     }
     let header = fs::read_to_string(w.0.join("header")).unwrap();
     assert!(header.contains("answer"));
-    let source = fs::read_to_string(w.0.join("c")).unwrap();
+    let source = fs::read_to_string(w.0.join("lib.c")).unwrap();
     assert!(!source.contains("int main("));
+    for source in fs::read_dir(w.0.join("lib-c")).unwrap() {
+        let path = source.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "c") {
+            assert!(!fs::read_to_string(path).unwrap().contains("int main("));
+        }
+    }
     for backend in backends() {
         success(w.run(&[
             "build",
