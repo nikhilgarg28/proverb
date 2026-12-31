@@ -13,6 +13,7 @@ use std::perm::Fungible;
 use std::sync::latched::Latched;
 use std::sync::housing::value_at;
 use std::sync::latching::{Full, value_of, value_of_mut};
+use std::thread::Suspend;
 
 pub trait Key: ?Send {
     fn turn(&self) -> (t: &Turn);
@@ -38,6 +39,28 @@ impl Key for Local {
     fn turn_mut(&mut self) -> (t: &mut Turn) {
         &mut self.turn
     }
+}
+
+// Trial: the compiler's entry can't build the changed `Suspend` yet.
+pub fn trial_suspend() -> Suspend {
+    Suspend { _stays: OneThread {}, turn: trial_turn() }
+}
+
+impl Key for Suspend {
+    fn turn(&self) -> (t: &Turn) {
+        &self.turn
+    }
+
+    fn turn_mut(&mut self) -> (t: &mut Turn) {
+        &mut self.turn
+    }
+}
+
+// Trial: the "key" of a cell without one. It is no `Key`, so there is no
+// borrow, and the cell stays on its thread.
+#[derive(Phantom)]
+pub struct Free {
+    _stays: OneThread,
 }
 
 #[derive(Logical, Copy)]
@@ -122,7 +145,7 @@ fn trial_right<K: ?Send + ?Discard, T: ?Discard>() -> (a: Loc, r: Kept<K, T, a>)
 trusted "Trial: a cell lies where its id says"
 fn trial_at<T: ?Discard, l: Loc, a: Loc>() -> (s: Snap<Full<T>>, ok: @(l === value_at<T>(a)));
 
-fn spot<K: ?Send + ?Discard, T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
+fn spot<K: ?Send + ?Discard , T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
     let (k, alive) = trial_alive();
     let r = lend_shared<k, T>(&c.value) # (&alive);
     let p = r.address();
@@ -131,16 +154,6 @@ fn spot<K: ?Send + ?Discard, T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
 }
 
 impl<K: ?Send + ?Discard + Fungible + Key, T: ?Discard> RefCell<K, T> {
-    pub fn new(value: T) -> RefCell<K, T> {
-        let (a, right) = trial_right<K, T>();
-        RefCell { value, a, right }
-    }
-
-    pub fn into_inner(self) -> T {
-        let RefCell { value, a: _, right: _ } = self;
-        value
-    }
-
     pub fn borrow(&self) -> (place: &T) needs(key: &K) {
         let p = spot<K, T>(&self);
         let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
@@ -154,5 +167,63 @@ impl<K: ?Send + ?Discard + Fungible + Key, T: ?Discard> RefCell<K, T> {
             p,
             &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut key.turn_mut(), s),
         )
+    }
+}
+
+// Trial: what one step on a cell asks for. A cell without a key asks for
+// nothing, and has no `borrow`.
+pub trait Access: ?Send {
+    type Right: Fungible + ?Send;
+}
+
+impl Access for Free {
+    type Right = ();
+}
+
+impl Access for Suspend {
+    type Right = Suspend;
+}
+
+impl<g: GroupId> Access for Group<g> {
+    type Right = Group<g>;
+}
+
+impl<K: ?Send + ?Discard + Access, T: ?Discard> RefCell<K, T> {
+    pub fn new(value: T) -> RefCell<K, T> {
+        let (a, right) = trial_right<K, T>();
+        RefCell { value, a, right }
+    }
+
+    pub fn into_inner(self) -> T {
+        let RefCell { value, a: _, right: _ } = self;
+        value
+    }
+
+    pub fn replace(&self, value: T) -> T needs(key: &mut <K as Access>::Right) {
+        let mut turn = trial_turn();
+        let p = spot<K, T>(&self);
+        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
+        std::mem::replace(
+            &mut value_of_mut<T, { self.a }>(
+                p,
+                &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut turn, s),
+            ),
+            value,
+        )
+    }
+}
+
+impl<K: ?Send + ?Discard + Access, T> RefCell<K, T> {
+    pub fn set(&self, value: T) needs(key: &mut <K as Access>::Right) {
+        let _old = self.replace(value);
+    }
+}
+
+impl<K: ?Send + ?Discard + Access, T: Copy> RefCell<K, T> {
+    pub fn get(&self) -> T needs(key: &<K as Access>::Right) {
+        let turn = trial_turn();
+        let p = spot<K, T>(&self);
+        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
+        value_of<T, { self.a }>(p, &trial_opened<Latched, Loc, Full<T>, { self.a }>(&turn, s))
     }
 }
