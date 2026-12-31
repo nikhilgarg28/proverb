@@ -61,7 +61,7 @@ pub struct Made {
     pub link_arguments: Vec<String>,
     /// The same C functions for a program in memory.
     pub library: Option<Library>,
-    folder: PathBuf,
+    pub folder: PathBuf,
     /// The modules of its root, one for each Rust crate, and its other names.
     modules: Vec<String>,
     items: Vec<String>,
@@ -268,6 +268,32 @@ impl Bridge {
         let _ = fs::remove_file(&shown);
         self.ask(&used)?;
         fs::read_to_string(&shown).map_err(|error| Failure::io(&shown, error))
+    }
+
+    /// A line for each Rust crate that a package lists.
+    pub fn status(&self) -> Result<String> {
+        let used = Used {
+            count: self.crates.listed.keys().cloned().collect(),
+            ..Used::default()
+        };
+        self.name(&used)?;
+        let counts = self.folder.join("counts.txt");
+        let _ = fs::remove_file(&counts);
+        self.ask(&used)?;
+        let counts = fs::read_to_string(&counts).map_err(|error| Failure::io(&counts, error))?;
+        let mut out = String::new();
+        for line in counts.lines() {
+            let mut parts = line.split('\t');
+            let mut next = || parts.next().unwrap_or_default();
+            let (name, cross, all, generic) = (next(), next(), next(), next());
+            let version = self.crates.listed.get(name).map_or("", |c| &c.version);
+            write!(out, "{name} {version}: {cross} of {all} functions cross").unwrap();
+            if generic != "0" {
+                write!(out, "; generic types that need a named instance: {generic}").unwrap();
+            }
+            out.push('\n');
+        }
+        Ok(out)
     }
 
     fn ask(&self, used: &Used) -> Result<()> {
@@ -560,6 +586,8 @@ struct Used {
     any: bool,
     /// What `proverb bridge show` asks for.
     show: Option<String>,
+    /// The crates that `proverb bridge status` counts the functions of.
+    count: Vec<String>,
 }
 
 impl Used {
@@ -579,6 +607,9 @@ impl Used {
         }
         if let Some(path) = &self.show {
             writeln!(out, "show {path}").unwrap();
+        }
+        for name in &self.count {
+            writeln!(out, "count {name}").unwrap();
         }
         out
     }

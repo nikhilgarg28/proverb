@@ -53,6 +53,7 @@ usage: proverb <command>
   cargo tree / update               Cargo's own commands, for the Rust crates of a package
   bridge show <path>                the Proverb signatures of a Rust crate, module or item, such
                                      as regex::Regex, and why something has none
+  bridge status / generate          how much of each Rust crate crosses; make the bridge by itself
   std build                         check and store the standard library for this compiler ahead of use
   build / check / run               compile, check through core, or build and execute; use --help
                                      aliases: b / c / r

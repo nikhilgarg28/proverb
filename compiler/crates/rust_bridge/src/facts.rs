@@ -103,14 +103,18 @@ pub struct Facts {
 /// `maybe a::b`, one that may be no Rust item; `call find`, a name after `.` or
 /// `::`; `tokio reqwest`, a crate that uses Tokio; and `runtime tokio`, the name of
 /// Tokio itself. With `show regex`, the bridge is for a person who asks what the
-/// crate, module or item has: every method counts as called.
-#[derive(Default)]
+/// crate, module or item has: every method counts as called. `count regex` asks how
+/// much of a whole crate crosses.
+#[derive(Clone, Default)]
 pub struct Used {
     paths: Vec<(Vec<String>, bool)>,
     called: BTreeSet<String>,
     tokio: BTreeSet<String>,
     runtime: String,
     show: Option<Vec<String>>,
+    pub count: Vec<String>,
+    /// With `show`: the modules inside too, each item once.
+    deep: bool,
 }
 
 impl Used {
@@ -123,12 +127,22 @@ impl Used {
                     .push((name.split("::").map(String::from).collect(), what == "use")),
                 "call" => drop(used.called.insert(name.into())),
                 "show" => used.show = Some(name.split("::").map(String::from).collect()),
+                "count" => used.count.push(name.into()),
                 "runtime" => used.runtime = name.into(),
                 "tokio" => drop(used.tokio.insert(name.into())),
                 _ => {}
             }
         }
         used
+    }
+
+    /// The same, for all that one crate has.
+    pub fn whole(&self, name: &str) -> Self {
+        Self {
+            show: Some(vec![name.into()]),
+            deep: true,
+            ..self.clone()
+        }
     }
 }
 
@@ -185,7 +199,8 @@ impl<'tcx> Reader<'tcx> {
                 Ok(Some((id, length))) => {
                     items.insert(path[..length].to_vec(), id);
                 }
-                Ok(None) => self.inside(path, &mut items),
+                Ok(None) if self.used.deep => self.all_inside(path, &mut items),
+                Ok(None) => drop(self.inside(path, &mut items)),
                 Err(e) => self.facts.wrong.push(format!("{}\t{e}", path.join("::"))),
             }
             self.facts.shown = items.keys().map(|path| path.join("::")).collect();
@@ -228,7 +243,11 @@ impl<'tcx> Reader<'tcx> {
                         continue;
                     }
                     let known = self.name(t, Some(name));
-                    asked.insert(t);
+                    // An alias for an `Option` doesn't make its methods the crate's.
+                    let krate = t.ty_adt_def().map(|d| d.did().krate);
+                    if !self.used.deep || krate.is_some_and(|k| !self.in_std(k)) {
+                        asked.insert(t);
+                    }
                     known
                 }
                 DefKind::Fn => {
@@ -358,8 +377,35 @@ impl<'tcx> Reader<'tcx> {
         Ok(None)
     }
 
-    /// The public items of a module, and the names of the modules in it.
-    fn inside(&mut self, path: &[String], items: &mut BTreeMap<Vec<String>, DefId>) {
+    fn in_std(&self, krate: CrateNum) -> bool {
+        ["std", "core", "alloc"].contains(&self.tcx.crate_name(krate).as_str())
+    }
+
+    /// The same for the modules in it too. An item that has several paths is there once.
+    fn all_inside(&mut self, path: &[String], items: &mut BTreeMap<Vec<String>, DefId>) {
+        let mut seen = HashSet::new();
+        let mut open = VecDeque::from([path.to_vec()]);
+        while let Some(path) = open.pop_front() {
+            for (whole, id) in self.inside(&path, items) {
+                if !self.in_std(id.krate) && seen.insert(id) {
+                    open.push_back(whole);
+                }
+            }
+        }
+        // the shortest path stays
+        let mut by_length: Vec<_> = std::mem::take(items).into_iter().collect();
+        by_length.sort_by_key(|(path, _)| path.len());
+        let mut seen = HashSet::new();
+        items.extend(by_length.into_iter().filter(|(_, id)| seen.insert(*id)));
+    }
+
+    /// The public items of a module. Gives the modules in it, which it also names.
+    fn inside(
+        &mut self,
+        path: &[String],
+        items: &mut BTreeMap<Vec<String>, DefId>,
+    ) -> Vec<(Vec<String>, DefId)> {
+        let mut modules = vec![];
         let mut here = LOCAL_CRATE.as_def_id();
         for part in path {
             let children = match here.as_local() {
@@ -378,6 +424,7 @@ impl<'tcx> Reader<'tcx> {
             match c.res {
                 Res::Def(DefKind::Mod, id) if c.vis.is_public() && !hidden(id) => {
                     self.facts.modules.push(whole.join("::"));
+                    modules.push((whole, id));
                 }
                 Res::Def(
                     DefKind::Struct
@@ -392,6 +439,7 @@ impl<'tcx> Reader<'tcx> {
                 _ => {}
             }
         }
+        modules
     }
 
     /// Without its lifetimes: the shim forgets them, and Proverb keeps them.

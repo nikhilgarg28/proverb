@@ -39,6 +39,7 @@ pub struct Crates {
 pub struct Listed {
     pub key: String,
     pub value: Table,
+    pub version: String,
     /// Cargo's identity of the package.
     package: String,
 }
@@ -443,7 +444,8 @@ fn check(metadata: &Json, members: &[Member<'_>]) -> Result<BTreeMap<String, Lis
                     ),
                 ));
             }
-            list_one(&mut listed, entry, found, member.manifest)?;
+            let version = text(&packages[found]["version"]);
+            list_one(&mut listed, entry, (found, version), member.manifest)?;
             let mut reached = BTreeSet::from([found]);
             let mut pending = vec![found];
             while let Some(id) = pending.pop() {
@@ -477,12 +479,13 @@ fn check(metadata: &Json, members: &[Member<'_>]) -> Result<BTreeMap<String, Lis
 fn list_one(
     listed: &mut BTreeMap<String, Listed>,
     entry: &Entry,
-    package: &str,
+    (package, version): (&str, &str),
     path: &Path,
 ) -> Result<()> {
     let new = Listed {
         key: entry.key.clone(),
         value: entry.value.clone(),
+        version: version.into(),
         package: package.into(),
     };
     let known = match listed.entry(entry.name()) {

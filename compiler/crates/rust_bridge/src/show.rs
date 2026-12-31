@@ -1,4 +1,4 @@
-//! What `proverb bridge show` prints: the Proverb signatures of Rust items, and
+//! What `proverb bridge show` and `status` print: the Proverb signatures of Rust items, and
 //! the reason for each one that has none.
 use crate::facts::Facts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +46,18 @@ pub fn text(facts: &Facts, files: &BTreeMap<String, String>) -> String {
         }
     }
     out
+}
+
+/// For `proverb bridge status`: how many functions cross, of how many, and how
+/// many types wait for somebody to name an instance.
+pub fn count(facts: &Facts) -> String {
+    let functions = facts.handles.iter().flat_map(|h| &h.functions);
+    let functions = functions.chain(facts.mirrors.iter().flat_map(|(_, of, _)| of));
+    let functions = functions.chain(&facts.functions);
+    let cross = functions.filter(|f| !f.again).count();
+    let generic = |why: &str| why.contains("has type parameters");
+    let generic = facts.refused.iter().filter(|(_, why)| generic(why)).count();
+    format!("{cross}\t{}\t{generic}", cross + facts.left_out.len())
 }
 
 /// The signatures in the package that the bridge printed: by type, and of functions.

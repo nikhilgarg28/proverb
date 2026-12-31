@@ -14,11 +14,20 @@ Run Cargo's own command on the Rust crates of the package in this folder, with
 the Cargo that Proverb uses. `update` changes the `[cargo]` table of Proverb.lock.";
 
 const BRIDGE: &str = "\
-usage: proverb bridge show <path> [--manifest-path PATH] [--target <triple>] [--offline]
+usage: proverb bridge show <path> [<option>..]
+       proverb bridge status [<option>..]
+       proverb bridge generate [<option>..]
 
-Print what Proverb code sees of a Rust crate that the package lists, or of a
+options: --manifest-path PATH, --target <triple>, --offline
+
+`show` prints what Proverb code sees of a Rust crate that the package lists, or of a
 module or item in it, such as `regex` or `regex::Regex`. Whatever has no form in
-Proverb is listed with the reason.";
+Proverb is listed with the reason.
+
+`status` prints how much of each Rust crate that the package lists can cross.
+
+`generate` makes the bridge that the program needs, as each build does, without
+building the program, and prints where it is.";
 
 /// The commands of Cargo that make sense for crates that Proverb.toml lists.
 /// The others edit a manifest or build one.
@@ -93,19 +102,41 @@ pub fn bridge(args: &[String]) -> ExitCode {
         println!("{BRIDGE}");
         return ExitCode::SUCCESS;
     }
-    let (Some("show"), Some(path)) = (args.first().map(String::as_str), args.get(1)) else {
-        return wrong("`proverb bridge show` needs a Rust path", BRIDGE);
+    let command = args.first().map_or("", String::as_str);
+    let rest = match (command, args.len()) {
+        ("show", 2..) => 2,
+        ("status" | "generate", _) => 1,
+        ("show", _) => return wrong("`proverb bridge show` needs a Rust path", BRIDGE),
+        _ => {
+            return wrong(
+                "`proverb bridge` takes `show`, `status` or `generate`",
+                BRIDGE,
+            );
+        }
     };
     if asks_for_help(&args[1..]) {
         println!("{BRIDGE}");
         return ExitCode::SUCCESS;
     }
-    let options = match Options::parse(Mode::Check, &args[2..]) {
+    let options = match Options::parse(Mode::Check, &args[rest..]) {
         Ok(options) => options,
         Err(error) => return wrong(&error, BRIDGE),
     };
     with_bridge(&options, |bridge| {
-        print!("{}", bridge.show(path)?);
+        match command {
+            "show" => print!("{}", bridge.show(&args[1])?),
+            "status" => print!("{}", bridge.status()?),
+            _ => match bridge.made()? {
+                Some(made) => {
+                    let folder = made.folder.display();
+                    println!("the Proverb side: {folder}/proverb/src/lib.prvb");
+                    println!("the Rust side: {folder}/shim/src/lib.rs");
+                }
+                None => {
+                    println!("this program names nothing after `rust::`, so it needs no bridge")
+                }
+            },
+        }
         Ok(ExitCode::SUCCESS)
     })
 }

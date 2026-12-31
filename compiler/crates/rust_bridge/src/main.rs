@@ -39,6 +39,15 @@ struct Ask {
 impl Callbacks for Ask {
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
         let used = std::mem::take(&mut self.used);
+        if !used.count.is_empty() {
+            let count = |name: &String| {
+                let found = facts::Reader::new(tcx, used.whole(name)).run();
+                format!("{name}\t{}\n", show::count(&found))
+            };
+            let counts: String = used.count.iter().map(count).collect();
+            write(&self.to.join("counts.txt"), &counts);
+            return Compilation::Stop;
+        }
         let found = facts::Reader::new(tcx, used).run();
         // one line for each error, for the driver to show
         let wrong: String = found.wrong.iter().map(|e| format!("{e}\n")).collect();

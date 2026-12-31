@@ -336,6 +336,7 @@ fn a_person_can_ask_what_crosses() {
              pub fn each<F: Fn() + Send + 'static>(&self, f: F) { std::thread::spawn(f); }
              pub fn deeper(&self) -> Wrap<Wrap<u32>> { Wrap(Wrap(self.0)) }
          }
+         pub type Maybe = Option<Book>;
          pub struct Wrap<T>(pub T);
          impl<T> Wrap<T> { pub fn more(self) -> Wrap<Wrap<T>> { Wrap(self) } }
          pub fn two() -> u32 { 2 }",
@@ -379,8 +380,22 @@ fn a_person_can_ask_what_crosses() {
         &["bridge", "show", "other"],
         "no Rust crate `other` is listed",
     );
+    // `new`, `pages`, `deeper`, `two` and `one`, but not `each`; `Wrap` has a type parameter
+    let (output, said) = f.proverb(&["bridge", "status"]);
+    let status =
+        "helpers 0.0.0: 5 of 6 functions cross; generic types that need a named instance: 1";
+    assert!(output.status.success() && said.contains(status), "{said}");
+    let nothing = "names nothing after `rust::`";
+    let (_, said) = f.proverb(&["bridge", "generate"]);
+    assert!(said.contains(nothing), "{said}");
     // It leaves nothing behind that a build would take for its own.
     f.main("use rust::helpers::two;", "    check(two() == 2);");
+    let (_, said) = f.proverb(&["bridge", "generate"]);
+    let path = said
+        .lines()
+        .find_map(|l| l.strip_prefix("the Proverb side: "));
+    let made = std::fs::read_to_string(path.expect(&said)).unwrap();
+    assert!(made.contains("pub fn two() -> u32"), "{made}");
     f.succeeds(&["run"]);
 }
 
