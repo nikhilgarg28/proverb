@@ -2958,7 +2958,7 @@ impl Classes<'_> {
             .collect()
         };
         if let Some(d) = declared(self.structs, name) {
-            let us = at(&d.type_params, &mut d.fields.iter().map(|f| &f.1));
+            let us = at(&d.type_params, &mut d.parts());
             Some((us, d.plain, d.copy))
         } else if let Some(d) = declared(self.enums, name) {
             let us = at(&d.type_params, &mut d.variants.iter().flat_map(|v| &v.1));
@@ -4808,7 +4808,7 @@ impl<'p> Impls<'p, '_> {
                         return self.discard_by_drop(st, n, &d.type_params, &args, &evidence.0, f);
                     }
                     let (ps, s) = (&d.type_params, sigma(&d.type_params));
-                    d.fields.iter().all(|(_, u)| {
+                    d.parts().all(|u| {
                         let u = self.part_ty(st, ps, &s, &evidence.0, u);
                         self.discard(st, n, &u)
                     })
@@ -7816,8 +7816,10 @@ impl<'p> Kernel<'p> {
                 evidence,
             } => {
                 // nothing builds a foreign object, takes it apart or
-                // reaches a part of it (`foreign.object.foreign`)
-                let d = declared(&self.program.structs, name).filter(|d| !d.foreign)?;
+                // reaches a part of it (`foreign.object.foreign`), nor of the
+                // content of a cell (`cell.primitive`)
+                let d = declared(&self.program.structs, name)
+                    .filter(|d| !d.foreign && d.cell.is_none())?;
                 let (es, named) = (&evidence.0, FieldScope::Named);
                 self.fields_at(st, Walk::TOP, d, args, indices, es, named)
             }
@@ -9886,6 +9888,19 @@ impl<'p> Kernel<'p> {
         }
     }
 
+    /// `T`, if `t` is the content of a cell that holds a `T`
+    /// (`cell.primitive`, `Kernel.cellOf`).
+    pub fn cell_of(&self, t: &Ty) -> Option<Ty> {
+        let Ty::Named { name, args, .. } = t else {
+            return None;
+        };
+        let [content] = args.as_slice() else {
+            return None;
+        };
+        declared(&self.program.structs, name)?.cell.as_ref()?;
+        Some(content.clone())
+    }
+
     /// `T`, if `t` is a `StaticMut<T>` (`static.mut.handle`): a struct of
     /// the static's key, a logical number, its storage, a `Slot<T>`, and the
     /// mark that says whether the storage is held, a `Slot<bool>`
@@ -10151,7 +10166,7 @@ impl<'p> Kernel<'p> {
             })
         };
         if let Some(d) = declared(&self.program.structs, name) {
-            all(&d.type_params, d.fields.iter().map(|f| &f.1).collect())
+            all(&d.type_params, d.parts().collect())
         } else if let Some(d) = declared(&self.program.enums, name) {
             all(
                 &d.type_params,
