@@ -1,0 +1,11 @@
+[package]
+name = "proverb-rustc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Stands in for rustc in cargo, and lets a crate have modules in Proverb"
+
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true
