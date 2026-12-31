@@ -1,0 +1,102 @@
+//! `util/logging.cc`: numbers and bytes as text.
+
+/// Writes `num` in decimal at the end of `dst` and returns where it starts.
+/// Returns `dst.len()` if it does not fit.
+pub extern fn logging_put_decimal(dst: &mut [u8], num: u64) -> usize {
+    let end = dst.len();
+    let mut at = end;
+    let mut rest = num;
+    while 0 < at {
+        at = at - 1;
+        if at < dst.len() {
+            dst[at] = 48u8 + u8::truncate(rest % 10);
+        }
+        rest = rest / 10;
+        if rest == 0 {
+            return at;
+        }
+    }
+    end
+}
+
+#[derive(Copy, Discard)]
+pub extern struct Decimal {
+    pub fits: bool,
+    pub len: usize,
+    pub value: u64,
+}
+
+/// The decimal number at the front of `s`, which is `len` digits long.
+pub extern fn logging_get_decimal(s: &[u8]) -> (r: Decimal) gives(@(r.len <= s.len())) {
+    let mut value = 0u64;
+    let mut at = 0usize;
+    let mut inside: @(at <= s.len()) = _;
+    while at < s.len() {
+        let ch = s[at];
+        if ch < 48 {
+            break;
+        }
+        if ch > 57 {
+            break;
+        }
+        let digit = (ch - 48) as u64;
+        // The compiler rejects the two lines below that compute without these tests.
+        if value > 0xffffffffffffffff / 10 {
+            return Decimal { fits: false, len: 0, value: 0 };
+        }
+        let tens = value * 10;
+        if tens > 0xffffffffffffffff - digit {
+            return Decimal { fits: false, len: 0, value: 0 };
+        }
+        value = tens + digit;
+        at = at + 1;
+        inside = _;
+    }
+    Decimal { fits: true, len: at, value: value }
+}
+
+fn hex(d: u8) -> u8 needs(@(d < 16)) {
+    if d < 10 {
+        48 + d
+    } else {
+        87 + d
+    }
+}
+
+/// Copies `src` to `dst`, with each byte that is not printable ASCII written as
+/// `\xNN`, and returns the length. Four bytes of `dst` for each byte of `src`
+/// are always enough; a shorter `dst` cuts the text short.
+pub extern fn logging_escape(dst: &mut [u8], src: &[u8]) -> usize {
+    let mut at = 0usize;
+    let mut i = 0usize;
+    while i < src.len() {
+        let c = src[i];
+        let end = dst.len();
+        if end < 4 {
+            return at;
+        }
+        let last = end - 4;
+        if at > last {
+            return at;
+        }
+        let total = prove!(last + 4 === dst.len());
+        if 32 <= c && c <= 126 {
+            dst[at] = c;
+            at = at + 1;
+        } else {
+            let high = hex(c / 16);
+            let low = hex(c % 16);
+            escape_at(&mut dst, at, high, low);
+            at = at + 4;
+        }
+        i = i + 1;
+    }
+    at
+}
+
+fn escape_at(dst: &mut [u8], at: usize, high: u8, low: u8) needs(@(at + 4 <= dst.len())) {
+    dst[at] = 92;
+    dst[at + 1] = 120;
+    dst[at + 2] = high;
+    dst[at + 3] = low;
+}

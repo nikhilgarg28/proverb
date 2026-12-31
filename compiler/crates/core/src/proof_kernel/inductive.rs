@@ -716,7 +716,9 @@ impl Kernel {
         let mut own_types = vec![];
         for i in types {
             let ty = self.input_shared(&i.r#type, level_params)?;
-            self.sort_of(ty)?;
+            if !self.stored_types {
+                self.sort_of(ty)?;
+            }
             let Some((param_types, sort)) = self.telescope(ty, params) else {
                 return Err("an inductive type has fewer parameters than it declares".into());
             };
@@ -878,7 +880,9 @@ impl Kernel {
     ) -> Result<AdmittedCtor> {
         let level_params = making.types[0].level_params;
         let ty = self.input_shared(&c.r#type, level_params)?;
-        self.sort_of(ty)?;
+        if !self.stored_types {
+            self.sort_of(ty)?;
+        }
         let Some((ps, rest)) = self.telescope(ty, making.params) else {
             return Err(format!(
                 "the constructor {} does not take the parameters",
@@ -896,6 +900,14 @@ impl Kernel {
                 c.name
             ));
         };
+        if self.stored_types {
+            return Ok(AdmittedCtor {
+                name: c.name.clone(),
+                fields,
+                recursive: vec![],
+                at,
+            });
+        }
         // Each field's universe.
         let mut context = Context {
             level_params,
