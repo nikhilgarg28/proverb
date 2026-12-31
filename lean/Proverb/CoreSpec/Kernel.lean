@@ -6392,13 +6392,11 @@ def sameBound (P : Program) (L : List (String × KTy)) (b c : Bound) : Bool :=
     b.bindings.length == c.bindings.length && b.bindings.all fun (n, T) =>
       c.bindings.any fun (m, U) => n == m && convTyIn P L T U
 
-/-- Every type that meets the classes and bounds of `r` meets those of `q`.
-The order of the bounds has no meaning. -/
-def asksNoMore (P : Program) (L : List (String × KTy)) (q r : TyParam) : Bool :=
+/-- Every type that has the classes of `r` has those of `q`. -/
+def asksNoMore (q r : TyParam) : Bool :=
   (!q.copy || r.copy) && (!q.phantom || r.phantom) &&
     (q.maybeLinear || !r.maybeLinear) && (q.maybeLocal || !r.maybeLocal) &&
-    (q.maybeForeign || !r.maybeForeign) && (q.anyLevel || !r.anyLevel) &&
-    q.bounds.all fun b => r.bounds.any (sameBound P L b)
+    (q.maybeForeign || !r.maybeForeign) && (q.anyLevel || !r.anyLevel)
 
 /-- A signature's logical entries match another's (`core.check.trait`): the
 type parameters by what they ask of their arguments, and the generic
@@ -6426,13 +6424,20 @@ def entriesConvert (P : Program) (sig other : FnSig KTm KTy)
     unless conv L g.2 (h.2.subst rename) do return false
     L := L ++ [g]
     rename := (h.1, .var g.1) :: rename
-  -- a bound may name the logical parameters
+  -- What meets the bounds of a call is passed by position, so the bounds are
+  -- the same in the same order. The member fixes the type of a hidden
+  -- parameter, which comes last: a function that needs nothing of it leaves
+  -- out what the member asks, there and in each later one.
+  let mut leftOut := false
   for (q, r) in sig.typeParams.zip other.typeParams do
-    let r := { r with bounds := r.bounds.map (Bound.substAt · [] rename) }
-    -- the member fixes the type of a hidden parameter, so a function that
-    -- needs nothing of it need not repeat what the member asks
     let fixed := r.name.startsWith "$where"
-    unless asksNoMore P L q r && (fixed || asksNoMore P L r q) do return false
+    leftOut := leftOut || (fixed && q.bounds.isEmpty && !r.bounds.isEmpty)
+    let bounds :=
+      if leftOut then q.bounds.isEmpty
+      else q.bounds.length == r.bounds.length &&
+        -- a bound may name the logical parameters
+        (q.bounds.zip r.bounds).all fun (b, c) => sameBound P L b (Bound.substAt c [] rename)
+    unless bounds && asksNoMore q r && (fixed || asksNoMore r q) do return false
   -- a parameter's type and the result's are compared up to conversion of
   -- their logical parts, under the entries before them (`Logic.convTy`)
   let ty (T : Ty) (rename : List (String × KTm)) : Ty := T.subst [] (·.subst rename) (·.subst rename)

@@ -2241,3 +2241,10 @@ fn a_method_with_its_traits_bounds_in_another_order_runs() {
         "source-runs/member-bounds-in-another-order.prvb"
     ));
 }
+
+#[test]
+fn a_method_with_one_trait_bounding_it_twice_runs() {
+    assert_source_returns_42(include_str!(
+        "source-runs/member-bounds-with-a-trait-twice.prvb"
+    ));
+}

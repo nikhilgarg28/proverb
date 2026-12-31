@@ -406,6 +406,12 @@ def askCases : List TraitCase :=
   let one (name : String) (u v : TyParam) (expect : String) :=
     case_ name (keep { u with name := "U" }) (keep { v with name := "V" }) expect
   let flagAt (T : Ty) : Bound := { trait := "Flag", bindings := [("Out", T)] }
+  -- the conditions as the bounds of hidden parameters, after the member's own
+  let hidden (name : String) (asked given : List (List Bound)) :=
+    let sig (u : String) (conditions : List (List Bound)) : Sig :=
+      let sig := keep { name := u }
+      { sig with typeParams := sig.typeParams ++ conditions.mapIdx fun i bounds => { name := s!"$where{i}", bounds } }
+    case_ name (sig "U" asked) (sig "V" given)
   let tag (x : String) (n : KTm) : Sig :=
     keep { name := "U", bounds := [{ trait := "Tagged", indices := [n] }] } [(x, .ty (c "Nat"))]
   -- a class that only one of the two has
@@ -417,9 +423,11 @@ def askCases : List TraitCase :=
     one "a method that takes linear types and its trait does not" { name := "" } { name := "", maybeLinear := true } differ,
     one "a method that takes no type of one thread and its trait does" { name := "", maybeLocal := true } { name := "" } differ,
     one "a method that asks for a Phantom type and its trait does not" { name := "" } { name := "", phantom := true } differ,
-    -- bounds, in any order
+    -- bounds, in the same order: a call passes what meets them by position
+    one "a method with the bounds of its trait" { name := "", bounds := ["Flag", "Seal"] }
+      { name := "", bounds := ["Flag", "Seal"] } "ok",
     one "a method with the bounds of its trait in another order" { name := "", bounds := ["Flag", "Seal"] }
-      { name := "", bounds := ["Seal", "Flag"] } "ok",
+      { name := "", bounds := ["Seal", "Flag"] } differ,
     one "a method with a bound that its trait lacks" { name := "", bounds := ["Flag"] }
       { name := "", bounds := ["Flag", "Seal"] } differ,
     one "a method without a bound of its trait" { name := "", bounds := ["Flag", "Seal"] }
@@ -438,6 +446,12 @@ def askCases : List TraitCase :=
       (keep { name := "V" } [] ["V"]) "ok",
     case_ "a method that asks for a closed type and its trait does not" (keep { name := "U" })
       (keep { name := "V" } [] ["V"]) differ,
+    -- conditions on types that the implementation fixes
+    hidden "a method with its trait's conditions on fixed types" [["Flag"], ["Seal"]] [["Flag"], ["Seal"]] "ok",
+    hidden "a method without its trait's conditions on fixed types" [["Flag"], ["Seal"]] [[], []] "ok",
+    hidden "a method without the last of its trait's conditions" [["Flag"], ["Seal"]] [["Flag"], []] "ok",
+    hidden "a method with only the last of its trait's conditions" [["Flag"], ["Seal"]] [[], ["Seal"]] differ,
+    hidden "a method with a condition that its trait lacks" [["Flag"], []] [["Flag"], ["Seal"]] differ,
     default_ "a default that asks for a closed type as its trait does" ["U"] ["U"] "ok",
     default_ "a default that asks for a closed type and its trait does not" [] ["U"] differ]
 

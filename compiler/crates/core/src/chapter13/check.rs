@@ -6600,22 +6600,15 @@ fn closed_marks(s: &FnSig, types: usize, generic: usize) -> Vec<bool> {
     (names.map(|x| s.closed.iter().any(|y| y == x))).collect()
 }
 
-/// Every type that meets the classes and bounds of `r` meets those of `q`
-/// (`Kernel.asksNoMore`). The order of the bounds has no meaning.
-fn asks_no_more(
-    k: &Kernel,
-    st: &mut Store,
-    l: &[(String, LogicalTy)],
-    q: &TyParam,
-    r: &TyParam,
-) -> bool {
+/// Every type that has the classes of `r` has those of `q`
+/// (`Kernel.asksNoMore`).
+fn asks_no_more(q: &TyParam, r: &TyParam) -> bool {
     (!q.copy || r.copy)
         && (!q.phantom || r.phantom)
         && (q.maybe_linear || !r.maybe_linear)
         && (q.maybe_local || !r.maybe_local)
         && (q.maybe_foreign || !r.maybe_foreign)
         && (q.any_level || !r.any_level)
-        && (q.bounds.iter()).all(|b| r.bounds.iter().any(|c| same_bound(k, st, l, b, c)))
 }
 
 /// Two bounds are the same up to conversion (`Kernel.sameBound`).
@@ -6677,16 +6670,26 @@ fn entries_convert(
         l.push(g.clone());
         bind(st, &mut rename, &h.0, &g.0);
     }
-    // a bound may name the logical parameters
+    // What meets the bounds of a call is passed by position, so the bounds
+    // are the same in the same order. The member fixes the type of a hidden
+    // parameter, which comes last: a function that needs nothing of it leaves
+    // out what the member asks, there and in each later one.
+    let mut left_out = false;
     for (q, r) in sig.type_params.iter().zip(&other.type_params) {
-        let mut r = r.clone();
-        for b in &mut r.bounds {
-            *b = b.subst_all(st, &[], &rename);
-        }
-        // the member fixes the type of a hidden parameter, so a function
-        // that needs nothing of it need not repeat what the member asks
         let fixed = r.name.starts_with("$where");
-        if !asks_no_more(k, st, &l, q, &r) || !fixed && !asks_no_more(k, st, &l, &r, q) {
+        left_out |= fixed && q.bounds.is_empty() && !r.bounds.is_empty();
+        let bounds = match left_out {
+            true => q.bounds.is_empty(),
+            false => {
+                q.bounds.len() == r.bounds.len()
+                    && q.bounds.iter().zip(&r.bounds).all(|(b, c)| {
+                        // a bound may name the logical parameters
+                        let c = c.subst_all(st, &[], &rename);
+                        same_bound(k, st, &l, b, &c)
+                    })
+            }
+        };
+        if !bounds || !asks_no_more(q, r) || !fixed && !asks_no_more(r, q) {
             return Err(Cause::TraitSignature);
         }
     }
