@@ -45,6 +45,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
   pat.bindings.filterMap fun (field,name) => (fields.lookup field).map (fun t => (name,t))
 
 def atomType (w : World) (env : Names) : Atom → Option Ty
+  | .writeIndex _ _ result => atomType w env result
   | .integer .. | .annotated .. => none
   | .unit | .proveField .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
@@ -59,7 +60,7 @@ def atomType (w : World) (env : Names) : Atom → Option Ty
     fields.lookup f
   | .record t _ => some (.record t)
   | .variant t .. => some (.enumType t)
-  | .element x _ => do
+  | .element x _ | .indexed x _ => do
     let .array t _ ← env.lookup x | none
     return t
 
@@ -105,14 +106,16 @@ inductive Layer (α : Type u) where
 
 -- Keep field paths rooted at binding IDs when collecting loop writes.
 def Atom.placePath : Atom → Option (String × List String)
-  | .localVar x => some (x,[])
+  | .localVar x | .indexed x _ => some (x,[])
   | .field x f => some (x,[f])
   | .nested x fs => some (x,fs)
   | _ => none
 
 def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
   (ms.zip args).filterMap fun (m,a) =>
-    if m == .mut then a.placePath.map Prod.fst else none
+    match a with
+    | .writeIndex x .. => some x
+    | _ => if m == .mut then a.placePath.map Prod.fst else none
 
 mutual
 def Tree.written : Tree → List String
@@ -172,6 +175,9 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .passing f ms xs => .passing f ms (renameArgs name xs)
   | .callValue f a => .callValue f (a.rename name)
   | .proveField x f n => .proveField (name x) f n
+  | .writeIndex x n result => .writeIndex (name x) n (result.rename name)
+  | .indexed x (.localVar i) => .indexed (name x) (.localVar (name i))
+  | .indexed x (.literal n) => .indexed (name x) (.literal n)
   | .element x i => .element (name x) i
   | .annotated a t => .annotated (a.rename name) t
   | .record t fs => .record t (renameFields name fs)
@@ -568,6 +574,17 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeCheck p here ["payload count"]
     typeArgs w env p ts args
     return .enumType t
+  | .writeIndex x n result =>
+    typeCheck p {here with node := .expect (env.lookup x) (some Ty.word)} ["type agreement"]
+    typeCheck p {here with node := .atom (.num n 64 false)} ["literal fits"]
+    typeAtom w env p result
+  | .indexed x i =>
+    match i with
+    | .literal n =>
+      typeCheck p {here with node := .atom (.num n 64 false)} ["literal fits"]
+    | .localVar i =>
+      typeCheck p {here with node := .expect (env.lookup i) (some Ty.word)} ["type agreement"]
+    typeAnswer p {here with node := .array x} "array element type"
   | .element .. =>
     typeCheck p here ["element can be copied"]
     .blocked (atType p "core.check.element") "by-value element"
@@ -763,7 +780,7 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
   | .integer _ _ (some t) => .known t
   | .integer _ _ none => .numeral p
   | .localVar x => localSlot env x
-  | .annotated a _ => slot w env p a
+  | .annotated a _ | .writeIndex _ _ a => slot w env p a
   | a => ((atomType w (knownLocals env) a).map Slot.known).getD .unknown
 
 -- The same child paths identify integer choices in inference, replay and
@@ -771,6 +788,8 @@ def slot (w : World) (env : Env) (p : String) : Atom → Slot
 mutual
 def childUses (w : World) (env : Env) (p : String) : Atom → List Use
   | .record t fs => fieldUses w env p ((w.records.lookup t).map (·.fields) |>.getD []) fs
+  | .writeIndex x _ a => ⟨localSlot env x,.known Ty.word,false⟩ :: childUses w env p a
+  | .indexed _ (.localVar i) => [⟨localSlot env i,.known Ty.word,false⟩]
   | .passing f _ xs => argUses w env p (((w.functions.lookup f).map Header.params).getD [] |>.map (·.2.2)) xs
   | .variant t tag xs =>
     argUses w env p (((w.enums.lookup t).bind (·.variants.lookup tag)).getD []) xs
@@ -913,6 +932,7 @@ def resolveAtom (choose : String → List Ty → Build Ty) (edges : List Use) (p
     let some a := spellInteger n neg t
       | return ← .blocked (atType p "types.primitive") "target-sized integer literal"
     return a
+  | .writeIndex x n a => .writeIndex x n <$> resolveAtom choose edges p a
   | .annotated a _ => resolveAtom choose edges p a
   | .callValue f value => .callValue f <$> resolveAtom choose edges (p ++ ".argument") value
   | .record t fs => .record t <$> resolveFields choose edges p fs
@@ -1054,6 +1074,7 @@ def sameLeaf : Atom → Atom → Bool
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
   | .proveField x f i, .proveField y g j => x == y && f == g && i == j
+  | .indexed x i, .indexed y j => x == y && i == j
   | .element x i, .element y j => x == y && i == j
   | _, _ => false
 
@@ -1075,6 +1096,10 @@ def atom (w : World) (edges : List IntegerTyping.Use) (env : Names)
     let some expected := IntegerTyping.spellInteger n neg t
       | return ← .blocked (atType site "types.primitive") "target-sized integer literal"
     requireShape site (sameLeaf expected candidate)
+  | .writeIndex x n a => do
+    let .writeIndex y m b := candidate | return ← requireShape site false
+    requireShape site (name bindings x == y && n == m)
+    atom w edges env bindings site b a
   | .callValue f a => do
     let .callValue g b := candidate
       | return ← .invalidCandidate (atType site "") "expected a value call"

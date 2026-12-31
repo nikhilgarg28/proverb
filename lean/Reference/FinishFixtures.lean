@@ -9,6 +9,7 @@ open Lean Proverb.CoreSpec
 deriving instance Lean.ToExpr for Mode
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
+deriving instance Lean.ToExpr for ArrayIndex
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
@@ -83,6 +84,14 @@ def number (s : String) (neg : Bool) (hint : Ty) (child : Bool) : Parser Atom :=
   return .num (if neg then -(Int.ofNat n) else n) w signed
 
 partial def atom (hint : Ty) (child := false) : Parser Atom := do
+  if ← eat "{" then
+    let x ← pop
+    want "="
+    let n ← nat (← pop)
+    want ";"
+    let result ← atom hint true
+    want "}"
+    return .writeIndex x n result
   let neg ← eat "-"
   let x ← pop
   if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint child
@@ -106,6 +115,10 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
       let m ← if ← eat "&" then do
         pure (if ← eat "mut" then Mode.mut else Mode.shr)
       else pure Mode.val
+      if m != .val then
+        if let root :: "[" :: i :: "]" :: rest ← get then
+          set rest
+          return (m,Atom.indexed root (i.toNat?.elim (.localVar i) .literal))
       return (m,← atom hint true)
     if actuals.any (·.1 != .val) then
       return .passing x (actuals.map Prod.fst) (actuals.map Prod.snd)
@@ -120,14 +133,6 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
       return (f,value)
     return .record x fields
   return .localVar x
-
-def mutArg : Parser (String × String) := do
-  want "&"; want "mut"
-  let x ← pop
-  want "["
-  let i ← pop
-  want "]"
-  return (x,i)
 
 def localPattern (first : String) : Parser (Option LetPlacePattern) := do
   if first == "_" then return some .wildcard
@@ -243,15 +248,12 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let a ← atom t
     want ";"
     return .bind x a (← block result outer) mutable
+  if let f :: "(" :: "&" :: "mut" :: a :: "[" :: i :: "]" :: "," ::
+      "&" :: "mut" :: b :: "[" :: j :: "]" :: ")" :: ";" :: rest ← get then
+    if a == b && i.toNat?.isNone && j.toNat?.isNone then
+      set rest
+      return .elements f a i j (← block result outer)
   match ← get with
-  | f :: "(" :: "&" :: "mut" :: _ :: "[" :: _ =>
-    want f; want "("
-    let (x,i) ← mutArg
-    want ","
-    let (y,j) ← mutArg
-    unless x == y do throw "two bases"
-    want ")"; want ";"
-    return .elements f x i j (← block result outer)
   | x :: "." :: _ => do
     let saved ← get
     want x

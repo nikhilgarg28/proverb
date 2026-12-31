@@ -59,6 +59,11 @@ inductive Need where
   | lt (x y : String)
   deriving DecidableEq, Repr
 
+inductive ArrayIndex where
+  | localVar (name : String)
+  | literal (n : Nat)
+  deriving Repr, DecidableEq
+
 inductive Atom where
   | proveField (x f : String) (n : Nat)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool)
@@ -70,6 +75,8 @@ inductive Atom where
   | applied (fn arg : String)
   | passing (fn : String) (modes : List Mode) (args : List Atom)
   | callValue (fn : String) (arg : Atom)
+  | indexed (x : String) (i : ArrayIndex)
+  | writeIndex (x : String) (n : Nat) (result : Atom)
   | element (x : String) (index : Nat)
   | record (name : String) (fields : List (String × Atom))
   | variant (ty tag : String) (args : List Atom)

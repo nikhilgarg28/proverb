@@ -21,6 +21,7 @@ inductive LowerSite (T : Type) where
   | drop (name : String)
   | dropField (name : String) (field : List String)
   | candidate (term : T) (fromFact : Bool)
+  | literalBound (index length : Nat)
   | refute (goal : Goal T) (header : Header)
 
 inductive LowerAnswer (T : Type) where
@@ -87,8 +88,9 @@ def coreAt (p id : String) := Node.at .core p id
 def elabHole (K : Logic T L) : Rule (LowerInput T L) (LowerAnswer T) where
   id := "elab.hole"
   checkParts := ["no counterexample"]
-  applies input := match input.node with | .refute .. => true | _ => false
+  applies input := match input.node with | .refute .. | .literalBound .. => true | _ => false
   says input := match input.node with
+    | .literalBound i n => {checks := [("no counterexample",decide (i < n))]}
     | .refute q h => {checks := [("no counterexample",!counter K h q)]}
     | _ => {}
 
@@ -314,10 +316,37 @@ def returnProofs (K : Logic T L) (s : Search T L) (p : String) (h : Header)
     proofs := LArg.term (← equalityProof K s p "fn.contract.final" flow goal) :: proofs
   return proofs.reverse
 
-def constructAt (K : Logic T L) (s : Search T L) (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
+-- spec: elab.element core.check.element values.exclusive.elements
+-- Use the saved operand at entry for both the bound and separation.
+-- Fixed arrays cannot change length between capture and call.
+def lowerArguments (K : Logic T L) (s : Search T L) (h : Header) (entry : Flow T L)
+    (p : String) (args : List (CallOperand T L)) : Build (List (Arg T L) × List T) := do
+  let mut operands := []
+  let mut proofs := []
+  let mut prior : List (Mode × String × T) := []
+  for arg in args do
+    match arg with
+    | .ready a => operands := a :: operands
+    | .element mode x slot index n literal =>
+      let site := p ++ "." ++ slot
+      if let some i := literal then
+        RuleSite.check .lower site ["no counterexample"] ⟨.literalBound i n,entry⟩ (lowerRules K)
+      let bound ← fill K s h entry site (.bound index n)
+      let op ← operand site (.copy (.loc slot))
+      let place ← Build.act (coreAt site "core.check.element") (Place.elem (.loc x) op bound)
+      operands := (if mode == .mut then .mut place else .shr place) :: operands
+      for (m,y,i) in prior do
+        if x == y && (mode == .mut || m == .mut) then
+          if i = index then return ← .reject (lowerAt site "values.exclusive.elements")
+          let proof ← fill K s h entry (site ++ ".apart") (.apart i index)
+          proofs := (← Build.act (coreAt site "core.check.apart") proof) :: proofs
+      prior := (mode,x,index)::prior
+  return (operands.reverse,proofs.reverse)
+
+def constructAt (K : Logic T L) (s : Search T L) (h : Header) (p : String) (body : Body T L) : List (Construction T L) → Build (Body T L)
   | [] => pure body
   | step::steps => do
-    let rest ← constructAt K s p body steps
+    let rest ← constructAt K s h p body steps
     let put := fun x ty rhs => Build.act (coreAt p "core.check.assign")
       (Stmt.var x ty (.assign (.loc x) rhs rest))
     match step with
@@ -333,11 +362,12 @@ def constructAt (K : Logic T L) (s : Search T L) (p : String) (body : Body T L) 
       match old with
       | some (tmp,dropFn) => replaceAt p tmp q ty op dropFn rest
       | none => Build.act (coreAt p "core.check.assign") (.assign q (.use op) rest)
-    | .borrowCall x ty f args entry needs posts =>
+    | .borrowCall x ty f pending entry needs posts =>
+      let (args,apart) ← lowerArguments K s h entry p pending
       let mut proofs := []
       for q in needs do
         proofs := LArg.term (← equalityProof K s p "fn.contract.discharge" entry q) :: proofs
-      put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} args proofs.reverse posts []))
+      put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} args proofs.reverse posts apart))
     | .invoke x ty f arg =>
       let op ← operand p arg
       put x ty (← Build.act (coreAt p "core.check.call") (.call {callee := .fn f} [.val op] [] [] []))
@@ -354,11 +384,11 @@ def endConstruction (steps : List (Construction T L)) (rest : Body T L) : Body T
 
 -- A prepared operand is consumed by the initial assignment of a binding,
 -- call or saved return. A direct return already ends the frame.
-def consumeAt (K : Logic T L) (s : Search T L) (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
+def consumeAt (K : Logic T L) (s : Search T L) (h : Header) (p : String) (body : Body T L) (steps : List (Construction T L)) : Build (Body T L) :=
   match body with
   | .var x ty (.assign q rhs tail) =>
-    constructAt K s p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
-  | .ret .. => constructAt K s p body steps
+    constructAt K s h p (.var x ty (.assign q rhs (endConstruction steps tail))) steps
+  | .ret .. => constructAt K s h p body steps
   | _ => RuleSite.modelError .lower p "expected a construction consumer"
 
 mutual
@@ -368,7 +398,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
   | .done => .done k
   | .prepare steps next =>
     Build.stage (lowerWith K s h edge p k (constructionNames steps ++ live) next) fun rest =>
-    consumeAt K s p rest steps
+    consumeAt K s h p rest steps
   | .transfer d => edge p d
   | .loop head exit body next => do
     let send := transferAt K p head exit
@@ -406,7 +436,7 @@ def lowerWith (K : Logic T L) (s : Search T L) (h : Header)
     Build.act (coreAt p "core.check.assign") (.var x ty rest)
   | .store steps next => do
     let rest ← lowerWith K s h edge (p ++ ".next") k live next
-    constructAt K s p (endConstruction steps rest) steps
+    constructAt K s h p (endConstruction steps rest) steps
   | .bindCall x ty c o next =>
     let result := callResultName p x c.after
     Build.stage (bindSlot p live x) fun () =>

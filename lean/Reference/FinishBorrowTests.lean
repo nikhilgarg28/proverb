@@ -44,7 +44,29 @@ witness call_bad_need from fixture% "finish/borrows/call_bad_need.prvb" expect (
 witness call_gives from fixture% "finish/borrows/call_gives.prvb" expect none
 witness call_old from fixture% "finish/borrows/call_old.prvb" expect none
 
-def borrowCases := [facts_mut,facts_sib,facts_shared,call_needs,call_bad_need,call_gives,call_old,
+witness index_mut from fixture% "finish/borrows/index_mut.prvb" expect none
+witness index_shared from fixture% "finish/borrows/index_shared.prvb" expect none
+witness index_missing from fixture% "finish/borrows/index_missing.prvb" expect (some (.reject "elab.hole"))
+witness index_literal from fixture% "finish/borrows/index_literal.prvb" expect none
+witness index_pair from fixture% "finish/borrows/index_pair.prvb" expect none
+witness index_alias from fixture% "finish/borrows/index_alias.prvb" expect (some (.reject "values.exclusive.elements"))
+witness index_shared_twice from fixture% "finish/borrows/index_shared_twice.prvb" expect none
+witness index_apart from fixture% "finish/borrows/index_apart.prvb" expect (some (.reject "elab.hole"))
+witness index_root from fixture% "finish/borrows/index_root.prvb" expect (some (.reject "values.exclusive"))
+witness index_reverse from fixture% "finish/borrows/index_reverse.prvb" expect none
+
+witness index_frozen from fixture% "finish/borrows/index_frozen.prvb" expect none
+
+-- The new value 3 is out of bounds. Re-reading the index at entry
+-- would invalidate the certificate even though the original i is bounded.
+witness index_late from fixture% "finish/borrows/index_late.prvb" expect none
+witness index_oob from fixture% "finish/borrows/index_oob.prvb" expect (some (.reject "elab.hole"))
+witness index_two_literals from fixture% "finish/borrows/index_two_literals.prvb" expect none
+
+def borrowCases := [index_late,index_oob,index_two_literals,
+  index_frozen,index_mut,index_shared,index_missing,index_literal,index_pair,
+  index_alias,index_shared_twice,index_apart,index_root,index_reverse,
+  facts_mut,facts_sib,facts_shared,call_needs,call_bad_need,call_gives,call_old,
   copybefore,sib_ok,sib_move,sib_move2,whole_after,moveafter,nested_call,
   mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
   param_assign,param_early,param_move,param_refill,shared_assign]

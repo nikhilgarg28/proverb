@@ -1277,10 +1277,7 @@ theorem indexedArguments [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
       (K.inBounds (K.indexModel 64 jv) (K.lenOf (.lit len)))) :
     let lp := (path x).push (.elem (K.indexModel 64 iv))
     let rp := (path x).push (.elem (K.indexModel 64 jv))
-    let atIndex := fun value proof => K.elem (.array element.core (.lit len)) contents
-      (K.indexModel 64 value) proof
-    let firstInst := (({} : Inst T L).bind a (atIndex iv p)).bind (finalName a) (K.var left)
-    let σ := (firstInst.bind b (atIndex jv q)).bind (finalName b) (K.var right)
+    let σ := pairInstantiation K (.array element.core (.lit len)) contents iv jv a b left right p q
     ArgsOk K (declarations K w) s
       [.mut (.elem (.loc x) (.copy (.loc i)) p),.mut (.elem (.loc x) (.copy (.loc j)) q)]
       [(a,.mut,element.core),(b,.mut,element.core)] {}

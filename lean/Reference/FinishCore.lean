@@ -269,6 +269,9 @@ theorem freshCall {S2 S3 S3' S4 f args largs us fs σ σ1 σ' ws used R} {binds 
   .call pass a b ret written results fresh post
 
 macro "borrowPlace" : tactic => `(tactic| first
+  | (apply PlaceOk.elem (PlaceOk.loc rfl) rfl
+     · opProof
+     · rfl)
   | exact PlaceOk.loc rfl
   | exact PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl
   | exact PlaceOk.openField (PlaceOk.loc rfl) rfl)
@@ -322,7 +325,7 @@ macro "callProof" : tactic => `(tactic| (
           (ApartAll.cons ApartFrom.nil ApartAll.nil)
       | (apply ApartAll.cons
          · apply ApartFrom.proved
-           · exact fun h => nomatch h.1
+           · decideCore
            · apply PlaceSep.paths
              · rfl
              apply PathSep.elems

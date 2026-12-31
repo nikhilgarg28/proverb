@@ -116,9 +116,11 @@ private theorem identityName (h : IdentityBindings names) (x : String) :
 mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
-  cases a <;> simp only [Atom.rename,identityName h]
+  cases a <;> try simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
+  · rw [renameIdentity h]
+  · rename_i x i; cases i <;> simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
   · rw [renameFieldsIdentity h]
   · rw [renameArgsIdentity h]
@@ -397,7 +399,7 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
   | prepare : BodyValid K h p (constructionNames steps ++ live) next rest →
-      Build.Checked (consumeAt K search p rest steps) body →
+      Build.Checked (consumeAt K search h p rest steps) body →
       BodyValid K h p live (.prepare steps next) body
   | unpack : BodyValid K h p live next rest →
       BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)

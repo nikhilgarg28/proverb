@@ -8,6 +8,8 @@ open Proverb.CoreSpec
 
 inductive Term where
   | var (x : String)
+  | boundProof (i n : Nat)
+  | apartProof (i j : Nat)
   | reflexivity (t : Term)
   | symmetry (proof : Term)
   | numeral (n : Nat)
@@ -30,6 +32,8 @@ inductive SortOf where
 
 def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .var x => ctx.lookup x
+  | .boundProof i n => if i < n then some (.lt (.numeral i) (.numeral n)) else none
+  | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
   | .reflexivity t => some (.equal t t)
   | .symmetry p => do
     let .ne i j ← infer ctx p | none
@@ -44,6 +48,8 @@ def search : Search Term SortOf where
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
   compute
+    | .lt (.numeral i) (.numeral n) => if i < n then some (.boundProof i n) else none
+    | .ne (.numeral i) (.numeral j) => if i ≠ j then some (.apartProof i j) else none
     | .equal x y => if x = y then some (.reflexivity x) else none
     | _ => none
   linear _ _ := none
@@ -91,7 +97,9 @@ def logic : Logic Term SortOf where
   isVariant _ _ _ := .unavailable
   variantEq _ t v _ := .arm t v
   falseProp := .unavailable
-  indexModel _ i := i
+  indexModel _ i := match i with
+    | .value (.int (.ofNat n) _ false _) => .numeral n
+    | _ => i
   primValue _ _ _ _ _ := none
   defined A _ := A
   inBounds := .lt
@@ -126,6 +134,8 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
     infer ctx proof = some ty := by
   induction proof generalizing ty with
   | var x => exact lookup_visible hidden ctx x found
+  | boundProof i n => exact found
+  | apartProof i j => exact found
   | reflexivity t => exact found
   | symmetry prior ih =>
     unfold infer at found ⊢
