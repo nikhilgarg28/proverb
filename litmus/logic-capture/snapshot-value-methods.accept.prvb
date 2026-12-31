@@ -1,0 +1,16 @@
+//~ question: Does a value that is already a snapshot still find the methods that take one?
+//~ spec: logic.method.lookup
+//~ rfc: 0218
+
+struct Flag { on: bool }
+
+impl Flag {
+    logic fn is_on(self: Snap<Self>) -> Prop { self.on == true }
+    logic fn also_on(self: Snap<Self>) -> Prop { self.is_on() }
+}
+
+logic fn on(s: Snap<Flag>) -> Prop { s.is_on() }
+
+fn check(f: &Flag) needs(@(on(snap!(f))), @(snap!(f).also_on())) {}
+
+fn main() {}

@@ -1,0 +1,11 @@
+//~ question: Does a method call on a plain name find the model's logic methods, past a run-time method of the same name?
+//~ spec: logic.method.lookup
+//~ rfc: 0218
+
+use foundation::logical::len;
+
+fn check(v: &Vec<u32, Malloc>)
+    needs(@(v.len() === len(model!(v))), @(model!(v).len() === v.len()))
+{}
+
+fn main() {}
