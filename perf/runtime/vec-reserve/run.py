@@ -31,13 +31,18 @@ def main():
                 "--", "build", path, "--profile", "release", "--backend", "llvm",
                 "-o", work / name)
         run("cc", "-O3", "-c", HERE / "alloc.c", "-o", work / "alloc.o")
-        run("rustc", "-O", HERE / "push.rs", "-C", f"link-arg={work / 'alloc.o'}",
-            "-C", "link-arg=-Wl,--wrap=malloc", "-o", work / "rust")
-        samples = {name: [] for name in ("plain", "reserve", "rust")}
+        variants = ("push", "extend", "within", "raw")
+        for variant in variants:
+            # Opt in to the unstable API for this one benchmark crate only.
+            prefix = ("env", "RUSTC_BOOTSTRAP=1") if variant == "within" else ()
+            run(*prefix, "rustc", "-O", "--cfg", variant, HERE / "push.rs",
+                "-C", f"link-arg={work / 'alloc.o'}", "-C", "link-arg=-Wl,--wrap=malloc",
+                "-o", work / variant)
+        samples = {name: [] for name in ("plain", "reserve", *variants)}
         for name in samples:
             run(work / name)
         rng = random.Random(216)
-        for _ in range(9):
+        for _ in range(15):
             for name in rng.sample(list(samples), len(samples)):
                 start = time.perf_counter_ns()
                 run(work / name)

@@ -130,6 +130,13 @@ fn limits() needs(&Heap, &Abort, &Globals, &mut Counted) {
     let start = events();
     z.reserve(1000).or_abort();
     assert(z.capacity() == usize::MAX && events() == start);
+    z.push(()).or_abort();
+    z.push(()).or_abort();
+    z.reserve(usize::MAX - 2).or_abort();
+    assert(z.reserve(usize::MAX - 1).is_err());
+    assert(z.reserve(usize::MAX).is_err());
+    assert(z.len() == 2 && z.capacity() == usize::MAX && events() == start);
+    z.clear();
     z.deinit();
 }
 
@@ -143,6 +150,16 @@ fn boxes() needs(&Heap, &Abort, &Globals, &mut Counted) {
     v.reserve(1).or_abort();
     // One new allocation and just the old vector block freed.
     assert(events() == before.wrapping_add(1001));
+    let cap = v.capacity();
+    assert(v.reserve(4096).is_err());
+    assert(v.len() == 2 && v.capacity() == cap);
+    assert(events() == before.wrapping_add(1002));
+    v.push(Box::new(42u32).or_abort()).or_abort();
+    let Some(c) =
+        v.pop() else {
+            abort()
+        };
+    assert(c.into_inner() == 42);
     let Some(b) =
         v.pop() else {
             abort()
@@ -152,7 +169,7 @@ fn boxes() needs(&Heap, &Abort, &Globals, &mut Counted) {
             abort()
         };
     assert(b.into_inner() == 31 && a.into_inner() == 11);
-    assert(events() == before.wrapping_add(3001));
+    assert(events() == before.wrapping_add(4003));
     v.clear();
     v.deinit();
 }
