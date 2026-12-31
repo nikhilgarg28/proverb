@@ -12755,11 +12755,13 @@ impl<'a> Body<'a> {
     fn holds_accessor(&self, e: &t::Expr) -> bool {
         use t::ExprKind as K;
         match &e.kind {
-            K::Call { callee, .. } => self
-                .tys
-                .env
-                .accessors
-                .contains(self.tys.path(callee.item).as_str()),
+            K::Call { callee, .. } => {
+                self.tys
+                    .env
+                    .accessors
+                    .contains(self.tys.path(callee.item).as_str())
+                    && !self.owned_contract_result(e)
+            }
             K::Deref(_) => true,
             K::Field { base, .. } | K::Index { base, .. } | K::IndexRange { base, .. } => {
                 self.holds_accessor(base)
@@ -18635,14 +18637,7 @@ impl<'a> Body<'a> {
                 callee,
                 args,
                 needs,
-            } if self
-                .tys
-                .env
-                .accessors
-                .contains(self.tys.path(callee.item).as_str()) =>
-            {
-                self.hold_call(e, callee, args, needs)
-            }
+            } if self.holds_accessor(e) => self.hold_call(e, callee, args, needs),
             // A logical binding has no runtime storage. Even when the
             // snapshot and runtime types coincide (e.g. bool), a read of
             // this binding is a term and cannot produce a Core place.
@@ -21763,15 +21758,7 @@ impl<'a> Body<'a> {
                 (place, false)
             }
             // the places an accessor call yields (`values.alias.tuple`)
-            K::Call { callee, .. }
-                if self
-                    .tys
-                    .env
-                    .accessors
-                    .contains(self.tys.path(callee.item).as_str()) =>
-            {
-                (self.place(scrutinee)?, false)
-            }
+            K::Call { .. } if self.holds_accessor(scrutinee) => (self.place(scrutinee)?, false),
             K::Use {
                 mode: t::UseMode::Copy,
                 place,

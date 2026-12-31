@@ -465,8 +465,30 @@ impl Body<'_> {
             .then_some(&callee.outputs)
     }
 
+    /// Whether the call's entire written result is an owned value.
+    pub(super) fn owned_contract_result(&self, e: &t::Expr) -> bool {
+        let Some(outputs) = Self::borrowed_gives(e) else {
+            return false;
+        };
+        let t::ExprKind::Call { callee, .. } = &e.kind else {
+            unreachable!("borrowed entries belong to a call");
+        };
+        let borrowed = outputs.iter().filter(|(_, g)| !g.mode.is_val()).count();
+        let gives = self.tys.gives_count(&self.tys.path(callee.item));
+        gives.results == 0
+            && matches!(gives.parts.as_slice(), [Part::Owned, places @ ..] if places.len() == borrowed)
+    }
+
     pub(super) fn hold_borrowed_gives(&mut self, e: &t::Expr) -> R<(String, Vec<HeldPart>)> {
-        let c::Place::Loc { x } = self.place(e)? else {
+        let t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        } = &e.kind
+        else {
+            return bug(e.node, "a hold of something other than a call");
+        };
+        let c::Place::Loc { x } = self.hold_call(e, callee, args, needs)? else {
             return bug(e.node, "a call held by no name");
         };
         let held = self.parts_held.get(&x).cloned().unwrap_or_default();
@@ -540,7 +562,37 @@ impl Body<'_> {
         Ok(())
     }
 
+    /// An accessor with an owned written result can pass on the call's
+    /// loans when its borrowed contract outputs match in order.
+    fn forwards_borrowed_gives(&self, e: &t::Expr) -> bool {
+        if self.giving.is_some()
+            || !self.owned_contract_result(e)
+            || !matches!(self.parts.as_slice(), [Part::Owned, ..])
+        {
+            return false;
+        }
+        let mut given = Self::borrowed_gives(e)
+            .into_iter()
+            .flatten()
+            .map(|(_, g)| g)
+            .filter(|g| !g.mode.is_val());
+        let mut borrowed = self.gives.iter().filter(|g| !g.mode.is_val());
+        // Every place in our result must come from a contract entry.
+        if borrowed.clone().count() + 1 != self.parts.len() {
+            return false;
+        }
+        borrowed.all(|want| {
+            given.next().is_some_and(|have| {
+                (have.mode == want.mode || have.mode == t::Mode::Mut && want.mode == t::Mode::Shr)
+                    && self.tys.same_ty(have.ty, want.ty)
+            })
+        }) && given.next().is_none()
+    }
+
     pub(super) fn yield_borrowed_gives(&mut self, e: &t::Expr) -> R<()> {
+        if self.forwards_borrowed_gives(e) {
+            return self.yield_apart(e);
+        }
         let entries = self.giving.clone().unwrap_or_default();
         let borrowed: Vec<_> = self
             .gives
@@ -583,14 +635,18 @@ impl Body<'_> {
         let leading = self.leading_results;
         let parts = whole_or(&self.parts);
         if let Some(call) = self.call_apart(e) {
-            let place = self.place(call)?;
-            if self.ended() {
-                return Ok(());
-            }
-            let c::Place::Loc { x } = place else {
-                return bug(e.node, "a call held by no name");
+            let held = if Self::borrowed_gives(call).is_some() {
+                self.hold_borrowed_gives(call)?.1
+            } else {
+                let place = self.place(call)?;
+                if self.ended() {
+                    return Ok(());
+                }
+                let c::Place::Loc { x } = place else {
+                    return bug(e.node, "a call held by no name");
+                };
+                self.parts_held.get(&x).cloned().unwrap_or_default()
             };
-            let held = self.parts_held.get(&x).cloned().unwrap_or_default();
             if held.len() != leading + parts.len() {
                 return unsupported(e.node, "a call returned with other parts");
             }
