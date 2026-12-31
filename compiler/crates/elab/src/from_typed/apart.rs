@@ -574,8 +574,16 @@ impl Body<'_> {
         group: &mut PlaceGroup,
     ) -> R<()> {
         let t::ExprKind::PlaceTuple { parts, merged, .. } = &e.kind else {
-            group.ps.push(self.place_before(e, later)?);
-            group.shape.push(c::Join::Place);
+            let p = self.place_before(e, later)?;
+            if let Some(parts) = self.yielded_parts(&p) {
+                group.shape.extend(parts.iter().map(|_| c::Join::Place));
+                group.shape.push(c::Join::Tuple(parts.len()));
+                group.proofs.push(vec![]);
+                group.ps.extend(parts);
+            } else {
+                group.ps.push(p);
+                group.shape.push(c::Join::Place);
+            }
             return Ok(());
         };
         let mut proofs = vec![];
