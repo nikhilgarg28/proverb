@@ -351,6 +351,14 @@ pub struct OpaqueUse {
     /// returning unit can still establish facts about these arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arguments: Vec<(usize, TyId)>,
+    /// The same for the arguments of the implementation that a call of a
+    /// trait member selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implementation: Vec<(usize, TyId)>,
+    /// The call reaches a trait member through a public bound of a hidden
+    /// type. Its contract is the trait's, not the private implementation's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub through_bound: bool,
     /// The source type, with a distinct parameter for each hidden type.
     /// The accompanying substitutions are used only when specializing proofs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

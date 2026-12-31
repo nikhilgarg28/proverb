@@ -958,6 +958,138 @@ fn main() {{}}"
     }
 }
 
+/// What a call requires, and what a trait member promises, is read at the
+/// types that the caller sees, also where the hidden type selects an
+/// implementation with a contract of its own.
+#[test]
+fn opaque_calls_use_public_conditions_and_member_contracts() {
+    let w = Workspace::new();
+    let prelude = "
+#[derive(Copy)]
+struct M<T> { v:T, n:u32 }
+#[derive(Copy)]
+enum K<T> { A(T), B }
+trait Tr {
+    logic fn good(n:u32) -> Prop;
+    fn num(self) -> (n:u32) gives(@(Self::good(n)));
+    fn none(self) -> (r:Option<Self>) gives(@(r === None));
+    fn some(self) -> (r:Option<Self>) gives(@(r === Some(self)));
+    fn or(self, o:Option<Self>) -> (r:Self) gives(@(r === match o {Some(x)=>x,None=>self}));
+    fn with<U:Copy>(self, u:U) -> (r:(Option<Self>,U)) gives(@(r === (None,u)));
+    fn put(&mut self, v:Self) gives(@(final!(self) === v));
+    fn want(&self, _o:&Option<Self>, _h:@(_o === None)) {}
+}
+IMPLS
+impl<T:Copy> Tr for Option<T> {
+    logic fn good(n:u32) -> Prop { n === 3u32 }
+    fn num(self) -> (n:u32) gives(@(n === 3u32)) { 3 }
+    fn none(self) -> (r:Option<Self>) gives(@(r === None)) { None }
+    fn some(self) -> (r:Option<Self>) gives(@(r === Some(self))) { Some(self) }
+    fn or(self, o:Option<Self>) -> (r:Self) gives(@(r === match o {Some(x)=>x,None=>self}))
+    { match o {Some(x)=>x,None=>self} }
+    fn with<U:Copy>(self, u:U) -> (r:(Option<Self>,U)) gives(@(r === (None,u))) { (None,u) }
+    fn put(&mut self, v:Self) gives(@(final!(self) === v)) { self=v; }
+}
+fn none<T:Copy>(_o:Option<T>, _h:@(_o === None)) {}
+fn isnt<T:Copy>(_k:K<T>, _h:@(!(_k === K::B))) {}
+fn either<T:Copy>(_o:Option<T>, _y:T, _h:@(_o === None || _o === Some(_y))) {}
+fn second<T:Copy>(_p:[Option<T>;2], _h:@(_p[1] === None)) {}
+fn place<T:Copy>(_p:&mut Option<T>, _h:@(_p === None)) {}
+fn setp<T:Copy>(p:&mut T, v:T) gives(@(final!(p) === v)) { p=v; }
+fn main() {}
+";
+    let methods = |ty: &str, three: &str| {
+        format!(
+            "impl Tr for {ty} {{
+    logic fn good(n:u32) -> Prop {{ n === {three} }}
+    fn num(self) -> (n:u32) gives(@(n === {three})) {{ {three} }}
+    fn none(self) -> (r:Option<Self>) gives(@(r === None)) {{ None }}
+    fn some(self) -> (r:Option<Self>) gives(@(r === Some(self))) {{ Some(self) }}
+    fn or(self, o:Option<Self>) -> (r:Self) gives(@(r === match o {{Some(x)=>x,None=>self}}))
+    {{ match o {{Some(x)=>x,None=>self}} }}
+    fn with<U:Copy>(self, u:U) -> (r:(Option<Self>,U)) gives(@(r === (None,u))) {{ (None,u) }}
+    fn put(&mut self, v:Self) gives(@(final!(self) === v)) {{ self=v; }}
+}}
+"
+        )
+    };
+    let impls: String = ["u32", "bool", "()", "(u32,u32)", "M<u32>"]
+        .map(|ty| methods(ty, "3u32"))
+        .concat();
+    let prelude = prelude.replace("IMPLS", &impls);
+    let valid = [
+        "let mut o=Some(a);o=None;none(o,_);",
+        "let mut o=Some(a);o=None;let h:@(o===None)=_;none(o,h);",
+        "let k=K::A(a);isnt(k,_);",
+        "let mut o=Some(a);o=None;either(o,a,_);",
+        "let o=Some(a);either(o,a,_);",
+        "let p=[Some(a),None];second(p,_);",
+        "let mut o=Some(a);o=None;place(&mut o,_);",
+        "let r=a.none();prove!(r===None);",
+        "let r=a.none();none(r,_);",
+        "let r=a.none();if let Some(_)=r {unreachable(_)}",
+        "let r=a.some();prove!(r===Some(a));",
+        "let r=a.or(Some(c));prove!(r===c);",
+        "let r=a.or(None);prove!(r===a);",
+        "let r=a.with(c);prove!(r.0===None);prove!(r.1===c);",
+        "let r=a.with(2u32);prove!(r===(None,2u32));",
+        "let mut x=a;x.put(c);prove!(x===c);",
+        "let mut p=M{v:a,n:1};p.v.put(c);prove!(p.v===c);",
+        "let mut o=Some(a);o=None;a.want(&o,_);",
+        "let o=Some(a);let r=o.none();prove!(r===None);",
+        "let o=Some(a);let r=o.or(Some(None));prove!(r===None);",
+        "let o=Some(a);let r=o.with(c);prove!(r===(None,c));",
+        "let o=Some(a);let n=o.num();prove!(n===3u32);",
+        "let mut p=[M{v:a,n:1},M{v:a,n:2}];setp(&mut p[1].v,c);prove!(p[1].v===c);",
+        "let mut p=[(a,1u32),(a,2u32)];setp(&mut p[1].0,c);prove!(p[1].0===c);",
+        "let mut p=[M{v:(a,1u32),n:1}];setp(&mut p[0].v.0,c);prove!(p[0].v.0===c);",
+        "let mut p=[M{v:a,n:1}];setp(&mut p[0].n,4u32);prove!(p[0].v===a);",
+    ];
+    let invalid = [
+        "let o=Some(a);none(o,_);",
+        "let mut k=K::A(a);if n<4 {k=K::B;} isnt(k,_);",
+        "let o=Some(a);either(o,c,_);",
+        "let r=a.or(Some(c));prove!(r===a);",
+        "let mut x=a;x.put(c);prove!(x===a);",
+        // only the hidden type's own implementation says so
+        "let m=a.num();prove!(m===3u32);",
+        "let mut p=[(a,1u32),(a,2u32)];setp(&mut p[1].0,c);prove!(p[1].0===a);",
+    ];
+    for hidden in [
+        "generic",
+        "3u32",
+        "true",
+        "()",
+        "(1u32,2u32)",
+        "M{v:1u32,n:2}",
+    ] {
+        let caller = |i: usize, body: &str| match hidden {
+            "generic" => format!("fn f{i}<S:Tr+Copy>(n:u32,a:S,c:S){{{body}}}\n"),
+            _ => format!("fn f{i}(n:u32){{let a=mk();let c=mk();{body}}}\n"),
+        };
+        let mut header = prelude.clone();
+        if hidden != "generic" {
+            header.push_str(&format!("fn mk()->Some<|S:Tr+Copy|->S>{{{hidden}}}\n"));
+        }
+        let all: String = (valid.iter().enumerate())
+            .map(|(i, body)| caller(i, body))
+            .collect();
+        w.write("main.prvb", format!("{header}{all}"));
+        let out = check_opaque(&w);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{hidden}: {err}");
+        for body in invalid {
+            w.write("main.prvb", format!("{header}{}", caller(0, body)));
+            let out = check_opaque(&w);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success() && err.contains("P0312") && !err.contains("P09"),
+                "{hidden}, {body}: {err}"
+            );
+        }
+    }
+}
+
 // A successful proof of an unrelated proposition can mask a lost
 // contract. Check the translation itself, even for expected rejections.
 fn check_opaque(w: &Workspace) -> std::process::Output {

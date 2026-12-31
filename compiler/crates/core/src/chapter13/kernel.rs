@@ -117,6 +117,22 @@ pub struct Inst {
     pub evidence: Vec<(Name, Vec<super::Ev>)>,
 }
 
+impl Inst {
+    /// This instantiation of a trait's own parameters, followed by that of a
+    /// member's.
+    pub(super) fn then(&self, own: &Inst) -> Inst {
+        fn both<T: Clone>(a: &[T], b: &[T]) -> Vec<T> {
+            [a, b].concat()
+        }
+        Inst {
+            types: both(&self.types, &own.types),
+            terms: both(&self.terms, &own.terms),
+            params: both(&self.params, &own.params),
+            evidence: both(&self.evidence, &own.evidence),
+        }
+    }
+}
+
 /// The evidence a call gives each type parameter's bounds, in order: the
 /// bounds of the parameters in declaration order take `es` in turn
 /// (`Context.evidenceFor`).
@@ -5961,6 +5977,40 @@ impl<'p> Kernel<'p> {
         Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
     }
 
+    /// The declaration that [`Kernel::member_sig`] instantiates for a call of
+    /// a trait member, and the instantiation of `Self`, the trait's
+    /// parameters and its indices there.
+    pub fn member_decl(
+        &self,
+        st: &mut Store,
+        f: &Callee,
+        evidence: &[super::Ev],
+    ) -> Option<(super::FnSig, Inst)> {
+        let Callee::Member {
+            r#trait,
+            args,
+            m,
+            indices,
+        } = f
+        else {
+            return None;
+        };
+        let t = declared(&self.program.traits, r#trait)?;
+        let sig = lookup(&t.members, m.as_str())?.clone().called();
+        let names = std::iter::once(Name::new("Self")).chain(t.params.iter().cloned());
+        let types = names
+            .zip(args.iter().map(|a| self.norm_ty(st, a)))
+            .collect();
+        let params = lead(st, t);
+        let inst = Inst {
+            types,
+            terms: index_names(&t.indices, indices),
+            evidence: evidence_for(&params, evidence),
+            params,
+        };
+        Some((sig, inst))
+    }
+
     /// A trait member call's receiver and trait arguments meet the bounds
     /// of the member's enclosing parameters, by the first pieces of the
     /// call's evidence: `Self: I`, then what the member's default asks of
@@ -8578,31 +8628,36 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        self.subst_tm_with(st, s, t, &[])
+        let terms = self.terms_of_tm(st, s, t);
+        t.subst(st, &terms)
     }
 
-    /// Simultaneous substitution with caller-supplied logical arguments.
-    pub fn subst_tm_with(
+    fn terms_of_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Vec<(String, Tm)> {
+        self.terms_of(st, s, |st| {
+            Asked::by(|note| {
+                t.any_var(st, note);
+            })
+        })
+    }
+
+    /// `subst` of the proposition `t`, with the terms of `given` for the
+    /// variables they name, at the levels that `s` has.
+    pub fn subst_with(
         &self,
         st: &mut Store,
         s: &Inst,
         t: &Tm,
-        overrides: &[(String, Tm)],
-    ) -> Tm {
-        let asked = |st: &Store| {
-            Asked::by(|note| {
-                t.any_var(st, note);
-            })
-        };
-        let mut terms = self.terms_of(st, s, asked);
-        if !overrides.is_empty() {
-            for (x, v) in &mut terms {
-                if let Some((_, u)) = overrides.iter().find(|(n, _)| n == x) {
-                    *v = *u;
-                }
+        given: &[(String, Tm)],
+    ) -> Option<Tm> {
+        let mut terms = self.terms_of_tm(st, s, t);
+        let levels = self.argument_levels(st, &s.params, &terms);
+        for (x, v) in &mut terms {
+            if let Some((_, u)) = given.iter().find(|(n, _)| n == x) {
+                *v = *u;
             }
         }
-        t.subst(st, &terms)
+        let t = super::levels::instantiate(st, *t, &levels)?;
+        Some(t.subst(st, &terms))
     }
 
     /// A bound under an instantiation: its arguments and its logical

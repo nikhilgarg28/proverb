@@ -2163,6 +2163,8 @@ impl<'a> Emit<'a> {
     fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
         let linear = self.opaque_paths(ty, None, &mut vec![])?;
         Some(t::OpaqueUse {
+            implementation: vec![],
+            through_bound: false,
             proposition: None,
             arguments: vec![],
             public: None,
@@ -2339,6 +2341,8 @@ impl<'a> Emit<'a> {
         let empty = || t::OpaqueUse {
             proposition: None,
             arguments: vec![],
+            implementation: vec![],
+            through_bound: false,
             public: None,
             by_move: false,
             linear: vec![],
@@ -2352,32 +2356,63 @@ impl<'a> Emit<'a> {
                 continue;
             }
             let at = self.node(n);
-            let mut slot = 0;
-            for (i, &ty) in call.arguments.iter().enumerate() {
-                if sig
-                    .generics
-                    .get(i)
-                    .is_some_and(|g| g.kind == GenericKind::Logical)
-                {
-                    continue;
+            let public = self.public_arguments(at, &sig.generics, &call.arguments);
+            // The bound on the receiver is a trait member's first one.
+            let met = (sig.bounds.iter())
+                .zip(call.impls.iter().flatten())
+                .find(|(b, _)| matches!(self.view.kind(b.receiver), Kind::Param(0)))
+                .map(|(_, met)| met);
+            let mut implementation = vec![];
+            let mut through_bound = false;
+            if sig.owner.is_none()
+                && let Some(&receiver) = call.arguments.first()
+                && let Some(CallImpl::Impl { id, args, .. }) = met
+            {
+                through_bound = match self.view.kind(receiver) {
+                    Kind::Opaque(..) => true,
+                    Kind::Param(i) => self.body.let_hidden.iter().any(|p| p.0 == i),
+                    _ => false,
+                };
+                if !through_bound {
+                    let generics = &self.sigs.impls[id.0 as usize].generics;
+                    implementation = self.public_arguments(at, generics, args);
                 }
-                if self.opaque_paths(ty, None, &mut vec![]).is_some() {
-                    self.public = Some(vec![]);
-                    let arg = self.ty(at, ty);
-                    let params = self.public.take().unwrap();
-                    if !params.is_empty()
-                        && let Ok(arg) = arg
-                    {
-                        uses.entry(t::NodeId(n))
-                            .or_insert_with(empty)
-                            .arguments
-                            .push((slot, arg));
-                    }
-                }
-                slot += 1;
+            }
+            if through_bound || !public.is_empty() || !implementation.is_empty() {
+                let u = uses.entry(t::NodeId(n)).or_insert_with(empty);
+                u.arguments = public;
+                u.implementation = implementation;
+                u.through_bound = through_bound;
             }
         }
         uses.into_iter().collect()
+    }
+
+    /// Those of `args`, the arguments of `generics`, that mention a hidden
+    /// type, as the source has them. Logical parameters take no position.
+    fn public_arguments(
+        &mut self,
+        at: Node<'_>,
+        generics: &[crate::items::Generic],
+        args: &[Ty],
+    ) -> Vec<(usize, t::TyId)> {
+        let logical = |i: usize| (generics.get(i)).is_some_and(|g| g.kind == GenericKind::Logical);
+        let types = (args.iter().enumerate()).filter(|(i, _)| !logical(*i));
+        let mut out = vec![];
+        for (slot, (_, &ty)) in types.enumerate() {
+            if self.opaque_paths(ty, None, &mut vec![]).is_none() {
+                continue;
+            }
+            self.public = Some(vec![]);
+            let arg = self.ty(at, ty);
+            let params = self.public.take().unwrap();
+            if !params.is_empty()
+                && let Ok(arg) = arg
+            {
+                out.push((slot, arg));
+            }
+        }
+        out
     }
 
     fn is_copy(&self, ty: Ty) -> bool {

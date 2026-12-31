@@ -623,6 +623,11 @@ fn unrepresented(st: &Store, a: &c::LogicalTy) -> bool {
     })
 }
 
+/// Whether to print what [`AbstractSnapshots`] could not translate.
+fn traces_opaque() -> bool {
+    std::env::var_os("PROVERB_TRACE_OPAQUE").is_some()
+}
+
 /// A snapshot's public type and conversion, as emitted before the
 /// representation replaces the type parameters of the source program.
 #[derive(Clone, Copy)]
@@ -643,6 +648,11 @@ struct AbstractSnapshots {
     models: FxMap<Tm, Tm>,
     payloads: FxMap<Tm, Tm>,
     arguments: FxMap<Tm, [Tm; 8]>,
+    /// The types of terms under `scope`. To ask the kernel compares the
+    /// whole scope with the one it has.
+    types: std::cell::RefCell<FxMap<Tm, Tm>>,
+    /// What [`Self::term`] made of each part, under `scope` and `snapshots`.
+    terms: std::cell::RefCell<FxMap<Id, Id>>,
 }
 
 fn is_rec(st: &Store, t: Tm) -> bool {
@@ -650,6 +660,15 @@ fn is_rec(st: &Store, t: Tm) -> bool {
 }
 
 impl AbstractSnapshots {
+    fn type_of(&self, k: &c::kernel::Kernel<'_>, st: &mut Store, t: Tm) -> Option<Tm> {
+        if let Some(&ty) = self.types.borrow().get(&t) {
+            return Some(ty);
+        }
+        let (ty, _) = k.type_of(st, &self.scope, &t)?;
+        self.types.borrow_mut().insert(t, ty);
+        Some(ty)
+    }
+
     // Concrete lowering can use a primitive Model instead of the
     // expanded component reader. Compare both at the same reader from
     // the recorded snapshot, including inside logical applications.
@@ -695,12 +714,11 @@ impl AbstractSnapshots {
                 .then(|| self.snapshot(st, u))
                 .filter(|v| *v != u)
         });
-        let back = terms::subst(st, public, &self.back);
-        if !same(k, st, l, back, concrete)
-            && !self.same_readers(k, st, l, back, concrete)
-            && std::env::var_os("PROVERB_TRACE_OPAQUE").is_some()
-        {
-            eprintln!("mismatched opaque pair {name}");
+        if traces_opaque() {
+            let back = terms::subst(st, public, &self.back);
+            if !same(k, st, l, back, concrete) && !self.same_readers(k, st, l, back, concrete) {
+                eprintln!("mismatched opaque pair {name}");
+            }
         }
         prop(Self::projected(k, st, public))
     }
@@ -842,9 +860,11 @@ impl AbstractSnapshots {
                 if let Some([_, _, list, _]) = args_of(st, v, "PSigma.mk")
                     && let Some([_, _, _, update]) = args_of(st, list, "List.modify")
                     && let View::Lam { body, .. } = st.tm_view(update)
-                    && let Some(x) = unshift(st, body, 1)
                 {
-                    reads.push((x, info));
+                    match unshift(st, body, 1) {
+                        Some(x) => reads.push((x, info)),
+                        None => out.written_parts(k, st, l, body, info.0.snapshot),
+                    }
                 }
             }
             for (v, (info, direct)) in reads {
@@ -952,11 +972,27 @@ impl AbstractSnapshots {
         // Local definitions, including named snapshots, share the type of
         // their source. Preserve the definitions themselves for conversion.
         let start = out.scope.len();
+        // The public proposition of each fact that has one, by its name.
+        let mut stated: FxMap<&str, Vec<(Option<Tm>, Tm)>> = FxMap::default();
+        for (n, (public, _)) in &defs {
+            if let Some((_, name)) = n
+                .strip_prefix("$opaque.goal.")
+                .and_then(|n| n.split_once('.'))
+            {
+                stated.entry(name).or_default().push((None, *public));
+            }
+        }
+        for (name, concrete, public) in facts {
+            let known = stated.entry(name).or_default();
+            known.push((Some(*concrete), *public));
+        }
         // Check the whole telescope once on the normal path. On failure,
         // rebuild incrementally so type inference for a later fact never
         // observes a malformed prefix.
         for incremental in [false, true] {
             out.scope.truncate(start);
+            out.types.take();
+            out.terms.take();
             for (name, ty) in l {
                 if name.starts_with("$opaque") || name.starts_with("$some") {
                     continue;
@@ -967,6 +1003,7 @@ impl AbstractSnapshots {
                     L::Defined { value, .. } if out.snapshots.contains_key(value) => {
                         let info = out.snapshots[value];
                         out.snapshots.insert(var, info);
+                        out.terms.take();
                         L::Defined {
                             r#type: entry(st, info.snapshot).into(),
                             value: out.snapshot(st, *value),
@@ -982,16 +1019,9 @@ impl AbstractSnapshots {
                     }
                     _ if declared.is_some() => entry(st, declared?),
                     _ if let Some(concrete) = prop_of(ty)
-                        && let Some(public) = facts
-                            .iter()
-                            .rev()
-                            .find(|(n, c, _)| n == name && *c == concrete)
-                            .map(|(_, _, p)| *p)
-                            .or_else(|| {
-                                defs.iter().find_map(|(n, (p, _))| {
-                                    (n.strip_prefix("$opaque.goal.")?.split_once('.')?.1 == name)
-                                        .then_some(*p)
-                                })
+                        && let Some(&(_, public)) =
+                            stated.get(name.as_str()).and_then(|known| {
+                                (known.iter().rev()).find(|(c, _)| c.is_none_or(|c| c == concrete))
                             }) =>
                     {
                         out.paired(k, st, l, name, public, concrete)
@@ -1000,7 +1030,7 @@ impl AbstractSnapshots {
                 };
                 out.scope.push((name.clone(), ty));
                 if incremental && let Some((bad, why)) = k.context_error(st, &out.scope) {
-                    if std::env::var_os("PROVERB_TRACE_OPAQUE").is_some() {
+                    if traces_opaque() {
                         eprintln!("omitted opaque fact {bad}: {why}");
                     }
                     out.scope.pop();
@@ -1014,6 +1044,53 @@ impl AbstractSnapshots {
         // by contradiction. The entire context must stay parametric even
         // when the goal itself is closed.
         Some(out)
+    }
+
+    /// `body` is the element of an array after a write below it, a function
+    /// of the element before (`Bound 0`). The parts written have the types
+    /// that the public snapshot type `ty` of the element gives them.
+    fn written_parts(
+        &mut self,
+        k: &c::kernel::Kernel<'_>,
+        st: &mut Store,
+        l: &[(String, c::LogicalTy)],
+        body: Tm,
+        ty: Tm,
+    ) {
+        let View::ShapeTy { s } = st.tm_view(ty) else {
+            return;
+        };
+        let named = match st.shape_view(s) {
+            ShapeView::Named { name, args } => {
+                let args = st.tms_items(args);
+                let snap = k.types().snap(st.name(name));
+                snap.and_then(|d| d.record_at(k, st, l, &args))
+            }
+            _ => Some(s),
+        };
+        let Some(fields) = named.and_then(|s| k.types().fields_of(st, s)) else {
+            return;
+        };
+        let written: Vec<_> = match st.tm_view(body) {
+            View::SetField { t, f, v } => {
+                self.written_parts(k, st, l, t, ty);
+                let field = fields.iter().find(|(name, _)| *name == f);
+                field.map(|&(_, s)| (v, s)).into_iter().collect()
+            }
+            View::Record { values, .. } => (st.tms_items(values).into_iter())
+                .zip(fields.into_iter().map(|(_, s)| s))
+                .collect(),
+            _ => return,
+        };
+        for (v, field) in written {
+            let ty = field_type(st, field);
+            match unshift(st, v, 1) {
+                Some(x) => {
+                    self.payloads.entry(x).or_insert(ty);
+                }
+                None => self.written_parts(k, st, l, v, ty),
+            }
+        }
     }
 
     fn snapshot_type(&self, t: Tm) -> Option<Tm> {
@@ -1215,7 +1292,7 @@ impl AbstractSnapshots {
         bound: &[Option<Tm>],
     ) -> Option<Tm> {
         if !has_loose(st, *arg) {
-            return k.type_of(st, &self.scope, arg).map(|p| p.0);
+            return self.type_of(k, st, *arg);
         }
         if bound.is_empty() {
             return None;
@@ -1227,7 +1304,7 @@ impl AbstractSnapshots {
                 if let Some(t) = self.application(k, st, f, &args, bound) {
                     *arg = t;
                 }
-                let (mut ty, _) = k.type_of(st, &self.scope, &f)?;
+                let mut ty = self.type_of(k, st, f)?;
                 let View::App { args, .. } = st.tm_view(*arg) else {
                     return None;
                 };
@@ -1252,7 +1329,7 @@ impl AbstractSnapshots {
         args: &[Tm],
         bound: &[Option<Tm>],
     ) -> Option<Tm> {
-        let (mut signature, _) = k.type_of(st, &self.scope, &f)?;
+        let mut signature = self.type_of(k, st, f)?;
         let rec = is_rec(st, f);
         let original = signature;
         let mut params = vec![];
@@ -1309,6 +1386,9 @@ impl AbstractSnapshots {
                 fixed[i]
             };
             signature = instantiate(st, body, actual);
+        }
+        if positions.is_empty() && (!rec || bound.is_empty()) {
+            return None;
         }
         for (i, (_, ty)) in positions.into_iter().zip(params) {
             if let Some(ty) = ty {
@@ -1540,7 +1620,7 @@ impl AbstractSnapshots {
                 {
                     let mut parts = mk::parts_named(st, fields);
                     for ((_, shape), value) in parts.iter_mut().zip(st.tms_items(values)) {
-                        if let Some((ty, _)) = k.type_of(st, &view.scope, &value) {
+                        if let Some(ty) = view.type_of(k, st, value) {
                             let ty = beta_head(st, ty);
                             *shape = mk::scalar(st, ty);
                         }
@@ -1565,7 +1645,10 @@ impl AbstractSnapshots {
         let t = replace(st, t, &|_, _| false, &mut |st, u, _| {
             self.case(k, st, u, &[])
         });
-        Tm::from(go(self, k, st, t.0, &mut FxMap::default()))
+        let mut memo = self.terms.take();
+        let t = go(self, k, st, t.0, &mut memo);
+        self.terms.replace(memo);
+        Tm::from(t)
     }
 
     fn generalize(
@@ -1587,7 +1670,7 @@ impl AbstractSnapshots {
                     let public = self.term(k, st, *value);
                     let ty = if public != *value
                         && !k.proof_type(st, &self.scope, &ty)
-                        && let Some((ty, _)) = k.type_of(st, &self.scope, &public)
+                        && let Some(ty) = self.type_of(k, st, public)
                     {
                         let ty = beta_head(st, ty);
                         entry(st, ty)
@@ -1646,6 +1729,14 @@ fn stopped(
 }
 
 impl c::check::Search for FactSearch {
+    fn has_public(&self, _st: &Store, l: &[(String, c::LogicalTy)], name: &str) -> bool {
+        l.iter().rev().any(|(n, _)| {
+            n.strip_prefix("$opaque.call.")
+                .and_then(|n| n.strip_prefix(name))
+                .is_some_and(|n| n.starts_with('.'))
+        })
+    }
+
     fn public_fact(
         &self,
         k: &c::kernel::Kernel<'_>,
@@ -1673,7 +1764,10 @@ impl c::check::Search for FactSearch {
                 args.push((x, *value));
             }
         }
-        (!args.is_empty()).then(|| k.subst_tm_with(st, inst, &template, &args))
+        if args.is_empty() {
+            return None;
+        }
+        k.subst_with(st, inst, &template, &args)
     }
 
     fn solve(
@@ -1709,15 +1803,27 @@ impl c::check::Search for FactSearch {
         };
         if let Some(view) = AbstractSnapshots::capture(context.facts, kernel, st, &l, a) {
             let key = format!("$opaque.goal.{id}.");
+            let condition = c::check::condition_name(id);
+            let stated = (l.iter().rev())
+                .find_map(|(n, t)| match t {
+                    c::LogicalTy::Defined { value, .. } if n.starts_with(&key) => {
+                        Some((n.as_str(), *value))
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    (context.facts.iter().rev())
+                        .find(|(n, ..)| *n == condition)
+                        .map(|(n, _, public)| (n.as_str(), *public))
+                });
             let goal = if let Some(concrete) = prop_of(a)
-                && let Some((n, c::LogicalTy::Defined { value, .. })) =
-                    l.iter().rev().find(|(n, _)| n.starts_with(&key))
+                && let Some((n, public)) = stated
             {
-                view.paired(kernel, st, &l, n, *value, concrete)
+                view.paired(kernel, st, &l, n, public, concrete)
             } else {
                 view.generalize(kernel, st, a)
             };
-            if std::env::var_os("PROVERB_TRACE_OPAQUE").is_some()
+            if traces_opaque()
                 && prop_of(&goal).is_some_and(|t| kernel.sort_of(st, &view.scope, &t) != Some(0))
             {
                 eprintln!(

@@ -13861,6 +13861,30 @@ impl<'a> Body<'a> {
             .map(|i| &self.opaque[i].1)
     }
 
+    /// The type arguments that mention a hidden type, by their positions
+    /// among those that `f` is instantiated at: the callee's as written, or
+    /// first those of the implementation that the call selects.
+    fn public_slots(
+        &self,
+        f: &c::Target,
+        callee: &t::Callee,
+        source: t::OpaqueUse,
+    ) -> Vec<(usize, t::TyId)> {
+        let member = self.tys.env.members.get(self.tys.d.path_of(callee.item));
+        match (&f.callee, member) {
+            (c::Callee::Fn { .. }, Some(m)) => {
+                let own = callee.types.len() - m.trait_arity;
+                let lead = f.types.len() - own;
+                (source.implementation.into_iter())
+                    .chain((source.arguments.into_iter()).filter_map(|(slot, ty)| {
+                        Some((slot.checked_sub(m.trait_arity)? + lead, ty))
+                    }))
+                    .collect()
+            }
+            _ => source.arguments,
+        }
+    }
+
     /// A move discharges only the obligations below the moved field.
     fn linear_left(&self, x: &str, prefix: &[String]) -> bool {
         let Some(paths) = self.opaque_linear.get(x) else {
@@ -19360,6 +19384,8 @@ impl<'a> Body<'a> {
         let member = self.tys.env.members.contains_key(path.as_str());
         let met = callee.impls.first().filter(|_| member);
         self.tys.stored_by(node, met)?;
+        // a caller that knows a bound only reads the trait's contract
+        let met = met.filter(|_| !self.source_use(node).is_some_and(|u| u.through_bound));
         let selected = self.selected(node, met, &callee.types, &indices)?;
         let mut target = (Types {
             runtime_scope: &self.scope,
@@ -21664,13 +21690,19 @@ impl<'a> Body<'a> {
                 // The result need not mention the witness. Keep the public
                 // argument bundle beside each postcondition until Core
                 // supplies the actual argument and post-state snapshots.
+                // The same holds of a condition that a hole here proves.
+                let conditions = largs.iter().filter_map(|c::LArg::Term { t }| {
+                    c::terms::hole(self.st, *t).map(c::check::condition_name)
+                });
+                let stated: Vec<_> = binds.iter().cloned().chain(conditions).collect();
                 if !self.opaque_parameters.is_empty()
-                    && !binds.is_empty()
+                    && !stated.is_empty()
                     && let Some(source) = self.source_use(e.node)
                 {
-                    for (slot, public) in source.arguments.clone() {
+                    let source = source.clone();
+                    for (slot, public) in self.public_slots(&f, callee, source) {
                         let args = self.tys.type_arg_terms(e.node, public)?;
-                        for bind in &binds {
+                        for bind in &stated {
                             let key = format!("$opaque.call.{bind}.{slot}");
                             let binders = logic::type_var_binders(self.tys.env.pointer_width, &key);
                             for ((name, ty), arg) in binders.into_iter().zip(&args) {
