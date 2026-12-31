@@ -694,12 +694,19 @@ struct Tag<const K: Kind> {}                          // reject: `Kind` needs `T
 ```
 
 r[core.check.const.value]
-A constant as a const argument counts as its value once its arguments name no type parameter and no const parameter. The
-core gets the values in a table, from a constant and its arguments to the value. For each entry the
+A constant as a const argument counts as its value once its arguments are known: they name no type parameter, no const parameter and
+no type of the logic. The core gets the values in a table, from a constant and its arguments to the value. For each entry the
 kernel checks by computation that the constant's model at these arguments is the value, where a constant that this
-needs, itself included, is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted. A constant
-has one entry at most for the same arguments, and nothing that a program proves counts until every entry has passed. So the values in the table satisfy all definitions at once, also if constants need each
+needs, itself included, is read from the table too, and a size is worked out from its type by [mach.value.size](82-proposed-machine-model.md). So the arithmetic that found the value is not trusted.
+
+Logical arguments and evidence do not count, as at run time: an entry is checked with a variable for each logical argument, and holds for all.
+A constant has one entry at most for the same arguments. A library's entries come with it, and a program is refused
+if two of its libraries, or it and one of them, have different values. Types are checked to be finite (`types.decl.finite`) and implementations to end (`core.check.impl.founded`) before any entry,
+and nothing that a program proves counts until every entry has passed. So the values in the table satisfy all definitions at once, also if constants need each
 other in a circle (`const.eval.order`) that was not found.
+
+The core refuses an implementation whose head names a constant, as `gen.impl.const` does in the language. Otherwise two of them could apply to one type once the value
+is known, and a constant would have two values there.
 
 A constant at such arguments that is not in the table has no term: a proof, a size or an instance that needs its value is refused, as for a hidden
 type (`types.arg.const.hidden`). Where an argument names a parameter, the constant is its model at these arguments, unless that leads back to the
