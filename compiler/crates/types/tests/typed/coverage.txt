@@ -4,8 +4,11 @@
 4: an operator on a type that is not primitive
 2: a call whose implementations the compiler could not find
 2: a declaration with a logical parameter
+2: a type that needs a `where` condition on another type than a parameter
 2: a value whose model the compiler does not compute
+1: a call the compiler could not resolve to a function
 1: a permission field without checked indices
 1: a permission the compiler could not type
+1: a type that needs a `where` condition of a trait's member without a default
 1: this expression (ClosureExpr)
 1: this name as a value

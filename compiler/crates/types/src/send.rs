@@ -6,7 +6,7 @@
 
 use crate::codes;
 use crate::items::{FnSig, Generic, GenericKind, Reader, Sigs, TraitApplication, last_segment};
-use crate::ty::{FastMap, HIDDEN_LOCAL, Interner, Kind, List, Std, Store, Ty};
+use crate::ty::{FastMap, HIDDEN_LOCAL, Kind, List, Std, Store, Ty};
 use proverb_resolve::{Def, FileId, ItemId};
 use proverb_syntax::{Diagnostic, Kind as K};
 
@@ -56,7 +56,7 @@ pub(crate) fn reach_all(sigs: &mut Sigs) {
             .map(|(_, i)| i)
             .collect();
         parts.extend(over.into_iter().map(|i| sigs.interner.mk(Kind::Param(i))));
-        let one_thread = sigs.one_thread == Some(id);
+        let one_thread = sigs.one_thread == Some(id) || a.tied;
         table.insert(
             id,
             Reached {
@@ -137,8 +137,8 @@ impl Members {
 /// What a type written in a declaration reaches, by what `table` says of the
 /// others. `hidden` has the binders of the trait value types around it, the
 /// outermost first.
-fn reach(
-    store: &mut Interner,
+fn reach<S: Store>(
+    store: &mut S,
     table: &Table,
     members: &Members,
     t: Ty,
@@ -148,22 +148,28 @@ fn reach(
     if found.one_thread {
         return;
     }
-    let mut each = |store: &mut Interner, types: Vec<Ty>, hidden: &mut Vec<List>| {
+    let mut each = |store: &mut S, types: Vec<Ty>, hidden: &mut Vec<List>| {
         for t in types {
             reach(store, table, members, t, hidden, found);
         }
     };
-    match store.global_kind(t) {
-        Kind::Tuple(l) => each(store, store.global_list(l).to_vec(), hidden),
+    match store.kind(t) {
+        Kind::Tuple(l) => {
+            let parts = types_of(store, l);
+            each(store, parts, hidden);
+        }
         Kind::Array(e, _) | Kind::Slice(e) => each(store, vec![e], hidden),
-        Kind::Std(Std::Ptr | Std::Static, l) => each(store, store.global_list(l).to_vec(), hidden),
+        Kind::Std(Std::Ptr | Std::Static, l) => {
+            let parts = types_of(store, l);
+            each(store, parts, hidden);
+        }
         Kind::Adt(id, l) => {
             let Some(own) = table.get(&id) else { return };
             if own.one_thread {
                 found.one_thread = true;
                 return;
             }
-            let args = store.global_list(l).to_vec();
+            let args = types_of(store, l);
             let parts = own.parts.iter().map(|&p| store.subst(p, &args)).collect();
             each(store, parts, hidden);
         }
@@ -174,9 +180,9 @@ fn reach(
         }
         Kind::BoundVar(depth, i) => {
             let binder = (hidden.len().checked_sub(depth as usize + 1))
-                .and_then(|at| store.global_list(hidden[at]).get(i as usize).copied());
+                .and_then(|at| types_of(store, hidden[at]).get(i as usize).copied());
             if let Some(binder) = binder
-                && let Kind::Hidden(_, flags) = store.global_kind(binder)
+                && let Kind::Hidden(_, flags) = store.kind(binder)
             {
                 found.one_thread = flags & HIDDEN_LOCAL != 0;
             }
@@ -195,14 +201,18 @@ fn reach(
     }
 }
 
-fn children(store: &Interner, t: Ty) -> Vec<Ty> {
-    match store.global_kind(t) {
+fn types_of(store: &impl Store, l: List) -> Vec<Ty> {
+    (0..store.len(l)).map(|i| store.at(l, i)).collect()
+}
+
+fn children(store: &impl Store, t: Ty) -> Vec<Ty> {
+    match store.kind(t) {
         Kind::Associated(_, _, l, _) | Kind::Tuple(l) | Kind::Adt(_, l) | Kind::Std(_, l) => {
-            store.global_list(l).to_vec()
+            types_of(store, l)
         }
         Kind::Array(e, _) | Kind::Slice(e) => vec![e],
         Kind::FnPtr(l, r, _) => {
-            let mut all = store.global_list(l).to_vec();
+            let mut all = types_of(store, l);
             all.push(r);
             all
         }
@@ -212,7 +222,7 @@ fn children(store: &Interner, t: Ty) -> Vec<Ty> {
 }
 
 /// How many nodes a type has, or some number over the limit.
-fn size(store: &Interner, t: Ty) -> usize {
+fn size(store: &impl Store, t: Ty) -> usize {
     let mut n = 0;
     let mut todo = vec![t];
     while let Some(t) = todo.pop() {
@@ -226,9 +236,25 @@ fn size(store: &Interner, t: Ty) -> usize {
 }
 
 /// Whether it names a hidden type. Only asked of one within the limit.
-fn hides(store: &Interner, t: Ty) -> bool {
-    matches!(store.global_kind(t), Kind::BoundVar(..))
+fn hides(store: &impl Store, t: Ty) -> bool {
+    matches!(store.kind(t), Kind::BoundVar(..))
         || children(store, t).into_iter().any(|t| hides(store, t))
+}
+
+/// Whether the declarations leave open that a value of `t` has to stay on
+/// one thread, where `generics` are in scope. It asks no trait question, so
+/// it answers where [`crate::queries::associated_value_classes`] cannot, and
+/// may answer yes where that would find the type behind an associated one.
+pub(crate) fn may_lack<S: Store>(sigs: &Sigs, store: &mut S, generics: &[Generic], t: Ty) -> bool {
+    let members = Members::of(sigs);
+    let mut found = Reached::default();
+    reach(store, &sigs.reached, &members, t, &mut vec![], &mut found);
+    found.one_thread
+        || found.parts.iter().any(|&p| match store.kind(p) {
+            Kind::Param(i) => generics.get(i as usize).is_some_and(|g| g.maybe_local),
+            Kind::Associated(id, member, ..) => members.local(id, member),
+            _ => true,
+        })
 }
 
 /// The errors of a mark and a trait that do not fit together: a bound of a

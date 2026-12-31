@@ -44,6 +44,15 @@ error[P0263]: `list` has no known size
    = foreign code makes each `list`, and Proverb knows only where one is
 help: use `&list`, `&mut list` or `Ptr<list>`
 
+error[P0225]: `list` does not satisfy `Send` required by `Named`
+  --> app/main.prvb:16:1
+   |
+15 | trait Named { fn name(&self) -> u32; }
+   |       ----- only types with `Send` implement it
+16 | impl Named for list { fn name(&self) -> u32 { 1 } }
+   | ^^^^^^^^^^^^^^^^^^^^ a value of this type may have to stay on one thread
+help: declare the trait as `trait Named: ?Send` to allow such types
+
 error[P0263]: `list` has no known size
   --> app/main.prvb:16:16
    |

@@ -93,7 +93,7 @@ pub struct Counted<T: ?Discard, a: Loc> {
 
 impl<T: ?Discard, a: Loc> Counted<T, a> {
     pub fn of(g: Grant<T, a, FULL>, now: Snap<T>) -> (c: Self)
-        needs(@(g.slot() === filled<T>(now)))
+        needs(@(snap!(g).slot() === filled<T>(now)))
         gives(@(c.cell.state.now === now))
     {
         let h = g.into_holding(filled<T>(now));
@@ -109,7 +109,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
 
     pub fn end(self, now: Snap<T>) -> (g: Grant<T, a, FULL>)
         needs(at: @(self.cell.state.now === now))
-        gives(@(g.slot() === filled<T>(now)))
+        gives(@(snap!(g).slot() === filled<T>(now)))
     {
         let same: @(Value::stake(self.cell.state, a) === cell_of<T>(a, filled<T>(now))) = Value::stake_is(self.cell.state, a, now, at);
         let Counted { writes: _, cell } = self;
@@ -160,20 +160,20 @@ logic fn was_filled<T: ?Discard>(s: Snap<Slot<T>>, v: Snap<T>, at: @(s === fille
 }
 
 fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) -> (n: u32, back: Grant<u32, a, FULL>)
-    needs(@(g.slot() === Slot::Uninit))
-    gives(@(n === 6), @(back.slot() === Slot::Uninit))
+    needs(@(snap!(g).slot() === Slot::Uninit))
+    gives(@(n === 6), @(snap!(back).slot() === Slot::Uninit))
 {
     let five: u32 = 5;
     let six: u32 = 6;
     let g = init(p, g, five);
     let start = snap!(g);
-    let full: @(g.slot() === filled<u32>(snap!(five))) = now_filled<u32>(Grant::slot(start), snap!(five), _);
+    let full: @(snap!(g).slot() === filled<u32>(snap!(five))) = now_filled<u32>(Grant::slot(start), snap!(five), _);
     let mut c = Counted::of(g, snap!(five));
     c.get_mut(p, snap!(five)) = six;
     let n = c.get(p, snap!(six));
     let g = c.end(snap!(six));
     let end = snap!(g);
-    let has: @(g.slot() === Slot::Init(snap!(six))) = was_filled<u32>(Grant::slot(end), snap!(six), _);
+    let has: @(snap!(g).slot() === Slot::Init(snap!(six))) = was_filled<u32>(Grant::slot(end), snap!(six), _);
     let (_v, g) = take(p, g);
     (n, g)
 }

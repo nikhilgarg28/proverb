@@ -11,6 +11,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "a `Current` is only lent, with `&`"
+    "contains": "a thread only lends its `Current`, with `&`"
   }
 }

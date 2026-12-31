@@ -251,7 +251,7 @@ fn lent(x: u32) -> u32 needs(&Heap, &Globals, &Abort) {
 fn raw(x: u32) -> u32 needs(&Heap, &Globals, &Abort) {
     let Some(cell) = PAGE.acquire() else { std::ops::abort() };
     let (a, q) = MemBlock::into_raw(cell);
-    let _here: @(a === PAGE.loc()) = _;
+    let _here: @(a === snap!(PAGE).loc()) = _;
     let r = through<a, 4, INLINE>(q, x);
     PAGE.release(MemBlock<4, 4>::from_raw<a>(q));
     r
@@ -288,7 +288,7 @@ fn a_block_without_bytes_is_not_lent() {
          fn main() needs(Globals, Abort) {\n    \
          let Some(cell) = NONE.acquire() else { abort() };\n    \
          let (a, q) = MemBlock::into_raw(cell);\n    \
-         let _here: @(a === NONE.loc()) = _;\n    \
+         let _here: @(a === snap!(NONE).loc()) = _;\n    \
          NONE.release(MemBlock<0, 16>::from_raw<a>(q));\n}"
             .to_string(),
     ];
