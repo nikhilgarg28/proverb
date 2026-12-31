@@ -14233,7 +14233,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let actual = self.zonk(receiver);
         let mut available = self.f.bounds.clone();
         available.extend(self.opaque_bound(actual).0);
-        if let Kind::Associated(owner, member, args, _) = self.kind(actual) {
+        if let Kind::Associated(owner, member, args, own) = self.kind(actual) {
             let args = self.tys.list(args).to_vec();
             if let Some(assoc) = self
                 .cx
@@ -14243,15 +14243,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .and_then(|tr| tr.associated.iter().find(|a| a.token == member))
             {
                 for b in &assoc.bounds {
-                    available.push(TraitApplication {
-                        interface: b.interface,
-                        receiver: self.tys.subst(b.receiver, &args),
-                        arguments: b
-                            .arguments
-                            .iter()
-                            .map(|t| self.tys.subst(*t, &args))
-                            .collect(),
-                    });
+                    let bound = crate::founded::bound_at(&mut self.tys, b, &args, own);
+                    available.push(bound);
                 }
             }
         }

@@ -690,7 +690,7 @@ pub(crate) fn path_back(edges: &[Vec<usize>], start: usize) -> Option<Vec<usize>
 /// trait at `args`, its `Self` first. The receiver of an associated type's
 /// bound is the member with no arguments for its own parameters, since the
 /// bound holds at every one; here it is at `own` (`gen.assoc`).
-fn bound_at(
+pub(crate) fn bound_at(
     store: &mut crate::ty::Types<'_>,
     b: &TraitApplication,
     args: &[Ty],
