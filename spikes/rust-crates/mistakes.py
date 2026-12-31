@@ -1,5 +1,5 @@
 """Mistakes in a program that uses the crate `wordbook`. Each has to be refused
-by Proverb, or has to end the program. The first is no mistake.
+by Proverb, or has to end the program. Those with None are no mistakes.
 
     mistakes.py <rust-bridge> <proverb> <folder to work in>
 """
@@ -8,7 +8,7 @@ import os, pathlib, shutil, subprocess, sys
 here = pathlib.Path(__file__).parent.resolve()
 bridge, proverb, work = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3]).resolve()
 START = """use rust::Rust;
-use rust::wordbook::{Book, Span};
+use rust::wordbook::{Book, Local, Span};
 use std::lifetime::{Alive, Lifetime, Ref};
 use std::ops::abort;
 use std::perm::{Abort, Globals, Heap};
@@ -44,6 +44,10 @@ CASES = {
                       "    let _ = forge(Book::new());", "private"),
     "text-that-rust-would-keep": ("", """    let mut b = Book::new();
     b.mark("a");""", "no method `mark`"),
+    "send-in-rust-is-send-here": ("fn sent<T: ?Discard>(x: T) -> T { x }\n", "    let _b = sent(Book::new());", None),
+    "one-thread-in-rust-is-one-thread-here": ("fn sent<T: ?Discard>(x: T) -> T { x }\n", """    let l = Local::new();
+    if l.get() != 1 { abort() }
+    let _l = sent(l);""", "Send"),
     "a-panic-ends-the-program": ("", """    let b = Book::new();
     let _ = b.must_count("none");""", "panicked"),
     "a-wrong-count": ("", """    let b = Book::new();

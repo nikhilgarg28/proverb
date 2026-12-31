@@ -14,7 +14,7 @@ on one Mac, with the Cranelift backend.
 |---|---|
 | `words`, with the local crate `wordbook` | runs; 0 leaks |
 | `crates`, with `regex`, `serde_json` and `HashMap` | runs; 0 leaks |
-| 9 wrong programs (`mistakes.py`) and a right one | 7 refused by Proverb, 2 end the program as they should, the right one runs |
+| 10 wrong programs and 2 right ones (`mistakes.py`) | 8 refused by Proverb, 2 end the program as they should, the right ones run |
 | Everything on the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number` | 158 functions cross and build on both sides; 8 don't |
 | Asking rustc and printing the bridge again | 0.2 to 0.3 s |
 | Building the bridge again | 0.1 to 0.5 s |
@@ -36,6 +36,7 @@ Proverb function on top of the C boundary of RFC 0115.
   `get_usize`. The program names other instances in `rust/src/lib.rs`, which is
   ordinary Rust and also holds what needs a macro.
 - Every call needs `Rust`, now `(Abort, Heap, Globals, Spawn, Deadlock)`.
+- A handle has `Send` if rustc says that the type is `Send` and `Sync`.
 - A panic ends the program.
 
 **Lifetimes are checked by rustc.** Beside each C function the bridge prints
@@ -64,6 +65,8 @@ In Proverb, today:
 - Two instances of one type can't have methods of the same name, so each
   instance is a type of its own: `HashMap_String_u32`.
 - Variants have no named fields, so `BadCount { line }` is `BadCount(line)`.
+- `#[derive(!Send)]` is accepted and does nothing. A first version of the bridge
+  relied on it, so a type with an `Rc` inside could go to another thread.
 - No permission stands for I/O, so a crate that writes files says nothing.
 
 In the bridge:
@@ -75,8 +78,6 @@ In the bridge:
   `impl Trait` results, `'static` values, and functions with two type
   parameters.
 - `'static` values: none of the 8 functions left out needed one.
-- A handle is `!Send` in Proverb unless rustc says that the type is `Send`. No
-  test sends one to a thread yet.
 - The C functions have a `Cargo.lock` of their own, so versions could differ
   from those of `rust/Cargo.lock`.
 

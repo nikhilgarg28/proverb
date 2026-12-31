@@ -231,14 +231,14 @@ impl Form {
             },
             Form::Own { name, rust, .. } => match lang {
                 Rust => format!("*Box::from_raw({}.cast::<{rust}>())", w[0]),
-                Proverb => format!("{name} {{ raw: {}, owned: true }}", w[0]),
+                Proverb => format!("make_{name}({}, true)", w[0]),
             },
             Form::Lent { name, rust, exclusive, .. } => match lang {
                 Rust if *exclusive => format!("&mut *{}.cast::<{rust}>()", w[0]),
                 Rust => format!("&*{}.cast::<{rust}>()", w[0]),
                 Proverb => {
                     let of = if *exclusive { "Mut" } else { "Ref" };
-                    format!("{name}{of} {{ it: {name} {{ raw: {}, owned: false }} }}", w[0])
+                    format!("{name}{of} {{ it: make_{name}({}, false) }}", w[0])
                 }
             },
             Form::Copied(x) if lang == Rust => format!("&{{ {} }}", x.lift(lang, w)),

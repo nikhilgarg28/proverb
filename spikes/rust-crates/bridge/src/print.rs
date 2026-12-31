@@ -36,7 +36,8 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         let needs = if alive.is_empty() { "Rust".into() } else { format!("({}, Rust)", alive.join(", ")) };
         let borrows: String = alive.iter().map(|a| format!("&{a}, ")).collect();
         let _ = write!(out.api, "
-{}pub struct {}{declared} {{ raw: Ptr<c_void>, owned: bool }}
+pub struct {0}{declared} {{ raw: Ptr<c_void>, owned: bool{1} }}
+fn make_{0}{declared}(raw: Ptr<c_void>, owned: bool) -> {me} {{ {0} {{ raw, owned{2} }} }}
 
 impl{declared} Drop for {me} {{
     type Needs = {needs};
@@ -44,7 +45,7 @@ impl{declared} Drop for {me} {{
     type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ if self.owned {{ raw::{free}(self.raw) }} }}
 }}
-", if h.send { "" } else { "#[derive(!Send)]\n" }, h.name);
+", h.name, if h.send { "" } else { ", stays: std::marker::OneThread" }, if h.send { "" } else { ", stays: std::marker::OneThread {}" });
         let mut methods = format!(
             "    fn give_up(self) -> Ptr<c_void> needs({borrows}&Rust) {{ let mut x = self; x.owned = false; x.raw }}\n"
         );

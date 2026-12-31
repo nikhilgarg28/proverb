@@ -147,3 +147,17 @@ impl Book {
 pub fn fill<'a, V: Extend<&'a u32>>(v: &mut V, x: &'a u32) {
     v.extend([x]);
 }
+
+/// Rust keeps it on one thread.
+pub struct Local {
+    n: std::rc::Rc<u32>,
+}
+
+impl Local {
+    pub fn new() -> Self {
+        Local { n: std::rc::Rc::new(1) }
+    }
+    pub fn get(&self) -> u32 {
+        *self.n
+    }
+}
