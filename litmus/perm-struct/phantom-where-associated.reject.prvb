@@ -7,7 +7,7 @@ trait Rule {
 
 fn hand<R: Rule>(k: <R as Rule>::Kept) -> <R as Rule>::Kept
 where
-    <R as Rule>::Kept: Phantom, //~ error[P0225]
+    <R as Rule>::Kept: Phantom, //~ error[P0225]: cannot ask for `Phantom`
 {
     k
 }

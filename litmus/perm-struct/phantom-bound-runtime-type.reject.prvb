@@ -4,5 +4,5 @@
 fn pass<D: Phantom>(d: D) -> D { d }
 
 fn main() {
-    let _ = pass(3u32); //~ error[P0225]
+    let _ = pass(3u32); //~ error[P0225]: does not satisfy `Phantom`
 }

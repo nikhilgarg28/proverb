@@ -9,4 +9,4 @@ struct Shelf { n: u32 }
 
 impl Keeps<()> for Shelf {}
 
-impl Keeps<u32> for Shelf {} //~ error[P0225]
+impl Keeps<u32> for Shelf {} //~ error[P0225]: declared `Phantom`
