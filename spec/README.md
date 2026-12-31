@@ -102,6 +102,7 @@ predate numbered RFCs without changing their status.
 | [148-proposed-deref](148-proposed-deref.md) | Following a type to its value: `Deref` and `x.*` (RFC 0148, accepted, being built) |
 | [212-proposed-spare-values](212-proposed-spare-values.md) | Enums without a tag, small tags and the order of fields, as Rust has them (RFC 0212, accepted, not built) |
 | [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
+| [222-proposed-repeated-variants](222-proposed-repeated-variants.md) | Arrays of one variant without fields, for types that are not `Copy` (RFC 0222, draft) |
 
 ## Conventions
 

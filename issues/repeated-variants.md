@@ -1,0 +1,28 @@
+# An array of one variant, for types that are not `Copy`
+
+- **Kind:** decision
+- **Status:** open
+- **Blocks:** `[Slot::Uninit; N]` for an `N` that is a parameter (RFC 0216), `[None; N]`
+- **Rules:** `types.array.repeat`, `core.check.array.variant`
+
+## Question
+
+Should `[V; N]`, where `V` is a variant without fields of an enum or a union, be
+accepted for types that are not `Copy`, as
+[RFC 0222](../design/rfcs/0222-repeated-variants.md) says?
+
+## Options
+
+1. Yes, with one new form of array value in the core (recommended). It is checked
+   once, whatever `N` is.
+2. Add a builder that calls a constructor for each element. It covers
+   `[T::uninit(); N]` too, but the rule is larger.
+3. Keep today's rule. RFC 0216 then has to promise less.
+
+## Log
+
+### 2026-12-31, project thread on `Partible` and partial values
+
+Asked for unions, with the three options above. The owner agreed to the recommended
+one, and asked for the same on `Option`: "Your two questions on slots make sense. I
+think we do similar on option too?". The text of the RFC is not accepted yet.

@@ -1,0 +1,10 @@
+//~ question: Can a variable that holds `None` be repeated, where its type is not `Copy`?
+//~ spec: types.array.repeat
+//~ rfc: 0222
+
+struct Name { id: u32 }
+
+fn names() -> [Option<Name>; 2] {
+    let x: Option<Name> = None;
+    [x; 2] //~ error[P0310]: `Option<Name>` is not `Copy`
+}
