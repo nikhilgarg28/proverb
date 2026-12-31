@@ -1,0 +1,303 @@
+//! Rust crates listed in `Proverb.toml` (RFC 0228). Every crate here is a
+//! folder of the test, so Cargo needs no network.
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const LOCK: &str = "app/Proverb.rust.lock";
+
+struct Fixture(tempfile::TempDir);
+
+impl Fixture {
+    fn new(dependencies: &str) -> Self {
+        let fixture = Self(tempfile::tempdir().unwrap());
+        fixture.package("app", dependencies);
+        fixture
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let path = self.0.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.0.path().join(file)).unwrap()
+    }
+
+    /// A Proverb package.
+    fn package(&self, name: &str, dependencies: &str) {
+        let manifest = format!("[package]\nname = \"{name}\"\n\n{dependencies}");
+        self.write(&format!("{name}/Proverb.toml"), &manifest);
+        self.write(
+            &format!("{name}/src/lib.prvb"),
+            "pub fn one() -> u32 { 1 }\n",
+        );
+    }
+
+    /// A Rust crate in a folder of its own.
+    fn rust(&self, folder: &str, name: &str, more: &str) {
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"1.2.0\"\nedition = \"2024\"\n{more}"
+        );
+        self.write(&format!("{folder}/Cargo.toml"), &manifest);
+        self.write(&format!("{folder}/src/lib.rs"), "");
+    }
+
+    fn check(&self, flags: &[&str]) -> Output {
+        self.command(flags)
+            .env("PROVERB_RUST", sysroot())
+            .output()
+            .unwrap()
+    }
+
+    fn command(&self, flags: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        command
+            .args(["check", "--lib"])
+            .args(flags)
+            .current_dir(self.0.path().join("app"))
+            .env("CARGO_NET_OFFLINE", "true");
+        command
+    }
+
+    fn accepts(&self, flags: &[&str]) {
+        let output = self.check(flags);
+        assert!(output.status.success(), "{}", said(&output));
+    }
+
+    fn refuses(&self, flags: &[&str], why: &str) {
+        let output = self.check(flags);
+        assert!(!output.status.success(), "accepted, but expected: {why}");
+        assert!(
+            said(&output).contains(why),
+            "expected {why:?} in:\n{}",
+            said(&output)
+        );
+    }
+}
+
+fn said(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr)
+}
+
+fn sysroot() -> String {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
+#[test]
+fn a_listed_crate_is_locked_beside_proverb_lock() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
+    f.rust("app/rust", "helpers", "");
+    f.accepts(&[]);
+    let lock = f.read(LOCK);
+    assert!(
+        lock.contains("name = \"helpers\"\nversion = \"1.2.0\""),
+        "{lock}"
+    );
+    assert!(
+        !lock.contains(f.0.path().to_str().unwrap()),
+        "a path of this computer: {lock}"
+    );
+    // The second build changes nothing, and so may be locked.
+    f.accepts(&["--frozen"]);
+    assert_eq!(f.read(LOCK), lock);
+}
+
+#[test]
+fn locked_forbids_a_change_and_needs_the_file() {
+    let f = Fixture::new("[dependencies]\n");
+    f.rust("app/rust", "helpers", "");
+    f.accepts(&[]);
+    assert!(
+        !f.0.path().join(LOCK).exists(),
+        "no Rust crate, so no lock file"
+    );
+    // `Proverb.lock` has the manifest's checksum, so the second lock file has
+    // to be removed for `--locked` to reach it.
+    f.package(
+        "app",
+        "[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    );
+    f.accepts(&[]);
+    fs::remove_file(f.0.path().join(LOCK)).unwrap();
+    f.refuses(
+        &["--locked"],
+        "--locked needs an existing Proverb.rust.lock",
+    );
+    f.accepts(&[]);
+    // A change in the Rust crate alone.
+    let lock = f.read(LOCK);
+    f.rust(
+        "app/rust",
+        "helpers",
+        "\n[dependencies]\nother = { path = \"../other\" }\n",
+    );
+    f.rust("app/other", "other", "");
+    f.refuses(&["--locked"], "--locked forbids a change");
+    assert_eq!(f.read(LOCK), lock);
+    f.accepts(&[]);
+    assert!(f.read(LOCK).contains("name = \"other\""));
+}
+
+#[test]
+fn every_scope_may_list_crates() {
+    let f = Fixture::new(
+        "[dependencies.rust]\nshared = { path = \"shared\" }\n\
+         [dev-dependencies.rust]\ntests-only = { path = \"tests-only\" }\n\
+         [target.'cfg(windows)'.dependencies.rust]\nwindows-only = { path = \"windows-only\" }\n\
+         [[bin]]\nname = \"tool\"\npath = \"src/tool.prvb\"\n\
+         [bin.dependencies.rust]\ntool-only = { path = \"tool-only\" }\n",
+    );
+    f.write("app/src/tool.prvb", "fn main() -> u32 { 0 }\n");
+    let names = ["shared", "tests-only", "windows-only", "tool-only"];
+    for name in names {
+        f.rust(&format!("app/{name}"), name, "");
+    }
+    f.accepts(&[]);
+    for name in names {
+        assert!(
+            f.read(LOCK).contains(&format!("name = \"{name}\"")),
+            "{name}"
+        );
+    }
+    let member = |name: &str| f.read(&format!("app/target/proverb-cache/rust/{name}/Cargo.toml"));
+    assert!(member("proverb-app").contains("[dev-dependencies.tests-only]"));
+    assert!(member("proverb-app").contains("[target.\"cfg(windows)\".dependencies.windows-only]"));
+    assert!(!member("proverb-app").contains("tool-only"));
+    assert!(member("proverb-app-bin-tool").contains("[dependencies.tool-only]"));
+}
+
+#[test]
+fn a_crate_is_listed_once_for_one_target() {
+    let f = Fixture::new(
+        "[dependencies.rust]\nhelpers = { path = \"rust\" }\n\
+         [lib.dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    );
+    f.rust("app/rust", "helpers", "");
+    f.refuses(
+        &[],
+        "Rust crate `helpers` occurs in both unconditional tables",
+    );
+}
+
+#[test]
+fn packages_share_one_resolution() {
+    let f = Fixture::new(
+        "[dependencies]\nnear = { path = \"../near\" }\n\
+         [dependencies.rust]\nhelpers = { path = \"../helpers\" }\n",
+    );
+    f.package(
+        "near",
+        "[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"1\" }\n",
+    );
+    f.rust("helpers", "helpers", "");
+    f.accepts(&[]);
+    assert_eq!(f.read(LOCK).matches("name = \"helpers\"").count(), 1);
+    assert!(!f.0.path().join("near/Proverb.rust.lock").exists());
+
+    f.package(
+        "near",
+        "[dependencies.rust]\nhelpers = { path = \"../helpers\", version = \"2\" }\n",
+    );
+    let output = f.check(&[]);
+    assert!(!output.status.success());
+    // Cargo's own words name the package that asked.
+    assert!(
+        said(&output).contains("helpers") && said(&output).contains("proverb-near"),
+        "{}",
+        said(&output)
+    );
+}
+
+#[test]
+fn a_workspace_may_define_the_crate() {
+    let f = Fixture::new("");
+    f.rust(
+        "app/rust",
+        "helpers",
+        "\n[features]\nfast = []\nsmall = []\n",
+    );
+    f.write(
+        "app/Proverb.toml",
+        "[workspace]\nmembers = [\"inner\"]\n\
+         [workspace.dependencies.rust]\nhelpers = { path = \"rust\", features = [\"fast\"] }\n",
+    );
+    f.package("app/inner", "");
+    f.write(
+        "app/inner/Proverb.toml",
+        "[package]\nname = \"inner\"\n\
+         [dependencies.rust]\nhelpers = { workspace = true, features = [\"small\"] }\n",
+    );
+    f.accepts(&["--package", "inner"]);
+    let member = f.read("app/target/proverb-cache/rust/proverb-inner/Cargo.toml");
+    assert!(
+        member.contains("features = [\"fast\", \"small\"]"),
+        "{member}"
+    );
+    assert!(!f.0.path().join("app/inner/Proverb.rust.lock").exists());
+}
+
+#[test]
+fn crates_that_cannot_be_used_are_refused() {
+    let listed = "[dependencies.rust]\nhelpers = { path = \"rust\" }\n";
+    let f = Fixture::new(listed);
+    f.rust("app/rust", "helpers", "rust-version = \"1.9999\"\n");
+    f.refuses(&[], "the Rust crate `helpers` needs Rust 1.9999");
+    f.rust("app/rust", "helpers", "rust-version = \"1.85\"\n");
+    f.accepts(&[]);
+
+    f.rust(
+        "app/rust",
+        "helpers",
+        "\n[dependencies]\nfar = { path = \"../far\" }\n",
+    );
+    f.rust("app/far", "far", "rust-version = \"1.9999\"\n");
+    f.refuses(&[], "`helpers` needs Rust 1.9999 through `far`");
+
+    f.rust("app/rust", "helpers", "\n[lib]\nproc-macro = true\n");
+    f.refuses(&[], "the Rust crate `helpers` has only macros");
+
+    f.rust("app/rust", "helpers", "");
+    fs::rename(
+        f.0.path().join("app/rust/src/lib.rs"),
+        f.0.path().join("app/rust/src/main.rs"),
+    )
+    .unwrap();
+    f.refuses(&[], "the Rust crate `helpers` has no library");
+}
+
+#[test]
+fn a_mistake_in_an_entry_is_named() {
+    let entry = |text: &str| Fixture::new(&format!("[dependencies.rust]\nhelpers = {text}\n"));
+    entry("{ path = \"none\" }").refuses(&[], "the Rust crate `helpers`: ");
+    entry("{ path = \"/none\" }").refuses(&[], "must be relative to its manifest");
+    entry("1").refuses(&[], "needs a version or a table, as in Cargo.toml");
+    entry("{ version = \"1\", optional = true }").refuses(&[], "`optional`");
+    entry("{ workspace = true }").refuses(&[], "dependency inheritance needs a workspace");
+    Fixture::new("[dependencies]\nrust = \"1\"\n").refuses(&[], "is a table of Rust crates");
+}
+
+#[test]
+fn the_version_of_rust_is_checked() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
+    f.rust("app/rust", "helpers", "");
+    let output = f.command(&[]).env_remove("PROVERB_RUST").output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        said(&output).contains("which need Rust 1."),
+        "{}",
+        said(&output)
+    );
+    // A program without Rust crates needs no Rust.
+    f.package("app", "");
+    let output = f.command(&[]).env_remove("PROVERB_RUST").output().unwrap();
+    assert!(output.status.success(), "{}", said(&output));
+}

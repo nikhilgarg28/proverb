@@ -10,6 +10,7 @@ use super::{
     git_resolution::{self, ChoiceError, Exclusions, Request, SelectedGit},
     lockfile::{self, Lock},
     patches::Patches,
+    rust_crates,
     sources::Sources,
 };
 use crate::build_options::Options;
@@ -61,6 +62,7 @@ pub(super) struct Metadata {
     member: Member,
     workspace: Option<PathBuf>,
     requirements: Vec<Dependency>,
+    rust: Vec<rust_crates::Entry>,
     pub lock_record: lockfile::Package,
 }
 
@@ -102,7 +104,7 @@ impl Metadata {
             RequirementScope::ResolveLibrary
         };
         let (configuration, _) = build_cfg(&manifest, options, &path)?;
-        let mut requirements = dependencies(
+        let (mut requirements, mut rust) = dependencies(
             &manifest,
             lib.map(|t| (t, "lib", "")),
             &configuration,
@@ -112,14 +114,20 @@ impl Metadata {
         )?;
         if root {
             for target in crate_tables {
-                requirements.extend(dependencies(
+                let (more, crates) = dependencies(
                     &manifest,
                     Some(target),
                     &configuration,
                     &path,
                     scope,
                     workspace.as_ref(),
-                )?);
+                )?;
+                requirements.extend(more);
+                for entry in crates {
+                    if !rust.contains(&entry) {
+                        rust.push(entry);
+                    }
+                }
             }
             requirements.sort();
             requirements.dedup();
@@ -163,6 +171,7 @@ impl Metadata {
             },
             workspace: workspace.map(|w| w.manifest),
             requirements,
+            rust,
         })
     }
 }
@@ -345,8 +354,30 @@ impl Resolution {
                 lock.publish(lock_update.as_deref())?;
             }
         }
+        let listed: Vec<_> = graph
+            .packages
+            .iter()
+            .map(|(path, metadata)| rust_crates::Package {
+                manifest: path,
+                name: &metadata.member.name,
+                id: metadata.lock_record.id(),
+                entries: &metadata.rust,
+            })
+            .collect();
+        let rust_lock = rust_crates::resolve(
+            &listed,
+            &rust_crates::Request {
+                root: root_manifest,
+                state_root: &state_root,
+                cache_root: &cache_root,
+                locked: options.locked,
+                offline: options.offline,
+                refresh: options.refresh_sources,
+            },
+        )?;
         patches.report_unused(chosen.values().filter_map(|source| source.patch.as_ref()));
         let mut inputs = BTreeSet::from([lock.path.clone()]);
+        inputs.extend(rust_lock);
         inputs.extend(workspace_path.map(Path::to_path_buf));
         inputs.extend(toolchain.as_ref().map(|pin| pin.path.clone()));
         let mut members = BTreeMap::new();
