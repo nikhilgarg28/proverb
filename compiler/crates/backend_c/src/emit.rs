@@ -649,6 +649,16 @@ impl Emit<'_> {
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
+            Stmt::Wait(at, old) => self.line(format!(
+                "pv_wait({}, {});",
+                self.operand(at),
+                self.operand(old)
+            )),
+            Stmt::Wake { at, all } => self.line(format!(
+                "pv_wake({}, {});",
+                self.operand(at),
+                u8::from(*all)
+            )),
             Stmt::SlotRelease(mark) => self.line(format!("pv_slot_top = {};", self.operand(mark))),
             Stmt::CopyBytes(dst, src, n) => self.line(format!(
                 "if (({2}) != 0) memcpy({0}, {1}, (size_t)({2}));",

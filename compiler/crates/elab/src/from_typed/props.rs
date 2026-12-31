@@ -146,6 +146,7 @@ impl PendingProp {
             })
         };
         Ok(Inductive {
+            group: vec![],
             level_params: self.level_params,
             name: self.name.clone(),
             params: self.params,
@@ -859,7 +860,7 @@ impl<'a> Types<'a> {
                     vals.push(match proofs {
                         // `@ _`: each part is left to the search, with the
                         // ones before it proved
-                        [h] if parts.len() > 1 => self.found_at(h.node, &due, s)?,
+                        [h] if parts.len() > 1 => self.hole(h.node, due.clone(), "", s)?,
                         _ => match proofs.get(i) {
                             Some(h) => self.proof_at(h, &due, s)?,
                             None => {
@@ -879,11 +880,10 @@ impl<'a> Types<'a> {
             return self.term(e, s);
         }
         match e.kind {
-            t::ExprKind::Hole => self.found_at(e.node, goal, s),
+            t::ExprKind::Hole => self.hole(e.node, goal.clone(), "", s),
             _ => {
                 s.set_goal(goal.clone());
-                let value = self.term(e, s)?;
-                self.written_at(e, value, goal, s)
+                self.term(e, s)
             }
         }
     }
@@ -936,12 +936,6 @@ impl<'a> Types<'a> {
             .filter(|m| m.under == 0)
             .cloned();
         if let Some(m) = &smaller {
-            if s.rewritten_since(m.local, m.with) {
-                return unsupported(
-                    node,
-                    "a recursion on a proof whose proposition a `rewrite` has changed",
-                );
-            }
             of.args = m
                 .args
                 .iter()
@@ -1496,12 +1490,6 @@ impl<'a> Types<'a> {
         if m.under != under {
             return None;
         }
-        if s.rewritten_since(m.local, m.with) {
-            return Some(unsupported(
-                smaller.node,
-                "a recursion on a proof whose proposition a `rewrite` has changed",
-            ));
-        }
         // the binders the lemma does not take are the same in the call
         for j in 0..locals.len() {
             if !r.taken.contains(&j) && s.local_at(locals[j]).as_ref() != Some(&vals[j]) {
@@ -1855,6 +1843,7 @@ fn with(r: &Family, fields: &[Fields]) -> Option<(Inductive, Vec<Definition>)> {
         .collect::<Option<_>>()?;
     let closed = |t: c::TmTree| t_::lower_closed(&all(&r.params, all(&m, t)?)?).ok();
     let declared = Inductive {
+        group: vec![],
         level_params: r.levels.len() as u32,
         name: with_name.clone(),
         params: r.params.len() as u32 + 1,

@@ -49,11 +49,27 @@ impl Failure {
     }
 }
 
+/// Where an error at `at` is shown: a declaration's attributes are not a part
+/// of what is wrong with it.
+fn place(at: Node<'_>) -> Span {
+    let span = at.span();
+    let mut parts = at.children().skip_while(|n| n.kind() == Kind::Attr);
+    match (at.child(Kind::Attr), parts.next()) {
+        (Some(_), Some(first)) => Span::new(first.span().start, span.end),
+        _ => span,
+    }
+}
+
 fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let SourceMessage::Unfound(e) = &error.message {
         return unfound(e, at);
     }
-    let mut span = at.span();
+    // a decider that a declaration asks for is asked for by its attribute
+    let asks = (error.code == crate::codes::NO_DECIDER.0).then(|| proverb_syntax::decidable(at));
+    let mut span = match asks.flatten() {
+        Some(attribute) => attribute.span(),
+        None => place(at),
+    };
     let mut used = None;
     if let SourceMessage::NoHeldAtExit(by) = error.message {
         used = by;
@@ -223,13 +239,6 @@ pub fn rejection<'a>(
     {
         return Ok((f.file, range_proof().at(tree.node(range.0), text)));
     }
-    // a written proof returned along the rewrites in force that does not
-    // prove the result: the return's failure, as without them
-    if let Some(Cause::Hole(id)) = &e.cause
-        && f.origins.returned.contains(id)
-    {
-        failure = Failure::new(312, JOIN_PROOF, JOIN_PROOF_HELP);
-    }
     let guarantee = match &e.cause {
         Some(Cause::ReturnGuarantee) => true,
         Some(Cause::Hole(id)) => f.origins.guarantees.contains(id),
@@ -237,6 +246,18 @@ pub fn rejection<'a>(
     };
     let node = f.origins.node_at(&e.path).unwrap_or(f.decl);
     let at = tree.node(node.0);
+    // A source move may lower to a read and a clear when Some hides
+    // Copy. Core correctly rejects the next read but only knows the
+    // representation, so recover the move diagnostic at that use.
+    if matches!(e.cause, Some(Cause::UnavailableCopy))
+        && let Some(use_) = f
+            .origins
+            .moved_reads
+            .iter()
+            .find(|n| (at.index()..at.end_index()).contains(&n.0))
+    {
+        return Ok((f.file, used_moved().at(tree.node(use_.0), text)));
+    }
     // The call producing the returned value may have no preconditions.
     // The obligation here belongs to the enclosing function.
     if guarantee {
@@ -283,6 +304,14 @@ const GUARANTEE: &str = "cannot prove the function's guarantee at this return";
 const GUARANTEE_HELP: &str =
     "Prove the guarantee before returning or supply its proof at the return.";
 
+fn used_moved() -> Failure {
+    Failure::new(
+        310,
+        "this value is no longer available on every path",
+        "Use the value before moving it, borrow it instead, or replace it before this use.",
+    )
+}
+
 fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
     match e.cause.clone() {
         // Elements are not given values one at a time (`values.element.move`).
@@ -301,11 +330,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "this value is read before it is assigned on every path",
             "Give it a value on every path that reaches this read.",
         ),
-        Some(Cause::UnavailableMove) => Failure::new(
-            310,
-            "this value is no longer available on every path",
-            "Use the value before moving it, borrow it instead, or replace it before this use.",
-        ),
+        Some(Cause::UnavailableMove) => used_moved(),
         Some(Cause::PartlyMoved) => Failure::new(
             304,
             "this value is missing a field that was moved out",
@@ -365,6 +390,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             307,
             "an exclusive result overlaps another returned place",
             "Return disjoint places or use shared access for both results.",
+        ),
+        Some(Cause::HeldPayload) => Failure::new(
+            307,
+            "a borrow of the enclosed value outlives its owner",
+            "Borrow the package from the caller or return an owned value.",
         ),
         Some(Cause::HeldResult) => Failure::new(
             307,
@@ -433,6 +463,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "the logical indices of this record do not match the required type",
             "Check the index arguments on the record, the binding and the function signature.",
         ),
+        Some(Cause::BranchProofs) => Failure::new(
+            201,
+            "the branches do not give the same proofs, so a `let` cannot name them",
+            "Name what a branch proves in a `let` inside the branch.",
+        ),
         Some(Cause::PointerProofs) => Failure::new(
             200,
             "the pointer's type does not state the same proofs as the function's",
@@ -444,13 +479,6 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Check that the permission and all its indices match the required permission.",
         ),
         Some(Cause::NestedBinding(_)) => compiler_bug(e),
-        // a written proof met along the rewrites in force that does not
-        // prove what is due is the same mismatch as without them
-        Some(Cause::Hole(id)) if crate::from_typed::written_proof_hole(id) => Failure::new(
-            200,
-            "the term does not have the expected logical type",
-            "Check the proposition and its arguments. A callee's signature cannot open a logical body for the caller.",
-        ),
         Some(Cause::Hole(_)) => Failure::new(
             312,
             "no fact in scope proves what this needs",

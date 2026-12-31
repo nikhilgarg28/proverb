@@ -1,0 +1,12 @@
+//~ question: Has a type whose values hold a type parameter's a `measure` that takes no function?
+//~ spec: types.logical.size
+//~ rfc: 0154
+
+#[derive(Logical)]
+enum List<A: Logical> { Nil, Cons(A, List<A>) }
+
+logic fn total(l: List<Nat>) -> Nat {
+    List::measure(l) //~ error[P0203]: `List` has no function `measure`
+}
+
+fn main() {}

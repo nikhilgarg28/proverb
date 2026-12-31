@@ -672,6 +672,8 @@ fn report(output: &Output, root: &Path) -> (bool, String) {
     let report: String = report
         .lines()
         .filter(|line| !line.starts_with("Checked "))
+        // On a busy machine the daemon may still get an edit ready.
+        .filter(|line| !line.starts_with("Waiting for another command"))
         .map(|line| format!("{line}\n"))
         .collect();
     (output.status.success(), report)
@@ -1103,6 +1105,44 @@ pub fn told(h: High<u32>) -> u32 needs(@(about(h))) { 1 }
 pub fn passed(h: High<u32>) -> u32 needs(@(about(h))) { told(h) }
 ";
     const KEPT: &str = "{ pub v: T, pub s: Snap<T> }";
+    // Logic fns that call each other, defined by one recursion.
+    const CYCLES: &str = "
+#[decreases(n)]
+pub logic fn even(n: Nat) -> bool { if decide!(n === 0) { true } else { odd(n - 1) } }
+#[decreases(n)]
+pub logic fn odd(n: Nat) -> bool { if decide!(n === 0) { false } else { even(n - 1) } }
+pub logic fn four() -> @(even(4) === true) { prove!(even(4) === true) by compute }
+pub fn told(n: u32) -> u32 needs(@(odd(3) === true)) { n }
+pub fn passed() -> u32 { let h = prove!(odd(3) === true) by compute; told(1) }
+";
+    const THIRD: &str = "#[decreases(n)]
+pub logic fn third(n: Nat) -> bool { if decide!(n === 0) { true } else { odd(n - 1) } }
+pub logic fn four";
+    const MEASURED: &str = "#[decreases(n)]\npub logic fn odd";
+    const LARGER: &str = "#[decreases(2 * n)]\npub logic fn odd";
+    // Types that contain each other, whose snapshot types are declared
+    // together.
+    const GROUPS: &str = "
+use std::boxed::Box;
+use std::logical::Snap;
+#[derive(!Discard)]
+pub struct Expr { pub value: u32, pub body: Option<Box<Block, Malloc>> }
+#[derive(!Discard)]
+pub struct Block { pub line: u32, pub of: Option<Box<Expr, Malloc>> }
+pub fn plain(value: u32) -> (e: Expr) gives(@(e.value === value), @(e.body === None)) {
+    Expr { value, body: None }
+}
+pub logic fn counted(e: Snap<Expr>, b: Snap<Block>) -> Nat { Expr::measure(e) + Block::measure(b) }
+";
+    const HELD: &str = "of: Option<Box<Expr, Malloc>>";
+    const ALONE: &str = "of: Option<Box<u32, Malloc>>";
+    const TWICE: &str = "of: [Option<Box<Expr, Malloc>>; 2]";
+    // A type whose measure a logic fn reads, or none does.
+    const MEASURES: &str = "
+use std::logical::Snap;
+pub struct Pair { pub a: u32, pub b: Option<bool> }
+pub logic fn of(p: Snap<Pair>) -> Nat { Pair::measure(p) }
+";
     // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
     const COPIES: &str = "
 use std::mem::Ptr;
@@ -1186,6 +1226,10 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("items", "Box<Item", "Box<u32", true),
         ("items", "Box<u32", "Box<Item", false),
         ("items", "Box<Item", "Box<u32", true),
+        ("measures", "a: u32", "a: u64", true),
+        ("measures", "{ Pair::measure(p) }", "{ 0 }", true),
+        ("measures", "a: u64", "a: u32", true),
+        ("measures", "{ 0 }", "{ Pair::measure(p) }", true),
         (
             "values",
             "BOTH: (u32, u32) = (5, 60)",
@@ -1193,13 +1237,58 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
             true,
         ),
         ("values", "(8, 90)", "(8, 45 * 2)", true),
+        // `odd` leaves the cycle, and comes back
+        ("cycles", "{ even(n - 1) }", "{ odd(n - 1) }", false),
+        (
+            "cycles",
+            "{ false } else { odd(n - 1) }",
+            "{ false } else { even(n - 1) }",
+            true,
+        ),
+        ("cycles", MEASURED, LARGER, false),
+        ("cycles", LARGER, MEASURED, true),
+        ("cycles", MEASURED, "pub logic fn odd", false),
+        ("cycles", "pub logic fn odd", MEASURED, true),
+        // another takes the place of `even`
+        ("cycles", "pub logic fn four", THIRD, true),
+        ("cycles", "{ even(n - 1) }", "{ third(n - 1) }", true),
+        (
+            "cycles",
+            "third(n: Nat) -> bool { if decide!(n === 0) { true }",
+            "third(n: Nat) -> bool { if decide!(n === 0) { false }",
+            false,
+        ),
+        (
+            "cycles",
+            "third(n: Nat) -> bool { if decide!(n === 0) { false }",
+            "third(n: Nat) -> bool { if decide!(n === 0) { true }",
+            true,
+        ),
+        ("cycles", "{ third(n - 1) }", "{ even(n - 1) }", true),
+        ("groups", HELD, ALONE, true),
+        ("groups", "line: u32", "line: u64", true),
+        ("groups", ALONE, HELD, true),
+        ("groups", HELD, TWICE, false),
+        ("groups", TWICE, HELD, true),
+        (
+            "groups",
+            "value: u32, pub body",
+            "value: u32, pub more: bool, pub body",
+            false,
+        ),
+        (
+            "groups",
+            "Expr { value, body",
+            "Expr { value, more: true, body",
+            true,
+        ),
     ];
     let warm = directory("constants-live");
     let cold = directory("constants-alone");
     let mut files = [
         (
             "lib",
-            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod models;\npub mod copies;\n"
+            "pub mod values;\npub mod counts;\npub mod lead;\npub mod uses;\npub mod sizes;\npub mod items;\npub mod measures;\npub mod models;\npub mod copies;\npub mod cycles;\npub mod groups;\n"
                 .to_owned(),
         ),
         ("values", VALUES.to_owned()),
@@ -1209,6 +1298,9 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("sizes", SIZES.to_owned()),
         ("items", ITEMS.to_owned()),
         ("models", MODELS.to_owned()),
+        ("cycles", CYCLES.to_owned()),
+        ("groups", GROUPS.to_owned()),
+        ("measures", MEASURES.to_owned()),
         ("copies", COPIES.to_owned()),
     ];
     let write = |root: &Path, files: &[(&str, String)]| {

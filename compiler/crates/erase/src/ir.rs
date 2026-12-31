@@ -842,6 +842,15 @@ pub enum Stmt {
     },
     /// A fence of an order other than `relaxed`.
     Fence(Order),
+    /// Stop the thread until another one wakes it, if the word at the pointer
+    /// holds this `u32`. It may also go on without a cause.
+    Wait(Operand, Operand),
+    /// Wake one of the threads that wait at the pointer, or all of them. The
+    /// pointer is not read through.
+    Wake {
+        at: Operand,
+        all: bool,
+    },
 }
 
 /// An index interpreted in the surrounding program or instance. Statement
@@ -947,8 +956,12 @@ macro_rules! globals {
                     place(p, &mut visit)?;
                 }
                 Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o)
-                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o) => {
+                | Stmt::Assert(o) | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Store(_, o)
+                | Stmt::Wake { at: o, .. } => {
                     operand(o, &mut visit)?;
+                }
+                Stmt::Wait(a, b) => {
+                    for o in [a, b] { operand(o, &mut visit)?; }
                 }
                 Stmt::CopyBytes(a, b, n) | Stmt::MoveBytes(a, b, n) | Stmt::SetBytes(a, b, n) => {
                     for o in [a, b, n] { operand(o, &mut visit)?; }
@@ -1034,7 +1047,11 @@ impl Stmt {
                 visit(b);
                 visit(n);
             }
-            Stmt::Free(o) | Stmt::SlotRelease(o) => visit(o),
+            Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Wake { at: o, .. } => visit(o),
+            Stmt::Wait(at, old) => {
+                visit(at);
+                visit(old);
+            }
             Stmt::Atomic { value, .. } => value.iter().for_each(visit),
             Stmt::CompareExchange { expected, new, .. } => {
                 visit(expected);
@@ -1077,6 +1094,12 @@ impl Program {
                 )
             })
         })
+    }
+
+    /// Whether a function waits to be woken, or wakes others.
+    pub fn uses_waits(&self) -> bool {
+        let waits = |s: &Stmt| matches!(s, Stmt::Wait(..) | Stmt::Wake { .. });
+        (self.functions.iter()).any(|f| f.statements.iter().any(waits))
     }
 
     /// Whether a function starts threads or waits for them.

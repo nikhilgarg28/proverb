@@ -13,6 +13,7 @@ mod linear;
 mod memo;
 mod prelude;
 mod record;
+mod writes;
 pub use record::{Judgement, Judgements};
 pub mod seal;
 pub mod stored;
@@ -306,6 +307,9 @@ struct Admitted {
     /// (`prelude::quotient_definitions`), whose `Nat.div` and `Nat.mod`
     /// the kernel computes natively on two numerals.
     native: bool,
+    /// Exactly the prelude's definition of one of
+    /// [`prelude::LIST_OPERATIONS`], which [`Kernel::native_element`] reads.
+    list_operation: bool,
 }
 
 impl Reach for Admitted {
@@ -456,6 +460,11 @@ struct Kernel {
     /// term here was not checked, so `infer` never takes its answer here.
     known_types: Memo<(Id, bool), Id>,
     normalized: Memo<Id, Id>,
+    /// How many elements [`Kernel::length_up_to`] found a list to have, and
+    /// whether looking further finds no more.
+    lengths: Memo<Id, (Id, bool)>,
+    /// The writes that made each list that [`Kernel::writes`] was asked about.
+    writes: Memo<Id, writes::Writes>,
     /// What [`Kernel::equal`] answered, keyed as `inferred` is, in the
     /// order asked; an error is not kept. Comparing two applications asks
     /// about their arguments several times over (before unfolding, after,
@@ -467,9 +476,9 @@ struct Kernel {
     // entries from ordinary kernel checking (or populate that cache).
     comparison_normalized: Memo<Id, Id>,
     preserve_definitions: bool,
-    /// `Nat.div` and `Nat.mod` of numerals are unfolded rather than
-    /// computed natively: only in tests that compare the two.
-    unfold_quotients: bool,
+    /// `Nat.div` and `Nat.mod` of numerals, and `List.get` at one, are
+    /// unfolded rather than computed natively: only in tests that compare the two.
+    unfold_native: bool,
     /// A term with values put in for its outer binders
     /// ([`Kernel::put_values`]), by the term, the values and the binders
     /// above it.
@@ -546,6 +555,8 @@ impl Kernel {
         self.inferred.mark();
         self.known_types.mark();
         self.normalized.mark();
+        self.lengths.mark();
+        self.writes.mark();
         self.comparison_normalized.mark();
         self.compared.mark();
         self.closed_over.mark();
@@ -575,6 +586,8 @@ impl Kernel {
         self.inferred.back();
         self.known_types.back();
         self.normalized.back();
+        self.lengths.back();
+        self.writes.back();
         self.comparison_normalized.back();
         self.compared.back();
         self.closed_over.back();
@@ -623,6 +636,8 @@ impl Kernel {
         self.inferred.forget_past(kept);
         self.known_types.forget_past(kept);
         self.normalized.forget_past(kept);
+        self.lengths.forget_past(kept);
+        self.writes.forget_past(kept);
         self.comparison_normalized.forget_past(kept);
         self.compared.forget_past(kept);
         self.closed_over.forget_past(kept);
@@ -1555,6 +1570,10 @@ impl Kernel {
         if matches!(e.kind(), tag::SORT | tag::NAT | tag::LAM | tag::PI) {
             return Ok(e);
         }
+        // before the cache, which may know the term in a form further on
+        if stop(self, e) {
+            return Ok(e);
+        }
         let cache = if self.preserve_definitions {
             &self.comparison_normalized
         } else {
@@ -1647,15 +1666,249 @@ impl Kernel {
         };
         Ok(Some(self.mk_nat(v)))
     }
+    /// Whether `e` applies a constructor of `List` or a list operation that
+    /// [`Self::native_element`] looks through.
+    fn is_list_form(&self, e: Id) -> bool {
+        let (head, args) = self.spine(e);
+        let Node::Constant(name, _) = self.node(head) else {
+            return false;
+        };
+        match name.as_str() {
+            "List.Cons" => args.len() == 3,
+            "List.modify" => args.len() == 4 && self.is_native_list(&name),
+            "List.replicate" | "List.take" | "List.drop" => {
+                args.len() == 3 && self.is_native_list(&name)
+            }
+            _ => false,
+        }
+    }
+    fn is_native_list(&self, name: &str) -> bool {
+        self.definitions.get(name).is_some_and(|d| d.list_operation)
+    }
+    /// `List.get T l i h` for a numeral `i`, where `l` is written out down to
+    /// the element, when the admitted definitions are the prelude's: the same
+    /// value its unfolding reaches, without a term for each cell on the way.
+    ///
+    /// It goes from the last operation on the list to the first, and follows
+    /// where the element at `i` comes from:
+    ///
+    /// | List | Its element at `i` |
+    /// |---|---|
+    /// | `Cons x r` | `x` at `0`, else that of `r` at `i - 1` |
+    /// | `modify l j f` | `f` of that of `l` at `i` if `j = i`, else that of `l` at `i` |
+    /// | `replicate n v` | `v` if `i < n` |
+    /// | `take n l` | that of `l` at `i` if `i < n` |
+    /// | `drop n l` | that of `l` at `n + i` |
+    ///
+    /// Anything else, such as a list variable or an index that is no numeral,
+    /// is left to the unfolding.
+    fn native_element(&mut self, head: Id, args: &[Id]) -> Result<Option<Id>> {
+        let Node::Constant(name, _) = self.node(head) else {
+            return Ok(None);
+        };
+        if name.as_str() != "List.get" || args.len() < 4 {
+            return Ok(None);
+        }
+        for operation in prelude::LIST_OPERATIONS {
+            self.read_in(operation)?;
+        }
+        if !self.is_native_list(&name) {
+            return Ok(None);
+        }
+        // as unfolding does, which looks at the index of a written list only
+        let mut list = self.whnf_until(args[1], Self::is_list_form)?;
+        if !self.is_list_form(list) {
+            return Ok(None);
+        }
+        let Some(mut at) = self.known_number(args[2])? else {
+            return Ok(None);
+        };
+        // the functions written over the element, the last one first
+        let mut over = vec![];
+        let element = loop {
+            list = self.whnf_until(list, Self::is_list_form)?;
+            if !self.is_list_form(list) {
+                return Ok(None);
+            }
+            let (head, parts) = self.spine(list);
+            let Node::Constant(name, _) = self.node(head) else {
+                return Ok(None);
+            };
+            match name.as_str() {
+                "List.Cons" => {
+                    if at.is_zero() {
+                        break parts[1];
+                    }
+                    at -= 1u32;
+                    list = parts[2];
+                }
+                "List.modify" => {
+                    let Some(writes) = self.writes(list)? else {
+                        return Ok(None);
+                    };
+                    let write = at.to_u64().and_then(|at| writes.at(at));
+                    let Some(write) = write else {
+                        list = writes.base;
+                        continue;
+                    };
+                    let (_, parts) = self.spine(write);
+                    let f = self.whnf(parts[3])?;
+                    // A value written past the end is not in the list.
+                    if let Node::Lam(_, body) = self.node(f)
+                        && self.binders(body) == 0
+                        && self.is_longer(parts[1], &at)?
+                    {
+                        break body;
+                    }
+                    over.push(f);
+                    list = parts[1];
+                }
+                "List.replicate" => {
+                    if self.known_number(parts[1])?.is_none_or(|n| n <= at) {
+                        return Ok(None);
+                    }
+                    break parts[2];
+                }
+                "List.take" => {
+                    if self.known_number(parts[1])?.is_none_or(|n| n <= at) {
+                        return Ok(None);
+                    }
+                    list = parts[2];
+                }
+                _ => {
+                    let Some(n) = self.known_number(parts[1])? else {
+                        return Ok(None);
+                    };
+                    at += n;
+                    list = parts[2];
+                }
+            }
+        };
+        let mut element = element;
+        while let Some(f) = over.pop() {
+            element = self.apps(f, &[element]);
+        }
+        Ok(Some(self.apps(element, &args[4..])))
+    }
+    /// The writes that made `list`, a call of `List.modify`, down to the first
+    /// list that is no write at a known index; `None` where that is `list`.
+    fn writes(&mut self, mut list: Id) -> Result<Option<writes::Writes>> {
+        let mut over = vec![];
+        let mut writes = loop {
+            if let Some(known) = self.writes.get(&list) {
+                break known.clone();
+            }
+            let (head, parts) = self.spine(list);
+            let written = matches!(self.node(head), Node::Constant(n, _) if n == "List.modify");
+            let index = match written && self.is_list_form(list) {
+                true => self.known_number(parts[2])?.and_then(|i| i.to_u64()),
+                false => None,
+            };
+            let Some(index) = index else {
+                break writes::Writes::none(list);
+            };
+            over.push((list, index));
+            list = self.whnf_until(parts[1], Self::is_list_form)?;
+        };
+        if over.is_empty() && writes.base == list {
+            return Ok(None);
+        }
+        while let Some((list, index)) = over.pop() {
+            writes = writes.then(index, list);
+            self.writes.insert(list, writes.clone());
+        }
+        Ok(Some(writes))
+    }
+    /// The value of `e`, where it is a numeral.
+    fn known_number(&mut self, e: Id) -> Result<Option<BigUint>> {
+        let e = self.whnf(e)?;
+        Ok(match self.node(e) {
+            Node::Nat(n) => Some(self.number(n).into_owned()),
+            _ => None,
+        })
+    }
+    /// Whether `list` is known to have an element at `at`.
+    fn is_longer(&mut self, list: Id, at: &BigUint) -> Result<bool> {
+        // twice as far as asked, so that asking at each index in turn does
+        // not go over all cells again for each
+        let far = (at + 1u32) * 2u32;
+        Ok(self.length_up_to(list, far)? > *at)
+    }
+    /// How many elements `list` is known to have. It stops looking at `far`,
+    /// since the rest of the list may be long or take long to compute. What it
+    /// finds for the lists on the way is kept ([`Kernel::lengths`]).
+    fn length_up_to(&mut self, mut list: Id, mut far: BigUint) -> Result<BigUint> {
+        let mut over = vec![];
+        let mut length = loop {
+            if far.is_zero() {
+                break BigUint::zero();
+            }
+            if let Some(&(n, all)) = self.lengths.get(&list) {
+                let n = self.known_number(n)?.unwrap_or_default();
+                if all || n >= far {
+                    break n;
+                }
+            }
+            let form = self.whnf_until(list, Self::is_list_form)?;
+            if !self.is_list_form(form) {
+                break BigUint::zero();
+            }
+            let (head, parts) = self.spine(form);
+            let Node::Constant(name, _) = self.node(head) else {
+                break BigUint::zero();
+            };
+            if name.as_str() == "List.replicate" {
+                break self.known_number(parts[1])?.unwrap_or_default();
+            }
+            let cut = match name.as_str() {
+                "List.take" | "List.drop" => match self.known_number(parts[1])? {
+                    Some(n) => n,
+                    None => break BigUint::zero(),
+                },
+                _ => BigUint::zero(),
+            };
+            let asked = far.clone();
+            let inner = match name.as_str() {
+                "List.modify" => parts[1],
+                _ => parts[2],
+            };
+            match name.as_str() {
+                "List.Cons" => far -= 1u32,
+                "List.take" => far = far.min(cut.clone()),
+                "List.drop" => far += &cut,
+                _ => {}
+            }
+            over.push((list, name, cut, asked));
+            list = inner;
+        };
+        while let Some((list, name, cut, asked)) = over.pop() {
+            length = match name.as_str() {
+                "List.Cons" => length + 1u32,
+                "List.take" => length.min(cut),
+                "List.drop" if length > cut => length - cut,
+                "List.drop" => BigUint::zero(),
+                _ => length,
+            };
+            let kept = self.mk_nat(length.clone());
+            self.lengths.insert(list, (kept, length < asked));
+        }
+        Ok(length)
+    }
     /// One step of a call: its function, where that reduces to nested ones,
     /// with as many arguments put into the body as it takes, in one pass; or
     /// a primitive's reduction.
     fn whnf_app(&mut self, value: Id) -> Result<Option<Id>> {
         let (head, args) = self.spine(value);
-        if !self.unfold_quotients
+        if !self.unfold_native
             && let Some(quotient) = self.native_quotient(head, &args)?
         {
             return Ok(Some(quotient));
+        }
+        if !self.unfold_native
+            && !self.preserve_definitions
+            && let Some(element) = self.native_element(head, &args)?
+        {
+            return Ok(Some(element));
         }
         let function = self.whnf(head)?;
         let (mut body, mut taken) = (function, 0);
@@ -2731,6 +2984,7 @@ impl Kernel {
         };
         let ty = self.input_shared(&d.r#type, d.level_params)?;
         let value = self.input_shared(&d.value, d.level_params)?;
+        let list_operation = !d.opaque_body && prelude::defines_list_operation(&d);
         self.definitions.insert(
             d.name.clone(),
             Admitted {
@@ -2740,6 +2994,7 @@ impl Kernel {
                 opaque: d.opaque_body,
                 params: d.level_params,
                 native: false,
+                list_operation,
             },
         );
         Ok(())
@@ -2809,6 +3064,7 @@ impl Kernel {
                 opaque: d.opaque_body,
                 params: d.level_params,
                 native,
+                list_operation: !d.opaque_body && prelude::defines_list_operation(d),
             },
         );
     }
@@ -3069,9 +3325,7 @@ impl CheckedLogicEnv {
         env.kernel.lineage = st.lineage();
         env.with_store(st, |env| {
             let first = env.inductives.iter().filter(|i| i.after.is_none());
-            for i in first {
-                env.kernel.admit_inductive(i)?;
-            }
+            env.kernel.admit_inductives(first)?;
             definitions.into_iter().try_for_each(|d| env.admit(d))
         })?;
         Ok(env)
@@ -3327,7 +3581,17 @@ impl CheckedLogicEnv {
             env.own();
             for (place, inductive) in order {
                 match (inductive, place) {
-                    (Some(i), _) => env.kernel.admit_inductive(&inductives[i]).ok()?,
+                    // with the first of a group, all of it
+                    (Some(i), _) => {
+                        let group = &inductives[i].group;
+                        if group
+                            .first()
+                            .is_none_or(|first| *first == inductives[i].name)
+                        {
+                            let types = inductives.iter().skip(i).take(group.len().max(1));
+                            env.kernel.admit_inductives(types).ok()?;
+                        }
+                    }
                     (None, Some(i)) => {
                         env.kernel
                             .admit_located(&definitions.0[i], &mut None)
@@ -3399,23 +3663,31 @@ impl CheckedLogicEnv {
     /// `after` says which admitted definition is the last that it rests on. An
     /// error leaves the environment not to be used again.
     pub fn admit_inductive(&mut self, inductive: Inductive) -> Result<()> {
+        self.admit_group(vec![inductive])
+    }
+    /// [`Self::admit_inductive`] for types declared together (RFC 0127).
+    pub fn admit_group(&mut self, types: Vec<Inductive>) -> Result<()> {
         self.own();
-        let follows = match &inductive.after {
-            Some(d) => self.kernel.is_definition(d),
-            None => !self.kernel.rests_on_definition(&inductive),
-        };
-        if !follows {
-            return Err(format!(
-                "{} does not say which definition it follows",
-                inductive.name
-            ));
+        for i in &types {
+            let follows = match &i.after {
+                Some(d) => self.kernel.is_definition(d),
+                None => !self.kernel.rests_on_definition(i),
+            };
+            if !follows {
+                return Err(format!(
+                    "{} does not say which definition it follows",
+                    i.name
+                ));
+            }
         }
-        self.kernel.admit_inductive(&inductive)?;
-        if let Some(after) = &inductive.after {
-            let after = Arc::make_mut(&mut self.following).entry(after.clone());
-            after.or_default().push(self.inductives.len());
+        self.kernel.admit_inductives(&types)?;
+        for i in types {
+            if let Some(after) = &i.after {
+                let after = Arc::make_mut(&mut self.following).entry(after.clone());
+                after.or_default().push(self.inductives.len());
+            }
+            Arc::make_mut(&mut self.inductives).push(i);
         }
-        Arc::make_mut(&mut self.inductives).push(inductive);
         Ok(())
     }
     /// Declare `more` inductive types after those declared, as if all had
@@ -3434,12 +3706,12 @@ impl CheckedLogicEnv {
             .filter_map(|i| Some((places.after(i)?, i)))
             .collect();
         now.sort_by_key(|(place, _)| *place);
-        for (place, i) in now {
+        for &(place, i) in &now {
             if let Some(n) = self.kernel.named_past(&places, place, i) {
                 return Err(format!("{} names {n}, which comes after it", i.name));
             }
-            self.kernel.admit_inductive(i)?;
         }
+        (self.kernel).admit_inductives(now.into_iter().map(|(_, i)| i))?;
         self.following = following(inductives);
         Ok(())
     }
@@ -3450,10 +3722,8 @@ impl CheckedLogicEnv {
         self.own();
         let last = self.definitions.last();
         let after = last.and_then(|d| self.following.get(&d.name));
-        for &i in after.into_iter().flatten() {
-            self.kernel.admit_inductive(&self.inductives[i])?;
-        }
-        Ok(())
+        let types = after.into_iter().flatten();
+        (self.kernel).admit_inductives(types.map(|&i| &self.inductives[i]))
     }
     /// Whether every inductive declaration has been admitted: one that names
     /// a definition no one declares never is.
@@ -3609,7 +3879,7 @@ impl CheckedLogicEnv {
             inductive_types: k.inductive_types.clone(),
             ctor_of: k.ctor_of.clone(),
             preserve_definitions: k.preserve_definitions,
-            unfold_quotients: k.unfold_quotients,
+            unfold_native: k.unfold_native,
             lineage: k.lineage.clone(),
             ..Kernel::default()
         }
@@ -3657,6 +3927,26 @@ impl CheckedLogicEnv {
             term,
             ty: self.kernel.output(ty),
         })
+    }
+    /// The level parameters that the inductive type `name` has, which its
+    /// constructors and its recursor take too.
+    pub fn level_params_of(&self, name: &str) -> u32 {
+        self.kernel.inductive_params(name) as u32
+    }
+    /// The type of the recursor `rec` into `Sort u`, over the level
+    /// parameters of the type it is of and one more, which `u` may name.
+    pub fn recursor_type(&mut self, rec: &str, u: Level) -> Result<Term> {
+        self.own();
+        let own = match self.kernel.recursor_of(rec) {
+            Some((t, _)) => self.level_params_of(t),
+            None => return Err(format!("`{rec}` is no recursor")),
+        };
+        let levels = (0..own).map(Level::param).chain([u]).collect();
+        let name = rec.to_string();
+        let input = self.kernel.input(&Term::Constant { name, levels })?;
+        self.kernel.check_scope(input, own + 1)?;
+        let ty = self.kernel.infer(input)?;
+        Ok(self.kernel.output(ty))
     }
     /// Compute a checked value for source comparison, preserving all named
     /// declarations, including compact sealed projection aliases. Beta, let and
@@ -4199,6 +4489,15 @@ impl CheckedLogicEnv {
         self.kernel.whnf(term)
     }
 
+    /// The constant at the head of a term.
+    pub(crate) fn head_constant(&self, term: Id) -> Option<String> {
+        let (head, _) = self.kernel.spine(term);
+        match self.kernel.node(head) {
+            Node::Constant(name, _) => Some(name.to_string()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn whnf_opaque_id_here(&mut self, term: Id) -> Result<Id> {
         self.here([term])?;
         whnf_opaque_id(&mut self.kernel, term)
@@ -4452,7 +4751,7 @@ mod quotient_tests {
     fn agree() {
         let mut native = Kernel::default();
         let mut unfolded = Kernel {
-            unfold_quotients: true,
+            unfold_native: true,
             ..Kernel::default()
         };
         for d in prelude::quotient_definitions().into_iter().map(Arc::new) {
@@ -4494,6 +4793,272 @@ mod quotient_tests {
                 assert_eq!(fast, slow, "{name} {a} {b}");
             }
         }
+    }
+
+    /// A kernel with the prelude's operations on lists, each as `change`
+    /// leaves it.
+    fn with_lists(unfold_native: bool, change: impl Fn(&mut Definition)) -> Kernel {
+        let mut k = Kernel {
+            unfold_native,
+            ..Kernel::default()
+        };
+        let prelude = crate::chapter13::prelude();
+        let list = prelude.inductives.iter().filter(|i| i.name == "List");
+        k.admit_inductives(list).unwrap();
+        for d in prelude.definitions.iter() {
+            let mut d = d.clone();
+            change(&mut d);
+            let name = d.name.clone();
+            let admitted = k.admit(&Arc::new(d));
+            // the others may need more of the prelude than is here
+            assert!(admitted.is_ok() || !name.starts_with("List."), "{name}");
+            if name == "List.replicate" {
+                break;
+            }
+        }
+        k
+    }
+    fn constant(name: &str, levels: &[u32]) -> Term {
+        Term::Constant {
+            name: name.into(),
+            levels: levels.iter().copied().map(Level::Num).collect(),
+        }
+    }
+    fn call(f: Term, args: impl IntoIterator<Item = Term>) -> Term {
+        args.into_iter().fold(f, |f, a| Term::App {
+            r#fn: Box::new(f),
+            arg: Box::new(a),
+        })
+    }
+    fn nat() -> Term {
+        constant("Nat", &[])
+    }
+    fn number(n: u64) -> Term {
+        Term::Nat {
+            value: n.to_string(),
+        }
+    }
+    fn of_nat(name: &str, a: Term, b: Term) -> Term {
+        call(constant(name, &[]), [a, b])
+    }
+    fn lam(domain: Term, body: Term) -> Term {
+        Term::Lam {
+            domain: Box::new(domain),
+            body: Box::new(body),
+        }
+    }
+    fn bound(index: u32) -> Term {
+        Term::Bound { index }
+    }
+    fn let_in(ty: Term, value: Term, body: Term) -> Term {
+        Term::LetE {
+            r#type: Box::new(ty),
+            value: Box::new(value),
+            body: Box::new(body),
+        }
+    }
+    /// An operation on lists of elements of type `of`.
+    fn on_list(of: Term, name: &str, args: impl IntoIterator<Item = Term>) -> Term {
+        call(constant(name, &[1]), [of].into_iter().chain(args))
+    }
+    fn list_op(name: &str, args: impl IntoIterator<Item = Term>) -> Term {
+        on_list(nat(), name, args)
+    }
+    fn nats() -> Term {
+        call(constant("List", &[1]), [nat()])
+    }
+    /// The element of `list` at `i`. No rule looks at the proof of its bound.
+    fn read(list: Term, i: u64) -> Term {
+        list_op("List.get", [list, number(i), number(0)])
+    }
+    /// The numeral that `t` computes to, if it is one.
+    fn value(k: &mut Kernel, t: &Term) -> Option<BigUint> {
+        let e = k.input(t).unwrap();
+        let v = k.whnf(e).unwrap();
+        match k.node(v) {
+            Node::Nat(n) => Some(k.number(n).into_owned()),
+            _ => None,
+        }
+    }
+    /// A list of up to `operations` operations, chosen by `pick`, which gives
+    /// a number below the one it is asked for.
+    fn some_list(pick: &mut impl FnMut(u64) -> u64, operations: u64) -> Term {
+        if operations == 0 {
+            let end = list_op("List.Nil", []);
+            return match pick(3) {
+                0 => end,
+                1 => list_op("List.replicate", [number(pick(5)), number(pick(50))]),
+                _ => list_op("List.Cons", [number(pick(50)), end]),
+            };
+        }
+        let l = some_list(pick, operations - 1);
+        match pick(9) {
+            0 | 1 => list_op("List.Cons", [number(pick(50)), l]),
+            2 => list_op("List.take", [number(pick(5)), l]),
+            3 => list_op("List.drop", [number(pick(4)), l]),
+            4 => let_in(nats(), l, bound(0)),
+            _ => {
+                let i = match pick(3) {
+                    0 => of_nat("Nat.add", number(pick(5)), number(pick(2))),
+                    _ => number(pick(5)),
+                };
+                // no two of these give the same in either order
+                let f = match pick(4) {
+                    0 => constant("Nat.succ", &[]),
+                    1 => lam(nat(), of_nat("Nat.mul", bound(0), number(3))),
+                    2 => lam(nat(), number(pick(50))),
+                    _ => {
+                        let product = of_nat("Nat.mul", bound(0), bound(1));
+                        let body = of_nat("Nat.add", product, bound(0));
+                        let_in(nat(), number(2), lam(nat(), body))
+                    }
+                };
+                list_op("List.modify", [l, i, f])
+            }
+        }
+    }
+
+    /// Reading an element natively gives what unfolding the prelude's
+    /// definitions does, and is left to the unfolding where the element is
+    /// not there.
+    #[test]
+    fn native_elements_agree_with_the_definitions() {
+        let (mut native, mut unfolded) = (with_lists(false, |_| {}), with_lists(true, |_| {}));
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut pick = |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) % below
+        };
+        let mut there = 0;
+        for n in 0..4000 {
+            let list = some_list(&mut pick, 1 + n % 8);
+            for i in 0..6 {
+                let get = read(list.clone(), i);
+                let fast = value(&mut native, &get);
+                assert_eq!(fast, value(&mut unfolded, &get), "{list:?} at {i}");
+                there += u32::from(fast.is_some());
+            }
+        }
+        assert!(there > 4000, "{there}");
+    }
+
+    /// The elements of a list can be functions, which are then called.
+    #[test]
+    fn native_elements_that_are_functions_agree_with_the_definitions() {
+        let function = || Term::Pi {
+            domain: Box::new(nat()),
+            body: Box::new(nat()),
+        };
+        let op = |name: &str, args: Vec<Term>| on_list(function(), name, args);
+        let twice = {
+            let inner = call(bound(1), [bound(0)]);
+            lam(function(), lam(nat(), call(bound(1), [inner])))
+        };
+        let tenfold = lam(
+            function(),
+            lam(nat(), of_nat("Nat.mul", bound(0), number(10))),
+        );
+        let start = op("List.replicate", vec![number(4), constant("Nat.succ", &[])]);
+        let written = |l: Term, f: &Term| op("List.modify", vec![l, number(2), f.clone()]);
+        for (list, want) in [
+            (written(start.clone(), &twice), 7_u32),
+            (written(written(start.clone(), &tenfold), &twice), 500),
+            (written(written(start, &twice), &tenfold), 50),
+        ] {
+            let get = op("List.get", vec![list, number(2), number(0)]);
+            let called = call(get, [number(5)]);
+            for unfold_native in [false, true] {
+                let got = value(&mut with_lists(unfold_native, |_| {}), &called);
+                assert_eq!(got, Some(want.into()));
+            }
+        }
+    }
+
+    /// The cost of a read does not depend on how long the list is, nor on
+    /// what is past the element. Unfolding would not end for the first.
+    #[test]
+    fn native_reads_do_not_walk_the_list() {
+        let mut k = with_lists(false, |_| {});
+        let n = 1_000_000_000_000;
+        let copies = list_op("List.replicate", [number(n), number(7)]);
+        let seven = Some(7_u32.into());
+        assert_eq!(value(&mut k, &read(copies.clone(), n - 1)), seven);
+        let nine = || lam(nat(), number(9));
+        let written = list_op("List.modify", [copies, number(n - 2), nine()]);
+        let part = list_op("List.drop", [number(n - 3), written]);
+        assert_eq!(value(&mut k, &read(part.clone(), 1)), Some(9_u32.into()));
+        assert_eq!(value(&mut k, &read(part, 2)), seven);
+        // how long a list is known to be, as far as it is looked at
+        let nil = list_op("List.replicate", [number(0), number(7)]);
+        let cons = |x, rest| list_op("List.Cons", [number(x), rest]);
+        let three = cons(1, cons(2, cons(3, nil)));
+        let three = k.input(&three).unwrap();
+        assert_eq!(k.length_up_to(three, 10_u32.into()).unwrap(), 3_u32.into());
+        // a list whose rest is not known: only its first element is
+        let ty = k.input(&nats()).unwrap();
+        let rest = k.local(0, ty, None).unwrap();
+        let cons = k.input(&list_op("List.Cons", [number(4)])).unwrap();
+        let list = k.apps(cons, &[rest]);
+        let modify = k.input(&list_op("List.modify", [])).unwrap();
+        let get = k.input(&list_op("List.get", [])).unwrap();
+        let f = k.input(&nine()).unwrap();
+        for (i, known) in [(0_u32, true), (1, false)] {
+            let i = k.mk_nat(i.into());
+            let list = k.apps(modify, &[list, i, f]);
+            let get = k.apps(get, &[list, i, i]);
+            let got = k.whnf(get).unwrap();
+            assert_eq!(matches!(k.node(got), Node::Nat(_)), known);
+        }
+    }
+
+    /// An operation of the same name with another body, or whose body may not
+    /// be seen, is not read natively.
+    #[test]
+    fn a_different_list_operation_is_not_native() {
+        let copies = || list_op("List.replicate", [number(4), number(1)]);
+        let succ = || constant("Nat.succ", &[]);
+        let get = read(list_op("List.modify", [copies(), number(2), succ()]), 2);
+        assert_eq!(
+            value(&mut with_lists(false, |_| {}), &get),
+            Some(2_u32.into())
+        );
+        // a `modify` that changes nothing
+        let mut other = with_lists(false, |d| {
+            if d.name == "List.modify" {
+                let ty = Term::Sort {
+                    level: Level::Num(1),
+                };
+                let list = |i| call(constant("List", &[1]), [bound(i)]);
+                let f = Term::Pi {
+                    domain: Box::new(bound(2)),
+                    body: Box::new(bound(3)),
+                };
+                d.level_params = 0;
+                d.r#type = Term::Pi {
+                    domain: Box::new(ty.clone()),
+                    body: Box::new(Term::Pi {
+                        domain: Box::new(list(0)),
+                        body: Box::new(Term::Pi {
+                            domain: Box::new(nat()),
+                            body: Box::new(Term::Pi {
+                                domain: Box::new(f.clone()),
+                                body: Box::new(list(3)),
+                            }),
+                        }),
+                    }),
+                }
+                .into();
+                d.value = lam(ty, lam(list(0), lam(nat(), lam(f, bound(2))))).into();
+            }
+        });
+        let args = [nat(), copies(), number(2), succ()];
+        let get = read(call(constant("List.modify", &[]), args), 2);
+        assert_eq!(value(&mut other, &get), Some(1_u32.into()));
+        let mut opaque = with_lists(false, |d| d.opaque_body |= d.name == "List.modify");
+        let get = read(list_op("List.modify", [copies(), number(2), succ()]), 2);
+        assert_eq!(value(&mut opaque, &get), None);
     }
 
     /// What was found of a term is used again in every scope that holds its
@@ -5597,6 +6162,7 @@ mod take_tests {
         let name = "Marker".to_string();
         let marker = Inductive {
             level_params: 0,
+            group: vec![],
             name: name.clone(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),
@@ -5645,6 +6211,7 @@ mod take_tests {
         // `prop Shown() { Arm => { claim() } }`
         let shown = Inductive {
             level_params: 0,
+            group: vec![],
             name: "Shown".into(),
             params: 0,
             r#type: Term::Sort { level: 0.into() }.into(),
@@ -5731,6 +6298,7 @@ mod take_tests {
                 .into(),
             }],
             after: Some(after.into()),
+            group: vec![],
         };
         let table = |rows: &[Inductive]| {
             let mut table = LayeredVec::default();
@@ -5868,6 +6436,7 @@ mod store_tests {
                 r#type: c(name).into(),
             }],
             after: None,
+            group: vec![],
         };
         let mut st = Store::new();
         let mut parent =
@@ -5914,6 +6483,7 @@ mod store_tests {
             r#type: Term::Sort { level: 1.into() }.into(),
             ctors: vec![],
             after: None,
+            group: vec![],
         };
         let name = added.name.clone();
         let mut child = env.fork();
@@ -6101,6 +6671,7 @@ mod store_tests {
         let two = [constant("Nat", &[]), constant("n", &[]), numeral(2)];
         Inductive {
             level_params: 0,
+            group: vec![],
             name: "Boxed".into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),
@@ -6389,6 +6960,7 @@ mod store_tests {
     fn an_inductive_admitted_in_one_declarations_store_is_not_used_in_another() {
         let holder = |name: &str, field: Term| Inductive {
             level_params: 0,
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),

@@ -60,7 +60,7 @@ def spineTm : KTm → SM (UInt32 × Array UInt32)
   | .shapeTy s => do pure (← mk tagShapeTy #[← internShape s], #[])
   | .cases s t R u arms => do
     let s ← internShape s; let t ← call (← spineTm t); let R ← call (← spineTm R)
-    let u ← leaf tagSort u
+    let u ← leaf tagSort (← levelWord u)
     let arms ← internTms arms
     let l ← list (#[u, R] ++ arms)
     pure (← mk tagCases #[s, t, l], #[])
@@ -149,7 +149,7 @@ def unfoldTmF (s : Store) : Nat → UInt32 → Option KTm
           else if tag == tagVariant then pure (.variant (← shape a) (← name b) (← subs c))
           else if tag == tagCases then
             match (← subs c) with
-            | .cons (.sort (.num u)) (.cons R arms) => pure (.cases (← shape a) (← sub b) R u arms)
+            | .cons (.sort u) (.cons R arms) => pure (.cases (← shape a) (← sub b) R u arms)
             | _ => none
           else none
         | _ => none

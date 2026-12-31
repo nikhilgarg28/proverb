@@ -15,13 +15,15 @@ chapter 134 says of them:
    (RFC 0133) and one that names its thread (`fn.closure.generics`). So the
    examples in `litmus-packages/threads/` that start a thread don't run yet.
 2. **`spawn_scoped`** and `ScopedThread<k, R>` need the lifetimes of RFC 0145.
-3. **The root `Deadlock`.** It comes with the locks, which are the first to
-   ask for it.
+3. **Cancelling.** `wait_until_woken` is there (`suspend.primitive`), and
+   `wait_until_woken_or_cancelled` comes with cancelling.
 4. **Random schedules.** `Arc` and the handles have run on real threads only,
    on x86-64. A build of std that switches threads at each atomic step, from a
    seed, is missing, and so are a sanitizer run and a run on ARM.
 5. **Other systems.** Threads start through `pthread_create`. Only
-   the C backend also has `CreateThread` for Windows, and only Linux has run.
+   the C backend also has `CreateThread` for Windows. Linux and macOS have run.
+   Waiting is a call of the system on both, in every backend. The C backend has
+   one for Windows too, and elsewhere it lets others run instead.
 
 Found beside it:
 

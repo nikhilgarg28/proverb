@@ -1093,6 +1093,13 @@ impl Verify<'_> {
                     Stmt::Free(o) => {
                         self.pointer(o)?;
                     }
+                    Stmt::Wait(at, old) => {
+                        self.pointer(at)?;
+                        self.expect(self.operand(old)?, self.ty(Type::U32)?)?;
+                    }
+                    Stmt::Wake { at, .. } => {
+                        self.pointer(at)?;
+                    }
                     Stmt::SlotRelease(mark) => self.expect(self.operand(mark)?, self.word()?)?,
                     Stmt::CopyBytes(dst, src, n) | Stmt::MoveBytes(dst, src, n) => {
                         self.pointer(dst)?;

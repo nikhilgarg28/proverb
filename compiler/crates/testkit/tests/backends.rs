@@ -765,6 +765,81 @@ pub fn main() -> u32 { kernel(7) }",
     assert!(!text.contains("abort"), "{text}");
 }
 
+/// A match on an enum that only checked code can write trusts its tag in a
+/// release build: no range check, no abort. Development still checks it, and
+/// an `extern enum`, whose tag C can write, is checked in both.
+#[test]
+fn llvm_trusts_a_tag_only_checked_code_can_write() {
+    let ordinary = |optimize: bool| {
+        llvm_kernel(
+            "enum Pick { Left(u32), Right(u32) }
+pub fn kernel(n: u32) -> u32 {
+    let pick = if n == 0 { Pick::Left(n) } else { Pick::Right(n) };
+    match pick { Pick::Left(x) => x, Pick::Right(x) => x.wrapping_add(1) }
+}
+pub fn main() -> u32 { kernel(7) }",
+            optimize,
+        )
+    };
+    // Development checks every tag. (The declaration of `@abort` and the
+    // `@pv_message6` global are emitted unconditionally, so the call is
+    // what counts.)
+    let text = ordinary(false);
+    assert!(text.contains("call void @abort"), "{text}");
+    assert!(text.contains("@pv_message6"), "{text}");
+    // Release trusts a tag that checked code alone wrote. LLVM may
+    // fold the match away altogether, so nothing is asserted about the
+    // `unreachable` arm itself: only that no check remains.
+    let text = ordinary(true);
+    assert!(!text.contains("call void @abort"), "{text}");
+    assert!(!text.contains("@pv_message6"), "{text}");
+
+    let foreign = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Kind { Deletion, Value }
+pub fn kernel(k: Kind) -> u32 {
+    match k { Kind::Deletion => 0, Kind::Value => 1 }
+}
+pub fn main() -> u32 { kernel(Kind::Value) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = foreign(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
+
+    // An `extern enum` inside an ordinary one is still checked when the
+    // inner value is matched, in release as in development.
+    let nested = |optimize: bool| {
+        llvm_kernel(
+            "#[repr(u8)] #[derive(Copy)]
+pub extern enum Color { Red, Green }
+pub fn kernel(c: &Option<Color>) -> u32 {
+    match c {
+        Some(color) => match color { Color::Red => 1, Color::Green => 2 },
+        None => 0,
+    }
+}
+pub fn main() -> u32 { let c = Some(Color::Red); kernel(&c) }",
+            optimize,
+        )
+    };
+    for optimize in [false, true] {
+        let text = nested(optimize);
+        assert!(
+            text.contains("call void @abort"),
+            "optimize={optimize}\n{text}"
+        );
+        assert!(text.contains("@pv_message6"), "optimize={optimize}\n{text}");
+    }
+}
+
 /// A conversion that Core proved exact says so to LLVM; one that drops bits
 /// does not.
 #[test]

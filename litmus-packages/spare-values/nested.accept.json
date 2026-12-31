@@ -1,0 +1,14 @@
+{
+  "question": "May an enum around another use the spare values that the inner one left?",
+  "spec": [
+    "layout.spare",
+    "layout.enum.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Lamp { Off, Broken, On(bool) }\n\nlogic fn lamp() -> @(layout_size<Lamp>() === 1) { _ }\nlogic fn maybe() -> @(layout_size<Option<Lamp>>() === 1) { _ }\nlogic fn twice() -> @(layout_size<Option<Option<bool>>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

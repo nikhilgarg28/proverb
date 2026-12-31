@@ -1,0 +1,14 @@
+{
+  "question": "Is a spare value placed near an edge, so that other variants fit beside it?",
+  "spec": [
+    "layout.order",
+    "layout.enum.spare"
+  ],
+  "rfc": "0212",
+  "issue": "issues/spare-values.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\nenum Edge { Wide(u8, u16, bool), Narrow(u8, u8, u8) }\n\nlogic fn edge() -> @(layout_size<Edge>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

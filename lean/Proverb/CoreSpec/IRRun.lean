@@ -135,9 +135,11 @@ def writeImage (l : Loc) (img : Image) : M Unit := do
   modify fun h => { h with blocks := h.blocks.set! l.block (some b) }
 
 def alloc (n : Nat) : M Loc := do
-  let h ← get
-  set { h with blocks := h.blocks.push (some (empty n)) }
-  pure ⟨h.blocks.size, 0⟩
+  -- Read the index before extending the array. Keeping the old heap
+  -- alive across the push copies every previous block at each allocation.
+  modifyGet fun h =>
+    let index := h.blocks.size
+    (⟨index, 0⟩, { h with blocks := h.blocks.push (some (empty n)) })
 
 /-- The bytes of the slot stack: `proverb_erase::SLOT_STACK_BYTES`. -/
 def slotStackBytes : Nat := 8 * 2 ^ 20

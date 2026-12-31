@@ -1,0 +1,9 @@
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn f(value: u32) {
+    let mut p: Pair;
+    p.a = value;
+}

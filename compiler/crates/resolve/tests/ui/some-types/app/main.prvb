@@ -1,0 +1,20 @@
+use std::any;
+use std::any::Some as Hidden;
+
+pub trait Show {}
+pub trait Pair<T> {}
+
+pub fn wrap(x: Some<|S: Show| -> S>) -> Option<Some<|T: Show| -> T>> {
+    Some(x)
+}
+
+pub fn read(x: Option<u32>) -> u32 {
+    match x { Some(v) => v, None => 0 }
+}
+
+pub fn linked(x: any::Some<|S: Pair<T>, T: Show| -> (S, T)>) -> Hidden<|U: Show| -> U> {
+    x.1
+}
+
+pub fn missing(x: Some<Show>) {}
+pub fn body(x: Some<|S: Show|>) {}

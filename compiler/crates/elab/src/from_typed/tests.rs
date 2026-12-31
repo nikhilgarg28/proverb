@@ -66,6 +66,7 @@ impl B {
     fn local(&mut self, name: &str, ty: TyId) -> LocalId {
         let node = self.node();
         self.locals.push(t::LocalDecl {
+            opaque_linear: false,
             name: name.into(),
             ty,
             mutable: false,
@@ -246,6 +247,7 @@ impl B {
             lang: None,
             langs: vec![],
             opened_bodies: vec![],
+            sized: vec![],
             strategies: vec![],
             path: me,
             paths: b.paths,
@@ -255,6 +257,7 @@ impl B {
             tys: b.tys,
             terms: b.terms,
             kind: t::DeclKind::Fn(t::FnDecl {
+                opaque: vec![],
                 passed_on: vec![],
                 type_params: vec![],
                 wheres: vec![],
@@ -674,6 +677,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: point,
         paths: b.paths.clone(),
@@ -713,6 +717,7 @@ fn point_and_shape() -> Vec<t::TypedDecl> {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: shape,
         paths: b.paths,
@@ -1181,6 +1186,7 @@ fn values_of_a_type_parameter_are_dropped_at_the_return() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1208,6 +1214,7 @@ fn generic_opt() -> t::TypedDecl {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: opt,
         paths: b.paths.clone(),
@@ -1220,6 +1227,7 @@ fn generic_opt() -> t::TypedDecl {
             tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![],
                 default: None,
@@ -1275,6 +1283,7 @@ fn a_value_of_a_generic_enum_is_dropped_by_cases() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1309,6 +1318,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
     let slot = b.path("app::Slot");
     let param = t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1325,6 +1335,7 @@ fn a_field_of_a_generic_enum_type_is_dropped_with_its_struct() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: slot,
         paths: b.paths.clone(),
@@ -1403,6 +1414,7 @@ fn a_value_of_a_type_parameter_returned_is_not_dropped() {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1423,6 +1435,7 @@ fn generic(mut d: t::TypedDecl) -> t::TypedDecl {
     };
     f.type_params = vec![t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1537,6 +1550,7 @@ fn moving_a_struct_field_out_drops_the_others() {
     let two = b.path("app::Two");
     let param = t::TyParam {
         name: "T".into(),
+        closed: false,
         r#const: false,
         bounds: vec![],
         default: None,
@@ -1553,6 +1567,7 @@ fn moving_a_struct_field_out_drops_the_others() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: two,
         paths: b.paths.clone(),
@@ -1631,6 +1646,7 @@ fn generic_choice() -> t::TypedDecl {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path,
         paths: b.paths.clone(),
@@ -1643,6 +1659,7 @@ fn generic_choice() -> t::TypedDecl {
             tag: None,
             type_params: vec![t::TyParam {
                 name: "T".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![],
                 default: None,
@@ -1914,6 +1931,7 @@ fn a_trait_and_its_implementation_reach_core() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: me,
         paths: b.paths,
@@ -1949,6 +1967,7 @@ fn a_trait_and_its_implementation_reach_core() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: me,
         paths: b.paths,
@@ -1958,10 +1977,12 @@ fn a_trait_and_its_implementation_reach_core() {
         tys: b.tys,
         terms: vec![],
         kind: t::DeclKind::Fn(t::FnDecl {
+            opaque: vec![],
             passed_on: vec![],
             wheres: vec![],
             type_params: vec![t::TyParam {
                 name: "Self".into(),
+                closed: false,
                 r#const: false,
                 bounds: vec![t::TraitRef {
                     indices: vec![],
@@ -2011,6 +2032,7 @@ fn a_trait_and_its_implementation_reach_core() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: me,
         paths: b.paths,
@@ -2509,6 +2531,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: me,
         paths: b.paths,
@@ -2546,6 +2569,7 @@ fn a_model_supertrait_or_bound_asks_nothing() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path: me,
         paths: b.paths,
@@ -2993,6 +3017,68 @@ fn an_elided_logic_fn_is_its_language_items_definition() {
     assert!(e.to_string().contains("language item"), "{e}");
 }
 
+/// The type of a lemma names the prelude's definition too, though every
+/// type is lowered before the definitions of its round. The search compares
+/// terms as they are written, so it would not match the two names.
+#[test]
+fn a_lemmas_type_names_an_elided_logic_fns_language_item() {
+    use c::tree as k;
+    let mut b = B::default();
+    let nat = b.nat();
+    let prop = b.prop();
+    let n = b.local("n", nat);
+    let call = |b: &mut B| {
+        let arg = b.lvar(n);
+        let item = b.path("std::logical::pow2");
+        b.logic(
+            nat,
+            Role::Term,
+            K::Call {
+                callee: t::Callee {
+                    outputs: vec![],
+                    item,
+                    types: vec![],
+                    logical: vec![],
+                    impls: vec![],
+                    agree: Vec::new(),
+                },
+                args: vec![arg],
+                needs: vec![],
+            },
+        )
+    };
+    let (l, r) = (call(&mut b), call(&mut b));
+    let same = b.op(prop, t::LogicOp::StrictEq, vec![l, r]);
+    let ty = b.proof_of(same);
+    let h = b.local("h", ty);
+    let given = b.lvar(h);
+    let body = b.block(ty, vec![], Some(given));
+    let mut lemma = b.func(
+        "app::lemma",
+        vec![(n, t::Mode::Val), (h, t::Mode::Val)],
+        ty,
+        body,
+    );
+    let t::DeclKind::Fn(f) = lemma.kind else {
+        unreachable!()
+    };
+    lemma.kind = t::DeclKind::LogicFn(f);
+    let decls = [lemma, logic_fn("std::logical::pow2", Some("pow2"))];
+    let env = env(&decls);
+    let same = |n| {
+        let call = k::app(k::c("pow2", &[]), k::bound(n));
+        k::eq(k::c("Nat", &[]), call.clone(), call)
+    };
+    let pi = |domain, body| c::TmTree::Pi {
+        domain: Arc::new(domain),
+        body: Arc::new(body),
+    };
+    assert_eq!(
+        env.logic_types.get("app::lemma").expect("lowered").concrete,
+        pi(k::c("Nat", &[]), pi(same(0), same(1)))
+    );
+}
+
 /// `fn get(a: [u32; 4], i: usize) -> u32 needs h: @(i < bound) { a[i] }`.
 fn get_elem(bound: u64) -> t::TypedDecl {
     let mut b = B::default();
@@ -3168,6 +3254,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
                 tag: None,
                 type_params: vec![t::TyParam {
                     name: "A".into(),
+                    closed: false,
                     r#const: false,
                     bounds: vec![],
                     default: None,
@@ -3236,6 +3323,7 @@ pub(super) fn logical_adt(generic: bool) -> t::TypedDecl {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path,
         paths: b.paths,
@@ -3277,6 +3365,7 @@ fn logical_types_are_inductive_types() {
         p.inductives.to_vec()[c::prelude().inductives.len()..],
         vec![
             Inductive {
+                group: vec![],
                 level_params: 0,
                 name: "app::Credits".into(),
                 params: 0,
@@ -3288,6 +3377,7 @@ fn logical_types_are_inductive_types() {
                 after: None,
             },
             Inductive {
+                group: vec![],
                 level_params: 1,
                 name: "app::Opt".into(),
                 params: 1,
@@ -3521,6 +3611,7 @@ fn a_logic_match_on_a_recursive_type_skips_the_hypothesis() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path,
         paths: b.paths.clone(),
@@ -3615,6 +3706,7 @@ fn a_logical_field_of_a_runtime_struct_is_a_term() {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path,
         paths: b.paths.clone(),
@@ -3704,6 +3796,7 @@ fn nats_decl() -> t::TypedDecl {
         lang: None,
         langs: vec![],
         opened_bodies: vec![],
+        sized: vec![],
         strategies: vec![],
         path,
         paths: b.paths,
@@ -4267,6 +4360,7 @@ fn a_body_cannot_narrow_a_logical_parameter_to_call_an_ordinary_function() {
         unreachable!()
     };
     fun.type_params.push(t::TyParam {
+        closed: false,
         maybe_foreign: false,
         maybe_local: false,
         name: "T".into(),
@@ -4382,6 +4476,7 @@ fn recursive_proposition_helpers_preserve_level_parameters() {
     let sort = c::TmTree::Sort { u: Level::param(0) };
     let holds = |i| app(at_levels("Holds", [Level::param(0)]), bound(i));
     let family = Inductive {
+        group: vec![],
         name: "Holds".into(),
         level_params: 1,
         params: 1,
@@ -4420,6 +4515,7 @@ fn a_parametric_logical_function_binds_its_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        closed: false,
         maybe_foreign: false,
         maybe_local: false,
         name: "A".into(),
@@ -4465,6 +4561,7 @@ fn a_proof_hole_can_use_the_carriers_open_level() {
         unreachable!()
     };
     f.type_params.push(t::TyParam {
+        closed: false,
         maybe_foreign: false,
         maybe_local: false,
         name: "A".into(),
@@ -4502,6 +4599,7 @@ fn a_holding_has_one_model_with_a_level_for_its_stake_but_none_for_its_issuer() 
         params: ["S", "K"].map(c::kernel::model_name).to_vec(),
         numbers: Default::default(),
         snapshots: Default::default(),
+        nested: false,
         ctors: vec![("mk".into(), vec![("_seal".into(), c::tree::unit_ty())])],
     };
     env.models.insert(path.into(), model.clone());

@@ -1,0 +1,10 @@
+//~ question: Can such an element be shown to be something else?
+//~ spec: logic.index.list.known, logic.index.list
+//~ rfc: 0214
+
+fn main() {
+    let a = [42u32; 10000];
+    let s = &a[..];
+    let r = s[9999];
+    prove!(r === 41); //~ error[P0312]: cannot prove
+}

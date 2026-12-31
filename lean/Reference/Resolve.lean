@@ -36,7 +36,7 @@ def builtin : List (String × String) :=
    ("Nat", "logical"), ("Int", "logical"), ("Set", "logical"),
    ("Prop", "logical"), ("Snap", "logical"), ("Held", "logical"),
    ("snap", "logical"), ("final", "logical"),
-   ("Any", "any"), ("Closed", "marker")]
+   ("Any", "any"), ("Closed", "marker"), ("Some", "any")]
 
 /-- `mod.prelude`: a name, and the module of `std` that declares it. -/
 def prelude : List (String × String) :=
@@ -57,7 +57,8 @@ def prelude : List (String × String) :=
    ("check", "proof"), ("compute", "proof"), ("linear", "proof"), ("search", "proof"),
    ("Lifetime", "lifetime"), ("Abort", "perm"), ("Heap", "perm"), ("Globals", "perm"),
    ("Spawn", "thread"), ("Suspend", "thread"),
-   ("Any", "any")]
+   ("Deadlock", "thread"),
+   ("Any", "any"), ("Some", "any")]
 
 /-- The error codes this reference reports. The comparison leaves out the
 others. -/
@@ -556,6 +557,9 @@ def anyBuiltin : Def → Bool
   | .builtin "any" "Any" => true
   | _ => false
 
+/-- Both builtins require a binder list in type position. -/
+def traitValueFormer (d : Def) : Bool := anyBuiltin d || d == .builtin "any" "Some"
+
 /-- Whether a declaration names a trait value type: `Any`, or an alias of
 it. -/
 def isAny (w : World) (d : Def) : Bool := anyBuiltin (w.canonical d)
@@ -850,8 +854,9 @@ def lookup (name : String) (tok : Nat) (quiet : Bool := false) (ty : Bool := fal
   if let some d := c.w.byRule here name then
     if ← fits d ty then return some d
   if ty && primitives.contains name then return some (.builtin "prim" name)
-  if let some (_, d) := c.prelude.find? (·.1 == name) then
-    if ← fits d ty then return some d
+  for (nm, d) in c.prelude do
+    if nm == name then
+      if ← fits d ty then return some d
   if let some (_, d) := (← get).imports.find? (fun (nm, d) => nm == name && match d with | .module _ => true | _ => false) then return some d
   return none
 
@@ -1041,7 +1046,11 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
       report "P0100" segs[0]!
       use segs[0]! .unresolved
   else if !segs.isEmpty then
-    notModule (← path segs ty ((f.children n)[0]?.any (f.kind · == "ColonColon"))) segs.back!
+    let d ← path segs ty ((f.children n)[0]?.any (f.kind · == "ColonColon"))
+    notModule d segs.back!
+    if ty && f.kind n == "PathType" && World.traitValueFormer d &&
+        !(extra.any (fun x => x > segs.back! && f.kind x == "GenericArgs")) then
+      report "P0129" segs.back!
   for x in extra do
     if f.kind x == "GenericArgs" then
       let st ← get
@@ -1054,7 +1063,7 @@ partial def segPath (n : Nat) (ty : Bool := false) : M Unit := do
             c.w.ownArgumentSpaces c.fi k (f.text segs[1]!)
           else none
         | _, _ => none
-      if d.any World.anyBuiltin then anyArgument x
+      if d.any World.traitValueFormer then anyArgument x
       else
         let spaces := own.getD (d.map c.w.argumentSpaces |>.getD #[])
         genericArguments x spaces
@@ -1091,7 +1100,7 @@ partial def genericArguments (n : Nat) (spaces : Array Bool) : M Unit := do
       segPath arg ty
     else visit arg
 
-/-- The one type argument of `Any`: `<|S: B, ..| -> Body>`
+/-- The one type argument of `Any` or `Some`: `<|S: B, ..| -> Body>`
 (`syntax.any.type`). Its names are in scope in every bound and the body. -/
 partial def anyArgument (n : Nat) : M Unit := do
   let c ← read
