@@ -37,8 +37,7 @@ witness letWholeAfterField from fixture% "finish/owned/let_whole_after_field.prv
 witness letRootHasDrop from fixture% "finish/owned/let_root_has_drop.prvb"
     expect (some (.reject "values.open.owned"))
 
--- These programs are retained as source inputs. Until their forms are in the
--- fragment, importing them returns a named gap.
+-- The small fixture parser still excludes multi-argument calls and Abort.
 #guard match Fixture.read (include_str "finish/owned/let_temporary.prvb") with
   | .error _ => true
   | .ok _ => false
@@ -75,13 +74,50 @@ witness matchWholeAfterField from fixture% "finish/owned/match_whole_after_field
 witness loopAfterSplit from fixture% "finish/owned/case_00395.prvb"
     expect none
 
+witness flagsLiteral from fixture% "finish/construction/bool_fields.accept.prvb"
+    expect none
+witness unitVariant from fixture% "finish/construction/unit_variant.accept.prvb"
+    expect none
+witness variantPayload from fixture% "finish/construction/variant_payload.accept.prvb"
+    expect none
+
+-- The constructor must save the first operand before reading the next.
+#guard verdict (fixture% "finish/construction/read_first.accept.prvb") == none
+#guard verdict (fixture% "finish/construction/move_first.reject.prvb") == some (.reject "values.moved")
+#guard verdict (fixture% "finish/construction/same_argument.reject.prvb") == some (.reject "values.moved")
+#guard verdict (fixture% "finish/construction/nested.accept.prvb") == none
+
+-- A field and the argument of its enum initializer need distinct slots.
+#guard verdict (fixture% "finish/construction/record_enum.accept.prvb") == none
+#guard verdict (fixture% "finish/construction/record_enum_move.accept.prvb") == none
+
+#guard verdict (fixture% "finish/eighth/enum_wrong_arity.reject.prvb") == some (.reject "ops.pat.forms")
+#guard verdict (fixture% "finish/eighth/struct_nested_whole.reject.prvb") == some (.reject "values.open.close")
+witness refillNested from fixture% "finish/eighth/struct_nested_refill.accept.prvb"
+    expect none
+witness replaceGuard from fixture% "finish/eighth/assign_drops_old.accept.prvb"
+    expect none
+witness temporaryLet from fixture% "finish/places/let_temporary.accept.prvb"
+    expect none
+
+-- The edge following a store uses the next source site. Temporary
+-- construction slots must already be gone on every arriving edge.
+witness armCall from fixture% "finish/places/review_t1.accept.prvb"
+    expect none
+witness loopField from fixture% "finish/places/review_l2.accept.prvb"
+    expect none
+witness partialStore from fixture% "finish/places/review_a1.accept.prvb"
+    expect none
+#guard verdict (fixture% "finish/places/review_r1.accept.prvb") == some (.gap "assignment through a borrow")
+#guard verdict (fixture% "finish/places/review_immutable.reject.prvb") == some (.reject "values.local")
+
 def ownedCases : List Case :=
-  [deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
+  [armCall,loopField,partialStore,deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,
    enumCopy,enumDrop,enumTagOnly,enumPlain,enumPlainReuse,enumUnreachable,enumPayloadEscape,enumIncomplete,
-   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit]
+   matchRecordRest,matchTupleWildcard,matchWholeAfterField,loopAfterSplit,refillNested,replaceGuard,temporaryLet,flagsLiteral,unitVariant,variantPayload]
 
 #guard ownedCases.all fun c => verdict c.inputs == c.status
 
