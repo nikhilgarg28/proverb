@@ -1,0 +1,38 @@
+// expect: 42
+use std::boxed::Box;
+use std::logical::{ModelOf, subst, sym};
+use std::lifetime::{Lifetime, Ref, Alive, Part, find_ref};
+#[derive(Drop)]
+pub struct Node { pub value: u32, pub next: Option<Box<Node, Malloc>> }
+#[derive(Copy)]
+pub struct Next {}
+impl Part<Node> for Next {
+    type Out = Option<Box<Node, Malloc>>;
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Node>) -> Prop { 0 === 0 }
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Node>, v: ModelOf<Option<Box<Node, Malloc>>>) -> Prop { 0 === 0 }
+    fn check(self, whole: &Node) -> (b: bool) gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole))) { let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole))); let holds: @(0 === 0) = _; let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, holds); true }
+    fn get(self, whole: &Node) -> (r: &Option<Box<Node, Malloc>>) needs(@(Self::ok(self, whole))) gives(@(unfold!(Self::shows(self, whole, r)))) { &whole.next }
+}
+#[derive(Copy)]
+pub struct Inner {}
+impl Part<Option<Box<Node, Malloc>>> for Inner {
+    type Out = Node;
+    logic fn ok(s: ModelOf<Self>, w: ModelOf<Option<Box<Node, Malloc>>>) -> Prop { !(w === None) }
+    logic fn shows(s: ModelOf<Self>, w: ModelOf<Option<Box<Node, Malloc>>>, v: ModelOf<Node>) -> Prop { 0 === 0 }
+    fn check(self, whole: &Option<Box<Node, Malloc>>) -> (b: bool) gives(@(b === true ==> Self::ok(self, whole)), @(b === false ==> !Self::ok(self, whole))) { let e = prove!(Self::ok(self, whole) === unfold!(Self::ok(self, whole))); match &whole { Some(_) => { let h: @(!(whole === None)) = _; let ok: @(Self::ok(self, whole)) = subst(sym(e), |p: Prop| p, h); true } None => { let h: @(!!(whole === None)) = _; let no: @(!Self::ok(self, whole)) = subst(sym(e), |p: Prop| !p, h); false } } }
+    fn get(self, whole: &Option<Box<Node, Malloc>>) -> (r: &Node) needs(ok: @(unfold!(Self::ok(self, whole)))) gives(@(unfold!(Self::shows(self, whole, r)))) { match &whole { Some(b) => &b.get(), None => unreachable(_) } }
+}
+fn sum<k: Lifetime>(first: Ref<k, Node>) -> u32 needs(&Alive<k>) {
+    let mut cur = Some(first); let mut s = 0u32;
+    while let Some(n) = cur {
+        s = s.wrapping_add(n.deref().value);
+        cur = match find_ref(n, Next {}) { Some(o) => find_ref(o, Inner {}), None => None };
+    }
+    s
+}
+fn main() -> u32 needs(Heap, Abort) {
+    let c = Node { value: 2, next: None };
+    let b = Node { value: 10, next: Some(Box::new(c).or_abort()) };
+    let a = Node { value: 30, next: Some(Box::new(b).or_abort()) };
+    sum(a.lend())
+}

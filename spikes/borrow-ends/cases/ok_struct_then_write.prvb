@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+pub struct Holds<k: Lifetime> { r: Ref<k, u32> }
+fn main() -> u32 { let mut x = 41u32; let h = Holds { r: x.lend() }; let s = h.r.get(); x = s.wrapping_add(1); x }

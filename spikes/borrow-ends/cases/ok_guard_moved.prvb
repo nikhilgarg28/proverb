@@ -1,0 +1,6 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+pub struct Guard<k: Lifetime> { r: Ref<k, u32> }
+impl<k: Lifetime> Drop for Guard<k> { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) {} }
+fn done<k: Lifetime>(g: Guard<k>) needs(&Alive<k>) {}
+fn main() -> u32 { let mut x = 1u32; let g = Guard { r: x.lend() }; done(g); x = 42; x }

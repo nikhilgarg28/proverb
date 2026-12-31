@@ -1,0 +1,31 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+#[derive(Copy)]
+pub struct Tok<k: Lifetime> { pub text: Ref<k, [u8]>, pub at: usize, pub len: usize }
+pub struct Parser<k: Lifetime> { input: Ref<k, [u8]>, pos: usize }
+impl<k: Lifetime> Parser<k> {
+    pub fn next(&mut self) -> Option<Tok<k>> needs(&Alive<k>) {
+        let start = self.pos;
+        let n = self.input.deref().len();
+        while self.pos < n {
+            let xs = &self.input.deref();
+            if self.pos >= xs.len() { break; }
+            if xs[self.pos] == 32 { break; }
+            self.pos = self.pos.wrapping_add(1);
+        }
+        if self.pos == start { return None; }
+        let t = Tok { text: self.input, at: start, len: self.pos.wrapping_sub(start) };
+        self.pos = self.pos.wrapping_add(1);
+        Some(t)
+    }
+}
+fn main() -> u32 {
+    let data = [65u8, 66, 32, 67];
+    let mut ok = false;
+    {
+        let mut p = Parser { input: data.as_slice().lend(), pos: 0 };
+        let a = p.next(); let b = p.next(); let c = p.next();
+        match (a, b, c) { (Some(x), Some(y), None) => { ok = x.len == 2 && y.at == 3 && y.len == 1 && y.text.deref().len() == 4; } _ => {} }
+    }
+    if ok { 42 } else { 0 }
+}

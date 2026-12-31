@@ -1,0 +1,2 @@
+// expect: P0307
+fn main() -> u32 { let mut x = 42u32; let r = x.lend(); x = 1; r.get() }

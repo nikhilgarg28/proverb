@@ -1,0 +1,9 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+pub struct Entry { pub key: u32, pub val: u32 }
+pub fn get<k: Lifetime>(m: Ref<k, [Entry]>, key: u32) -> Option<Ref<k, Entry>> needs(&Alive<k>) {
+    let mut found: Option<Ref<k, Entry>> = None;
+    for e in m.iter() { if e.deref().key == key { found = Some(e); } }
+    found
+}
+fn main() -> u32 { let mut m = [Entry { key: 1, val: 5 }, Entry { key: 2, val: 7 }]; let v = match get(m.as_slice().lend(), 3) { Some(e) => e.deref().val, None => { m[0].val = 42; 42 } }; if m[0].val == v { v } else { 0 } }

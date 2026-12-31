@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn f(c: bool) -> u32 { let mut x = 40u32; let r = x.lend(); if c { return r.get(); } x = 2; x }
+fn main() -> u32 { f(true).wrapping_add(f(false)) }

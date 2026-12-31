@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+pub struct P { a: u32, b: u32 }
+fn main() -> u32 { let mut p = P { a: 40, b: 1 }; let r = p.a.lend(); p.b = 2; r.get().wrapping_add(p.b) }

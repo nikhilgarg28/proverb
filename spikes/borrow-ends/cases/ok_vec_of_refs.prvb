@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn one<k: Lifetime>(r: Ref<k, u32>) -> Vec<Ref<k, u32>, Malloc> needs(Heap, Abort, &Alive<k>) { let mut v: Vec<Ref<k, u32>, Malloc> = Vec::new(); v.push(r).or_abort(); v }
+fn main() -> u32 needs(Heap, Abort) { let mut x = 41u32; let v = one(x.lend()); let n = v.len(); if n == 1 { x = 42; } x }

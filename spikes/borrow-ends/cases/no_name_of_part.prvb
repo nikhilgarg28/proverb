@@ -1,0 +1,4 @@
+// expect: P0307
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+pub struct P { a: u32, b: u32 }
+fn main() -> u32 { let mut p = P { a: 40, b: 2 }; let r = p.lend(); let w = &r.deref(); p.a = 1; w.a.wrapping_add(2) }

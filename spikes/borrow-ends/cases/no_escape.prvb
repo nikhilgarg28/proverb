@@ -1,0 +1,3 @@
+// expect: P0234
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn main() -> u32 { let mut keep = None; { let x = 42u32; let r = x.lend(); keep = Some(r); } match keep { Some(r) => r.get(), None => 0 } }

@@ -1,0 +1,2 @@
+// expect: P0307
+fn main() -> u32 { let mut x = 1u32; let mut a = x.lend_mut(); let mut b = x.lend_mut(); a.deref_mut() = 2; b.deref_mut() = 3; x }

@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, RefMut, Alive};
+fn eat(v: Vec<u32, Malloc>) needs(&Heap) {}
+fn main() -> u32 needs(Heap, Abort) { let mut v: Vec<u32, Malloc> = Vec::new(); v.push(42).or_abort(); let r = v.as_slice().lend(); let n = r.deref().len(); eat(v); if n == 1 { 42 } else { 0 } }

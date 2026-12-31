@@ -1,0 +1,4 @@
+// expect: 42
+use std::lifetime::{Lifetime, Ref, Alive};
+fn main() -> u32 { let mut x = 1u32; let y = 41u32;
+  let a = x.lend(); let b = y.lend(); let s = a.get(); x = s; b.get().wrapping_add(x) }
