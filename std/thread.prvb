@@ -5,7 +5,6 @@
 // gets a `Thread<R>`, and has to `join` it, which waits and gives the job's
 // result.
 
-use foundation::corp::Turn;
 use foundation::marker::OneThread;
 use std::marker::{Copy, Logical, Phantom};
 use std::perm::{Fungible, Heap};
@@ -33,10 +32,9 @@ impl<t: ThreadId> Fungible for Current<t> {
 // The right to wait. Each thread has one, which is only ever lent with
 // `&mut`, so a function that isn't lent it never waits.
 #[attr(Lang { item: "suspend" })]
-#[derive(Phantom)]
+#[derive(Phantom, !Discard)]
 pub struct Suspend {
-    pub(crate) _stays: OneThread,
-    pub(crate) turn: Turn,
+    _stays: OneThread,
 }
 
 impl Fungible for Suspend {

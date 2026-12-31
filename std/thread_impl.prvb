@@ -1,7 +1,6 @@
 // Threads: the bodies of thread.prvb. What a started thread does is ordinary
 // code. Only `start` and `wait` are trusted.
 
-use foundation::corp::trial_turn;
 use std::alloc::Malloc;
 use std::boxed::Box;
 use std::logical::subst;
@@ -76,10 +75,10 @@ fn enter<J: ?Discard + Job>(packet: Box<Packet<J, <J as Job>::Output>, Malloc>) 
     let Packet { job, room, empty } = packet.into_inner();
     let t: ThreadId = ThreadId { number: 0 };
     let current: Current<t> = Current { _stays: OneThread {} };
-    let mut suspend = Suspend { _stays: OneThread {}, turn: trial_turn() };
+    let mut suspend = Suspend { _stays: OneThread {} };
     let out = job.run<t>() # (&current, &mut suspend);
     let Current { _stays: _ } = current;
-    let Suspend { _stays: _, turn: _ } = suspend;
+    let Suspend { _stays: _ } = suspend;
     fill(room, out, empty)
 }
 

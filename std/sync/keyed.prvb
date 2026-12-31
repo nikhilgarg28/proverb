@@ -1,67 +1,17 @@
-// Trial for RFC 0217: a `RefCell` whose borrows are checked when compiled.
-// The cell names a key, a permission of which there is one: `borrow` holds
-// `&K` and `borrow_mut` holds `&mut K`. `Group<g>` is a key for the cells of
-// one owner, `Local` one for all cells of a thread. What is `trial_` is what
-// the RFC would trust or prove.
+// Trial for RFC 0217: a `RefCell` of a group. `borrow` holds `&Group<g>` and
+// `borrow_mut` holds `&mut Group<g>`. What is `trial_` is what the RFC would
+// trust or prove.
 
-use foundation::corp::{Turn, trial_opened, trial_opened_mut, trial_turn};
+use foundation::corp::{TrialMark, trial_opened, trial_opened_mut, trial_turn_in, trial_turn_in_mut};
 use foundation::logical::{Nat, Snap};
 use foundation::marker::OneThread;
 use foundation::mem::{Loc, Ptr};
 use std::lifetime::{lend_shared, trial_alive, trial_dead};
 use std::perm::Fungible;
-use std::sync::latched::Latched;
 use std::sync::housing::value_at;
+use std::sync::latched::Latched;
 use std::sync::latching::{Full, value_of, value_of_mut};
 use std::thread::Suspend;
-
-pub trait Key: ?Send {
-    fn turn(&self) -> (t: &Turn);
-
-    fn turn_mut(&mut self) -> (t: &mut Turn);
-}
-
-impl<g: GroupId> Key for Group<g> {
-    fn turn(&self) -> (t: &Turn) {
-        &self.turn
-    }
-
-    fn turn_mut(&mut self) -> (t: &mut Turn) {
-        &mut self.turn
-    }
-}
-
-impl Key for Local {
-    fn turn(&self) -> (t: &Turn) {
-        &self.turn
-    }
-
-    fn turn_mut(&mut self) -> (t: &mut Turn) {
-        &mut self.turn
-    }
-}
-
-// Trial: the compiler's entry can't build the changed `Suspend` yet.
-pub fn trial_suspend() -> Suspend {
-    Suspend { _stays: OneThread {}, turn: trial_turn() }
-}
-
-impl Key for Suspend {
-    fn turn(&self) -> (t: &Turn) {
-        &self.turn
-    }
-
-    fn turn_mut(&mut self) -> (t: &mut Turn) {
-        &mut self.turn
-    }
-}
-
-// Trial: the "key" of a cell without one. It is no `Key`, so there is no
-// borrow, and the cell stays on its thread.
-#[derive(Phantom)]
-pub struct Free {
-    _stays: OneThread,
-}
 
 #[derive(Logical, Copy)]
 pub struct GroupId {
@@ -70,22 +20,10 @@ pub struct GroupId {
 
 #[derive(Phantom)]
 pub struct Group<g: GroupId> {
-    turn: Turn,
+    mark: TrialMark,
 }
 
 impl<g: GroupId> Fungible for Group<g> {
-    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
-        _
-    }
-}
-
-#[derive(Phantom)]
-pub struct Local {
-    turn: Turn,
-    _stays: OneThread,
-}
-
-impl Fungible for Local {
     fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
         _
     }
@@ -97,13 +35,12 @@ fn trial_group() -> (g: GroupId, ok: @(g === g));
 
 pub fn group() -> (g: GroupId, key: Group<g>) {
     let (n, _) = trial_group();
-    let key: Group<n> = Group { turn: trial_turn() };
+    let key: Group<n> = Group { mark: TrialMark { seal: () } };
     (n, key)
 }
 
-// A group whose cells never change again (`Group::freeze`): nobody has its
-// `Group<g>` by value or with `&mut` any more. Trial: `again` is what is
-// trusted, since it makes a second one that is only ever lent with `&`.
+// A group whose cells never change again: nobody has its `Group<g>` by value
+// or with `&mut` any more.
 #[derive(Phantom)]
 pub struct ReadOnly<g: GroupId> {
     key: Group<g>,
@@ -115,37 +52,70 @@ impl<g: GroupId> ReadOnly<g> {
     }
 
     pub fn again(&self) -> ReadOnly<g> {
-        ReadOnly { key: Group { turn: trial_turn() } }
+        ReadOnly { key: Group { mark: TrialMark { seal: () } } }
     }
+}
+
+// The key of a group that the tasks of one thread share: whoever has it gets
+// at the group's key for as long as its own `Suspend` is lent, so no other
+// task of the thread runs meanwhile. It stays on its thread.
+#[derive(Phantom)]
+pub struct TaskGroup<g: GroupId> {
+    _stays: OneThread,
+}
+
+impl<g: GroupId> Fungible for TaskGroup<g> {
+    fn same(a: &Self, b: &Self) -> @(snap!(a) === snap!(b)) {
+        _
+    }
+}
+
+#[attr(Erase)]
+trusted "Trial: the group's key is with the tasks of this thread, and one of them runs"
+fn trial_lent<g: GroupId>(t: &TaskGroup<g>, s: &mut Suspend) -> &mut Group<g>;
+
+impl<g: GroupId> TaskGroup<g> {
+    pub fn again(&self) -> TaskGroup<g> {
+        TaskGroup { _stays: OneThread {} }
+    }
+}
+
+pub fn key<g: GroupId>() -> (key: &mut Group<g>) needs(t: &TaskGroup<g>, s: &mut Suspend) {
+    trial_lent(&t, &mut s)
 }
 
 impl<g: GroupId> Group<g> {
     pub fn freeze(self) -> ReadOnly<g> {
         ReadOnly { key: self }
     }
+
+    pub fn share(self) -> TaskGroup<g> {
+        let Group { mark: _ } = self;
+        TaskGroup { _stays: OneThread {} }
+    }
 }
 
-// The cell's right, deposited under the key.
+// The cell's right, deposited under the group's key.
 #[derive(Phantom)]
-struct Kept<K: ?Send + ?Discard, T: ?Discard, a: Loc> {
+struct Kept<g: GroupId, T: ?Discard, a: Loc> {
     _seal: (),
 }
 
-pub struct RefCell<K: ?Send + ?Discard, T: ?Discard> {
+pub struct RefCell<g: GroupId, T: ?Discard> {
     value: T,
     a: Loc,
-    right: Kept<K, T, a>,
+    right: Kept<g, T, a>,
 }
 
 #[attr(Erase)]
 trusted "Trial"
-fn trial_right<K: ?Send + ?Discard, T: ?Discard>() -> (a: Loc, r: Kept<K, T, a>);
+fn trial_right<g: GroupId, T: ?Discard>() -> (a: Loc, r: Kept<g, T, a>);
 
 #[attr(Erase)]
 trusted "Trial: a cell lies where its id says"
 fn trial_at<T: ?Discard, l: Loc, a: Loc>() -> (s: Snap<Full<T>>, ok: @(l === value_at<T>(a)));
 
-fn spot<K: ?Send + ?Discard , T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
+fn spot<g: GroupId, T: ?Discard>(c: &RefCell<g, T>) -> (p: Ptr<T>) {
     let (k, alive) = trial_alive();
     let r = lend_shared<k, T>(&c.value) # (&alive);
     let p = r.address();
@@ -153,44 +123,9 @@ fn spot<K: ?Send + ?Discard , T: ?Discard>(c: &RefCell<K, T>) -> (p: Ptr<T>) {
     p
 }
 
-impl<K: ?Send + ?Discard + Fungible + Key, T: ?Discard> RefCell<K, T> {
-    pub fn borrow(&self) -> (place: &T) needs(key: &K) {
-        let p = spot<K, T>(&self);
-        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
-        value_of<T, { self.a }>(p, &trial_opened<Latched, Loc, Full<T>, { self.a }>(&key.turn(), s))
-    }
-
-    pub fn borrow_mut(&self) -> (place: &mut T) needs(key: &mut K) {
-        let p = spot<K, T>(&self);
-        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
-        value_of_mut<T, { self.a }>(
-            p,
-            &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut key.turn_mut(), s),
-        )
-    }
-}
-
-// Trial: what one step on a cell asks for. A cell without a key asks for
-// nothing, and has no `borrow`.
-pub trait Access: ?Send {
-    type Right: Fungible + ?Send;
-}
-
-impl Access for Free {
-    type Right = ();
-}
-
-impl Access for Suspend {
-    type Right = Suspend;
-}
-
-impl<g: GroupId> Access for Group<g> {
-    type Right = Group<g>;
-}
-
-impl<K: ?Send + ?Discard + Access, T: ?Discard> RefCell<K, T> {
-    pub fn new(value: T) -> RefCell<K, T> {
-        let (a, right) = trial_right<K, T>();
+impl<g: GroupId, T: ?Discard> RefCell<g, T> {
+    pub fn new(value: T) -> RefCell<g, T> {
+        let (a, right) = trial_right<g, T>();
         RefCell { value, a, right }
     }
 
@@ -199,31 +134,18 @@ impl<K: ?Send + ?Discard + Access, T: ?Discard> RefCell<K, T> {
         value
     }
 
-    pub fn replace(&self, value: T) -> T needs(key: &mut <K as Access>::Right) {
-        let mut turn = trial_turn();
-        let p = spot<K, T>(&self);
+    pub fn borrow(&self) -> (place: &T) needs(key: &Group<g>) {
+        let p = spot<g, T>(&self);
         let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
-        std::mem::replace(
-            &mut value_of_mut<T, { self.a }>(
-                p,
-                &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut turn, s),
-            ),
-            value,
+        value_of<T, { self.a }>(p, &trial_opened<Latched, Loc, Full<T>, { self.a }>(&trial_turn_in(&key.mark), s))
+    }
+
+    pub fn borrow_mut(&self) -> (place: &mut T) needs(key: &mut Group<g>) {
+        let p = spot<g, T>(&self);
+        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
+        value_of_mut<T, { self.a }>(
+            p,
+            &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut trial_turn_in_mut(&mut key.mark), s),
         )
-    }
-}
-
-impl<K: ?Send + ?Discard + Access, T> RefCell<K, T> {
-    pub fn set(&self, value: T) needs(key: &mut <K as Access>::Right) {
-        let _old = self.replace(value);
-    }
-}
-
-impl<K: ?Send + ?Discard + Access, T: Copy> RefCell<K, T> {
-    pub fn get(&self) -> T needs(key: &<K as Access>::Right) {
-        let turn = trial_turn();
-        let p = spot<K, T>(&self);
-        let (s, _ok) = trial_at<T, { p.loc() }, { self.a }>();
-        value_of<T, { self.a }>(p, &trial_opened<Latched, Loc, Full<T>, { self.a }>(&turn, s))
     }
 }

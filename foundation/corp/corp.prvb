@@ -2226,6 +2226,20 @@ pub struct Turn {
 pub trusted "Trial"
 fn trial_turn() -> Turn;
 
+// Trial: stands in a permission of std's own for the turn that it has.
+#[derive(Phantom)]
+pub struct TrialMark {
+    pub seal: (),
+}
+
+#[attr(Erase)]
+pub trusted "Trial: a permission of std's own that has the turn"
+fn trial_turn_in(s: &TrialMark) -> &Turn;
+
+#[attr(Erase)]
+pub trusted "Trial: a permission of std's own that has the turn"
+fn trial_turn_in_mut(s: &mut TrialMark) -> &mut Turn;
+
 #[attr(Erase)]
 pub trusted "Trial"
 fn trial_opened<K: ?Discard + ?Send, I: ?Send + Logical + Copy, G: ?Discard + ?Send, i: I>(key: &Turn, state: Snap<G>) -> (
