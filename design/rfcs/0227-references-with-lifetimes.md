@@ -371,7 +371,8 @@ Two trials, both with today's `Ref` in place of new syntax:
   doesn't, because the proof search doesn't find the last step.
 - **Origins, by hand** ([`final-values`](https://github.com/nikhilgarg28/proverb/tree/spike/one-reference/spikes/one-reference/final-values)). With *Borrow*, *Give up*, *Give back* and *Agree* as trusted functions that name origins, the owners of two places borrowed at once both know their values. So does the owner after
   two calls of a method that writes through a stored reference, given the promise that the origin is the same. Exchanged origins, exchanged values and a missing or false promise are all refused. A function that returns a part, by *Split* for one type, proves what the whole ends with.
-  Its caller stops at a missing feature of the compiler (P0300), and one more correct program at the proof search. **Not tried:** a loop, *Freeze*, *Return*, *Through*, and `final!` in the source.
+  Its caller stops at a missing feature of the compiler (P0300), and one more correct program at the proof search. A loop that calls the method on each pass works too, if it keeps the fact that the origin is the same.
+  The trial states that fact, and the compiler would have to add it. **Not tried:** a loop that walks along a list, *Freeze*, *Return*, *Through*, and `final!` in the source.
 - **`Live`, by hand.** With one trait for `Live` and the permissions written out, a generic function runs over a struct with a reference, through a supertrait, and through an implementation for a
   `Pair<T>` with a bound on `T`. Leaving the permission out is refused. The step to an associated type's `Live` runs too. One program that uses it below a second generic type, and one that takes a part out of a tuple, stop with errors of the compiler
   itself (P0907), which haven't been looked into. A tuple whose parts come in another order can't be lent as one, so the rule has the step yield the parts separately. That hasn't been tried.
@@ -447,7 +448,7 @@ Left for later: `'static`, bounds between lifetimes that a signature writes out,
 If this is accepted, the build goes in this order. The first two steps can still change the design:
 
 1. The two core rules in the Lean model, with programs that they accept and refuse, and an argument there for `refs.final.rules`. The rule for joins has been tried there.
-2. *Give back* in a trial with a loop, and a cheaper form of a borrow, measured.
+2. A trial of a walk along a list, and a cheaper form of a borrow, measured.
 3. The core checker's rules, and `Live`.
 4. The syntax, and the walk that ends borrows. Then groups, earlier starts and shorter lifetimes, with the examples here and the trials' programs as tests.
 5. Function pointers and closures.
