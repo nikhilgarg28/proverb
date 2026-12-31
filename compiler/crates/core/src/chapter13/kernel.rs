@@ -3860,6 +3860,7 @@ impl<'p> Impls<'p, '_> {
     /// Instantiate the declared requirements at the same receiver at a
     /// projection and at an implementation (`Kernel.assocRequirements`).
     /// `own` are the values of the associated type's logical parameters.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn assoc_requirements(
         &self,
         st: &mut Store,
