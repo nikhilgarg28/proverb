@@ -121,7 +121,7 @@ pub enum TmTree {
         t: Arc<TmTree>,
         r: Arc<TmTree>,
         #[serde(default = "terms::sort_one", skip_serializing_if = "terms::omit_one")]
-        u: u32,
+        u: crate::proof_kernel::Level,
         arms: Vec<TmTree>,
     },
     /// `model t : r`, the model of `t`, a snapshot of a struct or enum
@@ -384,7 +384,7 @@ pub enum Ty {
 }
 
 /// A type binder of a trait value type: its bounds and its marks.
-pub type AnyBinder = (List<(Name, List<Ty>)>, BinderMarks);
+pub type AnyBinder = (List<AnyBound>, BinderMarks);
 
 /// The classes a type binder of a trait value type does not ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -488,6 +488,15 @@ impl Form {
         }
     }
 
+    /// Calls `f` with each type in it.
+    pub fn each<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter().for_each(|g| g.each(f)),
+        }
+    }
+
     /// Whether `p` holds of some type in it.
     pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
         match self {
@@ -503,6 +512,38 @@ impl Ty {
     pub fn logical(ty: LogicalTy) -> Ty {
         let form = Form::Plain;
         Ty::Logical { ty, form }
+    }
+}
+
+/// A trait, its arguments after Self, and associated types in declaration
+/// order. Keep the two-element JSON form for bounds without equalities.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnyBound(
+    pub Name,
+    pub List<Ty>,
+    #[serde(default, skip_serializing_if = "terms::omit_empty")] pub List<(Name, Ty)>,
+);
+
+impl AnyBound {
+    pub fn types(&self) -> impl Iterator<Item = &Ty> {
+        self.1.iter().chain(self.2.iter().map(|(_, t)| t))
+    }
+
+    pub fn map(&self, mut f: impl FnMut(&Ty) -> Ty) -> Self {
+        Self(
+            self.0,
+            self.1.iter().map(&mut f).collect(),
+            self.2.iter().map(|(n, t)| (*n, f(t))).collect(),
+        )
+    }
+
+    pub fn bound(self) -> Bound {
+        Bound {
+            r#trait: self.0,
+            args: self.1,
+            indices: List::new(),
+            bindings: self.2,
+        }
     }
 }
 
@@ -3155,11 +3196,13 @@ pub mod erase;
 pub mod error;
 pub mod exact;
 pub mod fill;
+pub mod followed;
 mod foreign;
 pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
+mod idle;
 pub mod ids;
 pub mod kernel;
 pub mod layout;
@@ -3170,6 +3213,7 @@ pub mod lower;
 pub mod mentions;
 mod names;
 mod naming;
+mod overlap;
 pub mod print;
 mod retyped;
 mod send;

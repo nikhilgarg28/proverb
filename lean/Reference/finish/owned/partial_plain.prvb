@@ -1,0 +1,57 @@
+struct Guard {
+    n: u32,
+}
+
+struct Pair {
+    a: Guard,
+    b: Guard,
+}
+
+fn consume(_g: Guard) {}
+
+fn consume_pair(_p: Pair) {}
+
+fn run(c: bool, p: Pair) {
+    if c {
+        consume(p.a);
+    } else {
+        consume(p.b);
+    }
+}
+
+fn one_whole(c: bool, p: Pair) {
+    if c {
+        consume(p.a);
+    }
+}
+
+fn one_moved(c: bool, p: Pair) {
+    if c {
+        consume(p.a);
+    } else {
+        consume_pair(p);
+    }
+}
+
+fn loop_exits(c: bool, p: Pair) {
+    loop {
+        if c {
+            consume(p.a);
+            break;
+        } else {
+            consume(p.b);
+            break;
+        }
+    }
+}
+
+fn reinitialize(c: bool, first: Pair, second: Pair) {
+    let mut p = first;
+    if c {
+        consume(p.a);
+    } else {
+        consume(p.b);
+    }
+    p = second;
+    consume_pair(p);
+}

@@ -13,9 +13,10 @@ a claim to memory says of threads and owners (`corp.send`, `types.owner`) is fro
 ## What a borrow promises
 
 r[types.borrow.still]
-While a place is held with `&`, no thread changes a byte or a logical part of the value in it. No
-type is an exception, and no declaration makes one. Something that changes while it is shared lies
-behind a pointer in the shared value, which itself stays the same. So `Atomic<T>`, `Mutex<T>` and
+While a place is held with `&`, no thread changes a byte or a logical part of the value in it,
+except for the bytes of a cell (`cell.primitive`), which are used only with a right to it
+(`cell.right`). No other type is an exception, and no declaration makes one. Anything else that
+changes while it is shared lies behind a pointer in the shared value, which itself stays the same. So `Atomic<T>`, `Mutex<T>` and
 `Arc<T>` are handles: each is a pointer with a right to use what it leads to, and a copy of its
 bytes would be the same handle.
 

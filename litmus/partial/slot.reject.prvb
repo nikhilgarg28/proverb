@@ -1,0 +1,10 @@
+//~ question: Can a slot that was not written be read?
+//~ spec: partial.slot
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> u32 {
+    let mut s: Slot<u32> = Slot::Uninit;
+    s.take() //~ error[P0312]: the slot is not known to be `Init`
+}

@@ -158,7 +158,7 @@ inductive CTy (Tm LT : Type) where
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
 
 /-- Which type of the logic an argument of a type is (`core.type.logical`),

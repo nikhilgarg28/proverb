@@ -11,7 +11,8 @@ private structure IndexedSite where
 private def indexedSites (p : String) (live : List String) : Plan Term SortOf → List IndexedSite
   | .bind x _ _ next => indexedSites (p ++ ".next") (x :: live) next
   | .bindCall x _ c _ next => indexedSites (p ++ ".next") (callResultName p x c.after :: x :: live) next
-  | .call _ _ next => indexedSites (p ++ ".next") live next
+  | .store _ next | .call _ _ next => indexedSites (p ++ ".next") live next
+  | .prepare steps next => indexedSites p (constructionNames steps ++ live) next
   | .unpack _ next => indexedSites p live next
   | .elements c _ _ _ _ next => ⟨p,c,live⟩ :: indexedSites (p ++ ".next") (live ++ indexedNames p c) next
   | .branch _ _ a b next => indexedSites (p ++ ".yes") live a ++ indexedSites (p ++ ".no") live b ++
@@ -97,7 +98,7 @@ private def splitBreaks (w : World) : Plan Term SortOf → Bool
   | .branch _ _ a b next => splitBreaks w a || splitBreaks w b || splitBreaks w next
   | .tail _ a b => splitBreaks w a || splitBreaks w b
   | .bind _ _ _ next | .bindCall _ _ _ _ next | .call _ _ next | .elements _ _ _ _ _ next
-  | .unpack _ next => splitBreaks w next
+  | .store _ next | .prepare _ next | .unpack _ next => splitBreaks w next
   | _ => false
 
 /-- A whole and a moved arrival for the same Drop local at one loop's exits,

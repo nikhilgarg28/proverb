@@ -1,0 +1,13 @@
+{
+  "question": "Can a frozen right be copied, and the value still be taken out at the end?",
+  "spec": [
+    "cell.right.frozen"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::PrimitiveCell;\n\nfn twice() -> u32 {\n    let (c, right) = PrimitiveCell::new(5u32);\n    let one = right.freeze();\n    let two = one;\n    let a = c.get_frozen(&one);\n    let b = c.get_frozen(&two);\n    let _ : @(a === b) = _;\n    c.into_inner()\n}\n"
+  }
+}

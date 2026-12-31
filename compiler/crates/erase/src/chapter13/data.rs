@@ -563,6 +563,14 @@ pub(super) fn table(
     // They lead to the type arguments of entries once a call needs those.
     let itself = Given::ALL.map(|_| Operand::Address(0));
     out.item.init.extend(itself);
+    // Links for bounds of projected receivers follow the two type
+    // argument blocks, keeping all existing entry offsets stable.
+    out.item.init.extend(
+        trait_decl(cx, family)?
+            .assoc_bounds
+            .iter()
+            .map(|_| Operand::Address(0)),
+    );
     Ok(out)
 }
 

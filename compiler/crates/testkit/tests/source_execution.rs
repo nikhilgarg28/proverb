@@ -8,6 +8,58 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn standard_clone_for_a_primitive_is_in_the_prelude() {
+    source::compare(
+        "fn main() -> u32 {
+    let x: u32 = 5;
+    x.clone()
+}",
+        "returns 5",
+        false,
+    );
+}
+
+#[test]
+fn standard_clone_preserves_variants_and_clones_their_payloads() {
+    assert_source_returns_42(include_str!("source-runs/std-clone.prvb"));
+}
+
+#[test]
+fn some_results_and_locals_supply_any_witnesses() {
+    assert_source_returns_42(include_str!("source-runs/some-into-any.prvb"));
+}
+
+#[test]
+fn some_pointer_rehidden_in_any() {
+    assert_source_returns_42(include_str!("source-runs/some-pointer.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_survives_vector_growth() {
+    assert_source_returns_42(include_str!("source-runs/any-vec.prvb"));
+}
+
+#[test]
+fn trait_value_with_a_generic_struct_payload() {
+    assert_source_returns_42(include_str!("source-runs/any-packet.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_reads_the_packaged_word() {
+    assert_source_returns_42(include_str!("source-runs/any-payload.prvb"));
+}
+
+#[test]
+fn trait_value_with_closed_generic_witnesses() {
+    assert_source_returns_42(include_str!("source-runs/any-closed.prvb"));
+}
+
+#[test]
+fn trait_value_dispatch_survives_borrowing_and_moving() {
+    assert_source_returns_42(include_str!("source-runs/any-dispatch.prvb"));
+}
+
+#[test]
 fn a_type_with_no_runtime_value_chooses_an_implementation() {
     assert_source_returns_42(include_str!("source-runs/erased-type-arguments.prvb"));
 }
@@ -932,6 +984,20 @@ fn types_that_contain_each_other_have_facts() {
     ));
 }
 
+/// A struct or enum that holds one with a record of typed memory is on the
+/// record's universe level itself (RFC 0159).
+#[test]
+fn records_inside_other_types_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
+}
+
+/// A `match` in logic gives each arm an equation at the type matched on,
+/// whose universe is not always that of ordinary types (RFC 0159).
+#[test]
+fn a_logic_match_reads_an_enum_that_holds_a_record() {
+    assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
@@ -974,6 +1040,13 @@ fn models_that_keep_snapshots() {
 #[test]
 fn a_measured_logic_fn_matches_on_its_measured_value() {
     assert_source_returns_42(include_str!("source-runs/match-on-measured-value.prvb"));
+}
+
+/// The core has case analysis of every type into every level, not only into
+/// the levels of propositions and ordinary types.
+#[test]
+fn a_logic_match_gives_a_type_of_any_level() {
+    assert_source_returns_42(include_str!("source-runs/match-into-any-level.prvb"));
 }
 
 #[test]
@@ -1562,6 +1635,11 @@ fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
 }
 
 #[test]
+fn elements_written_by_calls_are_known() {
+    assert_source_returns_42(include_str!("source-runs/elements-written-by-calls.prvb"));
+}
+
+#[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
 }
@@ -1835,4 +1913,130 @@ fn a_loop_s_exit_knows_only_its_condition() {
         let error = report.all().next().expect(&source);
         assert_eq!(error.code, "P0312", "{source}: {}", error.rendered);
     }
+}
+
+#[test]
+fn some_static_bounds_follow_the_hidden_type() {
+    assert_source_returns_42(include_str!("source-runs/some-static.prvb"));
+}
+
+#[test]
+fn some_associated_item_follows_each_generic_instantiation() {
+    assert_source_returns_42(include_str!("source-runs/some-associated.prvb"));
+}
+
+#[test]
+fn trait_value_drops_its_tagged_payload_before_or_after_opening() {
+    source::compare_with(
+        include_str!("source-runs/any-drop.prvb"),
+        "returns 42",
+        false,
+        |ir| {
+            // The write in Drop cannot be observed after the payload dies.
+            // Check the call itself so deleting it cannot pass this test.
+            use proverb_erase::{Stmt, Value};
+            let drops = |f: &proverb_erase::Function| {
+                f.statements
+                    .iter()
+                    .filter(|s| {
+                        matches!(s,
+                            Stmt::Assign(_, Value::Call(id, args))
+                            if ir.functions[*id].name.ends_with("<shared>") && args.len() == 3
+                        )
+                    })
+                    .count()
+            };
+            // The generic consumer must invoke the element record inside
+            // the loop, including for a zero-sized element.
+            fn indirect_calls(stmts: &[Stmt], stmt: &Stmt) -> usize {
+                match stmt {
+                    Stmt::Block(ids) => ids
+                        .iter()
+                        .map(|id| indirect_calls(stmts, &stmts[id.0]))
+                        .sum(),
+                    Stmt::Assign(_, Value::CallPtr(..)) => 1,
+                    _ => 0,
+                }
+            }
+            for length in [1, 2] {
+                let name = format!("$drop.shared<array {length}>");
+                let f = ir
+                    .functions
+                    .iter()
+                    .find(|f| f.name == name)
+                    .expect("array glue");
+                let loops: Vec<_> = f
+                    .statements
+                    .iter()
+                    .filter_map(|stmt| match stmt {
+                        Stmt::Loop(_, body) => {
+                            Some(indirect_calls(&f.statements, &f.statements[body.0]))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(loops, [1], "{name}");
+            }
+            let mut glue: Vec<_> = ir
+                .functions
+                .iter()
+                .filter(|f| f.name.starts_with("$drop<Any<"))
+                .map(|f| {
+                    (
+                        drops(f),
+                        f.statements
+                            .iter()
+                            .filter(|s| matches!(s, Stmt::Loop(..)))
+                            .count(),
+                    )
+                })
+                .collect();
+            glue.sort_unstable();
+            assert_eq!(
+                glue,
+                [(1, 0), (1, 1), (2, 0)],
+                "drop each field of each unopened package"
+            );
+            let batch = ir
+                .functions
+                .iter()
+                .find(|f| f.name.ends_with("::opened_batch"))
+                .unwrap();
+            assert_eq!(drops(batch), 1);
+            assert!(batch.statements.iter().any(|s| matches!(s, Stmt::Loop(..))));
+            for (name, fields) in [("::opened", 1), ("::opened_pair", 2)] {
+                let opened = ir
+                    .functions
+                    .iter()
+                    .find(|f| f.name.ends_with(name))
+                    .unwrap();
+                assert_eq!(drops(opened), 2 * fields, "both exits of {name}");
+            }
+        },
+    );
+}
+
+#[test]
+fn boxed_witness_dispatches_after_opening() {
+    assert_source_returns_42(include_str!("source-runs/any-box.prvb"));
+}
+
+#[test]
+fn trait_values_in_nested_layouts_and_inner_scopes() {
+    assert_source_returns_42(include_str!("source-runs/any-nested.prvb"));
+}
+
+#[test]
+fn trait_values_in_opened_aggregates() {
+    assert_source_returns_42(include_str!("source-runs/any-opened.prvb"));
+}
+
+#[test]
+fn trait_value_patterns_preserve_the_opened_evidence() {
+    assert_source_returns_42(include_str!("source-runs/any-patterns.prvb"));
+}
+
+#[test]
+fn trait_values_with_associated_outputs() {
+    assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
 }

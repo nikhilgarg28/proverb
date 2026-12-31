@@ -82,6 +82,7 @@ gen-impl/model-head-written-model.reject.prvb: P0236
 gen-impl/overlapping.reject.prvb: P0235
 gen-impl/overrides-agree-variant-2.reject.prvb: P0200
 gen-impl/overrides-agree.reject.prvb: P0200
+gen-impl/snapshot-head-overlap.reject.prvb: P0235 P0235 P0235
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0203
 gen-impl/std-dictionary-selection.reject.prvb: P0203
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0203
@@ -436,10 +437,17 @@ types-param/runtime-type-not-logical-param.reject.prvb: P0225
 types-primitive/unfixed-number-out-of-i32.reject.prvb: P0207
 types-recursive/measure-equation-of-private-fields.reject.prvb: P0204
 types-recursive/measure-without-its-function.reject.prvb: P0203
-types-static/form-generic-unknown.reject.prvb: P0334
-types-static/read-not-written.reject.prvb: P0210
+types-static/address-for-c.accept.prvb: P0203
+types-static/empty-text-address.accept.prvb: P0203
+types-static/form-generic-unknown.reject.prvb: P0200
+types-static/form-local-array.reject.prvb: P0200
+types-static/form-runtime-value.reject.prvb: P0200
+types-static/form-static-mut.reject.prvb: P0200
+types-static/read-not-written.reject.prvb: P0228
 types-static/reference-field.reject.prvb: P0217
-types-static/unsized-type-argument.reject.prvb: P0334 P0334
+types-static/static-equal-by-contents.accept.prvb: P0206 P0206
+types-static/static-of-pointer.reject.prvb: P0225
+types-static/text-address-for-c.accept.prvb: P0203
 unfold-term/opening-permission-directional-variant-2.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-5.reject.prvb: P0250
 unfold-term/opening-permission-directional-variant-6.reject.prvb: P0250

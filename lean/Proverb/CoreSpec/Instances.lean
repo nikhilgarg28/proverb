@@ -44,7 +44,7 @@ partial def nesting : Ty → Nat
   | .ptr t | .static t | .array t _ | .slice t => 1 + nesting t
   | .tuple ts _ | .named _ ts _ _ => 1 + deepest ts
   | .fnPtr _ ps r | .externFn _ ps r => 1 + deepest (r :: ps)
-  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap (·.2))
+  | .any bs _ t => 1 + deepest (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd)
   | _ => 1
 where
   deepest (ts : List Ty) : Nat := (ts.map nesting).foldl max 0
@@ -88,7 +88,8 @@ partial def key : Ty → String
   | t@(.assoc ..) => if isHidden t then "?any" else "?"
   | .param n => n
   | .any bs ls t =>
-    let bound := fun (b : String × List Ty) => s!"{b.1}<{keys b.2}>"
+    let bound := fun (b : String × List Ty × List (String × Ty)) =>
+      s!"{b.1}<{keys b.2.1}>" ++ String.join (b.2.2.map fun (n,t) => s!" {n}={key t}")
     let binders := bs.map fun b => s!"{b.2.maybeLinear} {b.2.maybeLocal} {b.1.map bound}"
     s!"any<{binders} {ls.length}| {key t}>"
   | .int w s z => s!"int {w} {s} {z}"
@@ -116,7 +117,7 @@ partial def shown : Ty → List String
   | .ptr t | .static t | .array t _ | .slice t => shown t
   | .tuple ts _ | .named _ ts _ _ => ts.flatMap shown
   | .fnPtr _ ps r | .externFn _ ps r => (ps ++ [r]).flatMap shown
-  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap (·.2)).flatMap shown
+  | .any bs _ t => (t :: bs.flatMap fun b => b.1.flatMap fun e => e.2.1 ++ e.2.2.map Prod.snd).flatMap shown
   | _ => []
 
 /-- The entries of the scope that say something of the parameters `as`. -/

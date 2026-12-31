@@ -119,10 +119,13 @@ pub(super) struct Declared {
     pub merged: bool,
 }
 
-/// The binders of a trait value type: each binder's bounds, as a trait and
-/// the number of its arguments, and whether it is `?Discard`.
+/// Trait name, number of positional arguments and names of associated
+/// equalities. Their types are children of the enclosing type.
+type BinderBound = (Sym, usize, Vec<Sym>);
+
+/// Each binder's bounds and whether it is `?Discard`.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Binders(pub Vec<(Vec<(Sym, usize)>, BinderMarks)>);
+pub(super) struct Binders(pub Vec<(Vec<BinderBound>, BinderMarks)>);
 
 /// The names of the type parameters that a type is written over, by
 /// position.
@@ -244,8 +247,8 @@ impl<'p> Follow<'p> {
             } => {
                 let form = self.binders(binders, logicals.len());
                 let mut parts = vec![];
-                for (_, args) in binders.iter().flat_map(|b| &b.0) {
-                    for t in args {
+                for b in binders.iter().flat_map(|b| &b.0) {
+                    for t in b.types() {
                         parts.push(self.ty(t, names));
                     }
                 }
@@ -268,9 +271,15 @@ impl<'p> Follow<'p> {
         let form = Binders(
             binders
                 .iter()
-                .map(|(bounds, marks)| {
-                    let bounds = bounds.iter().map(|(i, args)| (types.sym(i), args.len()));
-                    (bounds.collect(), *marks)
+                .map(|(bounds, linear)| {
+                    let bounds = bounds.iter().map(|b| {
+                        (
+                            types.sym(&b.0),
+                            b.1.len(),
+                            b.2.iter().map(|(n, _)| types.sym(n)).collect(),
+                        )
+                    });
+                    (bounds.collect(), *linear)
                 })
                 .collect(),
         );
