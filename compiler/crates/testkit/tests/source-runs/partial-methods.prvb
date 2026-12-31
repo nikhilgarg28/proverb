@@ -13,6 +13,8 @@ fn twice<T: ?Discard + ?Send>(a: T, b: T) -> (T, T) {
 }
 
 fn main() -> u32 {
-    let (Ticket { n: x }, Ticket { n: y }) = twice(Ticket { n: 17 }, Ticket { n: 25 });
+    let (one, two) = twice(Ticket { n: 17 }, Ticket { n: 25 });
+    let Ticket { n: x } = one;
+    let Ticket { n: y } = two;
     x.wrapping_add(y)
 }
