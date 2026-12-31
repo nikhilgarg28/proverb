@@ -1961,6 +1961,82 @@ fn asked(p: &Generic) -> Asked {
     }
 }
 
+/// Whether an argument of a type among `types`, which the function `f`
+/// writes, has a class only by a condition that the core doesn't record: one
+/// on a type that is no parameter (`where L<T>: Discard`), or one of a
+/// trait's member without a default on `Self` or the trait's parameters.
+pub(crate) fn needs_unrecorded_class(
+    reader: &Reader<'_>,
+    sigs: &Sigs,
+    store: &impl Store,
+    f: &FnSig,
+    types: impl IntoIterator<Item = Ty>,
+) -> bool {
+    let node = reader.node(f.file, f.node);
+    let mut generics = f.generics.clone();
+    let mut unrecorded = Builder::new(reader, sigs, store)
+        .function_where_bounds(f)
+        .is_err();
+    if f.owner.is_none()
+        && node.child(K::Block).is_none()
+        && let Some(of) = f.trait_owner.and_then(|id| sigs.traits.get(&id))
+    {
+        // the trait's own marks
+        let own = std::iter::once(crate::items::self_generic(of.local));
+        for (g, own) in generics
+            .iter_mut()
+            .zip(own.chain(of.generics.iter().cloned()))
+        {
+            unrecorded |= asked(g) != asked(&own);
+            (g.copy, g.maybe_linear, g.maybe_local) =
+                (own.copy, own.maybe_linear, own.maybe_local);
+        }
+    }
+    if !unrecorded {
+        return false;
+    }
+    let lacks = |ty, asked| {
+        let found = associated_value_classes(
+            reader,
+            sigs,
+            store,
+            (f.file, &generics, &f.bounds),
+            ty,
+            asked,
+        );
+        matches!(found, Ok(Some(_)))
+    };
+    let (mut todo, mut seen) = (types.into_iter().collect::<Vec<_>>(), Vec::new());
+    while let Some(ty) = todo.pop() {
+        if seen.contains(&ty) {
+            continue;
+        }
+        seen.push(ty);
+        let list = match store.kind(ty) {
+            Kind::Adt(_, l) | Kind::Tuple(l) | Kind::Std(_, l) | Kind::Associated(_, _, l, _) => l,
+            Kind::Array(t, _) | Kind::Slice(t) | Kind::Lent(t, _) | Kind::Entry(t, _) => {
+                todo.push(t);
+                continue;
+            }
+            Kind::FnPtr(l, result, _) => {
+                todo.push(result);
+                l
+            }
+            _ => continue,
+        };
+        let arguments = (0..store.len(list)).map(|i| store.at(list, i));
+        todo.extend(arguments.clone());
+        if let Kind::Adt(id, _) = store.kind(ty)
+            && let Some(data) = sigs.adts.get(&id)
+            && (data.generics.iter().zip(arguments))
+                .any(|(g, t)| g.kind == GenericKind::Type && lacks(t, asked(g)))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// The class an implementation's associated value `ty` lacks of those its
 /// trait declares for it (`gen.assoc.discard`); the implementation's
 /// parameters are abstract under its bounds.

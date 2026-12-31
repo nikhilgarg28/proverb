@@ -1,6 +1,5 @@
 //~ question: Is a type written on a variable checked against its own parameters' classes, also inside another type?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Plain { n: u32 }
 struct Sent<T: Copy> { x: T }

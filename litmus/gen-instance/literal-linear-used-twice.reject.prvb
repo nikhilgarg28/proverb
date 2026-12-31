@@ -1,6 +1,5 @@
 //~ question: Does a struct literal demand the class that the struct asks of its parameter, so that the struct's drop can't use a linear value twice?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 trait Eat { fn eat(self); }
 

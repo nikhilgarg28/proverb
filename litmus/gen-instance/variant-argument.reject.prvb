@@ -1,6 +1,5 @@
 //~ question: Does an enum variant demand the class that the enum asks of its parameter?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Plain { n: u32 }
 enum Two<T: Copy> { No, Yes(T) }

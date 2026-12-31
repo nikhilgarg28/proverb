@@ -1,6 +1,5 @@
 //~ question: May a generic function make a struct whose class it asks for itself?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Sent<T: Copy> { x: T }
 

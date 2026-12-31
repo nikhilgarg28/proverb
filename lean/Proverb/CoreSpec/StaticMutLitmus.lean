@@ -248,7 +248,7 @@ def cases : List (TraitCase × Option Int) := [
       { limitsDecl with fields := [("low", u8), ("high", .logical (.ty nat) .plain)] }])
     (statics := [shared_ "LIMITS" limits tenToTwenty]), none),
   (case_ "data of a linear struct" (ret 0) "core.check.static"
-    (structs := [staticMutDecl, turnDecl, heldDecl,
+    (structs := [{ staticMutDecl with typeParams := [{ name := "T", maybeLinear := true }] }, turnDecl, heldDecl,
       { limitsDecl with linear := true, copy := false, plain := false }])
     (statics := [static_ "LIMITS" limits tenToTwenty]), none),
   -- `static.align`

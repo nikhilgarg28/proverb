@@ -221,6 +221,11 @@ private def whereBounds (w : World) (sc : TyScope) (decl : Nat) : Build (List Pr
     result := result ++ (← bounds w sc (readTy w sc r) nodes false)
   return result
 
+/-- Whether a `where` clause asks a class of another type than a parameter.
+No query answers for such a declaration, as nothing records the condition. -/
+def whereUnrepresented (w : World) (sc : TyScope) (decl : Nat) : Bool :=
+  (whereBounds w sc decl).run (start w) matches .error _
+
 /-- Which classes an associated type asks for. -/
 def associatedClass (w : World) (fi n : Nat) : Asked := Id.run do
   let tf := w.files[fi]!

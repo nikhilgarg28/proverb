@@ -1,6 +1,5 @@
 //~ question: May a linear value be put into a struct whose parameter says ?Discard?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 #[derive(!Discard)]
 struct Once { n: u32 }

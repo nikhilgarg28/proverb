@@ -1,6 +1,5 @@
 //~ question: May a struct hold a type that asks for a class the struct itself lacks?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Dir<T: Copy> { first: Ptr<T> }
 

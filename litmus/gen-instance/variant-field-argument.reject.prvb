@@ -1,6 +1,5 @@
 //~ question: Is the type of a variant's field checked against its own parameters' classes?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Plain { n: u32 }
 struct Sent<T: Copy> { x: T }

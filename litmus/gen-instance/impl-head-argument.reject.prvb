@@ -1,6 +1,5 @@
 //~ question: Must an impl ask for the classes that its own type asks for?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Sent<T: Copy> { x: T }
 

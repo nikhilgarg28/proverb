@@ -7405,9 +7405,11 @@ partial def failedApplication (w : World) (sc : TyScope) (declared : Array Trait
 
 /-- The types that the body writes and makes values of, now that their
 arguments are known: each argument meets the bounds of the parameter that
-it is given for (`core.check.instance`). -/
+it is given for (`core.check.instance`). An implementation's own type needs
+no check here: its header is asked about it. -/
 def bodyApplications (w : World) : B Unit := do
-  let mut visited := []
+  if Queries.whereUnrepresented w (← scope) (← read).sig.node then return
+  let mut visited := (← read).sig.owner.toList
   for (n, t) in (← get).applied do
     let t ← resolvedType (← zonk t)
     if unclearTy t then continue
@@ -9928,7 +9930,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         (f.nodes c).filterMap fun entry =>
           if (proofAnnotation f entry).isSome then none
           else (f.child entry "RefType").orElse fun _ => f.child entry "PathType").getD #[])
-    let mut visited := []
+    -- an implementation's own type is asked about at its header
+    let mut visited := s.owner.toList
     let mut invalid := false
     -- a `where` requirement on types the declaration fixes must hold there,
     -- independently of the caller; then the body is not checked
@@ -9943,7 +9946,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       if isType (f.kind t) then
         let errs := (typeErrors w s.file t (some sc)).map fun (c, tok) => (c, f.line tok)
         out := out.modify s.file fun r => { r with errors := r.errors ++ errs }
-        if errs.isEmpty then
+        if errs.isEmpty && !Queries.whereUnrepresented w sc s.node then
           let (failed, seen) := (checkWrittenApplications w sc s.bounds t).run visited
           visited := seen
           if failed then

@@ -90,8 +90,18 @@ gen-impl/trait-signatures-structural.reject.prvb: P0200
 gen-infer/allocator-nothing-says.reject.prvb: P0334
 gen-infer/none-alone.reject.prvb: P0334
 gen-infer/unused-parameter-of-call.reject.prvb: P0334
+gen-instance/annotation-argument.reject.prvb: P0225
 gen-instance/argument-not-copy.reject.prvb: P0225
+gen-instance/associated-type-argument.reject.prvb: P0225
+gen-instance/field-argument-of-itself.reject.prvb: P0225
+gen-instance/impl-head-argument.reject.prvb: P0225
+gen-instance/literal-generic-argument.reject.prvb: P0225
+gen-instance/literal-linear-argument.reject.prvb: P0225
+gen-instance/literal-linear-used-twice.reject.prvb: P0225
+gen-instance/logical-parameter-argument.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
+gen-instance/variant-argument.reject.prvb: P0225
+gen-instance/variant-field-argument.reject.prvb: P0225
 gen-member/qualified-unknown-trait-step.reject.prvb: P0203 P0203
 gen-param/field-of-parameter.reject.prvb: P0203
 gen-recursion/declared-type-grows.reject.prvb: P0237

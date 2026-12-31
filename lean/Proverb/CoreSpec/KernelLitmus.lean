@@ -3346,6 +3346,9 @@ def classCases : List TraitCase :=
         (.ret (.copy (loc "a")) [])), expect }
   -- `impl<T> Give for Hold<T>`, called at `Hold<A>`
   let through (name : String) (A : Ty) (expect : String) (mark : TyParam := { name := "T" }) : TraitCase :=
+    -- the struct takes any type, so that only the evidence can be wrong
+    let structs := structs.map fun d =>
+      if d.name == "Hold" then { d with typeParams := [{ name := "T", maybeLinear := true, maybeLocal := true }] } else d
     { name, structs, enums, oneThread := some "OneThread", traits := [give]
       impls := [flagImpl, { name := "give_hold", typeParams := [mark], ty := s1 "Hold" T, trait := "Give", witness := star
                             assocTys := [("Out", .bool)], members := [("get", "hold_get")] }]
@@ -4834,7 +4837,8 @@ def foreignCases : List TraitCase :=
         (.ret (.move (loc "a")) []) with structs := pair :: owner :: list :: rights }
   -- one pointer that may be null, and enums that are not
   let maybe : EnumDecl :=
-    { name := "Maybe", typeParams := [{ name := "T" }], variants := [("Some", [.param "T"]), ("None", [])] }
+    { name := "Maybe", typeParams := [{ name := "T", maybeLinear := true }]
+      variants := [("Some", [.param "T"]), ("None", [])] }
   let orNull (name : String) (t : Ty) (maybe := maybe) (expect := "core.check.foreign") (mode := Mode.val) :
       TraitCase :=
     let T : Ty := .named "Maybe" [t] [] []
@@ -4843,7 +4847,7 @@ def foreignCases : List TraitCase :=
       with structs := pair :: own :: box :: list :: rights, enums := [maybe] }
   -- results that C sees as a tag and a union
   let either : EnumDecl :=
-    { name := "Either", typeParams := [{ name := "T" }, { name := "E" }],
+    { name := "Either", typeParams := [{ name := "T", maybeLinear := true }, { name := "E" }],
       variants := [("Ok", [.param "T"]), ("Err", [.param "E"])] }
   let enums (maybe either : EnumDecl) (t : TraitCase) : TraitCase :=
     { t with structs := pair :: own :: box :: list :: rights, enums := [maybe, either] }

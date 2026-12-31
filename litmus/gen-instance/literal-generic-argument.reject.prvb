@@ -1,6 +1,5 @@
 //~ question: Must a generic function ask for the class that a struct it makes asks for?
 //~ spec: core.check.instance
-//~ rfc: 0007
 
 struct Sent<T: Copy> { x: T }
 
