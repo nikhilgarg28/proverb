@@ -1117,9 +1117,11 @@ pub struct Counts { pub a: Atomic<u32>, pub b: Atomic<u32> }
 static COUNTS: [Counts; 2] = [Counts { a: 1, b: 2 }; 2];
 pub fn next() -> u32 needs(&Globals) { NEXT.fetch_add(1, Relaxed {}) }
 pub fn second() -> u32 needs(&Globals) { COUNTS[1].b.fetch_add(1, Relaxed {}) }
+fn apart(c: &Counts) -> u32 { c.b.load(Relaxed {}).wrapping_sub(c.a.load(Relaxed {})) }
+pub fn whole() -> u32 needs(&Globals) { apart(&COUNTS[0]) }
 #[test] fn two() -> Result<(), u32> needs(Globals) {
     let first = next();
-    Err(first.wrapping_mul(1000).wrapping_add(next()).wrapping_add(second()))
+    Err(first.wrapping_mul(1000).wrapping_add(next()).wrapping_add(second()).wrapping_add(whole()))
 }
 ";
     const GLOBAL: &str = "impl Global for Own {
@@ -1128,6 +1130,9 @@ pub fn second() -> u32 needs(&Globals) { COUNTS[1].b.fetch_add(1, Relaxed {}) }
     trusted \"a test\" fn at(place: Ptr<Stored<u32, ()>>) -> Own { Own { n: 1 } }
 }
 pub fn next";
+    const FIELDS: &str = "pub a: Atomic<u32>, pub b: Atomic<u32> }";
+    const TURNED: &str = "pub b: Atomic<u32>, pub a: Atomic<u32> }";
+    const WIDER: &str = "pub a: Atomic<u32>, pub b: Atomic<u32>, pub c: Atomic<u64> }";
     const HELD: &str = "static OWN: Own = 7;\nstatic NEXT";
     // `Outer<Name>` is `Copy` if what `Inner` holds of its parameter is.
     const COPIES: &str = "
@@ -1211,6 +1216,13 @@ pub fn both<T: Copy>(o: Outer<T>) -> (Outer<T>, Outer<T>) { (o, o) }
         ("shared", "static NEXT", "static mut NEXT", false),
         ("shared", "static mut NEXT", "static NEXT", true),
         ("shared", "a: 1, b: 2", "a: 1, b: 30", true),
+        // the function that makes the handle of all of it is another
+        ("shared", FIELDS, TURNED, true),
+        ("shared", TURNED, FIELDS, true),
+        ("shared", FIELDS, WIDER, false),
+        ("shared", "a: 1, b: 30", "a: 1, b: 30, c: 4", true),
+        ("shared", "a: 1, b: 30, c: 4", "a: 1, b: 30", false),
+        ("shared", WIDER, FIELDS, true),
         (
             "shared",
             "pub b: Atomic<u32> }",

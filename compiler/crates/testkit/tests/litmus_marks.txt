@@ -1137,6 +1137,8 @@ static-shared/part-not-global.reject.prvb:9 P0227: reported
 static-shared/part-not-global.reject.prvb:10 P0200: reported
 static-shared/part-out-of-bounds.reject.prvb:10 P0312: reported
 static-shared/second-handle.reject.prvb:8 P0229: reported
+static-shared/whole-moved-out.reject.prvb:13 P0308: reported
+static-shared/whole-no-globals.reject.prvb:15 P0224: reported
 static-shared/wrong-start.reject.prvb:6 P0200: reported
 text-char/as-u32-is-not-the-next-scalar.reject.prvb:8 P0312: reported
 text-lit/literal-without-from-static.reject.prvb:8 P0200: reported

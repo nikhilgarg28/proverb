@@ -125,6 +125,7 @@ impl Finder<'_, '_> {
                 let part = self.find(types, elem)?;
                 return Some(SharedStatic {
                     place: types.mk(Kind::Array(part.place, len)),
+                    handle: ty,
                     of: SharedParts::Elements(Box::new(part)),
                 });
             }
@@ -140,6 +141,7 @@ impl Finder<'_, '_> {
         let places = types.mk_list(&places);
         Some(SharedStatic {
             place: types.mk(Kind::Tuple(places)),
+            handle: ty,
             of: SharedParts::Fields(item, parts),
         })
     }
@@ -159,11 +161,15 @@ impl Finder<'_, '_> {
             .then_some(named)
         });
         let (start, storage) = (start?, storage?);
+        let none = &[];
+        let met =
+            crate::founded::projection_evidence(self.sigs, types, None, none, self.global, &[ty])?;
         let args = types.mk_list(&[storage]);
         Some(SharedStatic {
             place: types.mk(Kind::Adt(self.shared, args)),
+            handle: ty,
             of: SharedParts::One {
-                handle: ty,
+                met,
                 start,
                 storage,
             },
@@ -175,13 +181,14 @@ impl SharedStatic {
     fn with_types(self, each: &mut impl FnMut(Ty) -> Ty) -> Self {
         SharedStatic {
             place: each(self.place),
+            handle: each(self.handle),
             of: match self.of {
                 SharedParts::One {
-                    handle,
+                    met,
                     start,
                     storage,
                 } => SharedParts::One {
-                    handle: each(handle),
+                    met: (met.map_types(&mut |t| Some(each(t)))).expect("every type is mapped"),
                     start: each(start),
                     storage: each(storage),
                 },

@@ -1,0 +1,82 @@
+//~ exit 42
+// Statics lent whole: a struct, one inside it, a tuple, and an element of an array, whose
+// index is computed once (`static.shared`).
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+
+#[derive(!Discard)]
+struct Counts {
+    hits: Atomic<u64>,
+    misses: Atomic<u64>,
+}
+
+#[derive(!Discard)]
+struct Server {
+    port: Atomic<u32>,
+    counts: Counts,
+}
+
+static STATS: Counts = Counts { hits: 0, misses: 2 };
+
+static SERVERS: [Server; 3] = [Server { port: 7, counts: Counts { hits: 1, misses: 0 } }; 3];
+
+static PAIR: (Atomic<u32>, Atomic<u32>) = (3, 4);
+
+impl Counts {
+    fn record(&self, hit: bool) {
+        if hit {
+            let _ = self.hits.fetch_add(1, Relaxed {});
+        } else {
+            let _ = self.misses.fetch_add(1, Relaxed {});
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.hits.load(Relaxed {}).wrapping_add(self.misses.load(Relaxed {}))
+    }
+}
+
+fn sum(p: &(Atomic<u32>, Atomic<u32>)) -> u32 {
+    p.0.load(Relaxed {}).wrapping_add(p.1.load(Relaxed {}))
+}
+
+fn step(n: &mut usize) -> usize {
+    n = n.wrapping_add(1);
+    n
+}
+
+fn at(i: usize) -> u64 needs(&Globals) {
+    if i < 3 {
+        SERVERS[i].counts.record(true);
+        SERVERS[i].counts.total()
+    } else {
+        0
+    }
+}
+
+fn main() -> u32 needs(mut globals: Globals) {
+    STATS.record(true);
+    STATS.record(false);
+    let direct = STATS.hits.load(Relaxed {});
+    let a = at(1);
+    let b = at(1);
+    let c = at(2);
+    let mut n: usize = 0;
+    let i = step(&mut n);
+    if i < 3 {
+        SERVERS[i].counts.record(false);
+    }
+    if SERVERS[1].counts.total() != 4 || SERVERS[0].counts.total() != 1 {
+        return 2;
+    }
+    if STATS.total() != 4 || direct != 1 {
+        return 3;
+    }
+    if a != 2 || b != 3 || c != 2 {
+        return 4;
+    }
+    if sum(&PAIR) != 7 {
+        return 5;
+    }
+    42
+}

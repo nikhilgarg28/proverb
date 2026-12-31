@@ -116,34 +116,13 @@ impl Rows {
                 .extend(FnOrigins::of_logic_fn(identity, d, f, def));
         }
         match elaborated {
-            Elaborated::Fn(f) => {
-                rows.origins.push(FnOrigins::of_function(identity, d, &f));
-                let ElabFn {
-                    adapter,
-                    name,
-                    sig,
-                    body,
-                    origins: _,
-                    prims,
-                    strings,
-                    sig_holes,
-                    unwritten: _,
-                } = *f;
-                rows.prims = prims;
-                let texts = strings.iter().map(|(name, value)| text_place(name, value));
-                rows.statics.extend(texts);
-                if let Some(pair) = adapter {
-                    let restate::Adapter { sig, body, origins } = *pair;
-                    rows.fns.push((origins.name, sig));
-                    rows.bodies.push(body);
-                }
-                rows.bodies.extend(body);
-                rows.unfilled.signature = sig_holes;
-                rows.fns.push((name, sig));
-            }
-            Elaborated::Static(s) => {
+            Elaborated::Fn(f) => rows.function(identity, d, *f),
+            Elaborated::Static(s, handles) => {
                 rows.origins.push(FnOrigins::of_static(identity, d, &s));
                 rows.statics.push(s);
+                for f in handles {
+                    rows.function(identity, d, f);
+                }
             }
             Elaborated::Struct(s) => {
                 rows.structs.push(s);
@@ -167,6 +146,37 @@ impl Rows {
             Elaborated::Nothing => {}
         }
         Ok(rows)
+    }
+
+    fn function(
+        &mut self,
+        identity: Option<proverb_types::identity::Identity>,
+        d: &t::TypedDecl,
+        f: ElabFn,
+    ) {
+        self.origins.push(FnOrigins::of_function(identity, d, &f));
+        let ElabFn {
+            adapter,
+            name,
+            sig,
+            body,
+            origins: _,
+            prims,
+            strings,
+            sig_holes,
+            unwritten: _,
+        } = f;
+        self.prims.extend(prims);
+        let texts = strings.iter().map(|(name, value)| text_place(name, value));
+        self.statics.extend(texts);
+        if let Some(pair) = adapter {
+            let restate::Adapter { sig, body, origins } = *pair;
+            self.fns.push((origins.name, sig));
+            self.bodies.push(body);
+        }
+        self.bodies.extend(body);
+        self.unfilled.signature = sig_holes;
+        self.fns.push((name, sig));
     }
 }
 

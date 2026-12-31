@@ -1,0 +1,15 @@
+//~ question: May code lend a whole static struct without `&Globals`?
+//~ spec: static.shared.globals
+
+use std::sync::{Atomic, Relaxed};
+
+#[derive(!Discard)]
+struct Stats { hits: Atomic<u64> }
+
+static STATS: Stats = Stats { hits: 0 };
+
+impl Stats {
+    fn record_hit(&self) { let _ = self.hits.fetch_add(1, Relaxed {}); }
+}
+
+fn count() { STATS.record_hit(); } //~ error[P0224]: nothing here holds `Globals`

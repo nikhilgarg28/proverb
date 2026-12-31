@@ -105,6 +105,11 @@ pub enum DeclKind {
         ty: TyId,
         mutable: bool,
         init: Expr,
+        /// The functions that make a handle from the places of several: of
+        /// a shared static that is a struct or a tuple, and of each such
+        /// part (`static.shared`). Each has one parameter, those places.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        handles: Vec<TypedDecl>,
     },
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -1703,6 +1708,15 @@ pub fn is_evidence(tys: &[Ty], id: TyId) -> bool {
 }
 
 impl TypedDecl {
+    /// It, and the functions that belong to it.
+    pub fn with_handles(&self) -> impl Iterator<Item = &TypedDecl> {
+        let handles = match &self.kind {
+            DeclKind::Static { handles, .. } => &handles[..],
+            _ => &[],
+        };
+        std::iter::once(self).chain(handles)
+    }
+
     pub fn ty(&self, id: TyId) -> &Ty {
         &self.tys[id.0 as usize]
     }
