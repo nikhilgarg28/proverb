@@ -9496,22 +9496,19 @@ fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
 
 // The time that the process ran while a thread waited for half a second.
 fn waited(all: bool, deadlock: Deadlock) -> u64 needs(&Abort, &Heap, &Spawn, m: &mut Malloc, &mut Suspend) {
-    match Atomic::new(0u32) {
+    match Arc::new(Atomic::new(0u32)) {
         Err(_n) => std::ops::abort(),
-        Ok(n) => match Arc::new(n) {
-            Err(_n) => std::ops::abort(),
-            Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
-                Err(_job) => std::ops::abort(),
-                Ok(thread) => {
-                    let before = clock();
-                    let _ = usleep(500000);
-                    let ran = clock().wrapping_sub(before);
-                    gate.get().store(1, Release {});
-                    if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
-                    end(thread.join());
-                    end(gate);
-                    ran
-                }
+        Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
+            Err(_job) => std::ops::abort(),
+            Ok(thread) => {
+                let before = clock();
+                let _ = usleep(500000);
+                let ran = clock().wrapping_sub(before);
+                gate.get().store(1, Release {});
+                if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
+                end(thread.join());
+                end(gate);
+                ran
             }
         }
     }

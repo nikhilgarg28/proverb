@@ -57,8 +57,8 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     pub fn swap_local<i: CellId, j: CellId>(
         &self,
         other: &Self,
-        r: &LocalRight<i, Free>,
-        s: &LocalRight<j, Free>,
+        _r: &LocalRight<i, Free>,
+        _s: &LocalRight<j, Free>,
     )
         needs(@(Self::id(snap!(self)) === i), @(Self::id(snap!(other)) === j));
 
