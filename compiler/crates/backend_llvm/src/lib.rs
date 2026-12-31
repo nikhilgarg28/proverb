@@ -228,6 +228,8 @@ declare ptr @aligned_alloc(i64, i64)\n\
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)\n\
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n\
 declare void @llvm.assume(i1)\n\
+declare void @llvm.lifetime.start.p0(i64, ptr)\n\
+declare void @llvm.lifetime.end.p0(i64, ptr)\n\
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.usub.with.overflow.i32(i32, i32)\n\
 declare { i32, i1 } @llvm.umul.with.overflow.i32(i32, i32)\n",

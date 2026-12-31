@@ -10,13 +10,69 @@
 //! takes a value apart at a function for its own constructor alone, whose
 //! type `fields` computes from the number.
 
+mod relations;
+
+use relations::Law;
+
 use super::logic::Sort;
 use super::trees::bool_const;
 use super::{R, Types, binding, unsupported};
 use proverb_core::chapter13::TmTree as Tm;
+use proverb_core::chapter13::snaps::CHECK;
 use proverb_core::chapter13::tree::{app, apps, at_levels, bool_ty, c, eq, nat, var};
+use proverb_core::proof_kernel::Level;
 use proverb_typed as t;
 use std::sync::Arc;
+
+/// What a comparison of two values gives: a `bool`, as `same` does, or a
+/// proposition, as a derived relation does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Bool,
+    Prop,
+}
+
+impl Answer {
+    fn ty(self) -> Tm {
+        match self {
+            Answer::Bool => bool_ty(),
+            Answer::Prop => sort(0),
+        }
+    }
+
+    fn of(self, yes: bool) -> Tm {
+        match self {
+            Answer::Bool => bool_const(yes),
+            // what `true` and `false` are where a proposition stands, so
+            // that the relation of known variants is what its program says
+            Answer::Prop => is(bool_const(yes), true),
+        }
+    }
+
+    fn no(self) -> Tm {
+        self.of(false)
+    }
+
+    fn yes(self) -> Tm {
+        self.of(true)
+    }
+
+    fn both(self, p: Tm, q: Tm) -> Tm {
+        let and = match self {
+            Answer::Bool => "Bool.and",
+            Answer::Prop => "And",
+        };
+        apps(c(and, &[]), [p, q])
+    }
+
+    /// The proposition that the answer `t` is yes.
+    fn holds(self, t: Tm) -> Tm {
+        match self {
+            Answer::Bool => is(t, true),
+            Answer::Prop => t,
+        }
+    }
+}
 
 /// How two values of a field are compared.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +87,8 @@ pub enum Compare {
         decider: String,
         at: Vec<Tm>,
     },
+    /// By the relation of the field type's own implementation.
+    Related(Tm),
     /// The field has the type itself.
     Itself,
 }
@@ -46,11 +104,16 @@ pub struct Field {
 pub struct Shape {
     /// The inductive type and its arguments.
     pub name: String,
-    levels: Vec<proverb_core::proof_kernel::Level>,
+    levels: Vec<Level>,
+    /// The universe of the type.
+    sort: Level,
     pub args: Vec<Tm>,
     pub ctors: Vec<(String, Vec<Field>)>,
     /// The implementation's binders, over which each definition is.
     pub binders: Vec<(String, Tm)>,
+    answer: Answer,
+    /// The comparison's name, and what it and its parts are taken at.
+    compares: (String, Vec<Tm>),
 }
 
 /// A definition: its name, type and value.
@@ -216,6 +279,7 @@ impl Compare {
             Compare::Int => apps(c("Int.beq", &[]), [x, y]),
             Compare::Bool => super::logic::bool_eq(x, y),
             Compare::By { decider, at } => apps(c(decider, &[]), at.iter().cloned().chain([x, y])),
+            Compare::Related(relation) => apps(relation.clone(), [x, y]),
             Compare::Itself => apps(same.clone(), [x, y]),
         }
     }
@@ -231,6 +295,7 @@ impl Compare {
                 c(&format!("{decider}.sound"), &[]),
                 at.iter().cloned().chain([x, y, h]),
             ),
+            Compare::Related(_) => return None,
             Compare::Itself => apps(induction, [y, h]),
         })
     }
@@ -246,6 +311,7 @@ impl Compare {
                 c(&format!("{decider}.complete"), &[]),
                 at.iter().cloned().chain([x.clone(), x.clone(), refl()]),
             ),
+            Compare::Related(_) => return None,
             Compare::Itself => induction,
         })
     }
@@ -282,6 +348,16 @@ impl Shape {
         apps(c(name, &[]), self.binders.iter().map(|(x, _)| var(x)))
     }
 
+    /// The comparison itself, `which` being empty, or a part of it.
+    fn compared(&self, which: &str) -> Tm {
+        let (name, at) = &self.compares;
+        let name = match which {
+            "" => name.clone(),
+            _ => format!("{name}.{which}"),
+        };
+        apps(c(&name, &[]), at.iter().cloned())
+    }
+
     /// `body` over the implementation's binders, as a definition.
     fn define(&self, name: String, ty: Tm, value: Tm) -> Option<Definition> {
         let mut out = (ty, value);
@@ -310,24 +386,24 @@ impl Shape {
     /// In a data-valued match, even a nullary constructor must give
     /// a function at the level of the whole type. Bind the scrutinee
     /// once in addition to its fields. The test ignores it, and pick
-    /// supplies the reconstructed value. Proof-valued arms stay in Prop.
+    /// supplies the reconstructed value.
     fn over_case(
         &self,
-        u: u32,
         fields: &[Field],
+        side: &str,
         body: Tm,
         bind: fn(&str, Tm, Tm) -> Option<Tm>,
     ) -> Option<Tm> {
-        let over = self.over(fields, "y", body, bind)?;
-        if self.bind_scrutinee(u) {
+        let over = self.over(fields, side, body, bind)?;
+        if self.bind_scrutinee() {
             bind("$scrutinee", self.whole(), over)
         } else {
             Some(over)
         }
     }
 
-    fn bind_scrutinee(&self, u: u32) -> bool {
-        u != 0 && !self.args.is_empty() && self.ctors.len() > 1
+    fn bind_scrutinee(&self) -> bool {
+        !self.args.is_empty() && self.ctors.len() > 1
     }
 
     /// The recursor into `Sort u` at `motive`, a function of the value, of
@@ -396,50 +472,53 @@ impl Shape {
 
     /// `tag`: the number of a value's constructor.
     fn tag(&self, name: &str) -> Option<Definition> {
-        let nat_ty = || c("Nat", &[]);
-        let value = self.recursor(1, &|_| Some(nat_ty()), var("$a"), &|i, _| {
-            Some(nat(i as u128))
-        })?;
-        self.define(
-            name.into(),
-            to(self.whole(), nat_ty())?,
-            lam("$a", self.whole(), value)?,
-        )
+        let ty = to(self.whole(), c("Nat", &[]))?;
+        self.define(name.into(), ty, self.number_of()?)
     }
 
-    /// `fields n M`, for `M: T -> Sort u`: the type of a function to `M` of
-    /// the constructor number `n`, from its fields.
-    fn fields(&self, name: &str, u: u32) -> Option<Definition> {
+    /// [`Shape::tag`]'s value.
+    fn number_of(&self) -> Option<Tm> {
+        let nat_ty = c("Nat", &[]);
+        let value = self.recursor(1, &|_| Some(nat_ty.clone()), var("$a"), &|i, _| {
+            Some(nat(i as u128))
+        })?;
+        lam("$a", self.whole(), value)
+    }
+
+    /// `fields n M`, for `M: T -> Type`: the type of a function to `M` of the
+    /// constructor number `n`, from its fields.
+    fn fields(&self, name: &str) -> Option<Definition> {
         let leaves = (0..self.ctors.len())
             .map(|i| {
                 let fields = &self.ctors[i].1;
                 let at = app(var("$M"), self.ctor(i, &names("y", fields)));
-                self.over_case(u, fields, at, pi)
+                self.over_case(fields, "y", at, pi)
             })
             .collect::<Option<Vec<_>>>()?;
-        let family = to(self.whole(), sort(u))?;
+        let family = to(self.whole(), sort(1))?;
         self.define(
             name.into(),
-            to(c("Nat", &[]), to(family, sort(u))?)?,
-            self.choose(u, &leaves, 0)?,
+            to(c("Nat", &[]), to(family, sort(1))?)?,
+            self.choose(1, &leaves, 0)?,
         )
     }
 
     /// `pick b M k : M b`, for `k: fields (tag b) M`: `k` at `b`'s fields.
-    fn pick(&self, name: &str, u: u32, fields: &str, tag: &str) -> Option<Definition> {
+    fn pick(&self, name: &str) -> Option<Definition> {
         let m = var("$M");
-        let family = to(self.whole(), sort(u))?;
-        let given = |n: Tm| apps(self.at(fields), [n, m.clone()]);
+        let family = to(self.whole(), sort(1))?;
+        let given = |n: Tm| apps(self.compared("fields"), [n, m.clone()]);
         // over `M`, so that the cases are closed terms
         let of = |b: Tm| {
-            let step = to(given(app(self.at(tag), b.clone())), app(m.clone(), b))?;
+            let step = to(
+                given(app(self.compared("tag"), b.clone())),
+                app(m.clone(), b),
+            )?;
             pi("$M", family.clone(), step)
         };
-        // a proof is in `Prop` whatever it is over, and `M` is not data
-        let level = if u == 0 { 0 } else { u + 1 };
-        let value = self.recursor(level, &of, var("$b"), &|i, fs| {
+        let value = self.recursor(2, &of, var("$b"), &|i, fs| {
             let xs = names("x", fs);
-            let k = if self.bind_scrutinee(u) {
+            let k = if self.bind_scrutinee() {
                 app(var("$k"), self.ctor(i, &xs))
             } else {
                 var("$k")
@@ -454,25 +533,34 @@ impl Shape {
         )
     }
 
-    /// `same`'s value, which names the implementation's binders, and the
-    /// definitions it uses.
-    pub fn same(&self, name: &str) -> Option<(Vec<Definition>, Tm)> {
-        let part = |which: &str| format!("{name}.{which}");
-        let (tag, fields, pick, check) = (part("tag"), part("fields"), part("pick"), part("check"));
+    /// The prelude's `name` for this type, at its `tag`, `fields` and `pick`.
+    fn variant(&self, name: &str) -> Tm {
+        let [tag, fields, pick] = ["tag", "fields", "pick"].map(|part| self.compared(part));
+        apps(
+            at_levels(name, vec![self.sort.clone()]),
+            [self.whole(), tag, fields, pick],
+        )
+    }
+
+    /// The comparison's value, which names the implementation's binders, and
+    /// the definitions it uses.
+    fn compare(&self) -> Option<(Vec<Definition>, Tm)> {
+        let part = |which: &str| format!("{}.{which}", self.compares.0);
         let whole = self.whole();
         let mut out = vec![];
         if !self.ctors.is_empty() {
-            out.push(self.tag(&tag)?);
-            out.push(self.fields(&fields, 1)?);
-            out.push(self.pick(&pick, 1, &fields, &tag)?);
-            out.push(self.check(name, &check)?);
+            out.push(self.tag(&part("tag"))?);
+            out.push(self.fields(&part("fields"))?);
+            out.push(self.pick(&part("pick"))?);
         }
-        let to_bool = |_: Tm| to(whole.clone(), bool_ty());
-        let value = self.recursor(1, &to_bool, var("$a"), &|i, fs| {
+        let check = apps(self.variant(CHECK), [self.answer.ty(), self.answer.no()]);
+        let compares = |_: Tm| to(whole.clone(), self.answer.ty());
+        let value = self.recursor(1, &compares, var("$a"), &|i, fs| {
             // a field of the type itself is compared by its hypothesis
-            let test = self.test(fs, &|k, y| app(var(&format!("$ih{k}")), y));
-            let test = self.over_case(1, fs, test, lam)?;
-            let check = apps(self.at(&check), [nat(i as u128), test, var("$b")]);
+            let own = |k, y| app(var(&format!("$ih{k}")), y);
+            let test = self.test(fs, ("x", "y"), &own);
+            let test = self.over_case(fs, "y", test, lam)?;
+            let check = apps(check.clone(), [nat(i as u128), test, var("$b")]);
             lam("$b", whole.clone(), check)
         })?;
         let value = lam(
@@ -483,10 +571,11 @@ impl Shape {
         Some((out, value))
     }
 
-    /// Whether the fields `$x0`, .. and `$y0`, .. are the same, each pair of
-    /// the type itself by `own`.
-    fn test(&self, fields: &[Field], own: &dyn Fn(usize, Tm) -> Tm) -> Tm {
-        let (xs, ys) = (names("x", fields), names("y", fields));
+    /// What the comparison says of the fields of two values with one
+    /// constructor, called `$x0`, .. and `$y0`, .. for the sides `x` and
+    /// `y`, each pair of the type itself by `own`.
+    fn test(&self, fields: &[Field], (x, y): (&str, &str), own: &dyn Fn(usize, Tm) -> Tm) -> Tm {
+        let (xs, ys) = (names(x, fields), names(y, fields));
         fields
             .iter()
             .enumerate()
@@ -494,127 +583,13 @@ impl Shape {
                 Compare::Itself => own(k, ys[k].clone()),
                 _ => f.by.decide(&whole_same(), xs[k].clone(), ys[k].clone()),
             })
-            .reduce(|a, b| apps(c("Bool.and", &[]), [a, b]))
-            .unwrap_or_else(|| bool_const(true))
-    }
-
-    /// `fun _ => Bool`, on the type.
-    fn to_bool(&self) -> Option<Tm> {
-        lam("$value", self.whole(), bool_ty())
-    }
-
-    /// `f`, given for the constructor number `$i`, for that of `$b`, whose
-    /// number is the same by `h : Nat.beq $i (tag $b) === true`.
-    fn moved(&self, u: u32, fields: &str, tag: &str, m: &Tm, f: Tm, h: Tm) -> Option<Tm> {
-        let (i, n) = (var("$i"), app(self.at(tag), var("$b")));
-        let equal = apps(c("Nat.beq.sound", &[]), [i.clone(), n.clone(), h]);
-        let body = apps(self.at(fields), [var("$end"), m.clone()]);
-        along(u, &c("Nat", &[]), i, n, equal, body, f)
-    }
-
-    /// `$i`'s number against `$b`'s, the test [`Shape::check`] starts with.
-    fn numbers(&self, tag: &str) -> Tm {
-        apps(c("Nat.beq", &[]), [var("$i"), app(self.at(tag), var("$b"))])
-    }
-
-    /// What [`Shape::check`] is where the numbers are the same by `h`.
-    fn picked(&self, same: &str, h: Tm) -> Option<Tm> {
-        let part = |which: &str| format!("{same}.{which}");
-        let m = self.to_bool()?;
-        let f = self.moved(1, &part("fields"), &part("tag"), &m, var("$f"), h)?;
-        Some(apps(self.at(&part("pick")), [var("$b"), m, f]))
-    }
-
-    /// The type of `$f`: a function to `bool` of the fields of the
-    /// constructor number `$i`.
-    fn tested(&self, same: &str) -> Option<Tm> {
-        let fields = self.at(&format!("{same}.fields"));
-        Some(apps(fields, [var("$i"), self.to_bool()?]))
-    }
-
-    /// [`Shape::check`]'s cases by `d`, the test of the numbers.
-    fn checked(&self, same: &str, d: Tm, h: Tm) -> Option<Tm> {
-        let numbers = self.numbers(&format!("{same}.tag"));
-        let says = |v: Tm| eq(bool_ty(), numbers.clone(), v);
-        let motive = lam("$v", bool_ty(), to(says(var("$v")), bool_ty())?)?;
-        let no = lam("$h", says(bool_const(false)), bool_const(false))?;
-        let yes = lam("$h", says(bool_const(true)), self.picked(same, var("$h"))?)?;
-        Some(app(cases(1, motive, no, yes, d), h))
-    }
-
-    /// `check i f b`: whether `b` has the constructor number `i`, and `f`
-    /// is `true` of its fields.
-    fn check(&self, same: &str, name: &str) -> Option<Definition> {
-        let numbers = self.numbers(&format!("{same}.tag"));
-        let refl = apps(c("Eq.refl", &[1]), [bool_ty(), numbers.clone()]);
-        let body = self.checked(same, numbers, refl)?;
-        let over = |body: Tm, bind: fn(&str, Tm, Tm) -> Option<Tm>| {
-            let body = bind("$b", self.whole(), body)?;
-            bind("$i", c("Nat", &[]), bind("$f", self.tested(same)?, body)?)
-        };
-        self.define(name.into(), over(bool_ty(), pi)?, over(body, lam)?)
-    }
-
-    /// `check.sound i f P k b : check i f b === true -> P b`, where `k`
-    /// proves `P` of the constructor number `i` wherever `f` is `true` of
-    /// its fields.
-    fn check_sound(&self, same: &str, name: &str, own: &str) -> Option<Definition> {
-        let tag = format!("{same}.tag");
-        let numbers = self.numbers(&tag);
-        let says = |v: Tm| eq(bool_ty(), numbers.clone(), v);
-        let goal = app(var("$P"), var("$b"));
-        // `fun b => Π h: numbers === true. picked === true -> P b`
-        let due = pi(
-            "$h",
-            says(bool_const(true)),
-            to(is(self.picked(same, var("$h"))?, true), goal.clone())?,
-        )?;
-        let m = lam("$b", self.whole(), due)?;
-        let part = |which: &str| format!("{own}.{which}");
-        let given = apps(self.at(&part("fields")), [var("$i"), m.clone()]);
-        let claim = |d: Tm, h: Tm| to(is(self.checked(same, d, h)?, true), goal.clone());
-        let motive = lam(
-            "$v",
-            bool_ty(),
-            pi("$h", says(var("$v")), claim(var("$v"), var("$h"))?)?,
-        )?;
-        let no = lam(
-            "$h",
-            says(bool_const(false)),
-            lam(
-                "$e",
-                is(bool_const(false), true),
-                absurd(goal.clone(), var("$e")),
-            )?,
-        )?;
-        let k = self.moved(0, &part("fields"), &tag, &m, var("$k"), var("$h"))?;
-        let yes = lam(
-            "$h",
-            says(bool_const(true)),
-            app(apps(self.at(&part("pick")), [var("$b"), m, k]), var("$h")),
-        )?;
-        let refl = apps(c("Eq.refl", &[1]), [bool_ty(), numbers.clone()]);
-        let proof = app(cases(0, motive, no, yes, numbers.clone()), refl);
-        let check = apps(
-            self.at(&format!("{same}.check")),
-            [var("$i"), var("$f"), var("$b")],
-        );
-        let over = |body: Tm, bind: fn(&str, Tm, Tm) -> Option<Tm>| {
-            let body = bind("$b", self.whole(), body)?;
-            let body = bind("$k", given.clone(), body)?;
-            let body = bind("$P", to(self.whole(), sort(0))?, body)?;
-            bind("$i", c("Nat", &[]), bind("$f", self.tested(same)?, body)?)
-        };
-        self.define(
-            name.into(),
-            over(to(is(check, true), goal)?, pi)?,
-            over(proof, lam)?,
-        )
+            .reduce(|a, b| self.answer.both(a, b))
+            .unwrap_or_else(|| self.answer.yes())
     }
 
     /// The equation of the constructor number `i` at `$x0`, .. and at
     /// `$y0`, .., from `h`, a proof that [`Shape::test`] of them is `true`.
-    fn equal(&self, same: &Tm, i: usize, h: Tm) -> Option<Tm> {
+    fn decided_equal(&self, same: &Tm, i: usize, h: Tm) -> Option<Tm> {
         let fields = &self.ctors[i].1;
         let (xs, ys) = (names("x", fields), names("y", fields));
         let tests: Vec<Tm> = (0..fields.len())
@@ -634,13 +609,25 @@ impl Shape {
         }
         facts.push(rest);
         facts.reverse();
+        // without fields, `h` says only `true === true`
+        let equal = |(k, (f, h)): (usize, (&Field, Tm))| {
+            let (x, y) = (xs[k].clone(), ys[k].clone());
+            f.by.sound(x, y, h, var(&format!("$ih{k}")))
+        };
+        let equal: Option<Vec<Tm>> = fields.iter().zip(facts).enumerate().map(equal).collect();
+        self.equal(i, equal?)
+    }
+
+    /// The equation of the constructor number `i` at `$x0`, .. and at
+    /// `$y0`, .., from `equal`, those of the fields.
+    fn equal(&self, i: usize, equal: Vec<Tm>) -> Option<Tm> {
+        let fields = &self.ctors[i].1;
+        let (xs, ys) = (names("x", fields), names("y", fields));
         // one field after another, from `C(x..) === C(x..)`
         let left = self.ctor(i, &xs);
         let mut now = xs.clone();
         let mut proof = apps(c("Eq.refl", &[1]), [self.whole(), left.clone()]);
-        for (k, (f, h)) in fields.iter().zip(facts).enumerate() {
-            let induction = var(&format!("$ih{k}"));
-            let h = f.by.sound(xs[k].clone(), ys[k].clone(), h, induction)?;
+        for (k, (f, h)) in fields.iter().zip(equal).enumerate() {
             now[k] = var("$end");
             let body = eq(self.whole(), left.clone(), self.ctor(i, &now));
             proof = along(0, &f.ty, xs[k].clone(), ys[k].clone(), h, body, proof)?;
@@ -668,19 +655,54 @@ impl Shape {
         Some(out.map_or_else(refl, |(_, proof)| proof))
     }
 
-    /// `decides`'s value for the `same` of this shape, and the definitions
-    /// it uses, as [`Shape::same`] gives them.
-    pub fn decides(&self, name: &str, same: &str) -> Option<(Vec<Definition>, Tm)> {
-        let part = |which: &str| format!("{name}.{which}");
+    /// `P b` as a function of `b` and a proof that the comparison of the
+    /// constructor number `i`, at the fields of the side `x`, with `b` holds.
+    /// `proof` is of `P` at that constructor of the fields of the side `y`,
+    /// from `h`, a proof that the comparison holds of the fields.
+    fn against(&self, i: usize, (x, y): (&str, &str), h: &str, p: Tm, proof: Tm) -> Option<Tm> {
+        let fields = &self.ctors[i].1;
+        let number = nat(i as u128);
+        let numbers = is(
+            apps(c("Nat.beq", &[]), [number.clone(), number.clone()]),
+            true,
+        );
+        let test = self.test(fields, (x, y), &|k, y| {
+            apps(self.compared(""), [var(&format!("${x}{k}")), y])
+        });
+        let holds = self.answer.holds(test.clone());
+        let here = app(p.clone(), self.ctor(i, &names(y, fields)));
+        let says = to(numbers.clone(), to(holds.clone(), here)?)?;
+        let proof = lam("$h", numbers, lam(h, holds, proof)?)?;
+        // `Variant.Proves` of it
+        let unit = || c("PUnit", &[1]);
+        let proof = apps(
+            c("PSigma.mk", &[1, 0]),
+            [
+                unit(),
+                lam("_", unit(), says)?,
+                c("PUnit.unit", &[1]),
+                proof,
+            ],
+        );
+        let sound = match self.answer {
+            Answer::Bool => "Variant.sound.bool",
+            Answer::Prop => "Variant.sound.prop",
+        };
+        Some(apps(
+            self.variant(sound),
+            [
+                number,
+                self.over_case(fields, y, test, lam)?,
+                p,
+                self.over_case(fields, y, proof, lam)?,
+            ],
+        ))
+    }
+
+    /// `decides`'s value for the `same` of this shape.
+    fn decides(&self) -> Option<Tm> {
         let whole = self.whole();
-        let own = self.at(same);
-        let mut out = vec![];
-        if !self.ctors.is_empty() {
-            let tag = format!("{same}.tag");
-            out.push(self.fields(&part("fields"), 0)?);
-            out.push(self.pick(&part("pick"), 0, &part("fields"), &tag)?);
-            out.push(self.check_sound(same, &part("check"), name)?);
-        }
+        let own = self.compared("");
         let says = |a: Tm, b: Tm| is(apps(own.clone(), [a, b]), true);
         let equal = |a: Tm, b: Tm| eq(whole.clone(), a, b);
         // `same(a, b) === true -> a === b`, for every `b`
@@ -690,24 +712,9 @@ impl Shape {
         };
         let sound = self.recursor(0, &claim, var("$a"), &|i, fs| {
             let at = self.ctor(i, &names("x", fs));
-            let number = nat(i as u128);
-            let test = self.test(fs, &|k, y| apps(own.clone(), [var(&format!("$x{k}")), y]));
-            let numbers = apps(c("Nat.beq", &[]), [number.clone(), number.clone()]);
-            let proof = lam(
-                "$e",
-                is(test.clone(), true),
-                self.equal(&own, i, var("$e"))?,
-            )?;
-            let proof = lam("$h", is(numbers, true), proof)?;
-            Some(apps(
-                self.at(&part("check")),
-                [
-                    number,
-                    self.over_case(1, fs, test, lam)?,
-                    lam("$b", whole.clone(), equal(at, var("$b")))?,
-                    self.over(fs, "y", proof, lam)?,
-                ],
-            ))
+            let p = lam("$b", whole.clone(), equal(at, var("$b")))?;
+            let proof = self.decided_equal(&own, i, var("$e"))?;
+            self.against(i, ("x", "y"), "$e", p, proof)
         })?;
         let refl = self.recursor(0, &|a| Some(says(a.clone(), a)), var("$a"), &|_, fs| {
             self.reflexive(&own, fs)
@@ -733,14 +740,20 @@ impl Shape {
             c("And.intro", &[]),
             [forward, back, app(sound, b), lam("$e", equal_, complete)?],
         );
-        let proof = lam("$a", whole.clone(), lam("$b", whole.clone(), proof)?)?;
-        Some((out, proof))
+        lam("$a", whole.clone(), lam("$b", whole.clone(), proof)?)
     }
+}
+
+/// Whether `f` is a law of a relation that a derive writes.
+pub(super) fn is_law(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
+    let member = d.path_of(d.path).rsplit("::").next();
+    f.attrs.structural_comparison && f.body.is_some() && member.and_then(Law::named).is_some()
 }
 
 impl Types<'_> {
     /// What the generated member `f` of a `DecidableEq` implementation is
-    /// (`gen.derive.decidable-eq`), over `binders`; `None` for any other.
+    /// (`gen.derive.decidable-eq`), or of a relation's (`relations`), over
+    /// `binders`; `None` for any other.
     pub(super) fn derived_member(
         &self,
         f: &t::FnDecl,
@@ -754,10 +767,20 @@ impl Types<'_> {
             return Ok(None);
         };
         let node = self.d.node;
+        if proverb_resolve::compares_numbers(member) && f.body.is_some() {
+            let proof = self.derived_numbers(f, binders)?;
+            return Ok(proof.map(|(parts, value)| Derived {
+                shape: None,
+                parts,
+                value,
+            }));
+        }
         let built = match (member, &f.body) {
             ("same", Some(body)) => {
-                let shape = self.derived_shape(f, body, binders)?;
-                shape.same(path).map(|(parts, value)| Derived {
+                let Some(shape) = self.derived_shape(f, body, binders, path)? else {
+                    return unsupported(node, "a derived `DecidableEq` of a type with proofs");
+                };
+                shape.compare().map(|(parts, value)| Derived {
                     shape: Some(shape),
                     parts,
                     value,
@@ -771,11 +794,36 @@ impl Types<'_> {
                 let Some(shape) = shape else {
                     return unsupported(node, "a derived proof without its `same`");
                 };
-                shape.decides(path, &same).map(|(parts, value)| Derived {
+                shape.decides().map(|value| Derived {
                     shape: None,
+                    parts: vec![],
+                    value,
+                })
+            }
+            ("equiv", Some(body)) => {
+                if relations::of_variants(body).is_none_or(|tests| tests.is_empty()) {
+                    return Ok(None);
+                }
+                let Some(shape) = self.derived_shape(f, body, binders, path)? else {
+                    return Ok(None);
+                };
+                let shape = Shape {
+                    answer: Answer::Prop,
+                    ..shape
+                };
+                shape.compare().map(|(parts, value)| Derived {
+                    shape: Some(shape),
                     parts,
                     value,
                 })
+            }
+            _ if let (Some(law), Some(_)) = (Law::named(member), &f.body) => {
+                let proof = self.derived_law(f, law, r#impl, binders)?;
+                return Ok(proof.map(|value| Derived {
+                    shape: None,
+                    parts: vec![],
+                    value,
+                }));
             }
             _ => return Ok(None),
         };
@@ -787,7 +835,13 @@ impl Types<'_> {
 
     /// The type that `same`, `f`, compares, and by what each field, from
     /// its generated body.
-    fn derived_shape(&self, f: &t::FnDecl, body: &t::Block, binders: &[(String, Tm)]) -> R<Shape> {
+    fn derived_shape(
+        &self,
+        f: &t::FnDecl,
+        body: &t::Block,
+        binders: &[(String, Tm)],
+        path: &str,
+    ) -> R<Option<Shape>> {
         let node = self.d.node;
         let Some(a) = f.params.first() else {
             return unsupported(node, "a derived `same` without parameters");
@@ -796,17 +850,8 @@ impl Types<'_> {
         let Some(tail) = &body.tail else {
             return unsupported(node, "a derived `same` of this form");
         };
-        // an enum's is a `match` in each arm of a `match`, and a struct's
-        // the one test
-        let tests: Vec<&t::Expr> = match &tail.kind {
-            t::ExprKind::Match { arms, .. } => (arms.iter())
-                .filter_map(|arm| match &arm.body.kind {
-                    t::ExprKind::Match { arms, .. } => Some(&arms.first()?.body),
-                    _ => None,
-                })
-                .collect(),
-            _ => vec![&**tail],
-        };
+        // a struct's is the one test
+        let tests = relations::of_variants(body).unwrap_or_else(|| vec![&**tail]);
         if tests.len() != adt.ctors.len() {
             return unsupported(node, "a derived `same` of this form");
         }
@@ -816,7 +861,7 @@ impl Types<'_> {
             let mut by = vec![];
             self.comparisons(test, &mut by)?;
             if by.len() != fields.len() {
-                return unsupported(node, "a derived `DecidableEq` of a type with proofs");
+                return Ok(None);
             }
             let fields = (fields.iter().zip(by))
                 .map(|((_, ty), by)| Field {
@@ -826,13 +871,23 @@ impl Types<'_> {
                 .collect();
             ctors.push((ctor.clone(), fields));
         }
-        Ok(Shape {
+        let whole = apps(
+            at_levels(name, self.env.adt_levels(name, &args)),
+            args.clone(),
+        );
+        Ok(Some(Shape {
             levels: self.env.adt_levels(name, &args),
+            sort: self.env.level_of(&whole),
             name: name.to_string(),
             args,
             ctors,
             binders: binders.to_vec(),
-        })
+            answer: Answer::Bool,
+            compares: (
+                path.to_string(),
+                binders.iter().map(|(x, _)| var(x)).collect(),
+            ),
+        }))
     }
 
     /// The comparisons in `test`, `x0 === y0 && x1 === y1 && ..`, in order.
@@ -856,6 +911,10 @@ impl Types<'_> {
                 let [x, _] = &args[..] else {
                     return unsupported(test.node, "a derived comparison of this form");
                 };
+                // `true` as a proposition, of a variant without fields
+                if let K::Lit(_) = x.kind {
+                    return Ok(());
+                }
                 out.push(match self.model_sort(x.node, x.ty)? {
                     Sort::Nat => Compare::Nat,
                     Sort::Int => Compare::Int,
@@ -864,6 +923,33 @@ impl Types<'_> {
                 });
             }
             K::Same { callee, .. } => out.push(self.compared_by(test.node, callee)?),
+            // `==` where it is `===`, as on `Nat`
+            K::LogicOp {
+                op: t::LogicOp::Eq,
+                args,
+            } => {
+                let [x, _] = &args[..] else {
+                    return unsupported(test.node, "a derived comparison of this form");
+                };
+                if let t::Ty::Ptr(_) = self.d.ty(x.ty) {
+                    return unsupported(
+                        test.node,
+                        "a comparison of pointers' addresses in a proof",
+                    );
+                }
+                let ty = match self.model_sort(x.node, x.ty)? {
+                    Sort::Other(ty) => self.logical_type(x.node, ty)?,
+                    sort => super::logic::sort_type(sort),
+                };
+                out.push(Compare::Related(app(
+                    at_levels("Eq", [self.scoped_level(&ty)]),
+                    ty,
+                )));
+            }
+            K::Call { callee, .. } => {
+                let relation = self.member_head(test.node, callee)?;
+                out.push(relation.map_or(Compare::Itself, Compare::Related));
+            }
             _ => return unsupported(test.node, "a derived comparison of this form"),
         }
         Ok(())

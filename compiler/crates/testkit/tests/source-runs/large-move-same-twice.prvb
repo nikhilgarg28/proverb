@@ -1,0 +1,17 @@
+//~ exit 42
+// The same `Copy` value over four words passed twice to one call. The
+// callee overwrites its first parameter before reading its second, so
+// lending the caller's place for both arguments would return the
+// overwritten value. Only a move of a whole local is lent, and a local
+// is lent once per call: the second argument is copied.
+#[derive(Copy)]
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+fn burn(mut b: Big, c: Big, k: u32) -> u64 {
+    if k < 2 { b.n = 999; c.n } else { let v = burn(b, c, k - 1); burn(b, c, k - 2) }
+}
+
+fn main() -> u32 {
+    let x = Big { a: [1; 64], n: 5 };
+    if burn(x, x, 0) == 5 && x.n == 5 { 42 } else { 0 }
+}
