@@ -1,0 +1,16 @@
+//! `snap!(x).m()` finds a trait's method that takes a snapshot, on a
+//! struct, a generic struct and an integer (`logic.method.lookup`).
+use std::logical::{Snap, Nat, Prop};
+trait Ts { logic fn ts(self: Snap<Self>) -> Nat; }
+struct H { a: u32 }
+impl Ts for H { logic fn ts(self: Snap<Self>) -> Nat { 3 } }
+struct G<T> { a: T }
+impl<T> Ts for G<T> { logic fn ts(self: Snap<Self>) -> Nat { 3 } }
+impl Ts for u32 { logic fn ts(self: Snap<Self>) -> Nat { 3 } }
+logic fn z(n: Nat) -> Prop { n === 3 }
+fn f(x: &H) needs(@(z(snap!(x).ts()))) {}
+logic fn g(x: Snap<H>) -> Prop { z(x.ts()) }
+fn h<T>(x: &G<T>) needs(@(z(snap!(x).ts()))) {}
+fn i(x: u32) needs(@(z(snap!(x).ts()))) {}
+logic fn j(x: Snap<u32>) -> Prop { z(x.ts()) }
+fn main() {}

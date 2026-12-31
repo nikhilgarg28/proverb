@@ -2534,7 +2534,7 @@ fn mutable_access_requires_the_whole_grant() {
 use foundation::mem::{Loc, FULL, HALF};
 use std::heap::{Grant, Slot};
 fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
-    needs(@(p.loc() === a), @(matches!(g.slot(), Slot::Init(_))))
+    needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
     let mut e = g.get_mut(p);
     e = 42u32;
@@ -2652,7 +2652,7 @@ impl<T> Produce for Token<T> {
 use std::logical::ModelOf;
 logic fn logical_snapshot<T: Logical + Copy>(v: T) -> Snap<T> { v }
 logic fn full<T>(v: Snap<T>) -> Snap<T> { v }
-logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { v }
+logic fn wrong<T>(v: ModelOf<T>) -> Snap<T> { snap!(v) }
 "#;
     let (resolved, checked) = after_prefix(PackageSource::from_example(source));
     assert_eq!(resolved.errors(), 0, "{}", resolved.render());

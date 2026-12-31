@@ -50,7 +50,10 @@ fn reserve(size: usize, align: usize) -> Option<
         a: Loc,
         n: Nat,
         raw: Raw<a, n>,
-        h: @(n === size && raw.ticket.issuer() === Mimalloc::id() && raw.bytes.align() >= align),
+        h: @(
+            n === size && snap!(raw.ticket).issuer() === Mimalloc::id()
+                && snap!(raw.bytes).align() >= align
+        ),
     ),
 >
     needs(&Heap, @(size > 0 && is_pow2(align)))
@@ -67,24 +70,24 @@ fn reserve(size: usize, align: usize) -> Option<
                         MI
                     },
                 >(p.cast<u8>());
-            let direct: @(raw.ticket.issuer() === Issuer::Direct(MI)) = _;
+            let direct: @(snap!(raw.ticket).issuer() === Issuer::Direct(MI)) = _;
             let source: @(Mimalloc::id() === Issuer::Direct(MI)) = Mimalloc::id_is();
-            let _whose: @(raw.ticket.issuer() === Mimalloc::id()) =
+            let _whose: @(snap!(raw.ticket).issuer() === Mimalloc::id()) =
                 logical::trans(direct, logical::sym(source));
             let _sized: @(n === size) = _;
-            let of: @(raw.bytes.align() === al) = _;
-            let _wide: @(raw.bytes.align() >= align) = _;
+            let of: @(snap!(raw.bytes).align() === al) = _;
+            let _wide: @(snap!(raw.bytes).align() >= align) = _;
             Some((a, n, raw, _))
         },
     }
 }
 
 fn give_back<a: Loc, n: Nat>(raw: Raw<a, n>)
-    needs(@(n > 0 && raw.ticket.issuer() === Mimalloc::id()))
+    needs(@(n > 0 && snap!(raw.ticket).issuer() === Mimalloc::id()))
 {
     let al: Nat = Bytes::block_align(snap!(raw.bytes));
     let source: @(Mimalloc::id() === Issuer::Direct(MI)) = Mimalloc::id_is();
-    let whose: @(raw.ticket.issuer() === Issuer::Direct(MI)) = logical::trans(_, source);
+    let whose: @(snap!(raw.ticket).issuer() === Issuer::Direct(MI)) = logical::trans(_, source);
     let (p, f) =
         raw
             .release<
@@ -112,7 +115,10 @@ impl Allocator for Mimalloc {
             a: Loc,
             n: Nat,
             raw: Raw<a, n>,
-            h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
+            h: @(
+                n === size && snap!(raw.ticket).issuer() === Self::id()
+                    && snap!(raw.bytes).align() >= align
+            ),
         ),
     >
         needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
@@ -121,7 +127,11 @@ impl Allocator for Mimalloc {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(
+            &Self::Needs,
+            &mut Self::NeedsMut,
+            @(n > 0 && snap!(raw.ticket).issuer() === Self::id()),
+        )
     {
         give_back(raw)
     }
