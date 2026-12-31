@@ -68,6 +68,8 @@ struct Builder<'a, 'r, S> {
     sigs: &'a Sigs,
     store: &'a S,
     needs: Vec<ItemId>,
+    opaques: Vec<(Ty, bool)>,
+    binders: Vec<crate::ty::List>,
 }
 fn parameters(ps: &[Generic], trait_scope: bool) -> Result<Vec<model::TypeParameter>> {
     let mut parameters = Vec::new();
@@ -97,11 +99,53 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             sigs,
             store,
             needs: vec![],
+            opaques: vec![],
+            binders: vec![],
         }
+    }
+    /// Make each opaque result available only through its declared
+    /// bounds, instantiated at the caller's arguments (gen.some.opaque).
+    fn scope_opaques(&mut self, scope: &mut Scope) -> Result<()> {
+        let mut next = 0;
+        while let Some(&(ty, trait_scope)) = self.opaques.get(next) {
+            next += 1;
+            let Kind::Opaque(f, k, args) = self.store.read_kind(ty) else {
+                unreachable!()
+            };
+            let sig = &self.sigs.fns[f.0 as usize];
+            let binder = &sig.opaques[k as usize];
+            let param = model::Param::Opaque(ty);
+            scope.parameters.push(model::TypeParameter {
+                name: param,
+                asked: Asked {
+                    copy: binder.copy,
+                    discard: !binder.maybe_linear,
+                    send: !binder.maybe_local,
+                    literal: false,
+                },
+            });
+            let mut sub = substitute::Substitution::default();
+            for (i, g) in sig.generics.iter().enumerate() {
+                let arg = self.store.read_at(args, i);
+                let key = parameter(sig.trait_owner.is_some(), i as u32);
+                if g.kind == GenericKind::Logical {
+                    sub.indices.insert(key, self.index_term(arg, trait_scope));
+                } else {
+                    sub.types.insert(key, self.encode(arg, trait_scope)?);
+                }
+            }
+            for b in &binder.bounds {
+                let mut bound = b.clone();
+                bound.receiver = ty;
+                let a = self.application(&bound, sig.trait_owner.is_some())?;
+                scope.bounds.push(sub.application(&a));
+            }
+        }
+        Ok(())
     }
     fn parameter_scope(&self, scope: &FnSig) -> Result<Scope> {
         self.function_where_bounds(scope)?;
-        self.given_bounds(scope.file, &scope.generics)?;
+        self.generic_bounds_at(scope.file, &scope.generics, true, |_| false)?;
         Ok(Scope {
             parameters: parameters(&scope.generics, scope.trait_owner.is_some())?,
             bounds: Vec::new(),
@@ -186,11 +230,51 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             | Kind::Prop
             | Kind::Proof
             | Kind::Numeral(_)) => model::Ty::Atom(kind),
+            kind @ Kind::Any(binders, body) => {
+                self.binders.push(binders);
+                let payload = self.encode(body, trait_scope);
+                self.binders.pop();
+                match payload {
+                    Ok(body) => {
+                        model::Ty::Apply(model::Data::Any(kind), [body].into(), List::new())
+                    }
+                    // An unsupported payload must not prevent matching a
+                    // wrapper for an unrelated trait query.
+                    Err(_) => model::Ty::Atom(kind),
+                }
+            }
+            Kind::BoundVar(depth, i) => {
+                let list = *self
+                    .binders
+                    .iter()
+                    .rev()
+                    .nth(depth as usize)
+                    .ok_or("unbound Any parameter")?;
+                if i as usize >= self.store.read_len(list) {
+                    return Err("invalid Any binder".into());
+                }
+                let Kind::Hidden(_, flags) =
+                    self.store.read_kind(self.store.read_at(list, i as usize))
+                else {
+                    return Err("invalid Any binder".into());
+                };
+                model::Ty::Apply(
+                    model::Data::Bound(depth, i, flags),
+                    List::new(),
+                    List::new(),
+                )
+            }
             Kind::Arrow(a, b) => model::Ty::Apply(
                 model::Data::Arrow,
                 [self.encode(a, trait_scope)?, self.encode(b, trait_scope)?].into(),
                 List::new(),
             ),
+            Kind::Opaque(..) => {
+                if !self.opaques.iter().any(|(u, _)| *u == t) {
+                    self.opaques.push((t, trait_scope));
+                }
+                model::Ty::Param(model::Param::Opaque(t))
+            }
             Kind::Param(i) => model::Ty::Param(parameter(trait_scope, i)),
             Kind::Tuple(l) => {
                 let parts = (0..self.store.read_len(l))
@@ -376,13 +460,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             .collect()
     }
     fn written_bound(&self, file: FileId, node: u32) -> Result<()> {
-        self.written_bound_at(file, node, || false)
+        self.written_bound_at(file, node, false, || false)
     }
 
     fn written_bound_at(
         &self,
         file: FileId,
         node: u32,
+        closed: bool,
         logical_evidence: impl FnOnce() -> bool,
     ) -> Result<()> {
         let bound = self.reader.node(file, node);
@@ -398,7 +483,14 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             && bound.child(K::Question).is_none()
             && bound.child(K::Bang).is_none()
             && logical_evidence();
+        // Closed is checked separately at function calls (closed_arguments).
+        // It supplies no dictionary and must not mask the other bounds.
+        let closed = closed
+            && matches!(std_name(def), Some(("Closed", _, _)))
+            && bound.child(K::Question).is_none()
+            && bound.child(K::Bang).is_none();
         if logical
+            || closed
             || matches!(
                 std_name(def),
                 Some(("Copy" | "Discard" | "Send" | "Literal", _, _))
@@ -428,30 +520,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         Ok(())
     }
     fn generic_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        self.generic_bounds_at(file, ps, |_| false)
-    }
-    /// The same for parameters in scope, whose bounds are given. `Closed`
-    /// meets no other requirement, so it may be left out here.
-    fn given_bounds(&self, file: FileId, ps: &[Generic]) -> Result<()> {
-        for p in ps.iter().filter(|p| p.kind != GenericKind::Logical) {
-            for &n in &p.bound_nodes {
-                if !(p.closed && self.is_closed(file, n)) {
-                    self.written_bound_at(file, n, || false)?;
-                }
-            }
-        }
-        Ok(())
-    }
-    /// Whether this bound is `Closed`, plainly written.
-    fn is_closed(&self, file: FileId, node: u32) -> bool {
-        let bound = self.reader.node(file, node);
-        let class = (bound.child(K::PathType).and_then(last_segment)).is_some_and(|n| {
-            matches!(
-                std_name(self.reader.def(file, n.index())),
-                Some(("Closed", _, _))
-            )
-        });
-        class && bound.child(K::Question).is_none() && bound.child(K::Bang).is_none()
+        self.generic_bounds_at(file, ps, false, |_| false)
     }
 
     /// The written bounds of `ps`, where `logical` says that the parameter
@@ -460,6 +529,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         &self,
         file: FileId,
         ps: &[Generic],
+        function: bool,
         logical: impl Fn(usize) -> bool,
     ) -> Result<()> {
         for (i, p) in ps.iter().enumerate() {
@@ -467,7 +537,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
                 continue;
             }
             for &n in &p.bound_nodes {
-                self.written_bound_at(file, n, || logical(i))?;
+                self.written_bound_at(file, n, function && p.closed, || logical(i))?;
             }
         }
         Ok(())
@@ -805,7 +875,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
             }
             // Validate the marker's spelling even when this declaration
             // already supplies the logical evidence.
-            self.written_bound_at(class_file, b.index(), || a.logical)?;
+            self.written_bound_at(class_file, b.index(), false, || a.logical)?;
             if a.logical && matches!(std_name(def), Some(("Logical", _, true))) {
                 continue;
             }
@@ -825,7 +895,7 @@ impl<'a, 'r, S: ReadTypes> Builder<'a, 'r, S> {
         }
         // `T: Logical` is asked of each argument where the type is written,
         // and adds nothing to the data's other classes.
-        self.generic_bounds_at(a.file, &a.generics, |_| true)?;
+        self.generic_bounds_at(a.file, &a.generics, false, |_| true)?;
         let parameters = parameters(&a.generics, false)?;
         let bounds = self.bounds(&a.bounds, false)?;
         let mut fields = vec![];
@@ -916,6 +986,7 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
     let kind = match t {
         model::Ty::Atom(kind) => *kind,
         model::Ty::Param(p) => Kind::Param(match (trait_scope, *p) {
+            (_, model::Param::Opaque(t)) => return Ok(t),
             (true, model::Param::Own) => 0,
             (true, model::Param::At(n)) => n + 1,
             (false, model::Param::At(n)) => n,
@@ -965,6 +1036,8 @@ fn decode(store: &mut impl Store, sigs: &Sigs, t: &model::Ty, trait_scope: bool)
                 (model::Data::Arrow, &[a, b]) => Kind::Arrow(a, b),
                 (model::Data::Arrow, _) => return Err("wrong source arrow arity".into()),
                 (model::Data::Item(id), _) => Kind::Adt(*id, store.mk_list(&ts)),
+                (model::Data::Any(kind), _) => *kind,
+                (model::Data::Bound(depth, i, _), _) => Kind::BoundVar(*depth, *i),
                 (model::Data::Tuple, _) => Kind::Tuple(store.mk_list(&ts)),
             }
         }
@@ -1078,7 +1151,8 @@ fn normal_form(
     let trait_scope = scope.trait_owner.is_some();
     let mut b = Builder::new(reader, sigs, &*store);
     let input = b.encode(t, trait_scope)?;
-    let context = b.function_scope(scope, bounds)?;
+    let mut context = b.function_scope(scope, bounds)?;
+    b.scope_opaques(&mut context)?;
     let result = Environment::new(b.finish()?, &context).normalize(&input)?;
     decode(store, sigs, &result, trait_scope)
 }
@@ -1171,7 +1245,8 @@ fn standard_projections<const N: usize>(
     let trait_scope = scope.trait_owner.is_some();
     let mut builder = Builder::new(reader, sigs, &*store);
     let encoded = builder.encode(receiver, trait_scope)?;
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
+    builder.scope_opaques(&mut context)?;
     builder.needs.push(id);
     let mut env = Environment::new(builder.finish()?, &context);
     let goal = model::TraitApplication {
@@ -1573,8 +1648,9 @@ pub(crate) fn qualified_evidence(
         }
     }
     let mut builder = Builder::new(reader, sigs, store);
-    let context = builder.function_scope(scope, &scope.bounds)?;
+    let mut context = builder.function_scope(scope, &scope.bounds)?;
     let application = builder.application(goal, scope.trait_owner.is_some())?;
+    builder.scope_opaques(&mut context)?;
     if context.bounds.contains(&application) {
         return Ok(true);
     }
@@ -1747,13 +1823,13 @@ pub(crate) fn parameter_requirements(
         });
     let check = |bounds: &[TraitApplication]| -> Result<CallEvidence> {
         let mut b = Builder::new(reader, sigs, store);
-        b.generic_bounds_at(file, generics, |i| {
+        b.generic_bounds_at(file, generics, true, |i| {
             actual
                 .get(i)
                 .is_some_and(|&ty| known_logical(sigs, store, ty))
         })?;
         let trait_scope = scope.trait_owner.is_some();
-        let context = if direct {
+        let mut context = if direct {
             b.parameter_scope(scope)?
         } else {
             b.function_scope(scope, bounds)?
@@ -1770,6 +1846,7 @@ pub(crate) fn parameter_requirements(
         } else {
             b.bounds(required, trait_scope)?
         };
+        b.scope_opaques(&mut context)?;
         let mut env = Environment::new(b.finish()?, &context);
         for (i, t, p) in &args {
             if env.well_formed(t).is_err() {

@@ -10,8 +10,10 @@ from pathlib import Path
 import random
 import re
 import runpy
+import signal
 import subprocess
-from tempfile import TemporaryDirectory
+import sys
+from tempfile import TemporaryDirectory, TemporaryFile
 import time
 
 
@@ -454,54 +456,121 @@ def heartbeat_timeout(detail):
     return detail.startswith("(deterministic) timeout at ") and "maximum number of heartbeats" in detail
 
 
+CERTIFICATE_MEMORY_MIB = 4096
+CERTIFICATE_RESIDENT_MIB = 5120
+
+
+def is_memory_failure(detail):
+    detail = detail.lower()
+    return any(message in detail for message in
+               ("out of memory", "maximum memory", "memory limit", "bad_alloc"))
+
+
+def certificate_environment():
+    script = ("import json,os; keys=('LEAN','LEAN_PATH','LEAN_SRC_PATH','LEAN_SYSROOT','PATH'); "
+              "print(json.dumps({k:os.environ[k] for k in keys if k in os.environ}))")
+    result = subprocess.run(["lake", "env", sys.executable, "-c", script], cwd=LEAN,
+                            text=True, capture_output=True, check=True)
+    return dict(os.environ, **json.loads(result.stdout))
+
+
+def process_resident_kib(pid):
+    try:
+        status = (Path("/proc") / str(pid) / "status").read_text()
+        return next((int(line.split()[1]) for line in status.splitlines()
+                     if line.startswith("VmRSS:")), 0)
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+
+
+def run_certificate(file, env):
+    lean = env.get("LEAN", "lean")
+    command = [lean, "-j1", f"-M{CERTIFICATE_MEMORY_MIB}", "--json", file]
+    if not sys.platform.startswith("linux"):
+        result = subprocess.run(command, cwd=LEAN, env=env, text=True, capture_output=True)
+        return result, None
+    # Lean's heap budget does not include all kernel allocations.
+    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+        with subprocess.Popen(command, cwd=LEAN, env=env, stdout=stdout, stderr=stderr,
+                              start_new_session=True) as process:
+            exceeded = None
+            while process.poll() is None:
+                used_kib = process_resident_kib(process.pid)
+                if used_kib > CERTIFICATE_RESIDENT_MIB * 1024:
+                    exceeded = f"Lean used {used_kib // 1024} MiB, above the {CERTIFICATE_RESIDENT_MIB} MiB limit"
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    break
+                time.sleep(0.05)
+            returncode = process.wait()
+        stdout.seek(0)
+        stderr.seek(0)
+        return subprocess.CompletedProcess(command, returncode, stdout.read().decode(errors="replace"),
+                                           stderr.read().decode(errors="replace")), exceeded
+
+
 def certify(rows, work, seed, limit, jobs):
     pool = [row["name"] for row in rows if row["model"] == "accept"]
     names = random.Random(seed).sample(pool, min(limit, len(pool)))
     if not names:
-        return [], {}, {}
+        return [], {}, {}, {}
     exported = json.loads((work / "trees.json").read_text())
     by_name = {case["name"]: case for case in exported["cases"]}
     exported["cases"] = [by_name[name] for name in names]
     (work / "certified.json").write_text(json.dumps(exported))
-    tests = [
+    imports = [
         "import Reference.FinishTestSupport", "",
         "namespace Reference.Shared.Sample", "set_option maxHeartbeats 1200000",
         "set_option maxRecDepth 8000", "",
     ]
-    def check(start):
-        batch = names[start:start + 10]
-        witnesses = [f'agreementWitness generated_{index} from compilerFixture% "certified.json" {index}'
-                     for index in range(start, start + len(batch))]
-        file = work / f"GeneratedAgreement{start}.lean"
-        file.write_text("\n".join(tests + witnesses + ["end Reference.Shared.Sample"]) + "\n")
-        result = subprocess.run(["lake", "env", "lean", "--json", file], cwd=LEAN, text=True, capture_output=True)
-        failures = {}
+
+    env = certificate_environment()
+
+    def check(pair):
+        index, name = pair
+        file = work / f"GeneratedAgreement{index}.lean"
+        witness = f'agreementWitness generated_{index} from compilerFixture% "certified.json" {index}'
+        file.write_text("\n".join(imports + [witness, "end Reference.Shared.Sample"]) + "\n")
+        result, memory_limit = run_certificate(file, env)
+        if memory_limit is not None:
+            return name, "memory", memory_limit
+        errors = []
         for line in result.stdout.splitlines():
             try:
                 message = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if message.get("severity") != "error":
-                continue
-            index = (message.get("pos") or {}).get("line", 0) - len(tests) - 1
-            detail = str(message.get("data", "Lean certificate failed"))
-            if not 0 <= index < len(batch):
-                return {}, dict.fromkeys(batch, detail)
-            previous = failures.get(batch[index])
-            if previous is None or heartbeat_timeout(previous):
-                failures[batch[index]] = detail
-        if result.returncode and not failures:
-            detail = result.stderr.strip() or f"Lean exited with status {result.returncode}"
-            return {}, dict.fromkeys(batch, detail)
-        timeouts = {name: detail for name, detail in failures.items() if heartbeat_timeout(detail)}
-        return timeouts, {name: detail for name, detail in failures.items() if name not in timeouts}
+            if message.get("severity") == "error":
+                errors.append(str(message.get("data", "Lean certificate failed")))
+        if result.returncode and result.stderr.strip():
+            errors.append(result.stderr.strip())
+        memory = next((detail for detail in errors if is_memory_failure(detail)), None)
+        if memory is not None:
+            return name, "memory", memory
+        if not result.returncode and not errors:
+            return name, "verified", ""
+        for detail in errors:
+            if not heartbeat_timeout(detail):
+                return name, "failure", detail
+        if errors:
+            return name, "timeout", errors[0]
+        return name, "failure", f"Lean exited with status {result.returncode}"
 
-    with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-        timeouts, failures = {}, {}
-        for batch_timeouts, batch_failures in pool.map(check, range(0, len(names), 10)):
-            timeouts.update(batch_timeouts)
-            failures.update(batch_failures)
-    return [name for name in names if name not in failures and name not in timeouts], timeouts, failures
+    # Each worker can reach the Lean heap limit independently.
+    with ThreadPoolExecutor(max_workers=min(jobs, 2)) as pool:
+        verified, timeouts, memories, failures = [], {}, {}, {}
+        for name, result, detail in pool.map(check, enumerate(names)):
+            if result == "verified":
+                verified.append(name)
+            elif result == "timeout":
+                timeouts[name] = detail
+            elif result == "memory":
+                memories[name] = detail
+            else:
+                failures[name] = detail
+    return verified, timeouts, memories, failures
 
 
 def difference(row):
@@ -627,23 +696,27 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified, timeouts, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, timeouts, memories, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True
             else:
                 cert_seconds = round(time.monotonic() - cert_start, 2)
                 print(f"{len(verified)} Core certificates, {len(timeouts)} heartbeat timeouts, "
-                      f"{len(refusals)} failures in {cert_seconds}s", flush=True)
+                      f"{len(memories)} memory-limit failures, {len(refusals)} other failures in {cert_seconds}s",
+                      flush=True)
                 summary["certificates"] = verified
                 summary["certificate_seconds"] = cert_seconds
                 summary["certificate_timeouts"] = timeouts
+                summary["certificate_memory_failures"] = memories
                 summary["certificate_failures"] = refusals
                 for name, why in timeouts.items():
                     print(f'{name}: heartbeat timeout: {why.splitlines()[0]}', flush=True)
+                for name, why in memories.items():
+                    print(f'{name}: memory-limit failure: {why.splitlines()[0]}', flush=True)
                 for name, why in refusals.items():
                     print(f'{name}: {why.splitlines()[0]}', flush=True)
-                failed |= bool(refusals)
+                failed |= bool(memories or refusals)
     if args.out:
         args.out.write_text(json.dumps(summary, indent=2) + "\n")
     return int(failed)

@@ -131,10 +131,21 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
 theorem fragmentLogicLaws : LogicLaws logic := by
   refine ⟨fun _ _ => rfl,?_,?_⟩
   · intro σ ty
-    induction ty with
+    induction ty using Ty.rec (motive_2 := fun ts =>
+      CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ) (Ty.coreFields ts)
+        = Ty.coreFields ts) with
     | array elem n ih =>
       change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
       rw [ih]
+    | tuple ts ih =>
+      change CTy.tuple (CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+        (Ty.coreFields ts)) = CTy.tuple (Ty.coreFields ts)
+      rw [ih]
+    | cons t ts elem rest =>
+      change logic.substTy σ t.core ::
+        CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+          (Ty.coreFields ts) = t.core :: Ty.coreFields ts
+      rw [elem, rest]
     | _ => rfl
   · exact fun hidden ctx proof _ => infer_visible hidden ctx proof
 

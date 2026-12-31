@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::lifetime::Alive;\n\nfn count(limit: &u32) -> u32 needs(&Abort) {\n    let mut n = 0u32;\n    using<k> (limit.lend(), n.lend_mut()) as (l, mut r) {\n        (0u32..9).for_each([l, mut r] |x| needs(&Alive<k>) {\n            let n = &mut r.deref_mut();\n            if x < l.get() { n = n.wrapping_add(1); }\n        });\n    }\n    n\n}\n\n// count(&4) => 4\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0133: `needs` on a closure is not parsed yet; this is paper source."
   }
 }

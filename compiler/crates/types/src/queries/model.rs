@@ -11,6 +11,8 @@ use std::sync::Arc;
 pub enum Param {
     /// a trait's `Self`
     Own,
+    /// The identity of a Some result at the arguments of one call.
+    Opaque(crate::ty::Ty),
     /// by position among the declared ones
     At(u32),
     /// a logical parameter that an associated type has of its own, by its
@@ -45,6 +47,10 @@ pub enum Mode {
 /// What a type is applied from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Data {
+    /// Keep the complete binder identity for matching. The sole argument
+    /// is the payload, used to compute its structural classes.
+    Any(Kind),
+    Bound(u32, u32, u8),
     Item(ItemId),
     Tuple,
     /// the logical arrow `A -> B`

@@ -19,7 +19,7 @@
 use crate::check::{Body, CallImpl, exprs};
 use crate::constants::ConstValue;
 use crate::items::{Decidable, FnId, FnSig, GenericKind, Mode, Sigs};
-use crate::ty::{Kind, Std, Ty, View};
+use crate::ty::{HIDDEN_COPY, HIDDEN_LINEAR, HIDDEN_LOCAL, HIDDEN_LOGICAL, Kind, Std, Ty, View};
 use proverb_intern::Name;
 use proverb_resolve::{Def, FileId, ItemId, ItemKind, Resolved};
 use proverb_syntax::hash::FastMap;
@@ -543,12 +543,13 @@ pub fn emit_impl(
         if a.logical && a.indexed {
             return unsupported(decl, "a logical associated type");
         }
-        if !a.indexed {
+        let member = e.node(a.node);
+        if !a.indexed && !e.has_proof_part(value) {
             assoc_tys.push((a.name.clone(), e.ty(decl, value)?));
             continue;
         }
-        // its indices are the locals of its value, which may name them
-        let member = e.node(a.node);
+        // its indices are the locals of its value, which may name them, as
+        // are the named components of a tuple type with proofs
         let Some(written) = member
             .children()
             .find(|c| crate::items::is_type_node(c.kind()))
@@ -677,7 +678,13 @@ pub fn emit_impl(
 #[derive(Default)]
 struct Extra(std::cell::OnceCell<Box<(crate::ty::Interner, Extra)>>);
 
+type OpaquePaths = Vec<Vec<String>>;
+
 struct Emit<'a> {
+    /// During proof type emission, do not unfold an existential witness.
+    public: Option<Vec<(Ty, String)>>,
+    witness_names: FastMap<Ty, String>,
+    public_proofs: BTreeMap<t::NodeId, t::TermId>,
     owner: Option<crate::items::ImplId>,
     projecting: Vec<Ty>,
     /// Where the types found while emitting are kept.
@@ -705,6 +712,11 @@ struct Emit<'a> {
     /// take their proposition from where the value stands
     /// ([`Self::expected_parts_ty`]).
     proofs_at: Option<Node<'a>>,
+    /// The name of each type parameter a trait value pattern opens, the
+    /// parameters after `generics`, in order (`gen.any.destructure`): its
+    /// name in the pattern, with `$k` added when an earlier parameter has
+    /// that name.
+    opened: Vec<String>,
     file: FileId,
     text: &'a proverb_syntax::SourceText,
     view: View<'a>,
@@ -877,6 +889,39 @@ impl<'a> Emit<'a> {
         generics: &'a [crate::items::Generic],
         file: FileId,
     ) -> Self {
+        let mut opened: Vec<String> = Vec::with_capacity(body.opened.len());
+        // Match compilation opens the scrutinee once. Alpha-rename
+        // binders of the same column before emitting locals and evidence.
+        // Source checking still uses distinct parameters for each arm.
+        let mut columns = FastMap::<_, String>::default();
+        for o in &body.opened {
+            let column = resolved
+                .world
+                .file(file)
+                .parsed
+                .tree
+                .node(o.pattern)
+                .parent()
+                .filter(|arm| arm.kind() == K::MatchArm)
+                .and_then(|arm| arm.parent())
+                .map(|m| (m.index(), o.binder));
+            if let Some(name) = column.and_then(|key| columns.get(&key)) {
+                opened.push(name.clone());
+                continue;
+            }
+            let taken =
+                |n: &str| generics.iter().any(|g| g.name == n) || opened.iter().any(|m| m == n);
+            let mut name = o.name.clone();
+            let mut k = 0;
+            while taken(&name) {
+                k += 1;
+                name = format!("{}${k}", o.name);
+            }
+            if let Some(key) = column {
+                columns.insert(key, name.clone());
+            }
+            opened.push(name);
+        }
         Emit {
             owner: None,
             projecting: Vec::new(),
@@ -885,11 +930,15 @@ impl<'a> Emit<'a> {
             resolved,
             sigs,
             body,
+            public: None,
+            witness_names: FastMap::default(),
+            public_proofs: BTreeMap::new(),
             generics,
             value_params: Vec::new(),
             field_params: Vec::new(),
             components: Vec::new(),
             proofs_at: None,
+            opened,
             file,
             text: &resolved.world.file(file).text,
             view: View {
@@ -988,6 +1037,61 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    /// Whether `ty` is a hidden type or a projection from one, at any depth.
+    fn projects_hidden(&self, mut ty: Ty) -> bool {
+        loop {
+            match self.view.kind(ty) {
+                Kind::Opaque(..) => return true,
+                Kind::Param(i) => return self.body.let_hidden.iter().any(|p| p.0 == i),
+                Kind::Associated(_, _, l, _) => match self.view.list(l).first() {
+                    Some(&base) => ty = base,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+    }
+
+    /// The type `ty` with the witness in place of the hidden type that it is,
+    /// or that it projects from at any depth, as `<<S as Out>::X as Two>::Y`
+    /// does. `None` for any other type.
+    fn at_witness(&self, store: &mut crate::ty::Types<'_>, ty: Ty) -> Option<Ty> {
+        use crate::ty::Store;
+        match self.view.kind(ty) {
+            Kind::Opaque(f, k, l) => {
+                let hidden = self.sigs.hidden_type(f, k)?;
+                Some(store.subst(hidden, self.view.list(l)))
+            }
+            Kind::Param(i) => {
+                let found = self.body.let_hidden.iter().find(|p| p.0 == i)?;
+                Some(found.1)
+            }
+            Kind::Associated(item, member, l, own) => {
+                // Only normalize runtime storage. Logical types and
+                // permission projections must retain their public
+                // bounds even when the witness uses the unit type.
+                let tr = self.sigs.traits.get(&item)?;
+                let a = tr.associated.iter().find(|a| a.token == member)?;
+                if a.logical
+                    || crate::queries::fungible_projection(
+                        &crate::items::Reader::new(self.resolved),
+                        self.sigs,
+                        item,
+                        a,
+                    )
+                {
+                    return None;
+                }
+                let mut parts = self.view.list(l).to_vec();
+                let base = parts.first_mut()?;
+                *base = self.at_witness(store, *base)?;
+                let list = store.mk_list(&parts);
+                Some(store.mk(Kind::Associated(item, member, list, own)))
+            }
+            _ => None,
+        }
+    }
+
     /// The type the projection `ty` is by the implementations it goes
     /// through, `u8` for `<Wrap<Bytes> as Source>::Item`, where that names
     /// no associated type: elaboration then sees the classes the type
@@ -1024,16 +1128,12 @@ impl<'a> Emit<'a> {
         let bounded = std::mem::take(&mut self.bounded);
         let projected = std::mem::take(&mut self.projected);
         let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let assumed = self.opened_bounds(&mut store);
         let projections: Vec<_> = projected
             .iter()
             .map(|(_, item, parts)| {
                 crate::founded::projection_evidence(
-                    self.sigs,
-                    &mut store,
-                    self.owner,
-                    self.assumed,
-                    *item,
-                    parts,
+                    self.sigs, &mut store, self.owner, &assumed, *item, parts,
                 )
             })
             .collect();
@@ -1041,12 +1141,7 @@ impl<'a> Emit<'a> {
             .iter()
             .map(|(_, item, args)| {
                 crate::founded::instance_evidence(
-                    self.sigs,
-                    &mut store,
-                    self.owner,
-                    self.assumed,
-                    *item,
-                    args,
+                    self.sigs, &mut store, self.owner, &assumed, *item, args,
                 )
             })
             .collect();
@@ -1074,6 +1169,47 @@ impl<'a> Emit<'a> {
         Ok(())
     }
 
+    fn opened_bounds(
+        &self,
+        store: &mut crate::ty::Types<'_>,
+    ) -> std::borrow::Cow<'a, [crate::items::TraitApplication]> {
+        // The declaration's bounds do not include fresh parameters from
+        // Any patterns. Recreate each opening with its own parameter IDs.
+        let mut assumed = std::borrow::Cow::Borrowed(self.assumed);
+        for group in self.body.opened.chunk_by(|a, b| a.pattern == b.pattern) {
+            let Kind::Any(binders, _) = store.kind(group[0].any) else {
+                continue;
+            };
+            let witnesses: Vec<_> = group
+                .iter()
+                .map(|o| store.mk(Kind::Param(o.index)))
+                .collect();
+            for (o, &receiver) in group.iter().zip(&witnesses) {
+                let hidden = store.list(binders)[o.binder as usize];
+                let Kind::Hidden(entries, _) = store.kind(hidden) else {
+                    continue;
+                };
+                for entry in store.list(entries).to_vec() {
+                    let Kind::Trait(interface, args) = store.kind(entry) else {
+                        continue;
+                    };
+                    let arguments = store
+                        .list(args)
+                        .to_vec()
+                        .into_iter()
+                        .map(|t| crate::items::instantiate(store, t, &witnesses, 0))
+                        .collect();
+                    assumed.to_mut().push(crate::items::TraitApplication {
+                        interface,
+                        receiver,
+                        arguments,
+                    });
+                }
+            }
+        }
+        assumed
+    }
+
     /// The `drop` of each type whose values may end in the function by one
     /// that borrows or gives something (`TypedDecl.drops`). `f` is the
     /// function: a `drop` ends the parts of its own `self`.
@@ -1094,11 +1230,12 @@ impl<'a> Emit<'a> {
         if let Some(app) = dropped {
             types.extend(crate::dropping::parts(&mut store, self.sigs, app.receiver));
         }
+        let assumed = self.opened_bounds(&mut store);
         let (found, undropped) = crate::founded::drops_called(
             self.sigs,
             &mut store,
             self.generics,
-            self.assumed,
+            &assumed,
             self.equalities,
             types,
         );
@@ -1490,6 +1627,29 @@ impl<'a> Emit<'a> {
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
+        // A projection through a hidden receiver is itself abstract until
+        // a public equality resolves it. Give each distinct projection its
+        // own parameter before runtime normalization can expose its witness.
+        if self.public.is_some()
+            && args.is_none()
+            && matches!(
+                self.view.kind(ty),
+                Kind::Opaque(..) | Kind::Param(_) | Kind::Associated(..)
+            )
+            && self.opaque_paths(ty, None, &mut vec![]).is_some()
+            && let Some(parameters) = &mut self.public
+        {
+            let n = self.witness_names.len();
+            let name = self
+                .witness_names
+                .entry(ty)
+                .or_insert_with(|| format!("$some{n}"))
+                .clone();
+            if !parameters.iter().any(|(t, _)| *t == ty) {
+                parameters.push((ty, name.clone()));
+            }
+            return Ok(self.intern(t::Ty::Param(name)));
+        }
         let out = match self.view.kind(ty) {
             Kind::Int(i) => t::Ty::Int(int_ty(i)),
             Kind::Float(w) => t::Ty::Float { width: w as u32 },
@@ -1526,6 +1686,32 @@ impl<'a> Emit<'a> {
             Kind::Entry(..) => {
                 return unsupported(at, "an entry outside a function pointer");
             }
+            // an opaque type is the type its function hides, at the
+            // call's arguments: Core sees it (`gen.some.compile`)
+            Kind::Opaque(f, k, l) => {
+                let Some(hidden) = self.sigs.hidden_type(f, k) else {
+                    return unsupported(at, "an opaque type whose hidden type is not known here");
+                };
+                let parts = self.view.list(l).to_vec();
+                // Lifetime and other logical arguments are terms, not
+                // type IDs. Substitute before splitting types and indices
+                // just as for an ordinary application of the hidden ADT.
+                if args.is_none()
+                    && self.sigs.fns[f.0 as usize]
+                        .generics
+                        .iter()
+                        .any(|g| g.kind == GenericKind::Logical)
+                {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    let instantiated = crate::ty::Store::subst(&mut store, hidden, &parts);
+                    self.read_more(at, store.into_local())?;
+                    return self.ty_in(at, instantiated, None);
+                }
+                let lowered = self.ty_list_in(at, &parts, args)?;
+                return self.ty_in(at, hidden, Some(&lowered));
+            }
+            Kind::Some(..) => return unsupported(at, "a `Some` type out of place"),
             Kind::FnPtr(l, r, ext) => self.pointer_ty(at, (l, r, ext), args)?,
             Kind::Tuple(l) => {
                 // its parts' `Component(0, _)` name its own components,
@@ -1616,6 +1802,20 @@ impl<'a> Emit<'a> {
                     .copied()
                     .ok_or_else(|| Unsupported::new(at.index(), "a type parameter out of place"));
             }
+            Kind::Param(i) if i as usize >= self.generics.len() => {
+                if let Some(&(_, hidden, _, _)) =
+                    self.body.let_hidden.iter().find(|(p, _, _, _)| *p == i)
+                {
+                    return self.ty_in(at, hidden, args);
+                }
+                // Let-bound Some and opened Any share the parameter
+                // namespace. Only the latter have emitted names.
+                let Ok(index) = self.body.opened.binary_search_by_key(&i, |o| o.index) else {
+                    return unsupported(at, "a type parameter out of place");
+                };
+                let name = &self.opened[index];
+                t::Ty::Param(name.clone())
+            }
             Kind::Param(i) => {
                 let Some(g) = self.generics.get(i as usize) else {
                     return unsupported(at, "a type parameter out of place");
@@ -1633,6 +1833,19 @@ impl<'a> Emit<'a> {
             // arguments
             Kind::Associated(item, member, l, own) => {
                 let parts = self.view.list(l).to_vec();
+                // Resolve projections after substituting the witness, including
+                // projections nested inside a pattern or aggregate type.
+                if args.is_none() && self.projects_hidden(ty) {
+                    let mut store =
+                        crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+                    if let Some(projection) = self.at_witness(&mut store, ty)
+                        && projection != ty
+                    {
+                        self.read_more(at, store.into_local())?;
+                        return self.ty_in(at, projection, None);
+                    }
+                }
+
                 let index_args = self.view.list(own).to_vec();
                 // Parameters in a substituted signature belong to the
                 // callee, not to this implementation.
@@ -1690,12 +1903,21 @@ impl<'a> Emit<'a> {
             | Kind::LocalIndex(..) => {
                 return unsupported(at, "a type indexed by a logical value");
             }
-            Kind::Any(..)
-            | Kind::Hidden(..)
-            | Kind::HiddenValue(_)
-            | Kind::Trait(..)
-            | Kind::Equal(..)
-            | Kind::BoundVar(..) => return unsupported(at, "a trait value type"),
+            Kind::Any(l, body) => {
+                let hidden = self.view.list(l).to_vec();
+                let mut binders = Vec::with_capacity(hidden.len());
+                for h in hidden {
+                    binders.push(self.any_binder(at, h, args)?);
+                }
+                t::Ty::Any {
+                    binders,
+                    body: self.ty_in(at, body, args)?,
+                }
+            }
+            Kind::BoundVar(depth, index) => t::Ty::Bound { depth, index },
+            Kind::Hidden(..) | Kind::HiddenValue(_) | Kind::Trait(..) | Kind::Equal(..) => {
+                return unsupported(at, "a part of a trait value type out of place");
+            }
             // a type the type checker leaves to elaboration, which fixes it
             // from the propositions of the proofs given
             Kind::Var(_) => t::Ty::Infer,
@@ -1745,6 +1967,57 @@ impl<'a> Emit<'a> {
         }
     }
 
+    /// A type binder of a trait value type: its traits, with the
+    /// associated types its bound fixes as their bindings.
+    fn any_binder(&mut self, at: Node<'_>, h: Ty, args: Option<&[t::TyId]>) -> R<t::AnyBinder> {
+        let Kind::Hidden(entries, flags) = self.view.kind(h) else {
+            return unsupported(at, "a trait value type with a logical binder");
+        };
+        if flags & HIDDEN_LOGICAL != 0 {
+            return unsupported(at, "a trait value type whose hidden type is logical");
+        }
+        let mut bounds: Vec<(ItemId, t::TraitRef)> = Vec::new();
+        for e in self.view.list(entries).to_vec() {
+            match self.view.kind(e) {
+                Kind::Trait(item, l) => {
+                    let parts = self.view.list(l).to_vec();
+                    let r = t::TraitRef {
+                        r#trait: self.path(item_path(self.resolved, self.sigs, item)),
+                        args: self.ty_list_in(at, &parts, args)?,
+                        indices: Vec::new(),
+                        bindings: Vec::new(),
+                    };
+                    bounds.push((item, r));
+                }
+                Kind::Equal(projection, value) => {
+                    let Kind::Associated(item, member, _, _) = self.view.kind(projection) else {
+                        return unsupported(
+                            at,
+                            "an equality on a type that is not an associated type",
+                        );
+                    };
+                    let file = self
+                        .resolved
+                        .world
+                        .file(self.resolved.world.item(item).file);
+                    let name = file.parsed.tree.node(member).text(&file.text).to_string();
+                    let value = self.ty_in(at, value, args)?;
+                    let Some((_, r)) = bounds.iter_mut().find(|(i, _)| *i == item) else {
+                        return unsupported(at, "an equality on a trait the bound does not name");
+                    };
+                    r.bindings.push((name, value));
+                }
+                _ => return unsupported(at, "a part of a trait value type out of place"),
+            }
+        }
+        Ok(t::AnyBinder {
+            bounds: bounds.into_iter().map(|(_, r)| r).collect(),
+            maybe_linear: flags & HIDDEN_LINEAR != 0,
+            maybe_local: flags & HIDDEN_LOCAL != 0,
+            copy: flags & HIDDEN_COPY != 0,
+        })
+    }
+
     /// Whether a value of `ty`, leaving out what its parts say, may end by a
     /// `drop` that borrows or gives something.
     fn may_need_drop(&self, ty: Ty) -> bool {
@@ -1777,7 +2050,7 @@ impl<'a> Emit<'a> {
             && self.needs_proposition(ty)
         {
             match kind {
-                t::ExprKind::Tuple(values) => {
+                t::ExprKind::Tuple(values) | t::ExprKind::PlaceTuple { parts: values, .. } => {
                     return Ok(self.intern(t::Ty::Tuple(values.iter().map(|v| v.ty).collect())));
                 }
                 t::ExprKind::Call { .. } => {
@@ -1910,8 +2183,264 @@ impl<'a> Emit<'a> {
         }
     }
 
+    fn opaque_use(&self, ty: Ty) -> Option<t::OpaqueUse> {
+        let linear = self.opaque_paths(ty, None, &mut vec![])?;
+        Some(t::OpaqueUse {
+            implementation: vec![],
+            through_bound: false,
+            proposition: None,
+            arguments: vec![],
+            public: None,
+            by_move: !self.is_copy(ty),
+            linear,
+        })
+    }
+
+    /// Follow the declared fields of a product. Its arguments alone do not
+    /// tell us which field owns a value, or how many fields contain one.
+    fn opaque_paths(
+        &self,
+        ty: Ty,
+        args: Option<&[Option<OpaquePaths>]>,
+        active: &mut Vec<ItemId>,
+    ) -> Option<OpaquePaths> {
+        let mut paths = vec![];
+        let mut field = |name: &str, inner: Vec<Vec<String>>| {
+            for mut path in inner {
+                path.insert(0, name.to_owned());
+                paths.push(path);
+            }
+        };
+        match self.view.kind(ty) {
+            Kind::Opaque(f, k, _) => {
+                if self.sigs.fns[f.0 as usize].opaques[k as usize].maybe_linear {
+                    paths.push(vec![]);
+                }
+            }
+            Kind::Param(i) => {
+                if let Some(args) = args {
+                    return args.get(i as usize)?.clone();
+                }
+                if self.body.let_hidden.iter().find(|p| p.0 == i)?.3 {
+                    paths.push(vec![]);
+                }
+            }
+            // A projection through an opaque receiver may normalize to a
+            // Copy representation. Its public bounds still govern moves.
+            Kind::Associated(id, member, l, _) => {
+                self.opaque_paths(*self.view.list(l).first()?, args, active)?;
+                if self
+                    .sigs
+                    .traits
+                    .get(&id)?
+                    .associated
+                    .iter()
+                    .any(|a| a.token == member && !a.discard)
+                {
+                    paths.push(vec![]);
+                }
+            }
+            Kind::Tuple(l) => {
+                let mut found = false;
+                for (i, &part) in self.view.list(l).iter().enumerate() {
+                    if let Some(inner) = self.opaque_paths(part, args, active) {
+                        found = true;
+                        field(&i.to_string(), inner);
+                    }
+                }
+                if !found {
+                    return None;
+                }
+            }
+            Kind::Adt(id, l) => {
+                let a = self.sigs.adts.get(&id)?;
+                let parts: Vec<_> = self
+                    .view
+                    .list(l)
+                    .iter()
+                    .map(|&t| self.opaque_paths(t, args, active))
+                    .collect();
+                if parts.iter().all(Option::is_none) {
+                    return None;
+                }
+                if a.generics
+                    .iter()
+                    .zip(&parts)
+                    .any(|(g, u)| g.maybe_linear && u.as_ref().is_some_and(|p| !p.is_empty()))
+                {
+                    if !active.contains(&id)
+                        && a.kind == crate::items::AdtKind::Struct
+                        && !a.fields.is_empty()
+                        && !a.not_discard
+                        && self.sigs.drop_impl(id).is_none()
+                    {
+                        active.push(id);
+                        for f in &a.fields {
+                            if let Some(inner) = self.opaque_paths(f.ty, Some(&parts), active) {
+                                field(&f.name, inner);
+                            }
+                        }
+                        active.pop();
+                    } else {
+                        paths.push(vec![]);
+                    }
+                }
+            }
+            Kind::Array(t, _) => {
+                if !self.opaque_paths(t, args, active)?.is_empty() {
+                    paths.push(vec![]);
+                }
+            }
+            _ => return None,
+        }
+        Some(paths)
+    }
+
+    fn source_type(&self, n: u32, ty: Ty) -> Ty {
+        self.body
+            .source_projections
+            .get(&n)
+            .copied()
+            .filter(|&src| self.opaque_paths(src, None, &mut vec![]).is_some())
+            .unwrap_or(ty)
+    }
+
+    fn opaque_uses(&mut self) -> Vec<(t::NodeId, t::OpaqueUse)> {
+        if self.sigs.hidden.is_empty() && self.body.let_hidden.is_empty() {
+            return vec![];
+        }
+        let mut out = vec![];
+        for (&n, l) in &self.body.locals {
+            if let Some(mut u) = self.opaque_use(self.source_type(n, l.ty)) {
+                if !l.opaque_linear {
+                    u.linear.clear();
+                }
+                if l.opaque_linear && u.linear.is_empty() {
+                    u.linear.push(vec![]);
+                }
+                out.push((t::NodeId(n), u));
+            }
+        }
+        for (&n, &ty) in &self.body.exprs {
+            if let Some(u) = self.opaque_use(self.source_type(n, ty)) {
+                out.push((t::NodeId(n), u));
+            }
+        }
+        out.sort_by_key(|p| p.0);
+        // Use the ordinary type emitter for every nesting depth. Only
+        // the treatment of the witness itself differs from runtime emission.
+        for (node, u) in &mut out {
+            let Some(ty) = self
+                .body
+                .locals
+                .get(&node.0)
+                .map(|l| l.ty)
+                .or_else(|| self.body.exprs.get(&node.0).copied())
+            else {
+                continue;
+            };
+            let at = self.node(node.0);
+            self.public = Some(vec![]);
+            let source = self.source_type(node.0, ty);
+            let public = self.ty(at, source);
+            let params = self.public.take().unwrap();
+            if !params.is_empty()
+                && let Ok(public) = public
+                && let Ok(subst) = params
+                    .into_iter()
+                    .map(|(param, name)| {
+                        self.ty(at, if param == source { ty } else { param })
+                            .map(|id| (name, id))
+                    })
+                    .collect::<R<Vec<_>>>()
+            {
+                u.public = Some((public, subst));
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        let mut uses: BTreeMap<_, _> = out.into_iter().collect();
+        let empty = || t::OpaqueUse {
+            proposition: None,
+            arguments: vec![],
+            implementation: vec![],
+            through_bound: false,
+            public: None,
+            by_move: false,
+            linear: vec![],
+        };
+        for (node, p) in std::mem::take(&mut self.public_proofs) {
+            uses.entry(node).or_insert_with(empty).proposition = Some(p);
+        }
+        for (&n, call) in &self.body.calls {
+            let sig = &self.sigs.fns[call.function.0 as usize];
+            if sig.logic {
+                continue;
+            }
+            let at = self.node(n);
+            let public = self.public_arguments(at, &sig.generics, &call.arguments);
+            // The bound on the receiver is a trait member's first one.
+            let met = (sig.bounds.iter())
+                .zip(call.impls.iter().flatten())
+                .find(|(b, _)| matches!(self.view.kind(b.receiver), Kind::Param(0)))
+                .map(|(_, met)| met);
+            let mut implementation = vec![];
+            let mut through_bound = false;
+            if sig.owner.is_none()
+                && let Some(&receiver) = call.arguments.first()
+                && let Some(CallImpl::Impl { id, args, .. }) = met
+            {
+                through_bound = match self.view.kind(receiver) {
+                    Kind::Opaque(..) => true,
+                    Kind::Param(i) => self.body.let_hidden.iter().any(|p| p.0 == i),
+                    _ => false,
+                };
+                if !through_bound {
+                    let generics = &self.sigs.impls[id.0 as usize].generics;
+                    implementation = self.public_arguments(at, generics, args);
+                }
+            }
+            if through_bound || !public.is_empty() || !implementation.is_empty() {
+                let u = uses.entry(t::NodeId(n)).or_insert_with(empty);
+                u.arguments = public;
+                u.implementation = implementation;
+                u.through_bound = through_bound;
+            }
+        }
+        uses.into_iter().collect()
+    }
+
+    /// Those of `args`, the arguments of `generics`, that mention a hidden
+    /// type, as the source has them. Logical parameters take no position.
+    fn public_arguments(
+        &mut self,
+        at: Node<'_>,
+        generics: &[crate::items::Generic],
+        args: &[Ty],
+    ) -> Vec<(usize, t::TyId)> {
+        let logical = |i: usize| (generics.get(i)).is_some_and(|g| g.kind == GenericKind::Logical);
+        let types = (args.iter().enumerate()).filter(|(i, _)| !logical(*i));
+        let mut out = vec![];
+        for (slot, (_, &ty)) in types.enumerate() {
+            if self.opaque_paths(ty, None, &mut vec![]).is_none() {
+                continue;
+            }
+            self.public = Some(vec![]);
+            let arg = self.ty(at, ty);
+            let params = self.public.take().unwrap();
+            if !params.is_empty()
+                && let Ok(arg) = arg
+            {
+                out.push((slot, arg));
+            }
+        }
+        out
+    }
+
     fn is_copy(&self, ty: Ty) -> bool {
         let scope = crate::Scope {
+            let_hidden: &self.body.let_hidden,
             generics: self.generics,
             projected: self.projected_copy,
             equalities: self.equalities,
@@ -1934,6 +2463,11 @@ impl<'a> Emit<'a> {
     fn declare(&mut self, token: Node<'_>, name: &str, ty: t::TyId, mutable: bool) -> t::LocalId {
         let id = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
+            opaque_linear: self
+                .body
+                .locals
+                .get(&token.index())
+                .is_some_and(|l| l.opaque_linear),
             name: name.to_string(),
             ty,
             mutable,
@@ -2021,6 +2555,7 @@ impl<'a> Emit<'a> {
                     maybe_local: true,
                     copy: false,
                     logical: false,
+                    closed: false,
                     maybe_foreign: false,
                     r#const: false,
                 });
@@ -2200,6 +2735,7 @@ impl<'a> Emit<'a> {
         };
         self.hidden = aliases;
         let function = t::FnDecl {
+            opaque: self.opaque_uses(),
             type_params,
             wheres,
             generic,
@@ -2736,6 +3272,7 @@ impl<'a> Emit<'a> {
                 maybe_local: declared.is_some_and(|a| !a.send),
                 copy: copy.contains(&projection),
                 logical: false,
+                closed: false,
                 maybe_foreign: false,
                 r#const: false,
             });
@@ -2786,6 +3323,7 @@ impl<'a> Emit<'a> {
                 maybe_local: g.maybe_local,
                 copy: g.copy,
                 logical: g.logical,
+                closed: g.closed,
                 maybe_foreign: self_ty
                     .is_some_and(|t| crate::objects::may_stand_for(self.sigs, t, i as u32)),
                 r#const: g.kind == GenericKind::Const,
@@ -3395,30 +3933,33 @@ impl<'a> Emit<'a> {
         })
     }
 
-    /// The places that `(&a, &b)` or `Merged(&mut a, &mut b)` lends.
+    /// The places and proofs that `(&a, &b)` or `Merged(&mut a, &mut b)`
+    /// lends, passed in mode `m`.
     fn place_group(&mut self, a: Node<'a>, m: Mode) -> R<t::Expr> {
         let merged = a.kind() == K::CallExpr;
-        let parts = if merged {
+        let raw = if merged {
             a.child(K::Args).map(exprs).unwrap_or_default()
         } else {
             exprs(a)
         };
-        let places = parts
-            .into_iter()
-            .map(|part| {
-                if self.is_place_group(part) {
-                    self.place_group(part, m)
-                } else {
-                    self.lent_place(part)
-                }
-            })
-            .collect::<R<Vec<_>>>()?;
-        let ty = self.expr_ty(a)?;
+        let mut parts = vec![];
+        for part in raw {
+            let ty = self.body.exprs.get(&part.index());
+            let proof = ty.is_some_and(|&ty| self.view.kind(ty) == Kind::Proof);
+            parts.push(if proof {
+                self.value(part)?
+            } else if self.is_place_group(part) {
+                self.place_group(part, m)?
+            } else {
+                self.lent_place(part)?
+            });
+        }
         let kind = t::ExprKind::PlaceTuple {
             mode: mode(m),
-            places,
+            parts,
             merged,
         };
+        let ty = self.value_type(a, &kind)?;
         Ok(self.node_expr(a, ty, kind))
     }
 
@@ -3873,6 +4414,20 @@ impl<'a> Emit<'a> {
                 }
             }
         }
+        // Like a refutable let, a pattern binding only Copy parts
+        // leaves its source place whole. Moving an opaque linear owner
+        // to a temporary here would lose its Discard obligation.
+        if !self.moves
+            && let Some(value) = &mut init
+            && let t::ExprKind::Use {
+                mode: t::UseMode::Move,
+                place,
+            } = &value.kind
+            && let t::ExprKind::Local(id) = place.kind
+            && self.locals[id.0 as usize].opaque_linear
+        {
+            *value = (**place).clone();
+        }
         self.moves = outer;
         Ok((pat, init))
     }
@@ -3980,6 +4535,24 @@ impl<'a> Emit<'a> {
                 };
                 let arity = self.view.list(l).len();
                 t::PatKind::Tuple(self.with_rest(p, &subs(p), arity, &[])?)
+            }
+            // `Any::<S..>(p)`: a trait value taken apart
+            K::TupleStructPat if matches!(self.view.kind(ty), Kind::Any(..)) => {
+                let [sub] = subs(p)[..] else {
+                    return unsupported(p, "a trait value pattern with other than one part");
+                };
+                let params = self
+                    .body
+                    .opened
+                    .iter()
+                    .zip(&self.opened)
+                    .filter(|(o, _)| o.pattern == p.index())
+                    .map(|(_, name)| name.clone())
+                    .collect();
+                t::PatKind::Any {
+                    params,
+                    sub: Box::new(self.pattern(sub)?),
+                }
             }
             K::TupleStructPat
                 if matches!(self.variant_def(p), Some(Def::Item(id))
@@ -4121,7 +4694,7 @@ impl<'a> Emit<'a> {
         let Some(local) = self.body.locals.get(&name.index()).copied() else {
             return unsupported(name, "a binding the compiler could not type");
         };
-        if local.mode == Mode::Val && !self.is_copy(local.ty) {
+        if local.mode == Mode::Val && !self.is_copy(self.source_type(name.index(), local.ty)) {
             self.moves = true;
         }
         let id = self.declare(name, name.text(self.text), ty, local.mutable);
@@ -4766,7 +5339,7 @@ impl<'a> Emit<'a> {
             return Ok(e);
         }
         let ty = self.body.exprs.get(&n.index()).copied();
-        let copy = ty.is_some_and(|ty| self.is_copy(ty));
+        let copy = ty.is_some_and(|ty| self.is_copy(self.source_type(n.index(), ty)));
         Ok(t::Expr {
             node: e.node,
             ty: e.ty,
@@ -5023,7 +5596,7 @@ impl<'a> Emit<'a> {
             .body
             .exprs
             .get(&n.index())
-            .is_some_and(|&ty| self.is_copy(ty));
+            .is_some_and(|&ty| self.is_copy(self.source_type(n.index(), ty)));
         Ok(t::ExprKind::FreshField {
             mode: if copy {
                 t::UseMode::Copy
@@ -7110,6 +7683,7 @@ impl<'a> Emit<'a> {
                         let name = decl.name.clone();
                         let fresh = t::LocalId(self.locals.len() as u32);
                         self.locals.push(t::LocalDecl {
+                            opaque_linear: false,
                             name,
                             ty,
                             mutable: false,
@@ -7168,6 +7742,12 @@ impl<'a> Emit<'a> {
                 return Err(Unsupported::new(
                     p.node.0,
                     "a named arm with a slice pattern",
+                ));
+            }
+            t::PatKind::Any { .. } => {
+                return Err(Unsupported::new(
+                    p.node.0,
+                    "a named arm with a trait value pattern",
                 ));
             }
         };
@@ -7631,6 +8211,7 @@ impl<'a> Emit<'a> {
         let init = self.value(o)?;
         let local = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
+            opaque_linear: false,
             name: "$chain".to_string(),
             ty: ty_id,
             mutable: false,
@@ -7780,6 +8361,7 @@ impl<'a> Emit<'a> {
         let node = t::NodeId(value.index());
         let local = t::LocalId(self.locals.len() as u32);
         self.locals.push(t::LocalDecl {
+            opaque_linear: false,
             name: "$rhs".to_string(),
             ty: rhs.ty,
             mutable: false,
@@ -7903,6 +8485,31 @@ impl<'a> Emit<'a> {
     }
 
     fn call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        // `Any<..>(e)`: a trait value built (`gen.any.construct`)
+        if let Ok(i) = self
+            .body
+            .constructions
+            .binary_search_by_key(&n.index(), |c| c.node)
+        {
+            let c = &self.body.constructions[i];
+            let witnesses = self.ty_list(n, &c.witnesses)?;
+            let [value] = n
+                .child(K::Args)
+                .map(|l| l.children().filter(|c| !c.is_token()).collect::<Vec<_>>())
+                .unwrap_or_default()[..]
+            else {
+                return unsupported(n, "a trait value built from other than one value");
+            };
+            return Ok(t::ExprKind::AnyMk {
+                witnesses,
+                impls: c
+                    .impls
+                    .iter()
+                    .map(|i| self.impl_ref(n, i))
+                    .collect::<R<_>>()?,
+                value: Box::new(self.value(value)?),
+            });
+        }
         if let Some(f) = n.children().find(|c| !c.is_token())
             && f.kind() == K::PathExpr
             && let Some(Def::Item(id)) = self.variant_def(f)

@@ -608,6 +608,12 @@ impl Tm {
         self.mapped(d, f).unwrap_or_else(|| self.clone())
     }
 
+    /// `self` with each subterm for which `f` gives another replaced by that
+    /// one; none where `f` changes nothing.
+    pub fn changed(&self, f: &mut dyn FnMut(&Tm) -> Part) -> Option<Tm> {
+        self.mapped(0, &mut |t, _| f(t))
+    }
+
     /// [`Self::map`], where it changes anything.
     fn mapped(&self, d: u32, f: &mut dyn FnMut(&Tm, u32) -> Part) -> Option<Tm> {
         if let Part::Is(t) = f(self, d) {
@@ -666,7 +672,12 @@ impl Tm {
                 let shape = s.mapped(d, f);
                 let scrutinee = pair([(t, d), (r, d)], f);
                 let new = mapped_all(arms, d, f);
-                if shape.is_none() && scrutinee.is_none() && new.is_none() {
+                // its level is a sort among its parts, as in the store
+                let level = match f(&Tm::Sort { u: u.clone() }, d) {
+                    Part::Is(Some(Tm::Sort { u })) => Some(u),
+                    _ => None,
+                };
+                if shape.is_none() && scrutinee.is_none() && new.is_none() && level.is_none() {
                     return None;
                 }
                 let [t, r] = scrutinee.unwrap_or_else(|| [t.clone(), r.clone()]);
@@ -674,7 +685,7 @@ impl Tm {
                     s: shape.map_or_else(|| s.clone(), Arc::new),
                     t,
                     r,
-                    u: *u,
+                    u: level.unwrap_or_else(|| u.clone()),
                     arms: new.unwrap_or_else(|| arms.clone()),
                 })
             }

@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\n\nfn both(f: |u32| -> bool) -> bool { f(1) && f(2) }\nfn change<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) { true }\n\nfn changed<k: Lifetime>(r: Ref<k, u32>) -> bool needs(&mut Alive<k>) {\n    both([r, &mut Alive<k>] |x| change(r))\n}\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
   }
 }

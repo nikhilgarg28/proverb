@@ -805,11 +805,23 @@ impl<'w> R<'w> {
         is_any_builtin(self.canonical(def))
     }
 
-    /// The one type argument of `Any`: `<|S: B, ..| -> Body>`
+    fn invalid_trait_value_argument(&mut self, head: &str, span: Span, what: &str) {
+        self.error(
+            Diagnostic::new(
+                codes::TRAIT_VALUE_FORM,
+                format!("`{head}` is written `{head}<|S: B| -> Body>`"),
+                span,
+                what,
+            )
+            .help("name each hidden type with its bounds between the bars, then give the body after `->`"),
+        );
+    }
+
+    /// The one type argument of `Any` or `Some`: `<|S: B, ..| -> Body>`
     /// (`syntax.any.type`). Its names are hidden types, or logical values
     /// when a bound is a logical type, in scope in every bound and in the
     /// body.
-    fn any_argument(&mut self, n: Node<'w>) {
+    fn any_argument(&mut self, n: Node<'w>, head: &str) {
         let args: Vec<Node<'w>> = n.children().filter(|c| !c.is_token()).collect();
         let form = match args.as_slice() {
             [c] if c.kind() == Kind::ClosureType => *c,
@@ -821,15 +833,7 @@ impl<'w> R<'w> {
                 } else {
                     "not hidden types and a body"
                 };
-                self.error(
-                    Diagnostic::new(
-                        codes::TRAIT_VALUE_FORM,
-                        "`Any` is written `Any<|S: B| -> Body>`",
-                        n.span(),
-                        what,
-                    )
-                    .help("name each hidden type with its bounds between the bars, then give the body after `->`"),
-                );
+                self.invalid_trait_value_argument(head, n.span(), what);
                 self.arguments_in(n, &[]);
                 return;
             }
@@ -841,7 +845,7 @@ impl<'w> R<'w> {
         if params.is_empty() {
             self.error(Diagnostic::new(
                 codes::TRAIT_VALUE_FORM,
-                "`Any` names at least one hidden type",
+                format!("`{head}` names at least one hidden type"),
                 form.span(),
                 "no hidden type between the bars",
             ));
@@ -850,11 +854,11 @@ impl<'w> R<'w> {
             self.error(
                 Diagnostic::new(
                     codes::TRAIT_VALUE_FORM,
-                    "`Any` needs a body after `->`",
+                    format!("`{head}` needs a body after `->`"),
                     form.span(),
                     "no body",
                 )
-                .help("write the type that holds the hidden types after `->`, as in `Any<|S: Show| -> Box<S, Malloc>>`"),
+                .help(format!("write the type that holds the hidden types after `->`, as in `{head}<|S: Show| -> Box<S, Malloc>>`")),
             );
         }
         let old = self.type_namespace;
@@ -1061,9 +1065,12 @@ impl<'w> R<'w> {
     }
 
     fn arguments(&mut self, n: Node<'w>, def: Def) {
-        if is_any_builtin(def) {
-            self.any_argument(n);
-            return;
+        if let Def::Builtin(i) = def {
+            let (head, module, _) = BUILTIN[i as usize];
+            if matches!((head, module), names::ANY | names::SOME) {
+                self.any_argument(n, head);
+                return;
+            }
         }
         let spaces = self.argument_namespaces(def);
         self.arguments_in(n, &spaces);
@@ -1172,13 +1179,7 @@ impl<'w> R<'w> {
                     })
                     .map(|id| Def::Item(*id))
             })
-            .or_else(|| {
-                self.w
-                    .prelude
-                    .get(name)
-                    .copied()
-                    .filter(|d| self.in_namespace(*d, ty))
-            })
+            .or_else(|| self.w.prelude_name(name, ty))
     }
 
     fn in_namespace(&self, def: Def, ty: bool) -> bool {
@@ -1200,6 +1201,39 @@ impl<'w> R<'w> {
             at: at.index(),
             def,
         });
+    }
+
+    /// An entry of a capture list: a single name is a local's if there is
+    /// one, and any other entry is a type (`fn.capture.entry`).
+    fn captured(&mut self, entry: Node<'w>) {
+        // what `mut` changes has a name
+        let changed = (entry.child(Kind::Mut)).filter(|_| entry.child(Kind::Amp).is_none());
+        if let Some(name) = entry.captured_name() {
+            let local = |r: &Self| {
+                let found = r.lexical_lookup(r.text(name), false);
+                matches!(found, Lookup::Found(Def::Local(_)))
+            };
+            if changed.is_some() || name.kind() == Kind::SelfLower || local(self) {
+                let def = self.lookup(name);
+                self.used(name, def);
+                return;
+            }
+        }
+        let Some(ty) = entry.children().find(|c| c.kind().is_type_node()) else {
+            return;
+        };
+        if let Some(mode) = changed {
+            self.error(
+                Diagnostic::new(
+                    codes::UNRESOLVED,
+                    "`mut` before a type in a capture list",
+                    mode.span(),
+                    "only a local can be captured with `mut`",
+                )
+                .help("write `&mut` to borrow a value of this type exclusively"),
+            );
+        }
+        self.walk(ty);
     }
 
     fn source_of(&self, item: &'w Item) -> Source<'w> {
@@ -1668,10 +1702,7 @@ impl<'w> R<'w> {
             return Some(Def::Builtin(i as u16));
         }
         self.w
-            .prelude
-            .get(text)
-            .copied()
-            .filter(|d| self.in_namespace(*d, self.type_namespace))
+            .prelude_name(text, self.type_namespace)
             // A module alone is diagnosed as such; it never becomes a value.
             .or_else(|| {
                 self.imports
@@ -3412,6 +3443,26 @@ impl<'w> R<'w> {
     }
 
     fn path_type(&mut self, n: Node<'w>) -> Def {
+        let def = self.resolve_segments(n);
+        // A bare constructor in an expression infers the type from its
+        // target. In a type the binder list is mandatory (syntax.any.type).
+        if self.type_namespace
+            && n.kind() == Kind::PathType
+            && let Def::Builtin(i) = def
+        {
+            let (head, module, _) = BUILTIN[i as usize];
+            if matches!((head, module), names::ANY | names::SOME)
+                && let Some(seg) = n.children().filter(|c| c.kind() == Kind::PathSeg).last()
+                && seg.child(Kind::GenericArgs).is_none()
+                && n.child(Kind::GenericArgs).is_none()
+            {
+                self.invalid_trait_value_argument(self.text(seg), seg.span(), "no type argument");
+            }
+        }
+        def
+    }
+
+    fn resolve_segments(&mut self, n: Node<'w>) -> Def {
         // Most paths are one name with nothing else to resolve in it.
         if let Some(segment) = n.only_child()
             && segment.kind() == Kind::PathSeg
@@ -4289,13 +4340,7 @@ impl<'w> R<'w> {
                         Kind::CaptureList => {
                             // Capture names refer to the environment before parameters bind.
                             for entry in c.children().filter(|e| e.kind() == Kind::Capture) {
-                                if let Some(name) = entry
-                                    .child(Kind::Ident)
-                                    .or_else(|| entry.child(Kind::SelfLower))
-                                {
-                                    let def = self.lookup(name);
-                                    self.used(name, def);
-                                }
+                                self.captured(entry);
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),

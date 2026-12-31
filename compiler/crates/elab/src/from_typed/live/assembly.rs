@@ -1171,7 +1171,7 @@ impl Snapshot {
         // case analysis when its recursor has more motives.
         let written = |ty: &String| {
             let defined = |name: &String| admission.has(name) && !old.contains(name);
-            defined(&sizes::by_name(ty)) || defined(&Eliminator::Cases.constant(ty, &[], 0).0)
+            defined(&sizes::by_name(ty)) || defined(&Eliminator::Cases.name(ty, true))
         };
         if old.iter().any(written) || now.inductives.iter().any(has_cases) {
             return None;
