@@ -1,0 +1,51 @@
+//~ exit 42
+// Each pair of types below looks the same at run time: a pointer to a type
+// without a value is one address, and a trait value doesn't keep what its
+// bounds say. The implementation is still that of the type written.
+use std::marker::Phantom;
+
+#[derive(Phantom)]
+struct A {}
+#[derive(Phantom)]
+struct B {}
+struct W<T> { x: T }
+trait Src { type Out; fn m(&self) -> u32; }
+
+trait Id { fn id() -> u32; }
+impl Id for Ptr<A> { fn id() -> u32 { 1 } }
+impl Id for Ptr<B> { fn id() -> u32 { 2 } }
+impl Id for Ptr<()> { fn id() -> u32 { 3 } }
+impl Id for Ptr<Snap<u8>> { fn id() -> u32 { 4 } }
+impl Id for Ptr<Snap<u16>> { fn id() -> u32 { 5 } }
+impl Id for W<Ptr<A>> { fn id() -> u32 { 1 } }
+impl Id for W<Ptr<B>> { fn id() -> u32 { 2 } }
+impl Id for Option<Ptr<A>> { fn id() -> u32 { 1 } }
+impl Id for Option<Ptr<B>> { fn id() -> u32 { 2 } }
+impl Id for Ptr<[Ptr<A>]> { fn id() -> u32 { 1 } }
+impl Id for Ptr<[Ptr<B>]> { fn id() -> u32 { 2 } }
+impl Id for Static<Ptr<A>> { fn id() -> u32 { 1 } }
+impl Id for Static<Ptr<B>> { fn id() -> u32 { 2 } }
+impl Id for fn(Ptr<A>) -> u8 { fn id() -> u32 { 1 } }
+impl Id for fn(Ptr<B>) -> u8 { fn id() -> u32 { 2 } }
+impl Id for extern fn(u8) -> Ptr<A> { fn id() -> u32 { 1 } }
+impl Id for extern fn(u8) -> Ptr<B> { fn id() -> u32 { 2 } }
+impl Id for Ptr<Any<|S: Src<Out = u8>| -> Ptr<S>>> { fn id() -> u32 { 1 } }
+impl Id for Ptr<Any<|S: Src<Out = u16>| -> Ptr<S>>> { fn id() -> u32 { 2 } }
+
+fn get<C: Id>() -> u32 { C::id() }
+
+fn is<C: Id>(n: u32) -> bool { get<C>() == n }
+
+fn main() -> u32 {
+    if !(is<Ptr<A>>(1) && is<Ptr<B>>(2) && is<Ptr<()>>(3)) { return 1; }
+    if !(is<Ptr<Snap<u8>>>(4) && is<Ptr<Snap<u16>>>(5)) { return 2; }
+    if !(is<W<Ptr<A>>>(1) && is<W<Ptr<B>>>(2)) { return 3; }
+    if !(is<Option<Ptr<A>>>(1) && is<Option<Ptr<B>>>(2)) { return 4; }
+    if !(is<Ptr<[Ptr<A>]>>(1) && is<Ptr<[Ptr<B>]>>(2)) { return 5; }
+    if !(is<Static<Ptr<A>>>(1) && is<Static<Ptr<B>>>(2)) { return 6; }
+    if !(is<fn(Ptr<A>) -> u8>(1) && is<fn(Ptr<B>) -> u8>(2)) { return 7; }
+    if !(is<extern fn(u8) -> Ptr<A>>(1) && is<extern fn(u8) -> Ptr<B>>(2)) { return 8; }
+    if !(is<Ptr<Any<|S: Src<Out = u8>| -> Ptr<S>>>>(1)
+        && is<Ptr<Any<|S: Src<Out = u16>| -> Ptr<S>>>>(2)) { return 9; }
+    42
+}
