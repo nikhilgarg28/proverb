@@ -22,10 +22,10 @@ content may be, and the other three always.
 
 r[cell.right]
 `Right<i, T>` is a sealed `Phantom` permission for the cell with the id `i`. It isn't `Copy`, may be
-dropped, and has `Send` where `T` has. `value` is the snapshot of the cell's content, and there is
-never more than one right to an id. For a cell `c` with `c.id() === i`, `c.get(&r)` is the content
-as a place lent with `&`, and `c.get_mut(&mut r)` one lent with `&mut`. Either keeps both `c` and `r` borrowed. When
-the second borrow ends, `value` is the snapshot of what is then in the cell.
+dropped, and has `Send` where `T` has. `value` is the snapshot of the cell's content, and there is never
+more than one right to an id. For a cell `c` with `c.id() === i`, `c.get(&r)` is the content as a place
+lent with `&`, and `c.get_mut(&mut r)` one lent with `&mut`. Either keeps both `c` and `r` borrowed.
+When the second borrow ends, `value` is the snapshot of what is then in the cell.
 
 r[cell.right.shared]
 A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
@@ -90,26 +90,24 @@ declaration allows (`foreign.borrow`). A declaration that takes `&mut` of a type
 lists no right to it is an error, unless the cell is part of an `Atomic`.
 
 r[std.cell.atomic]
-`Atomic<T>` holds a `T` in place, aligned to its size. `T: Atom` holds of the integer types and `bool`, of
-`Ptr<U>`, `Ref<k, U>` and `Static<U>`, of an `Option` of one of these three, and of a struct with
-one field of such a type whose other fields have no bytes. It is an error to use it on a target without an atomic step of
-that size. `load` needs `T: Copy`, and `store` a `T` that may be dropped without any permission. If `T` is not an integer type
-or `bool`, what is loaded needs an order that acquires, and what is stored one that releases.
-`compare_exchange` exists for the integer types, `bool` and `Ptr<U>`. It compares bytes, and gives
-`expected` itself back when they are equal, so nothing is claimed of the value that lay there.
+`Atomic<T>` holds a `T` in place, aligned to its size. `T: Atom` holds of the integer types and `bool`,
+of `Ptr<U>`, `Ref<k, U>` and `Static<U>`, of an `Option` of one of these three, and of a struct with one
+field of such a type whose other fields have no bytes. It is an error to use it on a target without an
+atomic step of that size. `load` needs `T: Copy`, and `store` a `T` that may be dropped without any
+permission. If `T` is not an integer type or `bool`, what is loaded needs an order that acquires, and
+what is stored one that releases. `compare_exchange` exists for the integer types, `bool` and `Ptr<U>`.
+It compares bytes, and gives `expected` itself back when they are equal, so nothing is claimed of the
+value that lay there.
 
 r[std.cell.local]
 `Cell<T>` holds a `T` in place and lacks `Send`. `get`, for a `Copy` type, `set`, `replace`, `take` and
 `swap` need only `&self` and no permission. None of them gives a borrow of the content. `set` needs a
 `T` that may be dropped without any permission, and drops the old value after the new one is in place.
 
-`RefCell<T>` holds a `T` and a count in place and lacks `Send`. `borrow` and `borrow_mut` are scopes that
-give a `Ref<k, T>` and a `RefMut<k, T>`. They need `&Abort`, and abort if the value is borrowed in a
-way that excludes it. `try_borrow` and `try_borrow_mut` give an `Option`.
-
 r[std.cell.lock]
-`Mutex<T>` holds a word and a `T` in place, and `new(v)` cannot fail. The right to the `T` lies at the word
-exactly while the word says that the lock is free. What `lock` gives keeps the `Mutex` borrowed with
-`&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex` with
-`&mut` knows that nobody holds the lock, since everyone who does keeps it borrowed. After the step that frees the lock, unlocking uses only the word's address as a number, to
-wake a sleeping thread, and touches no byte of the `Mutex`.
+`Mutex<T>` holds a word and a `T` in place, and `new(v)` cannot fail. The right to the `T` lies at the
+word exactly while the word says that the lock is free. What `lock` gives keeps the `Mutex` borrowed
+with `&`. `into_inner(self)` needs no right. `get_mut(&mut self)` is trusted: whoever has the `Mutex`
+with `&mut` knows that nobody holds the lock, since everyone who does keeps it borrowed. After the step
+that frees the lock, unlocking uses only the word's address as a number, to wake a sleeping thread, and
+touches no byte of the `Mutex`.

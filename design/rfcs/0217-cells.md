@@ -16,7 +16,6 @@ On top of it std gets the types that a Rust programmer expects, stored in place 
 |---|---|---|---|
 | `PrimitiveCell<T>` | `UnsafeCell<T>` | whoever has its right | a place |
 | `Cell<T>` | the same | code on one thread | copies and swaps of the whole value |
-| `RefCell<T>` | the same | code on one thread | references, counted at run time |
 | `LocalMutex<T>` | none | the fibers of one thread | a reference inside a block, nothing counted |
 | `Atomic<T>` | `AtomicU64`, `AtomicPtr`, .. | every thread | atomic steps |
 | `Mutex<T>` | the same | every thread | a reference while the lock is held |
@@ -27,9 +26,10 @@ keeps each `Atomic` and `Mutex` in a heap block for that reason. Here `&` promis
 stays the same, and that everything a proof can say about the value stays true.
 
 **State of this draft.** It is to be read and commented on. A fresh reader has reviewed the first version, found the
-idea sound and eight places where the text was too weak or said too little. A second reading found three more. This version
-repairs them all. `RefCell` and `LocalMutex` may still become one type. Three small Lean models are proved, and a skip list with stand-ins for the trusted parts has run (see *What has been tried*). No
-`Mutex` with the new type `PrimitiveCell` has been built, but a trial of one in place has run.
+idea sound and eight places where the text was too weak or said too little. A second reading found three more. This
+version repairs them all. It has no `RefCell`, which is left for later. Three small Lean models are proved, and a skip
+list with stand-ins for the trusted parts has run (see *What has been tried*). No `Mutex` with the new type
+`PrimitiveCell` has been built, but a trial of one in place has run.
 
 ## Motivation
 
@@ -42,7 +42,8 @@ struct Node<k: Lifetime> {
 }
 ```
 
-Under RFC 0134 an `Atomic<T>` is a handle to a heap block, so each link of this struct is a block of its own. In a C test, lookups took 2.1 to 2.8 times as long that way. The same rule has other costs:
+Under RFC 0134 an `Atomic<T>` is a handle to a heap block, so each link of this struct is a block of its own. In a C
+test, lookups took 2.1 to 2.8 times as long that way. The same rule has other costs:
 
 - A struct that C or C++ shares with us often has atomics and locks as plain fields. We cannot declare its layout.
 - `Atomic::new` and `Mutex::new` can fail, need `&Heap`, and don't work where there is no heap.
@@ -126,11 +127,11 @@ A protocol says which values may be there and what lies with each of them, as a 
   looks, so it gives a copy if the deposit is `Copy` and nothing otherwise. Loading "free" from a lock's word gives no right.
 - `AtomicRight<i, P>` has `Send` only if the deposit has. Otherwise a `LocalRight` left at a word would reach another thread.
 - A deposit holds nothing that must be ended, because a cell and its claims can be dropped at any time. A lock doesn't
-  need that: the value belongs to its cell, and only the right to it, which may be dropped, lies at the word. `Arc` does need it, and
-  stays with a claim to its heap block.
+  need that: the value belongs to its cell, and only the right to it, which may be dropped, lies at the word. `Arc` does
+  need it, and stays with a claim to its heap block.
 
-Whoever has the cell and its claim to themselves, by value or with `&mut`, can turn the claim back into the `Right`. That is how
-`Atomic::get_mut` and `Cell::get_mut` work.
+Whoever has the cell and its claim to themselves, by value or with `&mut`, can turn the claim back into the `Right`.
+That is how `Atomic::get_mut` and `Cell::get_mut` work.
 
 A step with a `LocalRight` is the same as an atomic one, but made of plain instructions. Nothing else runs on the thread
 between its read and its write, since it calls no code. A `LocalRight` lacks `Send`, and so does every type that has one.
@@ -180,31 +181,15 @@ no `Sync`: a type that may be sent may also be lent to other threads. So `Cell<T
 stays on its thread. To move the value, take it out with `into_inner`. A counter or a cache in a struct that does travel is
 an `Atomic` or a `Mutex`.
 
-### `RefCell<T>` and `LocalMutex<T>`
+### `LocalMutex<T>`, and no `RefCell` yet
 
-`RefCell<T>` is a cell with a count of borrows beside it, and the right to the value lies at the count, as it does at the
-word of a lock:
+`LocalMutex<T>` stays as RFC 0150 has it, for data that the fibers of one thread share. Its block holds the fiber's
+`&mut Suspend`, so nothing in it can wait or open a second one, and nothing is counted. What changes is that it is stored
+in place. For data that a task keeps while it waits, there is `Mutex` with `acquire()`.
 
-```proverb
-using cache.borrow_mut() as mut c { c.insert(key, value); }
-using cache.borrow() as c { c.len() }
-```
-
-`borrow` and `borrow_mut` need `&Abort` and end the program when the borrow isn't possible, where Rust panics.
-`try_borrow` and `try_borrow_mut` give an `Option`. They are scopes, so the borrow always ends.
-
-RFC 0150 has `LocalMutex<T>`, which counts nothing. Its block holds the fiber's `&mut Suspend`, so nothing in it can wait or
-open a second one. The two are not the same thing:
-
-| | `RefCell<T>` | `LocalMutex<T>` |
-|---|---|---|
-| Two shared borrows at once | yes | no |
-| Waiting while it is borrowed | yes | an error when compiled |
-| Can fail at run time | yes | no |
-| Cost | a count | none |
-
-The recommendation is to have both under these names. `RefCell` is the name that Rust programmers look for, and it does what
-they expect. `LocalMutex` is the better choice where a block is enough, and its documentation and that of `RefCell` say so.
+This RFC has no `RefCell`. Rust's version counts borrows when the program runs and panics when two clash. A version that is
+checked when compiled was designed and tried, and is left for later. It needs nothing from this RFC that isn't here, so it
+can be added on its own. The design, the trials and what they showed are in [issues/refcell.md](../../issues/refcell.md).
 
 ### `Mutex<T>`
 
@@ -238,8 +223,9 @@ keeps the `Mutex` borrowed. The protocol can't know it, so `get_mut` is trusted.
 
 ### `Arc<T>`, `Rc<T>`, `Once<T>`, `Lazy<T>` and channels
 
-`Arc` and `Rc` stay as they are. Sharing a block by count is what they are for, and nobody has a `&` to the count, so it needs no
-cell. The last owner also gets something that must be ended, the block, which a cell's protocol can't keep. `Once` and `Lazy` are stored in place. A channel keeps its block.
+`Arc` and `Rc` stay as they are. Sharing a block by count is what they are for, and nobody has a `&` to the count, so it
+needs no cell. The last owner also gets something that must be ended, the block, which a cell's protocol can't keep.
+`Once` and `Lazy` are stored in place. A channel keeps its block.
 
 ### Statics
 
@@ -266,9 +252,9 @@ different `Atomic`s are never equal to a proof, and a contract about a content h
 
 ### What changes elsewhere
 
-A type *holds a cell* if it is a `PrimitiveCell`, or a part of it holds one: a field, a payload, a component or an element.
-What a pointer, a `Ref`, a `Box` or a `Vec` leads to is not a part. Nobody can tell this of the hidden type of a trait value, so
-it counts as holding one. A call through `&Any<..>` then loses what LLVM gains from `readonly`.
+A type *holds a cell* if it is a `PrimitiveCell`, or a part of it holds one: a field, a payload, a component or an
+element. What a pointer, a `Ref`, a `Box` or a `Vec` leads to is not a part. Nobody can tell this of the hidden type of
+a trait value, so it counts as holding one. A call through `&Any<..>` then loses what LLVM gains from `readonly`.
 
 | Where | Today | With this RFC |
 |---|---|---|
@@ -288,7 +274,7 @@ it counts as holding one. A call through `&Any<..>` then loses what LLVM gains f
 | `static.shared` (0134) | A static is a handle to its storage | A static is the value |
 | `std.sync.own` (0134) | `Mutex` and `Atomic` take memory, and may fail | They are stored in place |
 | `types.owner` (0134) | `Mutex<T>` is an *open* claim to a `T` | A part inside a cell is *open*. The check for circles stays |
-| `fiber.local` (0150) | `LocalMutex` is made with a claim to memory | It is made with a cell |
+| `fiber.local` (0150) | `LocalMutex` is made with a claim to memory | It is made with a cell. Its use stays the same |
 | `layout.spare` (0212) | A struct has the spare values of a field | A cell has none. Otherwise the tag of an `Option` around it could change behind `&` |
 | Constants (0138), literal types | | A type that holds a cell can't be the type of a constant or a const parameter |
 | Transmute and byte views (0111, not accepted yet) | | A type that holds a cell has none of the byte classes, by value, with `&` or with `&mut` |
@@ -338,10 +324,10 @@ are on paper, since nothing of this is built.
 | Diagnostics | "`Stats` holds a cell, in `hits`, so it can't be `Copy`" |
 | Trust model and Lean model | See below |
 
-**Trusted by this RFC:** the operations of `PrimitiveCell`; that a new cell's id is new; the atomic steps, as today; the swap of
-two `Cell`s; `Mutex::get_mut`; and that
-a step with a `LocalRight` is not interrupted by other code of the thread that has the same cell. A signal handler could
-interrupt it, but reaches a cell only through a static, and what a static holds has `Send`.
+**Trusted by this RFC:** the operations of `PrimitiveCell`; that a new cell's id is new; the atomic steps, as today; the
+swap of two `Cell`s; `Mutex::get_mut`; and that a step with a `LocalRight` is not interrupted by other code of the thread that has
+the same cell. A signal handler could interrupt it, but reaches a cell only through a static, and what a static holds
+has `Send`.
 
 **No longer trusted or proved:** the block of each `Atomic` and `Mutex`, its size, alignment and end.
 
@@ -358,14 +344,15 @@ interrupt it, but reaches a cell only through a static, and what a static holds 
   loads in some places, which this RFC refuses.
 - A `Mutex` with its word and its value inside the struct ran correctly on the three backends: moved between two uses,
   lent twice at once, and locked by four threads. It reuses the proofs of the present lock, with stand-ins for the
-  cells' id and first rights. With LLVM, 50 million locks took 0.72 s against 0.68 s for the one in a heap block, and four threads with 2
-  million each 0.36 s against 0.30 s. Each is one run on a busy machine, so they show no more than that neither is far off.
+  cells' id and first rights. With LLVM, 50 million locks took 0.72 s against 0.68 s for the one in a heap block, and
+  four threads with 2 million each 0.36 s against 0.30 s. Each is one run on a busy machine, so they show no more than
+  that neither is far off.
 - The same `Mutex` compiled with `readonly` on its `&`, as for other types, gave a wrong result in a release build: a
   function that read through one `&`, wrote through another and read again got the old value.
 - In that trial, `Copy` for a struct with the `Mutex` in it, `==` on it, and a constant of its type were refused.
 
-Not tried: transmute and byte views, which have no accepted rule yet, spare values, and proofs that may look inside the struct.
-Those still see a value that changes, since the trial has no type whose snapshot is an id.
+Not tried: transmute and byte views, which have no accepted rule yet, spare values, and proofs that may look inside the
+struct. Those still see a value that changes, since the trial has no type whose snapshot is an id.
 
 These are models of the rules, not proofs about the compiler, and they don't cover the C++ memory model's weak orders.
 
@@ -389,18 +376,19 @@ These are models of the rules, not proofs about the compiler, and they don't cov
   one (`Freeze`), turns off `readonly`, `noalias` and spare values for them, and refuses them in some constants.
 - **Verus:** `PCell<T>` with a separate `PointsTo` permission that names the cell's id. It is the closest relative of
   `PrimitiveCell`. Its atomics keep a permission by an invariant, as our protocols do.
-- **GhostCell** (Yanovski and others, 2021): one token without bytes for a group of cells, by a type parameter.
+- **GhostCell** (Yanovski and others, 2021) and the crate `qcell`: one token without bytes for a group of cells. It is the
+  model for the `RefCell` that is left for later.
 - **RustBelt** (Jung and others, 2018): proves types with interior mutability sound by giving each its own rule for sharing.
 
 ## Unresolved questions
 
 Open choices, with recommendations, in [issues/cells.md](../../issues/cells.md):
 
-1. `RefCell` and `LocalMutex`: both (recommended), or one of them?
-2. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
-3. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
+1. `Cell<T>` lacks `Send` and needs no permission (recommended), or names its thread?
+2. Refuse a `Relaxed` load of a link (recommended), or give a weaker value that can only be compared?
 
-Before this RFC can be accepted: tests for transmute and spare values, and a last look by the reviewer.
+Before this RFC can be accepted: these two choices, tests for transmute and spare values, and a reading of the whole text by the
+reviewer.
 
 Then the build: the cell and its rights in the Lean model, the core and the backends; `Atomic` and `Cell`; `Mutex` in its new
 form, before the present one is merged; statics; the rest.

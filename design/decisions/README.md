@@ -336,6 +336,7 @@ when it is out of date.
 | [Built-in integer range `for` retired; always std `Range` iterator (RFC 0041)](range-for-via-std-range.md) | 2026-12-09 18:44Z | ch41 | D30 |
 | [Lending sugar applies only to method receivers and general scope access syntax is deferred](receiver-lending.md) | 2026-12-20 | ops.deref.dot, fn.method.receiver | — |
 | [PROVISIONAL (agent): `&R` logic parameter = snapshot only (coordinator, under delegation)](ref-logic-parameter-is-snapshot.md) | 2026-12-16 02:11Z | ch05 | D104 |
+| [`RefCell` is not added for now, and `Cell<T>` is used as in Rust and has no borrow methods](refcell-is-left-for-later.md) | 2026-12-31 06:50Z | `std.cell.local` (proposed) | — |
 | [Nikhil: `RefMut<k, T>` has a model: the model of its referent when it was made (a logical field, like `Ref`'s `captured`), so `LendingMut`'s `entered` says the reference began as the lent place](refmut-keeps-its-starting-model.md) | 2026-12-19 06:33Z | ch10 `life.lend`, `life.shared-model`; `std::lifetime::RefMut`, `begin_mutable`, `LendingMut::entered` | — |
 | [Decision 7: reject unreachable statements everywhere (P0255, `ops.reachable`)](reject-unreachable-statements.md) | 2026-12-15 19:05Z | ch06 | D87 |
 | [A `Relaxed` load never sees a write that comes later, at the price of a branch after it on ARM](relaxed-loads-see-no-later-write.md) | 2026-12-26 09:58Z | `mach.thread`, `asm.instr.atomic` | — |
