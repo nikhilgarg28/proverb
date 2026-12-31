@@ -107,6 +107,8 @@ structure BSt where
   unsupported : Option String := none
   /-- checking logical code: a proposition, a quantifier, a proof -/
   logic : Bool := false
+  /-- The last `model!(x)` of a declared model, and the type of `x`. -/
+  modelOperand : Option (Nat × Ty) := none
   /-- integer literals of logical code, `Nat`s unless fixed (`Int`s if
   negative) -/
   logicLiterals : Array (Ty × Bool) := #[]
@@ -848,6 +850,19 @@ def ownModel (found e : Ty) : B Bool := do
   | .assoc key _ [r] => if (← read).w.lang.get? "model" == some key then unify found r else return false
   | _ => return false
 
+/-- Whether `e` is written as a name: a place, or `model!` or `final!` of
+one. -/
+partial def writtenName (e : Nat) : B Bool := do
+  let f ← file
+  match f.kind e with
+  | "PathExpr" | "ModelExpr" | "FinalExpr" => return true
+  | "FieldExpr" | "IndexExpr" | "DerefExpr" | "ParenExpr" | "WithPerms" | "ByExpr" =>
+    if (← get).steps.contains e then return true
+    match (f.nodes e)[0]? with
+    | some i => writtenName i
+    | none => return false
+  | _ => return false
+
 /-- A handle in logical code is the value that it leads to, whose address is
 not seen (`types.static`). -/
 def inLogic (t : Ty) : B Ty := do
@@ -886,7 +901,15 @@ partial def expect (n : Nat) (found : Ty) (exp : Option Ty) : B Unit := do
   if logic && (← intAtNat found e) && (← read).w.lang.contains "int.to_nat" then return
   if (← unify found e) then return
   if (← ownModel found e) then return
-  if logic && (← standsFor found e) then return
+  if logic && (← standsFor found e) then
+    -- what is written decides what is captured: a plain name is the model,
+    -- also where a snapshot is expected (`logic.capture.written`)
+    if let .snap _ := ← shallow e then
+      let plain := match ← shallow found with
+        | .snap _ | .var _ | .error | .unknown => false
+        | _ => true
+      if plain && (← writtenName n) then report "P0200" n
+    return
   report "P0200" n
 
 /-- Check logical code. -/
@@ -2752,6 +2775,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let .adt .. := ← shallow t then
       if ← modelPending t then
         if let some model := (← read).w.lang.get? "model" then
+          modify fun st => {st with modelOperand := some (n, t)}
           carrier ← resolvedType (.assoc model "M" [t])
     expect n carrier exp
     return carrier
@@ -6328,6 +6352,18 @@ partial def changedReceiver (n recv : Nat) : B Unit := do
       return
   changeable recv recv
 
+/-- The type of `x` where `recv` is `model!(x)` of a declared model. -/
+partial def modelOperandOf (recv : Nat) : B (Option Ty) := do
+  let f ← file
+  if f.kind recv == "ParenExpr" then
+    match f.nodes recv with
+    | #[inner] => return ← modelOperandOf inner
+    | _ => return none
+  if !(← get).logic then return none
+  match (← get).modelOperand with
+  | some (at_, t) => return if at_ == recv then some t else none
+  | none => return none
+
 /-- `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else a
 method whose receiver is written with that type, else the method of what `x`
 leads to. -/
@@ -6335,6 +6371,8 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
   let rt ← expr recv none
+  -- `model!(x).m` is looked up as `x.m` is (`logic.method.lookup`)
+  let rt := (← modelOperandOf recv).getD rt
   let rt ← zonk (← resolvedType rt)
   let name := ((f.children n).find? (fun c => f.kind c == "Ident")).map f.text |>.getD ""
   if (← get).logic || (← hasMethod rt name) then return ← methodOn n recv rt name exp
@@ -6356,6 +6394,37 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
     return .error
   | _ => methodOn n recv rt name exp
 
+/-- Whether `t` declares a logic method `name` whose receiver takes a plain
+name: `self` or `self: ModelOf<Self>`. -/
+partial def hasPlainLogicMethod (t : Ty) (name : String) : B Bool := do
+  let w := (← read).w
+  let among := match ← shallow t with
+    | .adt key _ => ((w.methods[key]?).getD #[]) ++ ((w.ifaceMethods[key]?).getD #[])
+    | .int integer => ((w.intMethods[integer]?).getD #[]) ++ ((w.intIfaceMethods[integer]?).getD #[])
+    | _ => #[]
+  return among.any fun i =>
+    let sig := w.fns[i]!
+    let takesSnapshot := match sig.writtenReceiver with
+      | some (.snap _) => true
+      | _ => false
+    sig.name == name && sig.logic && sig.receiver.isSome && !takesSnapshot
+
+/-- The model of `t` where a call in logical code finds `name` there and not
+on `t` itself; `t` otherwise. A run-time method is no candidate. -/
+partial def modelWithMethod (t : Ty) (name : String) : B Ty := do
+  -- what the compiler gives a sequence or a float stays theirs
+  let builtin := match ← shallow t with
+    | .array .. | .slice _ | .str => name == "len" || name == "update" || name == "splice"
+    | .float _ => name == "to_bits"
+    | _ => false
+  if builtin || (← hasPlainLogicMethod t name) then return t
+  let w := (← read).w
+  let some model := w.lang.get? "model" | return t
+  let some m := modelMember w model | return t
+  let projected ← resolvedType (.assoc model m [t])
+  if projected != t && (← hasPlainLogicMethod projected name) then return projected
+  return t
+
 /-- `x.m(..)` with `m` a method of the type `rt`, that of `x` or of what it
 leads to. -/
 partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) : B Ty := do
@@ -6365,17 +6434,40 @@ partial def methodOn (n recv : Nat) (rt : Ty) (name : String) (exp : Option Ty) 
   -- receiver is itself a snapshot. Never unwrap it as a runtime owner.
   if (← get).logic then
     if let .snap owner := rt then
-      if let .adt key _ := owner then
-        let own := (w.methods[key]?).getD #[]
-        let choices ← concreteMembers owner name own #[]
-        if let #[(i,none)] := choices then
+      -- on a type parameter, the method of a bound that takes a snapshot
+      if owner matches .param _ | .assoc .. then
+        let candidates ← boundMembers owner name
+        if candidates.size == 1 then
+          let (i,bound) := candidates[0]!
           let sig := w.fns[i]!
           if sig.logic && sig.receiver.isSome then
             if let some (.snap _) := sig.writtenReceiver then
-              return ← concreteCall n recv rt (i,none) exp
+              return ← selectedCall n recv rt rt {member := i, bound := some bound} exp
+      -- a nominal type's methods, or a primitive type's, its own and those
+      -- of traits
+      let among : Option (Array Nat × Array Nat) := match owner with
+        | .adt key _ => some ((w.methods[key]?).getD #[], #[])
+        | .int integer => some ((w.intMethods[integer]?).getD #[], (w.intIfaceMethods[integer]?).getD #[])
+        | _ => none
+      let declared := match among with
+        | some (own, legacy) => match owner with
+          | .adt .. => true
+          | _ => (own ++ legacy).any fun i => w.fns[i]!.name == name
+        | none => false
+      if declared then
+        let (own, legacy) := among.getD (#[], #[])
+        let choices ← concreteMembers owner name own legacy
+        if let #[(i,o)] := choices then
+          let sig := w.fns[i]!
+          if sig.logic && sig.receiver.isSome then
+            if let some (.snap _) := sig.writtenReceiver then
+              return ← concreteCall n recv rt (i,o) exp
         unknownArgs n
         report (if choices.size > 1 then "P0219" else "P0203") ((f.child n "Ident").getD n)
         return .error
+  -- the model's method, where the value's type has no logic method that
+  -- takes what is written (`logic.method.lookup`)
+  let rt ← if (← get).logic then modelWithMethod rt name else pure rt
   let hasLength := match ← shallow rt with
     | .array .. | .slice _ | .str => true
     | _ => false
@@ -8540,7 +8632,7 @@ def checkProp (w : World) (tb : Founded.Tables) (key : String) : Option (Except 
 
 def codes : List String :=
   ["P0200", "P0201", "P0202", "P0203", "P0204", "P0205", "P0206", "P0207", "P0209", "P0210", "P0211", "P0212", "P0213", "P0214",
-   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0228", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
+   "P0331", "P0332", "P0333", "P0335", "P0219", "P0220", "P0221", "P0222", "P0224", "P0226", "P0229", "P0230", "P0231", "P0232", "P0235", "P0236", "P0237", "P0239", "P0247", "P0248", "P0249", "P0250", "P0238", "P0225", "P0228", "P0323", "P0324", "P0240", "P0241", "P0242", "P0243", "P0244", "P0245", "P0246", "P0254", "P0255", "P0258", "P0263", "P0259", "P0260", "P0266", "P0269", "P0270", "P0287", "P0290", "P0293", "P0294", "P0295", "P0296", "P0297", "P0298", "P0327", "P0283", "P0288", "P0289", "P0334", "W0002", "W0003", "W0005"]
 
 /-- Whether a type mentions a parameter. -/
 partial def mentions (i : Nat) : Ty → Bool

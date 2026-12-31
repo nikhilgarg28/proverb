@@ -1,0 +1,14 @@
+//~ question: Does a fact in an `&&` about one field of an element say anything of another field?
+//~ spec: logic.hole.fact, ops.union, core.check.select
+// Only `slot` is known to be full, not `other`.
+union Slot { Empty, Full(u32) }
+struct Row { slot: Slot, other: Slot }
+
+fn field(a: &[Row; 4], i: usize) -> u32
+    needs(@(i < 4 && matches!(a[i].slot, Slot::Full(_))))
+{
+    match a[i].other {
+        Slot::Full(v) => v, //~ error[P0312]: no fact in scope proves what this needs
+        Slot::Empty => unreachable(_),
+    }
+}

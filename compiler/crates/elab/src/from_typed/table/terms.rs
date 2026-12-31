@@ -4,7 +4,7 @@ use super::{Cx, Op};
 use crate::from_typed::search::{CtorValue, case_pattern, lams, prop_of, reduce_head, variants};
 use crate::from_typed::term::{Tm, args_of, beta_head, head_const, konst, rewrite_term};
 use proverb_core::chapter13 as c;
-use proverb_core::chapter13::snaps::{Eliminator, eliminates};
+use proverb_core::chapter13::snaps::{CHECK, Eliminator, eliminates};
 use proverb_core::chapter13::terms::{ShapeId, Terms, View, instantiate, is_tm, mk, shift};
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Store, Sym};
@@ -26,8 +26,12 @@ pub(super) fn decides(head: &str) -> bool {
         )
 }
 
-/// Which argument of a call of the recursor `name` it is by cases on.
-pub(super) fn scrutinee(k: &c::kernel::Kernel<'_>, name: &str) -> Option<usize> {
+/// Which of the `count` arguments of a call of `name`, a recursor or a derived
+/// comparison's check of a value, it is by cases on.
+pub(super) fn scrutinee(k: &c::kernel::Kernel<'_>, name: &str, count: usize) -> Option<usize> {
+    if name == CHECK {
+        return count.checked_sub(1);
+    }
     let of = eliminates(name)?;
     if let Some(ind) = k.inductive(of) {
         return Some(ind.params as usize + 1 + ind.ctors.len());
@@ -37,10 +41,9 @@ pub(super) fn scrutinee(k: &c::kernel::Kernel<'_>, name: &str) -> Option<usize> 
 
 /// Where a call of `name` has its motive and arms, if it is a `match`.
 pub(super) fn arms(k: &c::kernel::Kernel<'_>, name: &str) -> std::ops::Range<usize> {
-    let Some(on) = scrutinee(k, name) else {
+    let Some((of, on)) = eliminates(name).zip(scrutinee(k, name, 0)) else {
         return 0..0;
     };
-    let of = eliminates(name).unwrap_or(name);
     let params = k.inductive(of).map_or(0, |ind| ind.params as usize);
     params + 1..on + 1
 }
@@ -59,7 +62,7 @@ pub(super) fn given(
     let at = match st.tm_view(head) {
         View::Cases { t, .. } => (t == d && args.len() == 1).then_some(None)?,
         _ => {
-            let at = scrutinee(k, mk::as_const(st, head)?)?;
+            let at = scrutinee(k, mk::as_const(st, head)?, args.len())?;
             (args.len() == at + 2 && args[at] == d).then_some(Some(at))?
         }
     };
@@ -93,7 +96,7 @@ pub(super) fn case(cx: Cx, st: &mut Store, t: Tm) -> Option<Tm> {
         return Some(mk::apps(st, arm, values.into_iter().chain(args)));
     }
     if let Some(name) = mk::as_const(st, head)
-        && let Some(at) = scrutinee(cx.k, name)
+        && let Some(at) = scrutinee(cx.k, name, args.len())
         && let Some((_, by)) = Eliminator::read(name)
         && let Some(&value) = args.get(at)
         && let Some(value) = CtorValue::written(cx.k, st, value)
@@ -185,7 +188,9 @@ impl Computes {
         ];
         match head.split_once('.') {
             Some(("Eq", _)) => Computes::No,
-            _ if eliminates(head).is_some() || head == "List.length" => Computes::ByCases,
+            _ if eliminates(head).is_some() || head == CHECK || head == "List.length" => {
+                Computes::ByCases
+            }
             Some(("PSigma", "fst" | "snd")) | Some(("Bool", "and" | "or" | "not" | "xor")) => {
                 Computes::ByCases
             }

@@ -114,7 +114,7 @@ import c "string.h" {
 
     trusted "C standard strlen: the number of bytes before the first zero; no text fills the memory"
     fn strlen(s: &CStr) -> (n: usize)
-        gives(@(n < usize::MAX), @(len(snapshots<u8>(s.bytes())) === n + 1));
+        gives(@(n < usize::MAX), @(len(snapshots<u8>(snap!(s).bytes())) === n + 1));
 }
 
 impl CStr {
@@ -126,10 +126,14 @@ impl CStr {
     // Bytes that end with their first zero, as text for C.
     #[attr(Lang { item: "c.str.from_bytes" })]
     pub trusted "C reads such bytes up to the zero, and they are lent for as long as the text is"
-    fn from_bytes(b: &[u8]) -> (s: &CStr) needs(@(c_string(b))) gives(@(s.bytes() === snap!(b)));
+    fn from_bytes(b: &[u8]) -> (s: &CStr)
+        needs(@(c_string(b)))
+        gives(@(snap!(s).bytes() === snap!(b)));
 
     // The bytes, with the zero. It counts them.
-    pub fn to_bytes(&self) -> (b: &[u8]) gives(@(c_string(b)), @(snap!(b) === self.bytes())) {
+    pub fn to_bytes(&self) -> (b: &[u8])
+        gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()))
+    {
         let n = strlen(&self);
         self.first_bytes(n + 1)
     }
@@ -137,6 +141,6 @@ impl CStr {
     #[attr(Lang { item: "c.str.first_bytes" })]
     trusted "a text is as many bytes in a row as it is long, and ends with its first zero"
     fn first_bytes(&self, n: usize) -> (b: &[u8])
-        needs(@(len(snapshots<u8>(self.bytes())) === n))
-        gives(@(c_string(b)), @(snap!(b) === self.bytes()));
+        needs(@(len(snapshots<u8>(snap!(self).bytes())) === n))
+        gives(@(c_string(b)), @(snap!(b) === snap!(self).bytes()));
 }

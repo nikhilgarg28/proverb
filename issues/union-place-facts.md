@@ -1,7 +1,8 @@
 # What a match on a union in place tells about its value
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0140 (`core.asm.select`), accepted 2026-12-25, and its build
 - **Blocks:** contracts of functions that read a union by `&`, or one that is not `Copy`
 - **Rules:** `core.check.select`, `ops.union`
 
@@ -37,3 +38,9 @@ is copied and selected by value.
 ### 2026-12-25
 Raised while building asm code (RFC 0121). A register is a `Copy` union that is
 read by value, so that work does not wait for an answer.
+
+### 2026-12-31
+RFC 0140 already took option (a) as `core.asm.select`, which Nikhil accepted
+on 2026-12-25. They confirmed the choice for slots (RFC 0216) on 2026-12-31. Both
+core checkers and the elaborator now follow it, so the function above is
+accepted.

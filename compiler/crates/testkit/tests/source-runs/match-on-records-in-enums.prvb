@@ -62,7 +62,7 @@ logic fn one_of(m: Snap<May>) -> @(m === May::No || matches!(m, May::Yes(_))) {
     }
 }
 
-fn wrap(n: Note) -> (m: May) gives(@(holds(m) === true)) {
+fn wrap(n: Note) -> (m: May) gives(@(holds(snap!(m)) === true)) {
     May::Yes(n)
 }
 
