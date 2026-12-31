@@ -40,8 +40,8 @@ pub struct Lock<T> {
     value: PrimitiveCell<T>,
     w: CellId,
     v: CellId,
-    is_w: @(word.id() === w),
-    is_v: @(value.id() === v),
+    is_w: @(snap!(word).id() === w),
+    is_v: @(snap!(value).id() === v),
     claim: AtomicRight<w, LockOf<v, T>>,
 }
 
@@ -76,7 +76,7 @@ fn added<w: CellId, v: CellId>(
     claim: &AtomicRight<w, LockOf<v, u64>>,
     n: u64,
 )
-    needs(is_w: @(word.id() === w), is_v: @(value.id() === v))
+    needs(is_w: @(snap!(word).id() === w), is_v: @(snap!(value).id() === v))
 {
     loop {
         let (old, d) # h = word.take(&claim, 1, Acquire {});
@@ -99,7 +99,7 @@ fn added_if<w: CellId, v: CellId>(
     claim: &AtomicRight<w, LockOf<v, u64>>,
     n: u64,
 )
-    needs(is_w: @(word.id() === w), is_v: @(value.id() === v))
+    needs(is_w: @(snap!(word).id() === w), is_v: @(snap!(value).id() === v))
 {
     loop {
         let (done, _old, d) # (_, h) = word.take_if(&claim, 0, 1, Acquire {}, Relaxed {});

@@ -32,7 +32,7 @@ fn a_free_word_needs_its_right<w: CellId, v: CellId>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, LockOf<v>>,
 )
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     word.leave(&claim, 0, Release {}, Lies::Away); //~ error[P0312]
 }
@@ -42,7 +42,7 @@ fn a_right_to_another_cell_is_no_deposit<w: CellId, v: CellId, o: CellId>(
     claim: &AtomicRight<w, LockOf<v>>,
     other: Right<o, u64>,
 )
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     word.leave(&claim, 0, Release {}, Lies::Here(other)); //~ error[P0200]
 }
@@ -52,7 +52,7 @@ fn nothing_is_left_with_a_relaxed_store<w: CellId, v: CellId>(
     claim: &AtomicRight<w, LockOf<v>>,
     right: Right<v, u64>,
 )
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     word.leave(&claim, 0, Relaxed {}, Lies::Here(right)); //~ error[P0312]
 }
@@ -61,7 +61,7 @@ fn nothing_is_taken_with_a_relaxed_step<w: CellId, v: CellId>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, LockOf<v>>,
 ) -> u32
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     let (old, _d) = word.take(&claim, 1, Relaxed {}); //~ error[P0312]
     old
@@ -71,7 +71,7 @@ fn a_free_word_does_not_rest_alone<w: CellId, v: CellId>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, LockOf<v>>,
 ) -> u32
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     let (old, _d) = word.take(&claim, 0, Acquire {}); //~ error[P0312]
     old
@@ -81,7 +81,7 @@ fn a_taken_lock_gives_nothing<w: CellId, v: CellId>(
     word: &PrimitiveCell<u32>,
     claim: &AtomicRight<w, LockOf<v>>,
 )
-    needs(@(word.id() === w))
+    needs(@(snap!(word).id() === w))
 {
     let (_old, d) = word.take(&claim, 1, Acquire {});
     let _right = d.unwrap(); //~ error[P0312]
