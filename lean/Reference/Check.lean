@@ -8320,6 +8320,8 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
         let some name := f.child item "Ident" | continue
         let some written := (f.nodes item).find? (fun c => isType (f.kind c)) | continue
         let (mode, ty) := modeTy w sc written
+        -- an owned entry's name is not a name of the body
+        if mode == .val && (proofAnnotation f item).isNone then continue
         modify fun st => { st with locals := st.locals.insert name { ty, mode, mutable := false, origin := .exempt } }
     if let some (m, tok) := s.receiver then
       -- the written type of `self` leads to that of the methods
