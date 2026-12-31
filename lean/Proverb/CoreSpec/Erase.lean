@@ -2951,6 +2951,7 @@ def atomicStep (op : AtomicOp) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as
   if !fits then throwE (unsupported "an atomic step that has no such order")
   let os ← (as.take (1 + op.values)).mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "an atomic step on a borrowed place")
   let p :: vs := os | throwE (unsupported "an atomic step without its place")
   let at_ ← pointee p
@@ -2997,6 +2998,7 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     return ← bareBlock P ret (.pointerCast (.read ⟨whole, []⟩) (← liftM (typeOf P bytePtr)))
   let os ← as.mapM fun
     | .value o => pure o
+    | .moved p => pure (.read p)
     | _ => throwE (unsupported "a primitive operation on a borrowed place")
   if i matches .mem .inlineBytes | .mem .inlineBlock then
     let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
@@ -3109,6 +3111,7 @@ def dynSource : Operand KTm KTy → LM Nat
 def oneArg (t : Kernel.Ty) (a : Arg KTm KTy) : LM IOperand := do
   match ← arg P .val t a with
   | [.value o] => pure o
+  | [.moved p] => pure (.read p)
   | _ => throwE (unsupported "an argument with no runtime value")
 
 /-- A pointer of type `*rt` made from the byte pointer in `l`. -/
@@ -4058,6 +4061,7 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
   let v ← if i matches some (.mem .via) | some (.mem .viaMut) | some (.mem .staticGet) then
       match as with
       | .value p :: _ => pure (IValue.use p)
+      | .moved p :: _ => pure (IValue.use (.read p))
       | _ => throwE (unsupported "via without its pointer")
     else
       pure (.call (← liftM (callee P g types evs)) as)
