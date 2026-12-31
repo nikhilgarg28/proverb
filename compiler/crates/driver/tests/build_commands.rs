@@ -7481,6 +7481,43 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_logical_parameter_equality_is_reflexive() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn f<T: Logical>(a: &T) -> @(snap!(a) === snap!(a)) { _ }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+#[test]
+fn chapter13_logical_parameter_captures_agree_in_proofs() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    w.write(
+        "main.prvb",
+        "fn captures<T: Logical>(a: &T) -> @(snap!(a) === model!(a)) {
+            prove!(snap!(a) === a);
+            _
+        }
+        fn field<T: Logical>(pair: &(T, T)) -> @(snap!(pair.0) === snap!(pair.0)) { _ }
+        fn value<T: Logical>(a: T) -> @(snap!(a) === a) { _ }",
+    );
+    success(w.run(&args));
+
+    w.write(
+        "main.prvb",
+        "fn distinct<T: Logical>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) { _ }",
+    );
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn chapter13_generic_length_proofs_distinguish_const_binders() {
     let w = Workspace::new();
     let args = ["check", "main.prvb"];
