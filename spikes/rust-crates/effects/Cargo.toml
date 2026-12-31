@@ -1,0 +1,11 @@
+[package]
+name = "rust-effects"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Finds out what the Rust functions of a bridge can do, by following their calls"
+
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true

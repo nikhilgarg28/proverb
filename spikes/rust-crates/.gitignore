@@ -5,3 +5,7 @@ target/
 */rust/src/*
 !*/rust/src/lib.rs
 Proverb.lock
+effects/target/
+!effects/known/rust/shim/
+effects/known/rust/shim/Cargo.lock
+effects/known/rust/shim/target/

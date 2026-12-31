@@ -84,6 +84,11 @@ In the bridge:
 - The C functions have a `Cargo.lock` of their own, so versions could differ
   from those of `rust/Cargo.lock`.
 
+## What a Rust function can do
+
+[effects/](effects/README.md) follows the calls of each function that the programs use
+and says which permissions it needs: 63 of 65 are fully answered.
+
 ## Run it
 
 ```sh
