@@ -144,8 +144,8 @@ pub fn is_match(re: &Regex, text: &str) -> bool { re.is_match(text) }
 ```
 
 The attribute comes from a small crate, `proverb`, which that crate's `Cargo.toml` lists. For Rust alone it only adds a line of
-documentation, so cargo and editors work as before. The attribute counts only in crates that a package lists by `path`. Otherwise any
-crate from crates.io could lower what it needs, and nobody would have looked at the claim. **Checking the claims can come later** without a change to what people
+documentation, so cargo and editors work as before. [It counts in every crate](../decisions/rust-crates-are-trusted-with-what-they-declare.md),
+wherever it comes from: the program trusts the crate either way, and the trust report lists each claim with its reason. **Checking the claims can come later** without a change to what people
 write. [An experiment](https://github.com/nikhilgarg28/proverb/pull/1194) that follows calls through rustc gave a full answer for 63 of 65 functions.
 
 **Dropping.** A Rust destructor can do anything that a function can. So a function that drops a `Regex` needs
@@ -259,7 +259,7 @@ crates of the program. The commands of the bridge are `proverb bridge`, since Ca
 | `rust.references.checked` | `litmus-packages/rust-crates/lifetimes-that-types-imply.reject.json`, `litmus-packages/rust-crates/text-kept-as-borrowed.reject.json`, `litmus-packages/rust-crates/text-kept-as-owned.accept.json` |
 | `rust.drop` | `litmus-packages/rust-crates/drop-with-rights.accept.json`, `litmus-packages/rust-crates/drop-without-rights.reject.json` |
 | `rust.rights` | `litmus-packages/rust-crates/rights-by-name.accept.json`, `litmus-packages/rust-crates/rights-missing.reject.json` |
-| `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-in-another-crate.reject.json`, `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
+| `rust.rights.stated` | `litmus-packages/rust-crates/rights-fewer-in-another-crate.accept.json`, `litmus-packages/rust-crates/rights-fewer-without-a-reason.reject.json`, `litmus-packages/rust-crates/rights-fewer.accept.json` |
 | `rust.waits` | `litmus-packages/rust-crates/wait-declared.accept.json`, `litmus-packages/rust-crates/wait-without-suspend.reject.json` |
 | `rust.async` | `litmus-packages/rust-crates/async-called.accept.json`, `litmus-packages/rust-crates/async-without-suspend.reject.json` |
 | `rust.callbacks` | `litmus-packages/rust-crates/callback-kept.reject.json`, `litmus-packages/rust-crates/trait-asks-for-a-proof.reject.json`, `litmus-packages/rust-crates/trait-from-proverb.accept.json`, `litmus-packages/rust-crates/unsafe-trait.reject.json` |

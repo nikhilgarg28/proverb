@@ -1,5 +1,5 @@
 {
-  "question": "Does the attribute count in a crate that the program does not list by its path?",
+  "question": "Does the attribute count in a crate that the program does not list itself?",
   "spec": [
     "rust.rights.stated"
   ],
@@ -11,10 +11,6 @@
     "app/below/Cargo.toml": "[package]\nname = \"below\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\nproverb = \"0.1\"\n",
     "app/below/src/lib.rs": "#[proverb::needs(why = \"returns a number\")]\npub fn one() -> u32 { 1 }\n",
     "app/rust/src/lib.rs": "pub use below::one;\n",
-    "app/src/main.prvb": "use rust::helpers::one;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn quiet() -> u32 { one() }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) { quiet() }\n"
-  },
-  "error": {
-    "path": "app/src/main.prvb",
-    "contains": "Abort"
+    "app/src/main.prvb": "use rust::helpers::one;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn quiet() -> u32 { one() }\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) { if quiet() == 1 { 0 } else { 1 } }\n"
   }
 }
