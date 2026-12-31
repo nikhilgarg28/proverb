@@ -175,11 +175,11 @@ end CoreError
 abbrev Chk := Except CoreError
 
 /-- The next fresh name, and for each jump to a join point being checked,
-the locals found to differ from the join point's and the locals moved-out
-there. -/
+the locals found to differ from the join point's, the locals moved-out
+there, those partly moved, and the holds released on the way. -/
 structure Gen (Tm LT : Type) where
   next : Nat := 0
-  diffs : List (String × List String × List String × List (String × Content Tm LT)) := []
+  diffs : List (String × List String × List String × List (String × Content Tm LT) × List String) := []
   /-- Filling (`elab.hole`): holes and current values are resolved where
   they stand, and what each resolved to is listed by id. Otherwise a
   program holding one is rejected. -/
@@ -1158,58 +1158,76 @@ def differing (listed : List (Listed Tm)) (S base : State Tm LT) : Chk (List Str
     (err "core.check.join" "a local's type differs from that at the join point")
   pure ((mine.zip theirs).filterMap fun e => if e.1.2.content == e.2.2.content then none else some e.1.1)
 
-def recordDiffs (j : String) (d moved : List String) (partly : List (String × Content Tm LT)) :
-    M Tm LT Unit :=
-  modify fun g => { g with diffs := (j, d, moved, partly) :: g.diffs }
+def recordDiffs (j : String) (d moved : List String) (partly : List (String × Content Tm LT))
+    (released : List String) : M Tm LT Unit :=
+  modify fun g => { g with diffs := (j, d, moved, partly, released) :: g.diffs }
 
 /-- The jumps recorded for `j`, which are then forgotten. -/
 def takeJumps (j : String) :
-    M Tm LT (List (List String × List String × List (String × Content Tm LT))) := do
+    M Tm LT (List (List String × List String × List (String × Content Tm LT) × List String)) := do
   let g ← get
   set { g with diffs := g.diffs.filter (·.1 != j) }
   pure ((g.diffs.filter (·.1 == j)).map Prod.snd)
 
 /-- Put back the jumps of an enclosing join point of the same name. -/
-def putJumps (j : String) (es : List (List String × List String × List (String × Content Tm LT))) :
+def putJumps (j : String)
+    (es : List (List String × List String × List (String × Content Tm LT) × List String)) :
     M Tm LT Unit :=
   modify fun g => { g with diffs := es.reverse.map (fun e => (j, e)) ++ g.diffs }
 
 /-- The locals that differ at some jump to `j` and do not keep one shape
 there, those moved-out at every jump to it, and those partly moved in one
-shape at every jump, with the shape; the jumps are then forgotten. -/
-def takeDiffs (j : String) :
-    M Tm LT (List String × List String × List (String × Content Tm LT)) := do
-  let es ← takeJumps j
+shape at every jump, with the shape. -/
+def diffsOf (es : List (List String × List String × List (String × Content Tm LT) × List String)) :
+    List String × List String × List (String × Content Tm LT) :=
   let d := (es.flatMap Prod.fst).eraseDups
   let moved := d.filter fun x => es.all fun e => e.2.1.contains x
   let shaped := d.filterMap fun x =>
     match es.head? with
     | none => none
     | some e0 =>
-      match e0.2.2.lookup x with
+      match e0.2.2.1.lookup x with
       | none => none
       | some c =>
-        if es.all (fun e => match e.2.2.lookup x with
+        if es.all (fun e => match e.2.2.1.lookup x with
             | some c' => c'.sameShape c
             | none => false) then some (x, c) else none
-  pure (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped)
+  (d.filter (fun x => !(shaped.map Prod.fst).contains x), moved, shaped)
+
+/-- `diffsOf` the jumps to `j`, which are then forgotten. -/
+def takeDiffs (j : String) :
+    M Tm LT (List String × List String × List (String × Content Tm LT)) := do
+  pure (diffsOf (← takeJumps j))
+
+/-- The holds every one of the jumps `es` released. One that only some
+released has no one state after the join (`core.check.join.release`). -/
+def releasedAt (es : List (List String × List String × List (String × Content Tm LT) × List String)) :
+    Chk (List String) := do
+  let released := (es.head?.map (·.2.2.2)).getD []
+  need (es.all fun e => e.2.2.2 == released)
+    (err "core.check.hold.exit" "a hold is released on some paths to the join point only")
+  pure released
 
 /-- `Arrives`, with the unavailable locals computed: every unlisted local
 that differs from the join point's must be one that may merge as
-unavailable, and is recorded for the join point `j`. -/
+unavailable, and is recorded for the join point `j`, as are the holds of the
+statement that have ended on the way. -/
 def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LArg Tm LT)) :
     M Tm LT Unit := do
   let σ ← listedWhole K D O S sig.listed {}
   jumpArgs K O S σ as sig.params
-  listedAgree K D O S sig.listed sig.base
-  let d ← differing sig.listed S sig.base
+  let released := if sig.releases then
+      (sig.base.holds.map Hold.name).filter fun x => x ∉ S.holds.map Hold.name else []
+  let base := sig.base.dropHolds released
+  listedAgree K D O S sig.listed base
+  let d ← differing sig.listed S base
   let moved := (S.locals.filter fun e => e.2.content == .moved).map Prod.fst
   let partly := (S.locals.filter fun e => d.contains e.1 && e.2.content.partlyMoved).map
     fun e => (e.1, e.2.content)
-  need (d.all fun x => mergeable O sig.base x || moved.contains x || (partly.lookup x).isSome)
+  need (d.all fun x => mergeable O base x || moved.contains x || (partly.lookup x).isSome)
     (err "core.check.join" "a place differs from its state at the join point and is neither moved-out, partly moved, nor a plain unborrowed local")
-  need (S.holds == sig.base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
-  recordDiffs j d moved partly
+  need (S.holds == base.holds) (err "core.check.hold.exit" "the holds in force differ from those at the join point")
+  recordDiffs j d moved partly released
 
 /-- `Enters`. -/
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
@@ -1964,10 +1982,12 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
   | .join j listed params body rest => do
     let outer ← takeJumps j
     let params ← paramsHere K D O S listed params
-    inChild 1 <| checkStmt sig ((j, { listed, params, base := S }) :: J) S rest
-    let (U, moved, shaped) ← takeDiffs j
+    inChild 1 <| checkStmt sig ((j, { listed, params, base := S, releases := true }) :: J) S rest
+    let jumps ← takeJumps j
+    let (U, moved, shaped) := diffsOf jumps
     putJumps j outer
-    let Sb ← enters K D O S listed params U moved shaped
+    let released ← releasedAt jumps
+    let Sb ← enters K D O (S.dropHolds released) listed params U moved shaped
     inChild 0 <| checkStmt sig J Sb body
   | .jump j as => do
     let some js := J.lookup j | throw (err "core.check.join" s!"no join point {j}")

@@ -2174,6 +2174,90 @@ def keepBody (value : Option KTm) (other : Operand KTm KTy) : S :=
     (.ret (.copy (loc "r")) [.term (refl boolTy (v "b"))])
     (.case (.copy (loc "c")) "h" [("true", none, arm (.copy (loc "b"))), ("false", none, arm other)]))
 
+/-- Holds that end before a join (`core.check.join.release`): one that every
+path released isn't in force after it, and one that only some released is
+an error. `fn keep(c: bool, b: bool) -> (bool; pf: @(result = <claim>))` starts
+with `var p: bool := b; var r: bool; hold h = &p`. -/
+def releaseCases : List TraitCase :=
+  let p := loc "p"
+  let r := loc "r"
+  let no : Operand KTm KTy := .const (.bool false)
+  let plainSig : Sig := { keepSig with gives := [] }
+  let start (ex : Bool) (rest : S) : S :=
+    .var "p" .bool (.assign p (.use (.copy (loc "b"))) (.var "r" .bool (.hold "h" ex p [] rest)))
+  let fork (listed : List (Listed KTm)) (yes no body : S) : S :=
+    .join "j" listed [] body (.case (.copy (loc "c")) "e" [("true", none, yes), ("false", none, no)])
+  let only : List (Listed KTm) := [("r", "rv")]
+  let set (q : Place KTm KTy) (o : Operand KTm KTy) (rest : S) : S := .assign q (.use o) rest
+  let over (q : Place KTm KTy) (o : Operand KTm KTy) (rest : S) : S := .clear q (set q o rest)
+  let jump : S := .jump "j" []
+  let release (x : String) (rest : S) : S := .release x [] rest
+  let back : S := .ret (.copy r) []
+  -- `r := copy h; release h; jump j`
+  let reads (rest : S) : S := set r (.copy (loc "h")) rest
+  let ends : S := reads (release "h" jump)
+  let case (name : String) (body : S) (expect : String) (sig : Sig := plainSig) : TraitCase :=
+    { name := s!"a hold and a join: {name}", sig, body, expect }
+  [ case "released on every path, and the place written after"
+      (start false (fork only ends ends (over p no back))) "ok",
+    case "released on no path, and after the join"
+      (start false (fork only (reads jump) (reads jump) (release "h" back))) "ok",
+    case "released on one path only"
+      (start false (fork only ends (reads jump) back)) "core.check.hold.exit",
+    case "released on one path only, and after the join"
+      (start false (fork only ends (reads jump) (release "h" back))) "core.check.hold.exit",
+    case "released on every path, and again after"
+      (start false (fork only ends ends (release "h" back))) "core.check.release",
+    case "released on every path, and read through after"
+      (start false (fork only ends ends (.ret (.copy (loc "h")) []))) "core.ctx",
+    case "released on every path, with another hold still on the place"
+      (start false (.hold "k" false p [] (fork only ends ends (over p no (release "k" back))))) "core.check.hold",
+    case "the inner of two released on every path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" jump)) (reads (release "k" jump)) (release "h" (over p no back))))) "ok",
+    case "both of two released on every path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" (release "h" jump))) (reads (release "k" (release "h" jump))) (over p no back)))) "ok",
+    case "both of two released, the outer first on one path"
+      (start false (.hold "k" false (loc "h") [] (fork only
+        (reads (release "k" (release "h" jump))) (reads (release "h" (release "k" jump))) (over p no back))))
+      "core.check.release",
+    case "one path holds another place by the same name"
+      (start false (fork only (reads (release "h" (.hold "h" false (loc "c") [] jump))) (reads jump)
+        (release "h" back))) "core.check.join",
+    -- the place of an exclusive hold has the content its release gave it
+    case "an exclusive one written through, its place listed"
+      (start true (fork [("r", "rv"), ("p", "pv")] (over (loc "h") no ends) ends (over p no back))) "ok",
+    case "an exclusive one written through, its place not listed and written after"
+      (start true (fork only (over (loc "h") no ends) ends (set p no back))) "ok",
+    case "an exclusive one written through, its place not listed and read after"
+      (start true (fork only (over (loc "h") no ends) ends (.ret (.copy p) []))) "core.check.copy",
+    case "an exclusive one written before the statement, its old content claimed after"
+      (start true (over (loc "h") no (fork only ends ends (.ret (.copy p) [.term (refl boolTy (v "b"))]))))
+      "core.check.copy" (sig := keepSig),
+    case "an exclusive one written before the statement, its old content claimed of the listed place"
+      (start true (over (loc "h") no (fork [("r", "rv"), ("p", "pv")] ends ends
+        (.ret (.copy p) [.term (refl boolTy (v "b"))])))) "core.check.join" (sig := keepSig),
+    case "an exclusive one not written, its place's content still known"
+      (start true (fork only ends ends (.ret (.copy p) [.term (refl boolTy (v "b"))]))) "ok" (sig := keepSig),
+    -- a loop's head and exit are as before
+    case "released in a loop's body, which continues"
+      (start false (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, release "h" (.continue "l" [])), ("false", none, .break "l" [])])
+        (set r no (release "h" back)))) "core.check.join",
+    case "released in a loop's body, which breaks"
+      (start false (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, .continue "l" []), ("false", none, release "h" (.break "l" []))])
+        (set r no back))) "core.check.join",
+    case "released in a loop's body, which jumps out to the join"
+      (start false (.join "j" only [] (over p no back) (.loop "l" [] [] [] [] []
+        (.case (.copy (loc "c")) "e" [("true", none, .continue "l" []), ("false", none, ends)])
+        ends))) "ok",
+    case "an outer join, reached after an inner one that ended the hold"
+      (start false (.join "o" only [] (over p no back) (fork only ends ends (.jump "o" [])))) "ok",
+    case "an outer join, reached after an inner one and past it with the hold"
+      (start false (.join "o" only [] back (fork only ends (reads (.jump "o" [])) (.jump "o" [])))) "core.check.hold.exit" ]
+
 /-- A join point or loop that lists fields of a local, `p.0 -> v`
 (`core.check.join`, `core.check.loop`): the other fields keep what they hold
 at the statement, so every arrival must leave them that.
@@ -2275,7 +2359,7 @@ def keepCases : List TraitCase := [
   { name := "a variable not defined knows nothing of the value", sig := keepSig,
     body := keepBody none (.copy (loc "b")), expect := "core.check.join" },
   { name := "a variable defined as a value of another type", sig := keepSig,
-    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
+    body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases ++ releaseCases
 
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path

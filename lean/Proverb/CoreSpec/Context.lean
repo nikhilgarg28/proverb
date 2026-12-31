@@ -985,6 +985,10 @@ structure JoinSig (Tm LT : Type) where
   that shape, whole components at the join's fresh variables
   (`core.check.join`, `values.open.join`). -/
   shaped : List (String × Content Tm LT) := []
+  /-- Whether a hold of `base` may end on the way: at a join point, not at a
+  loop's head or exit (`core.check.join.release`). Only the executable
+  checker reads this. The relation gives `base` without those holds. -/
+  releases : Bool := false
 
 /-- `J`. A loop contributes its head under its name and its exit under the
 name with `.exit` appended. -/

@@ -31,6 +31,7 @@ import Proverb.CoreSpec.Syntax
 import Proverb.CoreSpec.Context
 import Proverb.CoreSpec.Rules
 import Proverb.CoreSpec.Lemmas
+import Proverb.CoreSpec.JoinRelease
 import Proverb.CoreSpec.Examples
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.ExecExamples
