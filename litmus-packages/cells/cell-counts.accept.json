@@ -1,0 +1,14 @@
+{
+  "question": "Is `Cell` used as in Rust, without a permission?",
+  "spec": [
+    "cell.right.shared",
+    "std.cell.local"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::Cell;\n\nfn twice(hits: &Cell<u32>) -> u32 {\n    hits.set(hits.get().wrapping_add(1));\n    hits.replace(7)\n}\n"
+  }
+}

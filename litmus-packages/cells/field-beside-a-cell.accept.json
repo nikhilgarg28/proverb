@@ -1,0 +1,14 @@
+{
+  "question": "Does a field beside a cell stay the same behind `&`?",
+  "spec": [
+    "cell.holds",
+    "types.borrow.still"
+  ],
+  "rfc": "0217",
+  "issue": "issues/cells.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Relaxed};\n\nstruct Node {\n    key: u64,\n    hits: Atomic<u64>,\n}\n\nfn visit(n: &Node) -> u64 {\n    let before = n.key;\n    let _ = n.hits.fetch_add(1, Relaxed);\n    let _ : @(before === n.key) = _;\n    before\n}\n"
+  }
+}

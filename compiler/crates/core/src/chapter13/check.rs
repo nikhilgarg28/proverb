@@ -9727,7 +9727,11 @@ fn declaration_checks(
     }
     super::founded::finite_ok(p)?;
     {
-        for d in &p.structs {
+        // The library's declarations were checked when it was stored, and a
+        // level judgment reads nothing that a program adds to it.
+        let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
+        let functions = library.map_or(0, |l| l.functions());
+        for d in p.structs.iter().skip(structs) {
             k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
@@ -9742,7 +9746,7 @@ fn declaration_checks(
                 l.push((x.clone(), under.snap(st, t)));
             }
         }
-        for d in &p.enums {
+        for d in p.enums.iter().skip(enums) {
             k.declaration_levels(
                 st,
                 &d.name,
@@ -9751,10 +9755,14 @@ fn declaration_checks(
                 d.variants.iter().flat_map(|v| &v.1),
             )?;
         }
-        for d in &p.statics {
+        for d in p.statics.iter().skip(statics) {
             k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
         }
-        for (name, sig) in k.functions().admission_signatures() {
+        let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
+        for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
+            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
+        }
+        for (name, sig, _) in k.functions().erased().skip(erased) {
             signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }
