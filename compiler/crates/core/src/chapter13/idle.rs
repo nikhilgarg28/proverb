@@ -21,8 +21,9 @@ pub(super) fn params_of<'a>(all: &'a LayeredVec<Inductive>, n: &str) -> Option<&
 
 /// The declaration of `d` says nothing about its `i`-th parameter: it is
 /// nowhere in the types of `d` and of its constructors, but as such a
-/// parameter of an inductive type. `seen` holds the parameters on the way
-/// (`Kernel.idleParam`).
+/// parameter of an inductive type. `seen` holds the parameters met so far
+/// (`Kernel.idleParam`): one that isn't idle ends the whole walk, so each is
+/// judged once.
 pub(super) fn idle_param<'a>(
     all: &'a LayeredVec<Inductive>,
     seen: &mut Vec<(&'a str, usize)>,
@@ -37,7 +38,7 @@ pub(super) fn idle_param<'a>(
     }
     seen.push((&d.name, i));
     let mut types = std::iter::once(&*d.r#type).chain(d.ctors.iter().map(|c| &*c.r#type));
-    let idle = types.all(|t| {
+    types.all(|t| {
         let mut t = t;
         for _ in 0..i {
             let Term::Pi { body, .. } = t else {
@@ -46,9 +47,7 @@ pub(super) fn idle_param<'a>(
             t = body;
         }
         matches!(t, Term::Pi { body, .. } if absent(all, seen, 0, body))
-    });
-    seen.pop();
-    idle
+    })
 }
 
 /// The bound variable `k` is nowhere in `t`, but as an idle parameter of an
