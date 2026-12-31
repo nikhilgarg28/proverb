@@ -7,7 +7,7 @@ pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
 pub use std::sync::mutex::Mutex;
 pub use std::sync::inplace::InMutex;
-pub use std::sync::keyed::{Group, GroupId, ReadOnly, RefCell, TaskGroup, group, key};
+pub use std::sync::keyed::{Group, GroupId, Held, KeyLock, Plain, ReadOnly, RefCell, TaskGroup, group, key};
 pub use std::sync::node::{Cell, Cells, Const, Far, Links, Place, Pool, Row, Shape, TailRef, shorter};
 
 #[path = "atomic.prvb"]

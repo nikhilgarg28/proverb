@@ -7,6 +7,7 @@ use foundation::logical::{Nat, Snap};
 use foundation::marker::OneThread;
 use foundation::mem::{Loc, Ptr};
 use std::lifetime::{lend_shared, trial_alive, trial_dead};
+use std::mem::replace;
 use std::perm::Fungible;
 use std::sync::housing::value_at;
 use std::sync::latched::Latched;
@@ -56,9 +57,9 @@ impl<g: GroupId> ReadOnly<g> {
     }
 }
 
-// The key of a group that the tasks of one thread share: whoever has it gets
-// at the group's key for as long as its own `Suspend` is lent, so no other
-// task of the thread runs meanwhile. It stays on its thread.
+// The key of a group that the tasks of one thread share. Each task has exactly
+// one, and only lent with `&mut`, as with `Suspend`. It gets at the group's key
+// while `Suspend` is lent with `&`: then nobody waits, so no other task runs.
 #[derive(Phantom)]
 pub struct TaskGroup<g: GroupId> {
     _stays: OneThread,
@@ -72,16 +73,10 @@ impl<g: GroupId> Fungible for TaskGroup<g> {
 
 #[attr(Erase)]
 trusted "Trial: the group's key is with the tasks of this thread, and one of them runs"
-fn trial_lent<g: GroupId>(t: &TaskGroup<g>, s: &mut Suspend) -> &mut Group<g>;
+fn trial_lent<g: GroupId>(t: &mut TaskGroup<g>, s: &Suspend) -> &mut Group<g>;
 
-impl<g: GroupId> TaskGroup<g> {
-    pub fn again(&self) -> TaskGroup<g> {
-        TaskGroup { _stays: OneThread {} }
-    }
-}
-
-pub fn key<g: GroupId>() -> (key: &mut Group<g>) needs(t: &TaskGroup<g>, s: &mut Suspend) {
-    trial_lent(&t, &mut s)
+pub fn key<g: GroupId>() -> (key: &mut Group<g>) needs(t: &mut TaskGroup<g>, s: &Suspend) {
+    trial_lent(&mut t, &s)
 }
 
 impl<g: GroupId> Group<g> {
@@ -147,5 +142,53 @@ impl<g: GroupId, T: ?Discard> RefCell<g, T> {
             p,
             &mut trial_opened_mut<Latched, Loc, Full<T>, { self.a }>(&mut trial_turn_in_mut(&mut key.mark), s),
         )
+    }
+}
+
+// Trial: `Cell` as in Rust. One step at a time, and nothing is lent.
+pub struct Plain<T: ?Discard> {
+    g: GroupId,
+    inner: RefCell<g, T>,
+}
+
+impl<T: ?Discard> Plain<T> {
+    pub fn new(value: T) -> Plain<T> {
+        let (g, _key) = group();
+        let inner: RefCell<g, T> = RefCell<g, T>::new(value);
+        Plain { g, inner }
+    }
+
+    pub fn swap_in(&self, value: T) -> T {
+        let mut step: Group<{ self.g }> = Group { mark: TrialMark { seal: () } };
+        let place = &mut self.inner.borrow_mut() # (&mut step);
+        replace(&mut place, value)
+    }
+}
+
+// A group's key, put where the tasks of one thread take turns with it. No atomics.
+pub struct KeyLock<g: GroupId> {
+    key: Plain<Option<Group<g>>>,
+}
+
+#[derive(!Discard)]
+pub struct Held<g: GroupId> {
+    pub key: Group<g>,
+}
+
+impl<g: GroupId> KeyLock<g> {
+    pub fn new(key: Group<g>) -> KeyLock<g> {
+        KeyLock { key: Plain::new(Some(key)) }
+    }
+
+    pub fn try_acquire(&self) -> Option<Held<g>> {
+        match self.key.swap_in(None) {
+            Some(key) => Some(Held { key }),
+            None => None,
+        }
+    }
+
+    pub fn release(&self, held: Held<g>) {
+        let Held { key } = held;
+        let _ = self.key.swap_in(Some(key));
     }
 }
