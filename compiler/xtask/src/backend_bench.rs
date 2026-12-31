@@ -120,7 +120,9 @@ fn sample(
     };
     let link_ms = tool(
         Command::new(cc)
-            .args(["-shared", "-Wl,-z,defs"])
+            .arg("-shared")
+            // Refuse missing symbols, as Apple's linker does by itself.
+            .args((!cfg!(target_os = "macos")).then_some("-Wl,-z,defs"))
             .arg(&object)
             .arg("-o")
             .arg(&library),
