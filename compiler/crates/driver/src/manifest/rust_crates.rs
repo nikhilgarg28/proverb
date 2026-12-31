@@ -69,7 +69,7 @@ pub struct Place<'a> {
 }
 
 /// The entries of one `rust` table.
-pub fn read(
+pub(super) fn read(
     value: &Value,
     place: &Place<'_>,
     workspace: Option<&Workspace>,

@@ -1,0 +1,283 @@
+//! Programs that use Rust crates (RFC 0228). They need `proverb-rust-bridge`,
+//! which is built here with rustc's own libraries:
+//! `rustup component add rustc-dev llvm-tools`. So they run only when asked for:
+//! `cargo test -p proverb-driver --test rust_bridge -- --ignored`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+const HEAD: &str = "use std::ops::abort;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn, Suspend};
+
+fn check(ok: bool) needs(&Abort) { if !ok { abort() } }
+";
+
+fn rustc() -> (String, PathBuf) {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let output = Command::new(&rustc)
+        .args(["--print", "sysroot"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    let sysroot = String::from_utf8(output.stdout).unwrap().trim().into();
+    (rustc, sysroot)
+}
+
+fn bridge() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        if let Some(path) = std::env::var_os("PROVERB_RUST_BRIDGE") {
+            return path.into();
+        }
+        let to = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rust_bridge");
+        let status = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "--target-dir"])
+            .arg(&to)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust_bridge"))
+            .env("RUSTC_BOOTSTRAP", "1")
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "the bridge needs rustc-dev and llvm-tools"
+        );
+        to.join("debug/proverb-rust-bridge")
+    })
+}
+
+struct Fixture(tempfile::TempDir);
+
+impl Fixture {
+    /// A program with one Rust crate, `helpers`. `uses` comes before `main`.
+    fn new(rust: &str, uses: &str, main: &str) -> Self {
+        let f = Self(tempfile::tempdir().unwrap());
+        f.write(
+            "Proverb.toml",
+            "[package]\nname = \"app\"\n\n[dependencies.rust]\nhelpers = { path = \"helpers\" }\n",
+        );
+        f.rust("helpers", rust);
+        f.main(uses, main);
+        f
+    }
+
+    fn main(&self, uses: &str, main: &str) {
+        let needs = "Abort, Heap, Globals, Spawn, Deadlock, &mut Suspend";
+        let text = format!("{HEAD}{uses}\nfn main() needs({needs}) {{\n{main}\n}}\n");
+        self.write("src/main.prvb", &text);
+    }
+
+    fn rust(&self, name: &str, text: &str) {
+        self.write(
+            &format!("{name}/Cargo.toml"),
+            &format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n"),
+        );
+        self.write(&format!("{name}/src/lib.rs"), text);
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        let path = self.0.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+            .args(arguments)
+            .current_dir(self.0.path())
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("PROVERB_RUST", rustc().1)
+            .env("PROVERB_RUST_BRIDGE", bridge())
+            .output()
+            .unwrap();
+        let said = [&output.stdout, &output.stderr].map(|b| String::from_utf8_lossy(b));
+        let said = said.concat();
+        (output, said)
+    }
+
+    fn succeeds(&self, arguments: &[&str]) {
+        let (output, said) = self.proverb(arguments);
+        assert!(output.status.success(), "{said}");
+        assert!(!said.contains("warning"), "{said}");
+    }
+
+    fn fails(&self, arguments: &[&str], why: &str) {
+        let (output, said) = self.proverb(arguments);
+        assert!(!output.status.success(), "accepted, but expected: {why}");
+        assert!(said.contains(why), "expected {why:?} in:\n{said}");
+    }
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn values_text_and_errors_cross() {
+    let f = Fixture::new(
+        "pub struct Book { words: Vec<String> }
+         impl Book {
+             pub fn new() -> Self { Book { words: vec![] } }
+             pub fn add(&mut self, word: &str) -> Result<usize, String> {
+                 if word.is_empty() { return Err(\"no word\".into()) }
+                 self.words.push(word.into());
+                 Ok(self.words.len())
+             }
+             pub fn longest(&self) -> Option<&str> { self.words.iter().map(|w| w.as_str()).max_by_key(|w| w.len()) }
+         }
+         #[derive(Clone, Copy)]
+         pub enum Side { Left, Right(u32) }
+         pub fn turned(side: Side) -> Side { match side { Side::Left => Side::Right(1), Side::Right(_) => Side::Left } }",
+        "use rust::helpers::{Book, Side, turned};",
+        "    let mut book = Book::new();
+    match book.add(\"fig\") { Ok(n) => check(n == 1), Err(_) => abort() }
+    match book.add(\"\") { Ok(_) => abort(), Err(e) => check(e.len() == 7) }
+    match turned(Side::Left) { Side::Right(n) => check(n == 1), Side::Left => abort() }",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn slices_are_lent_without_a_copy() {
+    let f = Fixture::new(
+        "pub fn double(xs: &mut [i64]) { for x in xs { *x *= 2 } }
+         pub fn total(xs: &[u32]) -> u32 { xs.iter().sum() }
+         pub struct Source { at: u8 }
+         impl Source {
+             pub fn new() -> Self { Source { at: 0 } }
+             pub fn seen(&self) -> &[u8] { std::slice::from_ref(&self.at) }
+             pub async fn read(&mut self, to: &mut [u8]) -> usize {
+                 for x in to.iter_mut() { self.at += 1; *x = self.at }
+                 to.len()
+             }
+         }",
+        "use rust::helpers::{Source, double, total};",
+        "    let mut a = [3i64; 2];
+    double(&mut a[..]);
+    check(a[0] == 6 && a[1] == 6);
+    let b = [1u32, 2, 3];
+    check(total(&b[1..]) == 5);
+    let mut s = Source::new();
+    let mut c = [0u8; 4];
+    check(s.read(&mut c[..]) == 4 && c[3] == 4);
+    check(s.seen().len() == 1);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_calls_a_proverb_type_that_may_abort() {
+    let rust = "pub trait Keep { fn keep(&self, n: u32) -> bool; }
+         pub fn count(upto: u32, k: &dyn Keep) -> u32 { (0..upto).filter(|n| k.keep(*n)).count() as u32 }";
+    let uses = "use rust::Rust;
+use rust::helpers::{Keep, count};
+struct Below { n: u32 }
+impl Keep for Below {
+    fn keep(&self, n: u32) -> bool needs(&Rust) { if n < 100 { n < self.n } else { abort() } }
+}";
+    let f = Fixture::new(
+        rust,
+        uses,
+        "    let k = Below { n: 3 };
+    check(count(10, &k) == 3);",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        uses,
+        "    let k = Below { n: 3 };
+    check(count(101, &k) == 3);",
+    );
+    f.fails(&["run"], "explicit abort");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_change_in_a_rust_body_reaches_the_program() {
+    let f = Fixture::new(
+        "pub fn answer() -> u32 { 42 }",
+        "use rust::helpers::answer;",
+        "    check(answer() == 42);",
+    );
+    f.succeeds(&["run"]);
+    f.rust("helpers", "pub fn answer() -> u32 { 41 }");
+    f.fails(&["run"], "explicit abort");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_name_that_cannot_be_used_says_why() {
+    let f = Fixture::new(
+        "pub fn kept(f: impl Fn() + Send + 'static) { std::thread::spawn(f); }
+         struct Hidden;
+         pub struct Many<T>(pub T, Hidden);",
+        "use rust::helpers::Hidden;",
+        "",
+    );
+    f.fails(&["check"], "no public `Hidden` in `helpers`");
+    f.main("use rust::helpers::kept;", "");
+    f.fails(&["check"], "`rust::helpers::kept` in line 6 can't be used");
+    f.main("use rust::helpers::Many;", "");
+    f.fails(&["check"], "`Many` has type parameters");
+    f.main("use rust::other::thing;", "");
+    f.fails(&["check"], "no Rust crate `other` is listed");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn each_crate_sees_what_it_lists() {
+    let f = Fixture::new(
+        "pub fn one() -> u32 { 1 }",
+        "use rust::helpers::one;",
+        "    check(one() == 1);",
+    );
+    f.rust("tried", "pub fn two() -> u32 { 2 }");
+    f.write(
+        "Proverb.toml",
+        "[package]\nname = \"app\"\n\n[dependencies.rust]\nhelpers = { path = \"helpers\" }\n\n\
+         [dev-dependencies.rust]\ntried = { path = \"tried\" }\n",
+    );
+    f.write(
+        "tests/both.prvb",
+        "use rust::helpers::one;\nuse rust::tried::two;\nuse std::perm::{Abort, Globals, Heap};\n\
+         use std::thread::{Deadlock, Spawn};\nuse std::ops::abort;\n\n\
+         #[test]\nfn both() needs(Abort, Heap, Globals, Spawn, Deadlock) { if one() != 1 || two() != 2 { abort() } }\n",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["test"]);
+    // the program itself has no crate for tests, and nobody has the C functions
+    f.main("use rust::tried::two;", "    check(two() == 2);");
+    f.fails(&["run"], "cannot resolve `tried`");
+    f.main(
+        "use rust::helpers::one;\nuse rust::raw;",
+        "    check(one() == 1);",
+    );
+    f.fails(&["run"], "cannot resolve `raw`");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn a_package_that_uses_rust_is_trusted_by_name() {
+    let f = Fixture::new(
+        "pub fn one() -> u32 { 1 }",
+        "use near::first;",
+        "    check(first() == 1);",
+    );
+    let manifest = |trusted| {
+        format!(
+            "[package]\nname = \"app\"\n\n[dependencies]\nnear = {{ path = \"near\"{trusted} }}\n"
+        )
+    };
+    f.write("Proverb.toml", &manifest(""));
+    f.write(
+        "near/Proverb.toml",
+        "[package]\nname = \"near\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"../helpers\" }\n",
+    );
+    f.write(
+        "near/src/lib.prvb",
+        "use rust::Rust;\nuse rust::helpers::one;\n\npub fn first() -> u32 needs(&Rust) { one() }\n",
+    );
+    f.fails(&["run"], "needs a `trusted` approval for version 0.1.0");
+    f.write("Proverb.toml", &manifest(", trusted = \"=0.1.0\""));
+    f.succeeds(&["run"]);
+}

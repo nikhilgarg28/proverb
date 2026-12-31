@@ -1347,8 +1347,9 @@ pub fn load_in(
         link_arguments = crate::native::link_arguments(&graph.units)?;
         if graph.units.iter().any(|unit| !unit.rust.is_empty())
             && let Some(bridge) = &package.resolution.rust
+            && let Some(made) = bridge.made()?
         {
-            link_arguments.extend(bridge.made()?.link_arguments.iter().cloned());
+            link_arguments.extend(made.link_arguments.iter().cloned());
         }
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.

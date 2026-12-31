@@ -164,7 +164,8 @@ impl{declared} {of} {{
             .filter(|(r, _)| [",", ")"].iter().any(|end| text.contains(&format!("&{r}{end}")) || text.contains(&format!("&mut {r}{end}"))))
             .map(|(r, of)| format!("use std::{of}::{r};\n")).collect::<String>()
     };
-    files.insert("src/raw.prvb".into(), format!("{MADE}{}{RAW}{}}}\n", roots(&out.imports), out.imports));
+    let raw = if out.imports.contains("&Rust") { RAW.to_string() } else { RAW.replacen("use crate::Rust;\n", "", 1) };
+    files.insert("src/raw.prvb".into(), format!("{MADE}{}{raw}{}}}\n", roots(&out.imports), out.imports));
     files.insert("src/shim.h".into(), out.header);
     let waits = out.rust.contains("enter(); wait(");
     if waits {

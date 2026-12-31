@@ -35,7 +35,7 @@ pub struct Bridge {
     crates: Crates,
     /// The manifests of all packages, and whether each lists Rust crates.
     packages: Vec<(PathBuf, bool)>,
-    made: OnceCell<Made>,
+    made: OnceCell<Option<Made>>,
 }
 
 pub struct Made {
@@ -58,16 +58,18 @@ impl Bridge {
         }
     }
 
-    /// Makes it, once in each run of the compiler.
-    pub fn made(&self) -> Result<&Made> {
+    /// Makes it, once in each run of the compiler. There is none for a program
+    /// that lists Rust crates and never names one.
+    pub fn made(&self) -> Result<Option<&Made>> {
         if let Some(made) = self.made.get() {
-            return Ok(made);
+            return Ok(made.as_ref());
         }
-        let made = self.make()?;
-        Ok(self.made.get_or_init(|| made))
+        let used = self.used()?;
+        let made = used.any.then(|| self.make(&used)).transpose()?;
+        Ok(self.made.get_or_init(|| made).as_ref())
     }
 
-    fn make(&self) -> Result<Made> {
+    fn make(&self, used: &Used) -> Result<Made> {
         let folder = &self.folder;
         let io = |path: &Path| {
             let path = path.to_path_buf();
@@ -79,9 +81,8 @@ impl Bridge {
         let file = fs::File::create(&guard).map_err(io(&guard))?;
         file.lock().map_err(io(&guard))?;
 
-        let used = self.used()?;
-        self.name(&used)?;
-        self.ask(&used)?;
+        self.name(used)?;
+        self.ask(used)?;
         let link_arguments = self.build()?;
         let root = folder.join("proverb/src/lib.prvb");
         let text = fs::read_to_string(&root).map_err(io(&root))?;
@@ -436,6 +437,8 @@ struct Used {
     maybe: BTreeSet<String>,
     /// Each name after `.` or `::`. A Rust function without such a call is left out.
     called: BTreeSet<String>,
+    /// Whether anything follows `rust::`.
+    any: bool,
 }
 
 impl Used {
@@ -471,6 +474,7 @@ impl Used {
             }
         }
         let Some(file) = file else { return };
+        self.any |= (1..tokens.len()).any(|i| at(i - 1) == "rust" && at(i) == "::");
         let line = |i: usize| 1 + text[..tokens[i].1].matches('\n').count();
         let mut found = vec![];
         let mut short = BTreeMap::new();

@@ -252,7 +252,7 @@ impl<'tcx> Reader<'tcx> {
             };
             let plain = part.strip_suffix('_').filter(|word| clean(word) == *part);
             let part = plain.unwrap_or(part);
-            let named = || children.iter().filter(|c| c.ident.as_str() == part);
+            let named = || children.iter().filter(|c| c.ident.as_str() == part && c.vis.is_public());
             let module = named().find_map(|c| match c.res {
                 Res::Def(DefKind::Mod, id) => Some(id),
                 _ => None,

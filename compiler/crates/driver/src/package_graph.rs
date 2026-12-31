@@ -186,7 +186,9 @@ impl Selection<'_> {
             if self.graph.units[id].rust.is_empty() {
                 continue;
             }
-            let made = bridge.made()?;
+            let Some(made) = bridge.made()? else {
+                return Ok(());
+            };
             let view = made.view(&self.graph.units[id].rust)?;
             let all = PackageId(self.library(&made.manifest, &[])? as u32);
             let view = self.library(&view, &[])?;
