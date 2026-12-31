@@ -12,8 +12,7 @@ Is [RFC 0217](../design/rfcs/0217-cells.md) accepted? It adds one type known to 
 bytes may change while the value around it is lent with `&`. Proofs see only the cell's id, and using the content takes a
 right that names it. `Cell`, `Atomic` and `Mutex` are std types built on it and stored in place.
 
-One choice inside it is open: is a `Relaxed` load of an atomic link an error? **Recommendation:** yes. Following such a
-link is a data race.
+No choice inside it is open any more, only whether to accept it.
 
 ## Log
 
@@ -33,3 +32,6 @@ link is a data race.
   protocol, not to the caller, and a `store` needs a type for which being dropped does nothing. A `Mutex` made of two
   cells ran in a trial.
 - 2026-12-31: `Cell<T>` lacks `Send` and needs no permission (`design/decisions/cell-stays-on-its-thread.md`).
+- 2026-12-31: a `Relaxed` load of a link is a compile error (`design/decisions/links-are-not-loaded-relaxed.md`).
+- 2026-12-31: spare values were tried with the one that exists, null. Without the rule, an `Option` around a cell kept its
+  tag in the cell's bytes. With it, it doesn't. The review has no objections left, and the RFC is proposed.
