@@ -1236,8 +1236,10 @@ impl Verify<'_> {
                 out.merge(self.walk_lifetime(*b, state, tracked)?);
                 Ok(out)
             }
-            Stmt::Case(_, arms) | Stmt::CasePlace(_, arms) | Stmt::CaseMove(_, arms)
-                | Stmt::CaseShared(_, arms) => {
+            Stmt::Case(_, arms)
+            | Stmt::CasePlace(_, arms)
+            | Stmt::CaseMove(_, arms)
+            | Stmt::CaseShared(_, arms) => {
                 self.check_lifetime_uses(id, s, &state, tracked)?;
                 let mut out = LifetimeOut::default();
                 for arm in arms {
@@ -1371,8 +1373,7 @@ impl LifetimeOut {
                 .find(|(l, b, _)| *l == label && *b == is_break)
             {
                 Some((_, _, existing)) => {
-                    *existing = join_lifetime(Some(std::mem::take(existing)), Some(state))
-                        .unwrap();
+                    *existing = join_lifetime(Some(std::mem::take(existing)), Some(state)).unwrap();
                 }
                 None => self.exits.push((label, is_break, state)),
             }
@@ -1400,10 +1401,13 @@ fn lifetime_uses(s: &Stmt) -> Vec<LocalId> {
             place_uses(p, &mut out);
             value_uses(v, &mut out);
         }
-        Stmt::If(o, ..) | Stmt::Case(o, _) | Stmt::Return(o) | Stmt::Assert(o)
-        | Stmt::Free(o) | Stmt::SlotRelease(o) | Stmt::Wake { at: o, .. } => {
-            operand_uses(o, &mut out)
-        }
+        Stmt::If(o, ..)
+        | Stmt::Case(o, _)
+        | Stmt::Return(o)
+        | Stmt::Assert(o)
+        | Stmt::Free(o)
+        | Stmt::SlotRelease(o)
+        | Stmt::Wake { at: o, .. } => operand_uses(o, &mut out),
         Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
             place_uses(p, &mut out)
         }
@@ -1426,7 +1430,12 @@ fn lifetime_uses(s: &Stmt) -> Vec<LocalId> {
             }
         }
         Stmt::CompareExchange {
-            done, old, at, expected, new, ..
+            done,
+            old,
+            at,
+            expected,
+            new,
+            ..
         } => {
             for p in [done, old, at] {
                 place_uses(p, &mut out);
@@ -1487,8 +1496,11 @@ fn value_uses(v: &Value, out: &mut Vec<LocalId>) {
         | Value::IsNull(o)
         | Value::JoinThread(o)
         | Value::ArrayRepeat(o) => operand_uses(o, out),
-        Value::Prim(_, _, a, b) | Value::Offset(a, b) | Value::Slot(a, b)
-        | Value::TryAlloc(a, b) | Value::StartThread(a, b) => {
+        Value::Prim(_, _, a, b)
+        | Value::Offset(a, b)
+        | Value::Slot(a, b)
+        | Value::TryAlloc(a, b)
+        | Value::StartThread(a, b) => {
             operand_uses(a, out);
             operand_uses(b, out);
         }

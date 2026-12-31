@@ -47,7 +47,8 @@ fn frame_bytes(source: &str, name: &str) -> u64 {
             },
         )
         .unwrap();
-        let path = std::env::temp_dir().join(format!("proverb-stack-slots-{}.o", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("proverb-stack-slots-{}.o", std::process::id()));
         std::fs::write(&path, &out.object).unwrap();
         let disassembly = std::process::Command::new("objdump")
             .args(["-d", &path.to_string_lossy()])
