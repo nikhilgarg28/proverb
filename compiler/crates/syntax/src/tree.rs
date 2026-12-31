@@ -269,6 +269,8 @@ struct Region {
     start: u32,
     byte: u32,
     elems: Arc<[Elem]>,
+    /// Parent indices within this replacement. Its root uses the base tree.
+    parents: Arc<[u32]>,
     nodes_after: i64,
     bytes_after: i64,
 }
@@ -278,6 +280,8 @@ struct Region {
 #[derive(Default)]
 pub(crate) struct Shared {
     directory: OnceLock<Directory>,
+    /// Packed indices in the original tree, before any replacements.
+    parents: OnceLock<Box<[u32]>>,
     /// The packed indices of callback literals and callback types.
     callbacks: OnceLock<Vec<u32>>,
 }
@@ -287,17 +291,40 @@ struct Directory {
     slots: Option<Arc<Slots>>,
 }
 
+/// Recover the immediate parent of each preorder row in one pass.
+fn parent_indices(len: usize, end: impl Fn(u32) -> u32) -> impl Iterator<Item = u32> {
+    let mut open = Vec::new();
+    (0..len as u32).map(move |index| {
+        while open.last().is_some_and(|&(_, end)| end <= index) {
+            open.pop();
+        }
+        let parent = open.last().map_or(0, |&(parent, _)| parent);
+        let end = end(index);
+        if end > index + 1 {
+            open.push((index, end));
+        }
+        parent
+    })
+}
+
 /// The addresses of a file's declarations. Every declaration of the file,
 /// and every member of an implementation or a trait, has a slot: a range
 /// of addresses of its own, with room to grow. An edit inside one leaves
 /// the address of every node outside it unchanged. The slots stand in the
 /// order of the source, so an implementation's range holds its members'.
-#[derive(PartialEq)]
 struct Slots {
     /// The packed index where each slot starts, in the parsed file.
     starts: Vec<u32>,
     /// Revisions with the same declarations share their numbering.
     numbers: Arc<Numbers>,
+    /// Reverse lookup for parents that cross a slot boundary.
+    by_index: OnceLock<Box<[u32]>>,
+}
+
+impl PartialEq for Slots {
+    fn eq(&self, other: &Self) -> bool {
+        self.starts == other.starts && self.numbers == other.numbers
+    }
 }
 
 #[derive(PartialEq)]
@@ -320,6 +347,14 @@ impl Numbers {
 }
 
 impl Slots {
+    fn from_parts(starts: Vec<u32>, numbers: Arc<Numbers>) -> Self {
+        Self {
+            starts,
+            numbers,
+            by_index: OnceLock::new(),
+        }
+    }
+
     /// The packed length each slot starts with decides its room.
     fn new(starts: Vec<u32>, len: u32) -> Option<Self> {
         let strides = |spare: u32| {
@@ -335,7 +370,7 @@ impl Slots {
         };
         let (first, len) = [ROOM, 8, 2, 1].into_iter().find_map(strides)?;
         let numbers = Arc::new(Numbers::new(first, len));
-        Some(Self { starts, numbers })
+        Some(Self::from_parts(starts, numbers))
     }
 
     /// Slots that keep their numbers from `old` where `kept` says which one
@@ -416,7 +451,7 @@ impl Slots {
             }
         }
         let numbers = (len <= STRIDES).then(|| Arc::new(Numbers::new(first, len)))?;
-        Some(Self { starts, numbers })
+        Some(Self::from_parts(starts, numbers))
     }
 
     fn end(&self) -> u32 {
@@ -445,6 +480,17 @@ impl Slots {
     fn holding(&self, base: u32) -> u32 {
         self.starts.partition_point(|&i| i <= base) as u32 - 1
     }
+
+    fn by_index(&self, len: u32) -> &[u32] {
+        self.by_index.get_or_init(|| {
+            let ends = self.starts.iter().copied().skip(1).chain([len]);
+            let mut indices = Vec::with_capacity(len as usize);
+            for (slot, end) in ends.enumerate() {
+                indices.resize(end as usize, slot as u32);
+            }
+            indices.into_boxed_slice()
+        })
+    }
 }
 
 pub(crate) struct Edited {
@@ -461,6 +507,11 @@ fn moved(n: u32, delta: i64) -> u32 {
 }
 
 impl Edited {
+    fn region_before(&self, index: u32) -> Option<&Region> {
+        let n = self.regions.partition_point(|r| r.start <= index);
+        self.regions[..n].last()
+    }
+
     fn after(&self, base: u32) -> (i64, i64) {
         let n = self.regions.partition_point(|r| r.base < base);
         self.regions[..n]
@@ -475,8 +526,7 @@ impl Edited {
             .is_some_and(|r| base < self.base[r.base as usize].next)
     }
     fn base_index(&self, index: u32) -> u32 {
-        let n = self.regions.partition_point(|r| r.start <= index);
-        match self.regions[..n].last() {
+        match self.region_before(index) {
             Some(r) if index - r.start < r.elems.len() as u32 => r.base,
             Some(r) => moved(index, -r.nodes_after),
             None => index,
@@ -840,6 +890,7 @@ impl Tree {
             base,
             start,
             byte,
+            parents: parent_indices(elems.len(), |i| elems[i as usize].next).collect(),
             elems: elems.into(),
             nodes_after: 0,
             bytes_after: 0,
@@ -905,6 +956,26 @@ impl Tree {
         self.elems
             .edited()
             .map_or(base, |m| moved(base, m.after(base).0))
+    }
+
+    fn base_parents(&self) -> &[u32] {
+        self.shared.parents.get_or_init(|| match self.elems.base() {
+            Some(rows) => parent_indices(rows.len(), |i| rows[i as usize].next).collect(),
+            None => parent_indices(self.len(), |i| self.read(i, |e| e.next)).collect(),
+        })
+    }
+
+    /// Address a parent, which can be in an earlier slot than its child.
+    fn parent_bias(&self, parent: u32, child: Node<'_>) -> u32 {
+        let Some(slots) = &self.slots else {
+            return 0;
+        };
+        let child_slot = slots.at(child.index());
+        if parent >= slots.starts[child_slot as usize] {
+            return child.bias;
+        }
+        let slot = slots.by_index(self.base_len())[parent as usize];
+        slots.address(slot) - self.packed(slots.starts[slot as usize])
     }
 
     /// Number of retained replacement functions and whether a bulk
@@ -999,6 +1070,12 @@ impl Tree {
         if self.slots.is_none() {
             let slots = self.directory().slots.clone();
             self.slots = slots.filter(|slots| self.fits(slots));
+            // A body edit can introduce the first parent query in a file.
+            // Prepare the shared tables when numbering the original layout.
+            self.base_parents();
+            if let Some(slots) = &self.slots {
+                slots.by_index(self.base_len());
+            }
         }
     }
 
@@ -1018,7 +1095,7 @@ impl Tree {
         }
         let numbers = slots.numbers.clone();
         let starts = self.directory().slots.as_ref()?.starts.clone();
-        let slots = Slots { starts, numbers };
+        let slots = Slots::from_parts(starts, numbers);
         // The parsed file is this revision, or one whose replaced functions
         // are looked at on their own.
         let ends = (slots.starts.iter().skip(1).copied()).chain([self.base_len()]);
@@ -1228,7 +1305,7 @@ impl Tree {
             }
             assert!(of.len() <= STRIDES as usize, "module too large");
             let numbers = Arc::new(Numbers { first, of });
-            self.slots = Some(Arc::new(Slots { starts, numbers }));
+            self.slots = Some(Arc::new(Slots::from_parts(starts, numbers)));
         }
         let mut elems = Vec::with_capacity(len + added);
         elems.extend_from_slice(self.flat());
@@ -1541,10 +1618,37 @@ impl<'t> Node<'t> {
 
     /// The node directly around this one.
     pub fn parent(self) -> Option<Node<'t>> {
+        if self.index == 0 {
+            return None;
+        }
         let tree = self.tree;
-        let around = |i: &u32| tree.read(*i, |e| e.next) > self.index;
-        let parent = (0..self.index).rev().find(around)?;
-        Some(tree.node(tree.address(parent)))
+        let mut base = self.index;
+        if let Some(region) = tree
+            .elems
+            .edited()
+            .and_then(|m| m.region_before(self.index))
+        {
+            let local = self.index - region.start;
+            if local == 0 {
+                base = region.base;
+            } else if let Some(&parent) = region.parents.get(local as usize) {
+                return Some(Self {
+                    index: region.start + parent,
+                    ..self
+                });
+            } else {
+                base = moved(self.index, -region.nodes_after);
+            }
+        }
+        let parent = tree.base_parents()[base as usize];
+        if parent == 0 {
+            return Some(tree.root());
+        }
+        Some(Self {
+            tree,
+            index: tree.packed(parent),
+            bias: tree.parent_bias(parent, self),
+        })
     }
 
     /// The nodes and tokens directly inside this node.
@@ -1623,6 +1727,46 @@ impl<'t> Node<'t> {
 mod tests {
     use super::ROOM;
     use crate::{parse_direct_captures, parse_module, reparse_module};
+
+    #[test]
+    fn parents_follow_nested_blocks_across_body_edits() {
+        let source =
+            "struct S {} impl S { fn f(&self) { { let x = 1; x }; } fn g(&self) {} } fn h() {}";
+        let parsed = parse_direct_captures(source);
+        let check = |tree: &super::Tree| {
+            assert!(tree.root().parent().is_none());
+            let mut links = 0;
+            for node in tree.all() {
+                for child in node.children() {
+                    let parent = child.parent().unwrap();
+                    assert_eq!(parent.index(), node.index(), "child {:?}", child.span());
+                    assert_eq!(parent.span(), node.span());
+                    links += 1;
+                }
+            }
+            assert_eq!(links + 1, tree.len());
+        };
+        check(&parsed.tree);
+        let mut original = parsed.tree.clone();
+        original.address_functions();
+        check(&original);
+        let image =
+            crate::Parsed::decode_library(source, parsed.encode_clean().unwrap().into()).unwrap();
+        check(&image.tree);
+        assert_eq!(image.tree.image_work(), (original.len(), 0));
+
+        let edited = source.replace("let x = 1; x", "{ let y = 123; y }");
+        let mut edited = reparse_module(source, &parsed, &edited).unwrap().tree;
+        edited.address_functions();
+        assert!(edited.shares_addresses(&original));
+        check(&edited);
+        check(&original);
+        assert!(std::ptr::eq(
+            original.shared.parents.get().unwrap(),
+            edited.shared.parents.get().unwrap()
+        ));
+        assert_eq!(edited.region_work(), (1, false));
+    }
 
     #[test]
     fn live_addresses_are_dense_inside_a_function_and_stable_after_it() {
