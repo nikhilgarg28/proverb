@@ -23,8 +23,8 @@ impl Id for Option<Ptr<A>> { fn id() -> u32 { 1 } }
 impl Id for Option<Ptr<B>> { fn id() -> u32 { 2 } }
 impl Id for Ptr<[Ptr<A>]> { fn id() -> u32 { 1 } }
 impl Id for Ptr<[Ptr<B>]> { fn id() -> u32 { 2 } }
-impl Id for Static<Ptr<A>> { fn id() -> u32 { 1 } }
-impl Id for Static<Ptr<B>> { fn id() -> u32 { 2 } }
+impl Id for Ptr<Ptr<A>> { fn id() -> u32 { 1 } }
+impl Id for Ptr<Ptr<B>> { fn id() -> u32 { 2 } }
 impl Id for fn(Ptr<A>) -> u8 { fn id() -> u32 { 1 } }
 impl Id for fn(Ptr<B>) -> u8 { fn id() -> u32 { 2 } }
 impl Id for extern fn(u8) -> Ptr<A> { fn id() -> u32 { 1 } }
@@ -63,7 +63,7 @@ fn main() -> u32 {
     if !(is<W<Ptr<A>>>(1) && is<W<Ptr<B>>>(2)) { return 3; }
     if !(is<Option<Ptr<A>>>(1) && is<Option<Ptr<B>>>(2)) { return 4; }
     if !(is<Ptr<[Ptr<A>]>>(1) && is<Ptr<[Ptr<B>]>>(2)) { return 5; }
-    if !(is<Static<Ptr<A>>>(1) && is<Static<Ptr<B>>>(2)) { return 6; }
+    if !(is<Ptr<Ptr<A>>>(1) && is<Ptr<Ptr<B>>>(2)) { return 6; }
     if !(is<fn(Ptr<A>) -> u8>(1) && is<fn(Ptr<B>) -> u8>(2)) { return 7; }
     if !(is<extern fn(u8) -> Ptr<A>>(1) && is<extern fn(u8) -> Ptr<B>>(2)) { return 8; }
     if !(is<Ptr<Any<|S: Src<Out = u8>| -> Ptr<S>>>>(1)
