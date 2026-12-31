@@ -39,3 +39,9 @@ option that the RFC's text follows:
 Raised with the draft of the RFC, after the spike `spikes/rust-crates`
 ([PR 1194](https://github.com/nikhilgarg28/proverb/pull/1194)) used `regex` and `serde_json` from Proverb. Nikhil
 has decided the order of the work with Rust and that a call needs a bundle of permissions. None of the choices above is decided.
+
+### 2026-12-31 18:44Z, Nikhil decided options 1 and 2
+
+A bundle is [a type alias for a tuple](../design/decisions/a-bundle-of-permissions-is-a-type-alias.md), and
+[`Host` is accepted](../design/decisions/host-is-the-permission-for-other-effects.md) as one root and is part of `Rust`.
+Option 4, waiting, is being discussed. Options 3, 5 and 6 are open.

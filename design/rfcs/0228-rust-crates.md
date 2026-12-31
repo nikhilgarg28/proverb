@@ -16,8 +16,8 @@ Readable Rust printed from Proverb and mixed crates ([RFC 0226](https://github.c
 come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
-This draft proposes one answer to each question. **Nikhil has accepted none of
-them.** Those that need a decision are marked **open** and listed in
+This draft proposes one answer to each question. **Nikhil has decided two of
+them, what a bundle is and the permission `Host`.** Those that need a decision are marked **open** and listed in
 [the issue](../../issues/rust-crates.md). It would change two accepted things:
 
 - Rust code could stop its thread without `&mut Suspend`, where `suspend.foreign` asks
@@ -99,27 +99,26 @@ functions have the types that the check was given, and Rust's own `unsafe`. Two 
 found in the spike while these examples were written, and both are fixed: a type with an `Rc` inside had `Send`,
 and a program could move a value out from behind a `&mut`. Each has an example here.
 
-### What Rust may do (open)
+### What Rust may do
 
 A signature in Rust doesn't say whether a function allocates, ends the program, uses a global, starts a
 thread or takes a lock. So each call needs the bundle `Rust`:
 
 ```proverb-loose
-pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
+pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock, Host);
 ```
 
-**What a bundle is.** I propose that it is an ordinary alias for a tuple of permissions. This already works: `needs(&Rust)` is met
-by a caller that has the five separately, and a function that has `&Rust` can call one that needs only `&Heap`.
+**What a bundle is.** [Nikhil decided](../decisions/a-bundle-of-permissions-is-a-type-alias.md) that it is an ordinary alias for a tuple of permissions. This already works: `needs(&Rust)` is met
+by a caller that has the six separately, and a function that has `&Rust` can call one that needs only `&Heap`.
 Other bundles can be written the same way, in std or in a program.
 
-**I/O.** Nothing in this list says that a Rust crate may read a file or use the network, because no
-such permission is accepted yet. A signature with `needs(&Rust)` would then promise less than a reader
-expects. I propose to accept one root, `Host`, for what no other root covers, and to put it in `Rust`.
-[RFC 0019](https://github.com/nikhilgarg28/proverb/pull/115) has it as the last of eight. The other seven can come later without
-a change to programs that use Rust, since the bundle grows and `needs(&Rust)` stays as it is. Only a `main` or
-another function that lists the roots one by one changes.
+**I/O.** Without a permission for it, `needs(&Rust)` would not say that a crate may read a file or use the network. So
+[one root is accepted](../decisions/host-is-the-permission-for-other-effects.md), `Host`, for every effect on the operating system
+that no other root covers. `main` and the entries of tests can list it, as they list the others. It isn't built yet, so
+the examples here have the five that exist. [RFC 0019](https://github.com/nikhilgarg28/proverb/pull/115) has seven more, such as
+`Fs` and `Net`. They can come later: the bundle grows, and `needs(&Rust)` stays as it is.
 
-**Fewer.** `Book::len` needs none of this, and a program can say so:
+**Fewer (open).** `Book::len` needs none of this, and a program can say so:
 
 ```toml
 [rust.less]
@@ -241,8 +240,7 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 ## Unresolved questions
 
-All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: what a bundle is, a
-permission for I/O, fewer permissions for one function, waiting, `use`, and running code while building.
+All are for Nikhil, in [the issue](../../issues/rust-crates.md), and block the build: fewer permissions for one function, waiting, `use`, and running code while building.
 
 Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`, and
 an error for `#[derive(!Send)]`, which is accepted today and does nothing.

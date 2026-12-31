@@ -9,6 +9,7 @@ when it is out of date.
 |---|---|---|---|
 | [6a1c9e is written with a dependent pair `(r: T, @(P(r)))`, designed with RFC 0080; stays legacy-only until then (M1-506)](6a1c9e-dependent-pair.md) | 2026-12-16 15:42Z | ch05 | D118 |
 | [`&x` always means that `x` does not change: a lock or an atomic in a struct is a handle to a block of its own](a-borrowed-value-does-not-change.md) | 2026-12-25 07:38Z | `types.borrow.still` (proposed) | — |
+| [A bundle of permissions is an ordinary type alias for a tuple of them, as `type Rust = (Abort, Heap, ..)`](a-bundle-of-permissions-is-a-type-alias.md) | 2026-12-31 18:44Z | `rust.rights` (proposed) | — |
 | [A program may write its own Corp, and the Corp says which claim owns each stored value, so that no program loses a value that may not be lost](a-corp-says-who-owns-each-value.md) | 2026-12-24 05:31Z | `corp.trait`, `corp.owns` | — |
 | [A fiber whose waits never have to wait is made to let the others run, after 128 such waits in a row](a-fiber-lets-others-run-after-128-free-waits.md) | 2026-12-26 07:34Z | `fiber.yield` (proposed) | — |
 | [Nothing inside the block of a lock can wait or take another lock, because the block keeps `Suspend` borrowed](a-lock-block-cannot-wait.md) | 2026-12-26 00:16Z | `std.lock.block` (proposed) | — |
@@ -218,6 +219,7 @@ when it is out of date.
 | [A step belongs in `_` only if there is nothing to tell it and it proves nothing twice; a solver only if it needs no input, has fixed limits and the operations of the language ask for what it proves](hole-steps-need-no-choice-and-no-repeat.md) | 2026-12-23 07:57Z | `logic.hole.principle`, `logic.hole.goal`, `logic.hole.narrow` (RFC 0104, H1, H3 and H5) | — |
 | [Nikhil: a `_` value that inference does not make a proof (or the expected proposition) is a user error, P0270: `let r = Some((0, _));` with no stated type asks for the type, since nothing is inferred at a join](hole-that-is-no-proof-is-p0270.md) | 2026-12-18 19:02Z | types.tuple.dependent | — |
 | [`_` uses a fact with two sides, `p \|\| q` or an `if`, only where the other facts rule one side out; it never proves a goal once for each side](hole-uses-a-side-only-when-the-other-is-impossible.md) | 2026-12-23 07:41Z | `logic.hole.ruled-out`, `logic.hole.fact` (RFC 0104, H2) | — |
+| [One root permission, `Host`, stands for every effect on the operating system that no other root covers, and calls into Rust need it](host-is-the-permission-for-other-effects.md) | 2026-12-31 18:44Z | `perm.root`, `rust.rights` (proposed) | — |
 | [An `if` on `cfg!` leaves out the branch that is not selected, and no signature contains `cfg!`](if-cfg-leaves-out-the-other-branch.md) | 2026-12-24 19:39Z | `cfg.helpers`, `cfg.placement` (proposed revisions) | — |
 | [An ignored field in a by-value let stays in its original owned place](ignored-fields-stay-in-let-places.md) | 2026-12-30 | `ops.pat.let-place`, `elab.table` | — |
 | [An ignored field in a by-value match stays in its original owned struct or tuple place](ignored-fields-stay-in-match-places.md) | 2026-12-30 | `values.match.move`, `values.open.join` | — |

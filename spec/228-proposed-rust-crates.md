@@ -74,6 +74,7 @@ Dropping a handle runs the Rust destructor. It needs what a call needs (`rust.ri
 
 r[rust.rights]
 `rust::Rust` is a type alias for the tuple of all roots ([perm.root](18-proposed-fungible-contracts.md)), except `Suspend`.
+They include `Host`, the root for every effect on the operating system that no other root covers.
 Each Rust function needs `&Rust`, which a caller has if it has each root.
 
 r[rust.rights.less]
