@@ -74,6 +74,7 @@ fn digits<r: Lifetime, h: Lifetime>(re: Ref<r, Regex>, text: Ref<h, str>) -> usi
 | `struct Span { pub start: u32, pub end: u32 }` | the same type, copied |
 | `fn is_match(&self, text: &str) -> bool` | the same, with `needs(&Rust)` |
 | `fn find<'h>(&self, text: &'h str) -> Option<Match<'h>>` | `text: Ref<h, str>`, `Option<Match<h>>`, and `&Alive<h>` |
+| `fn total(xs: &[u32]) -> u32` | the same, with `needs(&Rust)`; the slice isn't copied |
 | `trait Keep { fn keep(&self, n: u32) -> bool; }` | a trait whose method has `needs(&Rust)` |
 | `Value`, an enum that owns data | a handle, without `match` |
 
@@ -175,6 +176,7 @@ A package that uses Rust says so in its manifest, so a user can see it.
 | `rust.names` | `litmus-packages/rust-crates/private-item.reject.json`, `litmus-packages/rust-crates/std-type.accept.json` |
 | `rust.types` | `litmus-packages/rust-crates/handle-has-no-fields.reject.json`, `litmus-packages/rust-crates/local-crate.accept.json`, `litmus-packages/rust-crates/used-after-given-away.reject.json` |
 | `rust.types.copied` | `litmus-packages/rust-crates/copied-types.accept.json` |
+| `rust.types.slices` | `litmus-packages/rust-crates/slices.accept.json`, `litmus-packages/rust-crates/slice-of-handles.reject.json` |
 | `rust.instances` | `litmus-packages/rust-crates/generic-undecided.reject.json`, `litmus-packages/rust-crates/std-type.accept.json` |
 | `rust.references` | `litmus-packages/rust-crates/changed-while-borrowed.reject.json`, `litmus-packages/rust-crates/iterator-borrows.accept.json` |
 | `rust.references.mut` | `litmus-packages/rust-crates/changed-in-place.accept.json`, `litmus-packages/rust-crates/moved-out-of-a-borrow.reject.json` |
@@ -203,6 +205,8 @@ folder was given as a dependency for the trial.
 - **6 don't, since the spike lacks what they show:** the table that names the folder, `[rust.less]` (2), `waits` (2), and
   callbacks that need `&Rust`.
 
+The two examples for `rust.types.slices` were added later and not tried: of slices, the spike has only `&[u8]`.
+
 The spike's own programs use more: `find_iter`, `replace_all` and errors of `regex`, and reading and
 printing JSON. On the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number`, 158 functions
 have a form and build, and 8 don't. The spike differs from the rules in two more ways: it stops when rustc refuses
@@ -218,7 +222,7 @@ the C functions.
 | Ownership and permissions | A bundle of all roots for each call and each drop. Lifetimes are keys |
 | Erasure and runtime behavior | Each call is a call of a C function. A Rust value is on Rust's heap, so a function that returns a handle allocates |
 | Modules, compilation and caching | Asking rustc and printing the bridge took 0.2 to 0.3 s in the spike, and only when the Rust folder or the names used change |
-| C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[u8]`, which Nikhil supports for Rust, where the types guarantee that they are valid, and would rather not have for C (RFC 0229, being written), and floats and `char` are compared |
+| C interoperability | Built on RFC 0115, with two additions for headers that the compiler makes itself: an imported function may return `&str` or `&[T]`, which Nikhil supports for Rust, where the types guarantee that they are valid, and would rather not have for C, and floats and `char` are compared |
 | Diagnostics | A name that is left out gives its reason |
 | Trust model and Lean model | Trusted: the crates, rustc, the bridge's conversions, and each entry of `[rust.less]`. The Lean model doesn't change |
 

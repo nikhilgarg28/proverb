@@ -38,7 +38,14 @@ A struct whose fields are all public, or an enum, is instead the same type in Pr
 at each call, if each field is an integer, a float, a `bool` or again such a type, it has
 no lifetime parameter, needs no destructor, and isn't `#[non_exhaustive]`. The fields of an enum's
 variants have no names. Integers, floats, `bool`, `char`, tuples, `Option` and `Result` cross as
-the types of the same name, `&str` and `&[u8]` as text and bytes.
+the types of the same name, and `&str` as text.
+
+r[rust.types.slices]
+A shared slice `&[T]` crosses in both directions without a copy, if `T` is an integer that crosses, `f32`,
+`f64`, `bool` or `char`. Only a header that the compiler makes for a Rust crate may have
+a function that returns `&str` or `&[T]`: Rust's own types guarantee that the text or the elements are
+valid. An `import c` that a person writes may not. A slice of any other type, and `&mut [T]`,
+doesn't cross.
 
 r[rust.instances]
 Each instance of a generic Rust type is a type of its own, named by its arguments, as
