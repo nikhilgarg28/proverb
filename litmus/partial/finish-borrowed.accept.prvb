@@ -1,0 +1,18 @@
+//~ question: Can a full partial value be lent as the whole value?
+//~ spec: partial.derive.layout, partial.finish, partial.finish.mut
+//~ rfc: 0216
+
+use std::partial::{Partible, finish, finish_mut};
+
+#[derive(Partible)]
+struct Point { x: u32, y: u64 }
+
+fn bump(p: &mut Point) { p.x = 9; }
+
+fn f() -> Point {
+    let mut p = Point::uninit();
+    p.x.write(1);
+    p.y.write(2);
+    bump(finish_mut<Point>(&mut p));
+    finish(p)
+}
