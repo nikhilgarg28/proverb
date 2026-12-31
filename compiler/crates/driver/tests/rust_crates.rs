@@ -282,15 +282,30 @@ fn a_mistake_in_an_entry_is_named() {
 fn the_version_of_rust_is_checked() {
     let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
     f.rust("app/rust", "helpers", "");
-    let output = f.command(&[]).env_remove("PROVERB_RUST").output().unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let without = |arguments: &[&str]| {
+        let mut command = f.command(arguments);
+        command.env_remove("PROVERB_RUST");
+        command.env("PROVERB_CACHE_DIR", empty.path());
+        command.output().unwrap()
+    };
+    let output = without(&["--offline"]);
     assert!(!output.status.success());
     assert!(
-        said(&output).contains("which need Rust 1."),
+        said(&output).contains("--offline forbids its download"),
+        "{}",
+        said(&output)
+    );
+    let mut other = f.command(&[]);
+    let output = other.env("PROVERB_RUST", empty.path()).output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        said(&output).contains("PROVERB_RUST is not a folder with Rust 1."),
         "{}",
         said(&output)
     );
     // A program without Rust crates needs no Rust.
     f.package("app", "");
-    let output = f.command(&[]).env_remove("PROVERB_RUST").output().unwrap();
+    let output = without(&[]);
     assert!(output.status.success(), "{}", said(&output));
 }

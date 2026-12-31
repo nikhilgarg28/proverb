@@ -389,7 +389,7 @@ fn program() -> Result<PathBuf> {
         Failure::new(
             903,
             "this program uses Rust crates, and this build of Proverb has no bridge to Rust",
-            "Build compiler/crates/rust_bridge and set PROVERB_RUST_BRIDGE to the program that it gives.",
+            "Run `cargo xtask rust-bridge` in the `compiler/` folder of the Proverb repository.",
         )
     })
 }

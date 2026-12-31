@@ -5,8 +5,9 @@
 //! every package of the program: the compiler writes a cargo workspace with
 //! one member for each scope and asks for its metadata.
 
-use super::{Workspace, bad, table};
+use super::{Workspace, bad, rust_toolchain, table};
 use crate::pipeline::{Failure, Result};
+use rust_toolchain::VERSION;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::fmt::Write;
@@ -17,8 +18,6 @@ use toml::{Table, Value};
 
 /// The key that is a table of Rust crates, and so no Proverb dependency.
 pub const KEY: &str = "rust";
-/// The one version of Rust that this release of Proverb uses.
-pub const VERSION: &str = "1.101.0";
 
 /// What the bridge needs to know of the Rust crates of a program.
 pub struct Crates {
@@ -202,7 +201,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     if packages.iter().all(|package| package.entries.is_empty()) {
         return Ok(None);
     }
-    let (toolchain, host) = toolchain(request.root)?;
+    let (toolchain, host) = rust_toolchain::find(request.root, request.offline)?;
     let cargo = toolchain.join("bin/cargo");
     let folder = request.cache_root.join("rust");
     let members = write_workspace(packages, &folder)?;
@@ -288,39 +287,6 @@ pub fn command(cargo: &Path) -> Command {
         command.env_remove(name);
     }
     command
-}
-
-/// The folder of Proverb's own Rust, and the platform that it runs on.
-fn toolchain(root: &Path) -> Result<(PathBuf, String)> {
-    let missing = |found: String| {
-        let mut failure = bad(
-            root,
-            format!("this program uses Rust crates, which need Rust {VERSION}{found}"),
-        );
-        failure.help = format!(
-            "Proverb can't download it yet. Set PROVERB_RUST to the folder of an installed Rust \
-             {VERSION}, which `rustc --print sysroot` prints."
-        );
-        failure
-    };
-    let folder =
-        PathBuf::from(std::env::var_os("PROVERB_RUST").ok_or_else(|| missing(String::new()))?);
-    let rustc = folder.join("bin/rustc");
-    let output = Command::new(&rustc)
-        .arg("-vV")
-        .output()
-        .map_err(|error| missing(format!(", and {} doesn't run: {error}", rustc.display())))?;
-    let said = String::from_utf8_lossy(&output.stdout);
-    match said.split(' ').nth(1) {
-        Some(VERSION) => {
-            let host = said.lines().find_map(|line| line.strip_prefix("host: "));
-            Ok((folder, host.unwrap_or_default().into()))
-        }
-        _ => Err(missing(format!(
-            ", and PROVERB_RUST has {:?}",
-            said.lines().next().unwrap_or_default()
-        ))),
-    }
 }
 
 /// A member of the generated workspace, and the manifest it stands for.
