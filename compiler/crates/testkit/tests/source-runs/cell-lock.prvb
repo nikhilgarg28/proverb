@@ -4,6 +4,7 @@
 use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
 use std::alloc::Malloc;
 use std::logical::Snap;
+use std::ops::abort;
 use std::sync::{Acquire, Arc, Relaxed, Release};
 use std::thread::{Current, Job, ThreadId, spawn};
 
@@ -148,11 +149,11 @@ fn main() -> u32 needs(Abort, Heap, Spawn, &mut Suspend) {
         Ok(sum) => {
             let a = match spawn(Adds { sum: sum.clone() }) {
                 Ok(t) => t,
-                Err(_j) => std::ops::abort(),
+                Err(_j) => abort(),
             };
             let b = match spawn(Adds { sum: sum.clone() }) {
                 Ok(t) => t,
-                Err(_j) => std::ops::abort(),
+                Err(_j) => abort(),
             };
             let mut i = 0u32;
             while i < 100000 {
