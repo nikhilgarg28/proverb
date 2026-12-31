@@ -623,6 +623,19 @@ impl<'p> Environment<'p> {
         {
             return Ok(PLAIN);
         }
+        // A type that contains itself has the classes it declares, unless
+        // something else in it lacks them.
+        if let Ty::Apply(Data::Item(id), args, indices) = t
+            && self.queries.contains(&Query::Classes(t.clone()))
+        {
+            let d = self.data(*id, args, indices)?;
+            return Ok(Classes {
+                copy: d.copy,
+                discard: d.discard,
+                literal: d.literal,
+                plain: d.discard && d.drops.is_none(),
+            });
+        }
         self.query(Query::Classes(t.clone()), |this| {
             let ty = this.normalize(t)?;
             Ok(match &ty {
