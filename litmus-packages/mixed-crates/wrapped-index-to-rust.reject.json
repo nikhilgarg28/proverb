@@ -1,0 +1,18 @@
+{
+  "question": "May such a value be passed inside a generic Proverb struct?",
+  "spec": [
+    "mixed.cross"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod graph;\nmod stash;\n",
+    "app/src/stash.rs": "pub fn stash<T: Copy>(x: T) -> T { x }\n",
+    "app/src/graph.prvb": "use crate::stash::stash;\nuse std::logical::Int;\nuse std::perm::Abort;\n\n#[derive(Logical)]\npub struct GraphId { n: Int }\n\n#[derive(Copy)]\npub struct NodeId<g: GraphId> { v: u32, ok: @(v < g.n) }\n\nfn number<g: GraphId>(node: NodeId<g>) -> u32 { node.v }\n\npub fn double<g: GraphId>(node: NodeId<g>) -> u32 { number(node).saturating_mul(2) }\n\n#[derive(Copy)]\npub struct Wrap<T> { x: T }\n\npub fn kept<g: GraphId>(node: NodeId<g>) -> Wrap<NodeId<g>> needs(&Abort) { stash(Wrap { x: node }) }\n"
+  },
+  "error": {
+    "path": "app/src/graph.prvb",
+    "contains": "NodeId"
+  }
+}

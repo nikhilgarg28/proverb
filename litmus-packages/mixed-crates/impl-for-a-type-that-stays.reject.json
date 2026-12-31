@@ -1,0 +1,18 @@
+{
+  "question": "May a Proverb module implement a Rust trait for a type that must be given back?",
+  "spec": [
+    "mixed.impl"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod stone;\nmod weight;\n",
+    "app/src/weight.rs": "pub trait Weight {\n    fn weight(&self) -> u32;\n}\n\npub fn twice<T: Weight>(x: &T) -> u32 { x.weight().saturating_mul(2) }\n",
+    "app/src/stone.prvb": "use crate::weight::Weight;\n\n#[derive(!Discard)]\npub struct Stone { grams: u32 }\n\nimpl Weight for Stone {\n    fn weight(&self) -> u32 { self.grams }\n}\n"
+  },
+  "error": {
+    "path": "app/src/stone.prvb",
+    "contains": "Stone"
+  }
+}

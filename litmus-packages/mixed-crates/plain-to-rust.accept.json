@@ -1,0 +1,14 @@
+{
+  "question": "May a Proverb struct of ordinary fields be passed to a generic Rust function?",
+  "spec": [
+    "mixed.cross"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod pair;\nmod stash;\n",
+    "app/src/stash.rs": "pub fn stash<T>(x: T) -> T { x }\n",
+    "app/src/pair.prvb": "use crate::stash::stash;\nuse std::perm::Abort;\n\npub struct Pair { pub a: u32, pub b: u32 }\n\npub fn first(p: Pair) -> u32 needs(&Abort) {\n    let back = stash(p);\n    back.a\n}\n"
+  }
+}

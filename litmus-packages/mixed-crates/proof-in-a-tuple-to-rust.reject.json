@@ -1,0 +1,18 @@
+{
+  "question": "May a tuple with a proof in it be passed to a generic Rust function?",
+  "spec": [
+    "mixed.cross"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod pair;\nmod stash;\n",
+    "app/src/stash.rs": "pub fn stash<T>(x: T) -> T { x }\n",
+    "app/src/pair.prvb": "use crate::stash::stash;\nuse std::perm::Abort;\n\npub fn five() -> u32 needs(&Abort) {\n    let p: (n: u32, @(n < 10)) = (5, _);\n    let (n, _h) = stash(p);\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/src/pair.prvb",
+    "contains": "proof"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "question": "May Rust code call a Proverb function that asks for a proof?",
+  "spec": [
+    "mixed.needs"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod gap;\n\npub fn two() -> u32 { gap::less(3, 1) }\n",
+    "app/src/gap.prvb": "pub fn less(a: u32, b: u32) -> u32 needs(@(b <= a)) { a - b }\n\npub fn gap(a: u32, b: u32) -> u32 { if b <= a { less(a, b) } else { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/lib.rs",
+    "contains": "less"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "May Rust code call a Proverb function that promises something about its result?",
+  "spec": [
+    "mixed.needs"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod half;\n\npub fn four() -> u32 { half::half(9) }\n",
+    "app/src/half.prvb": "pub fn half(n: u32) -> (r: u32) gives(@(r <= n)) { n / 2 }\n"
+  }
+}

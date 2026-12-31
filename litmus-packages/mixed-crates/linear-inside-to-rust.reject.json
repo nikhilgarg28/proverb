@@ -1,0 +1,18 @@
+{
+  "question": "May Rust be given a value that holds, inside another type, one that must be given back?",
+  "spec": [
+    "mixed.cross"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod desk;\nmod stash;\n",
+    "app/src/stash.rs": "pub fn stash<T>(x: T) -> T { x }\n",
+    "app/src/desk.prvb": "use crate::stash::stash;\nuse std::perm::Abort;\n\n#[derive(!Discard)]\nstruct Key { number: u32 }\n\nstruct Desk { key: Key }\n\nimpl Drop for Desk {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let Key { number: _ } = self.key; }\n}\n\nstruct Room { desk: Desk }\n\npub fn visit(n: u32) needs(&Abort) {\n    let room = Room { desk: Desk { key: Key { number: n } } };\n    let _back = stash(room);\n}\n"
+  },
+  "error": {
+    "path": "app/src/desk.prvb",
+    "contains": "Key"
+  }
+}

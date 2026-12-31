@@ -1,0 +1,13 @@
+{
+  "question": "May Rust code call it when the function asks for a test on entry?",
+  "spec": [
+    "mixed.needs.check"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod gap;\n\npub fn two() -> u32 { gap::less(3, 1) }\n",
+    "app/src/gap.prvb": "#[rust(check)]\npub fn less(a: u32, b: u32) -> u32 needs(@(b <= a)) { a - b }\n"
+  }
+}

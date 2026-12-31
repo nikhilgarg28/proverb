@@ -1,0 +1,17 @@
+{
+  "question": "May Rust code be lent, with `&mut`, a value that must be given back?",
+  "spec": [
+    "mixed.needs"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod desk;\n\npub fn lose() {\n    let mut slot = None;\n    desk::fill(&mut slot);\n    slot = None;\n}\n",
+    "app/src/desk.prvb": "#[derive(!Discard)]\npub struct Key { number: u32 }\n\npub fn fill(slot: &mut Option<Key>) {}\n"
+  },
+  "error": {
+    "path": "app/src/lib.rs",
+    "contains": "fill"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "question": "Does a Rust item without a Proverb form matter when no Proverb module names it?",
+  "spec": [
+    "mixed.unsupported"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod count;\nmod size;\n",
+    "app/src/size.rs": "pub fn size(n: u32) -> u32 { n / 2 }\n\npub fn show(x: &dyn std::fmt::Debug) { println!(\"{x:?}\") }\n\npub unsafe fn raw(n: u32) -> u32 { n }\n",
+    "app/src/count.prvb": "use crate::size::size;\nuse std::perm::Abort;\n\npub fn count(n: u32) -> u32 needs(&Abort) { size(n) }\n"
+  }
+}
