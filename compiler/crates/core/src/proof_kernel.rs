@@ -1829,9 +1829,10 @@ impl Kernel {
     }
     /// Whether `list` is known to have an element at `at`.
     fn is_longer(&mut self, list: Id, at: &BigUint) -> Result<bool> {
-        // twice as far as asked, so that asking at each index in turn does
-        // not go over all cells again for each
-        let far = (at + 1u32) * 2u32;
+        // To a power of two, at least twice as far as asked. When each index
+        // in turn is asked for in a list that one more write gave, most ask
+        // equally far, and the length of the list before the write is kept.
+        let far = BigUint::from(1u32) << (at.bits() + 1);
         Ok(self.length_up_to(list, far)? > *at)
     }
     /// How many elements `list` is known to have. It stops looking at `far`,

@@ -42,6 +42,11 @@ pub struct SnapDecl {
     pub group: Vec<String>,
     /// Whether a field's type mentions the type itself or one of its group.
     pub recursive: bool,
+    /// The universe that the fields need at ordinary type arguments: 2 where
+    /// one holds a record of typed memory, itself or through other
+    /// declarations, and else 1. At other arguments the type is in the
+    /// largest universe among this one and theirs ([`Self::level_at`]).
+    pub level: u32,
 }
 
 /// The kernel's name of the snapshot type of the struct, enum or union
@@ -182,6 +187,16 @@ impl SnapDecl {
                 Some((i, *j))
             })
             .collect()
+    }
+
+    /// The universe of the type at arguments whose universes are `us`.
+    pub(super) fn level_at(
+        &self,
+        st: &mut Store,
+        us: impl IntoIterator<Item = u32>,
+    ) -> Result<u32, String> {
+        us.into_iter()
+            .try_fold(self.level, |u, v| st.level_max(u, v))
     }
 
     fn levels(&self, st: &mut Store) -> Vec<u32> {

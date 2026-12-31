@@ -1240,11 +1240,16 @@ pub(crate) fn exprs(n: Node<'_>) -> Vec<Node<'_>> {
 }
 
 /// Whether an argument is written as a tuple of places, `(&p, &q)`
-/// (`values.place.tuple`). `()` is the one of no places.
+/// (`values.place.tuple`). `()` is the one of no places. A part may again be
+/// such a tuple, and one that is neither is a proof about the places
+/// (`values.place.tuple.proofs`).
 pub(crate) fn is_place_tuple(argument: Node<'_>) -> bool {
     argument.kind() == K::TupleExpr && {
         let parts = exprs(argument);
-        parts.is_empty() || parts.iter().any(|part| part.kind() == K::RefExpr)
+        parts.is_empty()
+            || parts
+                .iter()
+                .any(|&part| part.kind() == K::RefExpr || is_place_tuple(part))
     }
 }
 
@@ -1586,19 +1591,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 }
 
-/// The logical code of an implementation's value of an associated type
-/// with indices, `type Bound<p: Prop> = @(p && q);`: checked in the
-/// implementation's scope, each index a value of the type it is declared
-/// with (`gen.assoc`).
+/// The logical code of an implementation's value of an associated type,
+/// `type Bound<p: Prop> = @(p && q);` or `type At = (i: Nat, @(i < 4));`:
+/// checked in the implementation's scope, each index a value of the type it
+/// is declared with (`gen.assoc`).
 pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     let imp = &cx.sigs.impls[id.0 as usize];
     let a = &imp.associated[k];
     let member = cx.reader.node(imp.file, a.node);
-    let (true, Some(ret), Some(value)) = (
-        a.indexed,
-        a.value,
-        member.children().find(|c| is_type_node(c.kind())),
-    ) else {
+    let (Some(ret), Some(value)) = (a.value, member.children().find(|c| is_type_node(c.kind())))
+    else {
         return FnResult::default();
     };
     let names = |tok: u32| cx.reader.def(imp.file, tok);
@@ -1612,6 +1614,7 @@ pub(crate) fn check_associated(cx: &Cx<'_>, id: ImplId, k: usize) -> FnResult {
     let scope = impl_scope(cx, id, a.name.clone(), a.node, token.span(), ret);
     let mut fcx = Fcx::new(cx, &scope);
     fcx.bind_indices(&a.indices);
+    fcx.bind_components(value);
     for p in found {
         fcx.proposition(p);
     }
@@ -2421,6 +2424,166 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     fn implied_places(&self, f: &FnSig, args: &[Node<'r>]) -> Vec<usize> {
         crate::implied_places(self.cx.sigs, f, args, self.text)
+    }
+
+    /// The types that a closure's capture list has entries by
+    /// (`fn.capture.by-type`). The driver finds each where its node is.
+    fn captured_types(&mut self, closure: Node<'r>) {
+        let entries = closure.child(K::CaptureList);
+        for entry in entries.into_iter().flat_map(|l| l.children()) {
+            let Some(written) = entry.children().find(|c| c.kind().is_type_node()) else {
+                continue;
+            };
+            let local = entry.captured_name().is_some_and(|name| {
+                let def = self.cx.reader.def(self.file, name.index());
+                matches!(def, Some(Def::Local(l)) if self.locals.contains_key(&l.decl))
+            });
+            if local {
+                continue;
+            }
+            let ty = self.lower(written);
+            self.propositions(written);
+            let help = "list a local by its name, or a type whose values are interchangeable";
+            // Without a type for the entry the driver leaves the closure as it
+            // is written, and this error stands.
+            if self.kind(ty) == Kind::Proof || self.fungible(ty, written, help) {
+                self.exprs.push((written.index(), ty));
+            }
+        }
+    }
+
+    /// Whether `ty`, written at `written`, is `Fungible`; reported if not.
+    fn fungible(&mut self, ty: Ty, written: Node<'r>, help: &str) -> bool {
+        let Some(interface) = self.cx.reader.std().lang_item("fungible") else {
+            return false;
+        };
+        // reported where the type is read
+        if self.kind(ty) == Kind::Error {
+            return false;
+        }
+        let goal = TraitApplication {
+            interface,
+            receiver: ty,
+            arguments: vec![],
+        };
+        let known = crate::founded::requirement_in(
+            &self.cx.reader,
+            self.cx.sigs,
+            &mut self.tys,
+            &self.f,
+            &goal,
+        );
+        if !known {
+            let shown = self.show(ty);
+            self.report(crate::not_fungible(&shown, written.span()).help(help));
+        }
+        known
+    }
+
+    /// The entries of a run-time closure's `needs` (`fn.closure.needs`), each
+    /// with a name a local of the body. The driver finds the type of each
+    /// where its node is.
+    fn closure_needs(&mut self, closure: Node<'r>) {
+        for entry in crate::items::contract_entries(closure, K::Needs) {
+            let written = entry.children().find(|c| c.kind().is_type_node());
+            let Some(written) = written else {
+                continue;
+            };
+            if entry.proof_annotation().is_some() || entry.child(K::If).is_some() {
+                self.report(
+                    Diagnostic::new(
+                        codes::MISMATCH,
+                        "a closure's `needs` lists types, not facts",
+                        entry.span(),
+                        "a call cannot supply this",
+                    )
+                    .help(format!(
+                        "List a fact about captured values before the closure's parameters: `[{}] |..| ..`.",
+                        entry.text(self.text)
+                    )),
+                );
+                continue;
+            }
+            if self.about_a_local(closure, written) {
+                continue;
+            }
+            let (mode, Some(path)) = crate::items::mode_of(written) else {
+                continue;
+            };
+            let ty = self.lower(path);
+            self.propositions(path);
+            let help = "pass the value as a parameter of the closure, or capture it";
+            if !self.fungible(ty, path, help) {
+                continue;
+            }
+            self.exprs.push((path.index(), ty));
+            // the driver writes the entry again where a key has another name
+            for token in path.subtree() {
+                if let Some(Def::Local(local)) = self.cx.reader.def(self.file, token.index())
+                    && let Some(&key) = self.named_scope_keys.get(&local.decl)
+                {
+                    self.exprs.push((token.index(), key));
+                }
+            }
+            if let Some(name) = entry.child(K::Ident) {
+                self.locals.insert(
+                    name.index(),
+                    Local {
+                        name: name.text(self.text).to_owned(),
+                        ty,
+                        mutable: mode == Mode::Mut || entry.child(K::Mut).is_some(),
+                        mode,
+                        span: name.span(),
+                        deferred: false,
+                        origin: Origin::ContractPermission,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Reports an entry of a closure's `needs` that is about a value of the
+    /// body around it or about a parameter (`fn.closure.needs.about`). The
+    /// keys of `using` blocks are types' parts, not values.
+    fn about_a_local(&mut self, closure: Node<'r>, written: Node<'r>) -> bool {
+        let found = written.subtree().find_map(|n| {
+            let Some(Def::Local(local)) = self.cx.reader.def(self.file, n.index()) else {
+                return None;
+            };
+            let within = |kind| {
+                let decl = self.cx.reader.node(self.file, local.decl);
+                std::iter::successors(decl.parent(), |n| n.parent())
+                    .take_while(|n| !matches!(n.kind(), K::Block | K::ClosureExpr))
+                    .any(|n| n.kind() == kind)
+            };
+            let value = matches!(
+                local.kind,
+                proverb_resolve::LocalKind::Let
+                    | proverb_resolve::LocalKind::Param
+                    | proverb_resolve::LocalKind::Held
+            ) && !within(K::UsingKey);
+            value.then_some((n, within(K::ClosureParam)))
+        });
+        let Some((name, parameter)) = found else {
+            return false;
+        };
+        let text = name.text(self.text);
+        let what = if parameter {
+            "its parameter"
+        } else {
+            "the local"
+        };
+        self.report(
+            Diagnostic::new(
+                codes::MISMATCH,
+                format!("what a closure needs cannot be about {what} `{text}`"),
+                name.span(),
+                "this value differs from call to call or from closure to closure",
+            )
+            .also(closure.span(), "in the `needs` of this closure")
+            .help("name only types, generic parameters and keys of `using` blocks"),
+        );
+        true
     }
 
     /// The error for a closure that does not take the `given` arguments that
@@ -3609,7 +3772,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
     fn bind_components(&mut self, ty: Node<'r>) {
         let ty = ty.unparenthesized_type();
         if ty.kind() == K::TupleType {
-            for p in ty.children().filter(|c| c.kind() == K::Param) {
+            for p in ty.children().filter(|c| !c.is_token()) {
+                if p.kind() != K::Param {
+                    self.bind_components(p);
+                    continue;
+                }
                 let Some(t) = p.children().find(|c| crate::items::is_type_node(c.kind())) else {
                     continue;
                 };
@@ -6022,13 +6189,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // the implementations of the goal's trait alone (RFC 0056):
             // a body reads that trait's set, not every implementation
-            let candidates: Vec<ImplId> = sigs
-                .impls_of_trait
-                .get(&goal.interface)
-                .into_iter()
-                .flat_map(|all| all.for_receiver(self.kind(goal.receiver)))
-                .collect();
-            let mut heads = candidates.iter().copied().filter(|&i| {
+            // Both exact equality and founded::matches use the receiver
+            // as it stands. A parameter or projection cannot match the
+            // head of an implementation for a struct or enum.
+            let all = sigs.impls_of_trait.get(&goal.interface)?;
+            let candidates = || all.matching(self.tys.kind(goal.receiver));
+            let mut heads = candidates().filter(|&i| {
                 sigs.impls.get(i.0 as usize).is_some_and(|imp| {
                     (imp.generics.is_empty() || self.f.owner == Some(i))
                         && imp.application().as_ref() == Some(&goal)
@@ -6036,7 +6202,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
             let i = match (heads.next(), heads.next()) {
                 (Some(i), None) => i,
-                (None, _) => self.generic_head(&candidates, &goal)?,
+                (None, _) => self.match_generic_head(candidates(), &goal)?.0,
                 _ => return None,
             };
             picked.push(crate::queries::Picked::Impl(i, None));
@@ -6082,17 +6248,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// are left to the indices, outside selection (`gen.impl.coherence`).
     /// Used where the solver cannot represent the receiver, as a record
     /// holding a permission.
-    fn generic_head(&self, candidates: &[ImplId], goal: &TraitApplication) -> Option<ImplId> {
-        self.match_generic_head(candidates, goal).map(|(id, _)| id)
-    }
-
     fn match_generic_head(
         &self,
-        candidates: &[ImplId],
+        candidates: impl Iterator<Item = ImplId>,
         goal: &TraitApplication,
     ) -> Option<(ImplId, Vec<Option<Ty>>)> {
         let (ordinary, _) = split_logical(self.cx.sigs, goal);
-        let mut found = candidates.iter().filter_map(|&i| {
+        let mut found = candidates.filter_map(|i| {
             let imp = self.cx.sigs.impls.get(i.0 as usize)?;
             let head = imp.application()?;
             if imp.generics.is_empty() || head.arguments.len() != ordinary.len() {
@@ -6142,7 +6304,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             receiver,
             arguments: args.to_vec(),
         };
-        let (id, subst) = self.match_generic_head(sigs.impls_of_trait.get(&interface)?, &goal)?;
+        let candidates = sigs
+            .impls_of_trait
+            .get(&interface)?
+            .matching(self.tys.kind(receiver));
+        let (id, subst) = self.match_generic_head(candidates, &goal)?;
         let imp = &sigs.impls[id.0 as usize];
         if !imp.bounds.is_empty() || !imp.equalities.is_empty() {
             return None;
@@ -8439,6 +8605,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 }
                 _ => None,
             };
+        }
+        if n.kind() == K::ClosureExpr && !self.logic {
+            self.captured_types(n);
+            // a closure of the logic has none (`no_needs`)
+            let logical = exp.is_some_and(|e| {
+                matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
+            });
+            if !logical {
+                self.closure_needs(n);
+            }
         }
         match n.kind() {
             K::WithPerms
@@ -12814,34 +12990,104 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(_) => Self::args_of(a),
             None => exprs(a),
         };
-        let expected = match exp.as_ref().map(|e| self.kind(self.shallow(e.ty))) {
-            Some(Kind::Tuple(l)) if merged.is_none() => self.tys.list(l).to_vec(),
+        // the places stand in the types of the later parts for the names of
+        // the components they are passed for (`types.tuple.dependent`)
+        let whole = exp.as_ref().map(|e| self.resolved_type(e.ty));
+        let stated = if merged.is_none() {
+            whole.filter(|&ty| Self::mentions(&self.tys, ty, Named::Component))
+        } else {
+            None
+        };
+        let ty = match stated {
+            Some(ty) => {
+                let values: Vec<Ty> = parts
+                    .iter()
+                    .map(|&part| {
+                        let place = match part.kind() {
+                            K::RefExpr => exprs(part).first().copied().unwrap_or(part),
+                            _ => part,
+                        };
+                        self.value_argument(place)
+                    })
+                    .collect();
+                Some(self.tys.subst_components(ty, &values))
+            }
+            None => whole,
+        };
+        let expected = match ty.map(|ty| self.kind(self.shallow(ty))) {
+            Some(Kind::Tuple(l)) if merged.is_none() && self.tys.list(l).len() == parts.len() => {
+                self.tys.list(l).to_vec()
+            }
             Some(Kind::Adt(id, l)) if merged == Some(id) => self.tys.list(l).to_vec(),
             _ => vec![],
         };
-        let known = expected.len() == parts.len();
-        let tys: Vec<Ty> = parts
-            .into_iter()
-            .enumerate()
-            .map(|(i, part)| {
-                let exp = known.then(|| Exp {
-                    ty: expected[i],
-                    why: exp.as_ref().and_then(|e| e.why.clone()),
-                });
-                self.lent_group(part, fname, parameter, exp)
-            })
-            .collect();
+        let why = exp.as_ref().and_then(|e| e.why.clone());
+        let mut tys = Vec::with_capacity(parts.len());
+        for (i, part) in parts.into_iter().enumerate() {
+            let part_exp = expected.get(i).map(|&ty| Exp {
+                ty,
+                why: why.clone(),
+            });
+            let proof = expected
+                .get(i)
+                .is_some_and(|&ty| self.kind(self.shallow(ty)) == Kind::Proof);
+            tys.push(if proof {
+                self.lent_proof(part, parameter, part_exp.as_ref())
+            } else {
+                self.lent_group(part, fname, parameter, part_exp)
+            });
+        }
         let l = self.tys.mk_list(&tys);
         let t = self.mk(match merged {
             Some(id) => Kind::Adt(id, l),
             None => Kind::Tuple(l),
         });
-        self.expect(a, t, exp.as_ref());
+        let whole_exp = ty.map(|ty| Exp { ty, why });
+        self.expect(a, t, whole_exp.as_ref());
+        let t = stated.unwrap_or(t);
         if self.cx.locals {
             let t = self.resolved_type(t);
             self.exprs.push((a.index(), t));
         }
         t
+    }
+
+    /// A proof in a tuple of places (`values.place.tuple.proofs`).
+    fn lent_proof(
+        &mut self,
+        part: Node<'r>,
+        (pname, mode, span, file): (&'r str, Mode, Span, FileId),
+        exp: Option<&Exp<'r>>,
+    ) -> Ty {
+        if mode == Mode::Mut {
+            let d = Diagnostic::new(
+                codes::WRONG_MODE,
+                "a tuple of places passed by `&mut` cannot carry a proof",
+                part.span(),
+                "the callee could change what this is about",
+            )
+            .help("pass one place that holds the whole tuple");
+            let d = self.point(d, file, span, format!("`{pname}` is taken by `&mut`"));
+            self.report(d);
+        }
+        if part.kind() != K::RefExpr {
+            return self.check(part, exp);
+        }
+        let Some(&proof) = exprs(part).first() else {
+            return self.unknown();
+        };
+        if mode != Mode::Mut {
+            self.report(
+                Diagnostic::new(
+                    codes::WRONG_MODE,
+                    "a proof is passed by value",
+                    part.span(),
+                    "a proof cannot be borrowed",
+                )
+                .help("write it without the borrow"),
+            );
+        }
+        self.check(proof, exp)
     }
 
     /// `Merged` where `a` is `Merged(p, q)`.

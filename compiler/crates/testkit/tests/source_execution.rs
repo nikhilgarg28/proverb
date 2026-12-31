@@ -8,6 +8,23 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn standard_clone_for_a_primitive_is_in_the_prelude() {
+    source::compare(
+        "fn main() -> u32 {
+    let x: u32 = 5;
+    x.clone()
+}",
+        "returns 5",
+        false,
+    );
+}
+
+#[test]
+fn standard_clone_preserves_variants_and_clones_their_payloads() {
+    assert_source_returns_42(include_str!("source-runs/std-clone.prvb"));
+}
+
+#[test]
 fn some_results_and_locals_supply_any_witnesses() {
     assert_source_returns_42(include_str!("source-runs/some-into-any.prvb"));
 }
@@ -965,6 +982,13 @@ fn types_that_contain_each_other_have_facts() {
     assert_source_returns_42(include_str!(
         "source-runs/types-that-contain-each-other.prvb"
     ));
+}
+
+/// A struct or enum that holds one with a record of typed memory is on the
+/// record's universe level itself (RFC 0159).
+#[test]
+fn records_inside_other_types_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
 }
 
 #[test]

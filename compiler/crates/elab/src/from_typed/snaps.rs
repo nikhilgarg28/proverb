@@ -268,6 +268,7 @@ impl Env {
             variants,
             group: vec![],
             recursive,
+            level: self.snapshot_level(name),
         }
     }
 
