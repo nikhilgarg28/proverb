@@ -1,7 +1,8 @@
 # Rust crates in a Proverb program
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0228, accepted 2026-12-31
 - **Blocks:** building the use of Rust crates in the compiler
 - **Rules:** `rust.names`, `rust.rights`, `rust.rights.stated`, `rust.waits`, `rust.callbacks`, `rust.package`
 
@@ -111,3 +112,8 @@ Rust crates needs `trusted` in the packages that depend on it, by the rule for a
 Nikhil wants Cargo's own commands as `proverb cargo <cmd>`. The RFC now has `tree` and `update`, and `proverb bridge show` in place of
 `proverb rust show`. A type of a crate that no package lists crosses if a function of a listed crate returns it. The Rust side is built for the
 program's target, and `PROVERB_RUST` may name an installed Rust, for a machine without network access.
+
+### 2026-12-31 22:57Z, Nikhil accepted the RFC
+
+[RFC 0228 is accepted](../design/decisions/rfc-0228-accepted.md). In the same message Nikhil asked whether the command should be `bridge show` or `bridge status`, and
+suggested commands such as `bridge generate`. The RFC now has all three.

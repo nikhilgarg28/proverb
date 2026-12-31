@@ -1,6 +1,6 @@
 # RFC 0228: Rust crates in a Proverb program
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/rust-crates.md
 - **Supersedes:** none
 
@@ -16,13 +16,12 @@ Readable Rust printed from Proverb and mixed crates ([RFC 0226](https://github.c
 come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
-This draft proposes one answer to each question. Nikhil has decided the choices in
-[the issue](../../issues/rust-crates.md), two of them as a direction whose defaults may change. The RFC as a whole isn't accepted.
-It would change two accepted things:
+Nikhil decided the choices in [the issue](../../issues/rust-crates.md), two of them as a direction whose defaults may change,
+and accepted the RFC as a whole on 2026-12-31. It changes two things that were accepted before:
 
-- Rust code could stop its thread without `&mut Suspend`, where `suspend.foreign` asks
+- Rust code may stop its thread without `&mut Suspend`, where `suspend.foreign` asks
   every imported function that waits for it.
-- Building a package could run code of its Rust crates.
+- Building a package may run code of its Rust crates.
 
 A spike, [PR 1194](https://github.com/nikhilgarg28/proverb/pull/1194), runs `regex`,
 `serde_json` and a local crate. [What it covers](#what-has-been-run) is less than these rules.
@@ -219,7 +218,8 @@ the name of no other dependency.
 
 Nobody edits the bridge or checks it in. An edit would be lost, and could make a lifetime wrong that rustc has checked. To change how
 something crosses, a program writes a wrapper in a Rust crate of its own. `proverb bridge show regex` prints what Proverb code sees, and
-what was left out and why.
+what was left out and why. `proverb bridge status` lists the Rust crates of the program, with how many functions of each cross.
+`proverb bridge generate` makes the bridge without building the program, for editors and for reading it.
 
 Cargo runs build scripts and macros, which are code of the crates. Proverb's
 own packages run none. [Nikhil allows it](../decisions/cargo-may-run-the-code-of-crates-while-building.md), since much of crates.io needs it: `serde_json` has a build script.
@@ -319,11 +319,11 @@ against it. [Zngur](https://hkalbasi.github.io/zngur/) lets C++ hold Rust values
 
 ## Unresolved questions
 
-None blocks the build. Acceptance of the RFC as a whole is for Nikhil.
+None blocks the build.
 
 Not a question for this RFC, but it makes the result better: `==` and `as_bytes` for `str`, static libraries in `[native.*]`
 ([PR 1199](https://github.com/nikhilgarg28/proverb/pull/1199), open), and
 an error for `#[derive(!Send)]`, which is accepted today and does nothing.
 
-If this is accepted, the build goes in this order: the two additions to the C boundary; then the bridge, with its checks, as a part of `proverb build`; then the attribute; then closures. The
+The build goes in this order: the two additions to the C boundary; then the bridge, with its checks, as a part of `proverb build`; then the attribute; then closures. The
 examples of this RFC and the spike's wrong programs become its tests.

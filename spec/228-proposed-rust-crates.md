@@ -1,9 +1,7 @@
 # 228. Proposed: Rust crates in a Proverb program (RFC 0228)
 
-**Every rule in this chapter is proposed by
-[RFC 0228](../design/rfcs/0228-rust-crates.md), a draft. None binds until
-Nikhil accepts it.** The questions still open are on
-[rust-crates](../issues/rust-crates.md).
+**This chapter is from [RFC 0228](../design/rfcs/0228-rust-crates.md), which Nikhil
+accepted on 2026-12-31. It is being built.**
 
 A **Rust item** is an item written in Rust, in a crate that the package lists or depends on
 through one, or in Rust's `std`. The **bridge** is what the compiler makes so that Proverb
@@ -37,7 +35,9 @@ change. It is no part of a package's source: nothing written into it is kept, an
 
 `proverb cargo tree` and `proverb cargo update` run that command of Cargo on the program's Rust crates, with the
 arguments as Cargo takes them. After an update, `Proverb.lock` has what Cargo locked. `proverb bridge show <path>` prints the
-declarations that Proverb code sees of a Rust crate, module or item, and each item that is left out, with the reason.
+declarations that Proverb code sees of a Rust crate, module or item, and each item that is left out, with the reason. `proverb bridge status` prints a line for each Rust crate that a package of the
+program lists, with its version, and how many of its functions cross and how many are left out. `proverb bridge generate` makes the
+bridge without building the program, and prints the folder that has it.
 
 r[rust.names]
 In a package that lists Rust crates, `rust` is a module. It has one module for each crate in scope, by the key of its entry
