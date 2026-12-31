@@ -79,6 +79,7 @@ fn companion_path(
 // order, including when a nested finish supplies several proofs.
 #[derive(Default)]
 struct Leaves {
+    library: Tokens,
     needs: Tokens,
     empty: Tokens,
     filled: Tokens,
@@ -88,15 +89,16 @@ struct Leaves {
 
 impl Leaves {
     fn add(&mut self, path: &Tokens) {
+        let lib = &self.library;
         self.needs
-            .splice(&quote!("@(matches!(self." [path] ", std::partial::Slot::Init(_))),"));
+            .splice(&quote!("@(matches!(self." [path] ", " [lib] "::partial::Slot::Init(_))),"));
         self.empty
-            .splice(&quote!("@(p." [path] "=== std::partial::Slot::Uninit),"));
+            .splice(&quote!("@(p." [path] "=== " [lib] "::partial::Slot::Uninit),"));
         // State the equality in the field's model. For example a caller
         // asking about a u32 field needs the number, not its snapshot.
         self.filled.splice(&quote!(
-            ", @(match self." [path] "{ std::partial::Slot::Init(payload) => v."
-            [path] "=== payload, std::partial::Slot::Uninit => false, })"
+            ", @(match self." [path] "{ " [lib] "::partial::Slot::Init(payload) => v."
+            [path] "=== payload, " [lib] "::partial::Slot::Uninit => false, })"
         ));
         self.proofs.splice(&quote!(", _"));
         self.count += 1;
@@ -140,7 +142,8 @@ fn nested_empty(
             let proof = Tokens::ident(format!("leaf{}", leaves.count));
             bindings.splice(&quote!(","[proof]));
             leaves.add(&leaf);
-            quote!("std::partial::Slot::Uninit")
+            let lib = &leaves.library;
+            quote!([lib] "::partial::Slot::Uninit")
         };
         fields.splice(&quote!([name] ":" [init] ","));
     }
@@ -193,6 +196,7 @@ pub(super) fn expand(
     input: &Input<'_>,
     path: Node<'_>,
     own_uninit: bool,
+    lib: &Tokens,
 ) -> Option<Tokens> {
     let id = FileId(input.file);
     if crate::resolve::depends_on_field(world, id, decl) {
@@ -228,7 +232,10 @@ pub(super) fn expand(
     let mut close_args = Tokens::default();
     let mut finish_args = Tokens::default();
     let mut moves = Tokens::default();
-    let mut leaves = Leaves::default();
+    let mut leaves = Leaves {
+        library: quote!([lib]),
+        ..Leaves::default()
+    };
     let mut finish = Tokens::default();
     for f in decl
         .child(K::FieldList)?
@@ -279,7 +286,7 @@ pub(super) fn expand(
             full_fields.splice(&quote!("let" [ready] ": @(" [t] "::full(p." [field] ")) = _;"));
             close_args.splice(&quote!([t] "::closes(p." [field] "," [ready] "),"));
             equations.splice(&quote!([evidence] ": @(" [image] "=== p." [field] "),"));
-            forward = quote!("std::logical::sym(" [evidence] ")");
+            forward = quote!([lib] "::logical::sym(" [evidence] ")");
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ":" [constructor] "{" [nested] "},"));
             nothing.splice(&quote!([field] ":" [t] "::nothing(),"));
@@ -290,20 +297,20 @@ pub(super) fn expand(
                 &quote!("let" [part] "# (" [evidence] [bindings] ") = self." [field] ".finish();"),
             );
         } else {
-            slot = quote!("std::partial::Slot<" [t] ">");
-            image = quote!("std::partial::Slot::Init(v." [field] ")");
+            slot = quote!([lib] "::partial::Slot<" [t] ">");
+            image = quote!([lib] "::partial::Slot::Init(v." [field] ")");
             leaves.add(&field);
             close_args
-                .splice(&quote!("std::partial::internal_recover<" [t] ">(p." [field] ", _),"));
+                .splice(&quote!([lib] "::partial::internal_recover<" [t] ">(p." [field] ", _),"));
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
-            empty.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
-            nothing.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
-            full.splice(&quote!("matches!(p." [field] ", std::partial::Slot::Init(_))"));
-            opened.splice(&quote!([field] ": std::partial::Slot::Init(v." [field] "),"));
+            empty.splice(&quote!([field] ": " [lib] "::partial::Slot::Uninit,"));
+            nothing.splice(&quote!([field] ": " [lib] "::partial::Slot::Uninit,"));
+            full.splice(&quote!("matches!(p." [field] ", " [lib] "::partial::Slot::Init(_))"));
+            opened.splice(&quote!([field] ": " [lib] "::partial::Slot::Init(v." [field] "),"));
             value.splice(
-                &quote!([field] ": std::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
+                &quote!([field] ": " [lib] "::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
             );
-            moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::internal_into_value(self." [field] ");"));
+            moves.splice(&quote!("let" [part] "# (" [evidence] ") = " [lib] "::partial::internal_into_value(self." [field] ");"));
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
@@ -317,7 +324,7 @@ pub(super) fn expand(
         proofs,
         ..
     } = leaves;
-    let restore = restore_proof(&companion, &original, &args, &parts);
+    let restore = restore_proof(lib, &companion, &original, &args, &parts);
     if full.is_empty() {
         full = quote!("true");
     }
@@ -363,6 +370,7 @@ pub(super) fn expand(
 // congruence uses just the preceding functions and one field equation.
 // The constructor and its type occur once, even in a wide record.
 fn restore_proof(
+    lib: &Tokens,
     companion: &Tokens,
     original: &Tokens,
     args: &Tokens,
@@ -389,7 +397,7 @@ fn restore_proof(
         steps.splice(&quote!(
             "let" [a] "=" [left] "(p." [field] ");"
             "let" [b] "=" [right] "(q." [field] ");"
-            "let" [h] ": @(" [a] "===" [b] ") = std::partial::internal_apply("
+            "let" [h] ": @(" [a] "===" [b] ") = " [lib] "::partial::internal_apply("
             [left] "," [right] "," [proof] "," [evidence] ");"
         ));
         left = a;
@@ -400,7 +408,7 @@ fn restore_proof(
         "let make:" [signature] "Snap<Self> =" [lambda] [companion] "{" [fields] "};"
         "let initial: @(make === make) = _;"
         "let q: Snap<Self> =" [original] [args] "::opened(v);"
-        [steps] "std::logical::sym(" [proof] ")"
+        [steps] [lib] "::logical::sym(" [proof] ")"
     )
 }
 
@@ -421,6 +429,7 @@ mod tests {
                 })
                 .collect();
             restore_proof(
+                &quote!("std"),
                 &quote!("RowPartial"),
                 &quote!("Row"),
                 &Tokens::default(),

@@ -17793,7 +17793,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     adt.kind == AdtKind::Union && adt.variants[i as usize].payload.is_empty()
                 })
             });
-        if !constructed {
+        let fresh = self.kind(len).number().is_some()
+            && parts.first().is_some_and(|&value| {
+                let call = unparen(value);
+                call.kind() == K::CallExpr
+                    && self
+                        .calls
+                        .iter()
+                        .rev()
+                        .find(|(at, _, _)| *at == call.index())
+                        .is_some_and(|(_, f, _)| {
+                            partial_initializer(
+                                &self.cx.reader,
+                                self.cx.sigs,
+                                &self.cx.sigs.fns[f.0 as usize],
+                            )
+                        })
+            });
+        if !constructed && !fresh {
             self.repeats.push((n.span(), elem, len));
         }
         self.mk(Kind::Array(elem, len))
@@ -18645,8 +18662,34 @@ fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
     proof.child(K::ParenExpr).or_else(|| proof.child(K::Lit))
 }
 
+/// The trait member or its generated inherent forwarder. An unrelated
+/// inherent method with the same name keeps ordinary repeat semantics.
+pub(crate) fn partial_initializer(reader: &Reader<'_>, sigs: &Sigs, f: &FnSig) -> bool {
+    if f.name != "uninit" || f.receiver.is_some() || !f.params.is_empty() {
+        return false;
+    }
+    let Some(tr) = reader.std().std_item("partial", "Partible") else {
+        return false;
+    };
+    if f.trait_owner == Some(tr) {
+        return true;
+    }
+    let Some(owner) = f.owner else { return false };
+    let imp = &sigs.impls[owner.0 as usize];
+    match &imp.interface {
+        Some((Def::Item(id), _)) => *id == tr,
+        None => reader
+            .std()
+            .file(f.file)
+            .expansion
+            .as_ref()
+            .is_some_and(|e| reader.node(f.file, f.node).span().start >= e.written),
+        _ => false,
+    }
+}
+
 /// `e` without the parentheses around it.
-fn unparen(mut e: Node<'_>) -> Node<'_> {
+pub(crate) fn unparen(mut e: Node<'_>) -> Node<'_> {
     while e.kind() == K::ParenExpr
         && let Some(inner) = e.children().find(|c| !c.is_token())
     {

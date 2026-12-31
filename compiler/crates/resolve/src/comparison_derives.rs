@@ -67,6 +67,8 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
     let mut suffix = Tokens::default();
     let partible = world.std_item("partial", "Partible");
     let mut companions = false;
+    let partial_std = std::cell::OnceCell::new();
+    let organized = world.organized_modules.contains_key(&file.module);
     let uninit = std::cell::OnceCell::new();
     let mut expanded = vec![];
     let mut output = Tokens::default();
@@ -121,9 +123,33 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
                 };
                 if Some(id) == partible && b.child(K::DeriveArgs).is_none() {
                     let written = uninit.get_or_init(|| partial::own_uninit(world, file));
-                    if let Some(items) =
-                        partial::expand(world, file, decl, text, path, written.contains(name))
-                    {
+                    // Fixture packages require a bound name for a package
+                    // used outside an import. Do not introduce a user-visible
+                    // binding named std or capture an existing spelling.
+                    let library = partial_std.get_or_init(|| {
+                        if organized {
+                            return Tokens::ident("std");
+                        }
+                        let mut alias = format!("{PREFIX}PartialStd{}X{name}", name.len());
+                        while world
+                            .module(file.module)
+                            .files
+                            .iter()
+                            .any(|&other| world.file(other).text.contains(&alias))
+                        {
+                            alias.push('X');
+                        }
+                        Tokens::ident(alias)
+                    });
+                    if let Some(items) = partial::expand(
+                        world,
+                        file,
+                        decl,
+                        text,
+                        path,
+                        written.contains(name),
+                        library,
+                    ) {
                         let start = suffix.text_len();
                         suffix.splice(&items);
                         generated.push((
@@ -132,6 +158,16 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
                             b.span(),
                             format!("the partial form of `{name}`"),
                         ));
+                        if !companions && !organized {
+                            let start = output.text_len();
+                            output.splice(&quote!("use std as" [library] ";"));
+                            imported.push((
+                                start,
+                                output.text_len(),
+                                b.span(),
+                                "the partial library".into(),
+                            ));
+                        }
                         companions = true;
                         expanded.push(b.index());
                     }
@@ -330,7 +366,6 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
             what,
         })
         .collect();
-    let organized = world.organized_modules.contains_key(&file.module);
     if file
         .text
         .extend(|text| output.append_in_mode(&mut file.parsed.tree, text, organized))

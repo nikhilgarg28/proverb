@@ -65,3 +65,63 @@ fn main() -> u32 { let xs = [42u32; 4]; let v = first(&xs); v }
     })
     .unwrap();
 }
+
+#[test]
+fn fresh_partial_calls_have_distinct_results() {
+    let target = Target::host();
+    let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
+    let source = r#"
+use std::partial::Partible;
+#[derive(Partible)]
+struct Point { x: u32 }
+
+struct Other {}
+impl Other { fn uninit() -> u32 { 42 } }
+fn empty() -> [PointPartial; 0] { [Point::uninit(); 0] }
+fn build() -> [PointPartial; 3] { [Point::uninit(); 3] }
+fn ordinary() -> [u32; 3] { [Other::uninit(); 3] }
+fn main() -> u32 { 42 }
+"#;
+    let (st, p) = checked::finished(source, target, &lib).unwrap();
+    for (name, count) in [("::empty", 0), ("::build", 3), ("::ordinary", 1)] {
+        let b = p
+            .bodies
+            .iter()
+            .rev()
+            .find(|b| b.name().ends_with(name))
+            .unwrap();
+        let text = proverb_core::chapter13::print::body_text(&st, &b.read());
+        assert_eq!(text.matches("::uninit(").count(), count, "{text}");
+    }
+}
+
+#[test]
+fn cleanup_requires_evidence_and_a_consumable_payload() {
+    let target = Target::host();
+    let lib = proverb_sysroot::ensure(target, &mut |s| eprintln!("{s}")).unwrap();
+    let source = r#"
+use std::partial::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+struct Holder { s: Slot<Guard>, n: u32 }
+fn empty(h: Holder) needs(@(h.s === Slot::Uninit)) {}
+fn filled<T>(s: Slot<T>) needs(@(matches!(s, Slot::Init(_)))) {}
+fn main() -> u32 { 42 }
+"#;
+    checked::finished(source, target, &lib).unwrap();
+    for broken in [
+        source.replace("needs(@(h.s === Slot::Uninit))", ""),
+        source.replace("needs(@(matches!(s, Slot::Init(_))))", ""),
+        source.replace("filled<T>", "filled<T: ?Discard>"),
+    ] {
+        assert!(
+            checked::finished(&broken, target, &lib).is_err(),
+            "{broken}"
+        );
+    }
+}

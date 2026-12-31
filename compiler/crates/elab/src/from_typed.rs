@@ -65,6 +65,7 @@ mod records;
 mod restate;
 pub use live::{ElaborationCache, Exported};
 pub(crate) use live::{Replay, Tree};
+mod cleanup;
 mod cycles;
 mod entries;
 mod evidence;
@@ -10990,6 +10991,7 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    filled: cleanup::Filled,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -11687,6 +11689,7 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         written.extend(&flow.written);
     }
     Flow {
+        filled: cleanup::Filled::common(arrivals),
         once,
         scope: scope.to_vec(),
         whole,
@@ -12471,6 +12474,7 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
+            filled: cleanup::Filled::entry(tys.d, f, &names),
             once: BTreeMap::new(),
             whole: params().collect(),
             scope: params().collect(),
@@ -12698,6 +12702,9 @@ impl<'a> Body<'a> {
                         arms: vec![success, failure],
                     },
                 })));
+            }
+            if self.separate_repeat(stmt, &b.stmts[i + 1..], b.tail.as_deref())? {
+                continue;
             }
             // In a result block ending in `let x = e; x`, x itself is
             // the result place for e's joins. Keep the declaration, moves
@@ -13703,6 +13710,7 @@ impl<'a> Body<'a> {
             self.seg.flow.whole.insert(x.clone());
             self.seg.flow.open.remove(x);
         }
+        self.seg.flow.filled.write(&p, &r);
         self.wrote(&p);
         let mut changed = BTreeSet::new();
         if !self.opaque.is_empty()
@@ -14486,19 +14494,33 @@ impl<'a> Body<'a> {
         if self.plain(ty) {
             return Ok(());
         }
-        // values.drop.union: consume an empty slot by value. The
-        // checker must see a proof for this snapshot at this exit,
-        // including when p holds the old value of an assignment.
-        if let Some(empty) = self.empty_slot_variant(ty) {
+        // The selected arm always requires a proof about this value,
+        // including when it is the old value taken by replacement.
+        if let Some((empty, filled)) = self.slot_variants(ty) {
+            let full = self.seg.flow.filled.at(&p);
+            let v = if full { filled } else { empty };
+            let payload = if full {
+                self.payload_tys(ty, &v, 1)?
+                    .pop()
+                    .map(|u| (self.fresh("payload"), u))
+            } else {
+                None
+            };
             let proof = self.hole();
             let h = self.fresh("h");
             self.push(Frame::SelectVal {
                 o: c::Operand::Move { p },
-                v: empty,
+                v,
                 proof,
                 h,
-                binds: vec![],
+                binds: payload.iter().map(|(x, _)| x.clone()).collect(),
             });
+            if let Some((x, u)) = payload {
+                self.owned.insert(x.clone(), u);
+                self.seg.flow.scope.push(x.clone());
+                self.seg.flow.whole.insert(x.clone());
+                return self.end(&x);
+            }
             return Ok(());
         }
         // one that is linear for a field ends by the ends of its fields
@@ -21668,12 +21690,24 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
+            // No shared operand, even for Copy results. The zero-length
+            // form must neither call uninit nor manufacture a first value.
+            K::Repeat {
+                value,
+                len: t::LenKey::Lit(n),
+                fresh: true,
+            } => {
+                let elem = self.ty(value)?;
+                let elems = (0..*n).map(|_| self.operand(value)).collect::<R<_>>()?;
+                c::RVal::Array { elem, elems }
+            }
             // Core's [o; n] copies o. A nullary union constructor
             // captures nothing, so build each element separately instead
             // of copying a slot that could carry a linear value.
             K::Repeat {
                 value,
                 len: t::LenKey::Lit(n),
+                ..
             } if matches!(&value.kind, K::Variant { fields, .. } if fields.is_empty())
                 && let elem = self.ty(value)?
                 && self.is_union(&elem)
@@ -21682,7 +21716,7 @@ impl<'a> Body<'a> {
                 let elems = (0..*n).map(|_| self.operand(value)).collect::<R<_>>()?;
                 c::RVal::Array { elem, elems }
             }
-            K::Repeat { value, len } => c::RVal::Repeated {
+            K::Repeat { value, len, .. } => c::RVal::Repeated {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
             },
@@ -23749,16 +23783,16 @@ impl<'a> Body<'a> {
 
     /// The slot shape of Core's slotOf. An explicitly linear wrapper
     /// has its own obligation, independent of the payload.
-    fn empty_slot_variant(&self, ty: &c::Ty) -> Option<String> {
+    fn slot_variants(&self, ty: &c::Ty) -> Option<(String, String)> {
         let c::Ty::Named { name, .. } = ty else {
             return None;
         };
         let d = declared(&self.tys.env.adts.1, name)?;
-        let [(empty, none), (_, full)] = d.variants.as_slice() else {
+        let [(empty, none), (filled, full)] = d.variants.as_slice() else {
             return None;
         };
         (d.union && !d.linear && d.drop.is_none() && none.is_empty() && full.len() == 1)
-            .then(|| empty.clone())
+            .then(|| (empty.clone(), filled.clone()))
     }
 
     /// The test of a union's variant (`ops.union`): a union has no tag to

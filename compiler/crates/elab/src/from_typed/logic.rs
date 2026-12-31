@@ -8548,7 +8548,7 @@ impl Types<'_> {
                 self.snapshot_type(e.node, *elem)?,
                 es.iter().map(|x| part(x, None)).collect::<R<_>>()?,
             ),
-            K::Repeat { value, len } => t_::array_repeated(
+            K::Repeat { value, len, .. } => t_::array_repeated(
                 self.snapshot_type(e.node, value.ty)?,
                 len_tm(len),
                 part(value, None)?,
