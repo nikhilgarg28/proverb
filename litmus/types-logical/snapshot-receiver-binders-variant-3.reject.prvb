@@ -17,7 +17,7 @@ impl View for u8 {
 
 impl View for i8 {
     type Out = Snap<i8>;
-    logic fn image(s: Int) -> Out { s } //~ error[P0200]: `image` takes `s` as `Int` here, and as `Snap<i8>` in `View`
+    logic fn image(s: Int) -> Out { snap!(s) } //~ error[P0200]: `image` takes `s` as `Int` here, and as `Snap<i8>` in `View`
 }
 
 impl View for usize {

@@ -15,7 +15,7 @@ fn grow<T: ?Discard, a: Loc, b: Loc, n: Nat>(
 ) -> (u: Grants<T, a, n, FULL>, v: Grants<T, b, n, FULL>)
     needs(
         @(p.loc() === a && q.loc() === b && count === n),
-        @(every_is(y.slots(), snap!(Slot::Uninit))),
+        @(every_is(snap!(y).slots(), snap!(Slot::Uninit))),
     )
 {
     move_cells(p, q, count, x, y) //~ error[P0312]: cannot prove

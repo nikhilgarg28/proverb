@@ -1,0 +1,40 @@
+//~ exit 42
+// What a call wrote to an element is known after it, and after calls that
+// wrote other elements.
+#[derive(Copy)]
+union Slot { Uninit, Init(u32) }
+
+fn put(s: &mut Slot, x: u32) needs(@(s === Slot::Uninit)) gives(@(final!(s) === Slot::Init(x))) {
+    s = Slot::Init(x);
+}
+
+fn take(s: &mut Slot) -> (x: u32)
+    needs(@(matches!(s, Slot::Init(_))))
+    gives(@(s === Slot::Init(x)), @(final!(s) === Slot::Uninit))
+{
+    let old = s;
+    s = Slot::Uninit;
+    match old {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+
+fn main() -> u32 {
+    let mut a: [Slot; 4] = [Slot::Uninit, Slot::Uninit, Slot::Uninit, Slot::Uninit];
+    put(&mut a[0], 10);
+    put(&mut a[3], 12);
+    put(&mut a[1], 20);
+    prove!(a[0] === Slot::Init(10));
+    prove!(a[2] === Slot::Uninit);
+    prove!(a[3] === Slot::Init(12));
+    let x = take(&mut a[0]);
+    prove!(x === 10);
+    prove!(a[0] === Slot::Uninit);
+    put(&mut a[0], 7);
+    let y = take(&mut a[1]);
+    let z = take(&mut a[3]);
+    prove!(y === 20);
+    prove!(a[0] === Slot::Init(7));
+    x + y + z
+}
