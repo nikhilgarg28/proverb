@@ -8,7 +8,7 @@
 ## Question
 
 [RFC 0227](../design/rfcs/0227-references-with-lifetimes.md) gives Proverb one kind of reference, `&'a T` and `&'a mut T`, with
-Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Five choices in it are open. The RFC's text follows
+Rust's meaning. The owner agreed to that direction on 2026-12-31, with no public `Ref` for now. Six choices in it are open. The RFC's text follows
 the recommended option of each.
 
 ## Options
@@ -128,4 +128,10 @@ All are changed in the text or named there. The reviewer found nothing wrong wit
 
 The same two sessions then read the changes. Two of the new rules were again false if read literally. A function could return one part of a reference, store another, and still promise the final value of the whole. And a borrow of "a literal" could have any lifetime, also a `&mut`, and
 also an array with a parameter in it. Both are fixed, with an example each. Also changed: the rule *Return* now covers calls whose result has no part of the reference, a scoped thread's lifetime is shorter than each that the job uses, a permission in a `needs` block is no reference, and choice 6 is
-now recommended as Rust has it, because `std` doesn't use the other form. **These last changes haven't been read by anyone else.**
+now recommended as Rust has it, because `std` doesn't use the other form.
+
+### 2026-12-31, a third session on the last fixes
+
+It read the four rules that had been changed because they would have accepted a false proof. *Return* with `final!`, and `alias!`, were right in substance. Two were still wrong. A closure could list a fact about a captured `&mut`, write through it, and still believe the fact at the next call. A constant that only the running program knows, as one of a
+hidden type, could be borrowed for any lifetime, though it lies in a frame. It also found that the attribute `OnlyDrops` was of no use to `std`: `Vec::drop` calls `clear`, which would have needed the `Live` that the attribute takes away. And a sentence added in the round before refused two of the RFC's own examples. All are changed, and the four
+missing patch rows are there. Nobody has read these changes yet.
