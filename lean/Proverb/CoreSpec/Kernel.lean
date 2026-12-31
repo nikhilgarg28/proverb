@@ -6648,8 +6648,15 @@ partial def namesConstant : Ty → Bool
   | .ptr T | .static T | .slice T | .array T _ => namesConstant T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.any namesConstant
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesConstant
+  | .assoc _ _ Ts _ _ => Ts.any namesConstant
+  | .logical _ f => inForm f
   | .any bs _ body => namesConstant body || bs.any fun b => b.1.any (·.2.any namesConstant)
   | _ => false
+where
+  inForm : Form KTm KTy → Bool
+    | .plain => false
+    | .snap T | .model T | .self T => namesConstant T
+    | .parts fs => fs.any inForm
 
 /-- The goals (receiver first) of the projections a type names, outermost. -/
 partial def assocGoals : Ty → List (List Ty)
