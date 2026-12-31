@@ -1701,7 +1701,8 @@ partial def itype : RTy → RM (Option IType)
         let word := wordIType (← get).word
         fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop),
           (s!"{a}.pointer", .bool)]
-      setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))])
+      let links := (← liftM (traitDecl P I)).assocBounds.zipIdx.map fun (_, i) => (s!"bound{i}", IType.ptr (.int 8 false))
+      setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))] ++ links)
     pure (some (.struct name))
   | .const _ | .value .. => throw (unsupported "a const argument where a type is needed")
   | t@(.record n) => do
@@ -5393,6 +5394,21 @@ def recordDropInst (P : Kernel.Program) (t : Kernel.Ty) (rt : RTy) : Except Stri
   else pure { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
 
 
+/-- What the last words of the member table of `t` for the bound `b` lead to:
+for each bound that the trait declares on an associated type, the table that
+this type has for it. -/
+def linksOf (P : Kernel.Program) (b : Kernel.Bound) (t : Kernel.Ty) (evs : List Kernel.Ev) :
+    Except EraseError (List (Table × Kernel.Ty × List Kernel.Ev)) := do
+  let d ← traitDecl P b.trait
+  (d.assocBounds.map (·.1)).zipIdx.mapM fun (a, i) => do
+    let k := ((d.assocBounds.take i).filter (·.1 == a)).length
+    let recv := .assoc b.trait a (.param "Self" :: b.args) [] []
+    let some bound := (assocRequirements P d a t b.args b.indices)[k]?
+      | throw (EraseError.of (unsupported "a bound that a trait does not declare"))
+    let some e := P.substEv [("Self", t)] [] [("Self", evs)] [] (.bound recv k [])
+      | throw (EraseError.of (unsupported "missing evidence for an associated bound"))
+    pure (.members bound, normTy P (.assoc b.trait a (t :: b.args) [] evs), [e])
+
 /-- Every runtime function with no type parameters, and every instance
 they ask for, lowered and linked, each generic instance specialized or an
 adapter to its function's shared body as `policy` says. -/
@@ -5418,6 +5434,10 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   -- arguments that a member table leads to: what each word leads to.
   let mut tables : Array
     (String × Table × Kernel.Ty × List Kernel.Ev × List String × List (Given × List String)) := #[]
+  -- A table that a function or a block leads to, with the tables that its last
+  -- words lead to. Of those, one that nothing else leads to has no links of its
+  -- own, since a trait may bound its associated type by itself.
+  let mut links : Array (String × List String) := #[]
   -- Each instance is lowered once; `queue` grows as instances ask for more.
   for _ in [0:100000] do
     if h : next < queue.size then
@@ -5428,13 +5448,18 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       for c in l.callees do
         if !(queue.any (·.key == c.key)) then queue := queue.push c
       -- A table can lead to others, through a block of type arguments.
-      let mut asked := l.tables.toArray
+      let mut asked := (l.tables.map fun (k, t, evs) => (k, t, evs, true)).toArray
       let mut at' := 0
       while h : at' < asked.size do
-        let (k, t, evs) := asked[at']
+        let (k, t, evs, linked) := asked[at']
         at' := at' + 1
         let rt ← rty P t
         let name ← k.staticName P t evs
+        if let (.members b, true) := (k, linked) then
+          if !links.any (·.1 == name) then
+            let more ← linksOf P b t evs
+            links := links.push (name, ← more.mapM fun (k, t, es) => k.staticName P t es)
+            asked := asked ++ more.map fun (k, t, es) => (k, t, es, false)
         if tables.any (·.1 == name) then continue
         let b ← match k with
           | .members b => pure b
@@ -5465,7 +5490,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
         let mut blocks := []
         for g in need do
           let words ← blockOf P b t evs g
-          asked := asked ++ words.toArray
+          asked := asked ++ words.map fun (k, t, es) => (k, t, es, true)
           blocks := blocks ++ [(g, ← words.mapM fun (k, t, es) => k.staticName P t es)]
         tables := tables.push (name, k, t, evs, entries, blocks)
       lowered := lowered.push l
@@ -5525,6 +5550,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       let of ← liftM (shownAt P t evs)
       for g in [Given.implementation, .receiver] do
         init := init ++ [.address (if (blocks.lookup g).isSome then g.staticName b of else name)]
+      let bounds := (← liftM (traitDecl P I)).assocBounds.length
+      init := init ++ ((links.toList.lookup name).getD (List.replicate bounds name)).map .address
       pure (ty, .parts (init.map .value), blocks.map fun (g, words) => (g.staticName b of, words))
     let ((ty, init, blocks), r) ← conv.run reg
     reg := r
