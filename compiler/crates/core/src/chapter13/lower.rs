@@ -758,13 +758,9 @@ impl<'a> Lo<'a> {
             // Snapshot declarations are available while their inductives
             // are still being constructed. Their result includes every
             // level argument, including the model slots.
-            if snaps::declared_as(self.scope.types.snaps, name).is_some() {
-                return self
-                    .st
-                    .items(levels)
-                    .to_vec()
-                    .into_iter()
-                    .try_fold(1, |u, v| self.st.level_max(u, v));
+            if let Some(d) = snaps::declared_as(self.scope.types.snaps, name) {
+                let us = self.st.items(levels).to_vec();
+                return d.level_at(self.st, us);
             }
             return Ok(1);
         };
