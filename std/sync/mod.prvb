@@ -7,7 +7,7 @@ pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
 pub use std::sync::mutex::Mutex;
 pub use std::sync::inplace::InMutex;
-pub use std::sync::node::{Cell, Cells, Const, Links, Place, Pool, Row, Shape, shorter};
+pub use std::sync::node::{Cell, Cells, Const, Links, Place, Pool, Row, Shape, TailRef, shorter};
 
 #[path = "atomic.prvb"]
 pub spec mod atomic;

@@ -295,3 +295,60 @@ impl Pool {
         Option::None
     }
 }
+
+// ---------------------------------------------------------------------
+// RFC 0221: a reference to a head with a tail behind it, as a std type
+// ---------------------------------------------------------------------
+
+// Leads to an `H` and to `n` places behind it, there until `k` ends. One word.
+#[derive(Copy)]
+pub struct TailRef<k: Lifetime, H, R: ?Send, n: Nat> { at: Ref<k, H> }
+
+impl<k: Lifetime, H, R: ?Send, n: Nat> Known for TailRef<k, H, R, n> {}
+
+impl<k: Lifetime, H, R: ?Send, n: Nat> Handle for TailRef<k, H, R, n> {
+    logic fn place(_v: Snap<Self>) -> Word {
+        Word::Bits(0)
+    }
+}
+
+impl<k: Lifetime, H, R: Cells, n: Nat> TailRef<k, H, R, n> {
+    pub fn head(self) -> Ref<k, H> { self.at }
+
+    pub fn load<O: LoadOrder>(self, i: usize, order: O) -> R::At<{ i }>
+        needs(@(i < n), &Alive<k>)
+    {
+        let p = beside(self.at.address().cast<u8>(), size_of<H>().wrapping_add(i.wrapping_mul(8)));
+        trial_load<R::At<{ i }>, O>(p.cast<R::At<{ i }>>(), order)
+    }
+
+    pub fn store<O: StoreOrder>(self, i: usize, v: R::At<{ i }>, order: O)
+        needs(@(i < n), &Alive<k>)
+    {
+        let p = beside(self.at.address().cast<u8>(), size_of<H>().wrapping_add(i.wrapping_mul(8)));
+        trial_store<R::At<{ i }>, O>(p.cast<R::At<{ i }>>(), v, order)
+    }
+}
+
+impl Pool {
+    // A block for `head` and `n` places.
+    pub fn tailed<k: Lifetime, H, R: Cells>(&mut self, head: H, n: usize) -> Option<TailRef<k, H, R, { n }>>
+        needs(&Alive<k>)
+    {
+        let start = size_of<H>();
+        let taken = self.take(start.wrapping_add(n.wrapping_mul(8)));
+        if let Option::Some(p) = taken {
+            let q = p.cast<H>();
+            place<H, { q.loc() }>(q, head);
+            let mut i: usize = 0;
+            while i < n {
+                begin<R>(beside(p, start.wrapping_add(i.wrapping_mul(8))), i);
+                i = i.wrapping_add(1);
+            }
+            let t: TailRef<k, H, R, { n }> = TailRef { at: there<k, H, { q.loc() }>(q) };
+            return Option::Some(t);
+        }
+        let none: Option<TailRef<k, H, R, { n }>> = Option::None;
+        none
+    }
+}
