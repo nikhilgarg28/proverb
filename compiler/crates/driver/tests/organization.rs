@@ -22,7 +22,7 @@ use std::{
 
 /// Run every case, several at a time, and then fail with the labels of those
 /// that failed. Each failure has already printed its own message.
-fn every<T: Sync>(cases: &[T], label: impl Fn(&T) -> &str, run: impl Fn(usize, &T) + Sync) {
+fn every<T: Sync>(cases: &[T], label: impl Fn(&T) -> &str + Sync, run: impl Fn(usize, &T) + Sync) {
     let failed = proverb_resolve::in_parallel(cases.len(), 0, |i| {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(i, &cases[i])))
             .is_err()
