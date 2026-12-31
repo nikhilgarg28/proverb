@@ -1,0 +1,2 @@
+note: left out HashMap_String_u32::get: `'static` in a value
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":[]}

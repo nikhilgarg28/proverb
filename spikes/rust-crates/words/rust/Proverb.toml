@@ -1,0 +1,7 @@
+manifest-version = 1
+[package]
+name = "rust"
+version = "0.0.0"
+
+[native.shim]
+link = "words_rust_shim"

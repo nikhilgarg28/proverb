@@ -1,0 +1,2 @@
+note: left out Server::start: the type `{async fn body of pages::Server::start()}`
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":[]}

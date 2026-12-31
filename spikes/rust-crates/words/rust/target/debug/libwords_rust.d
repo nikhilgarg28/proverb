@@ -1,0 +1,1 @@
+/Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/words/rust/target/debug/libwords_rust.rlib: /Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/wordbook/src/lib.rs /Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/words/rust/src/lib.rs

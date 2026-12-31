@@ -1,0 +1,3 @@
+note: left out Regex::replace_all: a result that keeps the text it was given
+note: left out Value::get: a result that keeps the text it was given
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":[]}

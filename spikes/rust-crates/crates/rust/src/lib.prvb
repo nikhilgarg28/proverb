@@ -1,0 +1,337 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+pub mod regex;
+pub mod serde_json;
+mod raw;
+
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::mem::Ptr;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+// What any Rust function may do. A signature in Rust says none of it.
+pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
+
+// Text that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Str<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Str<k> {
+    pub fn get(&self) -> &str needs(&Alive<k>) { raw::str_view(self.ptr, self.len) }
+}
+
+// Bytes that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Bytes<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Bytes<k> {
+    pub fn get(&self) -> &[u8] needs(&Alive<k>) { raw::bytes_view(self.ptr, self.len) }
+}
+
+    pub fn is_match(re: &Regex, text: &str) -> bool needs(&Abort, &Heap, &Globals) {
+        let re_0 = re.raw; let r = raw::rs1_is_match(re_0, &text);
+        r
+    }
+    pub fn owned(text: &str) -> String needs(&Rust) {
+        let r = raw::rs2_owned(&text);
+        make_String(r, true)
+    }
+    pub fn parse(text: &str) -> Result<Value, Error> needs(&Rust) {
+        let r = raw::rs3_parse(&text);
+        if r.a0 { Ok(make_Value(r.a1, true)) } else { Err(make_Error(r.a2, true)) }
+    }
+    pub fn point(x: i64, y: i64) -> Value needs(&Rust) {
+        let x_0 = x; let y_0 = y; let r = raw::rs4_point(x_0, y_0);
+        make_Value(r, true)
+    }
+    pub fn same(a: &str, b: &str) -> bool needs(&Rust) {
+        let r = raw::rs5_same(&a, &b);
+        r
+    }
+
+pub struct Counts { raw: Ptr<c_void>, owned: bool }
+fn make_Counts(raw: Ptr<c_void>, owned: bool) -> Counts { Counts { raw, owned } }
+
+impl Drop for Counts {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Counts(self.raw) } }
+}
+impl Counts {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new() -> Counts needs(&Rust) {
+        let r = raw::rs6_new();
+        make_Counts(r, true)
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs7_len(me_0);
+        r
+    }
+    pub fn get(&self, k: &str) -> Option<u32> needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs8_get(me_0, &k);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+    pub fn insert(&mut self, k: String, v: u32) -> Option<u32> needs(&Rust) {
+        let me_0 = self.raw; let k_0 = k.give_up(); let v_0 = v; let r = raw::rs9_insert(me_0, k_0, v_0);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+}
+
+pub struct Regex { raw: Ptr<c_void>, owned: bool }
+fn make_Regex(raw: Ptr<c_void>, owned: bool) -> Regex { Regex { raw, owned } }
+
+impl Drop for Regex {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Regex(self.raw) } }
+}
+impl Regex {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new(re: &str) -> Result<Regex, regex_Error> needs(&Rust) {
+        let r = raw::rs10_new(&re);
+        if r.a0 { Ok(make_Regex(r.a1, true)) } else { Err(make_regex_Error(r.a2, true)) }
+    }
+    pub fn is_match(&self, haystack: &str) -> bool needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs11_is_match(me_0, &haystack);
+        r
+    }
+    pub fn find<k1: Lifetime>(&self, haystack: Ref<k1, str>) -> Option<Match<k1>> needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs12_find(me_0, &haystack.*);
+        if r.a0 { Some(make_Match(r.a1, true)) } else { None }
+    }
+    pub fn find_iter<k1: Lifetime, k2: Lifetime>(this: Ref<k1, Regex>, haystack: Ref<k2, str>) -> Matches<k1, k2> needs(&Alive<k1>, &Alive<k2>, &Rust) {
+        let me_0 = this.*.raw; let r = raw::rs13_find_iter(me_0, &haystack.*);
+        make_Matches(r, true)
+    }
+    pub fn replace_all<k1: Lifetime>(&self, haystack: Ref<k1, str>, rep: &str) -> Cow_str<k1> needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs14_replace_all(me_0, &haystack.*, &rep);
+        make_Cow_str(r, true)
+    }
+    pub fn as_str(&self) -> &str needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs15_as_str(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+    pub fn to_string(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs16_to_string(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct Value { raw: Ptr<c_void>, owned: bool }
+fn make_Value(raw: Ptr<c_void>, owned: bool) -> Value { Value { raw, owned } }
+
+impl Drop for Value {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Value(self.raw) } }
+}
+impl Value {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn get<k1: Lifetime>(this: Ref<k1, Value>, index: &str) -> Option<ValueRef<k1>> needs(&Alive<k1>, &Rust) {
+        let me_0 = this.*.raw; let r = raw::rs17_get(me_0, &index);
+        if r.a0 { Some(ValueRef { it: make_Value(r.a1, false) }) } else { None }
+    }
+    pub fn get_usize<k1: Lifetime>(this: Ref<k1, Value>, index: usize) -> Option<ValueRef<k1>> needs(&Alive<k1>, &Rust) {
+        let me_0 = this.*.raw; let index_0 = index; let r = raw::rs19_get_usize(me_0, index_0);
+        if r.a0 { Some(ValueRef { it: make_Value(r.a1, false) }) } else { None }
+    }
+    pub fn as_str<k1: Lifetime>(this: Ref<k1, Value>) -> Option<Str<k1>> needs(&Alive<k1>, &Rust) {
+        let me_0 = this.*.raw; let r = raw::rs21_as_str(me_0);
+        if r.a0 { Some(Str { ptr: r.a1, len: r.a2 }) } else { None }
+    }
+    pub fn as_i64(&self) -> Option<i64> needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs23_as_i64(me_0);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+    pub fn as_f64(&self) -> Option<f64> needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs25_as_f64(me_0);
+        if r.a0 { Some(f64::from_bits(r.a1)) } else { None }
+    }
+    pub fn to_string(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs27_to_string(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct ValueRef<k0: Lifetime> { it: Value }
+
+impl<k0: Lifetime> Drop for ValueRef<k0> {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _it = self.it; }
+}
+
+impl<k0: Lifetime> ValueRef<k0> {
+    pub fn it(&self) -> &Value needs(&Alive<k0>) { &self.it }
+    pub fn get(&self, index: &str) -> Option<ValueRef<k0>> needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let r = raw::rs18_get(me_0, &index);
+        if r.a0 { Some(ValueRef { it: make_Value(r.a1, false) }) } else { None }
+    }
+    pub fn get_usize(&self, index: usize) -> Option<ValueRef<k0>> needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let index_0 = index; let r = raw::rs20_get_usize(me_0, index_0);
+        if r.a0 { Some(ValueRef { it: make_Value(r.a1, false) }) } else { None }
+    }
+    pub fn as_str(&self) -> Option<Str<k0>> needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let r = raw::rs22_as_str(me_0);
+        if r.a0 { Some(Str { ptr: r.a1, len: r.a2 }) } else { None }
+    }
+    pub fn as_i64(&self) -> Option<i64> needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let r = raw::rs24_as_i64(me_0);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+    pub fn as_f64(&self) -> Option<f64> needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let r = raw::rs26_as_f64(me_0);
+        if r.a0 { Some(f64::from_bits(r.a1)) } else { None }
+    }
+    pub fn to_string(&self) -> String needs(&Alive<k0>, &Rust) {
+        let me_0 = self.it.raw; let r = raw::rs28_to_string(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct String { raw: Ptr<c_void>, owned: bool }
+fn make_String(raw: Ptr<c_void>, owned: bool) -> String { String { raw, owned } }
+
+impl Drop for String {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_String(self.raw) } }
+}
+impl String {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new() -> String needs(&Rust) {
+        let r = raw::rs29_new();
+        make_String(r, true)
+    }
+    pub fn as_str(&self) -> &str needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs30_as_str(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+    pub fn insert(&mut self, idx: usize, ch: char) needs(&Rust) {
+        let me_0 = self.raw; let idx_0 = idx; let ch_0 = (ch as u32); raw::rs31_insert(me_0, idx_0, ch_0);
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs32_len(me_0);
+        r
+    }
+    pub fn to_string(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs33_to_string(me_0);
+        make_String(r, true)
+    }
+    pub fn text(&self) -> &str needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs34_text(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+}
+
+pub struct Error { raw: Ptr<c_void>, owned: bool }
+fn make_Error(raw: Ptr<c_void>, owned: bool) -> Error { Error { raw, owned } }
+
+impl Drop for Error {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Error(self.raw) } }
+}
+impl Error {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn line(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs35_line(me_0);
+        r
+    }
+    pub fn is_eof(&self) -> bool needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs36_is_eof(me_0);
+        r
+    }
+    pub fn to_string(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs37_to_string(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct regex_Error { raw: Ptr<c_void>, owned: bool }
+fn make_regex_Error(raw: Ptr<c_void>, owned: bool) -> regex_Error { regex_Error { raw, owned } }
+
+impl Drop for regex_Error {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_regex_Error(self.raw) } }
+}
+impl regex_Error {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn to_string(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs38_to_string(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct Match<k1: Lifetime> { raw: Ptr<c_void>, owned: bool }
+fn make_Match<k1: Lifetime>(raw: Ptr<c_void>, owned: bool) -> Match<k1> { Match { raw, owned } }
+
+impl<k1: Lifetime> Drop for Match<k1> {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Match(self.raw) } }
+}
+impl<k1: Lifetime> Match<k1> {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn start(&self) -> usize needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs39_start(me_0);
+        r
+    }
+    pub fn end(&self) -> usize needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs40_end(me_0);
+        r
+    }
+    pub fn len(&self) -> usize needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs41_len(me_0);
+        r
+    }
+    pub fn as_str(&self) -> Str<k1> needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs42_as_str(me_0);
+        Str { ptr: r.a0, len: r.a1 }
+    }
+}
+
+pub struct Matches<k1: Lifetime, k2: Lifetime> { raw: Ptr<c_void>, owned: bool }
+fn make_Matches<k1: Lifetime, k2: Lifetime>(raw: Ptr<c_void>, owned: bool) -> Matches<k1, k2> { Matches { raw, owned } }
+
+impl<k1: Lifetime, k2: Lifetime> Drop for Matches<k1, k2> {
+    type Needs = (Alive<k1>, Alive<k2>, Rust);
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Matches(self.raw) } }
+}
+impl<k1: Lifetime, k2: Lifetime> Matches<k1, k2> {
+    fn give_up(self) -> Ptr<c_void> needs(&Alive<k1>, &Alive<k2>, &Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn next(&mut self) -> Option<Match<k2>> needs(&Alive<k1>, &Alive<k2>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs43_next(me_0);
+        if r.a0 { Some(make_Match(r.a1, true)) } else { None }
+    }
+}
+
+pub struct Cow_str<k1: Lifetime> { raw: Ptr<c_void>, owned: bool }
+fn make_Cow_str<k1: Lifetime>(raw: Ptr<c_void>, owned: bool) -> Cow_str<k1> { Cow_str { raw, owned } }
+
+impl<k1: Lifetime> Drop for Cow_str<k1> {
+    type Needs = (Alive<k1>, Rust);
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Cow_str(self.raw) } }
+}
+impl<k1: Lifetime> Cow_str<k1> {
+    fn give_up(self) -> Ptr<c_void> needs(&Alive<k1>, &Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn to_string(&self) -> String needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs44_to_string(me_0);
+        make_String(r, true)
+    }
+    pub fn text(&self) -> &str needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs45_text(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+}

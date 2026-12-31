@@ -1,0 +1,11 @@
+clone wordbook::Book DefId(2:3745 ~ core[b866]::clone::Clone) true
+next wordbook::Book DefId(2:11090 ~ core[b866]::iter::traits::iterator::Iterator) false
+clone wordbook::LoadError DefId(2:3745 ~ core[b866]::clone::Clone) false
+next wordbook::LoadError DefId(2:11090 ~ core[b866]::iter::traits::iterator::Iterator) false
+clone wordbook::Span DefId(2:3745 ~ core[b866]::clone::Clone) true
+next wordbook::Span DefId(2:11090 ~ core[b866]::iter::traits::iterator::Iterator) false
+clone std::string::String DefId(2:3745 ~ core[b866]::clone::Clone) true
+next std::string::String DefId(2:11090 ~ core[b866]::iter::traits::iterator::Iterator) false
+clone wordbook::Iter<'a> DefId(2:3745 ~ core[b866]::clone::Clone) false
+next wordbook::Iter<'a> DefId(2:11090 ~ core[b866]::iter::traits::iterator::Iterator) true
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":[]}

@@ -1,0 +1,78 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+use std::thread::Suspend;
+use crate::Rust;
+use std::ffi::c_void;
+use std::mem::Ptr;
+
+import c "shim.h" {
+    pub trusted "the same address and length"
+    fn str_view(p: Ptr<u8>, n: usize) -> &str;
+    pub trusted "the same address and length"
+    fn bytes_view(p: Ptr<u8>, n: usize) -> &[u8];
+    pub trusted "the address"
+    fn str_ptr(s: &str) -> Ptr<u8>;
+    pub trusted "the address"
+    fn bytes_ptr(s: &[u8]) -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_bytes() -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_value() -> Ptr<c_void>;
+    pub struct R1 { pub a0: Ptr<c_void>, pub a1: Ptr<c_void> }
+    pub trusted "`crate::channel`, as rustc describes it"
+    fn rs1_channel(room_0: usize) -> R1 needs(&Rust);
+    pub trusted "`crate::same`, as rustc describes it"
+    fn rs2_same(a: &str, b: &str) -> bool needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Numbers(x: Ptr<c_void>) needs(&Rust);
+    pub struct R3 { pub a0: bool, pub a1: u32 }
+    pub trusted "`<tokio::sync::mpsc::Receiver<u32>>::recv`, as rustc describes it"
+    fn rs3_recv(me_0: Ptr<c_void>) -> R3 needs(&Rust, &mut Suspend);
+    pub trusted "`<tokio::sync::mpsc::Receiver<u32>>::len`, as rustc describes it"
+    fn rs4_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Client(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<pages::Client>::new`, as rustc describes it"
+    fn rs5_new(port_0: u16, patience_0: u64) -> Ptr<c_void> needs(&Rust);
+    pub struct R6 { pub a0: bool, pub a1: Ptr<c_void>, pub a2: u32, pub a3: u64 }
+    pub trusted "`<pages::Client>::fetch`, as rustc describes it"
+    fn rs6_fetch(me_0: Ptr<c_void>, line: &str) -> R6 needs(&Rust, &mut Suspend);
+    pub struct R7 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<pages::Client>::remember`, as rustc describes it"
+    fn rs7_remember(me_0: Ptr<c_void>, line: &str) -> R7 needs(&Rust, &mut Suspend);
+    pub trusted "`<pages::Client>::length`, as rustc describes it"
+    fn rs8_length(me_0: Ptr<c_void>, line: &str) -> usize needs(&Rust, &mut Suspend);
+    pub trusted "`<pages::Client>::boxed`, as rustc describes it"
+    fn rs9_boxed(me_0: Ptr<c_void>, line: &str) -> bool needs(&Rust, &mut Suspend);
+    pub trusted "`<pages::Client>::later`, as rustc describes it"
+    fn rs10_later(me_0: Ptr<c_void>, n_0: u32) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Server(x: Ptr<c_void>) needs(&Rust);
+    pub struct R11 { pub a0: bool, pub a1: Ptr<c_void>, pub a2: Ptr<c_void> }
+    pub trusted "`<pages::Server>::start`, as rustc describes it"
+    fn rs11_start() -> R11 needs(&Rust, &mut Suspend);
+    pub trusted "`<pages::Server>::port`, as rustc describes it"
+    fn rs12_port(me_0: Ptr<c_void>) -> u16 needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Sender_u32(x: Ptr<c_void>) needs(&Rust);
+    pub struct R13 { pub a0: bool, pub a1: u32 }
+    pub trusted "`<tokio::sync::mpsc::Sender<u32>>::send`, as rustc describes it"
+    fn rs13_send(me_0: Ptr<c_void>, value_0: u32) -> R13 needs(&Rust, &mut Suspend);
+    pub trusted "Rust's destructor"
+    fn free_String(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<std::string::String>::new`, as rustc describes it"
+    fn rs14_new() -> Ptr<c_void> needs(&Rust);
+    pub struct R15 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<std::string::String>::as_str`, as rustc describes it"
+    fn rs15_as_str(me_0: Ptr<c_void>) -> R15 needs(&Rust);
+    pub trusted "`<std::string::String>::len`, as rustc describes it"
+    fn rs16_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_JoinHandle_u32(x: Ptr<c_void>) needs(&Rust);
+    pub struct R17 { pub a0: bool, pub a1: u32, pub a2: Ptr<c_void> }
+    pub trusted "`std::convert::identity`, as rustc describes it"
+    fn rs17_wait(me_0: Ptr<c_void>) -> R17 needs(&Rust, &mut Suspend);
+    pub trusted "Rust's destructor"
+    fn free_Error(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_JoinError(x: Ptr<c_void>) needs(&Rust);
+}
