@@ -9,7 +9,7 @@ use crate::from_typed::arrays::array_length;
 use crate::from_typed::search::{CtorValue, compares, decided, prop, split_fact};
 use crate::from_typed::term::{
     Along, At, Tm, args_of, bool_const, bool_eq, bool_value, eq_at, equation, field, has_loose,
-    head_const, is_const, is_nat, konst, negation, tm,
+    head_const, is_const, is_nat, konst, negation, spine, tm,
 };
 use crate::from_typed::{decisions, powers};
 use proverb_core::chapter13::terms::{Terms, View, mk};
@@ -17,6 +17,23 @@ use proverb_store::terms::Store;
 
 /// The largest `n` whose `pow2(n)` is written out.
 const BITS: u32 = 1024;
+
+/// `t = v`, where `t` is an element of the list of `[v; n]`: at any index
+/// and for any `n`, which the kernel's evaluation needs as numerals.
+fn repeated_element(st: &mut Store, t: Tm) -> Option<Along> {
+    let (_, levels, args) = spine(st, t)?;
+    let (&[u], &[ty, mut list, i, bound]) = (&levels[..], &args[..]) else {
+        return None;
+    };
+    while let Some([_, _, pair]) = args_of(st, list, "PSigma.fst")
+        && let Some([_, _, of, _]) = args_of(st, pair, "PSigma.mk")
+    {
+        list = of;
+    }
+    let [_, n, v] = args_of(st, list, "List.replicate")?;
+    let h = tm!(st, ["List.get_replicate" @[u] ty n v i bound]);
+    Some(At { ty, level: u }.along(t, v, h))
+}
 
 impl Table {
     /// Join and compute until nothing new follows.
@@ -261,6 +278,7 @@ impl Table {
                         self.computes(cx, st, n, Along::new(ty, term, length, proof));
                     }
                 }
+                Some("List.get") if self.of(n).reduct.is_none() => self.element(cx, st, n),
                 Some(head) if decides(head) => self.decider(cx, st, n),
                 _ if self.of(n).reduct.is_none() => {
                     if let Some(e) = powers::power(cx.k, st, cx.l, term) {
@@ -269,6 +287,34 @@ impl Table {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Joins `n`, an element of a list, with the value that the kernel finds
+    /// there: after a call that wrote `a[2]`, that is the variable that the
+    /// facts of the call name.
+    fn element(&mut self, cx: Cx, st: &mut Store, n: NodeId) {
+        let term = self.term(n);
+        if let Some(value) = repeated_element(st, term) {
+            return self.computes(cx, st, n, value);
+        }
+        let Some(value) = cx.k.whnf(st, cx.l, &term) else {
+            return;
+        };
+        // an element that the kernel does not find
+        let (head, _) = mk::spine(st, value);
+        if value == term
+            || matches!(st.tm_view(head), View::Cases { .. })
+            || mk::as_const(st, head).is_some_and(|h| h.ends_with(".rec") || h == "List.get")
+        {
+            return;
+        }
+        let value = self.plain(st, value);
+        let (from, to, why) = (n, self.node(cx, st, value), Why::Same);
+        if from != to {
+            self.joins.push(Link { from, to, why });
+            self.nodes[n as usize].reduct = Some(to);
+            self.undo.push(Undo::Reduct(n));
         }
     }
 
@@ -396,6 +442,20 @@ impl Table {
             }
             Op::Cases(_) | Op::Model(_) => {
                 let known = of(self);
+                // of an element of a list, what this is of the element's
+                // value, which is a node of its own
+                let part = self.of(n).parts[0];
+                if known.is_none() && head_const(st, self.term(part)) == Some("List.get") {
+                    if self.of(part).reduct.is_none() {
+                        self.element(cx, st, part);
+                    }
+                    if let Some(value) = self.of(part).reduct {
+                        let value = self.term(value);
+                        let at_value = made(st, op, &[value]);
+                        self.node(cx, st, at_value);
+                        return None;
+                    }
+                }
                 let t = known.unwrap_or_else(|| self.term(self.of(n).parts[0]));
                 let at_value = made(st, op, &[t]);
                 let result = known.and_then(|_| case(cx, st, at_value));
