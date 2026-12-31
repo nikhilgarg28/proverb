@@ -1,7 +1,8 @@
 {
   "question": "Does a field beside a cell stay the same behind `&`?",
   "spec": [
-    "cell.holds"
+    "cell.holds",
+    "types.borrow.still"
   ],
   "rfc": "0217",
   "issue": "issues/cells.md",
