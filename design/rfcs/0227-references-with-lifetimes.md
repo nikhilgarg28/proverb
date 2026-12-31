@@ -279,7 +279,15 @@ is built. The permission needs no tracking, and leaves the core as it is.
 **The same reference.** After `w.write(1)` on a `Writer { buf: &mut v }`, the method might have put another reference in `buf`. That is the ordinary way to use such a type, and nothing would be
 known of `v` any more. So the compiler looks at the body: if it leaves a stored reference alone, the function's interface promises that the origin is the same, and the core checks the promise like any other. A program doesn't write it. The price is that a change to
 a body can take a fact from its callers, as with the compiled form below. The alternative is a promise that the author writes. A call of a trait's method on a type that the caller knows has a body to look at too. A call on a type parameter hasn't, and there the trait's method,
-or the generic function, would write the promise: `gives(@(kept!(self)))`, "every reference stored in `self` is the same one". Without it, nothing is known. The name is only a suggestion.
+or the generic function, would write the promise: `gives(@(same!(final!(self), self)))`. `same!(a, b)` says that the references in `a` and in `b` are the same ones, whatever the values behind them. Without the promise, nothing is known. The name is only a suggestion.
+
+`===` can't say this. On models it leaves out which borrow it is, and on snapshots it also asks for equal values. A loop needs the fact as an invariant. The reference that it began with is named by a snapshot, since that has the origin in it:
+
+```proverb-loose
+let start = snap!(self.buf);
+let mut ok: @(same!(self.buf, start)) = _;
+while .. { self.step(); ok = _; }
+```
 
 A rough count over 235 Rust crates found 339 structs that hold a `&mut` and 1,311 `&mut self` methods on them. About 24 of the methods, 2%, may put another reference there. Well over a third of the methods belong to a trait.
 

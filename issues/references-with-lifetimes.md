@@ -25,7 +25,7 @@ the recommended option of each.
    `life.final` and `logic.final.pending`, which are accepted and not built. It is new trusted library code and no new core rule. The alternative keeps those two rules, and has the core track every
    term that depends on a final value. Without either, nothing is known of a place after a stored `&mut` to it.
 5. **Still the same reference.** *Recommended:* the compiler sees from a function's body that it leaves a stored `&mut` alone, and adds that to the function's interface (`refs.final`). The core checks it. Then a place
-   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `kept!(self)`. The alternatives: the author writes `kept!` everywhere, on nearly every method of such a type; or a field is
+   is still known after `w.write(1)` on a `Writer` that keeps a `&mut` to it. A change to the body can take that fact from callers. Where the caller doesn't know the body, as with a type parameter, a trait's method may promise it with `same!(final!(self), self)`. The alternatives: the author writes `same!` everywhere, on nearly every method of such a type; or a field is
    declared fixed, so that no method can put another reference there. Then trait methods need no promise, but two such values can't be swapped or assigned whole, which Rust allows.
 
 These follow from one kind of reference, and change accepted rules or decided examples:
@@ -105,3 +105,8 @@ The owner agreed to begin with the risky parts, of which nothing is merged.
 Final values work by hand for a walk along a list. The rule for function pointers has a proof in Lean that a call through a pointer does no more than the direct call. Looking at the names in that proof showed
 that today's rules for pointers without lifetimes are unsound in the core: a pointer's type could name a parameter of the function, and a call could put an argument in for a name of the caller. That is fixed apart from this RFC.
 Not done: a cheaper form of a borrow, and *Freeze*, *Return* and *Through*.
+
+### 2026-12-31, the owner on how to write "the same reference"
+
+The owner found `kept!` unclear, asked for one short word, and asked whether a logical binding is enough in place of a name for the origin. It is: a snapshot has the origin in it. `same!(a, b)` is the suggestion now. By hand, a loop with
+such a snapshot as its invariant is accepted, and refused if the loop swaps the reference. If the struct lies behind a `&mut`, today's proof search misses the step unless the struct is moved to a local first. That is to be looked into. Not decided: the word, and choice 5.
