@@ -1,24 +1,27 @@
 //~ exit 42
 // What a call wrote to an element is known after it, and after calls that
 // wrote other elements.
-use std::heap::Slot;
+#[derive(Copy)]
+union Slot { Uninit, Init(u32) }
 
-fn put(s: &mut Slot<u32>, x: u32) needs(@(s === Slot::Uninit)) gives(@(final!(s) === Slot::Init(x))) {
+fn put(s: &mut Slot, x: u32) needs(@(s === Slot::Uninit)) gives(@(final!(s) === Slot::Init(x))) {
     s = Slot::Init(x);
 }
 
-fn take(s: &mut Slot<u32>) -> (x: u32)
+fn take(s: &mut Slot) -> (x: u32)
     needs(@(matches!(s, Slot::Init(_))))
     gives(@(s === Slot::Init(x)), @(final!(s) === Slot::Uninit))
 {
-    match std::mem::replace(&mut s, Slot::Uninit) {
+    let old = s;
+    s = Slot::Uninit;
+    match old {
         Slot::Init(v) => v,
         Slot::Uninit => unreachable(_),
     }
 }
 
 fn main() -> u32 {
-    let mut a: [Slot<u32>; 4] = [Slot::Uninit, Slot::Uninit, Slot::Uninit, Slot::Uninit];
+    let mut a: [Slot; 4] = [Slot::Uninit, Slot::Uninit, Slot::Uninit, Slot::Uninit];
     put(&mut a[0], 10);
     put(&mut a[3], 12);
     put(&mut a[1], 20);
