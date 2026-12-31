@@ -32,8 +32,9 @@ When the second borrow ends, `value` is the snapshot of what is then in the cell
 r[cell.right.shared]
 A right may be given to a *protocol* `P`, a type that implements `std::cell::Protocol<T>`. It says which
 values the cell may have, and what lies with each: `brings(v, d)` holds when the deposit `d`, a value of
-the type `P::Deposit`, may lie with the value `v`. A deposit has no bytes. An enum of such types may be
-one too, and its variant is then a logical value. The right is used up, together with a deposit for the
+the type `P::Deposit`, may lie with the value `v`. A deposit has no bytes: `Deposit` is declared with the
+bound `Phantom`. A union can be one, and says that a permission lies there with some values and not with
+others. The right is used up, together with a deposit for the
 value that is in the cell, and gives one of two claims, neither of which is `Copy`:
 
 - `AtomicRight<i, P>` allows atomic steps on the cell, also when it is only lent with `&`. It has

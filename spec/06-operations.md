@@ -329,10 +329,12 @@ known by proof.
 
 - A `match` on a union, by value, `&` or `&mut`, must have every arm but
   one shown unreachable.
-- Assigning to a union place needs its current variant known, so that the
-  old value is dropped as the right variant.
-- A union value may be dropped only where its variant is known. A
-  payload-free variant drops as nothing.
+- Assigning to a union place drops the old value, so it needs the
+  current variant known where dropping does.
+- A union value may be dropped where its variant is known, and also
+  where it isn't if dropping does nothing in every variant: no payload is
+  linear, or implements `Drop` or has a part that does. For a type parameter
+  that isn't known. A payload-free variant drops as nothing.
 
 ```
 let x = match replace(&mut self.slots[n], Empty) {
