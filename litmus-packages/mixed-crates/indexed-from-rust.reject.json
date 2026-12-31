@@ -1,7 +1,7 @@
 {
   "question": "May Rust code name a Proverb type that has a logical parameter?",
   "spec": [
-    "mixed.invariant.index"
+    "mixed.hidden"
   ],
   "rfc": "0226",
   "entry": "app",

@@ -1,7 +1,7 @@
 {
   "question": "May Rust code change a field that a proof is about?",
   "spec": [
-    "mixed.invariant"
+    "mixed.hidden"
   ],
   "rfc": "0226",
   "entry": "app",

@@ -1,0 +1,20 @@
+{
+  "question": "May Proverb code call a function of another mixed crate that asks for a proof, if it has the proof?",
+  "spec": [
+    "mixed.dependency"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ngap = { path = \"gap\" }\n",
+    "app/src/lib.rs": "mod two;\n",
+    "app/src/two.prvb": "use gap::gap::less;\nuse std::perm::Abort;\n\npub fn two() -> u32 needs(&Abort) { less(3, 1) }\n",
+    "app/gap/Cargo.toml": "[package]\nname = \"gap\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/gap/src/lib.rs": "pub mod gap;\n",
+    "app/gap/src/gap.prvb": "pub fn less(a: u32, b: u32) -> u32 needs(@(b <= a)) { a - b }\n\npub fn gap(a: u32, b: u32) -> u32 { if b <= a { less(a, b) } else { 0 } }\n"
+  },
+  "error": {
+    "path": "app/src/two.prvb",
+    "contains": "less"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "question": "Is a `#[test]` in a Proverb module part of the crate's tests?",
+  "spec": [
+    "mixed.test"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod add;\n\npub fn three() -> u32 { add::add(1, 2) }\n",
+    "app/src/add.prvb": "use std::perm::Abort;\n\npub fn add(a: u32, b: u32) -> u32 { a.saturating_add(b) }\n\n#[test]\nfn sums() needs(&Abort) { assert(add(1, 2) == 3); }\n"
+  }
+}

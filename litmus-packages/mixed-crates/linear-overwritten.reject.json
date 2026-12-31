@@ -1,7 +1,7 @@
 {
   "question": "May Rust code be lent, with `&mut`, a value that must be given back?",
   "spec": [
-    "mixed.linear"
+    "mixed.needs"
   ],
   "rfc": "0226",
   "entry": "app",

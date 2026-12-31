@@ -1,0 +1,14 @@
+{
+  "question": "Is the reference that a Rust method returns inside an `Option` tied to the loan of `self`?",
+  "spec": [
+    "mixed.references"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod names;\nmod pick;\n",
+    "app/src/names.rs": "pub struct Names { pub all: Vec<u32> }\n\nimpl Names {\n    pub fn get(&self, i: usize) -> Option<&u32> { self.all.get(i) }\n}\n",
+    "app/src/pick.prvb": "use crate::names::Names;\nuse std::lifetime::{Alive, Lifetime, Ref};\nuse std::perm::Abort;\n\npub fn first<k: Lifetime>(names: Ref<k, Names>) -> Option<Ref<k, u32>> needs(&Alive<k>, &Abort) {\n    Names::get(names, 0)\n}\n"
+  }
+}

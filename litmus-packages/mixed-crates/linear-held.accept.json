@@ -1,7 +1,7 @@
 {
   "question": "May a Proverb function hold a value that must be given back while it calls Rust?",
   "spec": [
-    "mixed.linear",
+    "mixed.cross",
     "mixed.panic"
   ],
   "rfc": "0226",

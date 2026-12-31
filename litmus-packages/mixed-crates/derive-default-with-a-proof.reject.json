@@ -1,0 +1,17 @@
+{
+  "question": "May a type with a proof in it derive Rust's `Default`?",
+  "spec": [
+    "mixed.derive"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod small;\n",
+    "app/src/small.prvb": "#[rust(derive(Default))]\npub struct Small { n: u32, ok: @(n > 5) }\n"
+  },
+  "error": {
+    "path": "app/src/small.prvb",
+    "contains": "Default"
+  }
+}

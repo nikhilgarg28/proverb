@@ -1,0 +1,15 @@
+{
+  "question": "May Rust code use a public Proverb function of another mixed crate?",
+  "spec": [
+    "mixed.dependency"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ngap = { path = \"gap\" }\n",
+    "app/src/lib.rs": "pub fn two() -> u32 { gap::gap::gap(3, 1) }\n",
+    "app/gap/Cargo.toml": "[package]\nname = \"gap\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/gap/src/lib.rs": "pub mod gap;\n",
+    "app/gap/src/gap.prvb": "pub fn less(a: u32, b: u32) -> u32 needs(@(b <= a)) { a - b }\n\npub fn gap(a: u32, b: u32) -> u32 { if b <= a { less(a, b) } else { 0 } }\n"
+  }
+}

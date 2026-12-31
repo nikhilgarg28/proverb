@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** building mixed crates in the compiler
-- **Rules:** `mixed.package`, `mixed.names`, `mixed.std`, `mixed.abort`, `mixed.needs`, `mixed.linear`, `mixed.panic`
+- **Rules:** `mixed.package`, `mixed.names`, `mixed.std`, `mixed.abort`, `mixed.needs`, `mixed.panic`
 
 ## Question
 
@@ -27,10 +27,10 @@ the option that the RFC's text follows:
 6. **Proofs that Rust can't give.** *Recommended:* Rust can't call such a function
    unless its author asks for a test on entry, or for an `unsafe fn`.
 7. **Panics.** *Recommended:* end the program only where a value that must be given
-   back would be lost. The alternatives are to end it whenever a panic reaches
+   back would be lost, or something is left half changed. The alternatives are to end it whenever a panic reaches
    Proverb code, or to keep such values out of every function that calls Rust.
 8. **Generated files.** *Recommended:* `x.rs` is written beside `x.prvb` and not
-   committed. The alternatives are to commit it, or to write it under `target/`.
+   committed. Users of a mixed library then need Proverb, unless it publishes them. The alternatives are to commit it, or to write it under `target/`.
 
 Adopting Rust's references in the language is a decision of its own. The rules here
 work with today's `Ref`, and don't depend on it.
@@ -42,3 +42,11 @@ work with today's `Ref`, and don't depend on it.
 Raised with the draft of the RFC, after the spike `spikes/rust-modules`
 ([PR 1159](https://github.com/nikhilgarg28/proverb/pull/1159)) built crates of both
 languages with plain cargo. The owner has decided none of these.
+
+### 2026-12-31, review of the draft by a fresh session
+
+It found 20 problems. Six let Rust code break a proof or lose a value: a panic while a
+place is open, derives that make new values, proofs passed as type arguments, logical
+parameters mixed up by generic code, no word on how the rules are enforced, and
+`RefMut` to a value that must be given back. The rules were rewritten around one that
+says which types may meet Rust code, `mixed.cross`. No choice above was decided.

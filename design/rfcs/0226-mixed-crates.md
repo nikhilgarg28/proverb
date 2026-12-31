@@ -15,10 +15,16 @@ them**, and the ones that need a decision are marked **open** below and listed i
 [the issue](../../issues/mixed-crates.md). Adopting Rust's references in the
 language is also open. It is a separate decision, and nothing here depends on it.
 
-It would change two decisions: `use` could name Rust items in a mixed crate, where
-[a decision of 2026-12-23](../decisions/foreign-blocks-name-their-language.md) keeps
-it for Proverb modules, and a program with a mixed crate could unwind, where
-`overview.aborts` says that nothing does.
+It would make exceptions in mixed crates to four accepted rules or decisions:
+
+- `use` could name Rust items, where
+  [a decision of 2026-12-23](../decisions/foreign-blocks-name-their-language.md) keeps
+  it for Proverb modules.
+- A program could unwind, where `overview.aborts` says that nothing does.
+- An implementation of a Rust trait's method could need less than the trait says,
+  where `gen.trait.contract` wants the two to be equal.
+- Cargo would run the tests of a crate in one process, where `test.isolation` gives
+  each a process of its own.
 
 A spike, [PR 1159](https://github.com/nikhilgarg28/proverb/pull/1159), builds such
 crates. [What it covers](#what-has-been-run) is less than these rules.
@@ -72,10 +78,29 @@ The printed code has no `unsafe` block. So rustc checks its types, borrows and u
 threads again, and a mistake in the printer can cause a wrong answer but no
 undefined behavior.
 
+**Keeping Rust code out.** Rust code in the crate, or in one that depends on it, must
+not use what `mixed.needs`, `mixed.hidden` and `mixed.traits` keep from it. Rust's own
+privacy can't say this, since the Proverb modules of the crate need these items and
+have no module in common that the Rust ones are outside of. So
+
+- each such item and field is printed as `pub(crate)` at most, which stops other crates;
+- its printed name starts with `prvb_`, and Proverb refuses a crate in which Rust
+  code, after macros are expanded, contains such a name;
+- a struct with hidden fields has one more field, which has no bytes and isn't `Copy`
+  unless the struct is, so that `Small { ..*x }` can't copy it without naming a field;
+- an enum with hidden variants is printed inside a struct, since Rust's variants are
+  as public as their enum;
+- a function with `#[rust(unsafe)]` or `#[rust(check)]` is printed twice: once
+  for Proverb code, under such a name, and once for Rust code.
+
+None of this has been built.
+
 **Open: generated files.** I propose that `flow.rs` is written beside `flow.prvb` and
-is not committed. Rust's tools then find it where they expect it. Committing it would
-let people without Proverb build the crate, at the cost of a file that can be out of
-date.
+is not committed. Rust's tools then find it where they expect it. The cost falls on
+libraries: cargo ignores the `.cargo/config.toml` of a dependency, so everyone who uses
+a mixed library would have to install Proverb and configure it. A library could avoid
+that by shipping the printed files in the package that it publishes, also when they
+aren't committed.
 
 ### Package files (open)
 
@@ -101,8 +126,13 @@ uses them. If the owner agrees, a second pull request changes
 `pkg.crate.dependency-keys`, and changes their examples. This one leaves chapter 17
 alone.
 
-Cargo allows one program in place of rustc, so a build can't also use `sccache` that
-way.
+Cargo has two settings for a program that runs in place of rustc, one for every crate
+and one for those of the workspace, and runs one inside the other. The spike uses the
+first, so `sccache` would have to take the second. That hasn't been tried.
+
+A mixed crate that depends on another one sees its Rust interface (`mixed.dependency`).
+Contracts are lost between the two, and a function that asks for a proof can't be
+called. Shipping Proverb interfaces between crates can come later.
 
 ### Names (open)
 
@@ -131,9 +161,11 @@ Proverb has today:
 If the owner adopts Rust's spelling of references, the left column is written in both
 languages, and `mixed.references` becomes simpler. That is **open**.
 
-A type with a lifetime and a destructor is refused (`mixed.references.drop`). Its
-destructor may read what it borrowed, and Proverb drops a value without asking for
-`Alive`.
+Proverb drops a value without asking for `Alive`, so a type whose destructor may read
+what it borrowed is refused (`mixed.references.drop`). rustc knows which do: `Vec<&T>`
+doesn't, a `struct Noisy<T: Debug>(T)` that prints itself when dropped does. The spike
+notices this only for types that have a lifetime parameter themselves. rustc refuses
+the printed code in the other cases, with an error in the wrong file.
 
 `dyn`, associated types, `'static`, one lifetime that outlives another, and macros
 have no form yet. An item that has one can't be used (`mixed.unsupported`), and the
@@ -151,29 +183,39 @@ if half <= n { half } else { n }
 
 **Open: stopping the program.** A Rust function can panic or run out of memory, and
 its signature says neither. I propose that each call needs `&Abort` (`mixed.abort`).
-Proverb code then never claims more than is true. The cost is that nearly every
+A Proverb function that doesn't say `&Abort` then calls nothing that can stop the program.
+One case is left out: a Rust destructor can panic too, and asking for `&Abort` wherever
+a value is dropped would be too much. The cost is that nearly every
 function that uses Rust has `needs(&Abort)`, also when it calls only `Vec::len`.
 
 ### What Rust can do with Proverb (open)
 
 A Rust caller can't give a proof. Without a rule, it can break what Proverb proved:
 in the spike, which has none, Rust code calls `less(1, 3)`, and sets a field to a
-value that a proof beside it excludes. So:
+value that a proof beside it excludes.
 
-- **Functions.** Rust can't call `less` (`mixed.needs`). The author can allow it in
-  two ways: `#[rust(check)]` tests the proposition on entry, for Rust callers only
-  (`mixed.needs.check`), and `#[rust(unsafe)]` makes it an `unsafe fn`
-  (`mixed.needs.unsafe`).
-- **Fields.** A struct with a proof in it keeps all its fields from Rust
-  (`mixed.invariant`).
-- **Logical parameters.** `NodeId<g>` is one Rust type for every `g`, so
-  `std::mem::swap` could exchange the nodes of two graphs. Rust can't name such a
-  type (`mixed.invariant.index`).
-- **Values that must be given back.** Rust drops any value freely, and can write
-  `None` over one that it holds by `&mut`. So it gets neither the value nor a
-  `&mut` to it (`mixed.linear`).
+Generic Rust code can do harm without naming anything. It can return a value that it
+was given earlier, which for `NodeId<g>` and `NodeId<h>` mixes two graphs, since both are
+one type in Rust. It can write `None` over a value that must be given back. With
+`T::default()` it could even make a proof, which prints as `()`.
+
+So one rule says which types may meet Rust code at all, `mixed.cross`. Ordinary
+data crosses, and so does a struct that keeps a proof about itself. These don't: a bare
+proof or permission, a tuple with one in it, a type with a logical parameter, and a
+value that must be given back. The others build on it:
+
+- **Functions.** Rust can call a function if its types cross and it asks for no proof
+  (`mixed.needs`). The author can allow more in two ways: `#[rust(check)]` tests the
+  propositions on entry, for Rust callers only (`mixed.needs.check`), and
+  `#[rust(unsafe)]` makes it an `unsafe fn` (`mixed.needs.unsafe`).
+- **Fields.** A struct that crosses and has a proof in it keeps all its fields from Rust
+  (`mixed.hidden`), and can't derive `Default` or `Clone` (`mixed.derive`).
 - **Traits.** Rust can't implement a Proverb trait, whose laws it couldn't prove
   (`mixed.traits`). A trait without laws could be allowed later.
+
+What this costs: `Vec<NodeId<g>>` with Rust's `Vec` is refused, and Proverb's `Vec` can't
+be used in a mixed crate yet. A Proverb function that is generic and passes its `T` to
+Rust has to say so with a Rust bound (`mixed.bounds`).
 
 ### Panics (open)
 
@@ -183,14 +225,17 @@ key that had to be given back was lost in this way, and the program went on.
 I propose that a panic ends the program where it would leave a function that holds
 such a value, and unwinds otherwise (`mixed.panic`). The printer adds a guard to
 those functions only. This keeps programs alive that catch panics, such as the
-compiler's daemon, unless a value would be lost.
+compiler's daemon, unless something would be lost.
 
-Nothing else is lost when a panic passes through Proverb code:
+The same guard is needed in three more places:
 
-- Fields that a proof ties together are already changed only together.
-- `values.open.sound` relies on there being no unwinding, for a place whose value has
-  been moved out. rustc refuses to compile a move out of a `&mut`, so no such place is
-  left behind. Proverb code that does this can't be used in a mixed crate.
+- **Open places.** `r.len = 200; log(); r.len = 3; r.inv = _;` is allowed, since the
+  proof is only due when `r` is used as a whole. If `log` panics and a Rust caller
+  catches it, that caller has an `r` whose proof is false. `values.open.sound` counts on
+  there being no unwinding.
+- **`using` blocks** with something to do at their end, which `ops.using` promises
+  on every way out.
+- **`drop` of a type with a field that must be given back**, before it has been.
 
 ## Rules
 
@@ -198,45 +243,50 @@ Nothing else is lost when a panic passes through Proverb code:
 |---|---|
 | `mixed.module` | `litmus-packages/mixed-crates/module-twice.reject.json`, `litmus-packages/mixed-crates/module.accept.json` |
 | `mixed.package` | `litmus-packages/mixed-crates/module.accept.json`, `litmus-packages/mixed-crates/two-manifests.reject.json` |
+| `mixed.dependency` | `litmus-packages/mixed-crates/other-crate-needs.reject.json`, `litmus-packages/mixed-crates/other-crate.accept.json` |
 | `mixed.names` | `litmus-packages/mixed-crates/module.accept.json`, `litmus-packages/mixed-crates/private-rust-item.reject.json` |
 | `mixed.std` | `litmus-packages/mixed-crates/proverb-std-vec.reject.json`, `litmus-packages/mixed-crates/rust-std.accept.json` |
 | `mixed.types` | `litmus-packages/mixed-crates/types-differ.reject.json`, `litmus-packages/mixed-crates/types.accept.json` |
+| `mixed.cross` | `litmus-packages/mixed-crates/indexed-inside.accept.json`, `litmus-packages/mixed-crates/indexed-to-rust.reject.json`, `litmus-packages/mixed-crates/linear-held.accept.json`, `litmus-packages/mixed-crates/plain-to-rust.accept.json`, `litmus-packages/mixed-crates/proof-in-a-tuple-to-rust.reject.json` |
 | `mixed.unsupported` | `litmus-packages/mixed-crates/unsafe-function.reject.json`, `litmus-packages/mixed-crates/unsupported-unused.accept.json` |
-| `mixed.references` | `litmus-packages/mixed-crates/reference-kept.reject.json`, `litmus-packages/mixed-crates/references.accept.json` |
-| `mixed.references.drop` | `litmus-packages/mixed-crates/borrower-with-drop.reject.json`, `litmus-packages/mixed-crates/borrower-without-drop.accept.json` |
+| `mixed.references` | `litmus-packages/mixed-crates/reference-kept.reject.json`, `litmus-packages/mixed-crates/reference-tied.accept.json`, `litmus-packages/mixed-crates/references.accept.json` |
+| `mixed.references.drop` | `litmus-packages/mixed-crates/borrower-with-drop.reject.json`, `litmus-packages/mixed-crates/borrower-without-drop.accept.json`, `litmus-packages/mixed-crates/generic-drop-of-a-reference.reject.json` |
 | `mixed.bounds` | `litmus-packages/mixed-crates/bounds-missing.reject.json`, `litmus-packages/mixed-crates/bounds.accept.json` |
-| `mixed.impl` | `litmus-packages/mixed-crates/impl-asks-for-a-proof.reject.json`, `litmus-packages/mixed-crates/impl-rust-trait.accept.json` |
+| `mixed.impl` | `litmus-packages/mixed-crates/impl-for-a-type-that-stays.reject.json`, `litmus-packages/mixed-crates/impl-rust-trait.accept.json` |
 | `mixed.traits` | `litmus-packages/mixed-crates/proverb-trait-from-rust.reject.json`, `litmus-packages/mixed-crates/proverb-trait-inside.accept.json` |
-| `mixed.derive` | `litmus-packages/mixed-crates/derive-missing.reject.json`, `litmus-packages/mixed-crates/derive.accept.json` |
+| `mixed.derive` | `litmus-packages/mixed-crates/derive-default-with-a-proof.reject.json`, `litmus-packages/mixed-crates/derive-missing.reject.json`, `litmus-packages/mixed-crates/derive.accept.json` |
 | `mixed.claims` | `litmus-packages/mixed-crates/claim-tested.accept.json`, `litmus-packages/mixed-crates/claim.reject.json` |
 | `mixed.abort` | `litmus-packages/mixed-crates/abort-not-declared.reject.json`, `litmus-packages/mixed-crates/module.accept.json` |
-| `mixed.needs` | `litmus-packages/mixed-crates/needs-from-rust.reject.json`, `litmus-packages/mixed-crates/needs-inside.accept.json` |
+| `mixed.needs` | `litmus-packages/mixed-crates/linear-overwritten.reject.json`, `litmus-packages/mixed-crates/needs-from-rust.reject.json`, `litmus-packages/mixed-crates/needs-inside.accept.json` |
 | `mixed.needs.check` | `litmus-packages/mixed-crates/needs-check-undecidable.reject.json`, `litmus-packages/mixed-crates/needs-checked.accept.json` |
 | `mixed.needs.unsafe` | `litmus-packages/mixed-crates/needs-unsafe-without-block.reject.json`, `litmus-packages/mixed-crates/needs-unsafe.accept.json` |
-| `mixed.invariant` | `litmus-packages/mixed-crates/invariant-from-rust.reject.json`, `litmus-packages/mixed-crates/invariant.accept.json` |
-| `mixed.invariant.index` | `litmus-packages/mixed-crates/indexed-from-rust.reject.json`, `litmus-packages/mixed-crates/indexed-inside.accept.json` |
-| `mixed.linear` | `litmus-packages/mixed-crates/linear-held.accept.json`, `litmus-packages/mixed-crates/linear-overwritten.reject.json`, `litmus-packages/mixed-crates/linear-to-rust.reject.json` |
+| `mixed.hidden` | `litmus-packages/mixed-crates/indexed-from-rust.reject.json`, `litmus-packages/mixed-crates/invariant-from-rust.reject.json`, `litmus-packages/mixed-crates/invariant.accept.json` |
 | `mixed.panic` | `litmus-packages/mixed-crates/linear-held.accept.json` |
+| `mixed.test` | `litmus-packages/mixed-crates/test.accept.json` |
 
 `mixed.panic` has only an accepted example, because it says what a running program
-does. A test in the spike shows it, and fails without the guard.
+does. A test in the spike shows it for a value that must be given back, and fails
+without the guard. The spike has no guard for the other three cases. `mixed.test` is
+about running too.
 
 ## What has been run
 
-The 38 examples were tried on the spike on 2026-12-31. Its spelling differs in two
+The 46 examples were tried on the spike on 2026-12-31. Its spelling differs in two
 places, which were changed for the trial: it wants the crate's name where these rules
 have `crate::`, and a comment in place of `#[rust(derive(..))]`.
 
-- **18 behave as proposed**, for the reason given: calls and types in both directions,
-  references, bounds, claims, privacy, and values that must be given back.
-- **6 are accepted and should be refused.** The spike has no rule yet for `&Abort`,
-  proofs that a Rust caller owes, fields beside a proof, `&mut` to a value that must be
-  given back, a second file for a module, or a second manifest.
+- **22 behave as proposed**, for the reason given: calls and types in both directions,
+  references, bounds, claims, privacy, tests, and holding a value that must be given
+  back.
+- **7 are accepted and should be refused.** The spike has no rule yet for `&Abort`,
+  proofs that a Rust caller or another crate's Proverb code owes, fields beside a proof,
+  `&mut` to a value that must be given back, a second file for a module, or a second
+  manifest.
 - **7 are refused and should be accepted.** The spike hides the fields of Rust structs,
   declares only those methods of a Rust trait that Proverb code calls, forgets derived
   traits, and can't print logical parameters or traits. It doesn't know the
   attributes `#[rust(check)]` and `#[rust(unsafe)]`.
-- **7 are refused for another reason** than the one proposed, mostly because of those
+- **10 are refused for another reason** than the one proposed, mostly because of those
   same gaps.
 
 The spike has besides: two modules of `proverb-fmt` and one of `proverb-unify` in
@@ -248,7 +298,7 @@ Proverb, with all tests of those crates passing.
 |---|---|
 | Types and interfaces | Rust types appear in Proverb with their visible fields. A Proverb interface is printed as a Rust one, without its proofs |
 | Contracts, logic and proofs | Rust gives no facts. Proofs stay inside Proverb code |
-| Ownership and permissions | Rust can be given `Discard` values only. Of permissions, it can give `Abort`, and `Alive` for lifetimes that rustc checks |
+| Ownership and permissions | Rust is given only values of types that cross, which are all `Discard`. Of permissions, it can give `Abort`, and `Alive` for lifetimes that rustc checks |
 | Erasure and runtime behavior | What is erased isn't printed. A guard is added where `mixed.panic` asks for it, and tests where `#[rust(check)]` does |
 | Modules, compilation and caching | rustc does the final compilation. Proverb's own backends aren't used. Whether a check can be skipped after an edit to Rust that changes no signature is left to the build |
 | C interoperability | `import c` isn't available in a mixed crate at first; Rust's own C interface is |

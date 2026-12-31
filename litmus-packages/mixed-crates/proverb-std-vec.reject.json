@@ -8,7 +8,7 @@
   "files": {
     "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     "app/src/lib.rs": "mod tail;\n",
-    "app/src/tail.prvb": "use std::vec::Vec;\n\npub fn none(items: &Vec<u32>) -> bool { items.len() == 0 }\n"
+    "app/src/tail.prvb": "use std::vec::Vec;\nuse std::alloc::Allocator;\n\npub fn none<A: Allocator>(items: &Vec<u32, A>) -> bool { items.len() == 0 }\n"
   },
   "error": {
     "path": "app/src/tail.prvb",

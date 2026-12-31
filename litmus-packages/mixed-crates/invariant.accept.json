@@ -1,7 +1,7 @@
 {
   "question": "May Rust code make a value with a proof in it through a Proverb function?",
   "spec": [
-    "mixed.invariant"
+    "mixed.hidden"
   ],
   "rfc": "0226",
   "entry": "app",

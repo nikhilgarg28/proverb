@@ -1,0 +1,18 @@
+{
+  "question": "May a Proverb module put a reference in a generic Rust type whose destructor reads it?",
+  "spec": [
+    "mixed.references.drop"
+  ],
+  "rfc": "0226",
+  "entry": "app",
+  "files": {
+    "app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    "app/src/lib.rs": "mod loud;\nmod noisy;\n",
+    "app/src/noisy.rs": "pub struct Noisy<T: std::fmt::Debug>(pub T);\n\nimpl<T: std::fmt::Debug> Noisy<T> {\n    pub fn new(x: T) -> Self { Noisy(x) }\n}\n\nimpl<T: std::fmt::Debug> Drop for Noisy<T> {\n    fn drop(&mut self) { println!(\"{:?}\", self.0) }\n}\n",
+    "app/src/loud.prvb": "use crate::noisy::Noisy;\nuse std::lifetime::{Alive, Lifetime, Ref};\nuse std::perm::Abort;\n\npub fn loud<k: Lifetime>(n: Ref<k, u32>) needs(&Alive<k>, &Abort) {\n    let _kept = Noisy::new(n);\n}\n"
+  },
+  "error": {
+    "path": "app/src/loud.prvb",
+    "contains": "dropped"
+  }
+}
