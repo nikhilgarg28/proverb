@@ -1,10 +1,11 @@
 //! Only change terminal punctuation in comma-separated lists understood by
 //! the parser. In particular, (x,) and (x) have distinct syntax.
 use proverb_syntax::{Kind, Node};
+use std::lifetime::{Alive, Lifetime};
 
 /// Index of the closing delimiter and optional trailing comma. Exclude
 /// singleton tuples, empty lists and forms with bespoke argument grammars.
-pub fn list_tail(n: Node) -> Option<(u32, Option<u32>)> {
+pub fn list_tail<t: Lifetime>(n: Node<t>) -> Option<(u32, Option<u32>)> needs(&Alive<t>) {
     match n.kind() {
         Kind::Args | Kind::ValueArgs | Kind::Params | Kind::NamedRet | Kind::Needs | Kind::Gives
         | Kind::NamedPerms | Kind::FieldList | Kind::TupleFieldList | Kind::VariantList
@@ -14,7 +15,7 @@ pub fn list_tail(n: Node) -> Option<(u32, Option<u32>)> {
         | Kind::WitnessPat | Kind::PermBinds => {}
         _ => return None,
     }
-    let mut previous: Option<Node> = None;
+    let mut previous: Option<Node<t>> = None;
     let mut count = 0u32;
     for child in n.children() {
         let k = child.kind();

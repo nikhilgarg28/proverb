@@ -79,6 +79,10 @@ pub enum StdFn {
     Abort,
     /// `Option::get`: the value inside, as a place.
     Inside,
+    /// `r.*` of a `Ref`: the place that it refers to.
+    Referent,
+    /// `project_range(r, a, b)` is `r.get(a..b)`.
+    Range,
 }
 
 /// The methods of the integers that mean the same in Rust.
@@ -141,6 +145,9 @@ pub fn std_fn(path: &str) -> Option<StdFn> {
         ("std::ops", "assert") => Assert,
         ("std::ops", "abort") => Abort,
         ("std::ops::Truncate", "truncate") => Truncate,
+        ("std::lifetime::Ref" | "std::lifetime::RefMut", "deref" | "deref_mut" | "get") => Referent,
+        ("std::lifetime", "project_index") => Method("get"),
+        ("std::lifetime", "project_range") => Range,
         ("std::mem", "replace") => Path("std::mem::replace"),
         ("std::mem", "swap") => Path("std::mem::swap"),
         ("std::option::Option", "is_some") => Method("is_some"),

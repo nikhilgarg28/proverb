@@ -1,0 +1,152 @@
+//! Groups store the width of their flat layout. Compute each width once,
+//! bottom up, then choose layouts in a single forward pass.
+use proverb_fmt::layout::{ends_line, first_line, last_line, width};
+use rust_std::string::String;
+use rust_std::vec::Vec;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::ops::abort;
+use std::perm::Abort;
+
+// rust: #[derive(PartialEq)]
+#[derive(Copy)]
+pub enum Gap { Tight, Space, Soft, Wrap, Line, Blank }
+
+// `Text` has the place of its text in `texts`: an enum can't have a lifetime yet.
+pub enum Event {
+    Start(usize),
+    End(usize, usize),
+    TrailingComma,
+    Text(usize, usize),
+    Gap(Gap, usize),
+}
+
+// rust: #[derive(Default)]
+pub struct Document<a: Lifetime> {
+    events: Vec<Event>,
+    texts: Vec<Ref<a, str>>,
+    groups: Vec<(usize, usize)>,
+}
+
+impl<a: Lifetime> Document<a> {
+    pub fn start(&mut self) {
+        self.groups.push((self.events.len(), 0));
+        self.events.push(Event::Start(0));
+    }
+
+    pub fn add(&mut self, width: usize) {
+        match self.groups.pop() {
+            Some((index, total)) => { self.groups.push((index, total.saturating_add(width))); }
+            None => {}
+        }
+    }
+
+    pub fn end(&mut self, reserve: usize) needs(&Abort) {
+        let (index, width) = match self.groups.pop() { Some(group) => group, None => abort() };
+        self.events.at_mut(index) = Event::Start(width);
+        self.events.push(Event::End(index, reserve));
+        self.add(width);
+    }
+
+    pub fn text(&mut self, s: Ref<a, str>) needs(&Alive<a>) {
+        let wide = width(&s.*);
+        self.add(match first_line(&s.*) { Some(_) => 18446744073709551615, None => wide });
+        self.events.push(Event::Text(self.texts.len(), wide));
+        self.texts.push(s);
+    }
+
+    // Zero width when flat. In a broken group it precedes any line comment.
+    pub fn trailing_comma(&mut self) {
+        self.events.push(Event::TrailingComma);
+    }
+
+    pub fn gap(&mut self, gap: Gap, indent: usize) {
+        self.add(match gap {
+            Gap::Line | Gap::Blank => 18446744073709551615,
+            Gap::Space | Gap::Wrap => 1,
+            Gap::Tight | Gap::Soft => 0,
+        });
+        if !matches!(gap, Gap::Tight) {
+            self.events.push(Event::Gap(gap, indent));
+        }
+    }
+
+    // A list that fits by itself may overflow once the return type or
+    // final semicolon follows it. Count the unbreakable suffix up to the
+    // next possible line break in one backwards pass. A header with an
+    // explicit reservation counts just the opening brace or semicolon.
+    pub fn reserve_suffixes(&mut self) needs(&Alive<a>, &Abort) {
+        let mut suffix = 0usize;
+        let mut i = self.events.len();
+        while i > 0 {
+            i = i - 1;
+            let mut widened: Option<(usize, usize)> = None;
+            match &self.events.at(i) {
+                Event::Start(_) => {}
+                Event::End(start, reserve) => {
+                    widened = Some((start, if reserve > 0 { reserve } else { suffix }));
+                }
+                Event::Gap(Gap::Space, _) => { suffix = suffix.saturating_add(1); }
+                Event::Gap(_, _) => { suffix = 0; }
+                Event::TrailingComma => { suffix = 1; }
+                Event::Text(at, width) => {
+                    suffix = match first_line(&self.texts.at(at).*) {
+                        Some(first) => first,
+                        None => suffix.saturating_add(width),
+                    };
+                }
+            }
+            match widened {
+                None => {}
+                Some((start, by)) => {
+                    let width = match &self.events.at(start) {
+                        Event::Start(width) => width,
+                        _ => abort(),
+                    };
+                    self.events.at_mut(start) = Event::Start(width.saturating_add(by));
+                }
+            }
+        }
+    }
+
+    pub fn render(self, limit: usize) -> String needs(&Alive<a>, &Abort) {
+        let mut whole = self;
+        whole.reserve_suffixes();
+        let mut out = String::new();
+        let mut column = 0usize;
+        let mut broken: Vec<bool> = Vec::new();
+        for i in 0..whole.events.len() {
+            let n = broken.len();
+            let last = if n > 0 { broken.at(n - 1) } else { false };
+            match &whole.events.at(i) {
+                Event::Start(width) => { broken.push(column.saturating_add(width) > limit); }
+                Event::TrailingComma => {
+                    if last {
+                        out.push(',');
+                        column = column.saturating_add(1);
+                    }
+                }
+                Event::End(_, _) => { let _ = broken.pop(); }
+                Event::Text(at, width) => {
+                    out.push_str(&whole.texts.at(at).*);
+                    column = match last_line(&whole.texts.at(at).*) {
+                        Some(last) => last,
+                        None => column.saturating_add(width),
+                    };
+                }
+                Event::Gap(gap, depth) => {
+                    if matches!(gap, Gap::Line | Gap::Blank) || (matches!(gap, Gap::Soft | Gap::Wrap) && last) {
+                        if matches!(gap, Gap::Blank) { out.push('\n'); }
+                        out.push('\n');
+                        column = depth.saturating_mul(4);
+                        for _ in 0..column { out.push(' '); }
+                    } else if matches!(gap, Gap::Space | Gap::Wrap) {
+                        out.push(' ');
+                        column = column.saturating_add(1);
+                    }
+                }
+            }
+        }
+        if !ends_line(&out) { out.push('\n'); }
+        out
+    }
+}

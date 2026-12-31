@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use proverb_typed::{
-    ImplDecl, IntTy, LenKey, Mode, PathId, TraitRef, Ty, TyId, TyParam, TypedDecl,
+    DeclKind, ExprKind, ImplDecl, IntTy, LenKey, LocalDecl, LocalId, LogicalParam, Mode, PathId,
+    TermId, TraitRef, Ty, TyId, TyParam, TypedDecl,
 };
 
 use crate::names::{StdTrait, ident, std_trait, std_type};
@@ -119,10 +120,24 @@ impl Cx<'_> {
                 format!("[{}; {len}]", self.ty(*elem)?)
             }
             Ty::Slice(elem) => format!("[{}]", self.ty(*elem)?),
-            Ty::Adt { path, args, .. } => {
-                let name = self.type_name(&self.path(*path).to_string())?;
+            Ty::Adt {
+                path,
+                args,
+                indices,
+            } => {
+                let path = self.path(*path).to_string();
+                let lives = self.life_args(&path, indices);
+                let reference = match path.as_str() {
+                    "std::lifetime::Ref" => Some(""),
+                    "std::lifetime::RefMut" => Some("mut "),
+                    _ => None,
+                };
+                if let Some(mutable) = reference {
+                    return Ok(format!("&{} {mutable}{}", lives[0], self.ty(args[0])?));
+                }
+                let name = self.type_name(&path)?;
                 let args = self.ty_args(args)?;
-                format!("{name}{args}")
+                format!("{name}{}", with_lives(&lives, &args))
             }
             Ty::Param(name) => ident(name),
             Ty::Assoc {
@@ -161,6 +176,59 @@ impl Cx<'_> {
                 return Err("a type of the logic".into());
             }
         })
+    }
+
+    fn is_lifetime(&self, decl: &TypedDecl, ty: TyId) -> bool {
+        matches!(decl.ty(ty), Ty::Adt { path, .. } if decl.path_of(*path) == "std::lifetime::Lifetime")
+    }
+
+    /// The logical parameters that are lifetimes, as Rust writes them.
+    pub fn lives(&self, params: &[LogicalParam]) -> Vec<String> {
+        let of = params.iter().filter(|p| self.is_lifetime(self.decl, p.ty));
+        of.map(|p| format!("'{}", p.name)).collect()
+    }
+
+    /// The same of a function, whose logical parameters are locals.
+    pub fn fn_lives(&self, generic: impl Iterator<Item = LocalId>, locals: &[LocalDecl]) -> Vec<String> {
+        generic
+            .map(|l| &locals[l.0 as usize])
+            .filter(|l| self.is_lifetime(self.decl, l.ty))
+            .map(|l| format!("'{}", l.name))
+            .collect()
+    }
+
+    /// The lifetimes among the indices of a type. One that the declaration
+    /// doesn't name, such as that of a `using`, is left to Rust.
+    fn life_args(&self, path: &str, indices: &[TermId]) -> Vec<String> {
+        let (declared, locals) = match &self.decl.kind {
+            DeclKind::Struct(s) => (self.lives(&s.indices), &s.locals),
+            DeclKind::Impl(i) => (self.lives(&i.indices), &i.locals),
+            DeclKind::Fn(f) => {
+                (self.fn_lives(f.generic.iter().map(|(l, _)| *l), &f.locals), &f.locals)
+            }
+            _ => return indices.iter().map(|_| "'_".into()).collect(),
+        };
+        // the program holds no declarations of `std`
+        let is_life = |i: usize| match self.world.struct_decl(path) {
+            Some((d, s)) => self.is_lifetime(d, s.indices[i].ty),
+            None => path.starts_with("std::lifetime::"),
+        };
+        indices
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| is_life(*i))
+            .map(|(_, term)| {
+                let mut term = self.decl.term(*term);
+                while let ExprKind::Use { place, .. } = &term.kind {
+                    term = place;
+                }
+                match &term.kind {
+                    ExprKind::Local(l) => Some(format!("'{}", locals[l.0 as usize].name)),
+                    _ => None,
+                }
+            })
+            .map(|name| name.filter(|n| declared.contains(n)).unwrap_or("'_".into()))
+            .collect()
     }
 
     pub fn ty_args(&mut self, args: &[TyId]) -> R<String> {
@@ -235,8 +303,8 @@ impl Cx<'_> {
     }
 
     /// `<T: Bound, ..>`, without the parameters in `outer`.
-    pub fn generics(&mut self, params: &[TyParam], outer: &[TyParam], lifetime: bool) -> R<String> {
-        let mut out: Vec<String> = lifetime.then(|| "'a".to_string()).into_iter().collect();
+    pub fn generics(&mut self, params: &[TyParam], outer: &[TyParam], lives: &[String]) -> R<String> {
+        let mut out: Vec<String> = lives.to_vec();
         for p in params {
             if p.name == "Self" || self.ghost_param(p) || outer.iter().any(|o| o.name == p.name) {
                 continue;
@@ -258,7 +326,7 @@ impl Cx<'_> {
             },
             None => String::new(),
         };
-        let generics = self.generics(&i.type_params, &[], false)?;
+        let generics = self.generics(&i.type_params, &[], &self.lives(&i.indices))?;
         Ok(Some(format!("impl{generics} {of}{}", self.ty(i.self_ty)?)))
     }
 }
@@ -300,5 +368,16 @@ pub fn int_name(int: IntTy) -> &'static str {
         IntTy::U64 => "u64",
         IntTy::U128 => "u128",
         IntTy::Usize => "usize",
+    }
+}
+
+/// `<'k>` and `<T>` as one list.
+fn with_lives(lives: &[String], args: &str) -> String {
+    if lives.is_empty() {
+        return args.to_string();
+    }
+    match args.strip_prefix('<') {
+        Some(rest) => format!("<{}, {rest}", lives.join(", ")),
+        None => format!("<{}>", lives.join(", ")),
     }
 }

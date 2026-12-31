@@ -166,6 +166,23 @@ impl World {
         }
     }
 
+    /// Whether a value of the type may not be dropped (`!Discard`).
+    pub fn linear(&self, d: &TypedDecl, ty: TyId) -> bool {
+        match d.ty(ty) {
+            Ty::Tuple(parts) => parts.iter().any(|&p| self.linear(d, p)),
+            Ty::Adt { path, args, .. } => {
+                let of = self.type_decl(d.path_of(*path)).map(|d| &d.kind);
+                let own = match of {
+                    Some(DeclKind::Struct(s)) => s.linear,
+                    Some(DeclKind::Enum(e)) => e.linear,
+                    _ => false,
+                };
+                own || args.iter().any(|&a| self.linear(d, a))
+            }
+            _ => false,
+        }
+    }
+
     pub fn ghost_type(&self, path: &str) -> bool {
         if path.starts_with("std::logical::") || path.starts_with("std::perm::") {
             return true;

@@ -1,0 +1,59 @@
+use borrow::parser::{Names, Parser};
+use std::lifetime::{Alive, Lend, Lifetime, Ref, project_range};
+
+// A Rust type that borrows, and results that borrow from what was given to it.
+pub fn longest<k: Lifetime>(text: Ref<k, [u8]>) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+    let mut parser = Parser::new(text);
+    let mut best: Option<Ref<k, [u8]>> = None;
+    let mut length = 0usize;
+    loop {
+        match parser.next() {
+            None => break,
+            Some(word) => {
+                if word.*.len() > length {
+                    length = word.*.len();
+                    best = Some(word);
+                }
+            }
+        }
+    }
+    best
+}
+
+// A Proverb type that borrows, for Rust to use.
+pub struct Cursor<k: Lifetime> { text: Ref<k, [u8]>, at: usize }
+
+impl<k: Lifetime> Cursor<k> {
+    pub fn new(text: Ref<k, [u8]>) -> Cursor<k> { Cursor { text, at: 0 } }
+
+    pub fn take(&mut self, n: usize) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+        let end = self.at.saturating_add(n);
+        if end < self.at { return None; }
+        let part = project_range(self.text, self.at, end);
+        if part.is_some() { self.at = end; }
+        part
+    }
+}
+
+// A borrow that starts and ends here.
+pub fn count(text: &[u8]) -> usize {
+    let mut n = 0usize;
+    using text.lend() as r {
+        let mut parser = Parser::new(r);
+        loop {
+            match parser.next() {
+                None => break,
+                Some(_) => { n = n.saturating_add(1); }
+            }
+        }
+    }
+    n
+}
+
+// The first of two names that is there.
+pub fn either<k: Lifetime>(names: Ref<k, Names>, i: usize, j: usize) -> Option<Ref<k, [u8]>> needs(&Alive<k>) {
+    match Names::get(names, i) {
+        Some(name) => Some(name),
+        None => Names::get(names, j),
+    }
+}

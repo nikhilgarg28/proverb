@@ -40,6 +40,13 @@ pub struct Facade<'a, 'tcx> {
     /// The traits placed so far, and the pairs of a trait and a type that are done.
     traits: Vec<DefId>,
     answered: BTreeSet<String>,
+    /// The lifetimes that are Proverb keys in the signature or type at hand;
+    /// none where a key can't be named.
+    keys: Option<Vec<ty::Region<'tcx>>>,
+    /// The keys that were written.
+    named: BTreeSet<String>,
+    /// The parameters of an `impl`, as those of its type.
+    rename: HashMap<GenericArg<'tcx>, GenericArg<'tcx>>,
     pub left_out: Vec<String>,
 }
 
@@ -54,6 +61,9 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
             queue: VecDeque::new(),
             traits: Vec::new(),
             answered: BTreeSet::new(),
+            keys: None,
+            named: BTreeSet::new(),
+            rename: HashMap::new(),
             left_out: Vec::new(),
         }
     }
@@ -191,17 +201,45 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
             }
             ty::Adt(def, args) => {
                 let shown = self.shown_args(def.did(), *args);
-                let shown: Vec<_> =
+                let types: Vec<_> =
                     shown.into_iter().map(|x| self.ty(x, here, false)).collect::<Form<_>>()?;
+                let mut shown = args.regions().map(|r| self.key(r)).collect::<Form<Vec<_>>>()?;
+                shown.extend(types);
                 let name = self.type_name(def.did(), here);
                 if shown.is_empty() { name } else { format!("{name}<{}>", shown.join(", ")) }
             }
-            ty::Ref(_, x, m) if mode => {
+            ty::Ref(r, x, m) if mode && !self.keys.as_ref().is_some_and(|k| k.contains(r)) => {
                 format!("{}{}", if m.is_mut() { "&mut " } else { "&" }, self.ty(*x, here, false)?)
             }
-            ty::Ref(..) => return Err("a reference inside a type or a result".into()),
+            // a reference that is a value of its own
+            ty::Ref(r, x, m) => {
+                let name = if m.is_mut() { "RefMut" } else { "Ref" };
+                let text = format!("{name}<{}, {}>", self.key(*r)?, self.ty(*x, here, false)?);
+                self.uses(here, format!("use std::lifetime::{name};"));
+                text
+            }
             _ => return Err(format!("the type `{t}`")),
         })
+    }
+
+    /// The Proverb key of a lifetime.
+    fn key(&mut self, r: ty::Region<'tcx>) -> Form<String> {
+        if self.keys.as_ref().is_none_or(|k| !k.contains(&r)) {
+            return Err(format!("a reference with the lifetime `{r}` here"));
+        }
+        let name = match r.kind() {
+            ty::ReEarlyParam(p) => p.name.to_string(),
+            ty::ReBound(_, b) => match b.kind {
+                ty::BoundRegionKind::Named(id) if self.tcx.item_name(id).as_str() != "'_" => {
+                    self.tcx.item_name(id).to_string()
+                }
+                _ => format!("k{}", b.var.as_u32()),
+            },
+            _ => return Err(format!("the lifetime `{r}`")),
+        };
+        let name = name.trim_start_matches('\'').replace('_', "k");
+        self.named.insert(name.clone());
+        Ok(name)
     }
 
     /// Type arguments, without those that are the parameter's default, such as
@@ -233,7 +271,8 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 }
             }
         }
-        self.tcx.mk_args_from_iter(identity.iter().map(|a| *to.get(&a).unwrap_or(&a)))
+        let to = |a| *to.get(&a).or(self.rename.get(&a)).unwrap_or(&a);
+        self.tcx.mk_args_from_iter(identity.iter().map(to))
     }
 
     /// Type parameters, and the closure type of each `impl FnMut(..)`.
@@ -250,6 +289,9 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 ty::ClauseKind::Trait(p) if self.is_sizedness(p.def_id()) => continue,
                 ty::ClauseKind::Trait(p) => p.self_ty(),
                 ty::ClauseKind::Projection(p) => p.projection_term.self_ty(),
+                ty::ClauseKind::RegionOutlives(_) => {
+                    return Err("a lifetime that has to outlive another".into());
+                }
                 _ => continue,
             };
             if let ty::Param(p) = of.kind() {
@@ -375,7 +417,8 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
         for imp in &impls {
             let header = self.tcx.impl_trait_header(*imp);
             let trait_ref = header.trait_ref.instantiate_identity().skip_norm_wip();
-            if header.polarity != ty::ImplPolarity::Positive {
+            // one that is written in Proverb is there already
+            if header.polarity != ty::ImplPolarity::Positive || self.is_proverb(*imp) {
                 continue;
             }
             // first the allocator of a `Vec`, then what the trait is about, as in
@@ -458,6 +501,7 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
         let lang = self.tcx.lang_items();
         let mut inputs = None;
         let mut output = String::new();
+        self.keys = None;
         for clause in clauses {
             match clause.kind().skip_binder() {
                 ty::ClauseKind::Trait(p)
@@ -491,12 +535,30 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
         }
         let name = self.tcx.item_name(id);
         let Generics { names: generics, closures, outer } = self.generics(id, args, here)?;
+        // A lifetime that is only how one parameter is passed is a mode. One that
+        // is part of a type, or the type's own, is a key.
+        let mut keys = Vec::new();
+        for t in sig.inputs_and_output.iter() {
+            let (outer, rest) = match t.kind() {
+                ty::Ref(r, x, _) => (Some(*r), *x),
+                _ => (None, t),
+            };
+            keys.extend(outer.filter(|r| matches!(r.kind(), ty::ReEarlyParam(_))));
+            keys.extend(rest.walk().filter_map(|a| a.as_region()));
+        }
+        let of_type: Vec<_> = self_ty.into_iter().flat_map(|t| t.walk()).filter_map(|a| a.as_region()).collect();
+        self.keys = Some(keys.clone());
+        self.named.clear();
         let method = self.tcx.opt_associated_item(id).is_some_and(|a| a.is_method());
         let names = self.tcx.fn_arg_idents(id);
         let mut params = Vec::new();
         for (i, t) in sig.inputs().iter().enumerate() {
             if i == 0 && method {
                 params.push(match t.kind() {
+                    // to be called as `Vec::get(v, i)`
+                    ty::Ref(r, x, _) if keys.contains(r) && Some(*x) == self_ty_of(self.tcx, self_ty, args) => {
+                        format!("this: {}", self.ty(*t, here, false)?)
+                    }
                     ty::Ref(_, x, m) if Some(*x) == self_ty_of(self.tcx, self_ty, args) => {
                         if m.is_mut() { "&mut self".into() } else { "&self".into() }
                     }
@@ -518,7 +580,7 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 format!(" -> {}", self.iterator(*def_id, *args, here, &format!("{owner}_{name}"))?)
             }
             // a place inside what a parameter lends
-            ty::Ref(region, ..) => {
+            ty::Ref(region, ..) if !keys.contains(region) => {
                 let lent = |t: &Ty<'tcx>| matches!(t.kind(), ty::Ref(r, ..) if r == region);
                 if !sig.inputs().iter().any(lent) {
                     return Err("a reference that no parameter lends".into());
@@ -527,7 +589,25 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
             }
             _ => format!(" -> {}", self.ty(sig.output(), here, false)?),
         };
-        Ok((format!("pub fn {name}{generics}({}){ret} {{ loop {{}} }}", params.join(", ")), outer))
+        // Rust keeps every lifetime of a call alive through it
+        let mut needs = Vec::new();
+        let mut own = Vec::new();
+        let outer_keys: Vec<_> = of_type.iter().filter_map(|r| self.key(*r).ok()).collect();
+        for key in self.named.clone() {
+            needs.push(format!("&Alive<{key}>"));
+            if !outer_keys.contains(&key) {
+                own.push(format!("{key}: Lifetime"));
+            }
+        }
+        let needs = if needs.is_empty() {
+            String::new()
+        } else {
+            self.uses(here, "use std::lifetime::Alive;".into());
+            self.uses(here, "use std::lifetime::Lifetime;".into());
+            format!(" needs({})", needs.join(", "))
+        };
+        let generics = with_keys(&own, &generics);
+        Ok((format!("pub fn {name}{generics}({}){ret}{needs} {{ loop {{}} }}", params.join(", ")), outer))
     }
 
     /// `impl Iterator<Item = T>` is an iterator of a type of its own.
@@ -545,11 +625,27 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 _ => None,
             })
             .ok_or("`impl Trait` for a trait other than `Iterator`")?;
+        // its lifetimes are those of the parts, which the call names
+        let before = std::mem::take(&mut self.named);
         let item = self.ty(item, here, false)?;
+        let keys: Vec<_> = self.named.iter().cloned().collect();
+        self.named.extend(before);
+        let declared: Vec<_> = keys.iter().map(|k| format!("{k}: Lifetime")).collect();
+        let needs = match keys.as_slice() {
+            [] => "()".to_string(),
+            [key] => format!("Alive<{key}>"),
+            _ => return Err("an iterator with several lifetimes".into()),
+        };
+        let whole = format!("{name}{}", with_keys(&keys, ""));
         self.uses(here, "use std::iter::Iterator;".into());
         self.uses(here, "use std::logical::ModelOf;".into());
-        self.item(here, ITERATOR.replace("NAME", name).replace("ITEM", &item));
-        Ok(name.to_string())
+        self.item(here, ITERATOR
+            .replace("NAME", name)
+            .replace("DECLARED", &with_keys(&declared, ""))
+            .replace("KEYS", &with_keys(&keys, ""))
+            .replace("NEEDS", &needs)
+            .replace("ITEM", &item));
+        Ok(whole)
     }
 
     fn emit(&mut self, id: DefId) -> Form<()> {
@@ -575,9 +671,25 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
             .filter(|x| args.types().any(|a| a == **x))
             .map(|x| x.to_string())
             .collect();
-        let generics = if names.is_empty() { String::new() } else { format!("<{}>", names.join(", ")) };
+        let lives: Vec<_> = args.regions().collect();
+        self.keys = Some(lives.clone());
+        let lives = lives.into_iter().map(|r| self.key(r)).collect::<Form<Vec<_>>>()?;
+        let declared: Vec<_> = lives.iter().map(|k| format!("{k}: Lifetime")).collect();
+        let types = if names.is_empty() { String::new() } else { format!("<{}>", names.join(", ")) };
+        let generics = with_keys(&lives, &types);
+        let declares = with_keys(&declared, &types);
         let env = ty::TypingEnv::post_analysis(self.tcx, id);
         let copy = self.tcx.type_is_copy_modulo_regions(env, t);
+        if !lives.is_empty() {
+            if def.is_enum() {
+                return Err(format!("`{name}`, an enum with a lifetime, which Proverb's compiler has no support for yet"));
+            }
+            // it may read through a reference that is dead in Proverb by then
+            if t.needs_drop(self.tcx, env) {
+                return Err(format!("`{name}`, which has a lifetime and is dropped by code of its own"));
+            }
+            self.uses(&here, "use std::lifetime::Lifetime;".into());
+        }
         let body = if def.is_enum() {
             // `==` is left out: see the write-up on large enums
             let mut variants = Vec::new();
@@ -595,10 +707,10 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                     None => return Err(format!("the variant `{}`, whose fields have names", v.name)),
                 });
             }
-            format!("enum {name}{generics} {{ {} }}", variants.join(", "))
+            format!("enum {name}{declares} {{ {} }}", variants.join(", "))
         } else {
             // nothing is known of its fields, so no two are proved equal
-            format!("struct {name}{generics} {{ opaque: u64 }}")
+            format!("struct {name}{declares} {{ opaque: u64 }}")
         };
         let derive = if copy { "#[derive(Copy)]\n" } else { "" };
         self.item(&here, format!("{derive}pub {body}"));
@@ -615,6 +727,18 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
         }
         for imp in self.tcx.inherent_impls(id).to_vec() {
             let self_ty = self.tcx.type_of(imp).instantiate_identity().skip_norm_wip();
+            // `impl<U> Vec<U>` says what `impl<T> Vec<T>` does
+            let own = GenericArgs::identity_for_item(self.tcx, id);
+            self.rename = adt_of(self_ty).unwrap().1.iter().zip(own.iter()).filter(|(a, _)| is_param(*a)).collect();
+            let (_, given) = adt_of(self_ty).unwrap();
+            let shown = self.shown_args(id, given).into_iter().map(GenericArg::from);
+            if let Some(a) = shown.chain(given.regions().map(GenericArg::from)).find(|a| !is_param(*a)) {
+                let mut members = self.tcx.associated_item_def_ids(imp).iter();
+                if members.any(|m| self.calls(self.tcx.item_name(*m).as_str())) {
+                    self.left_out.push(format!("an `impl` of {name} for `{a}` only"));
+                }
+                continue;
+            }
             for m in self.tcx.associated_item_def_ids(imp).to_vec() {
                 if self.tcx.def_kind(m) != DefKind::AssocFn || !self.calls(self.tcx.item_name(m).as_str()) {
                     continue;
@@ -628,6 +752,7 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 }
             }
         }
+        self.rename.clear();
         methods.entry(vec![]).or_default().extend(self.index(t, &here)?);
         for (outer, methods) in methods {
             if methods.is_empty() {
@@ -641,6 +766,7 @@ impl<'a, 'tcx> Facade<'a, 'tcx> {
                 })
                 .collect();
             let bounded = if names.is_empty() { String::new() } else { format!("<{}>", bounded.join(", ")) };
+            let bounded = with_keys(&declared, &bounded);
             self.item(&here, format!("impl{bounded} {name}{generics} {{\n{}\n}}", methods.join("\n")));
         }
         Ok(())
@@ -684,6 +810,20 @@ fn same<'tcx>(a: GenericArg<'tcx>, b: GenericArg<'tcx>, to: &mut HashMap<Generic
     }
 }
 
+fn is_param(a: GenericArg<'_>) -> bool {
+    a.as_type().is_some_and(|t| matches!(t.kind(), ty::Param(_)))
+        || a.as_region().is_some_and(|r| matches!(r.kind(), ty::ReEarlyParam(_)))
+}
+
+/// `<k: Lifetime>` and `<T>` as one list.
+fn with_keys(keys: &[String], types: &str) -> String {
+    match types.strip_prefix('<') {
+        _ if keys.is_empty() => types.to_string(),
+        Some(rest) => format!("<{}, {rest}", keys.join(", ")),
+        None => format!("<{}>", keys.join(", ")),
+    }
+}
+
 fn adt_of<'tcx>(t: Ty<'tcx>) -> Option<(DefId, GenericArgs<'tcx>)> {
     match t.kind() {
         ty::Adt(def, args) => Some((def.did(), *args)),
@@ -695,17 +835,17 @@ fn self_ty_of<'tcx>(tcx: TyCtxt<'tcx>, t: Option<Ty<'tcx>>, args: GenericArgs<'t
     t.map(|t| ty::EarlyBinder::bind(tcx, t).instantiate(tcx, args).skip_norm_wip())
 }
 
-const ITERATOR: &str = "pub struct NAME { opaque: u64 }
-impl Iterator for NAME {
+const ITERATOR: &str = "pub struct NAMEDECLARED { opaque: u64 }
+implDECLARED Iterator for NAMEKEYS {
     type Item = ITEM;
-    type Needs = ();
+    type Needs = NEEDS;
     type NeedsMut = ();
     logic fn step(b: ModelOf<Self>, i: ModelOf<Option<ITEM>>, a: ModelOf<Self>) -> Prop { true }
     logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop { true }
     logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) { _ }
     logic fn within_step(o: ModelOf<Self>, b: ModelOf<Self>, i: ModelOf<Option<ITEM>>, a: ModelOf<Self>,
         w: @(unfold!(Self::within(o, b))), s: @(unfold!(Self::step(b, i, a)))) -> @(unfold!(Self::within(o, a))) { _ }
-    fn next(&mut self) -> (i: Option<ITEM>) needs(&(), &mut ())
+    fn next(&mut self) -> (i: Option<ITEM>) needs(&NEEDS, &mut ())
         gives(@(unfold!(Self::step(self, i, final!(self))))) { loop {} }
 }";
 

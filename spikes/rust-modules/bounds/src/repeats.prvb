@@ -1,0 +1,34 @@
+use bounds::weight::{Weight, twice};
+use rust_std::cmp::Eq;
+use rust_std::collections::HashSet;
+use rust_std::hash::Hash;
+use rust_std::vec::Vec;
+
+// How many items are equal to one before them.
+pub fn repeats<T: Hash + Eq>(items: Vec<T>) -> usize {
+    let mut items = items;
+    let mut seen: HashSet<T> = HashSet::new();
+    let mut count = 0usize;
+    loop {
+        match items.pop() {
+            None => break,
+            Some(item) => {
+                if !seen.insert(item) {
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+    }
+    count
+}
+
+pub struct Stone { pub grams: u32 }
+
+impl Weight for Stone {
+    fn weight(&self) -> u32 { self.grams }
+}
+
+// `twice` is Rust, and calls `weight` above.
+pub fn heavier<T: Weight>(x: &T, stone: &Stone) -> bool {
+    x.weight() > twice(&stone)
+}

@@ -6,6 +6,8 @@
 //!     to-rust module <crate>::foo program.prvb
 //!         `foo` as Rust. The program holds `foo` and what `facade.py` says of
 //!         the Rust code it uses, and must pass every check the compiler has.
+//!     to-rust modules <crate>::foo,<crate>::bar program.prvb
+//!         The same for several modules.
 //!
 //! What Rust has no form for is an error that names the construct and its
 //! line. The layout is left to `rustfmt`.
@@ -51,7 +53,7 @@ fn main() -> ExitCode {
 fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [command, name, path] = args.as_slice() else {
-        eprintln!("usage: to-rust outline|module <name> <file.prvb>");
+        eprintln!("usage: to-rust outline|module|modules <name> <file.prvb>");
         return ExitCode::from(2);
     };
     let rust = std::fs::read_to_string(path)
@@ -59,6 +61,11 @@ fn run() -> ExitCode {
         .and_then(|text| match command.as_str() {
             "outline" => outline::outline(name, &text),
             "module" => world::load(&text).and_then(|world| items::module(&world, name)),
+            // after one check, each with its name before it
+            "modules" => world::load(&text).and_then(|world| {
+                let print = |name| Ok(format!("//@ {name}\n{}", items::module(&world, name)?));
+                name.split(',').map(print).collect()
+            }),
             _ => Err(format!("no command `{command}`")),
         });
     match rust {

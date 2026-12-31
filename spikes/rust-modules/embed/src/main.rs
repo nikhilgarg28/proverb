@@ -61,7 +61,7 @@ impl rustc_span::source_map::FileLoader for Outlines {
 struct Ask<'a> {
     outlines: Option<HashMap<PathBuf, String>>,
     modules: &'a [Module],
-    facades: Vec<Result<(String, Vec<String>), String>>,
+    facade: Option<Result<(String, Vec<String>), String>>,
 }
 
 impl Callbacks for Ask<'_> {
@@ -71,9 +71,8 @@ impl Callbacks for Ask<'_> {
 
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
         let paths: Vec<_> = self.modules.iter().map(|m| m.path.clone()).collect();
-        for m in self.modules {
-            self.facades.push(facade::Facade::new(tcx, &m.text, &paths).run());
-        }
+        let text: String = self.modules.iter().map(|m| m.text.clone() + "\n").collect();
+        self.facade = Some(facade::Facade::new(tcx, &text, &paths).run());
         Compilation::Stop
     }
 }
@@ -127,33 +126,34 @@ fn proverb(args: &[String]) -> Result<(), String> {
             ask_args.push(a.clone());
         }
     }
-    let mut ask = Ask { outlines: Some(outlines), modules: &modules, facades: Vec::new() };
+    let mut ask = Ask { outlines: Some(outlines), modules: &modules, facade: None };
     let done = rustc_driver::catch_fatal_errors(|| rustc_driver::compiler_entrypoint(&ask_args, &mut ask));
-    if done.is_err() || ask.facades.len() != modules.len() {
+    let (Ok(_), Some(facade)) = (done, ask.facade) else {
         return Err("rustc could not read the crate".into());
-    }
+    };
     let asked = start.elapsed();
 
+    // the crate's Proverb modules are one program, checked once
+    let (facade, left_out) = facade.map_err(|e| format!("{name}: no Proverb form for {e}"))?;
+    for e in &left_out {
+        eprintln!("note: {name}: left out {e}");
+    }
+    if std::env::var_os("PROVERB_SHOW").is_some() {
+        eprintln!("{facade}");
+    }
     let sources: String = modules
         .iter()
         .map(|m| format!("// file: {name}/{}/mod.prvb\n{}\n", m.path.join("/"), m.text))
         .collect();
     let temp = std::env::temp_dir().join(format!("proverb-rustc-{}", std::process::id()));
     std::fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
+    let program = temp.join("program.prvb");
+    std::fs::write(&program, format!("{sources}{facade}")).map_err(|e| e.to_string())?;
+    let names: Vec<_> = modules.iter().map(|m| format!("{name}::{}", m.path.join("::"))).collect();
+    let all = run(Command::new(&tool).arg("modules").arg(names.join(",")).arg(&program))?;
     let mut written = Vec::new();
-    for (m, facade) in modules.iter().zip(ask.facades) {
-        let shown = m.source.display();
-        let (facade, left_out) = facade.map_err(|e| format!("{shown}: no Proverb form for {e}"))?;
-        for e in &left_out {
-            eprintln!("note: {shown}: left out {e}");
-        }
-        let program = temp.join("program.prvb");
-        std::fs::write(&program, format!("{sources}{facade}")).map_err(|e| e.to_string())?;
-        if std::env::var_os("PROVERB_SHOW").is_some() {
-            eprintln!("{facade}");
-        }
-        let module = format!("{name}::{}", m.path.join("::"));
-        let rust = run(Command::new(&tool).arg("module").arg(&module).arg(&program))?;
+    for (m, part) in modules.iter().zip(all.split("//@ ").skip(1)) {
+        let (_, rust) = part.split_once('\n').unwrap_or_default();
         let file = m.source.file_name().unwrap().to_string_lossy();
         // `include_bytes!` tells cargo that the crate is read from this file too
         written.push((m, format!(

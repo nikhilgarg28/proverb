@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use proverb_syntax::Span;
 use proverb_typed::{
     Arm, BindMode, Block, Callee, DeclKind, Expr, ExprKind, FnDecl, IntTy, Link, Lit, LocalId,
-    Mode, Pat, PatKind, PrimOp, Role, Stmt, Ty, TyId,
+    Mode, Pat, PatKind, PrimOp, Role, Stmt, Ty, TyId, UsingHead,
 };
 
 use crate::items::{Source, positional, source};
@@ -642,13 +642,36 @@ impl<'c, 'w> Code<'c, 'w> {
             | ExprKind::IfLet { .. }
             | ExprKind::Match { .. }
             | ExprKind::Giving { .. } => self.control(e, Mode::Val)?,
-            ExprKind::Using { .. } => {
-                return self.unsupported(e, "a `using` block");
-            }
+            ExprKind::Using {
+                heads, pat, body, ..
+            } => self.lend(e, heads, pat.as_ref(), body)?,
             ExprKind::Closure(_) => return self.unsupported(e, "a closure"),
             ExprKind::Builtin { name, .. } => return self.unsupported(e, format!("`{name}!`")),
             _ => return self.unsupported(e, "an expression of the logic"),
         })
+    }
+
+    /// `using p.lend() as r { .. }` is `{ let r = &p; .. }`: Rust finds where
+    /// the borrow ends.
+    fn lend(&mut self, e: &Expr, heads: &[UsingHead], pat: Option<&Pat>, body: &Block) -> R<Text> {
+        let ([head], Some(pat)) = (heads, pat) else {
+            return self.unsupported(e, "a `using` of several places");
+        };
+        let ExprKind::Call { callee, args, .. } = &unborrowed(&head.place).kind else {
+            return self.unsupported(e, "a `using` of this place");
+        };
+        let mode = match self.cx.path(callee.item) {
+            p if p.starts_with("std::lifetime::") && p.ends_with("::lend") => Mode::Shr,
+            p if p.starts_with("std::lifetime::") && p.ends_with("::lend_mut") => Mode::Mut,
+            other => {
+                let what = format!("a `using` of `{}`", unmarked(other));
+                return self.unsupported(e, what);
+            }
+        };
+        let lent = self.refer(&args[0], mode)?.0;
+        let pat = self.pat(pat, false)?.unwrap_or("_".into());
+        let body = self.block(body, Mode::Val)?;
+        Ok(Text::atom(format!("{{\nlet {pat} = {lent};\n{}", &body[1..])))
     }
 
     fn lit(&mut self, e: &Expr, lit: &Lit) -> R<Text> {
@@ -1038,19 +1061,32 @@ impl<'c, 'w> Code<'c, 'w> {
 
     // Calls.
 
+    fn std_fn(&self, callee: &Callee) -> Option<StdFn> {
+        let path = self.cx.path(callee.item);
+        let of = callee.types.first().map(|t| self.cx.decl.ty(*t));
+        let reference = matches!(of, Some(Ty::Adt { path, .. })
+            if matches!(self.cx.path(*path), "std::lifetime::Ref" | "std::lifetime::RefMut"));
+        match path {
+            "std::ops::Deref::deref" | "std::ops::DerefMut::deref_mut" if reference => {
+                Some(StdFn::Referent)
+            }
+            _ => std_fn(path),
+        }
+    }
+
     /// Whether the call is a place in Proverb and a reference in Rust.
     fn yields_place(&self, callee: &Callee) -> bool {
         let path = self.cx.path(callee.item);
         match self.cx.world.runtime_fn(path) {
             Some(f) => f.ret_mode != Mode::Val,
-            None => matches!(std_fn(path), Some(StdFn::Inside)),
+            None => matches!(self.std_fn(callee), Some(StdFn::Inside | StdFn::Referent)),
         }
     }
 
     fn call(&mut self, e: &Expr, callee: &Callee, args: &[Expr]) -> R<Text> {
         let path = self.cx.path(callee.item).to_string();
         if path.starts_with("std::") {
-            return self.std_call(e, &path, args);
+            return self.std_call(e, callee, args);
         }
         let Some(decl) = self.cx.world.fn_decl(&path) else {
             return self.unsupported(e, format!("`{}`", unmarked(&path)));
@@ -1289,8 +1325,9 @@ impl<'c, 'w> Code<'c, 'w> {
         Ok(())
     }
 
-    fn std_call(&mut self, e: &Expr, path: &str, args: &[Expr]) -> R<Text> {
-        let Some(known) = std_fn(path) else {
+    fn std_call(&mut self, e: &Expr, callee: &Callee, args: &[Expr]) -> R<Text> {
+        let path = self.cx.path(callee.item);
+        let Some(known) = self.std_fn(callee) else {
             return self.unsupported(e, format!("`{}`", unmarked(path)));
         };
         let args: Vec<&Expr> = args.iter().filter(|a| !self.is_ghost(a)).collect();
@@ -1314,6 +1351,13 @@ impl<'c, 'w> Code<'c, 'w> {
             StdFn::Assign(op) => {
                 let (a, b) = (self.place(unborrowed(args[0]))?.0, self.value(args[1])?.0);
                 Text(format!("{a} {op} {b}"), Binds::Assign)
+            }
+            // the reference itself, which is what stands for a place here
+            StdFn::Referent => self.place(unborrowed(args[0]))?,
+            StdFn::Range => {
+                let receiver = self.receiver(args[0])?;
+                let (start, end) = self.with_free(false, |c| Ok((c.value(args[1])?, c.value(args[2])?)))?;
+                Text::atom(format!("{receiver}.get({}..{})", start.at(Binds::Or), end.at(Binds::Or)))
             }
             StdFn::Path(name) => {
                 let mut texts = Vec::new();

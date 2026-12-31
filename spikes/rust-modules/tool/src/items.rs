@@ -92,7 +92,7 @@ fn item(cx: &mut Cx<'_>) -> R<Option<String>> {
         DeclKind::LogicFn(_) | DeclKind::Prop { .. } | DeclKind::Perm(_) => Ok(None),
         DeclKind::Fn(f) if f.attrs.erased || f.attrs.erase => Ok(None),
         DeclKind::Fn(f) if f.body.is_none() => Err("an imported function".into()),
-        DeclKind::Fn(f) => function(cx, f, &[], "").map(Some),
+        DeclKind::Fn(f) => function(cx, f, &[], &[], "").map(Some),
         DeclKind::Static {
             ty,
             mutable: false,
@@ -177,7 +177,7 @@ fn structure(cx: &mut Cx<'_>, s: &StructDecl) -> R<String> {
         attributes(s.copy, s.linear),
         visibility(cx),
         own_name(cx),
-        cx.generics(&s.type_params, &[], false)?
+        cx.generics(&s.type_params, &[], &cx.lives(&s.indices))?
     );
     let fields = fields(cx, &s.fields, false)?;
     Ok(if s.tuple {
@@ -206,7 +206,7 @@ fn enumeration(cx: &mut Cx<'_>, e: &EnumDecl) -> R<String> {
         attributes(e.copy, e.linear),
         visibility(cx),
         own_name(cx),
-        cx.generics(&e.type_params, &[], false)?,
+        cx.generics(&e.type_params, &[], &[])?,
         variants.join(", ")
     ))
 }
@@ -224,6 +224,7 @@ fn members(
     list: &[(String, proverb_typed::PathId)],
     keep: Option<&[&str]>,
     outer: &[TyParam],
+    lives: &[String],
     vis: bool,
 ) -> R<String> {
     let mut out = String::new();
@@ -242,7 +243,7 @@ fn members(
         };
         out.push_str(&source(cx.world, d).comments_above());
         let vis = if vis { visibility(&cx) } else { String::new() };
-        out.push_str(&function(&mut cx, f, outer, &vis)?);
+        out.push_str(&function(&mut cx, f, outer, lives, &vis)?);
         out.push('\n');
     }
     Ok(out)
@@ -293,9 +294,9 @@ fn interface(cx: &mut Cx<'_>, t: &TraitDecl) -> R<String> {
         "{}trait {}{}",
         visibility(cx),
         own_name(cx),
-        cx.generics(&t.type_params, &[], false)?
+        cx.generics(&t.type_params, &[], &[])?
     );
-    let members = members(cx, &t.members, None, &t.type_params, false)?;
+    let members = members(cx, &t.members, None, &t.type_params, &[], false)?;
     Ok(format!("{head}{supers} {{\n{types}{members}}}\n"))
 }
 
@@ -319,7 +320,7 @@ fn implementation(cx: &mut Cx<'_>, i: &ImplDecl) -> R<Option<String>> {
             types.push_str(&format!("type {name} = {};\n", cx.ty(*ty)?));
         }
     }
-    let members = members(cx, &i.members, keep, &i.type_params, i.r#trait.is_none())?;
+    let members = members(cx, &i.members, keep, &i.type_params, &cx.lives(&i.indices), i.r#trait.is_none())?;
     // an inherent block with nothing but lemmas
     if i.r#trait.is_none() && members.is_empty() {
         return Ok(None);
@@ -327,7 +328,13 @@ fn implementation(cx: &mut Cx<'_>, i: &ImplDecl) -> R<Option<String>> {
     Ok(Some(format!("{head} {{\n{types}{members}}}\n")))
 }
 
-fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<String> {
+fn function(
+    cx: &mut Cx<'_>,
+    f: &FnDecl,
+    outer: &[TyParam],
+    outer_lives: &[String],
+    vis: &str,
+) -> R<String> {
     let source = source(cx.world, cx.decl);
     let docs = source.contract(!source.comments_above().is_empty());
     let mut code = Code::new(cx, f);
@@ -336,9 +343,19 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
         .params
         .first()
         .is_some_and(|p| f.locals[p.local.0 as usize].name == "self");
+    let mut lives = code.cx.fn_lives(f.generic.iter().map(|(l, _)| *l), &f.locals);
+    let named = !lives.is_empty();
     // which argument the result is part of: Rust can tell from one
-    let lifetime =
-        (f.ret_mode != Mode::Val || !f.ret_places.is_empty()) && borrowed > 1 && !takes_self;
+    let lifetime = (f.ret_mode != Mode::Val || !f.ret_places.is_empty())
+        && (borrowed > 1 || named)
+        && !takes_self;
+    if lifetime {
+        if lives.iter().any(|l| l == "'a") {
+            return Err("a lifetime `a` beside a result that is a place".into());
+        }
+        lives.insert(0, "'a".into());
+    }
+    lives.retain(|l| !outer_lives.contains(l));
     let life = |mode: Mode| match (mode, lifetime) {
         (Mode::Shr, true) => "&'a ",
         (Mode::Mut, true) => "&'a mut ",
@@ -376,7 +393,7 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
             ty => format!(" -> {}{ty}", life(f.ret_mode)),
         }
     };
-    let generics = code.cx.generics(&f.type_params, outer, lifetime)?;
+    let generics = code.cx.generics(&f.type_params, outer, &lives)?;
     let name = unmarked(code.cx.decl.path_of(code.cx.decl.path));
     let name = ident(name.rsplit("::").next().unwrap_or_default());
     let vis = if outer.is_empty() && vis.is_empty() && !takes_self {
@@ -384,7 +401,14 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
     } else {
         vis.to_string()
     };
+    // Rust drops what a function holds when a panic passes through it, and
+    // Proverb has no unwinding (`overview.aborts`)
+    let held = f.locals.iter().any(|l| {
+        let (world, decl) = (code.cx.world, code.cx.decl);
+        !world.ghost(decl, l.ty) && world.linear(decl, l.ty)
+    });
     let body = match &f.body {
+        Some(body) if held => format!("{{\n{GUARD}{}", &code.body(body)?[1..]),
         Some(body) => code.body(body)?,
         None => ";".into(),
     };
@@ -393,6 +417,17 @@ fn function(cx: &mut Cx<'_>, f: &FnDecl, outer: &[TyParam], vis: &str) -> R<Stri
         params.join(", ")
     ))
 }
+
+/// Ends the program if a panic leaves the function, but not if the function
+/// runs because of one that was there before.
+const GUARD: &str = "struct NoUnwind(bool);
+impl Drop for NoUnwind {
+fn drop(&mut self) {
+if !self.0 && std::thread::panicking() { std::process::abort() }
+}
+}
+let _no_unwind = NoUnwind(std::thread::panicking());
+";
 
 /// Where a declaration was written.
 pub struct Source<'w> {

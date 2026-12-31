@@ -25,23 +25,56 @@ pub fn outline(own: &str, text: &str) -> Result<String, String> {
                 None => break,
             }
         }
-        out.push_str(&rust);
+        out.push_str(&references(&rust));
     }
     Ok(out)
+}
+
+/// `Ref<k, T>` as `&'k T`, and `<k: Lifetime>` as `<'k>`.
+fn references(item: &str) -> String {
+    let mut out = item.to_string();
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    while let Some(at) = out.find(": Lifetime") {
+        let start = out[..at].rfind(|c| !word(c)).map_or(0, |i| i + 1);
+        let key = out[start..at].to_string();
+        out.replace_range(start..at + ": Lifetime".len(), &format!("'{key}"));
+        for (name, mutable) in [("RefMut", "mut "), ("Ref", "")] {
+            while let Some(at) = out.find(&format!("{name}<{key}, ")) {
+                let mut depth = 0;
+                let close = out[at..].char_indices().find(|&(i, c)| {
+                    depth += i32::from(c == '<') - i32::from(c == '>' && !out[..at + i].ends_with('-'));
+                    c == '>' && depth == 0
+                });
+                let Some((close, _)) = close else { break };
+                out.remove(at + close);
+                let head = name.len() + key.len() + 3;
+                out.replace_range(at..at + head, &format!("&'{key} {mutable}"));
+            }
+        }
+        // as an argument of another type
+        for before in ["<", ", "] {
+            for after in [">", ", "] {
+                if before == "<" || after == ">" {
+                    out = out.replace(&format!("{before}{key}{after}"), &format!("{before}'{key}{after}"));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
     Ok(match item.kind() {
         Kind::UseItem => {
             let line = item.text(text);
-            if line.contains("std::logical") || line.contains("std::perm") {
+            if ["std::logical", "std::perm", "std::lifetime", "std::ops"].iter().any(|m| line.starts_with(&format!("use {m}"))) {
                 return Ok(String::new());
             }
             line.replace(&format!("use {own}::"), "use crate::")
                 .replace("use rust_std::", "use std::")
                 + "\n"
         }
-        Kind::FnItem => function(item, text)?,
+        Kind::FnItem => function(item, text, false)?,
         Kind::StructItem | Kind::EnumItem => {
             let copy = item
                 .children()
@@ -68,15 +101,18 @@ fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
             format!("{derive}{}\n", words.join(" "))
         }
         Kind::ImplItem => {
+            let of_trait = item.child(Kind::For).is_some();
+            if of_trait && !rust_trait(item, text) {
+                return Ok(String::new());
+            }
             let mut words = Vec::new();
             for part in item.children() {
                 match part.kind() {
                     Kind::Attr | Kind::Bounds => {}
-                    Kind::For => return Err("an outline of the `impl` of a trait".into()),
                     Kind::ItemList => {
                         words.push("{\n".into());
                         for member in part.children().filter(|m| m.kind() == Kind::FnItem) {
-                            words.push(function(member, text)?);
+                            words.push(function(member, text, of_trait)?);
                         }
                         words.push("}\n".into());
                     }
@@ -91,9 +127,20 @@ fn item(own: &str, item: Node<'_>, text: &str) -> Result<String, String> {
     })
 }
 
-fn function(item: Node<'_>, text: &str) -> Result<String, String> {
+/// Whether the trait is imported from Rust. Only Proverb reads the others.
+fn rust_trait(item: Node<'_>, text: &str) -> bool {
+    let head = item.text(text).split(" for ").next().unwrap_or_default();
+    let name = head.rsplit([' ', '>']).next().unwrap_or_default();
+    text.lines().any(|line| {
+        line.starts_with("use ")
+            && !line.starts_with("use std::")
+            && line.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == name)
+    })
+}
+
+fn function(item: Node<'_>, text: &str, of_trait: bool) -> Result<String, String> {
     // a private function is nobody else's business
-    if item.child(Kind::Vis).is_none() || item.child(Kind::Logic).is_some() {
+    if (item.child(Kind::Vis).is_none() && !of_trait) || item.child(Kind::Logic).is_some() {
         return Ok(String::new());
     }
     let mut out = Vec::new();
