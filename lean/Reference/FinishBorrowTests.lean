@@ -44,7 +44,9 @@ witness call_bad_need from fixture% "finish/borrows/call_bad_need.prvb" expect (
 witness call_gives from fixture% "finish/borrows/call_gives.prvb" expect none
 witness call_old from fixture% "finish/borrows/call_old.prvb" expect none
 
-witness keep_twice from fixture% "finish/equality/keep_twice.prvb" expect (some (.gap "equality search"))
+witness keep_twice from fixture% "finish/borrows/keep_twice.prvb" expect none
+witness keep_three from fixture% "finish/borrows/keep_three.prvb" expect none
+witness put_keep from fixture% "finish/borrows/put_keep.prvb" expect none
 
 witness join_sibling from fixture% "finish/equality/join_sibling.prvb" expect (some (.gap "equality search"))
 
@@ -89,7 +91,7 @@ witness late_use from fixture% "finish/borrows/late_use.prvb" expect (some (.rej
   (.equal (.field (.var "a") "x") (.field (.var "b") "x"))
 #guard Counter.find [("old",.lt (.var "i0") (.numeral 3))] (.lt (.var "i1") (.numeral 3))
 
-def borrowCases := [put_twice,missing_pair,late_use,
+def borrowCases := [keep_three,put_keep,put_twice,missing_pair,late_use,
   index_three_literals,index_three,index_mixed,index_nested_write,
   return_write,nested_write,loop_sibling,join_sibling,keep_twice,
   index_late,index_oob,index_two_literals,

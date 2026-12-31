@@ -12,6 +12,7 @@ inductive Term where
   | apartProof (i j : Nat)
   | reflexivity (t : Term)
   | symmetry (proof : Term)
+  | trans (first second : Term)
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
@@ -36,8 +37,15 @@ def infer (ctx : List (String × SortOf)) : Term → Option SortOf
   | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
   | .reflexivity t => some (.equal t t)
   | .symmetry p => do
-    let .ne i j ← infer ctx p | none
-    return .ne j i
+    match ← infer ctx p with
+    | .ne i j => return .ne j i
+    | .equal i j => return .equal j i
+    | _ => none
+  | .trans p q => do
+    let .equal a b ← infer ctx p | none
+    let .equal c d ← infer ctx q | none
+    guard (b = c)
+    return .equal a d
   | _ => none
 
 def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
@@ -127,8 +135,30 @@ def find (ctx : List (String × SortOf)) (goal : SortOf) : Bool := Id.run do
 
 end Counter
 
+-- Explore the equivalence class of the requested left side. Each newly
+-- reached term carries its derivation. At most one edge per equality
+-- is needed on a simple path.
+def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := Id.run do
+  if x = y then return none -- compute supplies reflexivity
+  let edges := ctx.flatMap fun (entry : String × SortOf) =>
+    match entry.2 with
+    | .equal a b => [(a,b,Term.var entry.1), (b,a,Term.symmetry (.var entry.1))]
+    | _ => []
+  let mut reached := [(x,Term.reflexivity x)]
+  for _ in [:ctx.length] do
+    let count := reached.length
+    for (a,b,proof) in edges do
+      let some path := reached.lookup a | continue
+      if (reached.lookup b).isSome then continue
+      let next := if a = x then proof else Term.trans path proof
+      if b = y then return some next
+      reached := (b,next)::reached
+    if reached.length == count then break
+  return none
+
 def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
+    | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
   compute
@@ -232,6 +262,21 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
       rw [premise] at found
       rw [ih premise]
       exact found
+  | trans p q ihp ihq =>
+    unfold infer at found ⊢
+    cases hp : infer (ctx.filter fun (name,_) => name ∉ hidden) p with
+    | none => rw [hp] at found; cases found
+    | some a =>
+      rw [hp] at found
+      rw [ihp hp]
+      cases hq : infer (ctx.filter fun (name,_) => name ∉ hidden) q with
+      | none =>
+        rw [hq] at found
+        cases a <;> cases found
+      | some b =>
+        rw [hq] at found
+        rw [ihq hq]
+        exact found
   | _ => cases found
 
 theorem fragmentLogicLaws : LogicLaws logic := by
