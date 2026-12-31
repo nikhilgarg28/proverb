@@ -29,7 +29,7 @@ open Proverb.CoreSpec
 namespace Instances
 
 /-- The rules this check is of. -/
-def rules : List String := ["gen.recursion", "mem.block.uninit"]
+def rules : List String := ["gen.recursion", "mem.block.uninit", "core.check.const.order"]
 
 /-- How deep the type of an instance may nest. -/
 def nestingLimit : Nat := 128

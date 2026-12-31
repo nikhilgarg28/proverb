@@ -1,9 +1,11 @@
+import Proverb.CoreSpec.ConstOrder
 import Proverb.CoreSpec.Instances
 import Proverb.CoreSpec.Export
 
 /-!
 `core-instances <dir>`: follow the instances (`gen.recursion`,
-`mem.block.uninit`, `CoreSpec.Instances`) of each chapter 13 program of a directory that the rest
+`mem.block.uninit`, `CoreSpec.Instances`) and look for sizes that need
+themselves (`core.check.const.order`, `CoreSpec.ConstOrder`) of each chapter 13 program of a directory that the rest
 of Core accepts, and print one JSON line per program: its name and how many
 instances each function has, or the error. `cargo xtask lean-compare
 instances` compares these with the compiler's check.
@@ -28,7 +30,7 @@ def main (args : List String) : IO UInt32 := do
     let f : Fixture ← readJson path
     if f.error.any fun e => !Instances.rules.contains e.rule then return none
     let P := (f.program.after prelude).program env
-    let found := match Instances.followAt P with
+    let found := match ConstOrder.checkAt P *> Instances.followAt P with
       | .ok count => ("instances", Json.mkObj (count.toList.map fun (g, n) => (g, toJson n)))
       | .error e => ("error", toJson s!"{e.decl}: {e.detail}")
     return some (Json.mkObj [("name", toJson f.name), found]).compress

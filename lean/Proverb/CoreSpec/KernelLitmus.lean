@@ -6774,12 +6774,16 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
-/-- The accepted programs that erasure cannot lower yet: a struct whose field
-is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
+/-- The accepted programs that aren't compared after erasure. It cannot lower
+yet a struct whose field is an associated type of its parameter, and types that
+lead to themselves at ever larger arguments. The model has no links from a
+trait value's table to those of its associated types
+(`issues/trait-value-links-in-the-model.md`). -/
 def onlyChecked : List String :=
   ["classes, a field of an associated type with Send",
    "classes, a type that names itself at ever larger types, with Send",
-   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
+   "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send",
+   "constants as lengths, a trait value whose associated types grow, beside a constant"]
 
 /-- Each case as a program of its own: its function is `main`, after the
 declarations of `withDecls`. The base program needs `Shares.withWitnesses`
