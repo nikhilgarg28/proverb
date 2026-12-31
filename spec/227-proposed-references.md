@@ -263,7 +263,8 @@ r[core.check.fn-address.lifetime]
 A function pointer type may bind lifetimes: `fn<k1, .., km>(M1 T1, .., Mn Tn) -> R`. `fn g<..>` has such a type
 if `g`'s only open parameters are lifetimes, and there is one of the `ki` or a lifetime in scope for each, so that its signature becomes that of the type and its `needs` block has only `&Alive` of
 those and `&Outlasts` between two of them. The type lists the ones in scope and the pairs. A call through the pointer gives a lifetime for each `ki` and borrows these permissions. Everything else is as
-[core.check.fn-address](13-core.md) and [core.check.call-pointer](13-core.md) say.
+[core.check.fn-address](13-core.md) and [core.check.call-pointer](13-core.md) say. The names `ki` are the pointer type's own: none of them occurs in what the address gives for `g`'s other parameters, and
+no type in `g`'s signature names one of `g`'s runtime parameters.
 
 ## Applying the patch
 

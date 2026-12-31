@@ -99,3 +99,9 @@ Final values with origins work by hand for two borrows at once, for methods on w
 
 The owner is "less excited about exposing `dyn Trait` and will prefer Any/Some types for now". The RFC now keeps `Any` and `Some`, with a lifetime as a bound of `Any`'s binder. On "still the same reference" the owner asked for a few options. Choice 5 has them. None is decided.
 The owner agreed to begin with the risky parts, of which nothing is merged.
+
+### 2026-12-31, the last trials of the first milestone
+
+Final values work by hand for a walk along a list. The rule for function pointers has a proof in Lean that a call through a pointer does no more than the direct call. Looking at the names in that proof showed
+that today's rules for pointers without lifetimes are unsound in the core: a pointer's type could name a parameter of the function, and a call could put an argument in for a name of the caller. That is fixed apart from this RFC.
+Not done: a cheaper form of a borrow, and *Freeze*, *Return* and *Through*.
