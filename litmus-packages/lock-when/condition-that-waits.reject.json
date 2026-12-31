@@ -1,0 +1,17 @@
+{
+  "question": "May a condition take another lock?",
+  "spec": [
+    "std.lock.when"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn wait(a: &Mutex<u32>, b: &Mutex<u32>) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using a.lock_when([b] |n| {\n        let mut more = false;\n        using b.lock() as mut m { more = n > m.*; }\n        more\n    })? as mut _n { Ok(()) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Suspend"
+  }
+}

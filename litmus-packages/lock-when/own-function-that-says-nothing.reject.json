@@ -1,0 +1,17 @@
+{
+  "question": "May a condition call a function whose contract doesn't say what it returns?",
+  "spec": [
+    "fn.closure.function"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn ready(n: &u32) -> bool { n > 3 }\n\nfn wait(a: &Mutex<u32>) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using a.lock_when(|n| ready(&n))? as mut _n { Ok(()) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "ready"
+  }
+}

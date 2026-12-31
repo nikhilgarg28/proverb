@@ -1,0 +1,17 @@
+{
+  "question": "May a condition capture what can't leave its thread?",
+  "spec": [
+    "std.lock.when"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::cell::Cell;\nuse std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn wait(a: &Mutex<u32>, seen: &Cell<u32>) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using a.lock_when([seen] |n| n > seen.get())? as mut _n { Ok(()) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Send"
+  }
+}

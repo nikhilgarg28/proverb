@@ -373,6 +373,23 @@ io.spawn(move |io| { let _ = handle(io, conn); })
 // a struct { conn: Conn } that implements Entry<I>, with the body as run
 ```
 
+r[fn.closure.function]
+A closure may also stand where a trait is expected that has one method and one `logic fn`, if the method's
+only guarantee is that its result is what the logic fn gives for its receiver and parameters:
+`gives(@(snap!(r) === Self::f(snap!(self), snap!(p), ..)))`. The compiler then writes `f` from the
+closure's body, by reading the body as a term of the logic:
+
+- a parameter, a captured name, a field of one of them and a literal are their snapshots;
+- a comparison, `!`, `&&`, `||`, `if`, `match` and `matches!` are those of the logic, decided as by
+  `decide!`;
+- a call of a function whose `gives` states what its result is, by `snap!(r) === e`, `r === e` for a type
+  whose model determines its snapshot, or `r === true <==> p`, is that `e`, or whether `p` holds;
+- a block with `let`s is its last expression, with the names replaced.
+
+The proof that the method keeps its guarantee is checked as any other. If a part of the body has no such
+reading, it is an error at that part. `f` is opaque outside the closure, as the body of a function is. A
+program can implement the trait for a struct of its own and write `f` itself.
+
 r[fn.closure.move.needs]
 When the trait's method has `needs(&N)` for an associated type `N`, a
 `move` closure's `N` is the tuple of the permissions its body borrows from

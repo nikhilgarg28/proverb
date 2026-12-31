@@ -1,0 +1,18 @@
+{
+  "question": "May the answer of a condition depend on an atomic?",
+  "spec": [
+    "std.lock.when",
+    "fn.closure.function"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Acquire, Atomic};\nuse std::sync::Mutex;\nuse std::task::Cancelled;\n\npub struct Queue {\n    len: u32,\n    stop: Atomic<bool>,\n}\n\nfn wait(queue: &Mutex<Queue>) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using queue.lock_when(|q| q.stop.load(Acquire {}))? as mut _q { Ok(()) }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "load"
+  }
+}

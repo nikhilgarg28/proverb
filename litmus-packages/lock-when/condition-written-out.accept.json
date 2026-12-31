@@ -1,0 +1,14 @@
+{
+  "question": "Can a program write a condition as a type of its own?",
+  "spec": [
+    "std.lock.when",
+    "fn.closure.function"
+  ],
+  "rfc": "0231",
+  "issue": "issues/waiting-for-a-condition.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Condition, Mutex};\nuse std::task::Cancelled;\n\npub struct Job { ready: bool, n: u32 }\n\npub struct Ready {}\n\nimpl Condition<Job> for Ready {\n    logic fn answer(_c: Snap<Self>, v: Snap<Job>) -> Snap<bool> { v.ready }\n\n    fn holds(&self, v: &Job) -> (r: bool)\n        gives(@(snap!(r) === Self::answer(snap!(self), snap!(v))))\n    {\n        v.ready\n    }\n}\n\nfn wait(job: &Mutex<Job>) -> Result<u32, Cancelled> needs(&mut Suspend) {\n    let ready = Ready {};\n    using job.lock_when(ready)? as mut j { Ok(j.n) }\n}\n"
+  }
+}

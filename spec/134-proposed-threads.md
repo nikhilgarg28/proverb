@@ -495,14 +495,44 @@ fn push(queue: &Mutex<Vec<Task, Malloc>>, task: Task, limit: usize) -> bool
 }
 ```
 
-`m.lock_when(c)` is entered when the lock is free and the closure `c` gives `true` for the value.
-`c` runs on the waiting thread, with the lock held, and has no `Suspend`. Nobody stays asleep in a
-`lock_when` while the lock is free and `c` would give `true`: whoever was woken and finds that its
-own `c` gives `false`, or is cancelled, passes the wake on to one that has not looked since the
-value last changed. If `c` reads something other than the value, such as an atomic, a change of
-that wakes nobody. The wait may be cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and
-holds no lock where that is an `Err`. `m.try_lock()` does not wait and gives an `Option<RefMut<k,
-T>>`. Both hold `&mut Suspend` too: a holder that could wait may be waited for.
+`m.try_lock()` does not wait and gives an `Option<RefMut<k, T>>`. It holds `&mut Suspend` too: a
+holder that could wait may be waited for.
+
+r[std.lock.when]
+`m.lock_when(c)` is a scope like that of `m.lock()`, entered when the lock is free and the condition
+`c` holds of the value. The wait may be cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and
+holds no lock where that is an `Err`.
+
+```proverb
+fn next(queue: &Mutex<Queue>) -> Result<Task, Cancelled> needs(&mut Suspend) {
+    using queue.lock_when(|q| !q.is_empty())? as mut q { Ok(q.take_first()) }
+}
+```
+
+`c` is a `Condition<T>`, for which a closure may be written (`fn.closure.function`):
+
+```proverb
+pub trait Condition<T: ?Discard> {
+    logic fn answer(c: Snap<Self>, v: Snap<T>) -> Snap<bool>;
+
+    fn holds(&self, v: &T) -> (r: bool)
+        gives(@(snap!(r) === Self::answer(snap!(self), snap!(v))));
+}
+```
+
+`c` has `Send`, and is only borrowed while `lock_when` waits. Its method gets no permission, and it runs
+with the lock held, on the thread that waits or on another one that frees the lock. The program can't tell
+how often it runs. Its answer changes only when the value does, since a snapshot shows no content of a cell
+(`cell.id`).
+
+Those that wait have an order, in which the one that came first is first. Whoever frees the lock, in
+whatever way it was taken, asks their conditions in this order until one holds. It wakes that one after it
+has freed the lock. The woken one takes the lock as anyone does, so others may come before it. If its
+condition doesn't hold any more, it waits again, in the place that it had. One that is cancelled leaves the
+order. If it had been woken already, it takes the lock and frees it, and so asks the others.
+
+So nobody stays asleep in a `lock_when` while the lock is free and their condition holds, unless another
+one has been woken that has not had the lock since.
 
 r[std.lock.guard]
 `m.acquire()` gives a `Guard<k, T>` for a lock that is lent for `k`. It is linear, leads to the
