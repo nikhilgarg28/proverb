@@ -106,6 +106,7 @@ predate numbered RFCs without changing their status.
 | [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
 | [217-proposed-cells](217-proposed-cells.md) | Cells, values that change behind `&`, and the types stored in place on top of them (RFC 0217, accepted, not built) |
 | [228-proposed-rust-crates](228-proposed-rust-crates.md) | Rust crates in a Proverb program (RFC 0228, accepted, being built) |
+| [232-proposed-more-rust-functions](232-proposed-more-rust-functions.md) | 128-bit integers, arrays, `!` and more type arguments for Rust functions (RFC 0232, draft) |
 
 ## Conventions
 
