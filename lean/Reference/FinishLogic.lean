@@ -69,6 +69,7 @@ def logic : Logic Term SortOf where
   lenOf
     | .lit n => .numeral n
     | .param x => .var x
+    | .named _ => .opaque
   elem _ t i _ := .elem t i
   range _ _ _ _ _ := .opaque
   indexFits _ _ := .opaque
