@@ -22,9 +22,20 @@ impl<T: ?Discard + ?Send> Slot<T> {
     }
 }
 
-// The derive uses these field proofs both for a scalar and for a
-// field whose type has no Partible implementation.
-pub fn into_value<T: ?Discard + ?Send>(s: Slot<T>) -> (v: T)
+// Internal support for compiler-generated Partible implementations.
+// These names must be visible from the deriving module. The public Slot
+// and Partible APIs do not require callers to invoke them.
+pub logic fn internal_apply<A: ?Send + Logical, B: ?Send + Logical, x: A, y: A>(
+    f: A -> B,
+    g: A -> B,
+    h: @(f === g),
+    e: @(x === y),
+) -> @(f(x) === g(y)) {
+    let one: @(f(x) === g(x)) = std::logical::congr(h, |r: A -> B| r(x));
+    std::logical::trans(one, std::logical::congr(e, g))
+}
+
+pub fn internal_into_value<T: ?Discard + ?Send>(s: Slot<T>) -> (v: T)
     needs(@(matches!(s, Slot::Init(_))))
     gives(@(snap!(s) === Slot::Init(snap!(v))))
 {
@@ -34,7 +45,7 @@ pub fn into_value<T: ?Discard + ?Send>(s: Slot<T>) -> (v: T)
     }
 }
 
-pub open logic fn slot_value<T: ?Discard + ?Send>(
+pub open logic fn internal_slot_value<T: ?Discard + ?Send>(
     s: Snap<Slot<T>>,
     h: @(matches!(s, Slot::Init(_))),
 ) -> Snap<T> {
@@ -44,22 +55,26 @@ pub open logic fn slot_value<T: ?Discard + ?Send>(
     }
 }
 
-pub logic fn recover<T: ?Discard + ?Send>(s: Snap<Slot<T>>, h: @(matches!(s, Slot::Init(_)))) -> @(
-    s === Slot::Init(slot_value<T>(s, h))
-) {
+pub logic fn internal_recover<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    h: @(matches!(s, Slot::Init(_))),
+) -> @(s === Slot::Init(internal_slot_value<T>(s, h))) {
     match s {
         Slot::Init(v) => {
             let full: Snap<Slot<T>> = Slot::Init(v);
             let known: @(
-                matches!(full, Slot::Init(_)) ==> full === Slot::Init(slot_value<T>(full, _))
+                matches!(full, Slot::Init(_))
+                    ==> full === Slot::Init(internal_slot_value<T>(full, _))
             ) =
                 |_k| _;
             let same: @(full === s) = _;
-            let moved: @(matches!(s, Slot::Init(_)) ==> s === Slot::Init(slot_value<T>(s, _))) =
+            let moved: @(
+                matches!(s, Slot::Init(_)) ==> s === Slot::Init(internal_slot_value<T>(s, _))
+            ) =
                 std::logical::subst(
                     same,
                     |q: Snap<Slot<T>>| matches!(q, Slot::Init(_))
-                        ==> q === Slot::Init(slot_value<T>(q, _)),
+                        ==> q === Slot::Init(internal_slot_value<T>(q, _)),
                     known,
                 );
             moved(h)

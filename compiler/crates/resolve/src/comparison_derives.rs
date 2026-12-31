@@ -67,6 +67,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
     let mut suffix = Tokens::default();
     let partible = world.std_item("partial", "Partible");
     let mut companions = false;
+    let uninit = std::cell::OnceCell::new();
     let mut expanded = vec![];
     let mut output = Tokens::default();
     // (generated range in `output` or `suffix`, request, what)
@@ -119,7 +120,10 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
                     continue;
                 };
                 if Some(id) == partible && b.child(K::DeriveArgs).is_none() {
-                    if let Some(items) = partial::expand(world, file, decl, text, path) {
+                    let written = uninit.get_or_init(|| partial::own_uninit(world, file));
+                    if let Some(items) =
+                        partial::expand(world, file, decl, text, path, written.contains(name))
+                    {
                         let start = suffix.text_len();
                         suffix.splice(&items);
                         generated.push((

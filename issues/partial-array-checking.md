@@ -81,3 +81,14 @@ For a struct with one write per u32 field followed by a call to the derived
 finish method, 8, 32 and 128 fields took 0.523, 1.189 and 21.196 s to check
 respectively. The generated equality proof currently constructs two record
 expressions per field. Its source size grows quadratically.
+
+### 2026-12-31, linear source for the struct proof in #1132
+
+The derived proof now writes the constructor once as a curried function.
+It proves equality after each argument from the previous equality and
+the field equation. The generated source has one fixed set of bindings
+per field. Job 921 checked the same 8, 32 and 128 field builders in
+0.201, 0.321 and 13.002 s on shared Arm Linux. The timings still grow
+faster than linearly. They include type checking and proof checking.
+The source size test measures only the generated proof. No change was
+made to array proof search or the implementation of indexed writes.

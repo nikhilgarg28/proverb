@@ -584,6 +584,28 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
+/// A dependent field cannot be copied into a generated signature where
+/// its sibling binding no longer exists. Use the declaration's own scope
+/// so a module member with the same spelling does not suppress a derive.
+pub(crate) fn depends_on_field<'w>(w: &'w World, id: FileId, decl: Node<'w>) -> bool {
+    let mut r = R::new(w, id);
+    for import in w
+        .file(id)
+        .parsed
+        .tree
+        .root()
+        .children()
+        .filter(|c| c.kind() == Kind::UseItem)
+    {
+        r.import(import);
+    }
+    r.top(decl, DeclarationSite::ModuleOrMember);
+    r.uses.iter().any(|u| {
+        matches!(u.def, Def::Local(local)
+        if local.kind == LocalKind::Field && u.at != local.decl)
+    })
+}
+
 /// What `file` finds in one function of the file, or in one member of the
 /// declaration `owner`. The names of the file's other declarations must not
 /// have changed since the whole file was resolved.

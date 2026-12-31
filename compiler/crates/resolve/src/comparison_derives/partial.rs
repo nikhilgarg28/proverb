@@ -38,18 +38,41 @@ fn derived(world: &World, file: FileId, ty: Node<'_>) -> Option<crate::ItemId> {
         .then_some(id)
 }
 
-// Preserve path qualification and generic arguments. The companion
-// changes only the last type name, never the arguments' names.
-fn companion_path(ty: Node<'_>, input: &Input<'_>, constructor: bool) -> Option<Tokens> {
-    let segment = ty.children().filter(|n| n.kind() == K::PathSeg).last()?;
-    let name = segment.child(K::Ident)?;
-    let args = segment.child(K::GenericArgs).map(|n| n.index());
-    Some(Tokens::capture_with(ty, input, |index| {
-        if constructor && Some(index) == args {
-            return Some(Tokens::default());
+// Resolve the companion relative to the module receiving the expansion.
+// An import may bind Inner as Core without bringing InnerPartial into
+// scope, and a local CorePartial can have an unrelated definition.
+fn companion_path(
+    world: &World,
+    from: crate::ModuleId,
+    child: crate::ItemId,
+    ty: Node<'_>,
+    input: &Input<'_>,
+    constructor: bool,
+) -> Option<Tokens> {
+    let item = world.item(child);
+    let mut path = Tokens::default();
+    if item.module != from {
+        let here = world.module(from);
+        let there = world.module(item.module);
+        if here.package == there.package {
+            path.splice(&quote!("crate::"));
+        } else {
+            for (_, alias, _) in world.dependency_path(here.package, there.package)? {
+                path.splice(&quote!([Tokens::ident(alias)] "::"));
+            }
         }
-        (index == name.index()).then(|| Tokens::ident(format!("{}Partial", name.text(input))))
-    }))
+        for name in there.path.iter().skip(1) {
+            path.splice(&quote!([Tokens::ident(name)] "::"));
+        }
+    }
+    path.splice(&Tokens::ident(format!("{}Partial", item.name)));
+    if !constructor
+        && let Some(segment) = ty.children().filter(|n| n.kind() == K::PathSeg).last()
+        && let Some(args) = segment.child(K::GenericArgs)
+    {
+        path.splice(&Tokens::capture(args, input));
+    }
+    Some(path)
 }
 
 // A call only supplies the equalities it declares. Expose the same leaf
@@ -57,6 +80,7 @@ fn companion_path(ty: Node<'_>, input: &Input<'_>, constructor: bool) -> Option<
 // p.a.finish() use the same evidence as writing and finishing a directly.
 fn nested_empty(
     world: &World,
+    from: crate::ModuleId,
     id: crate::ItemId,
     path: &Tokens,
     needs: &mut Tokens,
@@ -81,8 +105,8 @@ fn nested_empty(
         let name = Tokens::capture(f.child(K::Ident)?, &input);
         let leaf = quote!([path] "." [name]);
         let init = if let Some(child) = derived(world, item.file, ty) {
-            let partial = companion_path(ty, &input, true)?;
-            let empty = nested_empty(world, child, &leaf, needs, guarantees, visiting)?;
+            let partial = companion_path(world, from, child, ty, &input, true)?;
+            let empty = nested_empty(world, from, child, &leaf, needs, guarantees, visiting)?;
             quote!([partial] "{" [empty] "}")
         } else {
             needs.splice(&quote!("@(matches!(self." [leaf] ", std::partial::Slot::Init(_))),"));
@@ -95,14 +119,57 @@ fn nested_empty(
     Some(fields)
 }
 
+// Look up inherent declarations once per expanding file, including
+// implementations in sibling files of the same module.
+pub(super) fn own_uninit(world: &World, file: &File) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    for &id in &world.module(file.module).files {
+        let source = world.file(id);
+        if !source.text.contains("uninit") {
+            continue;
+        }
+        let receivers: Vec<_> = source
+            .parsed
+            .tree
+            .root()
+            .children()
+            .filter(|n| n.kind() == K::ImplItem && n.child(K::For).is_none())
+            .filter(|n| {
+                n.child(K::ItemList).is_some_and(|list| {
+                    list.children().any(|item| {
+                        matches!(item.kind(), K::FnItem | K::ConstItem)
+                            && item
+                                .child(K::Ident)
+                                .is_some_and(|name| name.text(&source.text) == "uninit")
+                    })
+                })
+            })
+            .filter_map(|n| n.child(K::PathType))
+            .collect();
+        for receiver in crate::resolve::derive_paths(world, id, &receivers) {
+            if let Def::Item(item) = receiver
+                && world.item(item).module == file.module
+            {
+                names.insert(world.item(item).name.clone());
+            }
+        }
+    }
+    names
+}
+
 pub(super) fn expand(
     world: &World,
     file: &File,
     decl: Node<'_>,
     input: &Input<'_>,
     path: Node<'_>,
+    own_uninit: bool,
 ) -> Option<Tokens> {
     let id = FileId(input.file);
+    if crate::resolve::depends_on_field(world, id, decl) {
+        // types reports partial.derive.reject at the original request.
+        return None;
+    }
     let name = decl.child(K::Ident)?;
     let companion = Tokens::ident(format!("{}Partial", name.text(input)));
     let original = Tokens::capture(name, input);
@@ -167,11 +234,12 @@ pub(super) fn expand(
             // Name a local companion directly. An unresolved associated
             // projection can otherwise include this very struct among its
             // potential representations during the size-cycle check.
-            slot = companion_path(ty, input, false)?;
-            let constructor = companion_path(ty, input, true)?;
+            slot = companion_path(world, file.module, child, ty, input, false)?;
+            let constructor = companion_path(world, file.module, child, ty, input, true)?;
             image = quote!([t] "::opened(v." [field] ")");
             let nested = nested_empty(
                 world,
+                file.module,
                 child,
                 &field,
                 &mut needs,
@@ -194,58 +262,43 @@ pub(super) fn expand(
             slot = quote!("std::partial::Slot<" [t] ">");
             image = quote!("std::partial::Slot::Init(v." [field] ")");
             needs.splice(&quote!("@(matches!(self." [field] ", std::partial::Slot::Init(_))),"));
-            close_args.splice(&quote!("std::partial::recover<" [t] ">(p." [field] ", _),"));
+            close_args
+                .splice(&quote!("std::partial::internal_recover<" [t] ">(p." [field] ", _),"));
             fields.splice(&quote!([vis] [field] ":" [slot] ","));
             empty.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
             nothing.splice(&quote!([field] ": std::partial::Slot::Uninit,"));
             full.splice(&quote!("matches!(p." [field] ", std::partial::Slot::Init(_))"));
             opened.splice(&quote!([field] ": std::partial::Slot::Init(v." [field] "),"));
-            value.splice(&quote!([field] ": std::partial::slot_value<" [t] ">(p." [field] ", _),"));
-            moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::into_value(self." [field] ");"));
+            value.splice(
+                &quote!([field] ": std::partial::internal_slot_value<" [t] ">(p." [field] ", _),"),
+            );
+            moves.splice(&quote!("let" [part] "# (" [evidence] ") = std::partial::internal_into_value(self." [field] ");"));
             guarantees.splice(&quote!("@(p." [field] "=== std::partial::Slot::Uninit),"));
             equations.splice(&quote!([evidence] ": @(p." [field] "===" [image] "),"));
             forward = evidence;
         }
         finish.splice(&quote!([field] ":" [part] ","));
-        parts.push((field, slot, image, forward));
+        parts.push((field, slot, forward));
     }
-    // Rebuild the original one equality at a time. Each substitution
-    // changes one field of the partial snapshot. The first and last
-    // equalities use struct eta and the definition of opened.
-    let mut restore = Tokens::default();
-    let mut last = quote!("_");
-    for (i, (_, slot, _, evidence)) in parts.iter().enumerate() {
-        let mut before = Tokens::default();
-        let mut after = Tokens::default();
-        for (j, (name, _, image, _)) in parts.iter().enumerate() {
-            let old = quote!("p."[name]);
-            let a = if j < i { image } else { &old };
-            let b = if j <= i { image } else { &old };
-            let bound = quote!("k");
-            let a = if j == i { &bound } else { a };
-            before.splice(&quote!([name] ":" [a] ","));
-            after.splice(&quote!([name] ":" [b] ","));
-        }
-        let eq = Tokens::ident(format!("step{i}"));
-        restore.splice(&quote!(
-            "let" [eq] ": @(p ===" [companion] "{" [after] "}) = std::logical::subst("
-            [evidence] ", |k: Snap<" [slot] ">| p ===" [companion] "{" [before] "}," [last] ");"
-        ));
-        last = eq;
-    }
-    if parts.is_empty() {
-        restore = quote!("_");
-    } else {
-        restore.splice(&quote!("std::logical::sym(" [last] ")"));
-    }
+    let restore = restore_proof(&companion, &original, &args, &parts);
     if full.is_empty() {
         full = quote!("true");
     }
-    Some(quote!(
-        [public] "struct" [companion] [written] "{" [fields] "}"
+    // The trait signature requires exactly one guarantee. Only an
+    // inherent wrapper can also state the empty facts for each leaf.
+    // An author's own uninit always takes precedence.
+    let constructor = if own_uninit {
+        Tokens::default()
+    } else {
+        quote!(
         "impl" [written] [original] [args] "{"
         [public] "fn uninit() -> (p:" [companion] [args] ") gives(" [guarantees] "@(snap!(p) === Self::nothing())) {"
         [companion] "{" [empty] "} } }"
+        )
+    };
+    Some(quote!(
+        [public] "struct" [companion] [written] "{" [fields] "}"
+        [constructor]
         "impl" [written] [interface] "for" [original] [args] "{"
         "type Partial =" [companion] [args] ";"
         "fn uninit() -> (p:" [companion] [args] ") gives(@(snap!(p) === Self::nothing())) {"
@@ -267,4 +320,84 @@ pub(super) fn expand(
         "let eq: @(" [original] [args] "::opened(snap!(out)) === p) = Self::restore(p, snap!(out)," [finish_args] ");"
         "out # (eq) } }"
     ))
+}
+
+// Apply the same curried record constructor to equal fields. Each
+// congruence uses just the preceding functions and one field equation.
+// The constructor and its type occur once, even in a wide record.
+fn restore_proof(
+    companion: &Tokens,
+    original: &Tokens,
+    args: &Tokens,
+    parts: &[(Tokens, Tokens, Tokens)],
+) -> Tokens {
+    if parts.is_empty() {
+        return quote!("_");
+    }
+    let mut signature = Tokens::default();
+    let mut lambda = Tokens::default();
+    let mut fields = Tokens::default();
+    let mut steps = Tokens::default();
+    let mut left = quote!("make");
+    let mut right = quote!("make");
+    let mut proof = quote!("initial");
+    for (i, (field, slot, evidence)) in parts.iter().enumerate() {
+        let x = Tokens::ident(format!("arg{i}"));
+        signature.splice(&quote!("Snap<" [slot] "> ->"));
+        lambda.splice(&quote!("|" [x] ": Snap<" [slot] ">|"));
+        fields.splice(&quote!([field] ":" [x] ","));
+        let a = Tokens::ident(format!("left{i}"));
+        let b = Tokens::ident(format!("right{i}"));
+        let h = Tokens::ident(format!("step{i}"));
+        steps.splice(&quote!(
+            "let" [a] "=" [left] "(p." [field] ");"
+            "let" [b] "=" [right] "(q." [field] ");"
+            "let" [h] ": @(" [a] "===" [b] ") = std::partial::internal_apply("
+            [left] "," [right] "," [proof] "," [evidence] ");"
+        ));
+        left = a;
+        right = b;
+        proof = h;
+    }
+    quote!(
+        "let make:" [signature] "Snap<Self> =" [lambda] [companion] "{" [fields] "};"
+        "let initial: @(make === make) = _;"
+        "let q: Snap<Self> =" [original] [args] "::opened(v);"
+        [steps] "std::logical::sym(" [proof] ")"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_source_grows_linearly() {
+        fn size(n: usize) -> u32 {
+            let parts: Vec<_> = (0..n)
+                .map(|i| {
+                    (
+                        Tokens::ident(format!("field{i}")),
+                        quote!("std::partial::Slot<u32>"),
+                        Tokens::ident(format!("eq{i}")),
+                    )
+                })
+                .collect();
+            restore_proof(
+                &quote!("RowPartial"),
+                &quote!("Row"),
+                &Tokens::default(),
+                &parts,
+            )
+            .text_len()
+        }
+        let small = size(32);
+        let large = size(128);
+        // Allow for additional digits in the field and binder names.
+        // Reconstructing the whole record at each step costs about 16x.
+        assert!(
+            small > 0 && large > small && large < 5 * small,
+            "{small} -> {large}"
+        );
+    }
 }
