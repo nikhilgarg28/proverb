@@ -2593,13 +2593,9 @@ impl<Q, A> Answers<Q, A> {
 /// The variables of what a substitution goes into. A type argument stands
 /// for a dozen logical variables, each with a term that takes work to find,
 /// and most signatures name one or two of them.
-///
-/// The parameters of a snapshot type take the layout an associated type is
-/// bound to where `snapshot` is set ([`Kernel::binding_layout`]).
 #[derive(Default)]
 pub(super) struct Asked {
     names: RefCell<Vec<String>>,
-    snapshot: bool,
 }
 
 impl Asked {
@@ -4144,7 +4140,7 @@ impl<'p> Impls<'p, '_> {
                 (variable.to_string(), |k, st, t| k.image(st, t)),
                 (model_name(variable), |k, st, t| k.model_image(st, t)),
                 (model_fn_name(variable), |k, st, t| k.model_fn(st, t)),
-                (layout_name(variable), |k, st, t| k.binding_layout(st, t)),
+                (layout_name(variable), |k, st, t| k.layout(st, t)),
                 (ExactAs::Itself.name(variable), |k, st, t| k.exact(st, t)),
                 (ExactAs::Snap.name(variable), |k, st, t| {
                     k.exact_as(st, ExactAs::Snap, t)
@@ -6498,7 +6494,7 @@ impl<'p> Kernel<'p> {
         }
         let w = self.usize();
         let size = |st: &mut Store, u: &Ty| {
-            let l = self.binding_layout(st, u);
+            let l = self.layout(st, u);
             tr::apps(
                 tr::c("Layout.size", &[]),
                 [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
@@ -6539,7 +6535,7 @@ impl<'p> Kernel<'p> {
         let place = if t == &Ty::Str {
             tr::nat(1)
         } else {
-            let l = self.binding_layout(st, if let Ty::Slice { elem } = t { elem } else { t });
+            let l = self.layout(st, if let Ty::Slice { elem } = t { elem } else { t });
             tr::apps(
                 tr::c("Layout.align", &[]),
                 [tr::nat(super::layout::max_size(w)), tr::tree(st, l)],
@@ -6579,26 +6575,13 @@ impl<'p> Kernel<'p> {
         let model = |st: &mut Store, t: &Ty| self.model_image_within(st, at, t);
         let model_fn = |st: &mut Store, t: &Ty| self.model_fn_within(st, read, at, t);
         let layout = |st: &mut Store, t: &Ty| self.layout(st, t);
-        let binding_layout = |st: &mut Store, t: &Ty| self.binding_layout(st, t);
-        // A named snapshot can itself be an associated binding. Its layout
-        // arguments must match those obtained by substituting inside the
-        // implementation's snapshot.
-        let binds = |st: &Store, l: &str| {
-            asked.snapshot
-                || params
-                    .iter()
-                    .flat_map(|q| &q.bounds)
-                    .flat_map(|b| &b.bindings)
-                    .any(|(_, u)| matches!(u, Ty::Logical { .. }) && u.any_name(st, &|x| x == l))
-        };
         let exact = ExactAs::ALL.map(|x| move |st: &mut Store, t: &Ty| self.exact_as(st, x, t));
         // the variables of the type variable `v`, and what each is of its type
-        let vars = |st: &Store, v: String, models: bool| -> Vec<Read> {
+        let vars = |v: String, models: bool| -> Vec<Read> {
             let mut out: Vec<Read> = vec![];
             let l = layout_name(&v);
             if asked.has(&l) {
-                let bound = binds(st, &l);
-                out.push((l, if bound { &binding_layout } else { &layout }));
+                out.push((l, &layout));
             }
             for (x, of) in ExactAs::ALL.iter().zip(&exact) {
                 out.push((x.name(&v), of));
@@ -6618,7 +6601,7 @@ impl<'p> Kernel<'p> {
                 out.extend(terms.into_iter().filter(|(x, _)| asked.has(x)));
                 continue;
             }
-            for (x, read) in vars(st, a.to_string(), models) {
+            for (x, read) in vars(a.to_string(), models) {
                 out.push((x, read(st, t)));
             }
             let storage = storage_name(a);
@@ -6662,7 +6645,7 @@ impl<'p> Kernel<'p> {
                 }
                 for n in &tr.assocs {
                     // An associated model can occur in a proof field independently of the snapshot.
-                    let these = vars(st, assoc_name(a, &key, n), true);
+                    let these = vars(assoc_name(a, &key, n), true);
                     if these.is_empty() {
                         continue;
                     }
@@ -6797,14 +6780,6 @@ impl<'p> Kernel<'p> {
                 }
             },
         )
-    }
-
-    fn binding_layout(&self, st: &mut Store, t: &Ty) -> Tm {
-        let result = super::layout::binding_layout(&mut self.layout_declarations(st), t);
-        match result {
-            Some(l) => super::tree::id(st, &l),
-            None => self.layout(st, t),
-        }
     }
 
     /// Snapshot of an offset in a possibly open record (`Kernel.offsetTerm`).
@@ -7184,12 +7159,11 @@ impl<'p> Kernel<'p> {
         indices: &[Tm],
         es: &[super::Ev],
     ) -> Option<Vec<(String, Tm)>> {
-        let mut asked = Asked::by(|note| {
+        let asked = Asked::by(|note| {
             for (x, _) in &d.params {
                 note(x);
             }
         });
-        asked.snapshot = true;
         self.terms_at(st, at, &d.name, &asked, types, indices, es)
     }
 
@@ -9157,7 +9131,6 @@ impl<'p> Kernel<'p> {
         }
         let asked = Asked {
             names: RefCell::new(missing),
-            snapshot: false,
         };
         let new = {
             let (types, params, evs) = (&s.types, &s.params, &s.evidence);

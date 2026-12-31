@@ -231,8 +231,8 @@ fn leaves(
             if layout::exceeds_limit(&mut decls, t) || layout::exceeds_limit(&mut decls, u) {
                 return Err(unknown);
             }
-            let left = layout::layout_of(&mut decls, t).ok_or(unknown)?;
-            let right = layout::layout_of(&mut decls, u).ok_or(unknown)?;
+            let left = layout::folded(&mut decls, t).ok_or(unknown)?;
+            let right = layout::folded(&mut decls, u).ok_or(unknown)?;
             (left, right)
         };
         let ty = super::tree::id(st, &layout::layout_type(k.usize()));
@@ -246,8 +246,8 @@ fn leaves(
         let size = layout::dimensions(&mut decls, a);
         let other = layout::dimensions(&mut decls, b);
         if (size.is_none() || other.is_none())
-            && (layout::layout_of(&mut decls, a).is_none()
-                || layout::layout_of(&mut decls, b).is_none()
+            && (layout::folded(&mut decls, a).is_none()
+                || layout::folded(&mut decls, b).is_none()
                 || layout::exceeds_limit(&mut decls, a)
                 || layout::exceeds_limit(&mut decls, b)
                 || matches!(a, Ty::Param { .. })

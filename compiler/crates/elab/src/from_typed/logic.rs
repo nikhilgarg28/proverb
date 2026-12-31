@@ -4426,7 +4426,7 @@ impl Types<'_> {
                 continue;
             }
             if n == super::RECEIVER_LAYOUT {
-                assocs.push(self.binding_layout(node, i.self_ty)?);
+                assocs.push(self.layout(node, i.self_ty)?);
                 continue;
             }
             if n == super::RECEIVER_SIZE {
@@ -4449,13 +4449,13 @@ impl Types<'_> {
                         f: name.clone(),
                     };
                 }
-                let body = self.measure_bytes(node, ty, x, false, false, true)?;
+                let body = self.measure_bytes(node, ty, x, false, false)?;
                 assocs.push(t_::lam(self.snapshot_type(node, i.self_ty)?, body));
                 continue;
             }
             if n == super::RECEIVER_FITS {
                 let ty = i.byte_tail.unwrap_or(i.self_ty);
-                let body = self.measure_bytes(node, ty, t_::bound(0), true, false, true)?;
+                let body = self.measure_bytes(node, ty, t_::bound(0), true, false)?;
                 assocs.push(t_::lam(t_::c("Nat", &[]), body));
                 continue;
             }
@@ -6482,6 +6482,11 @@ impl Types<'_> {
             _ => path,
         };
         let (ty, args) = match (head, self.member_at_bound(path, value)) {
+            // a definition opened where it is called says its type itself
+            // (`specialized_lambda`)
+            (c::TmTree::LetE { ty, body, .. }, _) if **body == (c::TmTree::Bound { i: 0 }) => {
+                ((**ty).clone(), spine)
+            }
             (_, Some(at_bound)) => at_bound,
             (c::TmTree::Const { levels, .. }, _) if !self.env.function_slots(path).is_empty() => (
                 Self::signature_at(self.env.logic_types.get(path)?.at(symbolic), levels),
@@ -7049,7 +7054,7 @@ impl Types<'_> {
                 let exact = self.env.of_type(path, i).named(|| {
                     (self.exact_types(node, *a)).map(|t| super::exact::known(node, t).ok())
                 });
-                ArgTerms::Type(Box::new(match self.type_arg_values(node, *a, true) {
+                ArgTerms::Type(Box::new(match self.type_arg_values(node, *a) {
                     Ok([_, model, reader, layout]) => TypeTerms {
                         model: Some(model),
                         reader: Some(reader),
@@ -7060,7 +7065,7 @@ impl Types<'_> {
                     Err(_) => TypeTerms {
                         model: self.image(node, *a).ok(),
                         reader: None,
-                        layout: self.binding_layout(node, *a).ok(),
+                        layout: self.layout(node, *a).ok(),
                         exact,
                         dicts,
                     },
@@ -9622,7 +9627,7 @@ impl Types<'_> {
             && matches!(&arg.kind, t::ExprKind::Call { callee, .. }
             if self.env.value_size.as_deref() == Some(self.d.path_of(callee.item))
                 && callee.types.as_slice() == [ty]);
-        self.measure_bytes(node, ty, input, fits, own_size, false)
+        self.measure_bytes(node, ty, input, fits, own_size)
     }
 
     fn measure_bytes(
@@ -9632,7 +9637,6 @@ impl Types<'_> {
         input: c::TmTree,
         fits: bool,
         own_size: bool,
-        binding: bool,
     ) -> R<c::TmTree> {
         use c::tree as tr;
         let width = self.env.pointer_width;
@@ -9640,16 +9644,7 @@ impl Types<'_> {
         let size = |t| -> R<_> {
             Ok(tr::apps(
                 tr::c("Layout.size", &[]),
-                [
-                    tr::nat(c::layout::max_size(width)),
-                    // Interface outputs survive substitution. In ordinary
-                    // proofs use the same folded prefixes as layout_size.
-                    if binding {
-                        self.binding_layout(node, t)?
-                    } else {
-                        self.layout(node, t)?
-                    },
-                ],
+                [tr::nat(c::layout::max_size(width)), self.layout(node, t)?],
             ))
         };
         let length = |elem: c::TmTree| {
@@ -9763,7 +9758,7 @@ impl Types<'_> {
                         t_::c("Layout.align", &[]),
                         [
                             t_::nat(layout::max_size(self.env.pointer_width)),
-                            self.binding_layout(e.node, *elem)?,
+                            self.layout(e.node, *elem)?,
                         ],
                     ));
                 }
@@ -13749,7 +13744,7 @@ impl Types<'_> {
         if let t::Ty::Const(n) = self.d.ty(a) {
             return Ok(const_terms(self.env.pointer_width, &core_len(n)).to_vec());
         }
-        let mut terms = self.type_arg_values(node, a, false)?.to_vec();
+        let mut terms = self.type_arg_values(node, a)?.to_vec();
         if used.exact() > 0 {
             terms.extend(self.exact_types(node, a).into_iter().take(used.exact()));
         }
@@ -14004,7 +13999,7 @@ impl Types<'_> {
         {
             return Ok(known);
         }
-        let [snapshot, model, reader, layout] = self.type_arg_values(node, a, false)?;
+        let [snapshot, model, reader, layout] = self.type_arg_values(node, a)?;
         let [exact, snap, of_model, argument] = self.exact_types(node, a);
         let terms = [
             snapshot, model, reader, layout, exact, snap, of_model, argument,
@@ -14018,7 +14013,7 @@ impl Types<'_> {
     /// The first four of [`Self::type_arg_terms`]. A logic fn's own type
     /// parameter stands for its model: it is the first three, its function the
     /// identity.
-    fn type_arg_values(&self, node: t::NodeId, a: t::TyId, shape: bool) -> R<[c::TmTree; 4]> {
+    fn type_arg_values(&self, node: t::NodeId, a: t::TyId) -> R<[c::TmTree; 4]> {
         let var = |x: String| c::TmTree::Var { x };
         if let t::Ty::Param(n) = self.d.ty(a) {
             if self.logic_generic(n) {
@@ -14049,11 +14044,7 @@ impl Types<'_> {
             let [snapshot, model, reader, layout, ..] = type_vars(x).map(var);
             return Ok([snapshot, model, reader, layout]);
         }
-        let layout = if shape {
-            self.binding_layout(node, a)?
-        } else {
-            self.layout(node, a)?
-        };
+        let layout = self.layout(node, a)?;
         let model = self
             .model_type(node, a)
             .unwrap_or_else(|_| snapshot.clone());
@@ -14094,12 +14085,6 @@ impl Types<'_> {
 
     /// The layout of the run-time type `a` (`Kernel.layoutTerm`,
     /// `mach.value`), as Core gives it.
-    fn binding_layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
-        self.with_layout_type(node, a, |t, open| {
-            c::layout::binding_layout(&mut self.env.layout_declarations(open), t)
-        })
-    }
-
     pub(super) fn layout(&self, node: t::NodeId, a: t::TyId) -> R<c::TmTree> {
         self.with_layout_type(node, a, |t, open| self.env.layout(t, open))
     }

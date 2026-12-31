@@ -36,7 +36,13 @@ impl<'a> layout::Declarations<'a> for Decls<'a> {
     fn phantom(&mut self, _: &Ty) -> bool {
         false
     }
-    fn part(&mut self, _: &[TyParam], args: &[(proverb_core::chapter13::Name, Ty)], _: &[Ev], t: &Ty) -> Ty {
+    fn part(
+        &mut self,
+        _: &[TyParam],
+        args: &[(proverb_core::chapter13::Name, Ty)],
+        _: &[Ev],
+        t: &Ty,
+    ) -> Ty {
         t.subst_types(args)
     }
     fn open(&mut self, _: &Ty) -> Option<TmTree> {

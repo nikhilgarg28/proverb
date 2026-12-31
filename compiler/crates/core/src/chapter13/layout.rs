@@ -63,27 +63,30 @@ pub fn logical(w: u32) -> Tm {
 ///
 /// A length that is a const parameter is a parameter where `t` stands: those
 /// of a declaration on the way are replaced by its arguments.
+///
+/// Putting a type in place of a parameter gives the term of the type there:
+/// what evidence, facts and types hold as arguments is compared as written.
+/// So whatever a type argument may stand in is written out, also where all
+/// of it is known. Only a type without arguments is its size and alignment.
 pub fn layout_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
-    layout_term(d, t, false)
-}
-
-/// The term used in an associated binding. Evidence compares bindings
-/// structurally, before admitting the program's definitions. Instantiating a
-/// generic implementation and forming the receiver's binding directly must
-/// yield the same term, even when every layout has become known.
-pub fn binding_layout<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
     layout_term(d, t, true)
 }
 
-fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, binding: bool) -> Option<Tm> {
+/// What [`layout_of`] comes to, as far as it is known: equal for two types
+/// whose known parts are laid out alike.
+pub(super) fn folded<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<Tm> {
+    layout_term(d, t, false)
+}
+
+fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, written: bool) -> Option<Tm> {
     let mut walk = Walk {
         d,
         found: Default::default(),
         exceeded: None,
-        binding,
+        written,
     };
     let layout = of(&mut walk, DEPTH, t.clone())?;
-    Some(Rule(walk.d.width(), None, binding).term(layout))
+    Some(Rule(walk.d.width(), None, written).term(layout))
 }
 
 /// Concrete dimensions, with the same overflow checks as a runtime
@@ -94,7 +97,7 @@ pub(super) fn dimensions<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<(
         d,
         found: Default::default(),
         exceeded: Some(&exceeded),
-        binding: false,
+        written: false,
     };
     let Layout::Known { log, count, .. } = of(&mut walk, DEPTH, t.clone())? else {
         return None;
@@ -111,7 +114,7 @@ pub fn exceeds_limit<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> bool {
         d,
         found: Default::default(),
         exceeded: Some(&exceeded),
-        binding: false,
+        written: false,
     };
     let _ = of(&mut walk, DEPTH, t.clone());
     exceeded.get()
@@ -173,7 +176,7 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         d,
         found: Default::default(),
         exceeded: Some(&exceeded),
-        binding: false,
+        written: false,
     };
     let t = walk.d.normal(t.clone());
     let Ty::Named {
@@ -408,6 +411,11 @@ impl Rule<'_> {
         self.scalar(self.0, self.0 / 8)
     }
 
+    /// The address and the length of a slice or of text.
+    fn descriptor(self) -> Layout {
+        Rule(self.0, self.1, false).r#struct([self.word(), self.word()])
+    }
+
     fn array(self, l: Layout, n: &Len) -> Layout {
         if self.2 {
             let n = match n {
@@ -554,21 +562,30 @@ struct Walk<'w, D> {
     d: &'w mut D,
     found: Found,
     exceeded: Option<&'w Cell<bool>>,
-    binding: bool,
+    /// Whether what a type argument may stand in is written out.
+    written: bool,
 }
 
 /// Layouts by the type and the depth left, for types with arguments: one that
 /// holds its argument twice would double the walk at each level. Two types
 /// that differ only in their evidence are equal, and stand here side by side.
-type Found = crate::intern::FxMap<(Ty, u32), Vec<(Ty, Option<Layout>)>>;
+type Found = crate::intern::FxMap<(Ty, u32, bool), Vec<(Ty, Option<Layout>)>>;
 
 fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
     let depth = depth.checked_sub(1)?;
     let t = w.d.normal(t);
-    if !matches!(&t, Ty::Named { args, .. } if !args.is_empty()) {
-        return compute(w, depth, t);
+    match &t {
+        Ty::Named { args, .. } if !args.is_empty() => {}
+        // nothing in it can stand for a parameter
+        Ty::Named { .. } => {
+            let written = std::mem::replace(&mut w.written, false);
+            let layout = compute(w, depth, t);
+            w.written = written;
+            return layout;
+        }
+        _ => return compute(w, depth, t),
     }
-    let key = (t, depth);
+    let key = (t, depth, w.written);
     if let Some(same) = w.found.get(&key) {
         let same = super::exactly(|| same.iter().find(|(u, _)| *u == key.0));
         if let Some((_, layout)) = same {
@@ -584,7 +601,7 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
 
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
-    let rule = Rule(w.d.width(), w.exceeded, w.binding);
+    let rule = Rule(w.d.width(), w.exceeded, w.written);
     let align = w.d.scalar_align();
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
@@ -621,7 +638,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         // the address of a slice or text comes with its length, so nothing is
         // known of an address at a type parameter, which may stand for one
         Ty::Static { target } => match *target {
-            Ty::Slice { .. } | Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+            Ty::Slice { .. } | Ty::Str => rule.descriptor(),
             Ty::Param { .. } | Ty::Assoc { .. } => return None,
             _ => rule.word().marked(true),
         },
@@ -629,11 +646,11 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         Ty::Ptr { .. } | Ty::ExternFn { .. } => rule.word().marked(true),
         Ty::FnPtr { .. } => rule.word(),
         Ty::Slice { elem } => {
-            let descriptor = rule.r#struct([rule.word(), rule.word()]);
+            let descriptor = rule.descriptor();
             // Descriptor placement never inspects the borrowed storage.
             // In proofs a slice inherits its element's range condition
             // even when substituted for a trait's abstract Self.
-            if w.binding {
+            if w.written {
                 let element = of(w, depth, *elem)?;
                 Layout::Open(rule.call("Layout.slice", [rule.term(element), rule.term(descriptor)]))
             } else if w.exceeded.is_none()
@@ -644,7 +661,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 descriptor
             }
         }
-        Ty::Str => rule.r#struct([rule.word(), rule.word()]),
+        Ty::Str => rule.descriptor(),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {
@@ -671,7 +688,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 let at = (&s.type_params[..], &types[..], &evidence.0[..]);
                 let field_types = s.fields.iter().map(|f| &f.1);
                 let ls = fields(w, depth, field_types.clone(), Some(at))?;
-                let l = if w.binding {
+                let l = if w.written {
                     // Decide whether the fields repeat on the declaration.
                     // Substitution can make two distinct parameters equal.
                     let mut ts = field_types.filter(|t| !matches!(t, Ty::Logical { .. }));
@@ -705,7 +722,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 .collect::<Option<Vec<_>>>()?;
             // a struct of C: the tag, then the union of the payloads
             // (`layout.repr.tag`)
-            let start = if w.binding {
+            let start = if w.written {
                 Parts::Open(rule.parts(Parts::NONE))
             } else {
                 Parts::NONE

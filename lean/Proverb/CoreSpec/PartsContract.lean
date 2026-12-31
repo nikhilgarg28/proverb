@@ -42,9 +42,9 @@ private def slice (w i : Nat) := ap (c "PSigma" [1,0]) [list i, range w i]
 private def elements (w i : Nat) := ap (c "PSigma.fst" [1,0]) [list i, range w i, b 0]
 private def snapshots (w i x : Nat) :=
   ap ((params w).foldr Term.lam (.lam (slice w 7) (elements w 8))) (args i ++ [b x])
-private def count (w i x : Nat) := fn (logic "len") [b i,snapshots w i x]
+private def count (w i x : Nat) := ap (c (logic "len") [1]) [b i,snapshots w i x]
 private def atIndex (w i x k h : Nat) :=
-  fn (logic "get") [b i,snapshots w i x,b k,b h]
+  ap (c (logic "get") [1]) [b i,snapshots w i x,b k,b h]
 
 -- Matching a slice uses its own keys and the map of the element
 -- projection over the list, even at zero stride.
@@ -80,7 +80,7 @@ private def each (w : Nat) : T :=
 
 private def move (w : Nat) : T :=
   let pair := rel "same_parts" 20 12 [b 4,b 0]
-  let witness := fn (logic "Exists") [b 11,.lam (b 11) pair]
+  let witness := ap (c (logic "Exists") [1]) [b 11,.lam (b 11) pair]
   let image := rel "reinterprets" 21 13 [b 5,b 1]
   [b 15,observe w "in_range" 13,observe w "in_range" 6,rel "takes" 18 10 [b 2]].foldr
     Term.pi (conj witness (.pi (b 11) (.pi pair image)))
@@ -91,15 +91,17 @@ private def compatibility (w : Nat) :=
   let laws := ["each", "structural_move", "structural_returns"].flatMap pair
   laws.foldl conj (conj (conj (rel "matched" 15 7) (rel "matched" 7 15)) fits)
 
+-- The two bridges are generic over the level of the elements.
 private def reading : T :=
-  let x := ap (c "List.get" [1]) [b 4,b 3,b 2,b 1]
-  let y := fn (logic "get") [b 4,b 3,b 2,b 0]
-  [ty, list 0, c "Nat", lt (b 0) (ap (c "List.length" [1]) [b 2,b 1]),
-    lt (b 1) (fn (logic "len") [b 3,b 2])].foldr Term.pi (eq (b 4) x y)
+  let u := Univ.param 0
+  let x := ap (c "List.get" [u]) [b 4,b 3,b 2,b 1]
+  let y := ap (c (logic "get") [u]) [b 4,b 3,b 2,b 0]
+  [.sort u, .app (c "List" [u]) (b 0), c "Nat", lt (b 0) (ap (c "List.length" [u]) [b 2,b 1]),
+    lt (b 1) (ap (c (logic "len") [u]) [b 3,b 2])].foldr Term.pi (ap (c "Eq" [u]) [b 4,x,y])
 
-def existsType : T := .pi ty (.pi (.pi (b 0) (.sort 0)) (.sort 0))
+def existsType : T := .pi (.sort (.param 0)) (.pi (.pi (b 0) (.sort 0)) (.sort 0))
 def witnessType : T :=
-  [ty, .pi (b 0) (.sort 0), b 1, .app (b 1) (b 0)].foldr Term.pi (fn (logic "Exists") [b 3,b 2])
+  [.sort (.param 0), .pi (b 0) (.sort 0), b 1, .app (b 1) (b 0)].foldr Term.pi (ap (c (logic "Exists") [.param 0]) [b 3,b 2])
 
 -- For the opaque relations only the statement is available. For
 -- transparent definitions both the telescope and the value must agree.
@@ -112,8 +114,9 @@ def signature (w : Nat) : List (String × T × Option T) :=
     (.pi (b 9) (.pi (rel "related" 18 10 [b 2,b 0]) (eq (b 11) (b 2) (b 1))))
   let same := conj (rel "image" 17 9 [b 1,b 0]) (rel "image" 9 17 [b 0,b 1])
   let back := Term.pi (.pi (b 7) (rel "takes" 8 16 [b 0])) (rel "returns" 16 8)
-  let len := Term.pi ty (.pi (list 0) (eq (c "Nat") (ap (c "List.length" [1]) [b 1,b 0])
-    (fn (logic "len") [b 1,b 0])))
+  let u := Univ.param 0
+  let len := Term.pi (.sort u) (.pi (.app (c "List" [u]) (b 0)) (eq (c "Nat") (ap (c "List.length" [u]) [b 1,b 0])
+    (ap (c (logic "len") [u]) [b 1,b 0])))
   [spec "matched" [] none, spec "takes" [b 15] none, spec "returns" [] none,
    spec "related" xy none, spec "reinterprets" xy none,
    spec "image" xy (some image), spec "same_parts" xy (some same),

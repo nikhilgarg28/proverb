@@ -28,6 +28,10 @@ impl Checked {
 }
 
 impl Allocator for Checked {
+    type Needs = ();
+
+    type NeedsMut = ();
+
     logic fn id() -> Issuer {
         <Malloc as Allocator>::id()
     }
@@ -40,7 +44,7 @@ impl Allocator for Checked {
             h: @(n === size && raw.ticket.issuer() === Self::id() && raw.bytes.align() >= align),
         ),
     >
-        needs(&Heap, @(size > 0 && is_pow2(align)))
+        needs(&Heap, &Self::Needs, &mut Self::NeedsMut, @(size > 0 && is_pow2(align)))
     {
         if align != 1 || (size != 4 && size != 8 && size != 16) {
             None
@@ -58,7 +62,7 @@ impl Allocator for Checked {
     }
 
     fn free<a: Loc, n: Nat>(&mut self, raw: Raw<a, n>)
-        needs(@(n > 0 && raw.ticket.issuer() === Self::id()))
+        needs(&Self::Needs, &mut Self::NeedsMut, @(n > 0 && raw.ticket.issuer() === Self::id()))
     {
         // The receipt and the bytes must still agree about both block
         // indices and the original alignment. All three are erased.

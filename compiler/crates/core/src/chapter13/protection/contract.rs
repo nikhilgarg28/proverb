@@ -85,7 +85,10 @@ mod tests {
             p.definitions.push(Definition {
                 name: name.clone(),
                 r#type: ty.clone().into(),
-                value: body.clone().unwrap_or(Term::Sort { level: 0.into() }).into(),
+                value: body
+                    .clone()
+                    .unwrap_or(Term::Sort { level: 0.into() })
+                    .into(),
                 opaque_body: body.is_none(),
                 level_params: 0,
             });

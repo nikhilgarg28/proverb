@@ -250,40 +250,40 @@ fn package_json(
             // Share syntax after selection and expansion, never the answers
             // of the stage under comparison.
             let selected = resolved.and_then(|resolved| {
- let w = &resolved.world;
- w.files.iter().enumerate().find_map(|(i, f)| {
-                let module = w.module(f.module);
-                if w.is_library(module.package) != p.standard
-                    || w.packages[module.package.0 as usize].name != p.name
-                    || file_key(w, FileId(i as u32)).1 != path
-                {
-                    return None;
-                }
-                let expansion = f.expansion.as_ref();
-                let derives: Vec<_> = expansion
-                    .into_iter()
-                    .flat_map(|e| &e.origins)
-                    .filter(|o| {
-                        f.expanded_derives
-                            .iter()
-                            .any(|&n| f.parsed.tree.node(n).span() == o.at)
-                    })
-                    .map(|o| ((o.generated.start, o.generated.end), o.at.start))
-                    .collect();
-                let scopes = if stage == Stage::Types {
-                    method_scopes(resolved, FileId(i as u32))
-                } else {
-                    Vec::new()
-                };
-                Some((
-                    f.text.as_str(),
-                    &f.parsed,
-                    expansion.map(|e| e.written),
-                    derives,
-                    scopes,
-                ))
-            })
-});
+                let w = &resolved.world;
+                w.files.iter().enumerate().find_map(|(i, f)| {
+                    let module = w.module(f.module);
+                    if w.is_library(module.package) != p.standard
+                        || w.packages[module.package.0 as usize].name != p.name
+                        || file_key(w, FileId(i as u32)).1 != path
+                    {
+                        return None;
+                    }
+                    let expansion = f.expansion.as_ref();
+                    let derives: Vec<_> = expansion
+                        .into_iter()
+                        .flat_map(|e| &e.origins)
+                        .filter(|o| {
+                            f.expanded_derives
+                                .iter()
+                                .any(|&n| f.parsed.tree.node(n).span() == o.at)
+                        })
+                        .map(|o| ((o.generated.start, o.generated.end), o.at.start))
+                        .collect();
+                    let scopes = if stage == Stage::Types {
+                        method_scopes(resolved, FileId(i as u32))
+                    } else {
+                        Vec::new()
+                    };
+                    Some((
+                        f.text.as_str(),
+                        &f.parsed,
+                        expansion.map(|e| e.written),
+                        derives,
+                        scopes,
+                    ))
+                })
+            });
             let raw;
             let (text, parsed, generated_from, derives, scopes) = match selected {
                 Some(selected) => selected,

@@ -263,7 +263,7 @@ impl Declaration<'_> {
                     others.splice(&quote!(
                         [name]"::"[id]"=> |_r,_s| {
                             let _same = "[m]"::equal_tags<"[tag_ty]">(b,"[literal(*tag)]","[literal(*n)]",_,_,_);
-                            _
+                            unreachable(_)
                         },"
                     ));
                 }
@@ -288,14 +288,13 @@ impl Declaration<'_> {
                             let _two: @("[predicate(&b,*n)]") = _;
                             let _same = "[l]"::trans("[l]"::sym(_one), _two);
                             let _apart: @("[value(*tag,false)]" !== "[value(*n,false)]") = _;
-                            let _bad = _apart(_same);
-                            _
+                            unreachable(_apart(_same))
                         },"
                     ));
                 }
                 others
             } else {
-                quote!("_ => prove!(_) by |g:"[g]"| g.check(),")
+                quote!("_ => |_r,_s| unreachable(_),")
             };
             let same = if second.is_empty() {
                 quote!("prove!(_) by |g:"[g]"| g.check()")
@@ -373,10 +372,9 @@ impl Declaration<'_> {
                         by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
                     let _right = prove!(" [reader]"::reads(b,y) ==> unfold!(" [reader]"::reads(b,y)))
                         by |g:"[g]"| g.open(names!(" [reader]"::reads)).check();
-                    let _h = _left(p); let _k = _right(q);
                     let both: @(unfold!(" [reader]"::reads(b,x)) ==> unfold!(" [reader]"::reads(b,y)) ==> x === y) =
                         match x {"[equal]"};
-                    both(_h, _k)
+                    both(_left(p), _right(q))
                 }
                 fn check(b:&[u8]) -> (ok:bool)
                     gives(@("[m]"::layout_fits<Self>() ==> (ok <==> <Self as "[read]">::valid("[bytes]"))))

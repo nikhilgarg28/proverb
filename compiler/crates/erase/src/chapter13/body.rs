@@ -4521,7 +4521,10 @@ fn only_an_exact_runtime_forwarder_can_be_folded() {
         forwarded_move(&sig, &with_indices(vec![post].into())),
         Some("arbitrary")
     );
-    assert_eq!(forwarded_move(&sig, &with_indices(vec![post, post].into())), None);
+    assert_eq!(
+        forwarded_move(&sig, &with_indices(vec![post, post].into())),
+        None
+    );
     let binding = c::Stmt::LetE {
         x: "snapshot".into(),
         ty: c::LogicalTy::Ty {

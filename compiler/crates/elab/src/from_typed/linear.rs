@@ -863,10 +863,17 @@ impl<'a, 'k> Scope<'a, 'k> {
             View::Field { .. } | View::ShapeTy { .. } => self.as_read(st, t),
             // A function reads so too, its redexes reduced: a contract
             // instantiated at a type whose model is made of its fields'
-            // models holds one for each field, a goal does not.
+            // models holds one for each field, a goal does not. Reducing
+            // `(fun x => model x) y` can write the model of a `y` whose
+            // binder the kernel reads as no snapshot. It is read first then,
+            // which leaves no model written.
             View::Lam { .. } => {
-                let t = term::beta_all(st, t);
-                self.as_read(st, t)
+                let reduced = term::beta_all(st, t);
+                let read = self.k.as_read(st, self.l, &reduced);
+                match read.or_else(|| self.k.as_read(st, self.l, &t)) {
+                    Some(r) if r != reduced && r != t => self.normal(st, r),
+                    _ => reduced,
+                }
             }
             View::Model { r, .. } if is_const(st, r, "Nat") => self.as_read(st, t),
             // A variable defined as another one, as a captured local is, is
