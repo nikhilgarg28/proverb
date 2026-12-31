@@ -1,0 +1,437 @@
+{
+  "backend": "cranelift",
+  "layouts": {
+    "dev": {
+      "Option<bool>": [
+        8,
+        4
+      ],
+      "Color": [
+        4,
+        4
+      ],
+      "Option<u8>": [
+        8,
+        4
+      ],
+      "Option<char>": [
+        8,
+        4
+      ],
+      "Option<NonZero<u32>>": [
+        8,
+        4
+      ],
+      "Option<NonZero<u64>>": [
+        16,
+        8
+      ],
+      "Event": [
+        12,
+        4
+      ],
+      "Result<u32, Never>": [
+        8,
+        4
+      ],
+      "Padded": [
+        12,
+        4
+      ],
+      "Option<Ptr<u8>>": [
+        8,
+        8
+      ],
+      "Option<u32>": [
+        8,
+        4
+      ]
+    },
+    "release": {
+      "Option<bool>": [
+        8,
+        4
+      ],
+      "Color": [
+        4,
+        4
+      ],
+      "Option<u8>": [
+        8,
+        4
+      ],
+      "Option<char>": [
+        8,
+        4
+      ],
+      "Option<NonZero<u32>>": [
+        8,
+        4
+      ],
+      "Option<NonZero<u64>>": [
+        16,
+        8
+      ],
+      "Event": [
+        12,
+        4
+      ],
+      "Result<u32, Never>": [
+        8,
+        4
+      ],
+      "Padded": [
+        12,
+        4
+      ],
+      "Option<Ptr<u8>>": [
+        8,
+        8
+      ],
+      "Option<u32>": [
+        8,
+        4
+      ]
+    }
+  },
+  "builds": {
+    "dev": [
+      {
+        "total_ms": 95.524333,
+        "object_bytes": 6064,
+        "text_segment_bytes": 3362
+      },
+      {
+        "total_ms": 93.67129200000001,
+        "object_bytes": 6064,
+        "text_segment_bytes": 3362
+      },
+      {
+        "total_ms": 101.304042,
+        "object_bytes": 6064,
+        "text_segment_bytes": 3362
+      },
+      {
+        "total_ms": 102.542833,
+        "object_bytes": 6064,
+        "text_segment_bytes": 3362
+      },
+      {
+        "total_ms": 96.00458400000001,
+        "object_bytes": 6064,
+        "text_segment_bytes": 3362
+      }
+    ],
+    "release": [
+      {
+        "total_ms": 96.799792,
+        "object_bytes": 2872,
+        "text_segment_bytes": 1542
+      },
+      {
+        "total_ms": 96.453542,
+        "object_bytes": 2872,
+        "text_segment_bytes": 1542
+      },
+      {
+        "total_ms": 94.10475,
+        "object_bytes": 2872,
+        "text_segment_bytes": 1542
+      },
+      {
+        "total_ms": 117.167959,
+        "object_bytes": 2872,
+        "text_segment_bytes": 1542
+      },
+      {
+        "total_ms": 102.594167,
+        "object_bytes": 2872,
+        "text_segment_bytes": 1542
+      }
+    ]
+  },
+  "runtime": {
+    "dev-ptr": [
+      {
+        "seconds": 0.905573083,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.882011,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.907397,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.903193709,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.941883625,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.914425875,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.917120084,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.902984833,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.959016875,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ],
+    "dev-u32": [
+      {
+        "seconds": 0.909517958,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.899314459,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.921383958,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 1.000637875,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.956764292,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.983297917,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.95715275,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.954003709,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.949318708,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ],
+    "dev-bool": [
+      {
+        "seconds": 0.944109375,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.920261792,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.950485916,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.92442,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.95752775,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 1.004616667,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.99187275,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.974162834,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.982268916,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ],
+    "release-ptr": [
+      {
+        "seconds": 0.167318292,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.158701333,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.161369667,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.172480541,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.168152792,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.182123625,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.170377584,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.161628458,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.168669083,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ],
+    "release-u32": [
+      {
+        "seconds": 0.181585375,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.16954425,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.189346625,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.168999208,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.169923834,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.173430375,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.179367375,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.181831208,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.180882583,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ],
+    "release-bool": [
+      {
+        "seconds": 0.19130075,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.179405542,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.183733334,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.179409208,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.177987917,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.182845792,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.178216208,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.171747209,
+        "calls": 50000000,
+        "checksum": 25000000
+      },
+      {
+        "seconds": 0.191228792,
+        "calls": 50000000,
+        "checksum": 25000000
+      }
+    ]
+  }
+}

@@ -71,7 +71,7 @@ inductive KTm where
   into `R`, a function of the shape's snapshots to types of `Sort u`: each
   arm, in variant order, a function of its variant's payload to `R` at the
   value made of it; the whole is of type `R t`. -/
-  | cases (s : Shape) (t : KTm) (R : KTm) (u : Nat) (arms : KTms)
+  | cases (s : Shape) (t : KTm) (R : KTm) (u : ProofKernel.Univ) (arms : KTms)
   /-- `model t : R`, the model of `t`, a snapshot of a struct or enum
   value, as a value of `R`, an inductive type whose constructors correspond
   to the variants in order (one for a struct), each taking the models of
@@ -1313,8 +1313,10 @@ partial def tyKey (T : Ty) : String :=
   | .fnPtr modes Ts R => s!"(fn {modeNames modes}{types Ts} {tyKey R})"
   | .externFn modes Ts R => s!"(extern {modeNames modes}{types Ts} {tyKey R})"
   | .any bs ls body =>
-    let bound (b : String × List Ty) := s!" ({keyName b.1}{types b.2})"
-    let binder (b : List (String × List Ty) × BinderMarks) := s!" ({b.2.maybeLinear} {b.2.maybeLocal}{String.join (b.1.map bound)})"
+    let bound (b : String × List Ty × List (String × Ty)) :=
+      let fixed := String.join (b.2.2.map fun (n,t) => s!" (= {keyName n} {tyKey t})")
+      s!" ({keyName b.1}{types b.2.1}{fixed})"
+    let binder (b : List (String × List Ty × List (String × Ty)) × BinderMarks) := s!" ({b.2.maybeLinear} {b.2.maybeLocal}{String.join (b.1.map bound)})"
     s!"(any{String.join (bs.map binder)}{String.join (ls.map fun A => " " ++ A.key)} {tyKey body})"
 
 partial def formKey : Form KTm KTy → String
@@ -1741,10 +1743,14 @@ def SnapDecl.arity (d : SnapDecl) : Option Nat :=
 
 /-- The kernel's name of case analysis into `Sort u`: the recursor, and for
 a type that mentions itself or one of its group, whose recursor also takes
-what is known of its parts, a definition by it. `us` are the type's own
+what is known of its parts, a definition by it. A level parameter stands for
+a level above `Prop`, so there is one definition into `Prop` and one into
+every level above, which takes that level last. `us` are the type's own
 levels. -/
-def SnapDecl.casesFn (d : SnapDecl) (u : Nat) (us : List ProofKernel.Univ) : KTerm :=
-  if d.recursive then .constant s!"{d.type}.cases#{u}" us else .constant (d.type ++ ".rec") (us ++ [.num u])
+def SnapDecl.casesFn (d : SnapDecl) (u : ProofKernel.Univ) (us : List ProofKernel.Univ) : KTerm :=
+  if !d.recursive then .constant (d.type ++ ".rec") (us ++ [u])
+  else if u.isProp then .constant s!"{d.type}.cases#0" us
+  else .constant s!"{d.type}.cases#1" (us ++ [u])
 
 /-- The fields of each variant at arguments for the parameters. -/
 def SnapDecl.variantsAt (d : SnapDecl) (args : List KTm) : List (String × Fields) :=
@@ -2072,7 +2078,7 @@ partial def mentionsAnyBinder (k : Nat) (lvl : Nat) : Ty → Bool
   | .tuple ts .. | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.any (mentionsAnyBinder k lvl)
   | .fnPtr _ ps r | .externFn _ ps r => ps.any (mentionsAnyBinder k lvl) || mentionsAnyBinder k lvl r
   | .any bs _ body =>
-    (bs.any fun b => b.1.any fun e => e.2.any (mentionsAnyBinder k (lvl + 1)))
+    (bs.any fun b => b.1.any fun e => (e.2.1 ++ e.2.2.map Prod.snd).any (mentionsAnyBinder k (lvl + 1)))
       || mentionsAnyBinder k (lvl + 1) body
   | _ => false
 
@@ -2111,11 +2117,13 @@ where
       | .shr => "&"
       | .mut => "&mut "
     return ", ".intercalate ((ms.zip (← ts.mapM (anySkeletonAt k))).map fun e => m e.1 ++ e.2)
-  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty) × BinderMarks)) (body : Ty) :
+  anySkeletonAny (k : Nat) (bs : List (List (String × List Ty × List (String × Ty)) × BinderMarks)) (body : Ty) :
       StateT (List Ty) Option String := do
     let binders ← bs.mapM fun (bounds, marks) => do
-      let bounds ← bounds.mapM fun (I, args) =>
-        return s!"{I}<{", ".intercalate (← args.mapM (anySkeletonAt (k + 1)))}>"
+      let bounds ← bounds.mapM fun (I, args, bindings) => do
+        let args ← args.mapM (anySkeletonAt (k + 1))
+        let fixed ← bindings.mapM fun (n, t) => return s!"{n} = {← anySkeletonAt (k + 1) t}"
+        return s!"{I}<{", ".intercalate (args ++ fixed)}>"
       return (if marks.maybeLinear then "?Discard + " else "") ++ (if marks.maybeLocal then "?Send + " else "") ++ " + ".intercalate bounds
     return s!"Any<|{", ".intercalate binders}| {← anySkeletonAt (k + 1) body}>"
 
@@ -2303,7 +2311,7 @@ partial def namesPart (P : Program) (x : String) (T : Ty) : Bool :=
   | .assoc _ _ ts is _ => ts.any (namesPart P x) || is.any term
   | .fnPtr _ ps r | .externFn _ ps r => (r :: ps).any (namesPart P x)
   | .logical A f => A.anyVar (· == x) || f.mentions "" (·.anyVar (· == x)) (·.anyVar (· == x))
-  | .any bs ls body => (bs.any fun b => b.1.any fun e => e.2.any (namesPart P x)) ||
+  | .any bs ls body => (bs.any fun b => b.1.any fun e => (e.2.1 ++ e.2.2.map Prod.snd).any (namesPart P x)) ||
       ls.any (·.anyVar (· == x)) || namesPart P x body
   | _ => false
 
@@ -2479,11 +2487,10 @@ def Program.implNamed (P : Program) (m : String) : Option Impl :=
 /-- The program inside the body of a trait value type with these binders:
 each binder a type parameter so bounded (`gen.any.class`), the names of
 enclosing binders one level further out. -/
-def Program.inAny (P : Program) (bs : List (List (String × List Ty) × BinderMarks)) : Program :=
+def Program.inAny (P : Program) (bs : List (List (String × List Ty × List (String × Ty)) × BinderMarks)) : Program :=
   { P with scope := P.scope.map (fun p => { p with name := anyBinderIn p.name }) ++
       bs.mapIdx fun i (bounds, marks) =>
-        { name := anyBinder 0 i, bounds := bounds.map fun (I, args) => { trait := I, args }
-          maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
+        { name := anyBinder 0 i, bounds := bounds.map fun (I, args, bindings) => { trait := I, args, bindings }, maybeLinear := marks.maybeLinear, maybeLocal := marks.maybeLocal } }
 
 /-- The evidence for the bounds of a type's own `drop`, `sig`: what the type
 holds at `args`, and for a bound `Drop` that only its `drop` has, the built-in
@@ -2550,7 +2557,7 @@ def KTm.atLevels (σ : List ProofKernel.Univ) : KTm → KTm
   | .variant s v vs => .variant (s.atLevels σ) v (vs.atLevels σ)
   | .isBool t b => .isBool (t.atLevels σ) b
   | .shapeTy s => .shapeTy (s.atLevels σ)
-  | .cases s t R u arms => .cases (s.atLevels σ) (t.atLevels σ) (R.atLevels σ) u (arms.atLevels σ)
+  | .cases s t R u arms => .cases (s.atLevels σ) (t.atLevels σ) (R.atLevels σ) (putLevel σ u) (arms.atLevels σ)
   | .model t R => .model (t.atLevels σ) (R.atLevels σ)
   | t => t
 def KTms.atLevels (σ : List ProofKernel.Univ) : KTms → KTms
@@ -3346,7 +3353,7 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
         | _ => apps (c "Layout.tagged") [max, parts]
       | none, none => unknown
     | .any bs _ body =>
-      if bs.any fun (bounds, _) => bounds.any fun (_, args) => !args.isEmpty then unknown else
+      if bs.any fun (bounds, _) => bounds.any fun (_, args, _) => !args.isEmpty then unknown else
         let key := TypeKey.spine ktmKeys 0 (bs.map fun (bounds, _) =>
           TypeKey.spine ktmKeys 1 (bounds.map fun (I, _) => TypeKey.path ktmKeys I))
         apps (c "Layout.package") [max, key, go (depth - 1) body]
@@ -4331,9 +4338,7 @@ partial def modelOfShape (D : TypeDecls) (L : List (String × KTy)) (names : Lis
           (out + n) f.2 (.bound (n - 1 - j)) (RuntimeModel.shift n r)
       let arm := kapps (kc ctor us) (params.map (RuntimeModel.shift n) ++ models)
       return types.foldr .lam arm
-    let cases := match D.levelIn L bound r with
-      | .num u => d.casesFn u (D.snapLevels L bound d args)
-      | u => ProofKernel.Term.constant (d.type ++ ".rec") (D.snapLevels L bound d args ++ [u])
+    let cases := d.casesFn (D.levelIn L bound r) (D.snapLevels L bound d args)
     return kapps cases (args ++ [.lam type (RuntimeModel.shift 1 r)] ++ arms ++ [value])
   where
   struct (n : String) (fs : List (String × Shape)) (read : Nat → Except String KTerm) : Except String KTerm := do
@@ -4536,18 +4541,19 @@ def headOf : KTerm → KTerm
   | t => t
 
 /-- Case analysis of a type that mentions itself or one of its group, into
-`Sort u`, from the type `rec` of its recursor at that universe. The recursor
+`Prop` or, where `u` is the level parameter after the type's own, into any
+`Sort u` above it, from the type `rec` of its recursor there. The recursor
 has a motive for each type of the group and one for each type their fields
 nest them in, then a case for each constructor of those, which also takes
 what the motives give for the parts. Here the motives of other types are
 trivial and what is known of a part is not used. -/
-def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) (u : Nat)
+def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) (u : ProofKernel.Univ)
     (recTy : KTerm) : Except String ProofKernel.Definition := do
   let n := es.length
   let arms := fields.length
   let ps (k : Nat) : List KTerm := (List.range n).reverse.map (.bound <| · + k)
   let self (k : Nat) : KTerm := kapps (kc d.type d.levels) (ps k)
-  let name := s!"{d.type}.cases#{u}"
+  let .constant name levels := d.casesFn u d.levels | throw "case analysis that is no constant"
   -- the parameters, the motive, the arms, the value
   let motive : KTerm := .pi (self 0) (.sort u)
   let armTys := (fields.zip d.variants).mapIdx fun i (ts, v, _) =>
@@ -4559,8 +4565,8 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
   let close (mk : KTerm → KTerm → KTerm) (b : KTerm) : KTerm :=
     mk motive (armTys.foldr mk (mk (self (arms + 1)) b))
   let depth := arms + 2
-  let (triv, star) : KTerm × KTerm := if u == 0 then (kc "True", kc "True.intro")
-    else (kc "PUnit" [1], kc "PUnit.unit" [1])
+  let (triv, star) : KTerm × KTerm := if u.isProp then (kc "True", kc "True.intro")
+    else (kc "PUnit" [u], kc "PUnit.unit" [u])
   let mut ty := recTy
   -- how many of the type's own cases have come
   let mut own := 0
@@ -4593,10 +4599,10 @@ def SnapDecl.casesDef (d : SnapDecl) (es : List Entry) (fields : List (List (KTe
         own := own + 1
       else args := args ++ [Ts.foldr .lam star]
     ty := EnumModel.instantiate (args.getLastD triv) b
-  return { name, levelParams? := d.arity
+  return { name, levelParams? := if levels.isEmpty then none else some levels.length
            type := closePi es (close .pi (.app (.bound (arms + 1)) (.bound 0)))
            value := closeLam es (close .lam
-             (kapps (.constant (d.type ++ ".rec") (d.levels ++ [.num u])) (ps depth ++ args ++ [.bound 0]))) }
+             (kapps (.constant (d.type ++ ".rec") (d.levels ++ [u])) (ps depth ++ args ++ [.bound 0]))) }
 
 /-- The definitions that read a struct's fields. The type of a field that
 names those before it is read at those fields of the value. -/
@@ -4619,9 +4625,7 @@ def SnapDecl.getDefs (d : SnapDecl) (es : List Entry) (fields : List (List (KTer
     let arm := (ts.mapIdx fun j (t, _) => raise 1 j t).foldr .lam (.bound (m - 1 - i))
     { levelParams? := d.arity, name := d.get ((fs.map (·.1)).getD i "")
       type := closePi es (.pi (self 0) (at_ 0))
-      value := closeLam es (.lam (self 0) (kapps (match u with
-        | .num l => d.casesFn l d.levels
-        | _ => .constant (d.type ++ ".rec") (d.levels ++ [u]))
+      value := closeLam es (.lam (self 0) (kapps (d.casesFn u d.levels)
         (ps 1 ++ [.lam (self 1) (RuntimeModel.mapBound 0 (fun j depth =>
             -- the parameters are one further out than in `at_ 0`
             .bound (if j == 0 then depth else j + 1 + depth)) (at_ 0)), arm, .bound 0]))) }
@@ -4691,8 +4695,8 @@ private partial def snap (P : Program) (path : List String) (d : SnapDecl) (s : 
     let s := made.foldl (fun s (i, _, _) => s.push i) s
     let definitionsOf (e : SnapDecl) (es : List Entry) (fields : List (List (KTerm × ProofKernel.Univ))) :
         Except String (List ProofKernel.Definition) := do
-      let cases ← if !e.recursive then pure [] else [0, 1].mapM fun (u : Nat) => do
-        let ty ← ProofKernel.infer P.env before (.constant (e.type ++ ".rec") (e.levels ++ [.num u])) s.inductives P.reserved
+      let cases ← if !e.recursive then pure [] else [0, .param e.levels.length].mapM fun (u : ProofKernel.Univ) => do
+        let ty ← ProofKernel.infer P.env before (.constant (e.type ++ ".rec") (e.levels ++ [u])) s.inductives P.reserved (e.levels.length + 1)
         e.casesDef es fields u ty
       return cases ++ e.getDefs es fields
     match (group.zip made).mapM fun (e, _, es, fields) => definitionsOf e es fields with
@@ -5767,7 +5771,12 @@ def anyTypeOk (P : Program) : Ty → Bool
   | .any binders _ body =>
     let index (I : String) : Option Nat := P.traits.findIdx? (·.name == I)
     let ordered := binders.all fun (bounds, _) =>
-      let is := bounds.map fun b => index b.1
+      let is := bounds.map fun b => do
+        let i ← index b.1
+        let decl ← P.traits[i]?
+        let fixed ← b.2.2.mapM fun (n, _) => decl.assocs.findIdx? (· == n)
+        guard (sorted fixed)
+        return i
       is.all Option.isSome && sorted (is.filterMap id)
     let layout := match body with
       | .logical .. => true
@@ -6128,7 +6137,7 @@ partial def typeLevelsOk (P : Program) (L : List (String × KTy)) : Ty → Bool
   | .fnPtr _ ts r | .externFn _ ts r => (r :: ts).all (typeLevelsOk P L)
   | .any bs _ body =>
     let under := P.inAny bs
-    (bs.all fun b => b.1.all fun e => e.2.all (typeLevelsOk under L)) && typeLevelsOk under L body
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (typeLevelsOk under L)) && typeLevelsOk under L body
   | _ => true
 
 
@@ -6791,7 +6800,7 @@ partial def admissionNodes : Ty → List Ty
   | .named _ ts _ _ | .assoc _ _ ts _ _ => ts.flatMap admissionNodes
   | .fnPtr _ ps r | .externFn _ ps r => ps.flatMap admissionNodes ++ admissionNodes r
   | T@(.any bs _ body) =>
-    T :: (bs.flatMap fun b => b.1.flatMap fun e => e.2.flatMap admissionNodes) ++ admissionNodes body
+    T :: (bs.flatMap fun b => b.1.flatMap fun e => (e.2.1 ++ e.2.2.map Prod.snd).flatMap admissionNodes) ++ admissionNodes body
   | _ => []
 
 /-- The structural part of `types.tuple.dependent`. Construction checks
@@ -6897,13 +6906,17 @@ def modesSized (P : Program) : List Mode → List Ty → Bool
   | m :: ms, T :: Ts => (if m == .val then sized P T else partsSized P T) && modesSized P ms Ts
   | _, Ts => allSized P Ts
 
-def bindersSized (P : Program) : List (List (String × List Ty) × BinderMarks) → Bool
+def bindersSized (P : Program) : List (List (String × List Ty × List (String × Ty)) × BinderMarks) → Bool
   | [] => true
   | (bs, _) :: rest => boundsSized P bs && bindersSized P rest
 
-def boundsSized (P : Program) : List (String × List Ty) → Bool
+def boundsSized (P : Program) : List (String × List Ty × List (String × Ty)) → Bool
   | [] => true
-  | (_, Ts) :: rest => allSized P Ts && boundsSized P rest
+  | (_, Ts, eqs) :: rest => allSized P Ts && fixedSized P eqs && boundsSized P rest
+
+def fixedSized (P : Program) : List (String × Ty) → Bool
+  | [] => true
+  | (_, T) :: ts => sized P T && fixedSized P ts
 end
 
 /-- The types of a signature are those of values and of borrowed places. -/
@@ -7020,7 +7033,7 @@ partial def constArgsOk (P : Program) (scope : List TyParam) : Ty → Bool
   | .tuple Ts .. | .assoc _ _ Ts _ _ => Ts.all (constArgsOk P scope)
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).all (constArgsOk P scope)
   | .any bs _ body =>
-    (bs.all fun b => b.1.all fun e => e.2.all (constArgsOk P scope)) && constArgsOk P scope body
+    (bs.all fun b => b.1.all fun e => (e.2.1 ++ e.2.2.map Prod.snd).all (constArgsOk P scope)) && constArgsOk P scope body
   | _ => true
 where
   /-- The arguments of a type or a call. -/

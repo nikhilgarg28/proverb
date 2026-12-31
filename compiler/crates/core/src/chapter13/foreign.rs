@@ -67,7 +67,7 @@ impl<'p> Foreign<'p> {
                     && binders
                         .iter()
                         .flat_map(|b| &b.0)
-                        .all(|(_, args)| self.all_sized(args))
+                        .all(|b| b.types().all(|t| self.sized(t)))
             }
             _ => true,
         }
