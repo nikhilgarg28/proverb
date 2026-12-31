@@ -6164,13 +6164,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             // the implementations of the goal's trait alone (RFC 0056):
             // a body reads that trait's set, not every implementation
-            let candidates: Vec<ImplId> = sigs
-                .impls_of_trait
-                .get(&goal.interface)
-                .into_iter()
-                .flat_map(|all| all.for_receiver(self.kind(goal.receiver)))
-                .collect();
-            let mut heads = candidates.iter().copied().filter(|&i| {
+            // Both exact equality and founded::matches use the receiver
+            // as it stands. A parameter or projection cannot match the
+            // head of an implementation for a struct or enum.
+            let all = sigs.impls_of_trait.get(&goal.interface)?;
+            let candidates = || all.matching(self.tys.kind(goal.receiver));
+            let mut heads = candidates().filter(|&i| {
                 sigs.impls.get(i.0 as usize).is_some_and(|imp| {
                     (imp.generics.is_empty() || self.f.owner == Some(i))
                         && imp.application().as_ref() == Some(&goal)
@@ -6178,7 +6177,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             });
             let i = match (heads.next(), heads.next()) {
                 (Some(i), None) => i,
-                (None, _) => self.generic_head(&candidates, &goal)?,
+                (None, _) => self.match_generic_head(candidates(), &goal)?.0,
                 _ => return None,
             };
             picked.push(crate::queries::Picked::Impl(i, None));
@@ -6224,17 +6223,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// are left to the indices, outside selection (`gen.impl.coherence`).
     /// Used where the solver cannot represent the receiver, as a record
     /// holding a permission.
-    fn generic_head(&self, candidates: &[ImplId], goal: &TraitApplication) -> Option<ImplId> {
-        self.match_generic_head(candidates, goal).map(|(id, _)| id)
-    }
-
     fn match_generic_head(
         &self,
-        candidates: &[ImplId],
+        candidates: impl Iterator<Item = ImplId>,
         goal: &TraitApplication,
     ) -> Option<(ImplId, Vec<Option<Ty>>)> {
         let (ordinary, _) = split_logical(self.cx.sigs, goal);
-        let mut found = candidates.iter().filter_map(|&i| {
+        let mut found = candidates.filter_map(|i| {
             let imp = self.cx.sigs.impls.get(i.0 as usize)?;
             let head = imp.application()?;
             if imp.generics.is_empty() || head.arguments.len() != ordinary.len() {
@@ -6284,7 +6279,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             receiver,
             arguments: args.to_vec(),
         };
-        let (id, subst) = self.match_generic_head(sigs.impls_of_trait.get(&interface)?, &goal)?;
+        let candidates = sigs
+            .impls_of_trait
+            .get(&interface)?
+            .matching(self.tys.kind(receiver));
+        let (id, subst) = self.match_generic_head(candidates, &goal)?;
         let imp = &sigs.impls[id.0 as usize];
         if !imp.bounds.is_empty() || !imp.equalities.is_empty() {
             return None;

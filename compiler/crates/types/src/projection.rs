@@ -38,7 +38,7 @@ fn exact<'a>(
     let candidates = sigs.impls_of_trait.get(&id)?;
     // a type of one body alone is no implementation's receiver
     let kind = sigs.interner.shared_kind(receiver)?;
-    let mut matches = candidates.for_receiver(kind).filter_map(|i| {
+    let mut matches = candidates.matching(kind).filter_map(|i| {
         let imp = &impls[i.0 as usize];
         let same_head = || {
             let Some(owner) = own.map(|id| &impls[id.0 as usize]) else {
