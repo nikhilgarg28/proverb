@@ -525,39 +525,47 @@ fn measured_imports(
     proverb_resolve::resolve_organized(sources, parsed, organization, edges, threads)
 }
 
-/// One measurement of name resolution on the organized package in `dir`,
-/// with the standard library. Reading and parsing are not measured.
+/// Resolve the organized package in `dir` with the built-in crates, and say
+/// how many seconds that took. Reading and parsing are not measured.
+fn resolve_imports(
+    dir: &Path,
+    threads: usize,
+) -> std::io::Result<(f64, proverb_resolve::Resolved)> {
+    let own = proverb_resolve::organization::read_crate(
+        dir,
+        &dir.join("src/lib.prvb"),
+        "imports",
+        &proverb_syntax::configuration::Configuration::default(),
+    )?;
+    let (mut sources, mut parsed, mut organization) = (vec![], vec![], vec![]);
+    for part in [
+        own,
+        proverb_resolve::organized_foundation(),
+        proverb_resolve::organized_standard(proverb_target::Target::host()),
+    ] {
+        sources.push(part.source);
+        parsed.extend(part.parsed);
+        organization.extend(part.modules.into_iter().map(Some));
+    }
+    let t = Instant::now();
+    let resolved = measured_imports(sources, parsed, organization, threads);
+    Ok((t.elapsed().as_secs_f64(), resolved))
+}
+
+/// One measurement of name resolution on the organized package in `dir`.
 fn one_imports(dir: &Path, threads: usize, runs: usize) -> bool {
-    let cfg = proverb_syntax::configuration::Configuration::default();
-    let read = || {
-        let own = proverb_resolve::organization::read_crate(
-            dir,
-            &dir.join("src/lib.prvb"),
-            "imports",
-            &cfg,
-        )?;
-        let std = proverb_resolve::organized_standard(proverb_target::Target::host());
-        let sources = vec![own.source, std.source];
-        let mut parsed = own.parsed;
-        parsed.extend(std.parsed);
-        let mut organization: Vec<_> = own.modules.into_iter().map(Some).collect();
-        organization.extend(std.modules.into_iter().map(Some));
-        Ok::<_, std::io::Error>((sources, parsed, organization))
-    };
     let started = Instant::now();
     let mut best = f64::MAX;
     let mut errors = 0;
     for _ in 0..runs {
-        let (sources, parsed, organization) = match read() {
-            Ok(input) => input,
+        let (seconds, resolved) = match resolve_imports(dir, threads) {
+            Ok(done) => done,
             Err(e) => {
                 eprintln!("error: {}: {e}", dir.display());
                 return false;
             }
         };
-        let t = Instant::now();
-        let resolved = measured_imports(sources, parsed, organization, threads);
-        best = best.min(t.elapsed().as_secs_f64());
+        best = best.min(seconds);
         errors = resolved.errors();
         if started.elapsed().as_secs_f64() > 1.0 {
             break;
@@ -1392,6 +1400,16 @@ mod tests {
         assert_eq!(source.files.len(), count);
         let resolved = proverb_resolve::resolve(vec![source]);
         assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn import_programs_resolve_with_the_built_in_crates() {
+        let dir = std::env::temp_dir().join(format!("proverb-import-bench-{}", std::process::id()));
+        for named in [false, true] {
+            let (_, resolved) = resolve_imports(&imports_package(&dir, named), 2).unwrap();
+            assert_eq!(resolved.errors(), 0, "{}", resolved.render());
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 
