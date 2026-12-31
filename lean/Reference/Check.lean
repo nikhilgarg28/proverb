@@ -68,6 +68,9 @@ structure BSt where
   resultModes : Std.HashMap Nat Mode := {}
   /-- Literal and negation checks wait for all uses to fix inferred types. -/
   literals : Array (Nat × Ty × Nat × Bool) := #[]
+  /-- the arrays `[e; N]` whose element is copied, each with its element's
+  type and its length (`types.array.repeat`) -/
+  repeats : Array (Nat × Ty × Ty) := #[]
   /-- Each runtime comparison: its key, the comparison or chain it is a
   link of, the operands' type and whether it is an equality. -/
   comparisons : Array (Nat × Nat × Ty × Bool) := #[]
@@ -1427,6 +1430,21 @@ def variantOf (f : SFile) (p : Nat) : B (Option (String × Nat)) := do
   match ← nameOf tok with
   | .variant key v => return some (key, v)
   | _ => return none
+
+/-- Whether an expression is written as a variant that has no fields, which
+`[e; N]` makes new for each element (`types.array.repeat`). -/
+partial def fieldlessVariant (n : Nat) : B Bool := do
+  let f := (← read).w.files[(← read).fi]!.src
+  match f.kind n with
+  | "ParenExpr" | "CallExpr" =>
+    let some e := (f.nodes n)[0]? | return false
+    fieldlessVariant e
+  | "PathExpr" =>
+    let some last := (pathToks f n).back? | return false
+    let .variant key v ← nameOf last | return false
+    let some a := (← read).w.adts[key]? | return false
+    return (a.variants[v]?).any (·.2.isEmpty)
+  | _ => return false
 
 def literalId (text : String) : B Nat := do
   let lits := (← get).patternLiterals
@@ -2823,7 +2841,10 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     -- what is not a `usize` was reported with the expression
     for (code,pos) in countError (← read).w (← read).fi length (some (← scope)) do
       if code == "P0207" && f.kind length != "Lit" then report code pos
-    let t := Ty.array elem (constArg (← read).w (← scope) length)
+    let count := constArg (← read).w (← scope) length
+    if !(← fieldlessVariant parts[0]!) then
+      modify fun s => { s with repeats := s.repeats.push (n, elem, count) }
+    let t := Ty.array elem count
     expect n t exp
     return t
   | "IfExpr" => ifExpr n exp res
@@ -7830,6 +7851,11 @@ def finishChecks (w : World) (tb : Founded.Tables) (s : FnSig) (sc : TyScope) : 
   for (n, t) in (← get).negations do
     if let some name := literalInt (← zonk t) then
       if !signed name then report "P0206" n
+  -- `[e; N]` copies its element, unless there is one (`types.array.repeat`)
+  for (n, elem, count) in (← get).repeats do
+    if (← shallow count) matches .number 1 then continue
+    if (← shallow elem) matches .error | .unknown | .var _ then continue
+    if !(← copyTy elem) then report "P0225" n
   for (n, t, magnitude, negative) in (← get).literals do
     if let some name := literalInt (← zonk t) then
       -- The unsigned-minus error already explains this invalid operand.
