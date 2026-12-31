@@ -1648,6 +1648,7 @@ impl<'p> Fx<'_, 'p> {
         let mut operands = (args.into_iter().take(first))
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("an atomic step on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?
@@ -1801,6 +1802,7 @@ impl<'p> Fx<'_, 'p> {
             .into_iter()
             .map(|a| match a {
                 Arg::Value(o) => Ok(o),
+                Arg::Moved(p) => Ok(Operand::Read(p)),
                 _ => Err(unsupported("a primitive operation on a borrowed place")),
             })
             .collect::<Result<Vec<_>>>()?;
@@ -2615,6 +2617,7 @@ impl<'p> Fx<'_, 'p> {
         ) {
             match args.first() {
                 Some(Arg::Value(p)) => Value::Use(p.clone()),
+                Some(Arg::Moved(p)) => Value::Use(Operand::Read(p.clone())),
                 _ => return Err(unsupported("via without its pointer")),
             }
         } else {
