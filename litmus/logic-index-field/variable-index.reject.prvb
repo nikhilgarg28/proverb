@@ -1,0 +1,13 @@
+//~ question: Is what is known of a field of the element at `i` refused for the element at `j`?
+//~ spec: logic.capture, logic.index.list, logic.matches
+
+use std::heap::Slot;
+
+struct Pair { x: Slot<u32>, y: Slot<u64> }
+
+fn f(a: [Pair; 2], i: usize, j: usize) -> u32
+    needs(@(i < 2), @(j < 2), @(matches!(a[i].x, Slot::Init(_))))
+{
+    let _g: @(matches!(a[j].x, Slot::Init(_))) = _; //~ error[P0312]: no fact in scope proves what this needs
+    0
+}

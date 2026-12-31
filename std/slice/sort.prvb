@@ -1630,7 +1630,7 @@ fn only_child<T: ?Discard + ?Send + Model + Ord>(s: &[T], j: usize, end: usize) 
             a,
             a,
             <ModelOf<T> as TotalOrder>::le_refl(T::model(read_at(xs, l, a))),
-            |_bad, _r| _,
+            |_bad, _r| unreachable(_),
         );
     l
 }

@@ -302,6 +302,7 @@ pub enum Cause {
     SealedOpen,
     OverlappingResults,
     HeldResult,
+    HeldPayload,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),
@@ -312,6 +313,8 @@ pub enum Cause {
     /// Function pointer types that differ only in the proofs that a call
     /// takes and gives.
     PointerProofs,
+    /// A proof named after a form with branches that they do not give alike.
+    BranchProofs,
     /// An erased function that can reach a cycle, possibly indirectly.
     ErasedCycle(String),
     FieldIndex(Box<FieldIndex>),

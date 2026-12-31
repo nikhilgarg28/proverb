@@ -311,7 +311,7 @@ fn same_runtime_header(
             let (t::DeclKind::Fn(f), t::DeclKind::Fn(g)) = (kind, &b.kind) else {
                 return false;
             };
-            let t::FnDecl { body, locals, unwritten: _, passed_on: _, $($param),+ } = f;
+            let t::FnDecl { body, locals, opaque: _, unwritten: _, passed_on: _, $($param),+ } = f;
             !f.attrs.erased
                 && body.is_some() == g.body.is_some()
                 $(&& $field == &b.$field)+
@@ -510,11 +510,16 @@ const AHEAD: usize = 1 << 16;
 pub(super) type Rest<'a, S> = &'a mut dyn FnMut(&mut Store, &mut S) -> R<()>;
 
 /// Schedule only missing inputs. The same ordered reducer sees fresh and
-/// retained declarations in source order, including the first error.
+/// retained declarations in the order of `decls`.
+///
+/// The error reported is the first in the order of the source, types first.
+/// A session keeps `decls` in an order of its own, where one that an edit
+/// added again is at the end, so after a failure the declarations that are
+/// written before the failing one but come after it are elaborated too.
 ///
 /// Nothing logical depends on a function, so in a program without a last
 /// revision `sink` first gets all other declarations. Then `body` runs while
-/// workers elaborate the functions, which it gets from its `Rest`, in source
+/// workers elaborate the functions, which it gets from its `Rest`, in that
 /// order too. An error of any declaration goes before one of the body.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn deliver<S, T>(
@@ -683,6 +688,29 @@ pub(super) fn deliver<S, T>(
             };
             lower(&shared, env, decls[i].borrow(), bindings, tracking)
         };
+        // `error` is that of `at`, the first in `decls` to fail: give the
+        // first in the source
+        macro_rules! first_written {
+            ($error:expr, $at:expr) => {{
+                let written = |i: usize| {
+                    let d = decls[i].borrow();
+                    (matches!(d.kind, t::DeclKind::Fn(_)), d.file, d.node.0)
+                };
+                let at = written($at);
+                let mut before: Vec<usize> = (missing.iter().chain(&late).copied())
+                    .filter(|&i| i > $at && written(i) < at)
+                    .collect();
+                before.sort_unstable_by_key(|&i| written(i));
+                proverb_work::ordered(
+                    before.len(),
+                    threads,
+                    |k| lower(before[k]),
+                    |k, result| settle(st, sink, before[k], Some(result?)),
+                )
+                .err()
+                .unwrap_or($error)
+            }};
+        }
         let mut at = 0;
         let first = proverb_work::ordered(
             missing.len(),
@@ -693,6 +721,7 @@ pub(super) fn deliver<S, T>(
                 settle(st, sink, at, Some(result?))?;
                 if retained {
                     for i in at + 1..missing.get(j + 1).copied().unwrap_or(decls.len()) {
+                        at = i;
                         settle(st, sink, i, None)?;
                     }
                 }
@@ -702,15 +731,23 @@ pub(super) fn deliver<S, T>(
         if let Err(error) = first {
             // a function before it can have an error too
             let before = late.partition_point(|&i| i < at);
-            proverb_work::ordered(
+            let mut earlier = at;
+            let found = proverb_work::ordered(
                 before,
                 threads,
                 |j| lower(late[j]),
-                |j, result| settle(st, sink, late[j], Some(result?)),
-            )?;
-            return Err(error);
+                |j, result| {
+                    earlier = late[j];
+                    settle(st, sink, late[j], Some(result?))
+                },
+            );
+            return Err(match found {
+                Err(error) => first_written!(error, earlier),
+                Ok(()) => first_written!(error, at),
+            });
         }
-        made = Some(proverb_work::beside(
+        let mut failed = None;
+        let out = proverb_work::beside(
             late.len(),
             threads,
             AHEAD,
@@ -719,14 +756,19 @@ pub(super) fn deliver<S, T>(
                 let mut results = Some(results);
                 let mut rest = |st: &mut Store, sink: &mut S| {
                     for (j, result) in results.take().into_iter().flatten() {
-                        settle(st, sink, late[j], Some(result?))?;
+                        let settled = result.and_then(|r| settle(st, sink, late[j], Some(r)));
+                        settled.inspect_err(|_| failed = Some(late[j]))?;
                     }
                     Ok(())
                 };
                 let made = (body.take().unwrap())(st, sink, &mut rest);
                 rest(st, sink).map(|()| made)
             },
-        )?);
+        );
+        made = Some(match (out, failed) {
+            (Err(error), Some(at)) | (Ok(Err(error)), Some(at)) => Err(first_written!(error, at)),
+            (out, _) => out?,
+        });
     }
     let made = made.unwrap_or_else(|| (body.take().unwrap())(st, sink, &mut |_, _| Ok(())));
     if let Some(cache) = cache {
@@ -827,24 +869,35 @@ mod tests {
             .map(|d| matches!(d.kind, t::DeclKind::Fn(_)))
             .collect();
         let failed = |what: &'static str| super::super::unsupported::<()>(t::NodeId(0), what);
+        // the same declarations as a session can keep them after edits
+        let reversed: Vec<_> = decls.iter().rev().cloned().collect();
         // which declarations fail, and whether the body does
-        for (bad, threads) in (0..32).flat_map(|bad| [(bad, 1), (bad, 3)]) {
+        for (bad, threads, back) in (0..32).flat_map(|bad| {
+            [
+                (bad, 1, false),
+                (bad, 3, false),
+                (bad, 1, true),
+                (bad, 3, true),
+            ]
+        }) {
+            let decls = if back { &reversed } else { &decls };
+            let at = |i: usize| if back { 3 - i } else { i };
             let mut st = c::new_store();
-            let env = Env::of(&mut st, 64, &decls);
+            let env = Env::of(&mut st, 64, decls);
             let mut seen = vec![];
             let got = deliver(
                 &mut st,
                 &mut seen,
                 &env,
-                &decls,
+                decls,
                 threads,
                 None,
                 None,
                 |seen: &mut Vec<usize>, i, _| {
-                    seen.push(i);
-                    match bad >> i & 1 {
+                    seen.push(at(i));
+                    match bad >> at(i) & 1 {
                         0 => Ok(()),
-                        _ => failed(["0", "1", "2", "3"][i]),
+                        _ => failed(["0", "1", "2", "3"][at(i)]),
                     }
                 },
                 |st, seen, rest| {

@@ -4,7 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use proverb_codegen::native_layout::most_elements;
-use proverb_codegen::{Binding, Result};
+use proverb_codegen::{Binding, Result, wait};
 use proverb_erase::*;
 use std::collections::{HashMap, HashSet};
 
@@ -1424,6 +1424,24 @@ impl Lower<'_, '_> {
             self.store(to, Value { ty, value });
         }
     }
+    /// Sleep at an address while it holds `old`, or wake those that do.
+    fn wait(&mut self, step: wait::Step, at: &Operand, old: Option<&Operand>) {
+        let at = self.operand(at).value;
+        let old = old.map(|old| {
+            let old = self.operand(old).value;
+            self.b.ins().uextend(types::I64, old)
+        });
+        let call = wait::call(self.shared.convention, step);
+        let args: Vec<_> = (call.args.iter())
+            .map(|arg| match arg {
+                wait::Arg::At => at,
+                wait::Arg::Old => old.expect("a wait names the value"),
+                wait::Arg::Number(n) => self.b.ins().iconst(types::I64, i64::from(*n)),
+            })
+            .collect();
+        let shared = self.shared;
+        self.raw_call(&shared.waits[call.function], &args);
+    }
     /// Return whether control can reach the following statement.
     fn stmt(&mut self, id: StmtId) -> Result<bool> {
         match &self.f.statements[id.0] {
@@ -1432,6 +1450,8 @@ impl Lower<'_, '_> {
                 let p = self.operand(o).value;
                 self.raw_call(free, &[p]);
             }
+            Stmt::Wait(at, old) => self.wait(wait::Step::Wait, at, Some(old)),
+            Stmt::Wake { at, all } => self.wait(wait::Step::Wake { all: *all }, at, None),
             Stmt::SlotRelease(mark) => {
                 let mark = self.operand(mark).value;
                 let state = self.slot_stack();

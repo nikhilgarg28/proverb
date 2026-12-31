@@ -117,6 +117,39 @@ pub struct Inst {
     pub evidence: Vec<(Name, Vec<super::Ev>)>,
 }
 
+/// A proposition as a caller states it that knows some types by their bounds
+/// only ([`Kernel::public_tm`]).
+pub struct PublicTm {
+    pub prop: Tm,
+    /// The variables in it that stand for evidence: the name, the evidence
+    /// and the type that the caller knows.
+    pub evidence: Vec<(String, Tm, Tm)>,
+}
+
+/// What the names of [`PublicTm::evidence`] begin with.
+pub const EVIDENCE: &str = "$evidence.";
+
+/// The same evidence known at the same type has one name.
+fn evidence_name(value: Tm, ty: Tm) -> String {
+    format!("{EVIDENCE}{}.{}", value.0.0, ty.0.0)
+}
+
+impl Inst {
+    /// This instantiation of a trait's own parameters, followed by that of a
+    /// member's.
+    pub(super) fn then(&self, own: &Inst) -> Inst {
+        fn both<T: Clone>(a: &[T], b: &[T]) -> Vec<T> {
+            [a, b].concat()
+        }
+        Inst {
+            types: both(&self.types, &own.types),
+            terms: both(&self.terms, &own.terms),
+            params: both(&self.params, &own.params),
+            evidence: both(&self.evidence, &own.evidence),
+        }
+    }
+}
+
 /// The evidence a call gives each type parameter's bounds, in order: the
 /// bounds of the parameters in declaration order take `es` in turn
 /// (`Context.evidenceFor`).
@@ -1370,9 +1403,7 @@ impl Ty {
                     .map(|(bounds, b)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| {
-                                (*i, args.iter().map(|u| u.map_free(st, d, f)).collect())
-                            })
+                            .map(|b| b.map(|u| u.map_free(st, d, f)))
                             .collect();
                         (bounds, *b)
                     })
@@ -1488,10 +1519,7 @@ impl Ty {
                 binders: binders
                     .iter()
                     .map(|(bounds, d)| {
-                        let bounds = bounds
-                            .iter()
-                            .map(|(i, args)| (*i, all(st, args, f).into()))
-                            .collect();
+                        let bounds = bounds.iter().map(|b| b.map(|t| t.map_ev(st, f))).collect();
                         (bounds, *d)
                     })
                     .collect(),
@@ -1578,7 +1606,7 @@ impl Ty {
                 binders: binders
                     .iter()
                     .map(|(bounds, d)| {
-                        let bounds = bounds.iter().map(|(i, args)| (*i, all(args).into()));
+                        let bounds = bounds.iter().map(|b| b.map(|t| t.subst_types(types)));
                         (bounds.collect(), *d)
                     })
                     .collect(),
@@ -1692,7 +1720,7 @@ impl Ty {
                     .map(|(bounds, d)| {
                         let bounds = bounds
                             .iter()
-                            .map(|(i, args)| (*i, all(st, args).into()))
+                            .map(|b| b.map(|t| t.subst(st, types, s)))
                             .collect();
                         (bounds, *d)
                     })
@@ -3751,7 +3779,7 @@ impl<'p> Impls<'p, '_> {
     /// The bounds a bound `b` on the receiver `t` brings: `b` and,
     /// transitively, each supertrait at its arguments, with `Self` the
     /// receiver and the trait's parameters `b`'s arguments, breadth first
-    /// (`Kernel.Program.closureAt`).
+    /// (`Kernel.Program.closureAt`). Requires an acyclic supertrait graph.
     pub fn closure_at(&self, st: &mut Store, t: &Ty, b: &Bound) -> Vec<Bound> {
         let mut seen: Vec<Bound> = vec![];
         let mut todo = std::collections::VecDeque::from([b.clone()]);
@@ -3841,16 +3869,21 @@ impl<'p> Impls<'p, '_> {
         seen
     }
 
-    /// The traits a bound on `i` brings, by name
-    /// (`Kernel.Program.boundClosure`).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        let me = Ty::Param {
-            name: "Self".into(),
-        };
-        self.closure_at(st, &me, &Bound::new(i))
-            .into_iter()
-            .map(|b| b.r#trait)
-            .collect()
+    /// The traits a bound on `i` brings, once per name regardless of arguments.
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        let mut names = vec![Name::new(i)];
+        let mut next = 0;
+        while next < names.len() {
+            if let Some(tr) = declared(&self.program.traits, &names[next]) {
+                for s in &tr.supers {
+                    if !names.contains(&s.r#trait) {
+                        names.push(s.r#trait);
+                    }
+                }
+            }
+            next += 1;
+        }
+        names
     }
 
     /// Direct bounds first, then inherited applications (`Kernel.boundSlots`).
@@ -5309,9 +5342,14 @@ impl<'p> Admission<'p> {
     /// Admit an inductive type that waited, once the definitions it names
     /// are admitted (`core.syntax.decls`).
     pub fn admit_inductive(&mut self, st: &mut Store, i: Inductive) -> Result<(), Unadmitted> {
+        self.admit_group(st, vec![i])
+    }
+
+    /// The same for types that are declared together (RFC 0127).
+    pub fn admit_group(&mut self, st: &mut Store, types: Vec<Inductive>) -> Result<(), Unadmitted> {
         self.0.kept.take();
         self.0
-            .with_env(st, |env| env.admit_inductive(i))
+            .with_env(st, |env| env.admit_group(types))
             .map_err(Unadmitted::inductive)
     }
 
@@ -5763,8 +5801,8 @@ impl<'p> Kernel<'p> {
     }
 
     /// The traits a bound on `i` brings ([`Impls::bound_closure`]).
-    pub fn bound_closure(&self, st: &mut Store, i: &str) -> Vec<Name> {
-        self.impls().bound_closure(st, i)
+    pub fn bound_closure(&self, i: &str) -> Vec<Name> {
+        self.impls().bound_closure(i)
     }
 
     /// [`Impls::norm_ty`].
@@ -5954,6 +5992,40 @@ impl<'p> Kernel<'p> {
         let lead = lead(st, t);
         let evs = evidence_for(&lead, evidence);
         Some(self.subst_sig(st, &types, &lead, sig, &given, &evs))
+    }
+
+    /// The declaration that [`Kernel::member_sig`] instantiates for a call of
+    /// a trait member, and the instantiation of `Self`, the trait's
+    /// parameters and its indices there.
+    pub fn member_decl(
+        &self,
+        st: &mut Store,
+        f: &Callee,
+        evidence: &[super::Ev],
+    ) -> Option<(super::FnSig, Inst)> {
+        let Callee::Member {
+            r#trait,
+            args,
+            m,
+            indices,
+        } = f
+        else {
+            return None;
+        };
+        let t = declared(&self.program.traits, r#trait)?;
+        let sig = lookup(&t.members, m.as_str())?.clone().called();
+        let names = std::iter::once(Name::new("Self")).chain(t.params.iter().cloned());
+        let types = names
+            .zip(args.iter().map(|a| self.norm_ty(st, a)))
+            .collect();
+        let params = lead(st, t);
+        let inst = Inst {
+            types,
+            terms: index_names(&t.indices, indices),
+            evidence: evidence_for(&params, evidence),
+            params,
+        };
+        Some((sig, inst))
     }
 
     /// A trait member call's receiver and trait arguments meet the bounds
@@ -6776,6 +6848,7 @@ impl<'p> Kernel<'p> {
             params,
             is_struct,
             variants,
+            group: vec![],
             recursive: false,
         })
     }
@@ -8254,12 +8327,26 @@ impl<'p> Kernel<'p> {
 
     /// `t` with its head reduced by beta, let, iota and primitive steps,
     /// unfolding no named definition; `None` when the kernel does not
-    /// represent it or it is already in that form. A proof-search
+    /// represent it or it is already in that form. Case analysis on a known
+    /// variant is its arm also where it is a definition
+    /// ([`super::snaps::Eliminator`]). A proof-search
     /// convenience: a proof of the result is checked against `t`.
     pub fn reduce_head(&self, st: &mut Store, l: &[(String, LogicalTy)], t: &Tm) -> Option<Tm> {
         self.under(st, l, |scope, ids, env| {
             let lowered = interned(ids, env, scope, *t)?;
-            let w = env.whnf_opaque_id_here(lowered)?;
+            let mut w = env.whnf_opaque_id_here(lowered)?;
+            while let Some(head) = env.head_constant(w)
+                && let Some((ty, by)) = super::snaps::Eliminator::read(&head)
+                && by.defined()
+            {
+                let arm = env.whnf_unfolding_id_here(w, &head)?;
+                // on no known variant, its recursor is left
+                let left = format!("{ty}.rec");
+                if env.head_constant(arm).is_some_and(|h| h == left) {
+                    break;
+                }
+                w = arm;
+            }
             Ok((w != lowered).then(|| written(env, scope, w)))
         })
         .ok()?
@@ -8567,13 +8654,71 @@ impl<'p> Kernel<'p> {
     }
 
     pub fn subst_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Tm {
-        let asked = |st: &Store| {
+        let terms = self.terms_of_tm(st, s, t);
+        t.subst(st, &terms)
+    }
+
+    fn terms_of_tm(&self, st: &mut Store, s: &Inst, t: &Tm) -> Vec<(String, Tm)> {
+        self.terms_of(st, s, |st| {
             Asked::by(|note| {
                 t.any_var(st, note);
             })
-        };
-        let terms = self.terms_of(st, s, asked);
-        t.subst(st, &terms)
+        })
+    }
+
+    /// The proposition `t` under `s`, as a caller states it that knows the
+    /// variables of `given` only by those terms, at the levels that `s` has.
+    /// Evidence for a bound on one of them is known by its type alone, so a
+    /// variable stands for it ([`PublicTm::evidence`]).
+    pub fn public_tm(
+        &self,
+        st: &mut Store,
+        s: &Inst,
+        t: &Tm,
+        given: &[(String, Tm)],
+    ) -> Option<PublicTm> {
+        let concrete = self.terms_of_tm(st, s, t);
+        let levels = self.argument_levels(st, &s.params, &concrete);
+        let mut terms = concrete.clone();
+        for (x, v) in &mut terms {
+            if let Some((_, u)) = given.iter().find(|(n, _)| n == x) {
+                *v = *u;
+            }
+        }
+        let mut evidence = vec![];
+        let (scope, _) = self.scoped(s.params.clone()).scope_with_levels(st);
+        for (x, ty) in scope.iter() {
+            let LogicalTy::Ty { r#type } = ty else {
+                continue;
+            };
+            let Some(at) = terms.iter().position(|(n, _)| n == x) else {
+                continue;
+            };
+            if given.iter().any(|(n, _)| n == x) {
+                continue;
+            }
+            // `terms` has what `t` mentions, and the type can mention more
+            let mut all = self.terms_of_tm(st, s, r#type);
+            let ty = super::levels::instantiate(st, *r#type, &levels)?;
+            let was = ty.subst(st, &all);
+            for (n, v) in &mut all {
+                if let Some((_, u)) = given.iter().chain(&terms).find(|(m, _)| m == n) {
+                    *v = *u;
+                }
+            }
+            let is = ty.subst(st, &all);
+            if is != was {
+                let value = terms[at].1;
+                let name = evidence_name(value, is);
+                terms[at].1 = super::terms::mk::var(st, &name);
+                evidence.push((name, value, is));
+            }
+        }
+        let t = super::levels::instantiate(st, *t, &levels)?;
+        Some(PublicTm {
+            prop: t.subst(st, &terms),
+            evidence,
+        })
     }
 
     /// A bound under an instantiation: its arguments and its logical
@@ -10350,6 +10495,7 @@ mod graph_tests {
         // `name`, made from one value of `field`
         let holder = |name: &str, field: Term, after: Option<&str>| Inductive {
             level_params: 0,
+            group: vec![],
             name: name.into(),
             params: 0,
             r#type: Term::Sort { level: 1.into() }.into(),

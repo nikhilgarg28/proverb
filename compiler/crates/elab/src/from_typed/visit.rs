@@ -12,6 +12,8 @@ pub(super) trait Visit<'a> {
 
     fn call(&mut self, callee: &'a t::Callee);
 
+    fn local(&mut self, _x: t::LocalId) {}
+
     /// A form this walk does not enter: one of running code, or one a
     /// logical term rarely has.
     fn unread(&mut self);
@@ -81,6 +83,7 @@ pub(super) trait Visit<'a> {
     fn pat(&mut self, p: &'a t::Pat) {
         self.ty(p.ty);
         match &p.kind {
+            t::PatKind::Any { sub, .. } => self.pat(sub),
             t::PatKind::Bind { sub, .. } => sub.iter().for_each(|p| self.pat(p)),
             t::PatKind::Tuple(ps) | t::PatKind::Variant { fields: ps, .. } => {
                 ps.iter().for_each(|p| self.pat(p));
@@ -130,8 +133,16 @@ pub(super) trait Visit<'a> {
         self.at(e.node);
         self.ty(e.ty);
         match &e.kind {
+            K::AnyMk {
+                witnesses,
+                impls,
+                value,
+            } => {
+                self.tys(witnesses);
+                self.impls(impls);
+                self.expr(value);
+            }
             K::Lit(_)
-            | K::Local(_)
             | K::Static(_)
             | K::ConstParam(_)
             | K::Hole
@@ -139,6 +150,7 @@ pub(super) trait Visit<'a> {
             | K::Component { .. }
             | K::Final(_)
             | K::Abort => {}
+            K::Local(x) => self.local(*x),
             K::FnItem(callee) => self.call(callee),
             K::Call {
                 callee,

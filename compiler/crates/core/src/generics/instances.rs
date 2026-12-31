@@ -1184,6 +1184,23 @@ impl<'p> Follow<'p> {
         if let Some(&found) = self.kept.chosen.get(&key) {
             return found;
         }
+        // A `Discard` tuple meets `Drop` through the built-in implementation,
+        // as the type checker supplies it (`values.drop.discard`), not
+        // through the generated implementation for tuples.
+        if Some(i) == self.kept.drop_trait && head == Head::Tuple && self.discard(recv, scope, FUEL)
+        {
+            let c = self.kept.drop_of_discard.unwrap_or_else(|| {
+                let imp = Arc::new(self.drop_of_discard(i));
+                self.kept.implementations.push(Some(imp));
+                // built in, so it has no row in the program
+                self.kept.places.push(u32::MAX);
+                self.kept.implementations.len() as u32 - 1
+            });
+            self.kept.drop_of_discard = Some(c);
+            let found = self.applies(c, args, scope).map(|env| (c, env));
+            self.kept.chosen.insert(key, found);
+            return found;
+        }
         let candidates = self.kept.by_head.get(&(i, head)).cloned();
         let mut found = candidates
             .into_iter()
@@ -1343,15 +1360,19 @@ impl<'p> Follow<'p> {
         let form = self.kept.forms[&form].clone();
         let parts = self.kept.types.parts(n.parts).clone();
         let mut parts = parts.iter();
-        let mut bounds = |f: &mut Self, all: &[(Sym, usize)]| -> Vec<Bound> {
+        let mut bounds = |f: &mut Self, all: &[(Sym, usize, Vec<Sym>)]| -> Vec<Bound> {
             all.iter()
-                .map(|&(r#trait, len)| {
+                .map(|&(r#trait, len, ref names)| {
                     let args = parts.by_ref().take(len);
                     let args: Vec<Id> = args.map(|&t| f.kept.types.unbind(t, 0, by)).collect();
                     Bound {
                         r#trait,
                         args: f.kept.types.list(&args),
-                        fixed: Arc::new([]),
+                        fixed: names
+                            .iter()
+                            .zip(parts.by_ref())
+                            .map(|(&n, &t)| (n, f.kept.types.unbind(t, 0, by)))
+                            .collect(),
                     }
                 })
                 .collect()

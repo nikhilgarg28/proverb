@@ -10,6 +10,7 @@ pub mod native_layout;
 pub use entry::{CheckedMain, Entry, validate_entry_roots};
 mod unit;
 mod verify;
+pub mod wait;
 use proverb_erase::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};

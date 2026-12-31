@@ -348,7 +348,20 @@ impl Target {
         let program = &mut input.program;
         let mut bodies = program.bodies.len() + program.erased_fns.len();
         let threads = pipeline::projection_threads(options.threads, loaded.restored_declarations);
-        let reference = crate::build::proof_reference(source, options, timings, st, program);
+        // A session keeps functions in an order of its own.
+        let places = std::sync::OnceLock::new();
+        let written = |name: &str| {
+            let places = places.get_or_init(|| {
+                let places = source.origins.iter();
+                places
+                    .map(|o| (o.name.as_str(), (o.file, o.decl.0)))
+                    .collect::<std::collections::HashMap<_, _>>()
+            });
+            places.get(name).copied()
+        };
+        let written: proverb_core::chapter13::check::Written<'_> = &written;
+        let reference =
+            crate::build::proof_reference(source, options, timings, st, program, Some(written));
         let live = self.live.get_or_insert_with(|| Admission {
             session: LiveSession::with_search(FactSearch, self.library.kernel.as_deref())
                 .with_passes(options.passes()),
@@ -356,7 +369,7 @@ impl Target {
         });
         live.session.start_from(input.logic.take());
         let result = timings.measure("chapter13-check", || {
-            live.session.check_and_fill(st, program, threads)
+            (live.session).check_and_fill_written(st, program, threads, Some(written))
         });
         loaded.settle_growth(timings, options.json)?;
         crate::build::compare_proofs(

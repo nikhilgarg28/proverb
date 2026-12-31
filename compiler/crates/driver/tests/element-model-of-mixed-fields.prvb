@@ -1,0 +1,37 @@
+use foundation::logical::length;
+use std::logical::{Model, Nat, Snap};
+use std::ops::abort;
+use std::perm::Abort;
+use std::vec::Vec;
+
+// The model of `Slot` is made of its fields' models: `next` adds nothing to
+// what it holds, `key` has a model of its own.
+struct Key {
+    g: Nat,
+}
+
+impl Model for Key {
+    type M = Nat;
+    logic fn model(s: Snap<Self>) -> Nat {
+        s.g
+    }
+}
+
+struct Slot {
+    next: usize,
+    key: Key,
+}
+
+// The contract of `len` is instantiated at `Slot`, and linear arithmetic
+// uses its `length(model!(v))` as the one a goal states.
+fn slot(v: &Vec<Slot, Malloc>, i: usize) -> (j: usize) gives(@(j < length(model!(v))))
+    needs(&Abort)
+{
+    let n = v.len();
+    if i >= n {
+        abort();
+    }
+    i
+}
+
+fn main() {}
