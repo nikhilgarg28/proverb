@@ -1232,6 +1232,10 @@ impl Program {
     /// none in a struct declared with more than a pointer's alignment, which
     /// has bytes besides the pointer's.
     fn sole_pointer(&self, ty: TypeId) -> Option<(Vec<Proj>, TypeId)> {
+        // Trial of RFC 0217: what lies in a cell gives no spare values.
+        if self.shared_writes(ty) && std::env::var_os("TRIAL_SPARE").is_none() {
+            return None;
+        }
         let (path, pointer) = self.sole_payload(ty)?;
         let word = u64::from(self.pointer_bits() / 8);
         let mut t = ty;

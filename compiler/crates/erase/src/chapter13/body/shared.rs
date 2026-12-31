@@ -477,6 +477,13 @@ impl Fx<'_, '_> {
             Ty::Static { target } if matches!(**target, Ty::Slice { .. }) => None,
             Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::Static { .. } => Some(Operand::Bool(true)),
             Ty::Tuple { elems, .. } => self.sole_pointer(elems, |fx| fx.size(t))?,
+            // Trial of RFC 0217: what lies in a cell gives no spare values.
+            Ty::Named { name, .. }
+                if name.to_string() == "std::sync::cell::Unseen"
+                    && std::env::var_os("TRIAL_SPARE").is_none() =>
+            {
+                None
+            }
             Ty::Named { name, .. } if declared(&self.cx.p.structs, name).is_some() => {
                 let word = u64::from(self.cx.target.pointer_width.bits() / 8);
                 if self.cx.declared_align(t).is_some_and(|n| n > word) {
