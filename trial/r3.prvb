@@ -1,0 +1,4 @@
+use std::heap::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+fn gen<T>(s: &mut Slot<T>, x: T) needs(@(matches!(s, Slot::Init(_)))) { s = Slot::Init(x); }

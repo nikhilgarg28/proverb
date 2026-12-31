@@ -1,0 +1,5 @@
+use std::heap::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+fn pair<T: ?Discard>() -> (u32, [Slot<T>; 4]) { (1, [Slot::Uninit; 4]) }
+fn main() -> u32 { let p = pair<u32>(); p.0 }

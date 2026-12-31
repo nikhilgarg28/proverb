@@ -1,0 +1,6 @@
+use std::heap::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+enum Two { A, B }
+union Rev<T> { Full(T), Empty }
+fn end<T: ?Discard>(s: Rev<T>) needs(@(s === Rev::Empty)) {}

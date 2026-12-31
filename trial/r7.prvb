@@ -1,0 +1,4 @@
+use std::heap::Slot;
+struct Guard { n: u32 }
+impl Drop for Guard { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {} }
+fn big() -> [Slot<Guard>; 65536] { [Slot::Uninit; 65536] }
