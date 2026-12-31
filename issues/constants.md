@@ -198,5 +198,5 @@ normal case for const parameters.
 ### 2026-12-31, RFC 0220 is built
 
 The core, its model and the elaborator let a law name a value's model and a const parameter. Supertraits' laws are looked up by the arguments too, so
-`T: Paged<4> + Paged<8>` works. std has `Structural` for the integers, `char`, `bool`, `()` and tuples of up to 12 components, and its derive works for structs and enums. A type with a
-model written by hand gets P0261. `Structural` for arrays, slices and `str` waits until they have `Eq`.
+`T: Paged<4> + Paged<8>` works. std has `Structural` for the integers, `char`, `bool`, `()`, tuples of up to 12 components, arrays and slices, and its derive works for structs and enums. A type with a
+model written by hand gets P0261. `Structural` for `str` waits until it has `Eq`.

@@ -4610,8 +4610,8 @@ fn elaborate_with_reads(
     }
 }
 
-/// Whether a type parameter of the implementation `i` of `tr` for `carrier`
-/// is in no type that Core selects it by.
+/// Whether a type or const parameter of the implementation `i` of `tr` for
+/// `carrier` is in no type that Core selects it by.
 fn hides_a_parameter(
     tys: &Types<'_>,
     st: &mut Store,
@@ -4624,9 +4624,13 @@ fn hides_a_parameter(
         return Ok(false);
     }
     let mut shown = vec![];
-    c::kernel::ty_params_of(carrier, &mut shown);
+    let mut show = |t: &c::Ty| {
+        c::kernel::ty_params_of(t, &mut shown);
+        c::kernel::const_params_of(t, &mut shown);
+    };
+    show(carrier);
     for a in &tr.args {
-        c::kernel::ty_params_of(&tys.ty(st, node, *a)?, &mut shown);
+        show(&tys.ty(st, node, *a)?);
     }
     Ok(i.type_params
         .iter()

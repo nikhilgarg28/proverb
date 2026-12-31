@@ -1,0 +1,15 @@
+//~ question: May two arrays be compared with `==` in generic code, also when their elements are arrays?
+//~ spec: gen.std.equality
+
+fn same<T: PartialEq, const N: usize>(a: &[T; N], b: &[T; N]) -> (r: bool) gives(@(r <==> a == b)) {
+    a == b
+}
+
+fn check() -> bool {
+    let a = [[1u8, 2u8], [3u8, 4u8]];
+    let b = [[1u8, 2u8], [3u8, 5u8]];
+    let none: [u8; 0] = [];
+    same(&a, &a) && !same(&a, &b) && a != b && same(&none, &none)
+}
+
+//~ run: check() => true

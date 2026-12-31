@@ -1,0 +1,17 @@
+//~ question: Are arrays and slices `Structural` when their elements are?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+fn same<T: ?Discard + Structural>(a: &T, b: &T) -> bool { a == b }
+
+logic fn equal_is_same<T: Structural>(a: Snap<[T]>, b: Snap<[T]>, h: @(<[T] as Model>::model(a) == <[T] as Model>::model(b))) -> @(a === b) {
+    <[T] as Structural>::identical(a, b, h)
+}
+
+fn check() -> bool {
+    let a = [(1u8, 'x'), (2u8, 'y')];
+    let b = [(1u8, 'x'), (2u8, 'z')];
+    same(&a, &a) && !same(&a, &b)
+}
+
+//~ run: check() => true

@@ -1,0 +1,207 @@
+// Equality of slices and arrays (`gen.std.equality`): one length, and equal
+// elements from the first to the last.
+
+use foundation::cmp::{PartialEq, Eq, Structural};
+use foundation::logical::{
+    List,
+    ModelOf,
+    array_snapshots,
+    drop_length,
+    drop_list,
+    drop_zero,
+    empty_unequal,
+    equal_cons,
+    equal_empty,
+    equal_length,
+    equal_next,
+    length,
+    project,
+    project_length,
+    project_read,
+    read_at,
+    same_array,
+    same_slice,
+    snapshots,
+};
+
+// The model of a slice, as the list it is.
+open logic fn models<T: ?Discard + ?Send>(s: Snap<[T]>) -> List<ModelOf<T>> {
+    <[T] as Model>::model(s)
+}
+
+logic fn models_project<T: ?Discard + ?Send>(s: Snap<[T]>) -> @(
+    models<T>(s) === project(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x))
+) {
+    _
+}
+
+logic fn models_length<T: ?Discard + ?Send>(s: Snap<[T]>) -> @(
+    length(models<T>(s)) === length(snapshots<T>(s))
+) {
+    let seen = models_project<T>(s);
+    let kept = project_length(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x));
+    _
+}
+
+logic fn models_read<T: ?Discard + ?Send>(
+    s: Snap<[T]>,
+    i: Nat,
+    h: @(i < length(snapshots<T>(s))),
+    k: @(i < length(models<T>(s))),
+) -> @(read_at(models<T>(s), i, k) === <T as Model>::model(read_at(snapshots<T>(s), i, h))) {
+    project_read(snapshots<T>(s), |x: Snap<T>| <T as Model>::model(x), i)(h, k)
+}
+
+logic fn from_start<T: ?Discard + ?Send + PartialEq>(a: Snap<[T]>, b: Snap<[T]>) -> @(
+    drop_list(0, models<T>(a)) == drop_list(0, models<T>(b)) <==> models<T>(a) == models<T>(b)
+) {
+    let ea = drop_zero(models<T>(a));
+    let eb = drop_zero(models<T>(b));
+    _
+}
+
+impl<T: ?Discard + ?Send + PartialEq> PartialEq for [T] {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        let la: @(length(models<T>(snap!(self))) === self.len()) = models_length<T>(snap!(self));
+        let lb: @(length(models<T>(snap!(other))) === other.len()) = models_length<T>(snap!(other));
+        if self.len() != other.len() {
+            let no: @(!(models<T>(snap!(self)) == models<T>(snap!(other)))) =
+                |h| {
+                    let same = equal_length(models<T>(snap!(self)), models<T>(snap!(other)), h);
+                    _
+                };
+            return false;
+        }
+        let len: @(self.len() === other.len()) = _;
+        let mut i = 0usize;
+        let mut fits: @(i <= self.len()) = _;
+        // the slices are equal exactly when what is left of them is
+        let mut left: @(
+            drop_list(i, models<T>(snap!(self))) == drop_list(i, models<T>(snap!(other)))
+                <==> models<T>(snap!(self)) == models<T>(snap!(other))
+        ) =
+            from_start<T>(snap!(self), snap!(other));
+        while i < self.len() {
+            let ha: @(i < length(models<T>(snap!(self)))) = _;
+            let hb: @(i < length(models<T>(snap!(other)))) = _;
+            let next =
+                equal_next(models<T>(snap!(self)), models<T>(snap!(other)), model!(i), ha, hb);
+            let xa: @(read_at(models<T>(snap!(self)), i, ha) === self[i]) =
+                models_read<T>(snap!(self), model!(i), _, ha);
+            let xb: @(read_at(models<T>(snap!(other)), i, hb) === other[i]) =
+                models_read<T>(snap!(other), model!(i), _, hb);
+            if self[i] != other[i] {
+                let no: @(!(self[i] == other[i])) = _;
+                return false;
+            }
+            let yes: @(self[i] == other[i]) = _;
+            let after: @(
+                drop_list(i + 1, models<T>(snap!(self)))
+                    == drop_list(i + 1, models<T>(snap!(other)))
+                    <==> models<T>(snap!(self)) == models<T>(snap!(other))
+            ) = _;
+            i += 1;
+            fits = _;
+            left = after;
+        }
+        let fa: @(i <= length(models<T>(snap!(self)))) = _;
+        let fb: @(i <= length(models<T>(snap!(other)))) = _;
+        let da = drop_length(models<T>(snap!(self)), model!(i))(fa);
+        let db = drop_length(models<T>(snap!(other)), model!(i))(fb);
+        let za: @(length(drop_list(i, models<T>(snap!(self)))) === 0) = _;
+        let zb: @(length(drop_list(i, models<T>(snap!(other)))) === 0) = _;
+        let end =
+            equal_empty(
+                drop_list(i, models<T>(snap!(self))),
+                drop_list(i, models<T>(snap!(other))),
+                za,
+                zb,
+            );
+        true
+    }
+}
+
+impl<T: ?Discard + ?Send + Eq> Eq for [T] {}
+
+impl<T: ?Discard + ?Send + PartialEq, const N: usize> PartialEq for [T; N] {
+    fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {
+        self[..] == other[..]
+    }
+}
+
+impl<T: ?Discard + ?Send + Eq, const N: usize> Eq for [T; N] {}
+
+// Elements with equal models, one after the other, are the same elements.
+logic fn identical_elements<T: ?Discard + ?Send + Structural>(
+    a: List<Snap<T>>,
+    b: List<Snap<T>>,
+    h: @(
+        project(a, |x: Snap<T>| <T as Model>::model(x))
+            == project(b, |x: Snap<T>| <T as Model>::model(x))
+    ),
+) -> @(a === b) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(y, ys) => {
+                let no =
+                    empty_unequal(
+                        <T as Model>::model(y),
+                        project(ys, |x: Snap<T>| <T as Model>::model(x)),
+                    );
+                unreachable(_)
+            },
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => {
+                let no =
+                    empty_unequal(
+                        <T as Model>::model(x),
+                        project(xs, |x: Snap<T>| <T as Model>::model(x)),
+                    );
+                unreachable(_)
+            },
+            List::Cons(y, ys) => {
+                let parts =
+                    equal_cons(
+                        <T as Model>::model(x),
+                        project(xs, |x: Snap<T>| <T as Model>::model(x)),
+                        <T as Model>::model(y),
+                        project(ys, |x: Snap<T>| <T as Model>::model(x)),
+                    );
+                let first: @(<T as Model>::model(x) == <T as Model>::model(y)) = _;
+                let rest: @(
+                    project(xs, |x: Snap<T>| <T as Model>::model(x))
+                        == project(ys, |x: Snap<T>| <T as Model>::model(x))
+                ) = _;
+                let e = T::identical(x, y, first);
+                let r = identical_elements<T>(xs, ys, rest);
+                _
+            },
+        },
+    }
+}
+
+impl<T: ?Discard + ?Send + Structural> Structural for [T] {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        same_slice<T>(a, b, identical_elements<T>(snapshots<T>(a), snapshots<T>(b), h))
+    }
+}
+
+impl<T: ?Discard + ?Send + Structural, const N: usize> Structural for [T; N] {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        same_array<T, N>(
+            a,
+            b,
+            identical_elements<T>(array_snapshots<T, N>(a), array_snapshots<T, N>(b), h),
+        )
+    }
+}

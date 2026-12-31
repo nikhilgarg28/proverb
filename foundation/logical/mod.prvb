@@ -904,6 +904,117 @@ logic fn list_exact<T: ?Send + ExactEquiv>(a: List<T>, b: List<T>, h: @(list_equ
     }
 }
 
+// Equal lists, from the front: one length, equal first elements and equal
+// rests. The comparison of two slices walks them so.
+pub logic fn equal_length<T: ?Send + PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    h: @(a == b),
+) -> @(length(a) === length(b)) {
+    equal_length_of(a, b, h)
+}
+
+logic fn equal_length_of<T: ?Send + PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    h: @(list_equiv(a, b)),
+) -> @(length(a) === length(b)) {
+    match a {
+        List::Nil => match b {
+            List::Nil => _,
+            List::Cons(_, _) => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+        },
+        List::Cons(x, xs) => match b {
+            List::Nil => unreachable(prove!(_) by |g: Goal| g.search(names!(list_equiv))),
+            List::Cons(y, ys) => {
+                let both: @(x == y && list_equiv(xs, ys)) = prove!(_)
+                    by |g: Goal| g.learn(names!(list_equiv)).check();
+                let rest = prove!(list_equiv(xs, ys));
+                let same = equal_length_of(xs, ys, rest);
+                let la: @(length(List::Cons(x, xs)) === length(xs) + 1) = _;
+                let lb: @(length(List::Cons(y, ys)) === length(ys) + 1) = _;
+                _
+            },
+        },
+    }
+}
+
+pub logic fn equal_cons<T: ?Send + PartialEquiv + Copy>(x: T, xs: List<T>, y: T, ys: List<T>) -> @(
+    List::Cons(x, xs) == List::Cons(y, ys) <==> (x == y && xs == ys)
+) {
+    equal_cons_of(x, xs, y, ys)
+}
+
+logic fn equal_cons_of<T: ?Send + PartialEquiv + Copy>(x: T, xs: List<T>, y: T, ys: List<T>) -> @(
+    list_equiv(List::Cons(x, xs), List::Cons(y, ys)) <==> (x == y && list_equiv(xs, ys))
+) {
+    prove!(_) by |g: Goal| g.search(names!(list_equiv))
+}
+
+// What is left from an index is equal when the elements there are and what
+// is left after it is.
+pub logic fn equal_next<T: ?Send + PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    i: Nat,
+    ha: @(i < length(a)),
+    hb: @(i < length(b)),
+) -> @(
+    drop_list(i, a) == drop_list(i, b)
+        <==> (read_at(a, i, ha) == read_at(b, i, hb) && drop_list(i + 1, a) == drop_list(i + 1, b))
+) {
+    let ea: @(drop_list(i, a) === List::Cons(read_at(a, i, ha), drop_list(i + 1, a))) =
+        drop_next(a, i)(ha);
+    let eb: @(drop_list(i, b) === List::Cons(read_at(b, i, hb), drop_list(i + 1, b))) =
+        drop_next(b, i)(hb);
+    let c =
+        equal_cons(read_at(a, i, ha), drop_list(i + 1, a), read_at(b, i, hb), drop_list(i + 1, b));
+    _
+}
+
+// An empty list equals no other, on either side.
+pub logic fn empty_unequal<T: ?Send + PartialEquiv + Copy>(x: T, xs: List<T>) -> @(
+    !(List::Nil == List::Cons(x, xs)) && !(List::Cons(x, xs) == List::Nil)
+) {
+    empty_unequal_of(x, xs)
+}
+
+logic fn empty_unequal_of<T: ?Send + PartialEquiv + Copy>(x: T, xs: List<T>) -> @(
+    !list_equiv(List::Nil, List::Cons(x, xs)) && !list_equiv(List::Cons(x, xs), List::Nil)
+) {
+    prove!(_) by |g: Goal| g.search(names!(list_equiv))
+}
+
+pub logic fn equal_empty<T: ?Send + PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    ha: @(length(a) === 0),
+    hb: @(length(b) === 0),
+) -> @(a == b) {
+    equal_empty_of(a, b, ha, hb)
+}
+
+logic fn equal_empty_of<T: ?Send + PartialEquiv + Copy>(
+    a: List<T>,
+    b: List<T>,
+    ha: @(length(a) === 0),
+    hb: @(length(b) === 0),
+) -> @(list_equiv(a, b)) {
+    match a {
+        List::Nil => match b {
+            List::Nil => prove!(_) by |g: Goal| g.search(names!(list_equiv)),
+            List::Cons(y, ys) => {
+                let l: @(length(List::Cons(y, ys)) === length(ys) + 1) = _;
+                unreachable(_)
+            },
+        },
+        List::Cons(x, xs) => {
+            let l: @(length(List::Cons(x, xs)) === length(xs) + 1) = _;
+            unreachable(_)
+        },
+    }
+}
+
 // the number of elements
 #[attr(Lang { item: "list.len" })]
 pub logic fn len<T: ?Send + Logical + Copy>(l: List<T>) -> Nat {
@@ -1812,6 +1923,33 @@ pub logic fn modify<T: ?Send + Logical + Copy>(xs: List<T>, i: Nat, f: T -> T) -
 
 #[attr(Lang { item: "slice.snapshots" })]
 pub logic fn snapshots<T: ?Discard + ?Send>(s: Snap<[T]>) -> List<Snap<T>> {
+    ..
+}
+
+// Slices with the same elements are the same, and so are arrays: their
+// snapshots add only a proof about the length.
+#[attr(Lang { item: "slice.same" })]
+pub logic fn same_slice<T: ?Discard + ?Send>(
+    a: Snap<[T]>,
+    b: Snap<[T]>,
+    h: @(snapshots<T>(a) === snapshots<T>(b)),
+) -> @(a === b) {
+    ..
+}
+
+#[attr(Lang { item: "array.snapshots" })]
+pub logic fn array_snapshots<T: ?Discard + ?Send, const N: usize>(s: Snap<[T; N]>) -> List<
+    Snap<T>,
+> {
+    ..
+}
+
+#[attr(Lang { item: "array.same" })]
+pub logic fn same_array<T: ?Discard + ?Send, const N: usize>(
+    a: Snap<[T; N]>,
+    b: Snap<[T; N]>,
+    h: @(array_snapshots<T, N>(a) === array_snapshots<T, N>(b)),
+) -> @(a === b) {
     ..
 }
 
