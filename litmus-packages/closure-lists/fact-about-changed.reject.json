@@ -10,9 +10,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn twice(f: ||) { f(); f(); }\n\nfn pick(xs: &[u32; 4]) {\n    let mut i = 0usize;\n    twice([&xs, &mut i, @(i < 4)] || {\n        let x = xs[i];\n        i = 9;\n    });\n}\n// the second call reads past the end of `xs`\n"
   },
-  "unparsed": {
-    "app/main.prvb": "RFC 0123: a type as a capture entry is not parsed yet; this is paper source."
-  },
   "error": {
     "path": "app/main.prvb",
     "contains": "the closure can change `i`"

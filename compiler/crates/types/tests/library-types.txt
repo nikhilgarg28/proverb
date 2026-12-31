@@ -11015,10 +11015,13 @@ std/option.prvb:
   43:22 x: NoneResidual
   43:43 r: Option<T>
 std/perm.prvb:
-  31:13 a: Abort, held by `&`
-  31:23 b: Abort, held by `&`
-  45:13 a: Globals, held by `&`
-  45:23 b: Globals, held by `&`
+  32:64 value: T, held by `&`
+  36:72 value: T, held by `&mut`
+  40:59 value: T
+  45:13 a: Abort, held by `&`
+  45:23 b: Abort, held by `&`
+  59:13 a: Globals, held by `&`
+  59:23 b: Globals, held by `&`
 std/result.prvb:
   16:19 self: Result<T, E>, held by `&`
   16:29 r: bool

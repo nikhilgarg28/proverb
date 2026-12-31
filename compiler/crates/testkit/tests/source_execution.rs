@@ -984,6 +984,13 @@ fn types_that_contain_each_other_have_facts() {
     ));
 }
 
+/// A struct or enum that holds one with a record of typed memory is on the
+/// record's universe level itself (RFC 0159).
+#[test]
+fn records_inside_other_types_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
+}
+
 #[test]
 fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
