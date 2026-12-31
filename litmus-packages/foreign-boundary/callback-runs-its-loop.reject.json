@@ -14,8 +14,5 @@
   "error": {
     "path": "app/src/lib.prvb",
     "contains": "`l` is held by `&`, so `l` cannot be borrowed by `&mut`"
-  },
-  "unparsed": {
-    "app/src/lib.prvb": "`needs` in the type of an `extern fn` pointer awaits the parser"
   }
 }
