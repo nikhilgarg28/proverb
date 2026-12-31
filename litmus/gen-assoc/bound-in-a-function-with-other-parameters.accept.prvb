@@ -1,0 +1,22 @@
+//~ question: Does an associated type's bound hold where the function lists its parameters in another order than the trait?
+//~ spec: gen.assoc
+
+use foundation::logical::Nat;
+
+trait Ranked { fn rank(&self) -> u32; }
+
+struct Mark<n: Nat> { v: u32 }
+
+impl<n: Nat> Ranked for Mark<n> { fn rank(&self) -> u32 { self.v } }
+
+trait Family { type At<n: Nat>: Ranked; }
+
+struct Marks {}
+impl Family for Marks { type At<n: Nat> = Mark<n>; }
+
+fn show<n: Nat, F: Family>(x: &F::At<n>) -> u32 { x.rank() }
+
+fn main() -> u32 {
+    let a: Mark<5> = Mark { v: 7 };
+    show<5, Marks>(&a)
+}

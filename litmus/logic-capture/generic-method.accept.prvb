@@ -1,0 +1,11 @@
+//~ question: Does `snap!(x).m()` find a trait's method on a value of a type parameter?
+//~ spec: logic.method.lookup
+//~ rfc: 0218
+
+trait Weigh {
+    logic fn weigh(self: Snap<Self>) -> Nat;
+}
+
+fn keep<T: Weigh>(x: &T) needs(@(snap!(x).weigh() === 0)) {}
+
+fn main() {}
