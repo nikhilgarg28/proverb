@@ -1,6 +1,5 @@
 //~ question: How does generic code enter a scope that may need permissions?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;

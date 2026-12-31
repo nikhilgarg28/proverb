@@ -1,6 +1,5 @@
 //~ question: Can two scopes of one head borrow the same permission?
 //~ spec: ops.using.needs, gen.scope.tuple
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;

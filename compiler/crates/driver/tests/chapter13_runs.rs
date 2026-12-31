@@ -954,10 +954,11 @@ pub struct Table { rows: u32 }
 impl During for Table {
     type Key = Session;
     type Inside<s: Session> = u32;
-    type Body = (); type Needs = (); type NeedsMut = (); type Holds = ();
+    type Body = (); type Needs = (); type NeedsMut = (); type Holds = (); type Kept = ();
     logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }
-    fn enter<s: Session>(&self) -> (x: u32) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows)) { let _ = putchar(110i32); self.rows }
-    fn exit<s: Session>(&self) needs(Body, @(<Session as Period>::over(s)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
+    logic fn kept(t: ModelOf<Self>, v: ModelOf<()>) -> Prop { true }
+    fn enter<s: Session>(&self) -> (x: u32, kept: ()) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows), @true) { let _ = putchar(110i32); (self.rows, ()) }
+    fn exit<s: Session>(&self, kept: ()) needs(Body, @(<Session as Period>::over(s)), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
 }
 struct R { tag: i32 }
 impl Drop for R { type Needs = (); type NeedsMut = (); type Gives = ();
@@ -1003,10 +1004,11 @@ pub struct Table { rows: u32 }
 impl During for Table {
     type Key = Session;
     type Inside<s: Session> = u32;
-    type Body = (); type Needs = (); type NeedsMut = (); type Holds = ();
+    type Body = (); type Needs = (); type NeedsMut = (); type Holds = (); type Kept = ();
     logic fn entered<s: Session>(t: ModelOf<Self>, x: ModelOf<u32>) -> Prop { x === t.rows }
-    fn enter<s: Session>(&self) -> (x: u32) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows)) { let _ = putchar(110i32); self.rows }
-    fn exit<s: Session>(&self) needs(Body, @(<Session as Period>::over(s)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
+    logic fn kept(t: ModelOf<Self>, v: ModelOf<()>) -> Prop { true }
+    fn enter<s: Session>(&self) -> (x: u32, kept: ()) needs(&Open<s>, &Needs, &mut NeedsMut, &mut Holds) gives(Body, @(x === self.rows), @true) { let _ = putchar(110i32); (self.rows, ()) }
+    fn exit<s: Session>(&self, kept: ()) needs(Body, @(<Session as Period>::over(s)), @(Self::kept(self, kept)), &Needs, &mut NeedsMut, &mut Holds) { let _ = putchar(120i32); }
 }
 struct R { tag: i32 }
 impl Drop for R { type Needs = (); type NeedsMut = (); type Gives = ();

@@ -5660,7 +5660,7 @@ def Program.tupleScopeFn (P : Program) (g : String) : Option (FnSig KTm KTy × S
   -- held: each component gets its own part
   let lent (j : Nat) : List (Arg KTm KTy) :=
     (sig.params.drop (if m == "enter" then 1 else 2)).map fun (x, mode, _) =>
-      let p : Place KTm := .field (.loc x) (toString j)
+      let p : Place KTm KTy := .field (.loc x) (toString j)
       match mode with
       | .mut => .mut p
       | _ => .shr p

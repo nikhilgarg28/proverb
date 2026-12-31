@@ -1,6 +1,5 @@
 //~ question: Is what a block held there again after it, however it is left?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;

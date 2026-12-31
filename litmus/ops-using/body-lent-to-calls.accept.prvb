@@ -1,6 +1,5 @@
 //~ question: Can calls in the block borrow the `Body` of its scope?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::{Alive, Dead, During, Lifetime};
 use std::logical::ModelOf;

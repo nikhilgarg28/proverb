@@ -1,6 +1,5 @@
 //~ question: Can the body give away what leaving borrows?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;

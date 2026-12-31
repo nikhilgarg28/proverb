@@ -1,6 +1,5 @@
 //~ question: May the body use what entering and leaving borrow?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;

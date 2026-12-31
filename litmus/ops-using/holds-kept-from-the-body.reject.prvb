@@ -1,6 +1,5 @@
 //~ question: Can the body use what its block holds?
 //~ spec: ops.using.needs
-//~ rfc: 0150
 
 use std::lifetime::Scope;
 use std::logical::ModelOf;
