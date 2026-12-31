@@ -1,0 +1,4 @@
+note: left out Book::note: `'static` in a value
+note: left out fill: the type parameter `V`, which nothing here decides
+survey: 24 cross, 2 don't, 5 types
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":[]}

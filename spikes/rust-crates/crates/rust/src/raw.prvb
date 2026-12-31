@@ -1,0 +1,151 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+use std::perm::Abort;
+use std::perm::Heap;
+use std::perm::Globals;
+use crate::Rust;
+use std::ffi::c_void;
+use std::mem::Ptr;
+
+import c "shim.h" {
+    pub trusted "the same address and length"
+    fn str_view(p: Ptr<u8>, n: usize) -> &str;
+    pub trusted "the same address and length"
+    fn bytes_view(p: Ptr<u8>, n: usize) -> &[u8];
+    pub trusted "the address"
+    fn str_ptr(s: &str) -> Ptr<u8>;
+    pub trusted "the address"
+    fn bytes_ptr(s: &[u8]) -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_bytes() -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_value() -> Ptr<c_void>;
+    pub trusted "`crate::is_match` needs no more: it takes its lock with `try_lock` only"
+    fn rs1_is_match(re_0: Ptr<c_void>, text: &str) -> bool needs(&Abort, &Heap, &Globals);
+    pub trusted "`crate::owned`, as rustc describes it"
+    fn rs2_owned(text: &str) -> Ptr<c_void> needs(&Rust);
+    pub struct R3 { pub a0: bool, pub a1: Ptr<c_void>, pub a2: Ptr<c_void> }
+    pub trusted "`crate::parse`, as rustc describes it"
+    fn rs3_parse(text: &str) -> R3 needs(&Rust);
+    pub trusted "`crate::point`, as rustc describes it"
+    fn rs4_point(x_0: i64, y_0: i64) -> Ptr<c_void> needs(&Rust);
+    pub trusted "`crate::same`, as rustc describes it"
+    fn rs5_same(a: &str, b: &str) -> bool needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Counts(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<std::collections::HashMap<std::string::String, u32>>::new`, as rustc describes it"
+    fn rs6_new() -> Ptr<c_void> needs(&Rust);
+    pub trusted "`<std::collections::HashMap<std::string::String, u32>>::len`, as rustc describes it"
+    fn rs7_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub struct R8 { pub a0: bool, pub a1: u32 }
+    pub trusted "`<std::collections::HashMap<std::string::String, u32>>::get::<str>`, as rustc describes it"
+    fn rs8_get(me_0: Ptr<c_void>, k: &str) -> R8 needs(&Rust);
+    pub struct R9 { pub a0: bool, pub a1: u32 }
+    pub trusted "`<std::collections::HashMap<std::string::String, u32>>::insert`, as rustc describes it"
+    fn rs9_insert(me_0: Ptr<c_void>, k_0: Ptr<c_void>, v_0: u32) -> R9 needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Regex(x: Ptr<c_void>) needs(&Rust);
+    pub struct R10 { pub a0: bool, pub a1: Ptr<c_void>, pub a2: Ptr<c_void> }
+    pub trusted "`<regex::Regex>::new`, as rustc describes it"
+    fn rs10_new(re: &str) -> R10 needs(&Rust);
+    pub trusted "`<regex::Regex>::is_match`, as rustc describes it"
+    fn rs11_is_match(me_0: Ptr<c_void>, haystack: &str) -> bool needs(&Rust);
+    pub struct R12 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<regex::Regex>::find`, as rustc describes it"
+    fn rs12_find(me_0: Ptr<c_void>, haystack: &str) -> R12 needs(&Rust);
+    pub trusted "`<regex::Regex>::find_iter`, as rustc describes it"
+    fn rs13_find_iter(me_0: Ptr<c_void>, haystack: &str) -> Ptr<c_void> needs(&Rust);
+    pub trusted "`<regex::Regex>::replace_all::<&'static str>`, as rustc describes it"
+    fn rs14_replace_all(me_0: Ptr<c_void>, haystack: &str, rep: &str) -> Ptr<c_void> needs(&Rust);
+    pub struct R15 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<regex::Regex>::as_str`, as rustc describes it"
+    fn rs15_as_str(me_0: Ptr<c_void>) -> R15 needs(&Rust);
+    pub trusted "`<regex::Regex as ToString>::to_string`, as rustc describes it"
+    fn rs16_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Value(x: Ptr<c_void>) needs(&Rust);
+    pub struct R17 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<serde_json::Value>::get::<&'static str>`, as rustc describes it"
+    fn rs17_get(me_0: Ptr<c_void>, index: &str) -> R17 needs(&Rust);
+    pub struct R18 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<serde_json::Value>::get::<&'static str>`, as rustc describes it"
+    fn rs18_get(me_0: Ptr<c_void>, index: &str) -> R18 needs(&Rust);
+    pub struct R19 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<serde_json::Value>::get::<usize>`, as rustc describes it"
+    fn rs19_get_usize(me_0: Ptr<c_void>, index_0: usize) -> R19 needs(&Rust);
+    pub struct R20 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<serde_json::Value>::get::<usize>`, as rustc describes it"
+    fn rs20_get_usize(me_0: Ptr<c_void>, index_0: usize) -> R20 needs(&Rust);
+    pub struct R21 { pub a0: bool, pub a1: Ptr<u8>, pub a2: usize }
+    pub trusted "`<serde_json::Value>::as_str`, as rustc describes it"
+    fn rs21_as_str(me_0: Ptr<c_void>) -> R21 needs(&Rust);
+    pub struct R22 { pub a0: bool, pub a1: Ptr<u8>, pub a2: usize }
+    pub trusted "`<serde_json::Value>::as_str`, as rustc describes it"
+    fn rs22_as_str(me_0: Ptr<c_void>) -> R22 needs(&Rust);
+    pub struct R23 { pub a0: bool, pub a1: i64 }
+    pub trusted "`<serde_json::Value>::as_i64`, as rustc describes it"
+    fn rs23_as_i64(me_0: Ptr<c_void>) -> R23 needs(&Rust);
+    pub struct R24 { pub a0: bool, pub a1: i64 }
+    pub trusted "`<serde_json::Value>::as_i64`, as rustc describes it"
+    fn rs24_as_i64(me_0: Ptr<c_void>) -> R24 needs(&Rust);
+    pub struct R25 { pub a0: bool, pub a1: u64 }
+    pub trusted "`<serde_json::Value>::as_f64`, as rustc describes it"
+    fn rs25_as_f64(me_0: Ptr<c_void>) -> R25 needs(&Rust);
+    pub struct R26 { pub a0: bool, pub a1: u64 }
+    pub trusted "`<serde_json::Value>::as_f64`, as rustc describes it"
+    fn rs26_as_f64(me_0: Ptr<c_void>) -> R26 needs(&Rust);
+    pub trusted "`<serde_json::Value as ToString>::to_string`, as rustc describes it"
+    fn rs27_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "`<serde_json::Value as ToString>::to_string`, as rustc describes it"
+    fn rs28_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_String(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<std::string::String>::new`, as rustc describes it"
+    fn rs29_new() -> Ptr<c_void> needs(&Rust);
+    pub struct R30 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<std::string::String>::as_str`, as rustc describes it"
+    fn rs30_as_str(me_0: Ptr<c_void>) -> R30 needs(&Rust);
+    pub trusted "`<std::string::String>::insert`, as rustc describes it"
+    fn rs31_insert(me_0: Ptr<c_void>, idx_0: usize, ch_0: u32) needs(&Rust);
+    pub trusted "`<std::string::String>::len`, as rustc describes it"
+    fn rs32_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "`<std::string::String as ToString>::to_string`, as rustc describes it"
+    fn rs33_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub struct R34 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<std::string::String as std::ops::Deref>::deref`, as rustc describes it"
+    fn rs34_text(me_0: Ptr<c_void>) -> R34 needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Error(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<serde_json::Error>::line`, as rustc describes it"
+    fn rs35_line(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "`<serde_json::Error>::is_eof`, as rustc describes it"
+    fn rs36_is_eof(me_0: Ptr<c_void>) -> bool needs(&Rust);
+    pub trusted "`<serde_json::Error as ToString>::to_string`, as rustc describes it"
+    fn rs37_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_regex_Error(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<regex::Error as ToString>::to_string`, as rustc describes it"
+    fn rs38_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Match(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<regex::Match<'static>>::start`, as rustc describes it"
+    fn rs39_start(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "`<regex::Match<'static>>::end`, as rustc describes it"
+    fn rs40_end(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "`<regex::Match<'static>>::len`, as rustc describes it"
+    fn rs41_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub struct R42 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<regex::Match<'static>>::as_str`, as rustc describes it"
+    fn rs42_as_str(me_0: Ptr<c_void>) -> R42 needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Matches(x: Ptr<c_void>) needs(&Rust);
+    pub struct R43 { pub a0: bool, pub a1: Ptr<c_void> }
+    pub trusted "`<regex::Matches<'static, 'static> as Iterator>::next`, as rustc describes it"
+    fn rs43_next(me_0: Ptr<c_void>) -> R43 needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Cow_str(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<std::borrow::Cow<'static, str> as ToString>::to_string`, as rustc describes it"
+    fn rs44_to_string(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub struct R45 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<std::borrow::Cow<'static, str> as std::ops::Deref>::deref`, as rustc describes it"
+    fn rs45_text(me_0: Ptr<c_void>) -> R45 needs(&Rust);
+}

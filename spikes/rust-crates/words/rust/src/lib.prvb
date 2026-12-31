@@ -1,0 +1,166 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+pub mod wordbook;
+mod raw;
+
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::marker::Closed;
+use std::mem::Ptr;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+// What any Rust function may do. A signature in Rust says none of it.
+pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
+
+// Text that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Str<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Str<k> {
+    pub fn get(&self) -> &str needs(&Alive<k>) { raw::str_view(self.ptr, self.len) }
+}
+
+// Bytes that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Bytes<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Bytes<k> {
+    pub fn get(&self) -> &[u8] needs(&Alive<k>) { raw::bytes_view(self.ptr, self.len) }
+}
+
+pub trait BookEachCall {
+    fn call(&mut self, p0: &str, p1: u32);
+}
+
+extern fn call_bookeachcall_call<C: BookEachCall + Closed>(c: &mut C, p0: &str, p1: u32) { c.call(&p0, p1) }
+
+pub trait Filter {
+    fn keep(&self, p0: &str) -> bool;
+}
+
+extern fn call_filter_keep<C: Filter + Closed>(c: &C, p0: &str) -> bool { c.keep(&p0) }
+
+    pub fn same(a: &str, b: &str) -> bool needs(&Rust) {
+        let r = raw::rs1_same(&a, &b);
+        r
+    }
+    pub fn overlap(a: Span, b: &Span) -> Option<Span> needs(&Rust) {
+        let (a_0, a_1) = match a { Span { start: v1, end: v2 } => { let v3 = v1; let v4 = v2; (v3, v4) } }; let (b_0, b_1) = match b { Span { start: v5, end: v6 } => { let v7 = v5; let v8 = v6; (v7, v8) } }; let r = raw::rs2_overlap(a_0, a_1, b_0, b_1);
+        if r.a0 { Some({ Span { start: r.a1, end: r.a2 } }) } else { None }
+    }
+    pub fn shout(text: &str) -> String needs(&Rust) {
+        let r = raw::rs3_shout(&text);
+        make_String(r, true)
+    }
+
+pub struct Book { raw: Ptr<c_void>, owned: bool }
+fn make_Book(raw: Ptr<c_void>, owned: bool) -> Book { Book { raw, owned } }
+
+impl Drop for Book {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Book(self.raw) } }
+}
+impl Book {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new() -> Book needs(&Rust) {
+        let r = raw::rs4_new();
+        make_Book(r, true)
+    }
+    pub fn load(text: &str) -> Result<Book, LoadError> needs(&Rust) {
+        let r = raw::rs5_load(&text);
+        if r.a0 { Ok(make_Book(r.a1, true)) } else { Err(if r.a2 == 0 { LoadError::Empty } else if r.a2 == 1 { LoadError::BadCount(r.a3) } else { LoadError::TooLong(r.a4) }) }
+    }
+    pub fn add(&mut self, word: &str) -> u32 needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs6_add(me_0, &word);
+        r
+    }
+    pub fn add_all<C2: Filter + Closed>(&mut self, text: &str, filter: &C2) needs(&Rust) {
+        let me_0 = self.raw; raw::rs7_add_all(me_0, &text, &filter, call_filter_keep);
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs8_len(me_0);
+        r
+    }
+    pub fn count(&self, word: &str) -> Option<u32> needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs9_count(me_0, &word);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+    pub fn longest<k1: Lifetime>(this: Ref<k1, Book>) -> Option<Str<k1>> needs(&Alive<k1>, &Rust) {
+        let me_0 = this.*.raw; let r = raw::rs10_longest(me_0);
+        if r.a0 { Some(Str { ptr: r.a1, len: r.a2 }) } else { None }
+    }
+    pub fn iter<k1: Lifetime>(this: Ref<k1, Book>) -> Iter<k1> needs(&Alive<k1>, &Rust) {
+        let me_0 = this.*.raw; let r = raw::rs11_iter(me_0);
+        make_Iter(r, true)
+    }
+    pub fn each<C1: BookEachCall + Closed>(&self, f: &mut C1) needs(&Rust) {
+        let me_0 = self.raw; raw::rs12_each(me_0, &mut f, call_bookeachcall_call);
+    }
+    pub fn merge(&mut self, other: Book) needs(&Rust) {
+        let me_0 = self.raw; let other_0 = other.give_up(); raw::rs13_merge(me_0, other_0);
+    }
+    pub fn note(&mut self, word: String) needs(&Rust) {
+        let me_0 = self.raw; let word_0 = word.give_up(); raw::rs14_note(me_0, word_0);
+    }
+    pub fn clone(&self) -> Book needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs15_clone(me_0);
+        make_Book(r, true)
+    }
+}
+
+pub struct String { raw: Ptr<c_void>, owned: bool }
+fn make_String(raw: Ptr<c_void>, owned: bool) -> String { String { raw, owned } }
+
+impl Drop for String {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_String(self.raw) } }
+}
+impl String {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new() -> String needs(&Rust) {
+        let r = raw::rs16_new();
+        make_String(r, true)
+    }
+    pub fn as_str(&self) -> &str needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs17_as_str(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs18_len(me_0);
+        r
+    }
+    pub fn clone(&self) -> String needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs19_clone(me_0);
+        make_String(r, true)
+    }
+}
+
+pub struct Iter<k1: Lifetime> { raw: Ptr<c_void>, owned: bool }
+fn make_Iter<k1: Lifetime>(raw: Ptr<c_void>, owned: bool) -> Iter<k1> { Iter { raw, owned } }
+
+impl<k1: Lifetime> Drop for Iter<k1> {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Iter(self.raw) } }
+}
+impl<k1: Lifetime> Iter<k1> {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn next(&mut self) -> Option<(Str<k1>, u32)> needs(&Alive<k1>, &Rust) {
+        let me_0 = self.raw; let r = raw::rs20_next(me_0);
+        if r.a0 { Some((Str { ptr: r.a1, len: r.a2 }, r.a3)) } else { None }
+    }
+}
+
+pub enum LoadError { Empty, BadCount(usize), TooLong(u64) }
+
+#[derive(Copy)]
+pub struct Span { pub start: u32, pub end: u32 }
+impl Span {
+    pub fn clone(&self) -> Span needs(&Rust) {
+        let (me_0, me_1) = match self { Span { start: v1, end: v2 } => { let v3 = v1; let v4 = v2; (v3, v4) } }; let r = raw::rs21_clone(me_0, me_1);
+        { Span { start: r.a0, end: r.a1 } }
+    }
+}

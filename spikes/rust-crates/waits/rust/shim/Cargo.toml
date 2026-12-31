@@ -1,0 +1,23 @@
+[package]
+name = "waits_rust_shim"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+
+[workspace]
+
+[features]
+default = ["tokio/rt-multi-thread"]
+
+[dependencies]
+waits_rust = { path = ".." }
+pages = { path = "../../../pages" }
+tokio = { version = "1", default-features = false, features = ["sync"] }

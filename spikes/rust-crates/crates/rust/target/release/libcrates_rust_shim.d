@@ -1,0 +1,1 @@
+/Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/crates/rust/target/release/libcrates_rust_shim.dylib: /Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/crates/rust/shim/src/lib.rs /Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/crates/rust/src/lib.rs /Users/nikhil/dev/proverb-rust-modules/spikes/rust-crates/needs/src/lib.rs

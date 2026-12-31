@@ -1,0 +1,205 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+pub mod pages;
+mod raw;
+
+use std::thread::Suspend;
+use std::ffi::c_void;
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::mem::Ptr;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+
+// What any Rust function may do. A signature in Rust says none of it.
+pub type Rust = (Abort, Heap, Globals, Spawn, Deadlock);
+
+// Text that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Str<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Str<k> {
+    pub fn get(&self) -> &str needs(&Alive<k>) { raw::str_view(self.ptr, self.len) }
+}
+
+// Bytes that Rust lends, as a value.
+#[derive(Copy)]
+pub struct Bytes<k: Lifetime> { ptr: Ptr<u8>, len: usize }
+impl<k: Lifetime> Bytes<k> {
+    pub fn get(&self) -> &[u8] needs(&Alive<k>) { raw::bytes_view(self.ptr, self.len) }
+}
+
+    pub fn channel(room: usize) -> (Sender_u32, Numbers) needs(&Rust) {
+        let room_0 = room; let r = raw::rs1_channel(room_0);
+        (make_Sender_u32(r.a0, true), make_Numbers(r.a1, true))
+    }
+    pub fn same(a: &str, b: &str) -> bool needs(&Rust) {
+        let r = raw::rs2_same(&a, &b);
+        r
+    }
+
+pub struct Numbers { raw: Ptr<c_void>, owned: bool }
+fn make_Numbers(raw: Ptr<c_void>, owned: bool) -> Numbers { Numbers { raw, owned } }
+
+impl Drop for Numbers {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Numbers(self.raw) } }
+}
+impl Numbers {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn recv(&mut self) -> Option<u32> needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let r = raw::rs3_recv(me_0);
+        if r.a0 { Some(r.a1) } else { None }
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs4_len(me_0);
+        r
+    }
+}
+
+pub struct Client { raw: Ptr<c_void>, owned: bool }
+fn make_Client(raw: Ptr<c_void>, owned: bool) -> Client { Client { raw, owned } }
+
+impl Drop for Client {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Client(self.raw) } }
+}
+impl Client {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new(port: u16, patience: u64) -> Client needs(&Rust) {
+        let port_0 = port; let patience_0 = patience; let r = raw::rs5_new(port_0, patience_0);
+        make_Client(r, true)
+    }
+    pub fn fetch(&self, line: &str) -> Result<String, FetchError> needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let r = raw::rs6_fetch(me_0, &line);
+        if r.a0 { Ok(make_String(r.a1, true)) } else { Err(if r.a2 == 0 { FetchError::Refused } else if r.a2 == 1 { FetchError::TooSlow(r.a3) } else { FetchError::Broken }) }
+    }
+    pub fn remember(&mut self, line: &str) -> &str needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let r = raw::rs7_remember(me_0, &line);
+        raw::str_view(r.a0, r.a1)
+    }
+    pub fn length(&self, line: &str) -> usize needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let r = raw::rs8_length(me_0, &line);
+        r
+    }
+    pub fn boxed(&self, line: &str) -> bool needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let r = raw::rs9_boxed(me_0, &line);
+        r
+    }
+    pub fn later(&self, n: u32) -> JoinHandle_u32 needs(&Rust) {
+        let me_0 = self.raw; let n_0 = n; let r = raw::rs10_later(me_0, n_0);
+        make_JoinHandle_u32(r, true)
+    }
+}
+
+pub struct Server { raw: Ptr<c_void>, owned: bool }
+fn make_Server(raw: Ptr<c_void>, owned: bool) -> Server { Server { raw, owned } }
+
+impl Drop for Server {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Server(self.raw) } }
+}
+impl Server {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn start() -> Result<Server, Error> needs(&Rust, &mut Suspend) {
+        let r = raw::rs11_start();
+        if r.a0 { Ok(make_Server(r.a1, true)) } else { Err(make_Error(r.a2, true)) }
+    }
+    pub fn port(&self) -> u16 needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs12_port(me_0);
+        r
+    }
+}
+
+pub struct Sender_u32 { raw: Ptr<c_void>, owned: bool }
+fn make_Sender_u32(raw: Ptr<c_void>, owned: bool) -> Sender_u32 { Sender_u32 { raw, owned } }
+
+impl Drop for Sender_u32 {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Sender_u32(self.raw) } }
+}
+impl Sender_u32 {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn send(&self, value: u32) -> Result<(), SendError_u32> needs(&Rust, &mut Suspend) {
+        let me_0 = self.raw; let value_0 = value; let r = raw::rs13_send(me_0, value_0);
+        if r.a0 { Ok(()) } else { Err({ SendError_u32(r.a1) }) }
+    }
+}
+
+pub struct String { raw: Ptr<c_void>, owned: bool }
+fn make_String(raw: Ptr<c_void>, owned: bool) -> String { String { raw, owned } }
+
+impl Drop for String {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_String(self.raw) } }
+}
+impl String {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn new() -> String needs(&Rust) {
+        let r = raw::rs14_new();
+        make_String(r, true)
+    }
+    pub fn as_str(&self) -> &str needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs15_as_str(me_0);
+        raw::str_view(r.a0, r.a1)
+    }
+    pub fn len(&self) -> usize needs(&Rust) {
+        let me_0 = self.raw; let r = raw::rs16_len(me_0);
+        r
+    }
+}
+
+pub struct JoinHandle_u32 { raw: Ptr<c_void>, owned: bool }
+fn make_JoinHandle_u32(raw: Ptr<c_void>, owned: bool) -> JoinHandle_u32 { JoinHandle_u32 { raw, owned } }
+
+impl Drop for JoinHandle_u32 {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_JoinHandle_u32(self.raw) } }
+}
+impl JoinHandle_u32 {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+    pub fn wait(self) -> Result<u32, JoinError> needs(&Rust, &mut Suspend) {
+        let me_0 = self.give_up(); let r = raw::rs17_wait(me_0);
+        if r.a0 { Ok(r.a1) } else { Err(make_JoinError(r.a2, true)) }
+    }
+}
+
+pub struct Error { raw: Ptr<c_void>, owned: bool }
+fn make_Error(raw: Ptr<c_void>, owned: bool) -> Error { Error { raw, owned } }
+
+impl Drop for Error {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_Error(self.raw) } }
+}
+impl Error {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+}
+
+pub struct JoinError { raw: Ptr<c_void>, owned: bool }
+fn make_JoinError(raw: Ptr<c_void>, owned: bool) -> JoinError { JoinError { raw, owned } }
+
+impl Drop for JoinError {
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { if self.owned { raw::free_JoinError(self.raw) } }
+}
+impl JoinError {
+    fn give_up(self) -> Ptr<c_void> needs(&Rust) { let mut x = self; x.owned = false; x.raw }
+}
+
+pub enum FetchError { Refused, TooSlow(u64), Broken }
+
+#[derive(Copy)]
+pub struct SendError_u32 (pub u32);

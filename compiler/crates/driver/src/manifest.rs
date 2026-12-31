@@ -6,6 +6,7 @@ mod git_resolution;
 mod lockfile;
 mod patches;
 mod resolution;
+mod rust_crates;
 mod script;
 mod sources;
 mod workspace;
@@ -541,7 +542,7 @@ fn select_inner(
     } else {
         lib.map(|t| (t, "lib", ""))
     };
-    let dependencies = dependencies(
+    let (dependencies, _) = dependencies(
         &manifest,
         target,
         &configuration,
@@ -586,6 +587,9 @@ fn feature_dependency_keys<'a>(
     let mut keys = BTreeMap::new();
     let mut collect = |owner: &Table, kind: &str| -> Result<()> {
         for (key, entry) in table(owner, kind, path)?.into_iter().flatten() {
+            if key == rust_crates::KEY {
+                continue;
+            }
             let entry = entry
                 .as_table()
                 .ok_or_else(|| bad(path, format!("dependency `{key}` needs a source table")))?;
@@ -793,8 +797,9 @@ fn dependencies(
     path: &Path,
     scope: RequirementScope,
     workspace: Option<&Workspace>,
-) -> Result<Vec<Dependency>> {
+) -> Result<(Vec<Dependency>, Vec<rust_crates::Entry>)> {
     let mut entries = Vec::new();
+    let mut crates = Vec::new();
     let empty = Table::new();
     let shared = table(manifest, "dependencies", path)?.unwrap_or(&empty);
     let local = target
@@ -805,7 +810,20 @@ fn dependencies(
         })
         .transpose()?
         .unwrap_or(&empty);
-    if let Some(key) = shared.keys().find(|key| local.contains_key(*key)) {
+    let listed = |table: &Table| -> BTreeSet<String> {
+        let crates = table.get(rust_crates::KEY).and_then(Value::as_table);
+        crates.map_or_else(BTreeSet::new, |crates| crates.keys().cloned().collect())
+    };
+    if let Some(key) = listed(shared).intersection(&listed(local)).next() {
+        return Err(bad(
+            path,
+            format!("Rust crate `{key}` occurs in both unconditional tables"),
+        ));
+    }
+    if let Some(key) = shared
+        .keys()
+        .find(|key| *key != rust_crates::KEY && local.contains_key(*key))
+    {
         return Err(bad(
             path,
             format!("dependency `{key}` occurs in both unconditional tables"),
@@ -816,7 +834,7 @@ fn dependencies(
     {
         entries.extend(
             dev.iter()
-                .map(|(k, v)| (k, v, scope.dev_active(), true, "dev-dependencies".into())),
+                .map(|(k, v)| (k, v, scope.dev_active(), true, "dev-dependencies".into(), "".into(), None)),
         );
     }
     let mut target_only = cfg.clone();
@@ -839,7 +857,7 @@ fn dependencies(
         if let Some(deps) = table(owner, "dependencies", path)? {
             entries.extend(
                 deps.iter()
-                    .map(|(k, v)| (k, v, true, false, format!("{prefix}dependencies"))),
+                    .map(|(k, v)| (k, v, true, false, format!("{prefix}dependencies"), prefix.clone(), None)),
             );
         }
         if let Some(platforms) = table(owner, "target", path)? {
@@ -885,6 +903,8 @@ fn dependencies(
                                 selected,
                                 development,
                                 format!("{prefix}target.{selector:?}.{key}"),
+                                prefix.clone(),
+                                Some(selector.as_str()),
                             )
                         }));
                     }
@@ -897,7 +917,18 @@ fn dependencies(
     let mut families = BTreeMap::new();
     let directory = path.parent().expect("absolute manifest has a parent");
     let mut output = Vec::new();
-    for (key, value, active, development, table) in entries {
+    for (key, value, active, development, table, owner, platform) in entries {
+        if key == rust_crates::KEY {
+            if active {
+                let place = rust_crates::Place {
+                    owner: &owner,
+                    platform,
+                    development,
+                };
+                crates.extend(rust_crates::read(value, &place, workspace, path)?);
+            }
+            continue;
+        }
         let alias = named(key, path)?;
         if aliases
             .insert(alias.clone(), key)
@@ -1043,7 +1074,7 @@ fn dependencies(
             });
         }
     }
-    Ok(output)
+    Ok((output, crates))
 }
 
 fn git_requirement(entry: &Table, path: &Path) -> Result<lockfile::Git> {

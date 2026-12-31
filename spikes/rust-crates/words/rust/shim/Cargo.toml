@@ -1,0 +1,19 @@
+[package]
+name = "words_rust_shim"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+
+[workspace]
+
+[dependencies]
+words_rust = { path = ".." }
+wordbook = { path = "../../../wordbook" }

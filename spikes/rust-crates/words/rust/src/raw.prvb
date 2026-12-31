@@ -1,0 +1,74 @@
+// Printed by rust-bridge from what rustc says. Do not edit.
+use crate::Rust;
+use std::ffi::c_void;
+use std::mem::Ptr;
+
+import c "shim.h" {
+    pub trusted "the same address and length"
+    fn str_view(p: Ptr<u8>, n: usize) -> &str;
+    pub trusted "the same address and length"
+    fn bytes_view(p: Ptr<u8>, n: usize) -> &[u8];
+    pub trusted "the address"
+    fn str_ptr(s: &str) -> Ptr<u8>;
+    pub trusted "the address"
+    fn bytes_ptr(s: &[u8]) -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_bytes() -> Ptr<u8>;
+    pub trusted "an address that nothing reads"
+    fn no_value() -> Ptr<c_void>;
+    pub trusted "`crate::same`, as rustc describes it"
+    fn rs1_same(a: &str, b: &str) -> bool needs(&Rust);
+    pub struct R2 { pub a0: bool, pub a1: u32, pub a2: u32 }
+    pub trusted "`wordbook::overlap`, as rustc describes it"
+    fn rs2_overlap(a_0: u32, a_1: u32, b_0: u32, b_1: u32) -> R2 needs(&Rust);
+    pub trusted "`wordbook::shout`, as rustc describes it"
+    fn rs3_shout(text: &str) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Book(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<wordbook::Book>::new`, as rustc describes it"
+    fn rs4_new() -> Ptr<c_void> needs(&Rust);
+    pub struct R5 { pub a0: bool, pub a1: Ptr<c_void>, pub a2: u32, pub a3: usize, pub a4: u64 }
+    pub trusted "`<wordbook::Book>::load`, as rustc describes it"
+    fn rs5_load(text: &str) -> R5 needs(&Rust);
+    pub trusted "`<wordbook::Book>::add`, as rustc describes it"
+    fn rs6_add(me_0: Ptr<c_void>, word: &str) -> u32 needs(&Rust);
+    pub trusted "`<wordbook::Book>::add_all`, as rustc describes it"
+    fn rs7_add_all<C2>(me_0: Ptr<c_void>, text: &str, filter: &C2, filter_keep: extern fn(&C2, &str) -> bool) needs(&Rust);
+    pub trusted "`<wordbook::Book>::len`, as rustc describes it"
+    fn rs8_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub struct R9 { pub a0: bool, pub a1: u32 }
+    pub trusted "`<wordbook::Book>::count`, as rustc describes it"
+    fn rs9_count(me_0: Ptr<c_void>, word: &str) -> R9 needs(&Rust);
+    pub struct R10 { pub a0: bool, pub a1: Ptr<u8>, pub a2: usize }
+    pub trusted "`<wordbook::Book>::longest`, as rustc describes it"
+    fn rs10_longest(me_0: Ptr<c_void>) -> R10 needs(&Rust);
+    pub trusted "`<wordbook::Book>::iter`, as rustc describes it"
+    fn rs11_iter(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "`<wordbook::Book>::each`, as rustc describes it"
+    fn rs12_each<C1>(me_0: Ptr<c_void>, f: &mut C1, f_call: extern fn(&mut C1, &str, u32)) needs(&Rust);
+    pub trusted "`<wordbook::Book>::merge`, as rustc describes it"
+    fn rs13_merge(me_0: Ptr<c_void>, other_0: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<wordbook::Book>::note`, as rustc describes it"
+    fn rs14_note(me_0: Ptr<c_void>, word_0: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<wordbook::Book as Clone>::clone`, as rustc describes it"
+    fn rs15_clone(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_String(x: Ptr<c_void>) needs(&Rust);
+    pub trusted "`<std::string::String>::new`, as rustc describes it"
+    fn rs16_new() -> Ptr<c_void> needs(&Rust);
+    pub struct R17 { pub a0: Ptr<u8>, pub a1: usize }
+    pub trusted "`<std::string::String>::as_str`, as rustc describes it"
+    fn rs17_as_str(me_0: Ptr<c_void>) -> R17 needs(&Rust);
+    pub trusted "`<std::string::String>::len`, as rustc describes it"
+    fn rs18_len(me_0: Ptr<c_void>) -> usize needs(&Rust);
+    pub trusted "`<std::string::String as Clone>::clone`, as rustc describes it"
+    fn rs19_clone(me_0: Ptr<c_void>) -> Ptr<c_void> needs(&Rust);
+    pub trusted "Rust's destructor"
+    fn free_Iter(x: Ptr<c_void>) needs(&Rust);
+    pub struct R20 { pub a0: bool, pub a1: Ptr<u8>, pub a2: usize, pub a3: u32 }
+    pub trusted "`<wordbook::Iter<'static> as Iterator>::next`, as rustc describes it"
+    fn rs20_next(me_0: Ptr<c_void>) -> R20 needs(&Rust);
+    pub struct R21 { pub a0: u32, pub a1: u32 }
+    pub trusted "`<wordbook::Span as Clone>::clone`, as rustc describes it"
+    fn rs21_clone(me_0: u32, me_1: u32) -> R21 needs(&Rust);
+}
