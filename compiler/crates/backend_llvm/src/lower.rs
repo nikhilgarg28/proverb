@@ -1,7 +1,6 @@
 //! Mutable locals use entry-block storage; SSA temporaries hold scalars or
 //! aggregate addresses. Structured exits become explicit terminators. LLVM may
 //! promote eligible storage without weakening the checked runtime operations.
-use crate::HOST;
 use crate::abi::{Abi, Pass, Word, length_end, scalar, small, together};
 use proverb_codegen::{
     Binding, Prepared, Result,
@@ -204,12 +203,7 @@ impl Lower<'_> {
         }
     }
     fn abort(&mut self, message: usize) {
-        let stderr = HOST.as_ref().expect("a known platform").stderr;
-        let err = self.expr(format!("load ptr, ptr @{stderr}"));
-        self.ins(format!(
-            "call i32 @fputs(ptr @pv_message{message}, ptr {err})"
-        ));
-        self.ins("call void @abort()");
+        self.ins(format!("call void @pv_abort(ptr @pv_message{message})"));
         self.ins("unreachable");
     }
     fn require(&mut self, condition: &str, message: usize) {

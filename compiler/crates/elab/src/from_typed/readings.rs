@@ -11,6 +11,7 @@ use super::search::{Facts, Known, Moved, defined_value, facts_of_entry, prop_of,
 use super::table::Table;
 use super::term::Tm;
 use proverb_core::chapter13 as c;
+use proverb_core::chapter13::followed::Followed;
 use proverb_core::chapter13::kernel::Relations;
 use proverb_store::fx::FxMap;
 use proverb_store::terms::{Id, Layer, Store, keeps_all};
@@ -99,7 +100,12 @@ pub(super) fn parts<R>(
 /// What was read in the last scope asked for.
 #[derive(Default)]
 pub(super) struct Readings {
-    scope: Vec<Entry>,
+    scope: Followed,
+    /// By proposition, the entries that state just that, in order.
+    stating: FxMap<Tm, Vec<usize>>,
+    /// By entry, whether it or one before it calls an `open` fn, of as many
+    /// entries as were asked about.
+    pub calls_open: Vec<bool>,
     /// The definitions in scope that the search reads through, each after how
     /// many entries.
     definitions: Vec<(String, Tm)>,
@@ -155,8 +161,17 @@ impl Readings {
     /// Forgets what the entries that are not in `l` said, and reads the new
     /// ones.
     fn enter(&mut self, k: &c::kernel::Kernel<'_>, st: &mut Store, l: &[Entry]) {
-        let shared = self.scope.iter().zip(l).take_while(|(a, b)| a == b).count();
+        let marks = k.marks(l);
+        let shared = self.scope.shared(0, l, &marks);
+        for (_, a) in &self.scope.entries()[shared..] {
+            // the last entries go, so each is the last of those that state it
+            if let Some(stating) = prop_of(a).and_then(|p| self.stating.get_mut(&p)) {
+                stating.pop();
+            }
+        }
         self.scope.truncate(shared);
+        self.scope.mark(0, &marks);
+        self.calls_open.truncate(shared);
         self.facts.truncate(shared);
         self.applied.truncate(shared);
         let defined = self.defined_at.partition_point(|at| *at < shared);
@@ -180,14 +195,23 @@ impl Readings {
             }
             let facts = facts_of_entry(k, st, x, a, &self.definitions);
             self.facts.push(facts.into());
-            self.scope.push((x.clone(), a.clone()));
+            if let Some(stated) = prop_of(a) {
+                self.stating.entry(stated).or_default().push(at);
+            }
+            self.scope.push((x.clone(), a.clone()), marks.at(at));
         }
+    }
+
+    /// The last entry that states `goal`, word for word.
+    pub fn stating(&self, goal: Tm) -> Option<&str> {
+        let at = *self.stating.get(&goal)?.last()?;
+        Some(&self.scope.entries()[at].0)
     }
 
     /// Each of the relations `known` that the entries apply, with a value it
     /// is applied to, in the order of the entries.
     pub fn applied(&mut self, st: &mut Store, known: &Relations) -> impl Iterator<Item = (Tm, Tm)> {
-        for (_, a) in &self.scope[self.applied.len()..] {
+        for (_, a) in &self.scope.entries()[self.applied.len()..] {
             let fact = prop_of(a);
             let found = fact.map(|t| laws::applied(st, known, t));
             self.applied.push(found.unwrap_or_default());
@@ -199,7 +223,7 @@ impl Readings {
     /// and what the laws of `==` add to them (`logic.hole.laws`).
     pub fn facts(&self, st: &mut Store, from: usize) -> Vec<(Tm, Tm)> {
         let stated = self.facts[from..].iter().rev().flat_map(|f| f.iter());
-        with_laws(st, &self.scope, stated.copied().collect())
+        with_laws(st, self.scope.entries(), stated.copied().collect())
     }
 }
 
