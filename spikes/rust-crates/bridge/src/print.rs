@@ -113,6 +113,10 @@ impl{declared} {of} {{
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
+    // a trait that the program names only for its methods
+    for name in &facts.traits {
+        out.traits.entry(name.clone()).or_insert_with(|| format!("pub trait {name} {{}}\n\n"));
+    }
     let traits: String = out.traits.values().cloned().collect();
     let mut files = BTreeMap::new();
     let mut modules = String::new();

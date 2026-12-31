@@ -16,6 +16,7 @@ on one Mac, with the Cranelift backend.
 | `crates`, with `regex`, `serde_json` and `HashMap` | runs; 0 leaks |
 | 11 wrong programs and 3 right ones (`mistakes.py`) | 9 refused by Proverb, 2 end the program as they should, the right ones run |
 | Everything on the types that a program reaches from `Regex`, `RegexBuilder`, `Value` and `Number` | 158 functions cross and build on both sides; 8 don't |
+| A small, typical program for each of 15 popular crates (`reach.py`) | all run; 8 needed no Rust of their own ([table](#fifteen-crates)) |
 | Asking rustc and printing the bridge again | 0.2 to 0.3 s |
 | Building the bridge again | 0.1 to 0.5 s |
 
@@ -84,6 +85,47 @@ In the bridge:
 - The C functions have a `Cargo.lock` of their own, so versions could differ
   from those of `rust/Cargo.lock`.
 
+## Fifteen crates
+
+The columns after the crate: lines of Rust that the program had to write in
+`rust/src/lib.rs`, and how many functions cross, of all public functions on the types
+that a program reaches from the ones it names. What crosses was compiled on the Rust
+side; only what the programs call was run.
+
+| Crate | Rust lines | Cross | Don't | What the program does |
+|---|---|---|---|---|
+| `semver` | 0 | 13 | 0 | parses versions and matches a range |
+| `uuid` | 0 | 73 | 35 | makes and parses ids |
+| `url` | 0 | 64 | 5 | takes an address apart and changes it |
+| `chrono` | 0 | 350 | 21 | counts days, formats a date |
+| `base64` | 1 | 33 | 5 | encodes and decodes |
+| `sha2` | 0 | 25 | 0 | hashes text |
+| `csv` | 1 | 250 | 3 | reads rows |
+| `toml` | 0 | 106 | 2 | parses a table and looks a key up |
+| `flate2` | 3 | 27 | 2 | packs and unpacks |
+| `indexmap` | 2 | 122 | 49 | keeps a map in order |
+| `num-bigint` | 0 | 80 | 4 | 2 to the power of 100 |
+| `rand` | 0 | 31 | 8 | seeds two generators |
+| `clap` | 2 | 449 | 119 | builds a command and parses a line |
+| `rayon` | 2 | 20 | 17 | sums in parallel, all of it in Rust |
+| `tokio` | 18 | 54 | 14 | a server and a client, all of it in Rust |
+
+Together 1697 cross and 284 don't, 86%. Eight programs ran the first time. The rest needed:
+
+- `use rust::rand::Rng;` gives a type the methods of that trait, as in Rust.
+- Type parameters with a default take it, and `impl Into<Arg>` takes an `Arg`.
+- A result like `DelayedFormat<StrftimeItems<'a>>` has the lifetime of the inner type.
+- Text that has to live forever (`impl Into<Id>` in `clap`) is no longer offered;
+  rustc refused it before. `clap` needs its feature `string`.
+- Types from a crate that `rust/Cargo.toml` doesn't list, at the version in `Cargo.lock`.
+
+What still needs a wrapper in Rust: generic calls where the caller picks the type (126
+of the 284), `&mut [u8]` and slices of other elements, closures that Rust keeps, and
+everything `async`.
+
+In Proverb these programs ran into: no `b".."`, `&f(x)` can't be passed directly, a
+returned borrow can't be bound with `let`, and `str` has no `==`.
+
 ## Permissions in the Rust source
 
 `#[proverb::needs(Heap, why = "only counts")]` on a function of the Rust folder says
@@ -111,5 +153,6 @@ PROVERB=<proverb> sh run.sh words
 PROVERB=<proverb> sh run.sh crates
 python3 mistakes.py <rust-bridge> <proverb> <folder to work in>
 python3 annotations.py <rust-bridge> <proverb> <folder to work in>
+python3 reach.py <rust-bridge> <proverb> <folder to work in>
 RUST_BRIDGE_SURVEY=1 <rust-bridge> crates     # every method, not only those used
 ```

@@ -124,6 +124,21 @@ fn main() {
         .filter_map(|s| s.strip_prefix("dependencies]"))
         .map(|s| s.replace("path = \"", "path = \"../").replace("\"..//", "\"/"))
         .collect();
+    // types come from crates that this one doesn't list, too: the same version
+    let shim = std::fs::read_to_string(rust.join("shim/src/lib.rs")).unwrap();
+    let lock = std::fs::read_to_string(rust.join("Cargo.lock")).unwrap_or_default();
+    let mut more = String::new();
+    for package in lock.split("[[package]]").skip(1) {
+        let get = |key: &str| package.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim_matches('"').to_string());
+        let (Some(of), Some(version)) = (get("name = "), get("version = ")) else { continue };
+        let ident = of.replace('-', "_");
+        let used = shim.match_indices(&format!("{ident}::")).any(|(i, _)| !shim[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':'));
+        let listed = dependencies.lines().any(|l| l.split(['=', '.', ' ']).next() == Some(&of));
+        if used && !listed && of != name && !more.contains(&format!("\n{of} =")) {
+            more += &format!("\n{of} = {{ version = \"={version}\", default-features = false }}");
+        }
+    }
+    let dependencies = format!("{}{more}\n", dependencies.trim_end());
     write(&rust.join("shim/Cargo.toml"), &format!(
         "[package]\nname = \"{lib}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[profile.dev]\npanic = \"abort\"\n\n[profile.release]\npanic = \"abort\"\n\n[workspace]\n\n[dependencies]\n{name} = {{ path = \"..\" }}{}",
         if dependencies.is_empty() { "\n".into() } else { dependencies }

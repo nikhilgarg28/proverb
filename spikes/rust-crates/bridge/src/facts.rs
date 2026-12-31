@@ -8,7 +8,7 @@ use rustc_infer::infer::TyCtxtInferExt;
 use rustc_middle::ty::{self, GenericArg, GenericArgs, Ty, TyCtxt, TypeFoldable, TypeVisitableExt};
 use rustc_span::{Symbol, sym};
 use rustc_trait_selection::infer::InferCtxtExt;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{HashSet, BTreeMap, BTreeSet, HashMap, VecDeque};
 
 type Answer<T> = Result<T, String>;
 
@@ -77,6 +77,8 @@ pub struct Facts {
     /// The program's names, by module: `regex` has `Error` for `regex_Error`.
     pub names: BTreeMap<String, Vec<(String, String)>>,
     pub left_out: Vec<String>,
+    /// Traits that the program names, whose methods its types get.
+    pub traits: BTreeSet<String>,
 }
 
 pub struct Reader<'a, 'tcx> {
@@ -91,6 +93,9 @@ pub struct Reader<'a, 'tcx> {
     keys: Vec<(ty::Region<'tcx>, String)>,
     /// Every public method counts as called, to see how much could cross.
     everything: bool,
+    traits: Vec<DefId>,
+    /// The crates of the types that the program names.
+    crates: HashSet<CrateNum>,
 }
 
 impl<'a, 'tcx> Reader<'a, 'tcx> {
@@ -104,6 +109,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             queue: VecDeque::new(),
             lent: BTreeSet::new(),
             keys: vec![],
+            traits: vec![],
+            crates: HashSet::new(),
             everything: std::env::var_os("RUST_BRIDGE_SURVEY").is_some(),
         }
     }
@@ -117,8 +124,13 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let module = path.join("::");
             let known = match self.tcx.def_kind(id) {
                 DefKind::Struct | DefKind::Enum | DefKind::TyAlias => {
-                    let t = self.tcx.type_of(id).instantiate_identity().skip_norm_wip();
-                    let t = self.plain(t);
+                    // type parameters that have a default take it
+                    let args = ty::GenericArgs::for_item(self.tcx, id, |p, before| {
+                        p.default_value(self.tcx).map_or_else(|| self.tcx.mk_param_from_def(p), |d| d.instantiate(self.tcx, before).skip_norm_wip())
+                    });
+                    let t = self.tcx.type_of(id).instantiate(self.tcx, args).skip_norm_wip();
+                    let t = self.plain(self.tcx.expand_free_alias_tys(t));
+                    self.crates.extend(t.ty_adt_def().map(|d| d.did().krate));
                     if t.has_non_region_param() {
                         return Err(format!("`{name}` has type parameters. Give one instance a name, with `pub type` in rust/src/lib.rs"));
                     }
@@ -128,7 +140,11 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                     functions.push((id, name.clone()));
                     name.clone()
                 }
-                DefKind::Trait => name.clone(),
+                DefKind::Trait => {
+                    self.traits.push(id);
+                    self.facts.traits.insert(name.clone());
+                    name.clone()
+                }
                 kind => return Err(format!("`{name}` is {}, which has no Proverb form", kind.descr(id))),
             };
             self.facts.names.entry(module).or_default().push((name.clone(), known));
@@ -140,9 +156,9 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         self.needs_on_traits();
         while let Some(t) = self.queue.pop_front() {
             // a survey is of the crates that the program names, not of all that they return
-            let krate = t.ty_adt_def().map(|d| self.tcx.crate_name(d.did().krate).to_string());
+            let krate = t.ty_adt_def().map(|d| d.did().krate);
             let everything = self.everything;
-            self.everything &= krate.is_some_and(|k| uses.iter().any(|(p, _)| p.first() == Some(&k)));
+            self.everything &= krate.is_some_and(|k| self.crates.contains(&k));
             self.members(t);
             self.everything = everything;
         }
@@ -291,6 +307,10 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             ty::Adt(def, args) if self.tcx.is_diagnostic_item(sym::Result, def.did()) => {
                 Form::Result(Box::new(self.form(args.type_at(0))?), Box::new(self.form(args.type_at(1))?))
             }
+            ty::Adt(def, _) if !def.did().is_local() && !self.tcx.visible_parent_map(()).contains_key(&def.did()) => {
+                return Err(format!("the type `{t}`, which its crate doesn't name in public"));
+            }
+            ty::Adt(..) if !self.plain(t).is_sized(self.tcx, self.env()) => return Err(format!("the type `{t}`, which has no fixed size")),
             ty::Adt(..) => {
                 if let Some(mirror) = self.mirror(t) {
                     return Ok(mirror);
@@ -369,10 +389,20 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let ty::Adt(def, plain) = t.kind() else { return };
         let mut of = 0;
         let identity = ty::GenericArgs::identity_for_item(self.tcx, def.did());
-        let args = self.tcx.mk_args_from_iter(plain.iter().zip(identity).map(|(p, i)| if p.as_region().is_some() { i } else { p }));
+        // also those further in, as in `DelayedFormat<StrftimeItems<'a>>`
+        let mut inside = 1000;
+        let args = self.tcx.mk_args_from_iter(plain.iter().zip(identity).map(|(p, i)| match p.as_type() {
+            Some(x) => ty::fold_regions(self.tcx, x, |_, _| {
+                inside += 1;
+                ty::Region::new_early_param(self.tcx, ty::EarlyParamRegion { index: inside, name: Symbol::intern(&format!("'i{inside}")) })
+            })
+            .into(),
+            None if p.as_region().is_some() => i,
+            None => p,
+        }));
         let t = Ty::new_adt(self.tcx, *def, args);
         self.keys.clear();
-        for r in args.regions() {
+        for r in t.walk().filter_map(|a| a.as_region()) {
             of += 1;
             self.keys.push((r, letter(of)));
         }
@@ -398,6 +428,33 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 let around = ty::GenericArgs::identity_for_item(self.tcx, imp);
                 let around = self.tcx.mk_args_from_iter(around.iter().map(|a| *to.get(&a).unwrap_or(&a)));
                 self.keys = own_keys.clone();
+                functions.extend(self.function(m, around, name.as_str(), Some(t)));
+            }
+        }
+        // what the traits give that the program names, as `use` does in Rust
+        let usual = self.tcx.get_diagnostic_item(sym::Default).filter(|_| self.calls("default"));
+        for of in self.traits.clone().into_iter().chain(usual) {
+            // `Mul` is `Mul<Self>` unless something else is written
+            let tcx = self.tcx;
+            let own = &tcx.generics_of(of).own_params;
+            if own.iter().skip(1).any(|p| p.default_value(tcx).is_none()) {
+                continue;
+            }
+            let whole = |t: Ty<'tcx>| ty::GenericArgs::for_item(tcx, of, |p, before| match p.default_value(tcx) {
+                Some(d) if p.index > 0 => d.instantiate(tcx, before).skip_norm_wip(),
+                _ => t.into(),
+            });
+            let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
+            if !infcx.type_implements_trait(of, whole(self.plain(t)), env).must_apply_modulo_regions() {
+                continue;
+            }
+            for m in self.tcx.associated_item_def_ids(of).to_vec() {
+                let name = self.tcx.item_name(m);
+                if self.tcx.def_kind(m) != DefKind::AssocFn || !self.asked(name.as_str()) || functions.iter().any(|f: &Function| f.name == name.as_str()) {
+                    continue;
+                }
+                self.keys = own_keys.clone();
+                let around = whole(t);
                 functions.extend(self.function(m, around, name.as_str(), Some(t)));
             }
         }
@@ -434,6 +491,19 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             lent: BTreeSet::new(),
             functions,
         });
+    }
+
+    /// Whether borrowed text will do, or only text that lives forever, as with
+    /// `impl From<&'static str> for Id`.
+    fn for_any_lifetime(&self, of: DefId, args: GenericArgs<'tcx>) -> bool {
+        let tcx = self.tcx;
+        let any = ty::Region::new_early_param(tcx, ty::EarlyParamRegion { index: 0, name: Symbol::intern("'any") });
+        let args = ty::fold_regions(tcx, args, |r, _| if r.is_erased() { any } else { r });
+        let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
+        let ocx = rustc_trait_selection::traits::ObligationCtxt::new(&infcx);
+        let cause = rustc_middle::traits::ObligationCause::dummy();
+        ocx.register_obligation(rustc_infer::traits::Obligation::new(tcx, cause, env, ty::TraitRef::new_from_args(tcx, of, args)));
+        matches!(ocx.evaluate_obligations_error_on_ambiguity(), rustc_infer::traits::TraitErrors::NoErrors) && ocx.resolve_regions(rustc_hir::def_id::CRATE_DEF_ID, env, []).is_empty()
     }
 
     /// Called by the program, or by a name with the type of an instance added.
@@ -554,6 +624,15 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 })
                 .collect();
             if let Some(call) = self.closure(&bounds)? {
+                let me = Ty::new_param(tcx, p.index, p.name);
+                let keeps = tcx.clauses_of(id).instantiate(tcx, whole).into_iter().any(|(c, _)| match c.skip_norm_wip().kind().skip_binder() {
+                    ty::ClauseKind::TypeOutlives(o) => o.0 == me,
+                    ty::ClauseKind::Trait(t) => t.self_ty() == me && tcx.trait_is_auto(t.def_id()),
+                    _ => false,
+                });
+                if keeps {
+                    return Err("a closure that Rust may keep or give to another thread".into());
+                }
                 callbacks.insert(p.index, call);
                 continue;
             }
@@ -567,7 +646,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             });
             let string = tcx.type_of(tcx.lang_items().string().unwrap()).instantiate_identity().skip_norm_wip();
             let c = &tcx.types;
-            let some = [c.str_, strings, c.usize, c.u32, c.i32, c.u64, c.i64, c.f64, c.bool, string];
+            let bytes = Ty::new_imm_ref(tcx, tcx.lifetimes.re_erased, Ty::new_slice(tcx, c.u8));
+            let some = [c.str_, strings, bytes, c.usize, c.u32, c.i32, c.u64, c.i64, c.f64, c.bool, string];
+            // `impl Into<Arg>` takes an `Arg`
+            let itself = bounds.iter().filter_map(|b| match b.kind().skip_binder() {
+                ty::ClauseKind::Trait(of) if tcx.is_diagnostic_item(sym::Into, of.def_id()) => of.trait_ref.args.get(1)?.as_type(),
+                _ => None,
+            });
+            let itself: Vec<_> = itself.filter(|t| !t.has_non_region_param() && !some.contains(t)).collect();
             let fits = |t: &Ty<'tcx>| {
                 bounds.iter().all(|b| match b.kind().skip_binder() {
                     ty::ClauseKind::Trait(of) => {
@@ -578,11 +664,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                         let args = tcx.erase_and_anonymize_regions(args);
                         let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(ty::TypingEnv::fully_monomorphized());
                         !args.has_non_region_param() && infcx.type_implements_trait(of.def_id(), args, env).must_apply_modulo_regions()
+                            && (!t.is_ref() || self.for_any_lifetime(of.def_id(), args))
                     }
+                    // `Item = char` of an iterator, say, which bytes don't have
+                    ty::ClauseKind::Projection(_) => *t != bytes,
                     _ => true,
                 })
             };
-            let fit: Vec<_> = some.into_iter().filter(|t| !(kept && *t == strings)).filter(fits).collect();
+            let fit: Vec<_> = some.into_iter().chain(itself).filter(|t| !(kept && t.is_ref())).filter(fits).collect();
             if fit.is_empty() || bounds.len() < 2 {
                 return Err(format!("the type parameter `{}`, which nothing here decides", p.name));
             }
@@ -597,9 +686,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let mut out = Vec::new();
         let before = self.keys.clone();
         for (i, t) in fit.into_iter().enumerate() {
-            let shown = if t.is_ref() || t.is_str() { "str".into() } else { self.short(t) };
+            let shown = if t.builtin_deref(true).is_some_and(|x| x.is_slice()) { "bytes".into() } else if t.is_ref() || t.is_str() { "str".into() } else { self.short(t) };
             let name = if i == 0 { name.to_string() } else { format!("{name}_{shown}") };
-            if !self.calls(&name) {
+            // `random::<bool>` can't be `random_bool`, which `Rng` has already
+            let other = tcx.opt_parent(id).filter(|p| i > 0 && matches!(tcx.def_kind(*p), DefKind::Trait | DefKind::Impl { .. }));
+            let taken = other.is_some_and(|p| tcx.associated_item_def_ids(p).iter().any(|m| tcx.opt_item_name(*m).is_some_and(|n| n.as_str() == name)));
+            if taken || !self.calls(&name) {
                 continue;
             }
             let args = tcx.mk_args_from_iter(whole.iter().map(|a| if a.as_type().is_some_and(|x| x.is_param(p.index)) { t.into() } else { a }));
@@ -619,6 +711,18 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
     ) -> Answer<Function> {
         let tcx = self.tcx;
         let sig = tcx.liberate_late_bound_regions(id, tcx.fn_sig(id).instantiate(tcx, args).skip_norm_wip());
+        // `<Utc as TimeZone>::Offset` is a type that rustc can name
+        let sig = sig.fold_with(&mut ty::BottomUpFolder {
+            tcx,
+            ty_op: |t| match t.kind() {
+                ty::Alias(..) if free(t).next().is_none() && !t.has_non_region_param() && !t.has_escaping_bound_vars() => {
+                    tcx.try_normalize_erasing_regions(ty::TypingEnv::fully_monomorphized(), ty::Unnormalized::new(t)).unwrap_or(t)
+                }
+                _ => t,
+            },
+            lt_op: |r| r,
+            ct_op: |c| c,
+        });
         if sig.safety().is_unsafe() {
             return Err("`unsafe`, which needs a contract written by hand".into());
         }
@@ -731,7 +835,10 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             .collect();
         let own = if own.is_empty() || own.iter().any(|x| x == "_") { String::new() } else { format!("::<{}>", own.join(", ")) };
         let rust = match on {
-            Some(t) => format!("<{}>::{}{own}", self.rust(t), tcx.item_name(id)),
+            Some(t) => {
+                let of = tcx.trait_of_assoc(id).map_or(String::new(), |of| format!(" as {}", crate::named!(tcx.def_path_str(of))));
+                format!("<{}{of}>::{}{own}", self.rust(t), tcx.item_ident(id))
+            }
             None => format!("{path}{own}"),
         };
         let check = self.check(sig.inputs(), output, &rust, tcx.item_name(id).as_str(), &closures);
