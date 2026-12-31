@@ -3678,17 +3678,17 @@ impl CheckedLogicEnv {
         self.kernel.inductive_params(name) as u32
     }
     /// The type of the recursor `rec` into `Sort u`, over the level
-    /// parameters of the type it is of.
-    pub fn recursor_type(&mut self, rec: &str, u: u32) -> Result<Term> {
+    /// parameters of the type it is of and one more, which `u` may name.
+    pub fn recursor_type(&mut self, rec: &str, u: Level) -> Result<Term> {
         self.own();
         let own = match self.kernel.recursor_of(rec) {
             Some((t, _)) => self.level_params_of(t),
             None => return Err(format!("`{rec}` is no recursor")),
         };
-        let levels = (0..own).map(Level::param).chain([u.into()]).collect();
+        let levels = (0..own).map(Level::param).chain([u]).collect();
         let name = rec.to_string();
         let input = self.kernel.input(&Term::Constant { name, levels })?;
-        self.kernel.check_scope(input, own)?;
+        self.kernel.check_scope(input, own + 1)?;
         let ty = self.kernel.infer(input)?;
         Ok(self.kernel.output(ty))
     }

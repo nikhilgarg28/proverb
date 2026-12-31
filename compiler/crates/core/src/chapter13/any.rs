@@ -46,13 +46,19 @@ fn field_keys(st: &Store, fs: &[(String, Shape)]) -> String {
 pub fn key(st: &Store, t: Tm) -> String {
     let k = |t: Tm| key(st, t);
     let n = |s: Sym| key_name(st.name(s));
+    // a level by what it is, not by its id in this store
+    let level = |u| crate::proof_kernel::Level::read(st, u);
     match st.tm_view(t) {
         View::Var { x } => format!("(var {})", n(x)),
         View::Bound { i } => format!("(bound {i})"),
         View::Local { .. } => unreachable!("a program's terms name their variables"),
-        View::Sort { u } => format!("(sort {u})"),
+        View::Sort { u } => format!("(sort {})", level(u)),
         View::Const { name, levels } => {
-            let ls: String = st.items(levels).iter().map(|l| format!(" {l}")).collect();
+            let ls: String = st
+                .items(levels)
+                .iter()
+                .map(|&l| format!(" {}", level(l)))
+                .collect();
             format!("(const {}{ls})", n(name))
         }
         View::App { f, args } => {
@@ -82,10 +88,11 @@ pub fn key(st: &Store, t: Tm) -> String {
         ),
         View::ShapeTy { s } => format!("(shape {})", shape_key(st, s)),
         View::Cases { s, t, r, u, arms } => format!(
-            "(cases {} {} {} {u}{})",
+            "(cases {} {} {} {}{})",
             shape_key(st, s),
             k(t),
             k(r),
+            level(u),
             keys(st, &st.tms_items(arms))
         ),
         View::Model { t, r } => format!("(model {} {})", k(t), k(r)),

@@ -2064,9 +2064,7 @@ impl Types<'_> {
                 None => by = Eliminator::Induction,
             }
         }
-        let Some(cases) = adt.eliminator(by, path, self.env.adt_levels(path, &args), level) else {
-            return unsupported(e.node, LARGE_FROM_NESTED);
-        };
+        let cases = adt.eliminator(by, path, self.env.adt_levels(path, &args), level);
         Ok(t_::apps(
             cases,
             args.into_iter()
@@ -2404,7 +2402,7 @@ impl Types<'_> {
                     ty: p.ty,
                     column: level,
                     result: &|_| prop.clone(),
-                    u: 1,
+                    u: 1.into(),
                 };
                 self.snapshot_cases(
                     of,
@@ -2482,14 +2480,12 @@ impl Types<'_> {
                     body: Arc::new(prop.clone()),
                 };
                 let x = at(s, level);
-                let cases = adt
-                    .eliminator(
-                        adt.for_cases(),
-                        path,
-                        self.env.adt_levels(path, &args),
-                        1.into(),
-                    )
-                    .expect("into a small universe");
+                let cases = adt.eliminator(
+                    adt.for_cases(),
+                    path,
+                    self.env.adt_levels(path, &args),
+                    1.into(),
+                );
                 Ok(t_::apps(
                     cases,
                     args.into_iter().chain([motive]).chain(minors).chain([x]),
@@ -2595,7 +2591,7 @@ impl Types<'_> {
         Ok(c::TmTree::Cases {
             t: Arc::new(bound(s, of.column)),
             r: Arc::new(t_::lam(shape_type(shape.clone()), (of.result)(base + 1))),
-            u: of.u,
+            u: of.u.clone(),
             s: Arc::new(shape),
             arms,
         })
@@ -2674,7 +2670,7 @@ impl Types<'_> {
                 ty: p.ty,
                 column: pos,
                 result: &shifted,
-                u: 1 + u32::from(self.env.large(result)),
+                u: self.scoped_level(result),
             };
             return self.snapshot_cases(of, &tested, s, &mut |arm, s| {
                 let mut cases = vec![];
@@ -2759,11 +2755,8 @@ impl Types<'_> {
             }
             minors.push(minor);
         }
-        let level = 1 + u32::from(self.env.large(result));
         let us = self.env.adt_levels(path, &args);
-        let Some(cases) = adt.eliminator(adt.for_cases(), path, us, level.into()) else {
-            return unsupported(node, LARGE_FROM_NESTED);
-        };
+        let cases = adt.eliminator(adt.for_cases(), path, us, self.scoped_level(result));
         Ok(t_::apps(
             cases,
             args.into_iter()
@@ -2985,9 +2978,9 @@ impl Types<'_> {
                 t: Arc::new(scrut.clone()),
                 r: Arc::new(motive),
                 u: if proves {
-                    0
+                    0.into()
                 } else {
-                    1 + u32::from(self.env.large(&result))
+                    self.scoped_level(&result)
                 },
                 s: Arc::new(shape),
                 arms: minors,
@@ -3177,7 +3170,7 @@ impl Types<'_> {
         Ok(c::TmTree::Cases {
             t: Arc::new(self.term(scrutinee, s)?),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), prop)),
-            u: 1,
+            u: 1.into(),
             s: Arc::new(shape),
             arms: minors,
         })
@@ -3682,7 +3675,7 @@ impl Types<'_> {
             s: Arc::new(shape.clone()),
             t: Arc::new(at),
             r: Arc::new(c::tree::lam(shape_type(shape.clone()), model.clone())),
-            u: 1,
+            u: 1.into(),
             arms,
         })
     }
@@ -5354,11 +5347,6 @@ impl PartialWitness<'_, '_> {
     }
 }
 
-/// A `match` on a nested logical type whose result has a type outside `Type`,
-/// for which there is no case analysis ([`super::LogicalAdt::eliminator`]).
-const LARGE_FROM_NESTED: &str =
-    "a `match` that gives a type, on a type that holds itself in another";
-
 /// The field `at` of `b`, a value of the logical structure `path` at
 /// `args`, by its recursor, whose one minor premise returns that field.
 /// A field whose type names earlier fields has them projected from the
@@ -5421,15 +5409,13 @@ pub(super) fn project_field(
         1 + u32::from(env.large(&subst_under(ty, &under(0))))
     };
     let nested = env.logical_adts.get(path).filter(|a| a.nested);
-    let rec = match nested.and_then(|a| {
-        a.eliminator(
+    let rec = match nested {
+        Some(a) => a.eliminator(
             a.for_cases(),
             path,
             env.adt_levels(path, args),
             level.into(),
-        )
-    }) {
-        Some(cases) => cases,
+        ),
         None => env.adt_const(path, &format!("{path}.rec"), args, Some(level)),
     };
     t_::apps(rec, args.iter().cloned().chain([motive, minor, b]))
@@ -12389,67 +12375,39 @@ impl super::Env {
         vars: &[(String, proverb_core::proof_kernel::Level)],
     ) -> Option<c::TmTree> {
         use c::TmTree as T;
-        let child = |t: &Arc<T>| self.with_field_levels(t, vars).map(Arc::new);
-        match ty {
-            T::App { .. } => {
-                let mut args = vec![];
-                let mut head = ty;
-                let mut changed = false;
-                while let T::App { f, a } = head {
-                    let new = child(a);
-                    changed |= new.is_some();
-                    args.push(new.unwrap_or_else(|| a.clone()));
-                    head = f;
-                }
-                let mut new_head = None;
-                if let T::Const { name, levels } = head {
-                    let mut updated = levels.clone();
-                    self.field_head(name, &mut updated, &args, vars);
-                    if &updated != levels {
-                        new_head = Some(T::Const {
-                            name: name.clone(),
-                            levels: updated,
-                        });
-                    }
-                }
+        use c::tree::Part;
+        ty.changed(&mut |t| {
+            if !matches!(t, T::App { .. }) {
+                return Part::Within;
+            }
+            let mut args = vec![];
+            let mut head = t;
+            let mut changed = false;
+            while let T::App { f, a } = head {
+                let new = self.with_field_levels(a, vars).map(Arc::new);
+                changed |= new.is_some();
+                args.push(new.unwrap_or_else(|| a.clone()));
+                head = f;
+            }
+            let new_head = if let T::Const { name, levels } = head {
+                let mut updated = levels.clone();
+                self.field_head(name, &mut updated, &args, vars);
+                (&updated != levels).then(|| T::Const {
+                    name: name.clone(),
+                    levels: updated,
+                })
+            } else {
                 // An applied lambda (e.g. the function in congruence)
                 // can itself contain occurrences of the type parameters.
-                if !matches!(head, T::Const { .. }) {
-                    new_head = self.with_field_levels(head, vars);
-                }
-                if !changed && new_head.is_none() {
-                    return None;
-                }
-                let head = new_head.unwrap_or_else(|| head.clone());
-                Some(
-                    args.into_iter()
-                        .rev()
-                        .fold(head, |f, a| T::App { f: Arc::new(f), a }),
-                )
+                self.with_field_levels(head, vars)
+            };
+            if !changed && new_head.is_none() {
+                return Part::Is(None);
             }
-            T::LetE { ty, value, body } => {
-                let (t, v, b) = (child(ty), child(value), child(body));
-                (t.is_some() || v.is_some() || b.is_some()).then(|| T::LetE {
-                    ty: t.unwrap_or_else(|| ty.clone()),
-                    value: v.unwrap_or_else(|| value.clone()),
-                    body: b.unwrap_or_else(|| body.clone()),
-                })
-            }
-            T::Pi { domain, body } | T::Lam { domain, body } => {
-                let (a, b) = (child(domain), child(body));
-                if a.is_none() && b.is_none() {
-                    return None;
-                }
-                let domain = a.unwrap_or_else(|| domain.clone());
-                let body = b.unwrap_or_else(|| body.clone());
-                Some(if matches!(ty, T::Pi { .. }) {
-                    T::Pi { domain, body }
-                } else {
-                    T::Lam { domain, body }
-                })
-            }
-            _ => None,
-        }
+            let head = new_head.unwrap_or_else(|| head.clone());
+            let applied = |f, a| T::App { f: Arc::new(f), a };
+            Part::Is(Some(args.into_iter().rev().fold(head, applied)))
+        })
     }
 
     /// Arguments are in reverse order, from the outermost application.
@@ -12528,7 +12486,7 @@ impl super::Env {
             }
         };
         if !slots.is_empty() {
-            let motive = if name.ends_with(".rec") {
+            let motive = if Eliminator::read(name).is_some_and(|(_, by)| by.has_level(name)) {
                 let mut result = levels.last().cloned();
                 if result != Some(0.into())
                     && let Some(c::TmTree::Lam { body, .. }) = args
@@ -13711,7 +13669,7 @@ struct SnapshotCases<'a> {
     ty: t::TyId,
     column: usize,
     result: &'a dyn Fn(usize) -> c::TmTree,
-    u: u32,
+    u: proverb_core::proof_kernel::Level,
 }
 
 /// An arm of [`SnapshotCases`]: its constructor, whose fields are `names`,

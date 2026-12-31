@@ -6739,9 +6739,6 @@ fn field_reader(
     }
     let by = c::snaps::Eliminator::for_cases(k.types(), ind);
     let u = k.sort_of(st, l, &fields[i])?;
-    if !by.goes_into(u) {
-        return None;
-    }
     let rec = by.at(st, &ind.name, &value.levels, u);
     Some(mk::apps(st, rec, args.into_iter().chain([motive, case])))
 }
