@@ -146,7 +146,8 @@ shell command. C builds invoke compilation and linking separately. Cranelift and
 emit objects in process and uses CC only for final linking. C text, headers,
 Cranelift/LLVM IR and native object emission need no external compiler.
 LLVM emission requires `libLLVM-23.so` or `libLLVM-19.so` (`libllvm19` on
-Debian/Ubuntu), on macOS `llvm@23` or `llvm@19` from Homebrew, or an absolute path supplied with `PROVERB_LLVM_LIBRARY`. It is loaded only when
+Debian/Ubuntu), on macOS `llvm@23` or `llvm@19` from Homebrew, or an absolute path supplied with `PROVERB_LLVM_LIBRARY`.
+Under cargo on macOS, the library of the Rust toolchain will do. It is loaded only when
 that backend is selected; no silent fallback changes the requested backend. `check`
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
