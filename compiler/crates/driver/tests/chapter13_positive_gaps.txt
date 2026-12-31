@@ -3,7 +3,7 @@ allocator/origin-alias-of-named.accept.prvb P0908
 core-semantics/charter-empty.accept.prvb P0312
 core-semantics/permission-struct.accept.prvb P0300
 core-static/list-of-handles.accept.prvb P0312
-fn-accessor/accessor-write-updates-model.accept.prvb P0230
+fn-accessor/accessor-write-updates-model.accept.prvb P0203
 fn-closure/closure-consumes-once.accept.prvb P0300
 fn-closure/for-filter-captures-ref.accept.prvb P0203
 fn-closure/move-closure-stored.accept.prvb P0300
@@ -176,9 +176,9 @@ types-static/static-equal-by-contents.accept.prvb P0206
 types-static/text-address-for-c.accept.prvb P0203
 values-alias/alias-as-accessor-result.accept.prvb P0300
 values-alias/alias-per-iteration.accept.prvb P0100
-values-alias/alias-read-keeps-root-readable.accept.prvb P0230
-values-alias/alias-returned-final.accept.prvb P0230
-values-alias/alias-slice.accept.prvb P0230
+values-alias/alias-read-keeps-root-readable.accept.prvb P0300
+values-alias/alias-returned-final.accept.prvb P0203
+values-alias/alias-slice.accept.prvb P0224
 values-exclusive/access-ends-with-expression.accept.prvb P0224
 values-match/match-moves-per-arm.accept.prvb P0100
 values-modes/modes-at-call-site.accept.prvb P0224

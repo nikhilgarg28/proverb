@@ -368,7 +368,7 @@ use std::alloc::Raw;
 use std::heap::{Bytes, Receipt};
 
 fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
-    needs(@(ptr.loc() === a), @(ticket.align() === bytes.block_align()))
+    needs(@(ptr.loc() === a), @(snap!(ticket).align() === snap!(bytes).block_align()))
 {
     Raw { ptr, at: _, bytes, ticket, paired: _ }
 }
@@ -379,7 +379,10 @@ fn main() {}
         proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
     };
     check(source).unwrap();
-    let missing = source.replace(", @(ticket.align() === bytes.block_align())", "");
+    let missing = source.replace(
+        ", @(snap!(ticket).align() === snap!(bytes).block_align())",
+        "",
+    );
     let error = check(&missing).unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
 }

@@ -9,14 +9,14 @@ fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
     g: Grants<T, a, count, FULL>, rest: Spent<a, n>, total: Nat,
 ) -> (out: Grants<U, a, total, FULL>, next: Spent<a, n>)
     needs(
-        @(rest.size() === layout_size<T>() && rest.count() === count),
-        @(every_is(g.slots(), snap!(Slot::Uninit))),
-        @(total * layout_size<U>() === n && layout_align<U>() <= rest.align()),
+        @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === count),
+        @(every_is(snap!(g).slots(), snap!(Slot::Uninit))),
+        @(total * layout_size<U>() === n && layout_align<U>() <= snap!(rest).align()),
     )
     gives(
-        @(next.size() === layout_size<U>() && next.count() === total),
-        @(every_is(out.slots(), snap!(Slot::Uninit))),
-        @(next.block_align() === rest.block_align() && next.align() === rest.align()),
+        @(snap!(next).size() === layout_size<U>() && snap!(next).count() === total),
+        @(every_is(snap!(out).slots(), snap!(Slot::Uninit))),
+        @(snap!(next).block_align() === snap!(rest).block_align() && snap!(next).align() === snap!(rest).align()),
     )
 {
     let old = snap!(rest);
@@ -25,10 +25,10 @@ fn recarve_run<T: ?Discard, U: ?Discard, a: Loc, n: Nat, count: Nat>(
     let from: @(Bytes::block_align(raw) === Spent::block_align(old)) = _;
     let aligned: @(Bytes::align(raw) === Spent::align(old)) = _;
     let (out, next) = bytes.into_grants<U>(total);
-    let issued: @(next.block_align() === Bytes::block_align(raw)) = _;
-    let kept: @(next.align() === Bytes::align(raw)) = _;
-    let same_block: @(next.block_align() === Spent::block_align(old)) = logical::trans(issued, from);
-    let same_align: @(next.align() === Spent::align(old)) = logical::trans(kept, aligned);
+    let issued: @(snap!(next).block_align() === Bytes::block_align(raw)) = _;
+    let kept: @(snap!(next).align() === Bytes::align(raw)) = _;
+    let same_block: @(snap!(next).block_align() === Spent::block_align(old)) = logical::trans(issued, from);
+    let same_align: @(snap!(next).align() === Spent::align(old)) = logical::trans(kept, aligned);
     (out, next)
 }
 
