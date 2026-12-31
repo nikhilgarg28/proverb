@@ -171,3 +171,40 @@ fn module_files_agree_with_rustc() {
         );
     }
 }
+
+/// A closure becomes a type in this crate, which names the types of what the
+/// closure captures and takes.
+#[test]
+fn closures_use_types_of_other_crates() {
+    let scratch = Scratch::new();
+    package(
+        &scratch.0.join("library"),
+        "upstream",
+        "",
+        "pub mod counts { pub struct Count<T> { pub n: T } }
+         pub struct Limit { pub n: u32 }",
+    );
+    for (index, call) in [
+        "each([&mut c] |x| { c.n = x.n; })",
+        "each([l] |x| { let _ = l.n; })",
+        "each([] |x| {})",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let client = scratch.0.join(format!("client-{index}"));
+        let source = format!(
+            "use upstream::counts::Count;
+             use upstream::Limit;
+             fn each(f: |&Count<u32>|) {{ let c = Count {{ n: 3u32 }}; f(&c); }}
+             pub(crate) fn probe(l: Limit) -> u32 {{
+                 let mut c = Count {{ n: 1u32 }};
+                 {call};
+                 c.n
+             }}"
+        );
+        let dependency = "[dependencies]\nupstream = { path = \"../library\" }\n";
+        package(&client, "client", dependency, &source);
+        check(call, "Proverb", &proverb(&client, &[]), None);
+    }
+}
