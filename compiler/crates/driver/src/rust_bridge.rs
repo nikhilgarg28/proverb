@@ -512,6 +512,9 @@ impl Used {
                 path.push(at(next + 1));
                 next += 2;
             }
+            if path.len() == 1 {
+                continue; // `bytes::{` in an import
+            }
             if path[0] == "rust" {
                 found.push((path[1..].iter().map(|p| p.to_string()).collect(), i));
             } else if let Some(start) = short.get(path[0]) {
