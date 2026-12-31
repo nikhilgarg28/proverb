@@ -17,7 +17,8 @@ come later. It takes the place of the unaccepted draft RFC 0016
 ([PR 105](https://github.com/nikhilgarg28/proverb/pull/105)).
 
 Nikhil decided the choices in [the issue](../../issues/rust-crates.md), two of them as a direction whose defaults may change,
-and accepted the RFC as a whole on 2026-12-31. It changes two things that were accepted before:
+and accepted the RFC as a whole on 2026-12-31. It changes things that were accepted before. The chapter ends with
+[the list](../../spec/228-proposed-rust-crates.md#existing-rules-that-this-chapter-changes). The two that matter most:
 
 - Rust code may stop its thread without `&mut Suspend`, where `suspend.foreign` asks
   every imported function that waits for it.
@@ -138,7 +139,7 @@ declaration for C, and is reported as one. A program can't edit a crate from cra
 a wrapper in a Rust crate of its own, and calls that:
 
 ```rust
-#[proverb::needs(Abort, Heap, Globals, Host, why = "it takes its lock with `try_lock` only")]
+#[proverb::needs(Abort, Heap, Globals, Host, why = "it takes its lock with `try_lock` only, and starts no thread")]
 pub fn is_match(re: &Regex, text: &str) -> bool { re.is_match(text) }
 ```
 
@@ -190,8 +191,8 @@ call then has no result to return. This waits for fibers. Rust code that calls a
 ### Callbacks
 
 A closure or a Proverb type can be lent to Rust for a call. Its code may use `Rust`, which the caller has lent
-for the call, so it can abort, allocate and call Rust again. A Proverb type works. Proverb has no way yet to
-pass a closure to foreign code.
+for the call, so it can abort, allocate and call Rust again. A Proverb type works today. For a closure the compiler
+still lacks a way to pass one to foreign code, so that part of `rust.callbacks` is built later.
 
 ### Panics
 

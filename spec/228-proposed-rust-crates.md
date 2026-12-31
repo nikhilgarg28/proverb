@@ -14,7 +14,7 @@ r[rust.package]
 Each table of Proverb dependencies may hold a table `rust` that lists Rust crates: `dependencies.rust`,
 `dev-dependencies.rust`, and the same in the tables of a library, a binary, a test and a target. An entry is written
 as in Cargo's own `[dependencies]`, and a `path` is relative to the manifest. It has the scope that a Proverb dependency has
-in the same place. `rust` is the key of no Proverb dependency. A package's own Rust code
+in the same place. A package that lists one has trusted code, so the packages that depend on it need to approve it as such. `rust` is the key of no Proverb dependency. A package's own Rust code
 is a crate that it lists by its path. A crate without a library can't be listed.
 
 r[rust.resolve]
@@ -91,22 +91,23 @@ A `&mut T` that Rust returns, where `T` is a handle, has the methods of `T`. It 
 r[rust.references.checked]
 For each function the bridge has another one in safe Rust, never called, with the same
 parameters and exactly the lifetimes that Proverb is told, whose body is the call. If rustc
-refuses it, the function is left out. A parameter whose type Rust wants to be `'static` can
+refuses it, the function is left out. What is lent for the call, a callback too, has a lifetime of its own there. A parameter whose type Rust wants to be `'static` can
 be given only an owned value.
 
 r[rust.drop]
-Dropping a handle runs the Rust destructor. It needs what a call needs (`rust.rights`).
+Dropping a handle runs the Rust destructor. It needs what a call needs (`rust.rights`), and `&Alive<k>` where
+`rust.references` says so.
 
 ## Calls
 
 r[rust.rights]
-`rust::Rust` is a type alias for the tuple of all roots ([perm.root](18-proposed-fungible-contracts.md)), except `Suspend`.
+`rust::Rust` is a type alias for the tuple of all roots ([perm.root](18-proposed-fungible-contracts.md)). `Suspend` is no root, and isn't in it.
 They include `Host`, the root for every effect on the operating system that no other root covers.
 Each Rust function needs `&Rust`, which a caller has if it has each root.
 
 r[rust.rights.stated]
 A function of a Rust crate may have the attribute `#[proverb::needs(..)]`, which lists what a call of it needs in
-place of `&Rust`: roots, or `Rust` for all of them but `Suspend`. A list without `Rust` has a reason, `why = ".."`. That the
+place of `&Rust`: roots, `Rust` for all of them, and `Suspend`. A list without `Rust` has a reason, `why = ".."`. That the
 function uses no other root is then trusted, and is in the trust report. A method of a trait can't have the
 attribute. A function that takes a callback can't list less than `Rust`, and one whose result has a handle lists at least
 `Heap` and `Abort`. Dropping a handle needs `&Rust` in any case.
@@ -132,7 +133,7 @@ that implements the trait, or a closure. Rust can call it during the call only. 
 `'static`, the function is left out.
 
 r[rust.threads]
-A handle has `Send` if rustc says that its type is both `Send` and `Sync`, and lacks it otherwise.
+A handle has `Send` if rustc says that its type is both `Send` and `Sync` whatever its lifetimes are, and lacks it otherwise.
 
 r[rust.panic]
 A panic that reaches the bridge ends the program, as `abort` does. Nothing unwinds into Proverb code.
@@ -145,3 +146,12 @@ A Rust item with no form in this chapter is left out, and the rest of its crate 
 `unsafe` functions, callbacks that are `async`, `impl Trait` in a result unless it is a future, constant parameters, `i128` and `u128`, a value that holds
 a `'static` reference, a lifetime that must outlive another, a function with two undecided type parameters, and a callback
 that takes or returns an owned handle.
+
+## Existing rules that this chapter changes
+
+| Rule | Change |
+|---|---|
+| `mod.import` | `use` also names the module `rust`, which the compiler makes |
+| `perm.root` | `Host` is one more root, for effects on the operating system that no other root covers |
+| `foreign.borrow.result` | an import in a header that the compiler makes for a Rust crate may return `&str` or `&[T]` (`rust.types.slices`) |
+| `suspend.foreign`, and with it `perm.suspend`, `trust.import.roots` and `foreign.frame` | a function that calls Rust may stop its thread without listing `&mut Suspend` (`rust.waits`) |
