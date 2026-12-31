@@ -167,11 +167,11 @@ macro "opProof" : tactic => `(tactic| first
   | exact OperandOk.copy (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.copy (PlaceOk.wholeField (PlaceOk.loc rfl) rfl rfl) rfl rfl (fragmentValue _ _ _) (by emptyMem)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.loc rfl) rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
-      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
+      rfl ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.opened rfl Replace.here, rfl⟩)
   | exact OperandOk.move (PlaceOk.openField (PlaceOk.openField (PlaceOk.loc rfl) rfl) rfl)
-      (fun h => nomatch h) rfl (fragmentValue _ _ _) rfl ⟨by emptyMem,rfl,trivial⟩ (by ownedWrite)
+      (fun h => nomatch h) rfl (fragmentValue _ _ _) rfl ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩ (by ownedWrite)
   | exact OperandOk.move (PlaceOk.loc rfl) (fun h => nomatch h) rfl (fragmentValue _ _ _)
-      rfl ⟨by emptyMem, rfl, trivial⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
+      rfl ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩ (by plainWrite; exact ⟨_, _, _, rfl, rfl, Replace.here, rfl⟩))
 
 omit [DecidableEq T] in
 theorem wholeClosed (y : T) : (Content.whole y : Content T L).hasAnyOpen = false := by simp [Content.hasAnyOpen]
@@ -489,7 +489,7 @@ elab "rhsProof" : tactic => withMainContext do
         · ownedPlace
         · rfl
         · rfl
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · rfl
         · ownedWrite))
     | head => throwError "no right-hand-side proof for {head}"
@@ -644,7 +644,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         · rfl
         · exact fun h => h
         · exact fragmentValue _ _ _
-        · exact ⟨by emptyMem,rfl,trivial⟩
+        · exact ⟨by emptyMem,rfl,by first | exact trivial | rfl⟩
         · ownedWrite))
     | some ``Stmt.var => `(tactic| (
         apply Checks.var
@@ -654,7 +654,7 @@ elab "coreBodyProof" : tactic => withMainContext do
     | some ``Stmt.assign => `(tactic| (
         apply Checks.assign
         · ownedPlace
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · rfl
         · rhsProof
         · rfl
@@ -666,7 +666,7 @@ elab "coreBodyProof" : tactic => withMainContext do
         · rfl
         · repeat' first | exact Forall₂.nil | (apply Forall₂.cons; · rfl)
         · eachMember (intro ty found; cases found; rfl)
-        · exact ⟨by emptyMem, rfl, trivial⟩
+        · exact ⟨by emptyMem, rfl, by first | exact trivial | rfl⟩
         · ownedWrite))
     | some ``Stmt.endE => `(tactic| (endProof))
     | head => throwError "no Core statement proof for {head}"

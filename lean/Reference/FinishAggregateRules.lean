@@ -70,6 +70,10 @@ theorem cleanup (x : String) (n : Nat) :
     complete (sourceRules K) ⟨.scopeExit n,w,s⟩ ["locals to end"] := by
   constructor <;> constructor <;> rfl
 
+theorem returnLoans :
+    complete (sourceRules K) ⟨.returnLoans,w,s⟩ ["borrowed parameters restored"] := by
+  constructor <;> rfl
+
 theorem ownedPattern (x : String) (pat : LetPlacePattern)
     (found : s.flow.lookup x = some ⟨ty,.owned,c⟩) :
     complete (sourceRules K) ⟨.letPlace x pat,w,s⟩ ["ignored parts"] ∧

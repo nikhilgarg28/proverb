@@ -102,7 +102,7 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
     want "]"
     return .element x n
   if ← eat "(" then
-    let arg ← atom hint child
+    let arg ← atom hint true
     want ")"
     return match arg with
       | .localVar name => .applied x name
@@ -334,7 +334,9 @@ def parse (cs : List (String × Nat)) : Parser (List Input) := do
       let params ← commaList ")" do
         let x ← pop
         want ":"
-        let m ← if ← eat "&" then do want "mut"; pure Mode.mut else pure Mode.val
+        let m ← if ← eat "&" then do
+          pure (if ← eat "mut" then Mode.mut else Mode.shr)
+        else pure Mode.val
         return (x,m, ← ty cs (w.enums.map Prod.fst))
       let mut result := Ty.unit
       if ← eat "-" then

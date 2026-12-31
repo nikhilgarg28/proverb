@@ -1,3 +1,4 @@
+import Reference.FinishBorrowTests
 import Reference.FinishAggregateRules
 import Reference.FinishBaseline
 import Reference.FinishThirdReview
@@ -30,7 +31,7 @@ def laterReview := [
   fourth_copy_then_use, fourth_move_twice]
 
 def corpus := baseline ++ review ++ joins ++ ownedCases ++ [unreachableLoop, afterReturn, conditionalReturn, noBreak]
-  ++ laterReview ++ fifthReview
+  ++ laterReview ++ fifthReview ++ borrowCases
 
 def programsUsing (id : String) : List String :=
   (corpus.filter fun c => c.inputs.any fun p => (task p).used.contains id).map Case.name
@@ -52,7 +53,7 @@ def declaredChecks : List (String × String) :=
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 204
+#guard corpus.length == 204 + borrowCases.length
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -115,6 +116,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "values.local" => ["initialized local","assignment permitted","place availability"].contains part
         | "values.open.use" => part == "initialized field"
         | "values.open.assign" => part == "moved field destination"
+        | "values.open.borrowed" => part == "borrowed parameters restored"
         | "values.open.close" => part == "whole place"
         | "ops.loop" => part == "loop target" || part == "loop writes"
         | "elab.join" => part == "listed roots"

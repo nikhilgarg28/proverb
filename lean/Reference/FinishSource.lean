@@ -158,6 +158,7 @@ inductive SourceSite (T L : Type) where
   | enumArm (ty : CTy T L) (binds movesInMatch : Bool)
   | arm (cond tag site : String)
   | indexedCall (callee base left right site : String)
+  | returnLoans
   | scopeExit (retained : Nat)
   | cleanupRoot (name : String)
   | literal (a : Atom)
@@ -397,7 +398,7 @@ def valuesOpenAssign : Rule (SourceInput T L) (SourceAnswer T L) where
   says i := match i.node with
     | .assignField x f =>
       let empty := match i.old.flow.lookup x with
-        | some ⟨_,.owned,.opened fs _⟩ =>
+        | some ⟨_,.owned,.opened fs _⟩ | some ⟨_,.lent true,.opened fs _⟩ =>
           match fs.lookup f with | some (_, .moved) => true | _ => false
         | _ => false
       {checks := [("moved field destination",empty)]}
@@ -458,6 +459,18 @@ def logicFactsFlow (K : Logic T L) : Rule (SourceInput T L) (SourceAnswer T L) w
       {answers := ((i.wholeAt cond).map fun (_,y) =>
         ("arm facts",.facts [("$arm" ++ site,K.variantEq .bool y tag [])])).toList}
     | _ => {}
+
+-- spec: values.open.borrowed
+def valuesOpenBorrowed : Rule (SourceInput T L) (SourceAnswer T L) where
+  id := "values.open.borrowed"
+  checkParts := ["borrowed parameters restored"]
+  applies i := match i.node with | .returnLoans => true | _ => false
+  says i :=
+    let restored := i.old.flow.locals.all fun (_,l) => match l.access,l.content with
+      | .lent true,.whole _ => true
+      | .lent true,_ => false
+      | _,_ => true
+    {checks := [("borrowed parameters restored",restored)]}
 
 -- spec: elab.drop-order
 def elabDropOrder : Rule (SourceInput T L) (SourceAnswer T L) where
@@ -564,7 +577,7 @@ def valuesDropSource : Rule (SourceInput T L) (SourceAnswer T L) where
 def sourceRules (K : Logic T L) : SourceRules T L :=
   [valuesOpenJoin,valuesModesBare,valuesMoved,opsPatLetPlace,valuesOpenOwned,valuesMatchMove,valuesOpenMove,valuesOpenUse,valuesOpenClose,
    typesStruct,valuesLocal,valuesOpenAssign,opsLoop,elabJoin,elabDecides,logicFactsFlow K,elabDropOrder,valuesDropSource,
-   logicVersion K,fnContractFinal K]
+   logicVersion K,fnContractFinal K,valuesOpenBorrowed]
 
 -- Interpret state edits. The site supplies their names, destinations, and
 -- values; this interpreter does not choose an edit.
@@ -611,6 +624,8 @@ def clean (rules : SourceRules T L) (w : World) (s : Flow T L) (p : String) :
 
 def exits (rules : SourceRules T L) (w : World) (p : String) (s : Flow T L) :
     Build (List (Cleanup T L)) :=
+  Build.stage (RuleSite.check .source p ["borrowed parameters restored"]
+    ⟨.returnLoans,w,{flow := s}⟩ rules) fun () =>
   Build.stage (endOrder rules w s p 0) fun names =>
   Build.stage (clean rules w s p names) fun edge =>
   pure edge.cleanup
@@ -789,12 +804,17 @@ private def resultOperand (K : Logic T L) (w : World) (p f : String) (arg : Sele
   let steps := arg.save y ++ [.invoke x ty f (savedChild w arg.ty y)]
   return ⟨ty,savedChild w ty x,K.var result,arg.after.addLogic [(result,K.snap ty)],some (.inr steps)⟩
 
+-- spec: values.modes.meaning
+def canTake : Access → Bool
+  | .owned | .lent true => true
+  | _ => false
+
 def selectLocal (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L)
     (p x : String) : Build (Selected T L) := do
     match s.flow.lookup x with
     | some ⟨ty,m,.whole y⟩ =>
-      if !w.copies ty && m != .owned then
-        return ← .blocked (src p "values.modes.bare") "move from borrowed place"
+      if !w.copies ty && !canTake m then
+        return ← .reject (src p "values.modes.meaning")
       let ans ← RuleSite.run .source p ["value mode","local content"] ⟨.place x true,w,s⟩ rules
       let some effect := ans.lookup "local content" | return ← RuleSite.modelError .source p "local content"
       let after := applySource K w s.flow effect
@@ -852,7 +872,7 @@ def focus (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T L
       if let .moved := c then RuleSite.check .source p ["initialized field"] input rules
       focus K rules w s p dest (.field place f) ⟨ty,owner.access,c⟩ tail
   if child.copied then return child
-  if owner.access != .owned then return ← .blocked (src p "values.open.move") "borrowed field"
+  if !canTake owner.access then return ← .reject (src p "values.modes.meaning")
   if dest.isNone && !tail.isEmpty then RuleSite.check .source p ["owned field access"] input rules
   let before := match owner.content with
     | .whole _ => Construction.openPart place :: child.before
@@ -956,7 +976,7 @@ def select (K : Logic T L) (rules : SourceRules T L) (w : World) (s : Context T 
       return ⟨u,.copy (.field (.loc x) f),z,post,none⟩
     if ans.lookup "field mode" != some .move then
       return ← RuleSite.modelError .source p "field mode"
-    if owner.access != .owned then return ← .blocked (src p "values.open.move") "move from borrowed field"
+    if !canTake owner.access then return ← .reject (src p "values.modes.meaning")
     let unpack := match owner.content with | .whole _ => some x | _ => none
     return ⟨u,.move (.field (.loc x) f),z,post,unpack.map Sum.inl⟩
   | .record t fs =>
@@ -1213,7 +1233,6 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     RuleSite.check .source p ["assignment permitted"] ⟨.assignLocal x,w,s⟩ rules
     let v ← select K rules w s p rhs
     let some owner := v.after.lookup x | return ← RuleSite.modelError .source p "typed destination"
-    if owner.access != .owned then return ← .blocked key "assignment through a borrow"
     let a ← match fields with
       | [] => pure ({ty := owner.ty,old := owner.content,root := .whole v.value} : Focus T L)
       | _::_ => do

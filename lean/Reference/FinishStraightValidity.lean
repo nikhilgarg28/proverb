@@ -256,7 +256,7 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
     (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
     (w.copies (ty.core : CTy T L) = true ∧
       v = ⟨ty.core,.copy (.loc x),y,s.flow,none⟩) ∨
-    (w.copies (ty.core : CTy T L) = false ∧ m = .owned ∧
+    (w.copies (ty.core : CTy T L) = false ∧ canTake m = true ∧
       v = ⟨ty.core,.move (.loc x),y,take s.flow x,none⟩) := by
   cases canCopy : w.copies (ty.core : CTy T L) with
   | true =>
@@ -268,15 +268,15 @@ theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : Strin
     simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
     exact .inl ⟨rfl,got.symm⟩
   | false =>
-    by_cases owner : m = .owned
-    · simp only [Build.Yields,select,selectLocal,localHere,canCopy,Bool.not_false,owner,bne_self_eq_false] at accepted
+    by_cases owner : canTake m = true
+    · simp only [Build.Yields,select,selectLocal,localHere,canCopy,Bool.not_false,owner,Bool.not_true,Bool.and_false,Bool.false_eq_true,↓reduceIte] at accepted
       change ((RuleSite.run .source p _ _ _).run allRules _).result = _ at accepted
       obtain ⟨_,site,got⟩ := RuleSite.accepted_site accepted
       have ⟨content,mode⟩ := bareAnswers K w s x localHere canCopy site
       simp [content,mode,applySource,Pure.pure,Build.done,Work.result,Work.replay] at got
       exact .inr ⟨rfl,owner,got.symm⟩
-    · have notOwner : (m != .owned) = true := bne_iff_ne.mpr owner
-      simp [Build.Yields,select,selectLocal,localHere,canCopy,notOwner,Build.blocked,Work.result,Work.replay] at accepted
+    · have notOwner := Bool.eq_false_iff.mpr owner
+      simp [Build.Yields,select,selectLocal,localHere,canCopy,notOwner,Build.reject,allRules,Work.result,Work.replay] at accepted
 
 omit [DecidableEq L] in
 theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
@@ -289,14 +289,18 @@ theorem copyLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty :
 
 omit [DecidableEq L] in
 theorem moveLocal (K : Logic T L) (w : World) (s : State T L) (x : String) (ty : Ty)
-    (found : s.lookup x = some ⟨ty.core,.owned,.whole value⟩)
-    (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = []) :
+    (found : s.lookup x = some ⟨ty.core,m,.whole value⟩)
+    (noncopy : w.copies (ty.core : CTy T L) = false) (noHolds : s.holds = [])
+    (writable : canTake m = true) :
     OperandOk K (declarations K w) s (.move (.loc x)) ty.core value (take s x) := by
   refine .move (.loc found) (by simp [declarations,noncopy]) (runtimeShape ty).1 (fragmentValue K w _) (runtimeShape ty).2
     ⟨?_,?_⟩ ?_
   · intro e mem
     simp [State.held,noHolds] at mem
-  · simp [State.exclusive,found,Content.sharedOpenOn]
+  · cases m with
+    | owned => simp [State.exclusive,found,Content.sharedOpenOn]
+    | lent b => cases b <;> simp [canTake,State.exclusive,found,Content.sharedOpenOn] at writable ⊢
+    | yielded _ => contradiction
   · change Writes K (declarations K w) s (path x) .moved (take s x)
     have noPayload : s.payloadUnder (path x) = none := by
       apply List.find?_eq_none.mpr
