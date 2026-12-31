@@ -1635,6 +1635,11 @@ fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
 }
 
 #[test]
+fn elements_written_by_calls_are_known() {
+    assert_source_returns_42(include_str!("source-runs/elements-written-by-calls.prvb"));
+}
+
+#[test]
 fn a_function_works_at_the_ends_of_its_parameter_s_limits() {
     assert_source_returns_42(include_str!("source-runs/parameter-limits.prvb"));
 }
