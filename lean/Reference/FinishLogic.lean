@@ -47,6 +47,14 @@ def search : Search Term SortOf where
     | .equal x y => if x = y then some (.reflexivity x) else none
     | _ => none
   linear _ _ := none
+  -- A join can lose facts, and lookup does not chain equalities. Distinct
+  -- integer literals still give a definite negative answer.
+  incomplete joined ctx goal := match goal with
+    | .equal (.value (.int x ..)) (.value (.int y ..)) => x == y
+    | .equal x y => joined || ctx.any fun (_,fact) => match fact with
+      | .equal a b => decide (x = a ∨ x = b ∨ y = a ∨ y = b)
+      | _ => false
+    | _ => false
 
 def logic : Logic Term SortOf where
   var := .var

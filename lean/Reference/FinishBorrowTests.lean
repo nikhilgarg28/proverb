@@ -44,7 +44,17 @@ witness call_bad_need from fixture% "finish/borrows/call_bad_need.prvb" expect (
 witness call_gives from fixture% "finish/borrows/call_gives.prvb" expect none
 witness call_old from fixture% "finish/borrows/call_old.prvb" expect none
 
-def borrowCases := [facts_mut,facts_sib,facts_shared,call_needs,call_bad_need,call_gives,call_old,
+witness keep_twice from fixture% "finish/borrows/keep_twice.prvb" expect (some (.gap "equality search"))
+
+witness join_sibling from fixture% "finish/borrows/join_sibling.prvb" expect (some (.gap "equality search"))
+
+witness loop_sibling from fixture% "finish/borrows/loop_sibling.prvb" expect (some (.gap "equality search"))
+
+witness nested_write from fixture% "finish/borrows/nested_write.prvb" expect (some (.gap "equality search"))
+
+witness return_write from fixture% "finish/borrows/return_write.prvb" expect none
+
+def borrowCases := [return_write,nested_write,loop_sibling,join_sibling,keep_twice,facts_mut,facts_sib,facts_shared,call_needs,call_bad_need,call_gives,call_old,
   copybefore,sib_ok,sib_move,sib_move2,whole_after,moveafter,nested_call,
   mutfields,mutsame,mixsame,sharedtwice,immut,uninit,copyafter,
   param_assign,param_early,param_move,param_refill,shared_assign]
