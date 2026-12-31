@@ -6843,7 +6843,7 @@ partial def stmtTysWith (argsOf : String → List Ty → List Ty) : Stmt KTm KTy
   | .var _ T s => T :: stmtTysWith argsOf s
   | .assign _ r s => rvalTys argsOf r ++ stmtTysWith argsOf s
   | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
-  | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
+  | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
   | .release _ _ s => stmtTysWith argsOf s
   | .holdCall _ f args _ _ _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
   | .enter _ f _ args _ s => targetTys argsOf f ++ argsTys argsOf args ++ stmtTysWith argsOf s
@@ -6860,8 +6860,9 @@ def stmtTys : Stmt KTm KTy → List Ty := stmtTysWith fun _ Ts => Ts
 /-- Every name a statement binds. -/
 partial def stmtNames : Stmt KTm KTy → List String
   | .var x _ s | .letE x _ _ s | .bind x _ s | .hold x _ _ _ s => x :: stmtNames s
-  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s | .select _ _ _ s
+  | .assign _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
   | .endE _ s | .clear _ s => stmtNames s
+  | .select _ _ _ h s => h :: stmtNames s
   | .selectVal _ _ _ h xs s => h :: xs ++ stmtNames s
   | .release _ xs s => xs ++ stmtNames s
   | .holdCall x _ _ _ xs _ s => x :: xs ++ stmtNames s
