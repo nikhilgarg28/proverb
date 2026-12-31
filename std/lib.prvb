@@ -76,6 +76,8 @@ impl mod loans;
 
 pub mod mem;
 
+pub mod partial;
+
 #[path = "num/api.prvb"]
 pub spec mod num;
 

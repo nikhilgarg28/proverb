@@ -2895,6 +2895,55 @@ fn copy_parameters<'s>(
         .collect()
 }
 
+fn partial_rejection(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Option<Diagnostic> {
+    let item = reader.item(adt.item);
+    let bounds = reader.node(adt.file, item.node).child(K::Bounds)?;
+    let interface = reader.std().std_item("partial", "Partible")?;
+    let request = bounds.children().find(|b| {
+        b.child(K::PathType)
+            .and_then(items::last_segment)
+            .and_then(|t| reader.def(adt.file, t.index()))
+            == Some(proverb_resolve::Def::Item(interface))
+    })?;
+    let reason = if adt.kind != AdtKind::Struct {
+        "only a struct can be filled field by field".to_string()
+    } else if sigs.drop_impl(adt.item).is_some() {
+        "its destructor needs the whole value".to_string()
+    } else if adt.not_discard {
+        "the struct itself must be consumed exactly once".to_string()
+    } else if adt.logical {
+        "the struct is a logical value".to_string()
+    } else {
+        adt.fields.iter().find_map(|f| {
+            if f.proof || f.logical || logical_value(sigs, f.ty) {
+                Some(format!(
+                    "field `{}` holds a proof or a logical value",
+                    f.name
+                ))
+            } else if !reader
+                .std()
+                .visibility_scope_covers(f.vis, item.module, item.vis, adt.file)
+            {
+                Some(format!(
+                    "field `{}` is less visible than `{}`",
+                    f.name, adt.name
+                ))
+            } else {
+                None
+            }
+        })?
+    };
+    Some(
+        Diagnostic::new(
+            codes::GENERIC_REQUIREMENT,
+            format!("cannot derive `Partible` for `{}`", adt.name),
+            request.span(),
+            reason,
+        )
+        .help("remove this derive and construct the whole value before storing it in a slot"),
+    )
+}
+
 fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let (adts, traits, impls) = (
         sigs.pending_adts(),
@@ -2911,6 +2960,9 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
     let mut out = copy_parameters(reader, lists);
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
+        if let Some(d) = partial_rejection(reader, sigs, adt) {
+            out.push((adt.file, d));
+        }
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
