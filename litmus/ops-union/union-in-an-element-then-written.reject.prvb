@@ -1,0 +1,16 @@
+//~ question: Can another element be written while the payload of one is borrowed by a match?
+//~ spec: ops.union, core.check.select
+
+union Slot { Empty, Full(u32) }
+
+fn element(a: &mut [Slot; 4], i: usize, j: usize) -> u32
+    needs(@(i < 4), @(j < 4), @(matches!(a[i], Slot::Full(_))))
+{
+    match a[i] {
+        Slot::Full(v) => {
+            a[j] = Slot::Empty; //~ error[P0307]: conflicting borrows
+            v
+        }
+        Slot::Empty => unreachable(_),
+    }
+}
