@@ -8701,6 +8701,9 @@ impl Types<'_> {
                 Some(at) => self.part_snapshot(part, at, s),
                 None => self.snapshot(part, s),
             }),
+            // A logic call returning Snap<bool> already returns the Core
+            // boolean required here, including through a trait projection.
+            K::Call { .. } if matches!(self.d.ty(e.ty), t::Ty::Bool) => self.term(e, s),
             // any other value of a type that logic sees by its snapshot
             _ if self.holds_snapshots(e.ty) || self.logical_value(e.ty) => self.term(e, s),
             _ => unsupported(e.node, "the model of this expression"),

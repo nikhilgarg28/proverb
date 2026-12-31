@@ -584,6 +584,28 @@ pub(crate) fn derive_paths<'w>(w: &'w World, id: FileId, paths: &[Node<'w>]) -> 
         .collect()
 }
 
+/// A dependent field cannot be copied into a generated signature where
+/// its sibling binding no longer exists. Use the declaration's own scope
+/// so a module member with the same spelling does not suppress a derive.
+pub(crate) fn depends_on_field<'w>(w: &'w World, id: FileId, decl: Node<'w>) -> bool {
+    let mut r = R::new(w, id);
+    for import in w
+        .file(id)
+        .parsed
+        .tree
+        .root()
+        .children()
+        .filter(|c| c.kind() == Kind::UseItem)
+    {
+        r.import(import);
+    }
+    r.top(decl, DeclarationSite::ModuleOrMember);
+    r.uses.iter().any(|u| {
+        matches!(u.def, Def::Local(local)
+        if local.kind == LocalKind::Field && u.at != local.decl)
+    })
+}
+
 /// What `file` finds in one function of the file, or in one member of the
 /// declaration `owner`. The names of the file's other declarations must not
 /// have changed since the whole file was resolved.
@@ -3818,8 +3840,24 @@ impl<'w> R<'w> {
                         _ => false,
                     };
                     let implemented = iface.filter(|_| !closure);
-                    self.member_visibility =
-                        inherited.or_else(|| implemented.map(|id| self.w.item(id).vis));
+                    self.member_visibility = inherited.or_else(|| {
+                        let tr = implemented?;
+                        let mut audience = self.w.item(tr).vis;
+                        // A derived companion has exactly the visibility of
+                        // its receiver (partial.derive). The signature that
+                        // identifies it is usable only through that type.
+                        if self
+                            .f
+                            .expansion
+                            .as_ref()
+                            .is_some_and(|e| n.span().start >= e.written)
+                            && Some(tr) == self.w.std_item("partial", "Partible")
+                            && let Some((_, Def::Item(receiver))) = types.get(1)
+                        {
+                            audience = audience.min(self.w.item(*receiver).vis);
+                        }
+                        Some(audience)
+                    });
                     let declared: Vec<_> = iface
                         .into_iter()
                         .flat_map(|id| {

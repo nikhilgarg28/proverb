@@ -1,0 +1,7 @@
+//~ question: May a slot go out of scope when it could still hold a linear value?
+//~ spec: values.drop.union, ops.union, core.check.select
+
+use std::heap::Slot;
+
+fn end<T: ?Discard>(s: Slot<T>) {} //~ error[P0312]: no fact in scope proves what this needs
+//~ if-run: a live payload could disappear without being consumed

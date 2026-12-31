@@ -11015,7 +11015,18 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     }
                     let selected = match self.kind(receiver) {
                         Kind::Adt(id, _) => self.find_method(id, &name, last, true, Some(receiver)),
-                        Kind::Slice(_) | Kind::Array(..) => self
+                        // Self::value inside the trait implementation keeps
+                        // that implementation's receiver even when another
+                        // trait supplies a namesake (gen.member.qualified).
+                        Kind::Slice(_)
+                        | Kind::Array(..)
+                        | Kind::Int(_)
+                        | Kind::Nat
+                        | Kind::LogicInt
+                        | Kind::Bool
+                        | Kind::Char
+                        | Kind::Float(_)
+                        | Kind::Tuple(_) => self
                             .f
                             .owner
                             .and_then(|owner| {
@@ -11027,12 +11038,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             })
                             .unwrap_or_else(|| {
                                 let kind = self.kind(receiver);
-                                if self
-                                    .cx
-                                    .sigs
-                                    .primitive_methods
-                                    .get(&kind.method_key())
-                                    .is_some_and(|ms| ms.contains_key(&name))
+                                if !matches!(kind, Kind::Slice(_) | Kind::Array(..))
+                                    || self
+                                        .cx
+                                        .sigs
+                                        .primitive_methods
+                                        .get(&kind.method_key())
+                                        .is_some_and(|ms| ms.contains_key(&name))
                                 {
                                     let shown = self.show(receiver);
                                     self.find_primitive_method(receiver, &shown, &name, last, true)
@@ -11040,14 +11052,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                                     Method::Unknown
                                 }
                             }),
-                        Kind::Int(_)
-                        | Kind::Nat
-                        | Kind::LogicInt
-                        | Kind::Bool
-                        | Kind::Char
-                        | Kind::Float(_)
-                        | Kind::Tuple(_)
-                        | Kind::Std(..) => {
+                        Kind::Std(..) => {
                             let shown = self.show(receiver);
                             self.find_primitive_method(receiver, &shown, &name, last, true)
                         }
@@ -17772,7 +17777,25 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some(l) => self.repeat_count(*l),
             None => self.unknown(),
         };
-        self.repeats.push((n.span(), elem, len));
+        // For a concrete length the elaborator constructs each
+        // fieldless union variant independently. A local of that
+        // same type or a constructor with a payload still copies.
+        let constructed = self.kind(len).number().is_some()
+            && parts.first().is_some_and(|&value| {
+                let value = unparen(value);
+                let Some(Def::Variant(id, i)) = last_segment(value)
+                    .filter(|_| value.kind() == K::PathExpr)
+                    .and_then(|name| self.cx.reader.def(self.file, name.index()))
+                else {
+                    return false;
+                };
+                self.cx.sigs.adts.get(&id).is_some_and(|adt| {
+                    adt.kind == AdtKind::Union && adt.variants[i as usize].payload.is_empty()
+                })
+            });
+        if !constructed {
+            self.repeats.push((n.span(), elem, len));
+        }
         self.mk(Kind::Array(elem, len))
     }
 

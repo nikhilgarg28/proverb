@@ -1,0 +1,18 @@
+//~ exit 42
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct P { x: u32, y: u32 }
+
+fn mk() -> (g: P) gives(@(g.y === 2)) {
+    let mut p = P::uninit();
+    p.x.write(4);
+    p.y.write(2);
+    p.finish()
+}
+
+fn main() -> u32 {
+    let g = mk();
+    prove!(g.y === 2);
+    g.y.wrapping_add(40)
+}

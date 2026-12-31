@@ -37,3 +37,25 @@ is copied and selected by value.
 ### 2026-12-25
 Raised while building asm code (RFC 0121). A register is a `Copy` union that is
 read by value, so that work does not wait for an answer.
+
+### 2026-12-31, RFC 0216 Step 5
+
+This also blocks the result contracts of `std::partial::Slot::get` and
+`get_mut`. In job 827 the shared accessor below reached the return and
+failed P0312 on the equality. The exclusive loan also needs the equality
+for the restored slot. RFC 0216 accepts the API. The choice of how to
+express the payload fact in Core is still U1 above.
+
+```proverb-loose
+use std::heap::Slot;
+
+fn get<T: ?Discard + ?Send>(s: &Slot<T>) -> (x: &T)
+    needs(@(matches!(s, Slot::Init(_))))
+    gives(@(s === Slot::Init(x)))
+{
+    match &s {
+        Slot::Init(v) => v,
+        Slot::Uninit => unreachable(_),
+    }
+}
+```

@@ -1,0 +1,16 @@
+//~ exit 42
+use std::partial::Partible;
+
+#[derive(Partible)]
+struct Point<T> { x: T, y: T }
+
+#[derive(Partible)]
+struct Boxed { p: Point<u32> }
+
+fn main() -> u32 {
+    let mut b = Boxed::uninit();
+    b.p.y.write(25);
+    b.p.x.write(17);
+    let q = b.finish().p;
+    q.x.wrapping_add(q.y)
+}
