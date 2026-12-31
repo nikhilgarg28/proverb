@@ -2671,14 +2671,16 @@ def structuralClass (leaf : Ty → Bool) : Ty → Bool
   | t => leaf t
 
 mutual
-/-- Instantiate an associated type's declared bounds at a particular receiver. -/
+/-- Instantiate an associated type's declared bounds at a particular receiver;
+`own` are the values of its logical parameters. -/
 partial def assocRequirements (P : Program) (t : TraitDecl) (N : String) (recv : Ty)
-    (args : List Ty) (idx : List KTm) : List Bound :=
+    (args : List Ty) (idx : List KTm) (own : List KTm := []) : List Bound :=
   let ι := (t.indices.map (·.1)).zip idx
   t.assocBounds.filterMap fun (name, b) =>
     if name != N then none else
       let types := ("Self", recv) :: t.params.zip args
-      let b := b.substAt types (paramRenaming types)
+      let given := (((t.assocParams.lookup N).getD []).map (·.1)).zip own
+      let b := b.substAt types (paramRenaming types ++ given)
       some { b with args := b.args.map (normTy P), indices := b.indices.map (KTm.subst ι) }
 
 /-- `T` implements `I<args..; idx..>` by the bounds in scope
@@ -2695,11 +2697,11 @@ partial def implementsTy (P : Program) (T : Ty) (I : String) (args : List Ty := 
   | .param a => P.scope.any fun q => q.name == a && q.bounds.any fun b =>
       (P.closureAt T b).any fun c => c.trait == I && c.args == args &&
         idx.all (c.indices == ·)
-  | .assoc J N ((.param a) :: js) [] _ =>
+  | .assoc J N ((.param a) :: js) own _ =>
     let recv : Ty := .param a
     (P.traits.find? (·.name == J)).any fun t =>
       t.indices.isEmpty && t.params.length == js.length && implementsTy P recv J js (some []) &&
-        (assocRequirements P t N recv js []).any fun b =>
+        (assocRequirements P t N recv js [] own).any fun b =>
           (P.closureAt T b).any fun c => c.trait == I && c.args == args && idx.all (c.indices == ·)
   | _ => false
 
@@ -2879,10 +2881,10 @@ partial def Program.boundAlong (P : Program) (recv : Ty) (k : Nat) (via : List N
     | .param a => do
       let q ← P.scope.find? (·.name == a)
       q.bounds[k]?
-    | .assoc J N ((.param a) :: js) [] _ => do
+    | .assoc J N ((.param a) :: js) own _ => do
       let t ← P.traits.find? (·.name == J)
       guard (t.indices.isEmpty && t.params.length == js.length && implementsTy P (.param a) J js (some []))
-      (assocRequirements P t N (.param a) js [])[k]?
+      (assocRequirements P t N (.param a) js [] own)[k]?
     | _ => none
   via.foldlM (fun (c : Bound) j => do
     let t ← P.traits.find? (·.name == c.trait)
@@ -6750,6 +6752,7 @@ def Program.implsOk (P : Program) : Chk Unit := do
           throw (err "core.check.trait" s!"the associated type {i.trait}::{N} requires Phantom")
         let under := { P with scope := i.typeParams }
         let reqs := assocRequirements under t N i.ty i.args i.traitIndices
+          (((i.assocBinders.lookup N).getD []).map .var)
         let evs := (i.assocEvidence.lookup N).getD []
         if evs.length != reqs.length then
           throw (err "core.check.evidence" s!"the implementation of {i.trait} gives the wrong number of pieces of evidence for {N}")

@@ -6385,7 +6385,11 @@ fn impl_ok(k: &Kernel<'_>, st: &mut Store, i: &super::Impl) -> Chk<()> {
                 Rule::CheckMerged,
                 "the associated type {n} is only lent, and the trait does not declare it so"
             );
-            let reqs = under.impls().assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices);
+            let own: Vec<Tm> = (lookup(&i.assoc_binders, n.as_str()).into_iter().flatten())
+                .map(|b| mk::var(st, b))
+                .collect();
+            let reqs = (under.impls())
+                .assoc_requirements(st, t, n, &i.ty, &i.args, &i.trait_indices, &own);
             let evs = lookup(&i.assoc_evidence, n.as_str()).map(|v| v.as_slice()).unwrap_or(&[]);
             need!(
                 evs.len() == reqs.len(),
