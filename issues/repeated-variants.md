@@ -1,7 +1,8 @@
 # An array of one variant, for types that are not `Copy`
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0222, accepted 2026-12-31
 - **Blocks:** `[Slot::Uninit; N]` for an `N` that is a parameter (RFC 0216), `[None; N]`
 - **Rules:** `types.array.repeat`, `logic.index.list.repeated`, `core.check.array.variant`
 
@@ -34,3 +35,8 @@ was left out, a proof about an element at an index that is not known fails today
 statics were not mentioned, and an error code was out of date. The text now covers
 all four. The proof at any index was tried on the compiler and is part of the
 RFC (`logic.index.list.repeated`).
+
+### 2026-12-31, accepted
+
+A second look by the same reviewer found nothing left to change. Nikhil accepted the
+RFC ("yep", to "Do you accept RFC 0222, so that I can build both parts?").

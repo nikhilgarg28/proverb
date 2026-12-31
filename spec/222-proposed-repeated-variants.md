@@ -1,7 +1,7 @@
 # 222. Proposed: arrays of one variant (RFC 0222)
 
 **The rules in this chapter are from
-[RFC 0222](../design/rfcs/0222-repeated-variants.md), which is proposed and not accepted.** They
+[RFC 0222](../design/rfcs/0222-repeated-variants.md), which Nikhil has accepted.** They
 revise how [chapter 13](13-core.md) reads `[o; n]`, and say what `[e; N]` means in
 source. For slots, `partial.slot.repeat` (RFC 0216) follows from them.
 

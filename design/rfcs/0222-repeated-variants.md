@@ -1,6 +1,6 @@
 # RFC 0222: An array of one variant, for types that are not `Copy`
 
-- **Status:** proposed
+- **Status:** accepted
 - **Issue:** issues/repeated-variants.md
 - **Supersedes:** none
 
