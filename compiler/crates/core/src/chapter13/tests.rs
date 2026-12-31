@@ -16,7 +16,7 @@ fn to_json<T: serde::Serialize>(st: &mut Store, t: &T) -> serde_json::Value {
 
 /// Independently pin the number of programs exported by the Lean model
 /// so that deleting a fixture cannot make the comparisons pass.
-const CORPUS_SIZE: usize = 1879;
+const CORPUS_SIZE: usize = 1883;
 
 fn corpus() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../litmus-chapter13")
@@ -2535,6 +2535,7 @@ fn snapshot_projections_use_the_level_of_each_field_under_prior_binders() {
         group: vec![],
         is_struct: true,
         recursive: false,
+        level: 1,
     };
     let made = d.inductive(&mut st, p.types(), None).unwrap();
     assert_eq!(made.inductive.level_params, 3);

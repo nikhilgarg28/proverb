@@ -130,6 +130,25 @@ def changed(previous, current):
             yield {"name": name, "before": before.get(name), "after": after.get(name)}
 
 
+def check_recorded(cases, path):
+    """Compare the complete case set, including named gaps and rejection rules."""
+    expected = {}
+    for line in path.read_text().splitlines():
+        name, verdict, *detail = line.split("\t")
+        if name in expected:
+            raise ValueError(f"duplicate case in {path}: {name}")
+        expected[name] = (verdict, detail)
+    actual = {Path(c["name"]).name: (c["verdict"], c["detail"]) for c in cases}
+    if not expected or len(actual) != len(cases):
+        raise ValueError("expected a nonempty manifest and unique case names")
+    different = [name for name in sorted(expected.keys() | actual.keys())
+                 if expected.get(name) != actual.get(name)]
+    for name in different:
+        print(f"{name}: expected {expected.get(name)}, got {actual.get(name)}")
+    print(f"{len(actual)} cases checked against {path}, {len(different)} differences")
+    return bool(different)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=PHASES, nargs="?", default="core")
@@ -139,6 +158,7 @@ def main():
     parser.add_argument("--fixtures", action="store_true", help="read the shared-model fixtures instead")
     parser.add_argument("--only", help="substring of the case path")
     parser.add_argument("--out", type=Path, help="write verdicts and rule/check coverage to JSON")
+    parser.add_argument("--expect", type=Path, help="compare case names, verdicts and details with a TSV")
     parser.add_argument("--baseline", type=Path, help="print verdict changes since an earlier JSON report")
     args = parser.parse_args()
     if args.jobs < 1:
@@ -191,6 +211,8 @@ def main():
         print(f"{len(report['changed'])} verdicts changed")
     if args.out:
         args.out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    if args.expect and check_recorded(cases, args.expect):
+        return True
     return any(c["verdict"] in ("model-error", "silent", "conflict") for c in cases)
 
 

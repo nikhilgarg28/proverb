@@ -3,18 +3,30 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// The places of one argument, and what joins them ([`c::Join`]).
+/// The places of one argument, and what joins them ([`c::Join`]). Each
+/// internal join has its proofs in `proofs`, in the order the joins
+/// appear in `shape`.
 #[derive(Default)]
 pub(super) struct PlaceGroup {
     pub ps: Vec<c::Place>,
     pub shape: Vec<c::Join>,
+    pub proofs: Vec<Vec<c::Tm>>,
 }
 
 impl PlaceGroup {
     /// The argument that lends them in the borrowed mode `m`.
     pub fn arg(self, m: t::Mode) -> c::Arg {
-        let PlaceGroup { ps, shape } = self;
-        let flat = shape.len() == ps.len() + 1 && shape.last() == Some(&c::Join::Tuple(ps.len()));
+        let PlaceGroup {
+            ps,
+            shape,
+            mut proofs,
+        } = self;
+        while proofs.last().is_some_and(Vec::is_empty) {
+            proofs.pop();
+        }
+        let flat = proofs.is_empty()
+            && shape.len() == ps.len() + 1
+            && shape.last() == Some(&c::Join::Tuple(ps.len()));
         match m {
             t::Mode::Mut => c::Arg::Muts {
                 ps,
@@ -24,7 +36,7 @@ impl PlaceGroup {
             _ => c::Arg::Group {
                 ps,
                 shape: shape.into_iter().map(c::Join::arity).collect(),
-                proofs: vec![],
+                proofs,
             },
         }
     }
@@ -502,32 +514,57 @@ impl Body<'_> {
         Ok(PlaceGroup {
             ps,
             shape: parts.shape,
+            proofs: Vec::new(),
         }
         .arg(m))
     }
 
     /// The places of the argument `e`, written as `(&a, &b)` or
-    /// `Merged(&a, &b)`, evaluated from left to right. Something evaluated
-    /// `later` may write what they read ([`Self::place_before`]).
+    /// `Merged(&a, &b)`, evaluated from left to right, with a proof about
+    /// them at its level where one is written (`values.place.tuple.proofs`).
+    /// Something evaluated `later` may write what they read
+    /// ([`Self::place_before`]).
     pub(super) fn group_written(
         &mut self,
         e: &t::Expr,
         later: bool,
         group: &mut PlaceGroup,
     ) -> R<()> {
-        let t::ExprKind::PlaceTuple { places, merged, .. } = &e.kind else {
+        let t::ExprKind::PlaceTuple { parts, merged, .. } = &e.kind else {
             group.ps.push(self.place_before(e, later)?);
             group.shape.push(c::Join::Place);
             return Ok(());
         };
-        let last = places.iter().rposition(may_write);
-        for (i, p) in places.iter().enumerate() {
+        let mut proofs = vec![];
+        let mut arity = 0;
+        let last = parts.iter().rposition(may_write);
+        for (i, p) in parts.iter().enumerate() {
+            if t::is_evidence(&self.tys.d.tys, p.ty) {
+                proofs.push(self.logic_id(p)?);
+                continue;
+            }
+            // An empty tuple of places, not merged, is a unit place: Core
+            // reads an arity of 0 as a place.
+            if let t::ExprKind::PlaceTuple {
+                parts: inner,
+                merged: false,
+                ..
+            } = &p.kind
+                && inner.is_empty()
+            {
+                group.ps.push(self.unit_place());
+                group.shape.push(c::Join::Place);
+                arity += 1;
+                continue;
+            }
             self.group_written(p, later || last.is_some_and(|last| i < last), group)?;
+            arity += 1;
         }
-        group.shape.push(match merged {
+        group.shape.push(match *merged {
             true => c::Join::Merged,
-            false => c::Join::Tuple(places.len()),
+            false => c::Join::Tuple(arity),
         });
+        group.proofs.push(proofs);
         Ok(())
     }
 

@@ -7,7 +7,7 @@ use crate::codes;
 use crate::items::AdtKind;
 use crate::ty::Kind;
 use proverb_resolve::Def;
-use proverb_syntax::{Diagnostic, Node, Span};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 impl<'c, 'r> Fcx<'c, 'r> {
     pub(super) fn unused_locals(&mut self, decl: Node<'r>) {
@@ -100,17 +100,20 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     format!("_{name}"),
                 )
             } else {
+                let binder = self.cx.reader.node(self.f.file, decl);
+                // A shorthand field's token names both the field and the binding.
+                let replacement = if binder.parent().is_some_and(|p| p.kind() == K::FieldPat) {
+                    format!("{name}: _{name}")
+                } else {
+                    format!("_{name}")
+                };
                 Diagnostic::new(
                     codes::UNUSED_LOCAL,
                     format!("`{name}` is never used"),
                     span,
                     "unused name",
                 )
-                .fix(
-                    "begin the name with `_`, or remove it",
-                    span,
-                    format!("_{name}"),
-                )
+                .fix("begin the name with `_`, or remove it", span, replacement)
             };
             self.report(d);
         }
