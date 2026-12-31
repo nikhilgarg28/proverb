@@ -16572,7 +16572,7 @@ impl<'a> Body<'a> {
         for one in &exit.lent {
             for held in one.parts.held() {
                 let x = self.local(held.local);
-                let gone = self.aliases.get(&held.local).is_none()
+                let gone = !self.aliases.contains_key(&held.local)
                     && self.owned.contains_key(&x)
                     && !self.seg.flow.whole.contains(&x);
                 if gone {
