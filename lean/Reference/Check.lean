@@ -3151,8 +3151,8 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     if let some (_, ps) := (← get).pointerCalls.reverse.find? (·.1 == parts[0]!) then
       pointerArgs n (entriesOf ps false)
       return t
-    if let some (c, s) := (← get).calls.head? then
-      if c == parts[0]! then contractArgs n c s
+    -- not the newest one: a closure among the arguments has calls of its own
+    if let some (c, s) := (← get).calls.find? (·.1 == parts[0]!) then contractArgs n c s
     return t
   | k =>
     unsupported k
