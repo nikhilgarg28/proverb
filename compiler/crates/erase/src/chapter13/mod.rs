@@ -243,7 +243,9 @@ pub(crate) struct Cx<'p> {
     pub(crate) statics: Vec<RuntimeStatic<'p>>,
     pub(crate) static_ids: FxMap<&'p str, usize>,
     /// Concrete ABI requirements and their dynamic callers.
-    constraints: Sharing,
+    /// Read as it is asked. A live session keeps it from one revision to
+    /// the next.
+    constraints: std::sync::Mutex<body::Constraints>,
     specialization: Specialization,
     entries: Entries,
     /// How many functions the program begins with that were translated when
@@ -265,22 +267,6 @@ pub(crate) struct RuntimeStatic<'p> {
     pub(crate) decl: &'p c::StaticDecl,
     /// For a `str`, the bytes of its text: `[u8; n]`.
     pub(crate) storage: ty::RTy,
-}
-
-// Retained revisions need reverse edges for future invalidation. A
-// projection is immutable and can discover the same fixed point one
-// reachable component at a time. Its graph is never used for replay.
-enum Sharing {
-    Complete(body::Constraints),
-    Projected(std::sync::Mutex<body::Constraints>),
-}
-impl Sharing {
-    fn into_complete(self) -> body::Constraints {
-        match self {
-            Self::Complete(graph) => graph,
-            Self::Projected(_) => unreachable!("a projected graph cannot be published"),
-        }
-    }
 }
 
 /// The members with a default for which some implementation of their trait
@@ -308,13 +294,8 @@ impl<'p> Cx<'p> {
     }
 
     fn forced(&self, name: &str) -> bool {
-        match &self.constraints {
-            Sharing::Complete(graph) => graph.contains(name),
-            Sharing::Projected(graph) => graph
-                .lock()
-                .expect("sharing constraints")
-                .demand(self, name),
-        }
+        let mut graph = self.constraints.lock().expect("sharing constraints");
+        graph.demand(self, name)
     }
 
     /// A function's signature: declared, or the built-in tuple scope's
@@ -434,7 +415,7 @@ impl<'p> Cx<'p> {
             functions,
             statics: vec![],
             static_ids: FxMap::default(),
-            constraints: Sharing::Complete(Default::default()),
+            constraints: Default::default(),
             specialization: Specialization::AlwaysSpecialize,
             entries: Entries::All,
             prebuilt: Default::default(),

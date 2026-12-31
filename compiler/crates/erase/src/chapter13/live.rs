@@ -1029,7 +1029,7 @@ impl<C> LiveSession<C> {
                 && (at.target, at.policy) == (target, policy)
         };
         if !link.at.as_ref().is_some_and(same) {
-            let (plan, _) = Erasure::prepare(&checked, target, policy, None, true)?;
+            let (plan, _) = Erasure::prepare(&checked, target, policy, None)?;
             let mut plan = plan.beside(library.map(|known| &*known.library));
             plan.cx.track_reads = true;
             let roots = (None, true);
@@ -1047,13 +1047,17 @@ impl<C> LiveSession<C> {
         let rest = link.rest.take();
         let mut plan =
             Erasure::with(&checked, target, policy)?.beside(library.map(|known| &*known.library));
-        plan.cx.constraints = super::Sharing::Complete(at.constraints);
+        plan.cx.constraints = std::sync::Mutex::new(at.constraints);
         plan.cx.overridden = at.overridden.map(OnceLock::from).unwrap_or_default();
         plan.cx.track_reads = true;
         let roots = (None, false);
         let linked = Snapshot::advance(rest, checked, &plan, roots, library, threads);
         link.at = Some(Checkpoint {
-            constraints: plan.cx.constraints.into_complete(),
+            constraints: plan
+                .cx
+                .constraints
+                .into_inner()
+                .expect("sharing constraints"),
             overridden: plan.cx.overridden.into_inner(),
             ..at
         });
@@ -1307,7 +1311,7 @@ impl<'p> PendingRevision<'_, 'p> {
         let (prior, before) = known.map_or((None, None), |(at, delta)| {
             (Some((at.constraints, delta)), at.overridden)
         });
-        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior, projected)?;
+        let (plan, changed) = Erasure::prepare(&checked, target, policy, prior)?;
         let mut plan = plan.beside(library.map(|known| &*known.library));
         plan.cx.track_reads = true;
         let mut overridden = Overridden::default();
@@ -1338,7 +1342,11 @@ impl<'p> PendingRevision<'_, 'p> {
         publish.rest = rest;
         publish.at = Some(Checkpoint {
             functions,
-            constraints: plan.cx.constraints.into_complete(),
+            constraints: plan
+                .cx
+                .constraints
+                .into_inner()
+                .expect("sharing constraints"),
             overridden: plan.cx.overridden.into_inner(),
             target,
             policy,
