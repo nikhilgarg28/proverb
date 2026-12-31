@@ -1,4 +1,6 @@
 //~ exit 42
+use std::perm::Fungible;
+
 #[derive(Fungible)]
 struct Ticket<a: Nat> { amount: u32, fixed: @(amount == a) }
 
