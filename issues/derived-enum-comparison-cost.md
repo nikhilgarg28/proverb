@@ -97,6 +97,8 @@ second variant has a `u8` and a `bool`.
 
 - A program sees one difference: where `==` is unfolded for a value that is not
   known, it shows a comparison of numbers and not a `match`.
+  So a law beside a derived `PartialEquiv` that takes `a == b` for the whole
+  nested `match`, with the hypothesis itself as its proof, is now P0312.
 - A derived relation on a logical enum that contains itself is no longer
   refused.
 
