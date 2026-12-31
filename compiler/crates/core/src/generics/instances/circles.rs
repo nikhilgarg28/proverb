@@ -11,7 +11,7 @@
 //! whatever its arguments are.
 use super::declared::{Declaration, asks};
 use super::*;
-use crate::chapter13::{RVal, Stmt, erase};
+use crate::chapter13::{Callee, Intrinsic, RVal, Stmt, erase};
 use crate::layered::LayeredVec;
 
 /// What is followed, at arguments that are known or not.
@@ -61,6 +61,8 @@ struct Circles<'p> {
     leads: FxMap<Name, bool>,
     /// The implementations of each trait.
     implementations: FxMap<Sym, Vec<u32>>,
+    /// The functions that never return.
+    aborts: FxSet<&'p str>,
 }
 
 /// What each node needs.
@@ -99,6 +101,10 @@ fn check_all(p: &Program, library: Library) -> Option<Rejected> {
         written: FxMap::default(),
         leads: FxMap::default(),
         implementations,
+        aborts: (p.fns.iter())
+            .filter(|(_, sig)| sig.intrinsic == Some(Intrinsic::Abort))
+            .map(|(name, _)| &**name)
+            .collect(),
     };
     let limit = |detail: String| Rejected {
         function: String::new(),
@@ -221,7 +227,8 @@ impl<'p> Circles<'p> {
 
     /// Whether every run of `g` ends, if those of the functions that it calls
     /// do: its body has no loop, calls through no pointer, opens no trait
-    /// value, and it has a body. A function that calls itself needs itself.
+    /// value and does not abort, and it has a body. A function that calls
+    /// itself needs itself.
     fn ends(&self, g: FnId) -> bool {
         let p = self.follow.p;
         let Some((sig, body)) = self.follow.kept.functions[g as usize].at else {
@@ -245,6 +252,15 @@ impl<'p> Circles<'p> {
                         ..
                     }
             );
+            // after a call that never returns, the function would promise anything
+            if let Stmt::Assign {
+                r: RVal::Call { f, .. },
+                ..
+            } = s
+                && let Callee::Fn { g } = &f.callee
+            {
+                ends &= !self.aborts.contains(&**g);
+            }
         });
         ends
     }

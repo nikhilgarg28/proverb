@@ -195,13 +195,15 @@ structure Case where
   traits : List TraitDecl := []
   impls : List Impl := []
   fns : List (String × KernelLitmus.Sig × Option S) := []
+  /-- The type of `main`'s result. -/
+  result : Ty := u8
 
 def Case.program (P : Program) (t : Case) : Program :=
   let fns := ("size_of", sizeOfSig, none) :: t.constants.map (fun d => (d.decl P |>.fn, d.sig P, some d.body)) ++ t.fns
   let Q := traitProgram P
     { name := t.name, body := t.body, expect := t.expect, traits := cipher :: t.traits
       structs := { name := "Aes", fields := [], phantom := true, copy := true, plain := true } :: t.structs
-      impls := flagImpl :: t.impls, sig := { params := [], ret := .owned u8 }
+      impls := flagImpl :: t.impls, sig := { params := [], ret := .owned t.result }
       fns := ("pair_get", pairGetSig) :: fns.map fun f => (f.1, f.2.1)
       bodies := ("pair_get", pairGetBody) :: fns.filterMap fun f => f.2.2.map (f.1, ·) }
   { Q with
@@ -225,6 +227,8 @@ def cases (P : Program) : List Case :=
   let hide (A : Ty) (i : String) : S :=
     let_ "a" anyFlag (.anyMk anyFlag [A] [] [.impl i [] [] []] (int 1 8 false)) <|
     let_ "m" usize (call "reveal" [] [.val (.copy (loc "a"))]) <| plain P 4
+  let ptrAes : Ev := .impl "cipher_ptr_aes" [] [] []
+  let ptrWide : Ev := .impl "cipher_ptr_wide" [] [] []
   let u32Size := at_ "SIZE" [u32]
   -- `Again<Hold<Aes>>` can be written, and is nowhere
   let circular (t : Case) : Case := { t with
@@ -280,7 +284,18 @@ def cases (P : Program) : List Case :=
    { name := "two lengths by types without values", constants := [block], values := [(atAes, 4), (atWide, 8)]
      structs := [blockStruct, wideStruct], impls := [known, cipherWide (number P 8)]
      fns := [aesFour, wideBlock (number P 8) (plain P 8)]
-     body := let_ "m" usize (call "size_of" [blockOf aes aesEv] []) <| let_ "n" usize (call "size_of" [blockOf wide wideEv] []) <| ret 1 },
+     body := let_ "m" usize (call "size_of" [blockOf aes aesEv] []) <| let_ "n" usize (call "size_of" [blockOf wide wideEv] []) <| .ret (.copy (loc "n")) []
+     result := usize },
+   -- pointers to them are the same address, and here a trait value holds the length:
+   -- `struct Kept<C: Cipher> { v: Any<|S: Flag| (Ptr<S>, Block<C>)> }`
+   { name := "two lengths by pointers to types without values, inside a trait value", constants := [block]
+     values := [(at_ "BLOCK" [.ptr aes] [ptrAes], 4), (at_ "BLOCK" [.ptr wide] [ptrWide], 8)]
+     structs := [blockStruct, wideStruct, { name := "Kept", typeParams := [C], fields :=
+       [("v", .any [([("Flag", [], [])], false)] [] (.tuple [.ptr (.param (anyBinder 0 0)), blockOf (.param "C") onC]))] }]
+     impls := [{ cipherAes n4 with name := "cipher_ptr_aes", ty := .ptr aes }, { cipherWide (number P 8) with name := "cipher_ptr_wide", ty := .ptr wide }]
+     fns := [aesFour, wideBlock (number P 8) (plain P 8)], result := usize
+     body := let_ "m" usize (call "size_of" [.named "Kept" [.ptr aes] [] [ptrAes]] []) <|
+       let_ "n" usize (call "size_of" [.named "Kept" [.ptr wide] [] [ptrWide]] []) <| .ret (.copy (loc "n")) [] },
    -- `fn hides(b: Block<Aes>) { let a: Any<|S: Cipher| Block<S>> = Any(b); }`
    { name := "a trait value whose size depends on its hidden type", constants := [block], structs := [blockStruct]
      impls := [known], values := [(atAes, 4)]
@@ -328,6 +343,12 @@ def cases (P : Program) : List Case :=
    -- `const FOUR: usize = { loop {} };`
    { name := "a constant whose function loops", expect := "core.check.const.order"
      constants := [{ four P with body := endless }] },
+   -- `const FOUR: usize = { let b = true; match stop(&b) {} };`
+   { name := "a constant whose function aborts", expect := "core.check.const.order"
+     constants := [{ four P with body :=
+                                    let_ "b" .bool (.use (.const (.bool true))) <|
+                                    .var "s" .never <| .assign (loc "s") (call "stop" [] [.shr (loc "b")]) <| .case (.move (loc "s")) "stopped" [] }]
+     fns := [("stop", { params := [("_", .shr, .bool)], ret := .owned .never, intrinsic := some .abort }, none)] },
    { name := "a constant whose function calls itself", expect := "core.check.const.order"
      constants := [{ four P with body := let_ "m" usize (.call { callee := .fn "FOUR$value" } [] [] ["same"] []) (plain P 4) }] },
    { name := "a trait value whose associated types grow, beside a constant", constants := [four P], values := [(at_ "FOUR", 4)]

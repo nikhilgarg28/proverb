@@ -291,7 +291,7 @@ def ofFn (leads : Std.HashSet String) (i : Instance) : Out × List Node := Id.ru
 
 /-- Whether every run of a function that computes a constant ends, if those
 that it calls do: its body has no loop, calls through no pointer, opens no
-trait value, and it has a body. A function that calls itself needs itself. -/
+trait value and does not abort, and it has a body. A function that calls itself needs itself. -/
 partial def ends (g : String) : Bool :=
   match fnOf P g with
   | none => false
@@ -299,6 +299,8 @@ partial def ends (g : String) : Bool :=
 where
   straight : Stmt KTm KTy → Bool
     | .assign _ (.callPtr ..) _ | .loop .. | .openAny .. => false
+    -- after a call that never returns, the function would promise anything
+    | .assign _ (.call { callee := .fn g, .. } ..) s => !(P.fnSig g).any (·.intrinsic == some .abort) && straight s
     | .var _ _ s | .letE _ _ _ s | .bind _ _ s | .unpack _ s | .destruct _ s | .pack _ _ s
     | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s | .hold _ _ _ _ s
     | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => straight s

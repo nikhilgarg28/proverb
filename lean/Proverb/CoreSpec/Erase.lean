@@ -178,6 +178,13 @@ partial def anyComponent (test : Kernel.Ty → Bool) (t : Kernel.Ty) : Bool :=
   | .fnPtr _ ps r | .externFn _ ps r => ps.any (anyComponent test) || anyComponent test r
   | _ => false
 
+/-- The same, also inside trait value types. -/
+partial def anyPart (test : Kernel.Ty → Bool) : Kernel.Ty → Bool :=
+  anyComponent fun t => test t || match t with
+    | .any bs _ body => anyPart test body ||
+        bs.any fun b => b.1.any fun (_, args, eqs) => (args ++ eqs.map (·.2)).any (anyPart test)
+    | _ => false
+
 /-- Whether a type mentions a type parameter, also as an argument of a constant. -/
 partial def mentionsParam : Kernel.Ty → Bool :=
   anyComponent fun t => t matches .param _ || (Kernel.constTypes t).any mentionsParam
@@ -193,7 +200,7 @@ def namesConstants (P : Kernel.Program) : List String := Id.run do
     (n, ((P.structs.find? fun (d : Kernel.StructDecl) => d.name == n).bind fun d => d.align).toList.map (fun k => (.const k : Kernel.Ty)) ++ ts)
   -- each round adds a declaration or ends
   for _ in [:decls.length + 1] do
-    let names := anyComponent fun t => (Kernel.constTypes t).any mentionsParam ||
+    let names := anyPart fun t => (Kernel.constTypes t).any (fun u => !(Kernel.paramsIn u).isEmpty) ||
       match t with | .named n .. => found.contains n | _ => false
     let next := (decls.filter fun (_, ts) => ts.any names).map (·.1)
     if next == found then break

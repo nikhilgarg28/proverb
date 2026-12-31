@@ -42,6 +42,21 @@ pub(super) fn any_component(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
         }
 }
 
+/// The same, also inside trait value types.
+fn any_part(t: &Ty, test: &impl Fn(&Ty) -> bool) -> bool {
+    any_component(t, &|u| {
+        test(u)
+            || match u {
+                Ty::Any { binders, body, .. } => {
+                    let bounds = binders.iter().flat_map(|b| &b.0);
+                    any_part(body, test)
+                        || bounds.flat_map(|b| b.types()).any(|t| any_part(t, test))
+                }
+                _ => false,
+            }
+    })
+}
+
 /// Whether a type mentions a type parameter, also as an argument of a
 /// constant (Erase.lean `mentionsParam`).
 pub(super) fn mentions_param(t: &Ty) -> bool {
@@ -1324,9 +1339,13 @@ impl<'p> Cx<'p> {
             }
             loop {
                 let before = found.len();
-                let at_a_param = |t: &Ty| c::const_types(t).iter().any(mentions_param);
+                let at_a_param = |t: &Ty| {
+                    let mut ps = vec![];
+                    (c::const_types(t).iter()).for_each(|t| c::founded::params_in(t, &mut ps));
+                    !ps.is_empty()
+                };
                 let names = |t: &Ty| {
-                    any_component(t, &|u| {
+                    any_part(t, &|u| {
                         at_a_param(u) || matches!(u, Ty::Named { name, .. } if found.contains(name))
                     })
                 };

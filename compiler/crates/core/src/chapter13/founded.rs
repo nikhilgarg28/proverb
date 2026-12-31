@@ -402,8 +402,9 @@ pub(super) struct Held {
 }
 
 /// Every type and const parameter that a type mentions, also behind a
-/// pointer and in a constant's arguments (`Kernel.paramsIn`).
-fn params_in(t: &Ty, out: &mut Vec<String>) {
+/// pointer and in a constant's arguments (`Kernel.paramsIn`). A trait value's own
+/// binders are not among them.
+pub fn params_in(t: &Ty, out: &mut Vec<String>) {
     let len = |n: &Len, out: &mut Vec<String>| out.extend(n.param().map(str::to_string));
     const_types(t).iter().for_each(|t| params_in(t, out));
     match t {

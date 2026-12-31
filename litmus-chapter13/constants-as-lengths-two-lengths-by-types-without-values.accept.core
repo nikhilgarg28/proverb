@@ -110,12 +110,12 @@ fn wide_block() -> (result: val usize; same: Eq.{1} (PSigma.{1, 0} Nat u64.fits)
     return (8usize; @12d9e25b)
 }
 
-fn main() -> (result: val u8) {
+fn main() -> (result: val usize) {
     var m: usize;
     m := size_of<Block<Aes>>();
     var n: usize;
     n := size_of<Block<Wide>>();
-    return (1u8)
+    return (copy n)
 }
 
 @674b27da := Nat.ble.sound 4 18446744073709551615 (Eq.refl.{1} Bool Bool.true)
