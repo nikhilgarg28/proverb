@@ -1,0 +1,134 @@
+// Trial of RFC 0217: a `Mutex` whose word and value are cells of the struct
+// itself. The proofs of `hold` and `free` are those of the lock in a block,
+// with the cells' id in the place of the block. What is `trial_` is what the
+// RFC trusts of `PrimitiveCell`, or what its `new` has to prove.
+
+use foundation::corp::{Claim, conjured, thrown};
+use foundation::marker::OneThread;
+use foundation::logical::{Nat, Snap};
+use foundation::mem::{Loc, Ptr};
+use std::lifetime::{Alive, Dead, During, Lifetime, RefMut, lend_exclusive, lend_shared};
+use std::logical::ModelOf;
+use std::sync::latched::Latched;
+use std::sync::latching::{Full, Half, take, value_of_mut};
+use std::sync::lock::{Spare, free_half, value_ptr};
+use std::sync::mutex::Locked;
+use std::thread::{Suspend, in_order};
+
+// Two cells: the word, and the value behind it.
+#[derive(!Discard)]
+struct Room<T: ?Discard> {
+    word: u32,
+    value: T,
+}
+
+// The rights to both, as the lock's rule deals them out.
+#[derive(Phantom, !Discard)]
+struct Rights<T: ?Discard, a: Loc> {
+    half: Claim<Latched, Loc, Half<T>, a>,
+    spare: Claim<Latched, Loc, Spare<T>, a>,
+}
+
+#[derive(!Discard)]
+pub struct InMutex<T: ?Discard> {
+    inner: InLocking<T>,
+}
+
+#[derive(!Discard)]
+pub struct InLocking<T: ?Discard> {
+    room: Room<T>,
+    a: Loc,
+    owned: Rights<T, a>,
+}
+
+#[derive(!Discard)]
+pub struct InUnlock<T: ?Discard> {
+    p: Ptr<u32>,
+    a: Loc,
+    at: @(p.loc() === a),
+    key: Claim<Latched, Loc, Full<T>, a>,
+}
+
+#[attr(Erase)]
+trusted "Trial: the borrowed cells are the ones that the id names"
+fn trial_at<l: Loc, a: Loc>() gives(@(l === a));
+
+#[attr(Erase)]
+trusted "Trial"
+fn trial_id<T: ?Discard>() -> (a: Loc, h: Snap<Half<T>>, s: Snap<Spare<T>>, ok: @(a === a));
+
+fn trial_new<T: ?Discard, a: Loc>(h: Snap<Half<T>>, s: Snap<Spare<T>>) -> Rights<T, a> {
+    let half = conjured<Latched, Loc, Half<T>, a>(h);
+    let spare = conjured<Latched, Loc, Spare<T>, a>(s);
+    Rights { half, spare }
+}
+
+impl<T: ?Discard> InMutex<T> {
+    pub fn new(value: T) -> InMutex<T> {
+        let (a, h, s, _) = trial_id<T>();
+        let owned = trial_new<T, a>(h, s);
+        InMutex { inner: InLocking { room: Room { word: 0, value }, a, owned } }
+    }
+
+    pub fn lock(&self) -> (scope: &InLocking<T>) {
+        &self.inner
+    }
+
+    pub fn into_inner(self) -> T {
+        let InMutex { inner } = self;
+        let InLocking { room, a, owned } = inner;
+        let Rights { half, spare } = owned;
+        thrown(half);
+        thrown(spare);
+        let Room { word: _, value } = room;
+        value
+    }
+}
+
+impl<T: ?Discard> During for InLocking<T> {
+    type Key = Lifetime;
+
+    type Inside<k: Lifetime> = RefMut<k, T>;
+
+    type Body = Locked<T>;
+
+    type Needs = ();
+
+    type NeedsMut = ();
+
+    type Holds = Suspend;
+
+    type Kept = InUnlock<T>;
+
+    logic fn entered<k: Lifetime>(_s: ModelOf<Self>, _x: ModelOf<RefMut<k, T>>) -> Prop {
+        true
+    }
+
+    logic fn kept(s: ModelOf<Self>, v: ModelOf<InUnlock<T>>) -> Prop {
+        v.a === s.a
+    }
+
+    fn enter<k: Lifetime>(&self) -> (x: RefMut<k, T>, kept: InUnlock<T>)
+        needs(&Alive<k>, &(), &mut (), &mut Suspend)
+        gives(Locked<T>, @(Self::entered<{ k }>(self, x)), @(Self::kept(self, kept)))
+    {
+        let held: Locked<T> = Locked { _stays: OneThread {} };
+        let p = lend_shared<k, Room<T>>(&self.room).address().cast<u32>();
+        trial_at<{ p.loc() }, { self.a }>();
+        let _order = in_order();
+        let mut key = take<T, { self.a }>(p, &self.owned.half);
+        let v = value_ptr<T, { self.a }>(p, &self.owned.spare);
+        let x = lend_exclusive<k, T>(&mut value_of_mut<T, { self.a }>(v, &mut key));
+        (x, InUnlock { p, a: self.a, at: _, key }) # (held, _, _)
+    }
+
+    fn exit<k: Lifetime>(&self, kept: InUnlock<T>)
+        needs(held: Locked<T>, @Dead(k), fits: @(Self::kept(self, kept)), &(), &mut (), &mut Suspend)
+    {
+        let Locked { _stays: _ } = held;
+        let there: @(kept.a === self.a) = fits;
+        let InUnlock { p, a: b, at, key } = kept;
+        let here: @(p.loc() === self.a) = _;
+        free_half<T, { self.a }, b>(p, &self.owned.half, key) # (here, there)
+    }
+}

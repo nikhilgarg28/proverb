@@ -165,7 +165,7 @@ logic fn byte_inside<T: ?Discard>(
 }
 
 // The value lies behind the word.
-fn value_ptr<T: ?Discard, a: Loc>(p: Ptr<u32>, c: &Claim<Latched, Loc, Spare<T>, a>) -> (v: Ptr<T>)
+pub fn value_ptr<T: ?Discard, a: Loc>(p: Ptr<u32>, c: &Claim<Latched, Loc, Spare<T>, a>) -> (v: Ptr<T>)
     needs(at: @(p.loc() === a))
     gives(@(v.loc() === value_at<T>(a)))
 {
@@ -298,6 +298,54 @@ pub fn free<T: ?Discard, a: Loc, b: Loc>(
             a,
         >(h, full_of<T>(x));
     give_back<T, a>(p, &own.half, claim);
+}
+
+// Frees the lock.
+pub fn free_half<T: ?Discard, a: Loc, b: Loc>(
+    p: Ptr<u32>,
+    half: &Claim<Latched, Loc, Half<T>, a>,
+    claim: Claim<Latched, Loc, Full<T>, b>,
+)
+    needs(at: @(p.loc() === a), is: @(b === a))
+{
+    let x = claim.state.value;
+    let there: @(b === a) = is;
+    let zero: @(a.addr().off === 0 && layout_size<T>() !== 0) = valid(&half);
+    let good: @(Full::holds(full_of<T>(x), a)) = {
+        let z: @(a.addr().off === 0) = _;
+        z
+    };
+    let h =
+        holding<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            { key(spot<T>(b), full<T>(b, x)) },
+            b,
+        >(claim);
+    let h =
+        Holding::exchange(
+            h,
+            key(spot<T>(a), full<T>(a, x)),
+            exchanges_equal<Latched>(
+                key(spot<T>(b), full<T>(b, x)),
+                key(spot<T>(a), full<T>(a, x)),
+                same_key<T>(a, b, x, there),
+            ),
+        );
+    let claim =
+        claim_of<
+            Latch,
+            Latched,
+            Loc,
+            Full<T>,
+            {
+                key(spot<T>(a), full<T>(a, x))
+            },
+            a,
+        >(h, full_of<T>(x));
+    give_back<T, a>(p, &half, claim);
 }
 
 impl<T: ?Discard> Lock<T> {

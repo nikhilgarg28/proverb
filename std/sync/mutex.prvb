@@ -48,7 +48,7 @@ pub struct Unlock<T: ?Discard> {
 // stays on its thread and goes back when the block ends.
 #[derive(Phantom, !Discard)]
 pub struct Locked<A: ?Discard> {
-    _stays: OneThread,
+    pub(crate) _stays: OneThread,
 }
 
 impl<A: ?Discard> Fungible for Locked<A> {

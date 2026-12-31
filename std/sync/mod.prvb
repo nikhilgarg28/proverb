@@ -6,6 +6,7 @@ pub use foundation::corp::atomic::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 pub use std::sync::arc::{Arc, Weak};
 pub use std::sync::atomic::Atomic;
 pub use std::sync::mutex::Mutex;
+pub use std::sync::inplace::InMutex;
 pub use std::sync::node::{Cell, Cells, Const, Links, Place, Pool, Row, Shape, shorter};
 
 #[path = "atomic.prvb"]
@@ -58,6 +59,8 @@ mod lifting;
 mod locking;
 
 mod tying;
+
+pub mod inplace;
 
 mod housing;
 
