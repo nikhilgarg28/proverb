@@ -2564,6 +2564,8 @@ pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
                 7 if next(3) == 0 => pi(of, c("Nat")),
                 8 if next(3) == 0 => apps(c(names[next(types)]), (0..params).map(|_| c("Nat"))),
                 9 if params == 1 => b(depth - 1),
+                10 => a_(c(["P", "Q"][next(2)]), of),
+                11 => a_(c(["P", "Q"][next(2)]), l(of)),
                 _ => c("Nat"),
             }
         };
@@ -2592,6 +2594,16 @@ pub fn arbitrary_groups(count: usize) -> Vec<(String, Request)> {
         let mut list = group_over(levels, 1, &[("List", &list)]);
         list[0].group = vec![];
         let mut declared = list;
+        // Two containers declared together. In every other request `Q` does not
+        // contain `P`, which is a type of the block all the same when `Q` is.
+        let of = |t: &str, x| a_(at_levels(t, &us), x);
+        let p = [
+            ("p", vec![]),
+            ("more", vec![b(0), of("List", of("Q", b(1)))]),
+        ];
+        let inside = if i % 2 == 0 { b(0) } else { of("P", b(0)) };
+        let q = [("q", vec![inside])];
+        declared.extend(group_over(levels, 1, &[("P", &p), ("Q", &q)]));
         declared.extend(group_over(levels, params, &types));
         let request = |term, ty| with(declared.clone(), term, ty);
         let mut asked = vec![("admission".to_string(), request(c("Nat"), s(1)))];

@@ -424,7 +424,7 @@ have:
         ));
     }
     if p.uses_waits() {
-        ir.push_str("declare i64 @syscall(i64, ...)\n");
+        lower::declare_waits(&mut ir);
     }
     if p.uses_threads() {
         ir.push_str(THREADS);
@@ -466,7 +466,14 @@ have:
         vec![false; p.functions.len()]
     };
     let results = map_items(ids.len(), prepared.options().threads, |i| {
-        lower::function(prepared, &layouts, &type_ids, readable[ids[i]], ids[i])
+        lower::function(
+            prepared,
+            &layouts,
+            &type_ids,
+            readable[ids[i]],
+            native.optimize,
+            ids[i],
+        )
     });
     for result in results {
         ir.push_str(&result?);
