@@ -8,6 +8,55 @@ fn assert_source_returns_42(text: &str) {
 }
 
 #[test]
+fn a_large_move_lent_twice_keeps_the_callers_value() {
+    assert_source_returns_42(include_str!("source-runs/large-move-same-twice.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-self-assign.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_in_a_loop_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-in-loop.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_its_own_argument_on_one_path_keeps_a_temporary() {
+    assert_source_returns_42(include_str!("source-runs/large-move-one-path.prvb"));
+}
+
+#[test]
+fn a_large_field_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-field.prvb"));
+}
+
+#[test]
+fn a_large_element_moved_out_is_copied_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-element.prvb"));
+}
+
+#[test]
+fn a_large_enum_payload_is_copied_into_a_fresh_local_before_the_call() {
+    assert_source_returns_42(include_str!("source-runs/large-move-enum-payload.prvb"));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_borrowed_argument_keeps_a_temporary() {
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-borrowed-destination.prvb"
+    ));
+}
+
+#[test]
+fn a_large_result_assigned_to_a_field_keeps_a_temporary() {
+    assert_source_returns_42(include_str!(
+        "source-runs/large-move-field-destination.prvb"
+    ));
+}
+
+#[test]
 fn standard_clone_for_a_primitive_is_in_the_prelude() {
     source::compare(
         "fn main() -> u32 {
@@ -17,6 +66,11 @@ fn standard_clone_for_a_primitive_is_in_the_prelude() {
         "returns 5",
         false,
     );
+}
+
+#[test]
+fn an_array_of_length_zero_can_be_written_as_a_repetition() {
+    assert_source_returns_42(include_str!("source-runs/repeat-zero-times.prvb"));
 }
 
 #[test]
@@ -2124,4 +2178,34 @@ fn trait_value_patterns_preserve_the_opened_evidence() {
 #[test]
 fn trait_values_with_associated_outputs() {
     assert_source_returns_42(include_str!("source-runs/any-associated.prvb"));
+}
+
+#[test]
+fn three_disjoint_large_locals_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-three.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_break_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-break.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_continue_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-continue.prvb"));
+}
+
+#[test]
+fn a_large_local_read_on_an_early_return_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-return.prvb"));
+}
+
+#[test]
+fn a_large_local_read_after_a_question_mark_returns_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-try.prvb"));
+}
+
+#[test]
+fn large_locals_dropped_at_exits_return_42() {
+    assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
 }
