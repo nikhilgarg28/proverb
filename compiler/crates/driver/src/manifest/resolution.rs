@@ -370,6 +370,7 @@ impl Resolution {
                 locked: options.locked,
                 offline: options.offline,
                 refresh: options.refresh_sources,
+                updated: options.cargo_updated,
             },
         )?;
         let cargo_lock = cargo.as_ref().map(|crates| crates.lock.clone());

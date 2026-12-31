@@ -234,6 +234,28 @@ impl Bridge {
         command
     }
 
+    /// Cargo's own command, on the workspace that has the program's Rust crates.
+    pub fn run_cargo(&self, arguments: &[String]) -> Result<std::process::ExitStatus> {
+        rust_crates::command(&self.crates.toolchain.join("bin/cargo"))
+            .args(arguments)
+            .current_dir(&self.crates.folder)
+            .status()
+            .map_err(|error| Failure::io(&self.crates.folder, error))
+    }
+
+    /// The Proverb signatures of an item, or of a module or crate, as text.
+    pub fn show(&self, path: &str) -> Result<String> {
+        let used = Used {
+            show: Some(path.strip_prefix("rust::").unwrap_or(path).into()),
+            ..Used::default()
+        };
+        self.name(&used)?;
+        let shown = self.folder.join("show.txt");
+        let _ = fs::remove_file(&shown);
+        self.ask(&used)?;
+        fs::read_to_string(&shown).map_err(|error| Failure::io(&shown, error))
+    }
+
     fn ask(&self, used: &Used) -> Result<()> {
         let uses = self.folder.join("used.txt");
         write(&uses, self.asked(used).as_bytes())?;
@@ -265,6 +287,12 @@ impl Bridge {
             return Err(failure);
         };
         let place = used.paths.get(name);
+        if used.show.is_some() {
+            let mut failure = bad(&self.packages[0].0, first);
+            failure.file = None;
+            failure.help = "Name a crate that the program lists, or a module or item in it.".into();
+            return Err(failure);
+        }
         let mut failure = match place {
             Some(use_) => bad(
                 &use_.file,
@@ -492,6 +520,8 @@ struct Used {
     called: BTreeSet<String>,
     /// Whether anything follows `rust::`.
     any: bool,
+    /// What `proverb bridge show` asks for.
+    show: Option<String>,
 }
 
 impl Used {
@@ -508,6 +538,9 @@ impl Used {
             for name in names {
                 writeln!(out, "{kind} {name}").unwrap();
             }
+        }
+        if let Some(path) = &self.show {
+            writeln!(out, "show {path}").unwrap();
         }
         out
     }

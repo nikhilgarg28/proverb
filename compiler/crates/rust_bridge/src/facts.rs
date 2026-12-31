@@ -84,6 +84,11 @@ pub struct Facts {
     /// The program's names, by module: `regex` has `Error` for `regex_Error`.
     pub names: BTreeMap<String, Vec<(String, String)>>,
     pub left_out: Vec<String>,
+    /// For `proverb bridge show`: the items asked for, the ones of them that can't
+    /// cross, and the modules beside them.
+    pub shown: BTreeSet<String>,
+    pub refused: Vec<(String, String)>,
+    pub modules: Vec<String>,
     /// Those of them that return a future.
     pub left_out_async: BTreeSet<String>,
     /// Traits that the program names, whose methods its types get.
@@ -97,13 +102,15 @@ pub struct Facts {
 /// What the program uses, one to a line: `use regex::Regex`, a path below `rust`;
 /// `maybe a::b`, one that may be no Rust item; `call find`, a name after `.` or
 /// `::`; `tokio reqwest`, a crate that uses Tokio; and `runtime tokio`, the name of
-/// Tokio itself.
+/// Tokio itself. With `show regex`, the bridge is for a person who asks what the
+/// crate, module or item has: every method counts as called.
 #[derive(Default)]
 pub struct Used {
     paths: Vec<(Vec<String>, bool)>,
     called: BTreeSet<String>,
     tokio: BTreeSet<String>,
     runtime: String,
+    show: Option<Vec<String>>,
 }
 
 impl Used {
@@ -115,6 +122,7 @@ impl Used {
                     .paths
                     .push((name.split("::").map(String::from).collect(), what == "use")),
                 "call" => drop(used.called.insert(name.into())),
+                "show" => used.show = Some(name.split("::").map(String::from).collect()),
                 "runtime" => used.runtime = name.into(),
                 "tokio" => drop(used.tokio.insert(name.into())),
                 _ => {}
@@ -145,6 +153,7 @@ impl<'tcx> Reader<'tcx> {
     pub fn new(tcx: TyCtxt<'tcx>, mut used: Used) -> Self {
         let tokio = std::mem::take(&mut used.tokio);
         let runtime = std::mem::take(&mut used.runtime);
+        let used_show = used.show.is_some();
         Reader {
             tcx,
             used,
@@ -160,7 +169,7 @@ impl<'tcx> Reader<'tcx> {
             keys: vec![],
             traits: vec![],
             crates: HashSet::new(),
-            everything: std::env::var_os("PROVERB_BRIDGE_SURVEY").is_some(),
+            everything: used_show || std::env::var_os("PROVERB_BRIDGE_SURVEY").is_some(),
         }
     }
 
@@ -170,6 +179,17 @@ impl<'tcx> Reader<'tcx> {
 
     pub fn run(mut self) -> Facts {
         let mut items = BTreeMap::new();
+        let show = self.used.show.take();
+        if let Some(path) = &show {
+            match self.find(path) {
+                Ok(Some((id, length))) => {
+                    items.insert(path[..length].to_vec(), id);
+                }
+                Ok(None) => self.inside(path, &mut items),
+                Err(e) => self.facts.wrong.push(format!("{}\t{e}", path.join("::"))),
+            }
+            self.facts.shown = items.keys().map(|path| path.join("::")).collect();
+        }
         for (path, certain) in std::mem::take(&mut self.used.paths) {
             match self.find(&path) {
                 Ok(Some((id, length))) => {
@@ -181,6 +201,7 @@ impl<'tcx> Reader<'tcx> {
         }
         // types first, so that a name of the program is the name of the type
         let mut functions = Vec::new();
+        let mut asked = HashSet::new();
         for (path, id) in items {
             let whole = path.join("::");
             let (name, path) = path.split_last().expect("a crate and an item");
@@ -206,7 +227,9 @@ impl<'tcx> Reader<'tcx> {
                         self.facts.wrong.push(wrong(format!("`{name}` has type parameters. Give one instance a name, with `pub type` in a Rust crate")));
                         continue;
                     }
-                    self.name(t, Some(name))
+                    let known = self.name(t, Some(name));
+                    asked.insert(t);
+                    known
                 }
                 DefKind::Fn => {
                     // two crates may have a function of one name
@@ -251,12 +274,24 @@ impl<'tcx> Reader<'tcx> {
             }
             self.facts.functions.extend(found);
         }
+        if show.is_some() && !self.facts.shown.is_empty() {
+            // What can't cross is part of the answer.
+            for wrong in std::mem::take(&mut self.facts.wrong) {
+                let (whole, why) = wrong.split_once('\t').expect("a path and a reason");
+                self.facts.shown.remove(whole);
+                self.facts.refused.push((whole.into(), why.into()));
+            }
+        }
         self.needs_on_traits();
         while let Some(t) = self.queue.pop_front() {
             // a survey is of the crates that the program names, not of all that they return
             let krate = t.ty_adt_def().map(|d| d.did().krate);
             let everything = self.everything;
-            self.everything &= krate.is_some_and(|k| self.crates.contains(&k));
+            self.everything &= match &show {
+                // Types may return new types without end, as iterators do.
+                Some(_) => asked.contains(&t),
+                None => krate.is_some_and(|k| self.crates.contains(&k)),
+            };
             self.members(t);
             self.everything = everything;
         }
@@ -321,6 +356,42 @@ impl<'tcx> Reader<'tcx> {
             };
         }
         Ok(None)
+    }
+
+    /// The public items of a module, and the names of the modules in it.
+    fn inside(&mut self, path: &[String], items: &mut BTreeMap<Vec<String>, DefId>) {
+        let mut here = LOCAL_CRATE.as_def_id();
+        for part in path {
+            let children = match here.as_local() {
+                Some(local) => self.tcx.module_children_local(local),
+                None => self.tcx.module_children(here),
+            };
+            let module = children.iter().find_map(|c| match c.res {
+                Res::Def(DefKind::Mod, id) if c.ident.as_str() == part => Some(id),
+                _ => None,
+            });
+            here = module.unwrap_or(here);
+        }
+        for c in self.tcx.module_children(here) {
+            let whole = [path, &[c.ident.to_string()]].concat();
+            let hidden = |id| self.tcx.is_doc_hidden(id);
+            match c.res {
+                Res::Def(DefKind::Mod, id) if c.vis.is_public() && !hidden(id) => {
+                    self.facts.modules.push(whole.join("::"));
+                }
+                Res::Def(
+                    DefKind::Struct
+                    | DefKind::Enum
+                    | DefKind::TyAlias
+                    | DefKind::Fn
+                    | DefKind::Trait,
+                    id,
+                ) if c.vis.is_public() && !hidden(id) => {
+                    items.insert(whole, id);
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Without its lifetimes: the shim forgets them, and Proverb keeps them.

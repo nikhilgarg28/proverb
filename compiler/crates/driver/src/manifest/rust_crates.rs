@@ -199,6 +199,8 @@ pub struct Request<'a> {
     pub locked: bool,
     pub offline: bool,
     pub refresh: bool,
+    /// Whether Cargo's own lock file is newer, since `proverb cargo update` ran.
+    pub updated: bool,
 }
 
 /// Let Cargo choose the versions. Gives what its lock file holds, which
@@ -227,6 +229,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     }
     let working = folder.join("Cargo.lock");
     match request.before {
+        _ if request.updated => {}
         Some(before) if !request.refresh => write(&working, before.to_string().as_bytes())?,
         _ => match fs::remove_file(&working) {
             Err(error) if error.kind() != ErrorKind::NotFound => {

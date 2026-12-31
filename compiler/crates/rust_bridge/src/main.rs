@@ -18,6 +18,7 @@ extern crate rustc_trait_selection;
 mod facts;
 mod form;
 mod print;
+mod show;
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface::Compiler;
@@ -48,6 +49,10 @@ impl Callbacks for Ask {
         let left_out: String = found.left_out.iter().map(|e| format!("{e}\n")).collect();
         write(&self.to.join("left-out.txt"), &left_out);
         let (shim, files) = print::print(&found);
+        if !found.shown.is_empty() || !found.refused.is_empty() || !found.modules.is_empty() {
+            write(&self.to.join("show.txt"), &show::text(&found, &files));
+            return Compilation::Stop;
+        }
         // This crate names each of them as `pub extern crate`, and the library
         // has them under the same names.
         let shim = shim
