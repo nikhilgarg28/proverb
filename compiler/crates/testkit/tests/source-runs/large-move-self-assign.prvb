@@ -1,0 +1,25 @@
+//~ exit 42
+// `x = f(x)` with a large result. The callee builds a fresh result and
+// then reads its parameter, so writing the result straight to `x` while
+// the parameter is lent at `x` would read the fresh value back. The
+// result's address must not overlap an argument's: the call keeps a
+// temporary and the assignment copies it.
+pub struct Big { pub a: [u64; 64], pub n: u64 }
+
+fn fresh(b: Big, k: u32) -> Big {
+    let mut c = Big { a: [0; 64], n: 0 };
+    c.n = b.n.wrapping_add(1);
+    let mut i = 0u32;
+    while i < k {
+        c = fresh(c, 0);
+        c = fresh(c, 0);
+        i = i + 1;
+    }
+    c
+}
+
+fn main() -> u32 {
+    let mut x = Big { a: [1; 64], n: 5 };
+    x = fresh(x, 0);
+    if x.n == 6 && x.a[0] == 0 && fresh(x, 2).n == 11 { 42 } else { 0 }
+}

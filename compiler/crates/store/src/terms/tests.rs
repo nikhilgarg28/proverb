@@ -87,6 +87,10 @@ fn a_call_may_have_any_number_of_arguments() {
     let mut over = Store::over_sealed(Arc::new(back));
     made(&mut over);
     assert_eq!(over.counts(), held);
+    // a store read without its table makes it at the first lookup
+    let mut over = Store::over_sealed(Arc::new(Store::read_unindexed(&s.write()).unwrap()));
+    made(&mut over);
+    assert_eq!(over.counts(), held);
 }
 
 /// What fits is in the id, and what doesn't has a node or a name.

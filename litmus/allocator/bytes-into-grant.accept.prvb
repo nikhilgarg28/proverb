@@ -7,7 +7,7 @@ use foundation::mem::{Loc, layout_align, layout_size};
 use std::heap::Bytes;
 
 fn cell<T, a: Loc, n: Nat>(b: Bytes<a, n>) -> (r: Bytes<a, n>)
-    needs(@(layout_size<T>() === n && layout_align<T>() <= b.align()))
+    needs(@(layout_size<T>() === n && layout_align<T>() <= snap!(b).align()))
 {
     let (g, rest) = b.into_grant<T>();
     Bytes::from_grant<T>(g, rest)
