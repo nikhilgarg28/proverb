@@ -105,6 +105,7 @@ predate numbered RFCs without changing their status.
 | [215-proposed-kept-values](215-proposed-kept-values.md) | A value that a scope keeps from its start to its end (RFC 0215, accepted, not built) |
 | [214-proposed-elements-of-known-lists](214-proposed-elements-of-known-lists.md) | How the kernel reads an element of a list that is written out (RFC 0214, accepted, being built) |
 | [222-proposed-repeated-variants](222-proposed-repeated-variants.md) | Arrays of one variant without fields, for types that are not `Copy` (RFC 0222, accepted, being built) |
+| [217-proposed-cells](217-proposed-cells.md) | Cells, values that change behind `&`, and the types stored in place on top of them (RFC 0217, accepted, not built) |
 
 ## Conventions
 

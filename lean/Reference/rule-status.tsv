@@ -38,6 +38,14 @@ cancel.report	outside the fragment
 cancel.request	outside the fragment
 cancel.scopes	outside the fragment
 cancel.thread	outside the fragment
+cell.bytes	outside the fragment
+cell.holds	outside the fragment
+cell.id	outside the fragment
+cell.primitive	outside the fragment
+cell.right	outside the fragment
+cell.right.frozen	outside the fragment
+cell.right.shared	outside the fragment
+cell.right.step	outside the fragment
 cfg.feature-contexts	outside the fragment
 cfg.feature-defaults	outside the fragment
 cfg.feature-forwarding	outside the fragment
@@ -990,6 +998,9 @@ static.shared	outside the fragment
 static.shared.class	outside the fragment
 static.shared.globals	outside the fragment
 static.thread	outside the fragment
+std.cell.atomic	outside the fragment
+std.cell.local	outside the fragment
+std.cell.lock	outside the fragment
 std.io.close	outside the fragment
 std.io.linux	outside the fragment
 std.io.many	outside the fragment

@@ -5,6 +5,12 @@ only the current rules; the history lives here.
 
 ## 2026-12-31
 
+### Laws may name a value's model and a const parameter (RFC 0220, accepted)
+
+- The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
+  (`core.check.trait`). So `Structural` can be declared, and a trait with `const N` can have laws, which hold for every `N`.
+- An implementation whose model needs its own type's law is refused.
+
 ### Enums use the bounds in proof fields (RFC 0219, accepted)
 
 - `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
