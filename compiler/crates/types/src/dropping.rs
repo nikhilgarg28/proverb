@@ -102,11 +102,12 @@ fn walk<S: Store>(
             // a `Copy` value is `Discard` (`types.class.copy`), and one of a
             // type declared so is `Copy` whatever the parameters are that
             // none of its parts asks to be (`types.class.copy.param`)
-            if adt.copy && end != Some(Ending::Free) {
-                if let Some(asked) = crate::copy_asks(store.view(), sigs, id, adt) {
-                    let open = open.iter().filter(|a| asked.contains(&a.0)).map(|a| a.1);
-                    end = worst(store, sigs, bounds, open.collect(), depth);
-                }
+            if adt.copy
+                && end != Some(Ending::Free)
+                && let Some(asked) = crate::copy_asks(store.view(), sigs, id, adt)
+            {
+                let open = open.iter().filter(|a| asked.contains(&a.0)).map(|a| a.1);
+                end = worst(store, sigs, bounds, open.collect(), depth);
             }
             // no `drop` is supplied for it, so one with a part that needs
             // something to end is taken apart (`values.drop.discard`)
