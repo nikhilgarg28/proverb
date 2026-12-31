@@ -58,7 +58,9 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
         (lend_shared<k, T>(&self.value), ())
     }
 
-    fn exit<k: Lifetime>(&self, kept: ()) needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ()) {}
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ())
+    {}
 }
 
 impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {

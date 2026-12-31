@@ -394,7 +394,11 @@ where
     logic fn kept(s: ModelOf<Self>, v: ModelOf<Self::Kept>) -> Prop;
 
     fn enter<k: Self::Key>(&self) -> (
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
         kept: Self::Kept,
     )
         needs(
@@ -480,7 +484,11 @@ where
     ) -> Prop;
 
     fn enter<k: Self::Key>(&mut self) -> (
-        x: Self::Inside<{ k }>,
+        x: Self::Inside<
+            {
+                k
+            },
+        >,
         kept: Self::Kept,
     )
         needs(
@@ -571,7 +579,8 @@ impl<T: ?Discard + ?Send> During for Lending<T> {
         needs(&Alive<k>, &(), &mut (), &mut ())
         gives((), @(x === self.value), @(Self::kept(self, kept)));
 
-    fn exit<k: Lifetime>(&self, kept: ()) needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
+    fn exit<k: Lifetime>(&self, kept: ())
+        needs((), @Dead(k), @(Self::kept(self, kept)), &(), &mut (), &mut ());
 }
 
 // The same of a place held exclusively.
