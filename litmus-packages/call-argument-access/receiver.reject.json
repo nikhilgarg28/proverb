@@ -12,6 +12,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "held"
+    "contains": "held",
+    "code": "P0307"
   }
 }

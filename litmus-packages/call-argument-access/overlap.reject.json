@@ -11,7 +11,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "held",
+    "contains": "overlap",
     "code": "P0307"
   }
 }

@@ -7,7 +7,8 @@
 ## Summary
 
 Fix each borrowed place in written order. Begin all argument borrows
-together at call entry. This records Nikhil’s decision of 31 December.
+together at call entry. An inner accessor keeps its own borrows
+through the outer call. This records Nikhil’s decision of 31 December.
 
 ## Motivation
 
@@ -22,11 +23,16 @@ If the second argument instead writes a field passed by shared borrow,
 the contract sees its new value. Moving the entire owner leaves no
 available place to borrow.
 
+A method receiver comes first. In `p.add({ p.a = 9; p.a })`, the
+write finishes before `add` borrows `p`. In `set(&mut p.one(), p.b)`,
+the accessor `one` already holds `p` exclusively when the second
+argument tries to read it. A shared accessor permits that read.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `values.exclusive.extent` | `litmus-packages/call-argument-access/copy.accept.json`, `litmus-packages/call-argument-access/write.accept.json`, `litmus-packages/call-argument-access/needs-four.accept.json`, `litmus-packages/call-argument-access/needs-three.reject.json`, `litmus-packages/call-argument-access/overlap.reject.json`, `litmus-packages/call-argument-access/moved.reject.json`, `litmus-packages/call-argument-access/receiver.reject.json`, `litmus/call-argument-access/frozen-index.accept.prvb` |
+| `values.exclusive.extent` | `litmus-packages/call-argument-access/copy.accept.json`, `litmus-packages/call-argument-access/write.accept.json`, `litmus-packages/call-argument-access/needs-four.accept.json`, `litmus-packages/call-argument-access/needs-three.reject.json`, `litmus-packages/call-argument-access/overlap.reject.json`, `litmus-packages/call-argument-access/moved.reject.json`, `litmus-packages/call-argument-access/receiver.reject.json`, `litmus-packages/call-argument-access/accessor.reject.json`, `litmus-packages/call-argument-access/shared-accessor.accept.json`, `litmus-packages/call-argument-access/method.accept.json`, `litmus/call-argument-access/frozen-index.accept.prvb` |
 
 ## Interactions
 

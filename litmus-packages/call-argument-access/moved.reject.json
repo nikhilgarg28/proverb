@@ -11,7 +11,7 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "moved",
+    "contains": "no longer available",
     "code": "P0310"
   }
 }
