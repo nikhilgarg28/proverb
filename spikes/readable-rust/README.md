@@ -38,6 +38,8 @@ pub fn block_builder_add(b: &mut BlockBuilder, key: &[u8], value: &[u8]) {
 | `v.push(x)` whose failure the program handles | `v.try_push(x)`, from `support/` |
 | a union with an erased tag | an `enum` |
 
+`sample/` has two files as printed, after `rustfmt`.
+
 ## Dependencies
 
 - **A Proverb package** becomes a crate of its own beside the program's, with a
