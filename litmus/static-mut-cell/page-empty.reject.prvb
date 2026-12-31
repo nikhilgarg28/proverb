@@ -11,7 +11,7 @@ static mut NONE: MemBlock<0, 4096> = MemBlock::UNINIT;
 fn main() -> u32 needs(Globals, Abort) {
     let Some(cell) = NONE.acquire() else { abort() };
     let (a, q) = MemBlock::into_raw(cell); //~ error[P0901]: the block has no bytes
-    let _here: @(a === NONE.loc()) = _;
+    let _here: @(a === snap!(NONE).loc()) = _;
     let cell = MemBlock<0, 4096>::from_raw<a>(q);
     NONE.release(cell);
     42

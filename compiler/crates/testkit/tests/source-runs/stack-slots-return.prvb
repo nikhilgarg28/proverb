@@ -1,0 +1,42 @@
+//~ exit 42
+// `a` is declared before an early `return` that reads it through
+// `work`; `b` is declared after the branch and the fall-through path
+// reads both. Both are 2048 bytes and their contents are checked, so
+// sharing their slot is only sound if `a`'s lifetime ends after the
+// branch on the fall-through path; the early-return path leaves
+// without an `End`, which is allowed.
+// `work` is recursive, so the optimizer cannot fold the arrays away.
+fn work(a: &mut [u8; 2048], n: u32) -> u32 {
+    let mut i = 0usize;
+    let mut sum = 0u32;
+    while i < 2048 {
+        a[i] = a[i].wrapping_add(1);
+        sum = sum.wrapping_add(a[i] as u32);
+        i = i + 1;
+    }
+    if n == 0 {
+        sum
+    } else {
+        sum.wrapping_add(work(&mut a, n - 1))
+    }
+}
+
+fn stack_f(n: u32, v: u8) -> u32 {
+    let ra = {
+        let mut a = [v; 2048];
+        if n == 0 {
+            return work(&mut a, 1);
+        }
+        work(&mut a, 1)
+    };
+    let mut b = [v.wrapping_add(1); 2048];
+    ra.wrapping_add(work(&mut b, 1))
+}
+
+fn main() -> u32 {
+    if stack_f(0, 1) == 10240 && stack_f(2, 2) == 32768 {
+        42
+    } else {
+        0
+    }
+}
