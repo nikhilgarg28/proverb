@@ -1205,9 +1205,23 @@ def borrowsMerged (sig : FnSig KTm KTy) : Bool :=
   let P := { P with lentAsTuple := false, scope := sig.typeParams }
   sig.params.any fun (_, mode, t) => mode != .val && anyComponent (isMerged P) (normTy P t)
 
+/-- Whether a value of the type has a cell in it (`cell.holds`), not behind a
+pointer (the compiler's `Cx::holds_cell`). A static's place counts as one. -/
+partial def holdsCell (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any holdsCell
+  | .array u _ => holdsCell u
+  | .named n .. =>
+    if P.structs.any (·.name == n) then
+      (cellOf P t).isSome || (staticMutOf P t).isSome ||
+        ((structFields P t).toOption.getD []).any (holdsCell ·.2)
+    else ((enumVariants P t).toOption.getD []).any (·.2.any holdsCell)
+  | _ => false
+
 /-- Whether an instance borrows a tuple of places that its caller may hold
-apart (the compiler's `Cx::lends_apart`): a `Merged`, or what an implementation
-says that a member borrows (`gen.trait.perm.modes`). A shared body takes the
+apart (the compiler's `Cx::lends_apart`): a `Merged`, what an implementation
+says that a member borrows (`gen.trait.perm.modes`), or a tuple with a cell in
+it, which is never at two places. A shared body takes the
 address of one tuple, and copying the places into one would make two places of
 each. -/
 def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
@@ -1216,8 +1230,10 @@ def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List K
   | .ok s =>
     let at' (P : Kernel.Program) := (closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evidence)).1
     let parts := (sig.params.zip (at' P)).any fun ((_, mode, t), (_, _, u)) =>
-      t matches .assoc .. && mode != .val && match u with
-        | .tuple ts .. => ts.any fun t => (rty P t).toOption.any (·.isRuntime)
+      mode != .val && match u with
+        | .tuple ts .. =>
+          (mentionsParam t || t matches .assoc ..) && holdsCell P u ||
+            t matches .assoc .. && ts.any fun t => (rty P t).toOption.any (·.isRuntime)
         | _ => false
     parts || (at' { P with lentAsTuple := false }).any (anyComponent (isMerged P) ·.2.2)
 
@@ -3064,7 +3080,13 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))
     let value ← memOp P op ins os
     -- A load or take through a Corp's Share gives the Share back beside
-    -- the value (`corp.trait`): a tuple whose other parts erase.
+    -- the value (`corp.trait`): a tuple whose other parts erase. One that
+    -- gives just the value has the type that the pointer leads to, which may
+    -- be a tuple too.
+    let bare := match ins, ret with
+      | .ptr t :: _, .owned r => t == r
+      | _, _ => false
+    if bare then return value
     match op, ret with
     | .load, .owned (.tuple (first :: rest) ..) | .take, .owned (.tuple (first :: rest) ..) =>
       for e in rest do
