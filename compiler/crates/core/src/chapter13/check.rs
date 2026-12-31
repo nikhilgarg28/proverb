@@ -8671,7 +8671,27 @@ pub fn check_and_fill(
     library: Option<&super::kernel::LibraryKernel>,
     threads: usize,
 ) -> Chk<()> {
-    check_and_fill_indexed(st, p, search, Passes::Two, library, threads).map(drop)
+    check_and_fill_written(st, p, search, library, threads, None)
+}
+
+/// [`check_and_fill`] of a program whose functions are not in the order of
+/// their source: `written` gives that order, and the error is the first in it.
+pub fn check_and_fill_written(
+    st: &mut Store,
+    p: &mut Program,
+    search: &dyn Search,
+    library: Option<&super::kernel::LibraryKernel>,
+    threads: usize,
+    written: Option<Written<'_>>,
+) -> Chk<()> {
+    let filling = Some(Filling {
+        search,
+        passes: Passes::Two,
+        written,
+    });
+    let (fills, _) = check_program_bodies(st, p, filling, library, threads, None, None)?;
+    apply_fills(st, p, fills, threads);
+    Ok(())
 }
 
 /// [`check_and_fill`] in as many passes as given, with where each function
