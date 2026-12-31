@@ -159,6 +159,7 @@ core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supp
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
+core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
@@ -466,8 +467,7 @@ layout.enum.absent	outside the fragment
 layout.enum.spare	outside the fragment
 layout.order	outside the fragment
 layout.spare	outside the fragment
-layout.spare.declare	outside the fragment
-layout.spare.param	outside the fragment
+layout.spare.read	outside the fragment
 life.alive-explicit	outside the fragment
 life.block	outside the fragment
 life.final	outside the fragment
@@ -488,6 +488,7 @@ logic.call.infer.agree	outside the fragment
 logic.call.infer.proposition	outside the fragment
 logic.capture	partly	Reference.Shared.logicVersion	Uses snapshots of the current contents in the represented calls and bounds. Explicit forms and other capture sites are deferred.
 logic.capture.perm	outside the fragment
+logic.capture.written	outside the fragment
 logic.choice	outside the fragment
 logic.classical	outside the fragment
 logic.classify	partly	Reference.Shared.Sample.oracle	Separates the fragment's snapshot types and proposition types. General logical and permission classes are deferred.
@@ -558,6 +559,7 @@ logic.match.refine	outside the fragment
 logic.match.rest	outside the fragment
 logic.matches	outside the fragment
 logic.matches.use	outside the fragment
+logic.method.lookup	outside the fragment
 logic.ops.total	outside the fragment
 logic.prop	partly	Reference.Shared.Header.sig	Models needs propositions and proof parameters. First-class proof values are deferred.
 logic.prop.build	outside the fragment

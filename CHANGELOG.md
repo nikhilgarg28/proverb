@@ -5,6 +5,14 @@ only the current rules; the history lives here.
 
 ## 2026-12-31
 
+### Enums use the bounds in proof fields (RFC 0219, accepted)
+
+- `Option<Nanos>` takes 4 bytes for `struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }`. The compiler reads which values the proof field
+  rules out, from comparisons of an integer field with a constant (`layout.spare.read`). It doesn't search for proofs.
+- The attribute `#[spare(..)]` of RFC 0212 goes, with `layout.spare.declare` and `layout.spare.param`.
+- The kernel checks a proof for each comparison and works out the spare values itself (`core.check.spare`).
+- A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
+- The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
 ### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
 
 - `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
@@ -13,6 +21,13 @@ only the current rules; the history lives here.
   (`logic.index.list.repeated`).
 
 ## 2026-12-30
+
+### A name in logic is its model (RFC 0218, accepted)
+
+- In logical code a name is the model of its value in every position, and only `snap!` asks for the snapshot (`logic.capture.written`). The type that a
+  parameter or a receiver expects no longer switches it (`logic.fn.signature`).
+- A method call finds the model's logic methods too, so `v.len()` works on a `Vec` (`logic.method.lookup`).
+- Where a type's snapshot method and its model's method share a name, `x.m()` now calls the model's.
 
 ### Partial values (RFC 0216, accepted)
 
