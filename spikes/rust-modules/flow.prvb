@@ -1,7 +1,7 @@
 // Finite instantiation over parameter flow graphs, independent of
 // the syntax used to collect calls and type applications.
-use proverb_unify::flow_rust::component_roots;
 use proverb_unify::{Pattern, solve_observed};
+use proverb_work::graph::components;
 use rust_std::collections::BTreeSet;
 use rust_std::vec::Vec;
 
@@ -90,7 +90,11 @@ pub fn growing_edges(count: usize, flows: &[(usize, usize, bool)]) -> (Vec<usize
     for i in 0..flows.len() { adjacency.at_mut(flows[i].0).push(flows[i].1); }
     // An edge has a path back precisely when both ends belong to
     // one component. Choose in source order, independent of DFS order.
-    let root = component_roots(&adjacency.as_slice());
+    let mut root: Vec<usize> = Vec::new();
+    for _ in 0..count { root.push(0); }
+    components(&adjacency.as_slice(), [&mut root] |members| {
+        for i in 0..members.len() { root.at_mut(members[i]) = members[0]; }
+    });
     let mut edges: Vec<usize> = Vec::new();
     for i in 0..flows.len() {
         let (a, b, grows) = flows[i];

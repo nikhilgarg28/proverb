@@ -2,10 +2,15 @@
 
 use std::collections::HashMap;
 
-use proverb_resolve::{FileId, PackageSource, Resolved, parse_all, resolve_beside};
-use proverb_testkit::litmus;
+use proverb_elab::diagnostics::{self, Failure};
+use proverb_resolve::organization::standard_configuration;
+use proverb_resolve::{FileId, PackageSource, Resolved};
+use proverb_syntax::{Diagnostic, configuration::select, parse_direct_captures, render_text};
 use proverb_typed::{DeclKind, EnumDecl, FnDecl, StructDecl, Ty, TyId, TypedDecl};
 use proverb_types::typed_out;
+
+use crate::checked::{Rejection, verify};
+use crate::closures;
 
 pub type R<T> = Result<T, String>;
 
@@ -18,21 +23,66 @@ pub struct World {
 
 /// Checks the program and keeps its typed trees.
 pub fn load(text: &str) -> R<World> {
-    let report = litmus::report(text);
-    let errors: Vec<_> = report.all().map(|e| e.rendered.as_str()).collect();
-    if !errors.is_empty() {
-        return Err(format!("not accepted:\n{}", errors.join("\n")));
-    }
     let target = proverb_target::Target::host();
     let prefix = proverb_sysroot::prefix(target);
-    let sources = PackageSource::from_example(text);
-    let parsed = parse_all(&sources, 1);
-    let resolved = resolve_beside(&prefix.resolved, sources, parsed, 1);
+    let mut sources = PackageSource::from_example(text);
+    // a crate has a file of its own, and the facade may leave it out
+    for crate_ in &mut sources {
+        if crate_.files.iter().all(|(path, _)| path.contains('/')) {
+            crate_.files.push(("lib.prvb".into(), String::new().into()));
+        }
+    }
+    let configuration = standard_configuration(false);
+    let parsed = sources
+        .iter()
+        .flat_map(|p| &p.files)
+        .map(|(_, text)| select(parse_direct_captures(text), text, &configuration))
+        .collect();
+    let resolved = closures::expand(&prefix, target, sources, parsed);
+    let accepted = |found: Vec<(usize, Diagnostic)>| {
+        let errors: Vec<_> = found
+            .iter()
+            .filter(|(_, d)| !d.is_warning())
+            .map(|(file, d)| render_text(&resolved.world.files[*file].source(), d))
+            .collect();
+        match errors.is_empty() {
+            true => Ok(()),
+            false => Err(format!("not accepted:\n{}", errors.join("\n"))),
+        }
+    };
+    let each = resolved.files.iter().enumerate();
+    accepted(
+        each.flat_map(|(i, f)| f.diags.iter().map(move |d| (i, d.clone())))
+            .collect(),
+    )?;
     let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
+    let each = checked.files.iter().enumerate();
+    accepted(
+        each.flat_map(|(i, f)| f.diags.iter().map(move |d| (i, d.clone())))
+            .collect(),
+    )?;
+    let errors = typed_out::declaration_errors(&resolved, &checked);
+    accepted(errors.into_iter().map(|(f, d)| (f.0 as usize, d)).collect())?;
     let mut decls = typed_out::emit_all(&resolved, &checked)
         .into_iter()
         .map(|(_, tree)| tree.map_err(|e| format!("no typed tree: {}", e.what)))
         .collect::<R<Vec<_>>>()?;
+    // the proofs, which takes the checked program
+    let reported = |found: Result<(u32, Diagnostic), Failure>| match found {
+        Ok((file, d)) => accepted(vec![(file as usize, d)]),
+        Err(f) => Err(format!("not accepted:\n{}\nhelp: {}", f.message, f.help)),
+    };
+    match verify(&resolved, checked, target, 1, |_| ()) {
+        Ok(()) => {}
+        Err(Rejection::Instances(d)) => reported(*d)?,
+        Err(Rejection::Elaboration(stop)) => reported(diagnostics::elaboration(&stop, &resolved))?,
+        Err(Rejection::Core(e, origins)) => {
+            reported(diagnostics::rejection(&e, &origins, |file| {
+                let f = resolved.world.files.get(file as usize)?;
+                Some((&f.parsed.tree, &f.text))
+            }))?
+        }
+    }
     // `std` re-exports part of what it has from `foundation`, which Rust's
     // names don't distinguish
     for d in &mut decls {

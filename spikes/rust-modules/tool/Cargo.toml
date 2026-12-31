@@ -8,11 +8,15 @@ description = "Prints an accepted Proverb program as Rust source"
 [workspace]
 
 [dependencies]
+blake3 = "1"
 proverb-resolve = { path = "../../../compiler/crates/resolve" }
 proverb-syntax = { path = "../../../compiler/crates/syntax" }
 proverb-sysroot = { path = "../../../compiler/crates/sysroot" }
 proverb-target = { path = "../../../compiler/crates/target_config" }
-proverb-testkit = { path = "../../../compiler/crates/testkit" }
+proverb-core = { path = "../../../compiler/crates/core" }
+proverb-elab = { path = "../../../compiler/crates/elab" }
+proverb-erase = { path = "../../../compiler/crates/erase" }
+proverb-store = { path = "../../../compiler/crates/store" }
 proverb-typed = { path = "../../../compiler/crates/typed" }
 proverb-types = { path = "../../../compiler/crates/types" }
 serde_json = "1"

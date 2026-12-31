@@ -10,12 +10,31 @@
 //! What Rust has no form for is an error that names the construct and its
 //! line. The layout is left to `rustfmt`.
 
+/// The whole check of a resolved program, which `proverb-testkit` has but
+/// doesn't export.
+#[path = "../../../../compiler/crates/testkit/src/checked.rs"]
+#[allow(dead_code)]
+mod checked;
+mod closures;
 mod code;
 mod items;
 mod names;
 mod outline;
 mod types;
 mod world;
+
+/// What `closures.rs` includes names this module of the `proverb` command. It
+/// keeps the places of tests, of which there are none here.
+mod testing {
+    #[derive(Clone)]
+    pub struct Wrapper;
+
+    impl Wrapper {
+        pub fn remap(&mut self, _: &[u32], _: &dyn Fn(u32) -> u32) {}
+    }
+
+    pub type FileWrappers = std::sync::Arc<Vec<Wrapper>>;
+}
 
 use std::process::ExitCode;
 

@@ -4,6 +4,8 @@
 //! place of type `T`, read as `x`. So each expression is printed in one of
 //! three ways: its value, the place it names, or a reference to that place.
 
+use std::collections::HashMap;
+
 use proverb_syntax::Span;
 use proverb_typed::{
     Arm, BindMode, Block, Callee, DeclKind, Expr, ExprKind, FnDecl, IntTy, Link, Lit, LocalId,
@@ -62,6 +64,8 @@ pub struct Code<'c, 'w> {
     comment: usize,
     /// Whether nothing around the expression fixes a literal's type.
     free: bool,
+    /// In a closure, the values that its fields hold.
+    captured: HashMap<String, String>,
 }
 
 impl<'c, 'w> Code<'c, 'w> {
@@ -78,6 +82,7 @@ impl<'c, 'w> Code<'c, 'w> {
             refs,
             comment: 0,
             free: false,
+            captured: HashMap::new(),
         }
     }
 
@@ -412,6 +417,12 @@ impl<'c, 'w> Code<'c, 'w> {
             ExprKind::Static(path) => {
                 let path = self.cx.path(*path).to_string();
                 Text::atom(self.cx.item(&path)?)
+            }
+            ExprKind::Field { base, field }
+                if self.captured.contains_key(field)
+                    && matches!(&base.kind, ExprKind::Local(l) if self.name(*l) == "self") =>
+            {
+                Text::atom(&self.captured[field])
             }
             ExprKind::Field { base, field } => {
                 let field = self.field(base.ty, field);
@@ -1048,7 +1059,14 @@ impl<'c, 'w> Code<'c, 'w> {
             return self.unsupported(e, "a logic function at run time");
         };
         let mut texts = Vec::new();
-        for (arg, param) in args.iter().zip(&f.params) {
+        let mut inputs = args.iter().zip(&f.params);
+        while let Some((arg, param)) = inputs.next() {
+            if matches!(decl.ty(param.ty), Ty::Param(name) if name.starts_with("$Closure")) {
+                // the places that it borrows come with it
+                let places = [inputs.next(), inputs.next()].map(|p| p.map(|(arg, _)| arg));
+                texts.push(self.closure(arg, &places)?);
+                continue;
+            }
             if !self.is_ghost(arg) && !self.cx.world.ghost(decl, param.ty) {
                 let generic = matches!(decl.ty(param.ty), Ty::Param(_));
                 texts.push(self.with_free(generic, |c| c.value(arg))?.0);
@@ -1126,6 +1144,90 @@ impl<'c, 'w> Code<'c, 'w> {
             format!("{}{}", self.cx.item(&path)?, own_types(self)?)
         };
         Ok(Text::atom(format!("{head}({})", texts.join(", "))))
+    }
+
+    /// The record that a closure became (`closures.rs`), as a closure again.
+    fn closure(&mut self, record: &Expr, places: &[Option<&Expr>]) -> R<String> {
+        let ExprKind::Struct { fields, base: None } = &record.kind else {
+            return self.unsupported(record, "a closure that isn't written in the call");
+        };
+        let Ty::Adt { path, .. } = self.cx.decl.ty(record.ty) else {
+            return self.unsupported(record, "a closure of this type");
+        };
+        let path = self.cx.path(*path).to_string();
+        let world = self.cx.world;
+        let mut captured = HashMap::new();
+        for (name, value) in fields {
+            // reading the name in the closure reads the same value: the call
+            // is over before the name can change
+            match &value.kind {
+                ExprKind::Local(l) if self.reference(*l).is_none() => {
+                    captured.insert(name.to_string(), self.name(*l))
+                }
+                _ => return self.unsupported(value, "this capture of a closure"),
+            };
+        }
+        let mut outer = HashMap::new();
+        for place in places.iter().flatten() {
+            self.places(place, &mut outer)?;
+        }
+        // The method, and the function that has the body, if that is another.
+        let members = world.decls.iter().filter_map(|d| match &d.kind {
+            DeclKind::Impl(i) if matches!(d.ty(i.self_ty), Ty::Adt { path: p, .. } if d.path_of(*p) == path) => {
+                Some(i.members.iter().map(|(name, at)| (name.to_string(), d.path_of(*at).to_string())))
+            }
+            _ => None,
+        });
+        let members: Vec<_> = members.flatten().collect();
+        let find = |wanted: &dyn Fn(&str) -> bool| members.iter().find(|(name, _)| wanted(name));
+        let Some((_, invoke)) = find(&|name| name == "invoke") else {
+            return self.unsupported(record, "a closure without its method");
+        };
+        let method = world.runtime_fn(invoke).ok_or("a closure's method")?;
+        let count = method.params.len() - 3;
+        let body = find(&|name| name.ends_with("Run")).map_or(invoke, |(_, path)| path);
+        let decl = world.fn_decl(body).ok_or("a closure's body")?;
+        let f = world.runtime_fn(body).ok_or("a closure's body")?;
+        let mut cx = Cx {
+            world,
+            decl,
+            uses: &mut *self.cx.uses,
+        };
+        let mut code = Code::new(&mut cx, f);
+        code.captured = captured;
+        let (lent, inputs) = f.params.split_at(f.params.len() - count);
+        // In Rust the closure uses what it borrows by name.
+        for p in lent {
+            if let Some(&mode) = outer.get(&code.name(p.local)) {
+                code.refs[p.local.0 as usize] = mode;
+            }
+        }
+        let mut names = Vec::new();
+        for p in inputs {
+            names.push(code.name(p.local));
+        }
+        let block = f.body.as_ref().ok_or("a closure's body")?;
+        Ok(format!("|{}| {}", names.join(", "), code.body(block)?))
+    }
+
+    /// The variables that a closure borrows, and which are references.
+    fn places(&self, e: &Expr, out: &mut HashMap<String, Option<Mode>>) -> R<()> {
+        match &e.kind {
+            ExprKind::Lit(Lit::Unit) => {}
+            ExprKind::Local(l) => {
+                out.insert(self.name(*l), self.reference(*l));
+            }
+            ExprKind::Borrow { place, .. } | ExprKind::Use { place, .. } => {
+                self.places(place, out)?
+            }
+            ExprKind::Tuple(parts) | ExprKind::PlaceTuple { parts, .. } => {
+                for part in parts {
+                    self.places(part, out)?;
+                }
+            }
+            _ => return self.unsupported(e, "a closure that borrows this"),
+        }
+        Ok(())
     }
 
     fn std_call(&mut self, e: &Expr, path: &str, args: &[Expr]) -> R<Text> {

@@ -143,7 +143,8 @@ class Facade:
         generics = self.generics(fn["generics"])
         params = []
         for p, t in fn["sig"]["inputs"]:
-            text = self.ty(crate, t, here, mode=True)
+            text = (self.closure(crate, t["impl_trait"], here) if "impl_trait" in t
+                    else self.ty(crate, t, here, mode=True))
             params.append(text.replace("Self", "self") if p == "self" else f"{p}: {text}")
         ret = fn["sig"]["output"]
         if ret is None:
@@ -161,12 +162,25 @@ class Facade:
         for p in g["params"]:
             if "lifetime" in p["kind"]:
                 continue
+            # `impl FnMut(..)`, which `closure` reads where it is written
+            if p["kind"].get("type", {}).get("is_synthetic") and re.match(r"impl Fn(Mut|Once)\(", p["name"]):
+                continue
             if "type" not in p["kind"] or p["kind"]["type"]["bounds"] or p["kind"]["type"]["is_synthetic"]:
                 raise NoForm("a type parameter with a bound, or an `impl Trait` parameter")
             names.append(p["name"])
         if g["where_predicates"]:
             raise NoForm("a `where` clause")
         return f"<{', '.join(names)}>" if names else ""
+
+    def closure(self, crate, bounds, here):
+        """`impl FnMut(&A) -> B` is Proverb's closure type `|&A| -> B`. Not
+        `impl Fn`: a Proverb closure may change what it captures."""
+        trait = bounds[0].get("trait_bound", {}).get("trait", {})
+        if len(bounds) != 1 or trait.get("path") not in ("FnMut", "FnOnce"):
+            raise NoForm("an `impl Trait` parameter that isn't `FnMut` or `FnOnce`")
+        f = trait["args"]["parenthesized"]
+        inputs = ", ".join(self.ty(crate, t, here, mode=True) for t in f["inputs"])
+        return f"|{inputs}|" + (f" -> {self.ty(crate, f['output'], here)}" if f["output"] else "")
 
     def variant(self, crate, x, here):
         kind = x["inner"]["variant"]["kind"]

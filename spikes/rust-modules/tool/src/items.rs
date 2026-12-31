@@ -48,6 +48,17 @@ pub fn module(world: &World, name: &str) -> R<String> {
         let mut body = String::new();
         for d in decls {
             let name = d.path_of(d.path);
+            // printed where the closure stands
+            let of = match &d.kind {
+                DeclKind::Impl(i) => match d.ty(i.self_ty) {
+                    proverb_typed::Ty::Adt { path, .. } => d.path_of(*path),
+                    _ => "",
+                },
+                _ => name,
+            };
+            if of.contains("::ProverbCallback") {
+                continue;
+            }
             if matches!(d.kind, DeclKind::Fn(_)) && members.contains(&name) {
                 continue;
             }
