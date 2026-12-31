@@ -53,13 +53,13 @@ pub enum c_void {}
 // a `Foreign` comes from foreign code and is given back to it.
 #[attr(Lang { item: "foreign" })]
 #[derive(!Discard)]
-pub struct Foreign<T: ?Discard> {
+pub struct Foreign<T: ?Discard + ?Send> {
     pointer: Ptr<T>,
     now: ModelOf<T>,
 }
 
 // The model of a `Foreign` is that of its object as it is now.
-impl<T: ?Discard> Model for Foreign<T> {
+impl<T: ?Discard + ?Send> Model for Foreign<T> {
     type M = ModelOf<T>;
 
     logic fn model(s: Snap<Self>) -> ModelOf<T> {
@@ -67,7 +67,7 @@ impl<T: ?Discard> Model for Foreign<T> {
     }
 }
 
-impl<T: ?Discard> Foreign<T> {
+impl<T: ?Discard + ?Send> Foreign<T> {
     // The object as it is now.
     pub logic fn value(self) -> ModelOf<T> {
         self
