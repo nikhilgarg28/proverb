@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const LOCK: &str = "app/Proverb.rust.lock";
+const LOCK: &str = "app/Proverb.lock";
 
 struct Fixture(tempfile::TempDir);
 
@@ -93,7 +93,7 @@ fn sysroot() -> String {
 }
 
 #[test]
-fn a_listed_crate_is_locked_beside_proverb_lock() {
+fn a_listed_crate_is_locked_in_proverb_lock() {
     let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
     f.rust("app/rust", "helpers", "");
     f.accepts(&[]);
@@ -112,29 +112,18 @@ fn a_listed_crate_is_locked_beside_proverb_lock() {
 }
 
 #[test]
-fn locked_forbids_a_change_and_needs_the_file() {
-    let f = Fixture::new("[dependencies]\n");
+fn locked_forbids_a_change() {
+    let f = Fixture::new("[dependencies.rust]\nhelpers = { path = \"rust\" }\n");
     f.rust("app/rust", "helpers", "");
     f.accepts(&[]);
-    assert!(
-        !f.0.path().join(LOCK).exists(),
-        "no Rust crate, so no lock file"
-    );
-    // `Proverb.lock` has the manifest's checksum, so the second lock file has
-    // to be removed for `--locked` to reach it.
-    f.package(
-        "app",
-        "[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
-    );
-    f.accepts(&[]);
-    fs::remove_file(f.0.path().join(LOCK)).unwrap();
-    f.refuses(
-        &["--locked"],
-        "--locked needs an existing Proverb.rust.lock",
-    );
-    f.accepts(&[]);
-    // A change in the Rust crate alone.
     let lock = f.read(LOCK);
+    // As an older Proverb would have left it: the rest is right.
+    let (proverb, _) = lock.split_once("[cargo]").unwrap();
+    f.write(LOCK, proverb);
+    f.refuses(&["--locked"], "Proverb.lock has no Rust crates yet");
+    f.accepts(&[]);
+    assert_eq!(f.read(LOCK), lock);
+    // A change in the Rust crate alone.
     f.rust(
         "app/rust",
         "helpers",
@@ -145,6 +134,10 @@ fn locked_forbids_a_change_and_needs_the_file() {
     assert_eq!(f.read(LOCK), lock);
     f.accepts(&[]);
     assert!(f.read(LOCK).contains("name = \"other\""));
+    // Without Rust crates nothing of Cargo's stays.
+    f.package("app", "");
+    f.accepts(&[]);
+    assert!(!f.read(LOCK).contains("cargo"));
 }
 
 #[test]
@@ -201,7 +194,7 @@ fn packages_share_one_resolution() {
     f.rust("helpers", "helpers", "");
     f.accepts(&[]);
     assert_eq!(f.read(LOCK).matches("name = \"helpers\"").count(), 1);
-    assert!(!f.0.path().join("near/Proverb.rust.lock").exists());
+    assert!(!f.0.path().join("near/Proverb.lock").exists());
 
     f.package(
         "near",
@@ -242,7 +235,7 @@ fn a_workspace_may_define_the_crate() {
         member.contains("features = [\"fast\", \"small\"]"),
         "{member}"
     );
-    assert!(!f.0.path().join("app/inner/Proverb.rust.lock").exists());
+    assert!(!f.0.path().join("app/inner/Proverb.lock").exists());
 }
 
 #[test]

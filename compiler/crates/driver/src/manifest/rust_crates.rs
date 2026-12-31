@@ -5,7 +5,7 @@
 //! every package of the program: the compiler writes a cargo workspace with
 //! one member for each scope and asks for its metadata.
 
-use super::{Workspace, bad, lockfile, table};
+use super::{Workspace, bad, table};
 use crate::pipeline::{Failure, Result};
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,6 @@ use toml::{Table, Value};
 pub const KEY: &str = "rust";
 /// The one version of Rust that this release of Proverb uses.
 pub const VERSION: &str = "1.101.0";
-const LOCK: &str = "Proverb.rust.lock";
 
 /// One entry, with its place in the manifest.
 #[derive(Clone, PartialEq)]
@@ -157,18 +156,20 @@ pub struct Package<'a> {
 }
 
 pub struct Request<'a> {
-    /// The manifest beside which the lock file is.
+    /// The manifest of the program's root.
     pub root: &'a Path,
-    pub state_root: &'a Path,
+    /// The path of `Proverb.lock`, and what it has of Cargo's.
+    pub lock: &'a Path,
+    pub before: Option<&'a Table>,
     pub cache_root: &'a Path,
     pub locked: bool,
     pub offline: bool,
     pub refresh: bool,
 }
 
-/// Let Cargo choose the versions, and keep its lock file. Gives the lock
-/// file's path, or nothing if no package lists a Rust crate.
-pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option<PathBuf>> {
+/// Let Cargo choose the versions. Gives what its lock file holds, which
+/// `Proverb.lock` keeps, or nothing if no package lists a Rust crate.
+pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option<Table>> {
     if packages.iter().all(|package| package.entries.is_empty()) {
         return Ok(None);
     }
@@ -177,18 +178,15 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
     let folder = request.cache_root.join("rust");
     let members = write_workspace(packages, &folder)?;
 
-    let kept = request.state_root.join(LOCK);
-    let before = match fs::read(&kept) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == ErrorKind::NotFound && !request.locked => None,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Err(bad(&kept, format!("--locked needs an existing {LOCK}")));
-        }
-        Err(error) => return Err(Failure::io(&kept, error)),
-    };
+    if request.locked && request.before.is_none() {
+        return Err(bad(
+            request.lock,
+            "Proverb.lock has no Rust crates yet, and --locked forbids a change",
+        ));
+    }
     let working = folder.join("Cargo.lock");
-    match &before {
-        Some(text) if !request.refresh => write(&working, text)?,
+    match request.before {
+        Some(before) if !request.refresh => write(&working, before.to_string().as_bytes())?,
         _ => match fs::remove_file(&working) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 return Err(Failure::io(&working, error));
@@ -229,9 +227,7 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
         let mut failure = bad(
             request.root,
             if request.locked {
-                format!(
-                    "Cargo cannot resolve the Rust crates with this {LOCK}, and --locked forbids a change"
-                )
+                "Cargo cannot resolve the Rust crates with this Proverb.lock, and --locked forbids a change"
             } else {
                 "Cargo cannot resolve the Rust crates of this program".into()
             },
@@ -243,11 +239,11 @@ pub fn resolve(packages: &[Package<'_>], request: &Request<'_>) -> Result<Option
         .map_err(|error| Failure::io(&cargo, format!("unreadable metadata: {error}")))?;
     check(&metadata, &members)?;
 
-    let after = fs::read(&working).map_err(|error| Failure::io(&working, error))?;
-    if before.as_ref() != Some(&after) {
-        lockfile::write_atomic(&kept, &after).map_err(|error| Failure::io(&kept, error))?;
-    }
-    Ok(Some(kept))
+    let after = fs::read_to_string(&working).map_err(|error| Failure::io(&working, error))?;
+    let after = after
+        .parse()
+        .map_err(|error| Failure::io(&working, format!("unreadable lock file: {error}")))?;
+    Ok(Some(after))
 }
 
 /// The folder of Proverb's own Rust, and the platform that it runs on.

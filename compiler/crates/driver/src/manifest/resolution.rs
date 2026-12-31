@@ -346,14 +346,6 @@ impl Resolution {
         let mut graph = Closure::new(&roots, root_packages, &options, workspace_path, lock_root);
         let chosen = graph.solve(&entry, &lock, &mut sources, &patches)?;
         let packages = graph.lock_packages(&chosen)?;
-        let lock_update = lock.update(packages, options.locked)?;
-        if publish {
-            if let Some(edit) = edit {
-                edit.commit(&lock, lock_update.as_deref())?;
-            } else {
-                lock.publish(lock_update.as_deref())?;
-            }
-        }
         let listed: Vec<_> = graph
             .packages
             .iter()
@@ -364,20 +356,28 @@ impl Resolution {
                 entries: &metadata.rust,
             })
             .collect();
-        let rust_lock = rust_crates::resolve(
+        let cargo = rust_crates::resolve(
             &listed,
             &rust_crates::Request {
                 root: root_manifest,
-                state_root: &state_root,
+                before: lock.cargo.as_ref(),
+                lock: &lock.path,
                 cache_root: &cache_root,
                 locked: options.locked,
                 offline: options.offline,
                 refresh: options.refresh_sources,
             },
         )?;
+        let lock_update = lock.update(packages, cargo, options.locked)?;
+        if publish {
+            if let Some(edit) = edit {
+                edit.commit(&lock, lock_update.as_deref())?;
+            } else {
+                lock.publish(lock_update.as_deref())?;
+            }
+        }
         patches.report_unused(chosen.values().filter_map(|source| source.patch.as_ref()));
         let mut inputs = BTreeSet::from([lock.path.clone()]);
-        inputs.extend(rust_lock);
         inputs.extend(workspace_path.map(Path::to_path_buf));
         inputs.extend(toolchain.as_ref().map(|pin| pin.path.clone()));
         let mut members = BTreeMap::new();
