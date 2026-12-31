@@ -15,9 +15,9 @@ witness third_break_split_unused from fixture% "finish/third/break_split_unused.
 witness third_code_after_dead_bad from fixture% "finish/third/code_after_dead_bad.prvb"
     expect (some (.reject "ops.reachable"))
 witness third_field_in_arm from fixture% "finish/third/field_in_arm.prvb"
-    expect (some (.gap "partial arrival"))
+    expect none
 witness third_field_then_read from fixture% "finish/third/field_then_read.prvb"
-    expect (some (.gap "unavailable projection"))
+    expect (some (.reject "values.open.close"))
 witness third_if_then_loop from fixture% "finish/third/if_then_loop.prvb"
     expect none
 witness third_if_then_loop_use from fixture% "finish/third/if_then_loop_use.prvb"
@@ -73,7 +73,7 @@ witness third_swap_no_apart_loop from fixture% "finish/third/swap_no_apart_loop.
 witness third_swap_then_break from fixture% "finish/third/swap_then_break.prvb"
     expect none
 witness third_two_field_move from fixture% "finish/third/two_field_move.prvb"
-    expect (some (.gap "partial record"))
+    expect none
 witness third_two_field_rest from fixture% "finish/third/two_field_rest.prvb"
-    expect (some (.gap "partial record"))
+    expect none
 end Reference.Shared.Sample

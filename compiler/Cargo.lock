@@ -930,6 +930,7 @@ name = "proverb-codegen"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "libc",
  "proverb-core",
  "proverb-erase",
  "proverb-target",
@@ -1684,6 +1685,7 @@ dependencies = [
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "mimalloc",
  "proverb-backend-c",
  "proverb-backend-cranelift",

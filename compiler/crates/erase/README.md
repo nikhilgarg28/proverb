@@ -132,10 +132,48 @@ an opened type again forwards the same addresses. A payload projection is
 a place, so borrowing it keeps the original storage. Only the payload
 needs cleanup. Logical trait values contribute no runtime fields.
 
-This path covers concrete payload types with argument-free bounds.
-Payload types that still name a hidden parameter, parameterized bounds
-and general calls at opened type arguments need further lowering. The
-checked Core fixtures exercise a subset of the source language.
+An opened witness can supply a generic helper's record and member
+tables through the shared ABI. A struct with a type tag absent from
+all its fields can be stored with the tag erased. If that struct has a
+custom drop, the package cleanup loads the
+original records and passes the payload address to the shared destructor.
+When a pattern moves the payload out, the destructor receives the
+records already loaded by that opening. The original package no longer
+owns the payload. A tuple drops its fields in declaration order. Each
+dependent destructor receives the records from the same opening, and
+closed fields use their ordinary cleanup.
+Construction rebuilds the struct and enclosing tuples field by field
+because the concrete and erased instances have distinct IR identities.
+An array inside the payload uses the same conversion per element in a
+loop, so the size of the generated code is independent of its length.
+Cleanup visits the array in index order and passes each element's
+address to its destructor with the records of the opening.
+When a package is itself a generic argument, for example in a vector,
+the hidden tag comes from each element. The compiler keeps concrete
+implementation choices in the instance key without looking up a
+concrete type for that tag.
+
+A pointer to a hidden type travels as a byte pointer, since each hidden
+type is sized. The package retains the record and member tables of the
+pointee. The cast preserves the address and grants no access to memory.
+This also works for a struct whose parameters occur only behind direct
+pointers or in Phantom and logical fields. For example, a boxed witness
+keeps its cell claim during checking. Only the pointer survives erasure.
+The shared helper consumes the box with the original witness record,
+so it can read and free cells of different sizes. An inline field of
+the hidden type still has no common layout.
+
+A specialized caller can pass the whole opened tuple to a generic
+function. Its frame holds the compound record, including the records
+and member tables of the fields. Build it at the call site because
+the opening can select different witnesses on each visit. A returned
+tuple uses the caller's fixed layout. A package that can outlive the
+call still requires static or forwarded records.
+
+A whole array passed through a generic function carries one element
+record. Its length selects the shared cleanup loop. Each iteration
+uses the size and destructor in the element record, so a zero-sized
+element still gets its own drop. This path requires argument-free bounds.
 
 ### Live edits
 

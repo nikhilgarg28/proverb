@@ -1,0 +1,28 @@
+//~ exit 42
+// The block supplies a real pointer. Neither packaging nor opening it
+// grants permission to read through it.
+use std::mem::{MemBlock, Ptr};
+
+trait Decode {
+    fn decode(p: Ptr<Self>) -> u32;
+}
+
+struct Tag {}
+impl Decode for Tag {
+    fn decode(_p: Ptr<Tag>) -> u32 { 42 }
+}
+
+fn at(p: Ptr<Tag>) -> Some<|S: Decode| -> Ptr<S>> { p }
+
+fn boxed(p: Ptr<Tag>) -> Any<|S: Decode| -> Ptr<S>> {
+    Any(at(p))
+}
+
+fn main() -> u32 {
+    let mut room = MemBlock<64, 16>::new();
+    using <_a> &mut room as p {
+        let m = boxed(p.cast());
+        let Any::<S>(q) = m;
+        S::decode(q)
+    }
+}
