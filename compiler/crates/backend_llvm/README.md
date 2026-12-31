@@ -8,7 +8,8 @@ is installed, else `libLLVM-19.so` (`libllvm19` on Debian/Ubuntu). On macOS it
 looks for Homebrew's `llvm@23`, `llvm` and `llvm@19`.
 `PROVERB_LLVM_LIBRARY` can select an absolute path instead. A Rust toolchain
 ships LLVM 23 in its sysroot, as `lib/libLLVM.so.23.*` on Linux and
-`lib/libLLVM.dylib` on macOS.
+`lib/libLLVM.dylib` on macOS. What cargo runs on macOS, such as this
+repository's tests, finds that one by itself if Homebrew has none.
 Other backends and `check` do not load LLVM. The version is checked before
 initializing the target. Rust builds need neither LLVM development headers
 nor `llvm-config`; the small C API boundary is isolated in `src/llvm.rs`.
@@ -115,8 +116,9 @@ entry and the named exports reach. Development lowers every function.
 Text lowering runs in parallel per function with deterministic assembly order.
 A single LLVM module permits optimization across private functions. Each
 emission owns a separate context and target machine; only API pointers and
-once-only target registration are shared. LLVM verifies the input module,
-each optimization pass and the resulting module before object generation.
+once-only target registration are shared. LLVM verifies the input module and
+the resulting module before object generation, and each optimization pass
+only in compilers built with debug assertions.
 `Output` reports lowering, LLVM setup/verification, optimization and machine
 code/object emission separately. `--emit llvm-ir` retains the verified module
 after the selected optimization pipeline; like `--emit clif`, this still runs

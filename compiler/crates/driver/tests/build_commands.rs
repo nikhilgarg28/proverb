@@ -7481,6 +7481,43 @@ fn chapter13_linear_uses_the_library_power_at_a_numeral() {
 }
 
 #[test]
+fn chapter13_logical_parameter_equality_is_reflexive() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn f<T: Logical>(a: &T) -> @(snap!(a) === snap!(a)) { _ }",
+    );
+    success(w.run(&["check", "main.prvb"]));
+}
+
+#[test]
+fn chapter13_logical_parameter_captures_agree_in_proofs() {
+    let w = Workspace::new();
+    let args = ["check", "main.prvb"];
+    w.write(
+        "main.prvb",
+        "fn captures<T: Logical>(a: &T) -> @(snap!(a) === model!(a)) {
+            prove!(snap!(a) === a);
+            _
+        }
+        fn field<T: Logical>(pair: &(T, T)) -> @(snap!(pair.0) === snap!(pair.0)) { _ }
+        fn value<T: Logical>(a: T) -> @(snap!(a) === a) { _ }",
+    );
+    success(w.run(&args));
+
+    w.write(
+        "main.prvb",
+        "fn distinct<T: Logical>(a: &T, b: &T) -> @(snap!(a) === snap!(b)) { _ }",
+    );
+    let out = w.run(&args);
+    assert!(
+        !out.status.success() && text(&out).contains("P0312"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn chapter13_generic_length_proofs_distinguish_const_binders() {
     let w = Workspace::new();
     let args = ["check", "main.prvb"];
@@ -9204,6 +9241,99 @@ fn a_test_may_wait_for_a_thread_that_it_started() {
     success(w.run(&["test"]));
 }
 
+/// A thread that waits sleeps until it is woken. A wait may also return at
+/// once, so with a wrong system call programs still end well, but each waiting
+/// thread keeps a core busy.
+#[test]
+fn a_waiting_thread_uses_no_core() {
+    let w = Workspace::new();
+    w.write(
+        "c.h",
+        "#include <stdint.h>\nint32_t usleep(uint32_t microseconds);\nuint64_t clock(void);\n",
+    );
+    w.write(
+        "main.prvb",
+        r#"
+use std::alloc::Malloc;
+use std::sync::{Acquire, Arc, Atomic, Release};
+use std::task::{wait_until_woken, wake_all, wake_one};
+use std::thread::{Current, Job, ThreadId, spawn};
+
+import c "c.h" {
+    trusted "lets this thread sleep" fn usleep(microseconds: u32) -> i32;
+    trusted "the microseconds that this process has run on any core" fn clock() -> u64;
+}
+
+#[derive(!Discard)]
+struct Sleeper { gate: Arc<Atomic<u32>>, deadlock: Deadlock }
+
+impl Job for Sleeper {
+    type Output = Arc<Atomic<u32>>;
+    fn run<t: ThreadId>(self) -> Arc<Atomic<u32>> needs(&Current<t>, &mut Suspend) {
+        let Sleeper { gate, deadlock } = self;
+        let _right = &deadlock;
+        while gate.get().load(Acquire {}) == 0 { wait_until_woken(&gate.get(), 0); }
+        gate
+    }
+}
+
+fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
+    match gate.into_inner() {
+        Some(n) => { let _ = n.into_inner(); }
+        None => {}
+    }
+}
+
+// The time that the process ran while a thread waited for half a second.
+fn waited(all: bool, deadlock: Deadlock) -> u64 needs(&Abort, &Heap, &Spawn, m: &mut Malloc, &mut Suspend) {
+    match Atomic::new(0u32) {
+        Err(_n) => std::ops::abort(),
+        Ok(n) => match Arc::new(n) {
+            Err(_n) => std::ops::abort(),
+            Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
+                Err(_job) => std::ops::abort(),
+                Ok(thread) => {
+                    let before = clock();
+                    let _ = usleep(500000);
+                    let ran = clock().wrapping_sub(before);
+                    gate.get().store(1, Release {});
+                    if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
+                    end(thread.join());
+                    end(gate);
+                    ran
+                }
+            }
+        }
+    }
+}
+fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
+    let mut _m = Malloc {};
+    if waited(true, deadlock.duplicate()) > 20000 { return 1; }
+    if waited(false, deadlock) > 20000 { return 2; }
+    42
+}
+"#,
+    );
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let run = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                run.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&run)
+            );
+        }
+    }
+}
+
 #[test]
 fn chapter13_live_eager_requests_check_edits_and_recover() {
     exercise_live_requests(false, true);
@@ -9914,6 +10044,99 @@ fn chapter13_live_exports_track_alternating_edits_in_one_file() {
         drop(request);
         assert_eq!(child.wait().unwrap().code(), Some(1));
     }
+}
+
+#[test]
+fn chapter13_live_some_recovers_after_cycle() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    for body in ["h4()", "5u32", "6u32"] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Show {{ fn show(&self) -> u32; }}
+             impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
+             fn h0() -> Some<|S: Show| -> S> {{ let x: Some<|S: Show| -> S> = h1(); x }}
+             fn h1() -> Some<|S: Show| -> S> {{ 1u32 }}
+             fn h4() -> Some<|S: Show| -> S> {{ {body} }}
+             #[test] fn report() -> Result<(),u32> {{ Err(h0().show()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if body == "h4()" {
+            assert!(
+                format!("{events:?}{done:?}").contains("P0298"),
+                "{events:?} {done:?}"
+            );
+        } else {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e["event"] == "finished" && e["code"] == 1),
+                "{events:?}"
+            );
+        }
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
+
+#[test]
+fn chapter13_live_some_result_changes_the_callers_dispatch() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"opaque\"\n");
+    let mut command = w.command(&["test", "--session", "--timings", "report"]);
+    command.env("PROVERB_KV_DIR", w.0.join("db"));
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    // Re-hide through a second declaration. The unchanged caller must
+    // see the new representation. Unrelated edits must stay sparse too.
+    let padding: String = (0..128)
+        .map(|i| format!("fn pad{i}() -> u32 {{ 0 }}\n"))
+        .collect();
+    for (ty, other, literal, expected) in [
+        ("u32", "u32", 0, 32),
+        ("u32", "u32", 1, 32),
+        ("u32", "u64", 1, 32),
+        ("u64", "u64", 1, 64),
+        ("u32", "u64", 1, 32),
+    ] {
+        w.write(
+            "src/lib.prvb",
+            format!(
+                "trait Read {{ fn read(&self) -> u32; }}
+                 impl Read for u32 {{ fn read(&self) -> u32 {{ 32 }} }}
+                 impl Read for u64 {{ fn read(&self) -> u32 {{ 64 }} }}
+                 fn hidden() -> Some<|S: Read| -> S> {{ 1{ty} }}
+                 fn forward() -> Some<|S: Read| -> S> {{ hidden() }}
+                 fn pick() -> u32 {{ forward().read() }}
+                 fn other() -> {other} {{ {literal} }}
+                 {padding}
+                 #[test] fn report() -> Result<(),u32> {{ Err(pick()) }}"
+            ),
+        );
+        let (events, done) = request();
+        if literal != 0 {
+            let stages = done["stages"].as_array().unwrap();
+            let mut seen = 0;
+            for stage in stages.iter().filter(|s| s["stage"] == "resident-bodies") {
+                assert_eq!(stage["sparse"], true, "{stage}");
+                assert!(stage["visited"].as_u64().unwrap() < 10, "{stage}");
+                seen += 1;
+            }
+            // Without --verify-incremental the live driver checks only the test target.
+            assert_eq!(seen, 1);
+        }
+        let reports: Vec<_> = events.iter().filter(|e| e["event"] == "finished").collect();
+        assert_eq!(reports.len(), 1, "{events:?}");
+        assert_eq!(reports[0]["code"], expected, "{ty}");
+    }
+    drop(request);
+    assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
 #[test]

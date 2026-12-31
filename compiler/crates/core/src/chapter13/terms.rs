@@ -635,7 +635,8 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
         } => {
             let sh = intern_shape(s, sh)?;
             let (t, r) = (intern(s, t)?, intern(s, r)?);
-            let mut items = vec![TmId(s.sort(fits(*u)?)), r];
+            let u = u.intern(s)?;
+            let mut items = vec![TmId(s.sort(u)), r];
             for a in arms {
                 items.push(intern(s, a)?);
             }
@@ -644,7 +645,7 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
                 s: sh,
                 t,
                 r,
-                u: *u,
+                u,
                 arms: Tms { list, skip: 2 },
             })
         }
@@ -784,7 +785,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             s: Arc::new(unfold_shape(s, sh)),
             t: bx(t),
             r: bx(r),
-            u,
+            u: crate::proof_kernel::Level::read(s, u),
             arms: all(arms),
         },
         View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
@@ -1536,14 +1537,14 @@ pub fn as_ids() -> bool {
 }
 
 /// The default universe of a case analysis's family: `Sort 1`, types.
-pub fn sort_one() -> u32 {
-    1
+pub fn sort_one() -> crate::proof_kernel::Level {
+    1.into()
 }
 
 /// Whether a case analysis's universe may be left out when written: it is
 /// the default, as [`omit_false`].
-pub fn omit_one(u: &u32) -> bool {
-    *u == 1 && !as_ids()
+pub fn omit_one(u: &crate::proof_kernel::Level) -> bool {
+    *u == 1.into() && !as_ids()
 }
 
 /// Whether a `false` field may be left out when written: only in the
