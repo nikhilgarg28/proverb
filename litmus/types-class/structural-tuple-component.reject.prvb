@@ -1,0 +1,11 @@
+//~ question: Is a tuple `Structural` when one component isn't?
+//~ spec: types.class.structural
+//~ rfc: 0052
+
+struct Plain { x: u32 }
+
+fn same<T: Structural>(a: &T, b: &T) -> bool { a == b }
+
+fn check(a: &(u32, Plain), b: &(u32, Plain)) -> bool {
+    same(&a, &b) //~ ERROR
+}

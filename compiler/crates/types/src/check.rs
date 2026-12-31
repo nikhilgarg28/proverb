@@ -14743,6 +14743,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some((id, l, view)) => (Kind::Adt(id, l), Some(view)),
             None => (self.kind(bty), None),
         };
+        // a tuple's snapshot is that of its components
+        // (`types.logical.snapshot`)
+        let snapshot = match bkind {
+            Kind::Std(Std::Snap, l) => {
+                let of = self.shallow(self.tys.at(l, 0));
+                match self.tys.kind(of) {
+                    Kind::Tuple(l) => Some(l),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let bkind = snapshot.map_or(bkind, Kind::Tuple);
         match bkind {
             Kind::Adt(id, l) => {
                 let adt = &self.cx.sigs.adts[&id];
@@ -14845,6 +14858,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Kind::Tuple(l) => {
                 let parts = self.tys.list(l).to_vec();
                 match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                    Some(&t) if snapshot.is_some() => {
+                        match Self::mentions(&self.tys, t, Named::Component) {
+                            // not supported yet
+                            true => self.unknown(),
+                            false => self.snap(t),
+                        }
+                    }
                     // a component an earlier one's value is written in
                     // (`types.tuple.dependent`): that component of this
                     // value

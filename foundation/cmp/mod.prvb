@@ -69,8 +69,7 @@ impl Structural for char {
     }
 }
 
-// Tuples with components wait for logical code that reads a tuple's
-// snapshot (`types.class.structural`).
+// Tuples with components are in `logical/tuple.prvb`, generated.
 impl Structural for () {
     logic fn identical(
         a: Snap<Self>,

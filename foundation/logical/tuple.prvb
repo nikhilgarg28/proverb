@@ -3,7 +3,7 @@
 // Logical equivalence and equality for `()` and for tuples of 1 to 12
 // components (`gen.std.tuple-impl`, RFC 0064): componentwise.
 
-use foundation::cmp::{PartialEq, Eq};
+use foundation::cmp::{PartialEq, Eq, Structural};
 use foundation::logical;
 use foundation::logical::{DecidableEq, ModelOf, PartialEquiv};
 use foundation::proof::Goal;
@@ -147,6 +147,28 @@ impl<A0: ?Discard + ?Send + PartialEq> PartialEq for (A0,) {
 
 impl<A0: ?Discard + ?Send + Eq> Eq for (A0,) {}
 
+impl<A0: ?Discard + ?Send + Structural> Structural for (A0,) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h_open;
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let g: @((a.0,) === (b.0,)) = _;
+        g
+    }
+}
+
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
     A1: ?Discard + ?Send + logical::PartialEquiv,
@@ -255,6 +277,34 @@ impl<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq> Partial
 }
 
 impl<A0: ?Discard + ?Send + Eq, A1: ?Discard + ?Send + Eq> Eq for (A0, A1) {}
+
+impl<A0: ?Discard + ?Send + Structural, A1: ?Discard + ?Send + Structural> Structural for (A0, A1) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) = h_open;
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let g: @((a.0, a.1) === (b.0, b.1)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -392,6 +442,46 @@ impl<A0: ?Discard + ?Send + Eq, A1: ?Discard + ?Send + Eq, A2: ?Discard + ?Send 
     A1,
     A2,
 ) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) = h_open;
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let g: @((a.0, a.1, a.2) === (b.0, b.1, b.2)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -551,6 +641,56 @@ impl<
     A2: ?Discard + ?Send + Eq,
     A3: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) = h_open;
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let g: @((a.0, a.1, a.2, a.3) === (b.0, b.1, b.2, b.3)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -745,6 +885,67 @@ impl<
     A3: ?Discard + ?Send + Eq,
     A4: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) = h_open;
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let g: @((a.0, a.1, a.2, a.3, a.4) === (b.0, b.1, b.2, b.3, b.4)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -1004,6 +1205,79 @@ impl<
     A4: ?Discard + ?Send + Eq,
     A5: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) = h_open;
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let g: @((a.0, a.1, a.2, a.3, a.4, a.5) === (b.0, b.1, b.2, b.3, b.4, b.5)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -1324,6 +1598,92 @@ impl<
     A5: ?Discard + ?Send + Eq,
     A6: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) = h_open;
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let g: @((a.0, a.1, a.2, a.3, a.4, a.5, a.6) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6)) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -1712,6 +2072,108 @@ impl<
     A6: ?Discard + ?Send + Eq,
     A7: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+    A7: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6, A7) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h8: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+        ) = h_open;
+        let h_7: @(<A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)) = last(h8);
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) =
+            init(h8);
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let e7: @(a.7 === b.7) = A7::identical(a.7, b.7, h_7);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7) === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7)
+        ) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -2194,6 +2656,124 @@ impl<
     A7: ?Discard + ?Send + Eq,
     A8: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+    A7: ?Discard + ?Send + Structural,
+    A8: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6, A7, A8) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h9: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+        ) = h_open;
+        let h_8: @(<A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)) = last(h9);
+        let h8: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+        ) =
+            init(h9);
+        let h_7: @(<A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)) = last(h8);
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) =
+            init(h8);
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let e7: @(a.7 === b.7) = A7::identical(a.7, b.7, h_7);
+        let e8: @(a.8 === b.8) = A8::identical(a.8, b.8, h_8);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8)
+        ) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -2758,6 +3338,140 @@ impl<
     A8: ?Discard + ?Send + Eq,
     A9: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+    A7: ?Discard + ?Send + Structural,
+    A8: ?Discard + ?Send + Structural,
+    A9: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h10: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+        ) = h_open;
+        let h_9: @(<A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)) = last(h10);
+        let h9: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+        ) =
+            init(h10);
+        let h_8: @(<A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)) = last(h9);
+        let h8: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+        ) =
+            init(h9);
+        let h_7: @(<A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)) = last(h8);
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) =
+            init(h8);
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let e7: @(a.7 === b.7) = A7::identical(a.7, b.7, h_7);
+        let e8: @(a.8 === b.8) = A8::identical(a.8, b.8, h_8);
+        let e9: @(a.9 === b.9) = A9::identical(a.9, b.9, h_9);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9)
+        ) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -3411,6 +4125,157 @@ impl<
     A9: ?Discard + ?Send + Eq,
     A10: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+    A7: ?Discard + ?Send + Structural,
+    A8: ?Discard + ?Send + Structural,
+    A9: ?Discard + ?Send + Structural,
+    A10: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h11: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+                && <A10 as Model>::model(a.10) == <A10 as Model>::model(b.10)
+        ) = h_open;
+        let h_10: @(<A10 as Model>::model(a.10) == <A10 as Model>::model(b.10)) = last(h11);
+        let h10: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+        ) =
+            init(h11);
+        let h_9: @(<A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)) = last(h10);
+        let h9: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+        ) =
+            init(h10);
+        let h_8: @(<A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)) = last(h9);
+        let h8: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+        ) =
+            init(h9);
+        let h_7: @(<A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)) = last(h8);
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) =
+            init(h8);
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let e7: @(a.7 === b.7) = A7::identical(a.7, b.7, h_7);
+        let e8: @(a.8 === b.8) = A8::identical(a.8, b.8, h_8);
+        let e9: @(a.9 === b.9) = A9::identical(a.9, b.9, h_9);
+        let e10: @(a.10 === b.10) = A10::identical(a.10, b.10, h_10);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10)
+        ) = _;
+        g
+    }
+}
 
 impl<
     A0: ?Discard + ?Send + logical::PartialEquiv,
@@ -4160,6 +5025,175 @@ impl<
     A10: ?Discard + ?Send + Eq,
     A11: ?Discard + ?Send + Eq,
 > Eq for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {}
+
+impl<
+    A0: ?Discard + ?Send + Structural,
+    A1: ?Discard + ?Send + Structural,
+    A2: ?Discard + ?Send + Structural,
+    A3: ?Discard + ?Send + Structural,
+    A4: ?Discard + ?Send + Structural,
+    A5: ?Discard + ?Send + Structural,
+    A6: ?Discard + ?Send + Structural,
+    A7: ?Discard + ?Send + Structural,
+    A8: ?Discard + ?Send + Structural,
+    A9: ?Discard + ?Send + Structural,
+    A10: ?Discard + ?Send + Structural,
+    A11: ?Discard + ?Send + Structural,
+> Structural for (A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11) {
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
+    ) -> @(a === b) {
+        let h_open: @(
+            unfold!(
+                <ModelOf<Self> as logical::PartialEquiv>::equiv(
+                    <Self as Model>::model(a),
+                    <Self as Model>::model(b),
+                )
+            )
+        ) = h;
+        let h12: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+                && <A10 as Model>::model(a.10) == <A10 as Model>::model(b.10)
+                && <A11 as Model>::model(a.11) == <A11 as Model>::model(b.11)
+        ) = h_open;
+        let h_11: @(<A11 as Model>::model(a.11) == <A11 as Model>::model(b.11)) = last(h12);
+        let h11: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+                && <A10 as Model>::model(a.10) == <A10 as Model>::model(b.10)
+        ) =
+            init(h12);
+        let h_10: @(<A10 as Model>::model(a.10) == <A10 as Model>::model(b.10)) = last(h11);
+        let h10: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+                && <A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)
+        ) =
+            init(h11);
+        let h_9: @(<A9 as Model>::model(a.9) == <A9 as Model>::model(b.9)) = last(h10);
+        let h9: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+                && <A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)
+        ) =
+            init(h10);
+        let h_8: @(<A8 as Model>::model(a.8) == <A8 as Model>::model(b.8)) = last(h9);
+        let h8: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+                && <A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)
+        ) =
+            init(h9);
+        let h_7: @(<A7 as Model>::model(a.7) == <A7 as Model>::model(b.7)) = last(h8);
+        let h7: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+                && <A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)
+        ) =
+            init(h8);
+        let h_6: @(<A6 as Model>::model(a.6) == <A6 as Model>::model(b.6)) = last(h7);
+        let h6: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+                && <A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)
+        ) =
+            init(h7);
+        let h_5: @(<A5 as Model>::model(a.5) == <A5 as Model>::model(b.5)) = last(h6);
+        let h5: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+                && <A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)
+        ) =
+            init(h6);
+        let h_4: @(<A4 as Model>::model(a.4) == <A4 as Model>::model(b.4)) = last(h5);
+        let h4: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+                && <A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)
+        ) =
+            init(h5);
+        let h_3: @(<A3 as Model>::model(a.3) == <A3 as Model>::model(b.3)) = last(h4);
+        let h3: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+                && <A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)
+        ) =
+            init(h4);
+        let h_2: @(<A2 as Model>::model(a.2) == <A2 as Model>::model(b.2)) = last(h3);
+        let h2: @(
+            <A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)
+                && <A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)
+        ) =
+            init(h3);
+        let h_1: @(<A1 as Model>::model(a.1) == <A1 as Model>::model(b.1)) = last(h2);
+        let h1: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = init(h2);
+        let h_0: @(<A0 as Model>::model(a.0) == <A0 as Model>::model(b.0)) = h1;
+        let e0: @(a.0 === b.0) = A0::identical(a.0, b.0, h_0);
+        let e1: @(a.1 === b.1) = A1::identical(a.1, b.1, h_1);
+        let e2: @(a.2 === b.2) = A2::identical(a.2, b.2, h_2);
+        let e3: @(a.3 === b.3) = A3::identical(a.3, b.3, h_3);
+        let e4: @(a.4 === b.4) = A4::identical(a.4, b.4, h_4);
+        let e5: @(a.5 === b.5) = A5::identical(a.5, b.5, h_5);
+        let e6: @(a.6 === b.6) = A6::identical(a.6, b.6, h_6);
+        let e7: @(a.7 === b.7) = A7::identical(a.7, b.7, h_7);
+        let e8: @(a.8 === b.8) = A8::identical(a.8, b.8, h_8);
+        let e9: @(a.9 === b.9) = A9::identical(a.9, b.9, h_9);
+        let e10: @(a.10 === b.10) = A10::identical(a.10, b.10, h_10);
+        let e11: @(a.11 === b.11) = A11::identical(a.11, b.11, h_11);
+        let g: @(
+            (a.0, a.1, a.2, a.3, a.4, a.5, a.6, a.7, a.8, a.9, a.10, a.11)
+                === (b.0, b.1, b.2, b.3, b.4, b.5, b.6, b.7, b.8, b.9, b.10, b.11)
+        ) = _;
+        g
+    }
+}
 
 // Equality of a longer tuple: the first difference decides, and after an
 // equal prefix the last component does.
