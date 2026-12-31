@@ -2737,6 +2737,7 @@ fn a_gives_proof_at_return_is_found_in_scope() {
         after: None,
     }];
     f.gives = vec![t::Give {
+        mode: t::Mode::Val,
         local: r,
         ty: r_ty,
         at_release: false,
@@ -2791,6 +2792,7 @@ fn a_named_part_of_the_result_is_its_component() {
         after: None,
     }];
     f.gives = vec![t::Give {
+        mode: t::Mode::Val,
         local: r,
         ty: r_ty,
         at_release: false,

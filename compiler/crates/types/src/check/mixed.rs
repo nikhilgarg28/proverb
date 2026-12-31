@@ -146,7 +146,7 @@ impl<'r> Fcx<'_, 'r> {
     }
 
     /// The function the checked call `e` calls, if it is known.
-    fn selected(&self, e: Node<'r>) -> Option<&'r FnSig> {
+    pub(super) fn selected(&self, e: Node<'r>) -> Option<&'r FnSig> {
         let (_, f, _) = self.calls.iter().rev().find(|c| c.0 == e.index())?;
         Some(&self.cx.sigs.fns[f.0 as usize])
     }

@@ -442,6 +442,7 @@ structure FnSig where
   /-- the mode of each component of a result that is a tuple of places
   (`fn.accessor.one`); empty for any other result -/
   retPlaces : List Mode := []
+  giveModes : Array Mode := #[]
   logic : Bool
   /-- `open logic fn` (`logic.fn.open`): proof search sees its body -/
   isOpen : Bool := false
@@ -458,6 +459,12 @@ structure FnSig where
   /-- what the bounds' bindings fix, `T: Tr<N = U>` -/
   equalities : Array Equality := #[]
   deriving Inhabited
+
+def FnSig.hasBorrowedGives (s : FnSig) : Bool :=
+  s.giveModes.any (· != .val)
+
+def FnSig.accessor (s : FnSig) : Bool :=
+  s.retMode != .val || s.hasBorrowedGives
 
 /-- A constant declared in an implementation of a type (`const.assoc`). -/
 structure InherentConst where
@@ -2145,8 +2152,12 @@ def collectFn (w : World) (fi : Nat) (n : Nat) (outer : Array Generic) (owner : 
             places (parts.map (modeTy w sc ·))
           else let (m, ty) := modeTy w sc t; (m, ty, [])
         | none => (.val, unit, [])
+  let giveModes := ((f.child n "Gives").map f.nodes).getD #[] |>.filterMap fun entry =>
+    if f.kind entry != "ContractItem" then none
+    else some (if let some ty := (f.nodes entry).find? (fun c => isType (f.kind c)) then
+      (modeTy w sc ty).1 else .val)
   let name := (f.child n "Ident").map f.text |>.getD ""
-  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces,
+  return { vis := visibility f n, visFile := fi, name, file := fi, node := n, generics := gens, receiver, writtenReceiver, params, ret, retMode, retPlaces, giveModes,
            logic := f.has n "Logic", isOpen := f.has n "OpenMark", owner, traitContext,
            -- Closure lowering can put a where bound on an associated
            -- output. A binder's boundNodes alone cannot represent it.

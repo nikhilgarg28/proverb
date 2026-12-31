@@ -487,6 +487,15 @@ impl FnSig {
         self.ret_places.contains(&Mode::Val)
     }
 
+    pub(crate) fn has_borrowed_gives(&self) -> bool {
+        self.permission_outputs()
+            .any(|(_, entry)| entry.mode != Mode::Val)
+    }
+
+    pub(crate) fn accessor(&self) -> bool {
+        self.ret_mode != Mode::Val || self.has_borrowed_gives()
+    }
+
     /// The non-proof entries in `gives`, with their slot in the
     /// instantiated contract. Entry.position includes preceding proofs.
     pub(crate) fn permission_outputs(&self) -> impl Iterator<Item = (usize, &RecordEntry)> {

@@ -2550,7 +2550,7 @@ impl Env {
     /// callers.
     fn declare(&mut self, d: &t::TypedDecl, f: &t::FnDecl) {
         let path = d.path_of(d.path);
-        if f.ret_mode != t::Mode::Val {
+        if f.accessor() {
             self.accessors.insert(path.to_string());
             if projection::element(f) {
                 self.element_projections.insert(path.to_string());
@@ -2561,7 +2561,7 @@ impl Env {
             self.gives.insert(
                 path.to_string(),
                 GiveCounts {
-                    immediate: f.gives.len() - release,
+                    immediate: f.gives.iter().filter(|g| g.mode.is_val()).count() - release,
                     release,
                     results: f.logical_results.len(),
                     only_results: only_logical(d, f),
@@ -2764,15 +2764,15 @@ fn described(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
 /// Whether a function yields places as parts of its result
 /// (`fn.accessor.mixed`).
 fn parted_result(f: &t::FnDecl) -> bool {
-    f.ret_mode != t::Mode::Val && !f.ret_places.is_empty()
+    !f.ret_places.is_empty() || f.has_borrowed_gives()
 }
 
 fn whole_result(f: &t::FnDecl) -> bool {
-    f.ret_mode == t::Mode::Val && !f.logical_results.is_empty()
+    !f.accessor() && !f.logical_results.is_empty()
 }
 
 fn dependent_result(d: &t::TypedDecl, f: &t::FnDecl) -> bool {
-    f.ret_mode == t::Mode::Val && (result_has_proof(d, f.ret) || has_any_index(d, f.ret))
+    !f.accessor() && (result_has_proof(d, f.ret) || has_any_index(d, f.ret))
 }
 
 /// The names of a function's generic logical parameters.
@@ -9480,13 +9480,13 @@ impl Types<'_> {
         // runtime component by its source name, at its projected type.
         let split = self.split_result(f);
         let returned = split.map(|layout| ("$returned".to_string(), layout.output));
-        if !value_gives.is_empty() && (split.is_some() || f.ret_mode != t::Mode::Val) {
+        if !value_gives.is_empty() && (split.is_some() || f.accessor()) {
             return unsupported(node, "a value in `gives` beside a checked result");
         }
         for (name, ty) in f
             .gives
             .iter()
-            .filter(|g| !self.value_entry(g.ty))
+            .filter(|g| g.mode.is_val() && !self.value_entry(g.ty))
             .map(|g| (names[g.local.0 as usize].clone(), g.ty))
             .chain(returned)
             .chain(of_kind(mixed::Part::Proof).map(|x| {
@@ -9512,6 +9512,29 @@ impl Types<'_> {
             // an accessor yields its result place in the result's mode
             // (`core.check.accessor-def`)
             ret: match f.ret_mode {
+                _ if f.has_borrowed_gives() => {
+                    let mut components = Vec::new();
+                    let mut owned = Vec::new();
+                    for ((m, ty), part) in self.accessor_slots(f).into_iter().zip(&parts) {
+                        match part {
+                            mixed::Part::Place => {
+                                components.push((m == t::Mode::Mut, self.ty(st, node, ty)?))
+                            }
+                            mixed::Part::Owned => {
+                                owned.push(self.ty_in(st, node, ty, Some(&mut in_sig))?)
+                            }
+                            _ => {}
+                        }
+                    }
+                    c::FnResult::Places {
+                        components,
+                        value: match owned.len() {
+                            0 => None,
+                            1 => owned.pop(),
+                            _ => Some(c::Ty::tuple(owned)),
+                        },
+                    }
+                }
                 t::Mode::Val if !value_gives.is_empty() => {
                     let mut elems = vec![self.ty(st, node, f.ret)?];
                     for g in &value_gives {
@@ -11519,6 +11542,21 @@ fn moved_from_yielded(node: t::NodeId, file: u32) -> Unsupported {
     }
 }
 
+fn local_accessor_result(node: t::NodeId, file: u32) -> Unsupported {
+    Unsupported {
+        node,
+        file: None,
+        construct: "an accessor yielding a place it owns".into(),
+        diagnostic: Some(SourceError {
+            file,
+            code: crate::codes::LOCAL_ACCESSOR_RESULT.0,
+            message: SourceMessage::Plain("the returned place is local to this function"),
+            help: "Return a place rooted in a borrowed parameter that outlives the call.".into(),
+        }),
+        internal: false,
+    }
+}
+
 /// A name for a part of a value that ends with its statement
 /// (`ops.deref`, `fn.accessor`).
 fn unnamed_value(node: t::NodeId, file: u32) -> Unsupported {
@@ -12315,7 +12353,7 @@ impl<'a> Body<'a> {
             result_temp: None,
             returning: BTreeMap::new(),
             giving: None,
-            accessor: f.ret_mode != t::Mode::Val,
+            accessor: f.accessor(),
             mutable_results: match &sig.ret {
                 c::FnResult::Places { components, .. } => components.iter().filter(|c| c.0).count(),
                 _ => 0,
@@ -12326,13 +12364,11 @@ impl<'a> Body<'a> {
             hold_names: vec![],
             release_names: BTreeMap::new(),
             unreleased: BTreeMap::new(),
-            yields: if f.ret_places.is_empty() {
-                vec![f.ret_mode == t::Mode::Mut]
-            } else {
-                (f.ret_places.iter())
-                    .filter(|m| **m != t::Mode::Val)
-                    .map(|m| *m == t::Mode::Mut)
-                    .collect()
+            yields: match &sig.ret {
+                c::FnResult::Places { components, .. } => {
+                    components.iter().map(|(mutable, _)| *mutable).collect()
+                }
+                _ => vec![],
             },
             holds: vec![],
             ahead: Ahead::default(),
@@ -12668,7 +12704,7 @@ impl<'a> Body<'a> {
             .iter()
             .any(|p| root(p).is_some_and(|x| self.owned.contains_key(x)))
         {
-            return unsupported(self.at, "an accessor yielding a place it owns");
+            return Err(local_accessor_result(self.at, self.tys.d.file));
         }
         let ps = self.end_other_aliases(ps)?;
         let entries = self.giving.take().unwrap_or_default();
@@ -12773,7 +12809,7 @@ impl<'a> Body<'a> {
         });
         let gives = self.tys.gives_count(&self.tys.path(callee.item));
         let x = self.fresh(&HELD[1..]);
-        let apart = gives.results > 0 || gives.is_mixed();
+        let apart = gives.results > 0 || gives.is_mixed() || Self::borrowed_gives(e).is_some();
         let (value, binds) = if apart {
             self.held_parts(e, &x, &gives)?
         } else {
@@ -12934,6 +12970,13 @@ impl<'a> Body<'a> {
         let depth = self.holds.len();
         let p = self.place(place)?;
         let ty = self.ty(e)?;
+        if let Some(outputs) = Self::borrowed_gives(place)
+            && let c::Place::Loc { x } = &p
+        {
+            let held = self.parts_held.get(x).cloned().unwrap_or_default();
+            let o = self.read_contract_result(e, &held, outputs)?;
+            return Ok(self.read_then_release(ty, c::RVal::Use { o }, depth));
+        }
         // an owned part of the result is the caller's (`fn.accessor.mixed`)
         if root(&p).is_some_and(|x| self.owned.contains_key(x)) {
             let o = self.take_part(e.node, p, &ty)?;
@@ -15174,8 +15217,10 @@ impl<'a> Body<'a> {
         self.stmt_inner(s)?;
         // a `let` that names places an accessor call yields holds the call
         // to the end of the block (`elab.accessor-extent`)
-        if let t::Stmt::Let { pat, .. } = s
-            && binds_alias(pat)
+        if let t::Stmt::Let { pat, init, .. } = s
+            && (binds_alias(pat) || init.as_ref().is_some_and(|e| {
+                matches!(&e.kind, t::ExprKind::Borrow { place, .. } if Self::borrowed_gives(place).is_some())
+            }))
         {
             let level = self.level;
             let named: Vec<String> = self.holds.drain(held..).collect();
@@ -16203,13 +16248,25 @@ impl<'a> Body<'a> {
             } if self.tys.d.ty(e.ty) == &t::Ty::Never => {
                 self.expr_into(e, Dest::Discard)?;
             }
+            t::Stmt::Let {
+                pat,
+                init: Some(e),
+                els: None,
+                name: None,
+            } if let t::ExprKind::Borrow { mode, place } = &e.kind
+                && Self::borrowed_gives(place).is_some() =>
+            {
+                self.bind_borrowed_gives(pat, place, *mode)?;
+            }
             // places beside other parts (`fn.accessor.mixed`)
             t::Stmt::Let {
                 pat,
                 init: Some(e),
                 els: None,
                 name: None,
-            } if let Some(call) = self.call_apart(e) => {
+            } if let Some(call) = self.call_apart(e)
+                && Self::borrowed_gives(call).is_none() =>
+            {
                 self.bind_apart(pat, call)?;
             }
             // the call's logical results first, then its checked part
@@ -16713,6 +16770,26 @@ impl<'a> Body<'a> {
             self.giving = Some(entries.clone());
             return self.expr_into(value, dest);
         }
+        if let Some(outs) = Self::borrowed_gives(e)
+            && matches!(dest, Dest::Place(..) | Dest::Discard)
+        {
+            let depth = self.holds.len();
+            let (_, held) = self.hold_borrowed_gives(e)?;
+            if let Dest::Place(p, at) = dest {
+                let o = self.read_contract_result(e, &held, outs)?;
+                let o = if matches!(held.first(), Some(mixed::HeldPart::Place(_))) {
+                    let ty = self.ty(e)?;
+                    self.read_then_release(ty, c::RVal::Use { o }, depth)
+                } else {
+                    self.release_down_to(depth);
+                    o
+                };
+                self.write_at(at, p, c::RVal::Use { o });
+            } else {
+                self.release_down_to(depth);
+            }
+            return Ok(());
+        }
         // a call whose first results are logical, written to a place: the
         // tuple of them and its run-time result (`types.tuple.dependent`)
         if let Dest::Place(p, at) = &dest
@@ -16750,6 +16827,12 @@ impl<'a> Body<'a> {
             // what does not return, `unreachable(_)`, ends the path
             if self.tys.d.ty(e.ty) == &t::Ty::Never {
                 return self.expr_into(e, Dest::Discard);
+            }
+            if self.gives.iter().any(|g| !g.mode.is_val()) {
+                let held = self.holds.len();
+                self.yield_borrowed_gives(e)?;
+                self.holds.truncate(held);
+                return Ok(());
             }
             // places beside other parts (`fn.accessor.mixed`)
             if self.leading_results > 0 || self.parts.iter().any(|p| *p != mixed::Part::Place) {
@@ -20299,6 +20382,8 @@ impl<'a> Body<'a> {
                 };
             }
         }
+        let mut gives = self.gives.iter();
+        entries.retain(|_| gives.next().is_some_and(|g| g.mode.is_val()));
         self.entries(self.at, &entries, self.accessor)
     }
 
@@ -21107,7 +21192,7 @@ impl<'a> Body<'a> {
                 let mut values: Vec<&t::Give> = vec![];
                 let mut value_slots = vec![];
                 for (slot, g) in &callee.outputs {
-                    if self.tys.value_entry(g.ty) {
+                    if g.mode.is_val() && self.tys.value_entry(g.ty) {
                         values.push(g);
                         value_slots.push(first + *slot);
                     } else if matches!(self.tys.d.ty(g.ty), t::Ty::Proof(_)) {

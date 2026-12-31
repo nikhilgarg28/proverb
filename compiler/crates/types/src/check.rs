@@ -3300,27 +3300,34 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 );
             }
         }
-        // The resolver limits each named output to later guarantees
-        // (fn.contract.scope). Give those references their proof type,
-        // just as for named input proofs.
+        // Output names are in scope in later guarantees.
         for entry in crate::items::contract_entries(decl, K::Gives) {
-            if entry.proof_annotation().is_some()
-                && let Some(name) = entry.child(K::Ident)
+            let Some(name) = entry.child(K::Ident) else {
+                continue;
+            };
+            let (ty, mode) = if entry.proof_annotation().is_some() {
+                (self.mk(Kind::Proof), Mode::Val)
+            } else if let Some((_, out)) = self
+                .f
+                .permission_outputs()
+                .find(|(_, out)| out.node == entry.index())
             {
-                let ty = self.mk(Kind::Proof);
-                self.locals.insert(
-                    name.index(),
-                    Local {
-                        name: name.text(self.text).to_owned(),
-                        ty,
-                        mutable: false,
-                        mode: Mode::Val,
-                        span: name.span(),
-                        deferred: false,
-                        origin: Origin::Result,
-                    },
-                );
-            }
+                (out.ty, out.mode)
+            } else {
+                continue;
+            };
+            self.locals.insert(
+                name.index(),
+                Local {
+                    name: name.text(self.text).to_owned(),
+                    ty,
+                    mutable: false,
+                    mode,
+                    span: name.span(),
+                    deferred: false,
+                    origin: Origin::Result,
+                },
+            );
         }
         // the named components of tuple types in the signature
         // (`types.tuple.dependent`)
@@ -6831,10 +6838,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
         {
             let mutable = init.child(K::Mut).is_some();
             let place = first_expr(init);
+            let mut mode = if mutable { Mode::Mut } else { Mode::Shr };
             let ty = match place {
                 Some(p) => {
                     let t = self.check_place(p, None, mutable);
-                    if !self.is_place(p) {
+                    let f = self.selected(outermost_call(p));
+                    if let Some(f) = f.filter(|f| f.has_borrowed_gives()) {
+                        if mutable
+                            && (f.ret_mode == Mode::Shr
+                                || f.permission_outputs().any(|(_, g)| g.mode == Mode::Shr))
+                        {
+                            self.report(Diagnostic::new(
+                                codes::NOT_MUTABLE,
+                                format!("`{}` gives a shared place that cannot be borrowed by `&mut`", f.name),
+                                init.span(),
+                                "a shared place is kept by this call",
+                            ).fix("borrow the places by `&`", Span::new(init.span().start, p.span().start), "&"));
+                        }
+                        if f.ret_mode == Mode::Val {
+                            mode = Mode::Val;
+                        }
+                    } else if !self.is_place(p) {
                         self.report(
                             Diagnostic::new(
                                 codes::NOT_A_PLACE,
@@ -6861,7 +6885,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.expect(p, ty, Some(&exp));
                 }
             }
-            (ty, if mutable { Mode::Mut } else { Mode::Shr }, false)
+            (ty, mode, false)
         } else {
             let exp = annotated.map(|(ty, span)| Exp {
                 ty,
@@ -6994,7 +7018,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     }
 
     fn bind_given_outputs(&mut self, list: Node<'r>, init: Node<'r>) {
-        let call = outermost_call(init);
+        let (call, borrow) = if init.kind() == K::RefExpr {
+            let mode = if init.child(K::Mut).is_some() {
+                Mode::Mut
+            } else {
+                Mode::Shr
+            };
+            (outermost_call(first_expr(init).unwrap_or(init)), mode)
+        } else {
+            (outermost_call(init), Mode::Val)
+        };
         if matches!(
             call.kind(),
             K::Block | K::IfExpr | K::MatchExpr | K::UsingExpr
@@ -7069,13 +7102,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .enumerate()
             .filter_map(|(position, entry)| {
                 let name = bindings.get(position).copied().flatten()?;
-                let ty = if entry.child(K::ProofType).is_some() && function.ret_mode == Mode::Val {
+                let ty = if entry.proof_annotation().is_some() && !function.accessor() {
                     None
                 } else {
                     let (_, output) = function
                         .permission_outputs()
                         .find(|(_, e)| e.position == position)?;
-                    Some(self.tys.subst(output.ty, &types))
+                    Some((self.tys.subst(output.ty, &types), output.mode))
                 };
                 Some((position, name, ty))
             })
@@ -7084,17 +7117,37 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // (`fn.result.logical`)
         let names = self.bound_results(list, crate::items::result_names(declaration).len());
         for (position, name, ty) in locals {
-            let ty = ty.map(|ty| self.tys.open_tuple(&[ty], &names)[0]);
+            let ty = ty.map(|(ty, mode)| (self.tys.open_tuple(&[ty], &names)[0], mode));
             self.call_output_names
                 .entry(call.index())
                 .or_default()
                 .push((position, name.index()));
-            let Some(ty) = ty else {
+            let Some((ty, given_mode)) = ty else {
                 let proof = self.mk(Kind::Proof);
                 self.bind(name, proof, false, Mode::Val);
                 continue;
             };
-            self.bind(name, ty, false, Mode::Val);
+            let access = if given_mode == Mode::Val {
+                Mode::Val
+            } else {
+                borrow
+            };
+            if given_mode != Mode::Val && access == Mode::Val {
+                self.report(
+                    Diagnostic::new(
+                        codes::WRONG_MODE,
+                        format!("`{}` gives a borrowed permission", function.name),
+                        name.span(),
+                        "this name needs an explicit borrow of the call",
+                    )
+                    .fix(
+                        "borrow the call by `&`",
+                        Span::at(init.span().start),
+                        "&",
+                    ),
+                );
+            }
+            self.bind(name, ty, access == Mode::Mut, access);
             if let Some(local) = self.locals.get_mut(&name.index()) {
                 local.origin = Origin::ContractPermission;
             }
@@ -9197,7 +9250,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 .get(i)
                 .is_some_and(|e| e.proof_annotation().is_some());
             if !proof {
-                let t = self.check(arg, None);
+                let t = match f.permission_outputs().find(|(_, g)| g.position == i) {
+                    Some((_, g)) if g.mode != Mode::Val => {
+                        let exp = Exp {
+                            ty: g.ty,
+                            why: self.why(
+                                entries[i].span(),
+                                Reason::Said("the function gives this place"),
+                            ),
+                        };
+                        self.yielded_component(arg, Some(&exp), g.mode)
+                    }
+                    _ => self.check(arg, None),
+                };
                 self.absorb(t);
                 continue;
             }
@@ -16658,8 +16723,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             Some("is a member, and only a function declared on its own gives an address here")
         } else if ext && (decl.child(K::Needs).is_some() || decl.child(K::Gives).is_some()) {
             Some("has a `needs` or a `gives`, and an `extern fn` pointer has none")
-        } else if f.ret_mode != Mode::Val {
-            Some("returns a place, not a value")
+        } else if f.accessor() {
+            Some("returns a borrowed place")
         } else if f.generics.iter().any(|g| g.kind != GenericKind::Type) {
             Some("has a logical or const parameter, which a pointer cannot leave open")
         } else if Self::mentions(&self.tys, f.ret, Named::Component)

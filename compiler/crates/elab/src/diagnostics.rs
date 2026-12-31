@@ -351,7 +351,7 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             "Consume or return the value on every path.",
         ),
         Some(Cause::LocalRoot) => Failure::new(
-            315,
+            crate::codes::LOCAL_ACCESSOR_RESULT.0,
             "the returned place is local to this function",
             "Return a place rooted in a borrowed parameter that outlives the call.",
         ),

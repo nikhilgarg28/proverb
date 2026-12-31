@@ -182,7 +182,7 @@ def externFunctionError (w : World) (s : FnSig) : Option Nat := Id.run do
       let param := ps.find? (fun n => f.child n "Ident" == some p.decl)
       let ty := param.bind fun n => (f.nodes n).find? (fun t => isType (f.kind t))
       return some (ty.getD p.decl)
-  if !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses s.retMode s.ret then
+  if s.hasBorrowedGives || !s.retPlaces.isEmpty || !(s.retMode == .val && s.ret == unit) && !crosses s.retMode s.ret then
     let ret := (f.child s.node "Ret").bind fun n =>
       (f.child n "NamedRet").orElse fun _ => (f.nodes n).find? (fun t => isType (f.kind t))
     return some (ret.getD kw)
@@ -193,7 +193,7 @@ it borrows something with `&mut`, a parameter or an entry of `needs`. -/
 def exclusiveResultError (w : World) (s : FnSig) : Option Nat := do
   let f := w.files[s.file]!.src
   if !f.has s.node "TrustedNote" || f.has s.node "Block" then none
-  if s.retMode != .mut && !s.retPlaces.contains .mut then none
+  if s.retMode != .mut && !s.retPlaces.contains .mut && !s.giveModes.contains .mut then none
   if (s.receiver.map (·.1)) == some .mut || s.params.any (·.mode == .mut) then none
   let needs := ((f.child s.node "Needs").map f.nodes).getD #[]
   let lends := needs.any fun item => f.kind item == "ContractItem" &&
