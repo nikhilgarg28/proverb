@@ -40,12 +40,14 @@ impl Callbacks for Ask {
     fn after_expansion<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
         let used = std::mem::take(&mut self.used);
         if !used.count.is_empty() {
-            let count = |name: &String| {
+            let (mut counts, mut left_out) = (String::new(), String::new());
+            for name in &used.count {
                 let found = facts::Reader::new(tcx, used.whole(name)).run();
-                format!("{name}\t{}\n", show::count(&found))
-            };
-            let counts: String = used.count.iter().map(count).collect();
+                counts += &format!("{name}\t{}\n", show::count(&found));
+                left_out.extend(found.left_out.iter().map(|e| format!("{name}::{e}\n")));
+            }
             write(&self.to.join("counts.txt"), &counts);
+            write(&self.to.join("left-out.txt"), &left_out);
             return Compilation::Stop;
         }
         let found = facts::Reader::new(tcx, used).run();

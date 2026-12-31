@@ -431,3 +431,99 @@ fn a_program_in_memory_calls_rust() {
     f.main("", "    check(true);");
     assert!(in_memory().0);
 }
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn one_form_that_cannot_cross_leaves_the_others() {
+    // With text the result would keep what it was given.
+    let f = Fixture::new(
+        "pub trait Keeps { type Kept; fn keep(self) -> Self::Kept; }
+         impl<'a> Keeps for &'a str { type Kept = Vec<&'a str>; fn keep(self) -> Self::Kept { vec![self] } }
+         impl Keeps for u32 { type Kept = u32; fn keep(self) -> u32 { self + 1 } }
+         impl Keeps for u64 { type Kept = u64; fn keep(self) -> u64 { self + 2 } }
+         pub fn keep<K: Keeps>(k: K) -> K::Kept { k.keep() }",
+        "use rust::helpers::{keep, keep_u64};",
+        "    check(keep(1u32) == 2u32);\n    check(keep_u64(1u64) == 3u64);",
+    );
+    f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn what_rust_may_keep_is_left_out() {
+    // rustc accepts each of these functions, which is not enough: `Shorten` implies
+    // that `'b` outlives `'a`, and the others borrow a value made for the call.
+    let f = Fixture::new(
+        "use std::marker::PhantomData;
+         pub struct Book(Vec<u32>);
+         pub struct Iter<'a>(std::slice::Iter<'a, u32>);
+         impl Book {
+             pub fn new() -> Self { Book(vec![7]) }
+             pub fn iter(&self) -> Iter<'_> { Iter(self.0.iter()) }
+         }
+         impl<'a> Iter<'a> { pub fn first(&mut self) -> u32 { *self.0.next().unwrap() } }
+         pub struct Shorten<'a, 'b>(PhantomData<&'a &'b ()>);
+         impl<'a, 'b> Shorten<'a, 'b> {
+             pub fn new(_a: &'a Book, _b: &'b Book) -> Self { Shorten(PhantomData) }
+             pub fn run(&self, b: &'b Book) -> Iter<'a> { b.iter() }
+         }
+         pub struct Inside<'a, 'b>(&'a mut Iter<'b>);
+         impl<'b> Iter<'b> { pub fn inside<'a>(&'a mut self) -> Inside<'a, 'b> { Inside(self) } }
+         impl Inside<'_, '_> { pub fn first(&mut self) -> u32 { self.0.first() } }
+         pub fn pick<'a, 'b>(_: Option<&'a Iter<'b>>, b: &'b Book) -> Iter<'a> { b.iter() }
+         pub struct Span { pub start: u32, pub end: u32 }
+         impl Span { pub fn bounds(&self) -> &[u32] { std::slice::from_ref(&self.start) } }
+         pub trait Keep { fn keep(&self, n: u32) -> bool; }
+         pub unsafe trait Len { fn len(&self) -> usize; }
+         pub struct Marks<'a>(Vec<&'a Span>, Vec<&'a u32>, Vec<&'a dyn Keep>);
+         impl<'a> Marks<'a> {
+             pub fn new() -> Self { Marks(vec![], vec![], vec![]) }
+             pub fn span(&mut self, s: &'a Span) { self.0.push(s) }
+             pub fn number(&mut self, n: &'a u32) { self.1.push(n) }
+             pub fn keep(&mut self, k: &'a dyn Keep) { self.2.push(k) }
+             pub fn len(&self, l: &dyn Len) -> usize { l.len() }
+             pub fn count(&self) -> usize { self.0.len() }
+         }",
+        "",
+        "",
+    );
+    let shows = |path: &str, crosses: &[&str], left_out: &[&str]| {
+        let (output, said) = f.proverb(&["bridge", "show", path]);
+        assert!(output.status.success(), "{said}");
+        for name in crosses {
+            assert!(said.contains(&format!("pub fn {name}")), "{name}: {said}");
+        }
+        for reason in left_out {
+            assert!(said.contains(reason), "{reason}: {said}");
+        }
+    };
+    let outlives = "a lifetime that has to outlive another, which no parameter shows";
+    shows(
+        "helpers::Shorten",
+        &["run"],
+        &[&format!("Shorten::new: {outlives}")],
+    );
+    shows("helpers::pick", &[], &[outlives]);
+    // Here the value that is lent shows it.
+    shows("helpers::Iter", &["first", "inside"], &[]);
+    let copied = "a borrow that Rust may keep of a value that is copied";
+    shows("helpers::Span", &[], &[&format!("Span::bounds: {copied}")]);
+    shows(
+        "helpers::Marks",
+        &["new", "count"],
+        &[
+            &format!("Marks::span: {copied}"),
+            &format!("Marks::number: {copied}"),
+            "Marks::keep: an implementation of a trait that Rust may keep",
+            "Marks::len: the trait `Len`, which is `unsafe` to implement",
+        ],
+    );
+    // The rest of the crate still builds and runs.
+    f.main(
+        "use rust::helpers::Book;",
+        "    let b = Book::new();
+             let n = using b.lend() as r { let mut i = Book::iter(r); let mut j = i.first(); j };
+             check(n == 7u32);",
+    );
+    f.succeeds(&["run"]);
+}

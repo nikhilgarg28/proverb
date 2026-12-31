@@ -206,9 +206,14 @@ impl<'tcx> Reader<'tcx> {
             self.facts.shown = items.keys().map(|path| path.join("::")).collect();
         }
         for (path, certain) in std::mem::take(&mut self.used.paths) {
-            match self.find(&path) {
-                Ok(Some((id, length))) => {
-                    items.insert(path[..length].to_vec(), id);
+            let found = match self.find(&path) {
+                Ok(found) => Ok(found.map(|(id, length)| (id, path[..length].to_vec()))),
+                Err(e) => self.find_form(&path).map(Some).ok_or(e),
+            };
+            match found {
+                Ok(Some((id, path))) => {
+                    self.used.called.extend(path.last().cloned());
+                    items.insert(path, id);
                 }
                 Err(e) if certain => self.facts.wrong.push(format!("{}\t{e}", path.join("::"))),
                 _ => {}
@@ -291,6 +296,14 @@ impl<'tcx> Reader<'tcx> {
                     .unwrap_or("it has no Proverb form".into());
                 self.facts.wrong.push(format!("{whole}\t{why}"));
             }
+            // `use rust::rand::random_u32`
+            if let Some((module, plain)) = whole.rsplit_once("::") {
+                let names = self.facts.names.entry(module.into()).or_default();
+                for form in found.iter().filter(|form| form.again) {
+                    let added = form.name.strip_prefix(&name).unwrap_or_default();
+                    names.push((format!("{plain}{added}"), form.name.clone()));
+                }
+            }
             self.facts.functions.extend(found);
         }
         if show.is_some() && !self.facts.shown.is_empty() {
@@ -335,6 +348,19 @@ impl<'tcx> Reader<'tcx> {
         self.facts.left_out.sort();
         self.facts.left_out.dedup();
         self.facts
+    }
+
+    /// The function `random` for `random_u32`, one of its forms.
+    fn find_form(&mut self, path: &[String]) -> Option<(DefId, Vec<String>)> {
+        let (form, module) = path.split_last()?;
+        let (id, plain) = form.rmatch_indices('_').find_map(|(at, _)| {
+            let plain = [module, &[form[..at].to_string()]].concat();
+            let (id, length) = self.find(&plain).ok()??;
+            let whole = length == plain.len() && self.tcx.def_kind(id) == DefKind::Fn;
+            whole.then_some((id, plain))
+        })?;
+        self.used.called.insert(form.clone());
+        Some((id, plain))
     }
 
     /// The item at the start of a path below `rust`, and the length of its own
@@ -516,6 +542,30 @@ impl<'tcx> Reader<'tcx> {
             .iter()
             .find(|(k, _)| *k == r)
             .map(|(_, name)| name.clone())
+    }
+
+    /// Pairs of lifetimes in a type, of which the first has to outlive the second.
+    fn outlives(&self, t: Ty<'tcx>, pairs: &mut Vec<(ty::Region<'tcx>, ty::Region<'tcx>)>) {
+        let tcx = self.tcx;
+        for t in t.walk().filter_map(|part| part.as_type()) {
+            match t.kind() {
+                ty::Ref(r, x, _) if !r.is_bound() => pairs.extend(free(*x).map(|long| (long, *r))),
+                ty::Adt(def, args) => {
+                    // with those that rustc infers from the fields
+                    for (clause, _) in tcx.clauses_of(def.did()).instantiate(tcx, *args) {
+                        let clause = clause.skip_norm_wip();
+                        match clause.kind().skip_binder() {
+                            ty::ClauseKind::RegionOutlives(o) => pairs.push((o.0, o.1)),
+                            ty::ClauseKind::TypeOutlives(o) => {
+                                pairs.extend(free(o.0).map(|long| (long, o.1)));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// How a type crosses. A lifetime without a key is only how a parameter is passed.
@@ -1243,7 +1293,10 @@ impl<'tcx> Reader<'tcx> {
         };
         let mut out = Vec::new();
         let before = self.keys.clone();
-        for (i, t) in fit.into_iter().enumerate() {
+        let mut why = None;
+        // The first that crosses has the function's name.
+        let mut plain = false;
+        for t in fit {
             let shown = if t.builtin_deref(true).is_some_and(|x| x.is_slice()) {
                 "bytes".into()
             } else if t.is_ref() || t.is_str() {
@@ -1251,21 +1304,22 @@ impl<'tcx> Reader<'tcx> {
             } else {
                 self.short(t)
             };
-            let name = if i == 0 {
+            let first = !plain;
+            let name = if first {
                 name.to_string()
             } else {
                 format!("{name}_{shown}")
             };
             // `random::<bool>` can't be `random_bool`, which `Rng` has already
             let other = tcx.opt_parent(id).filter(|p| {
-                i > 0 && matches!(tcx.def_kind(*p), DefKind::Trait | DefKind::Impl { .. })
+                !first && matches!(tcx.def_kind(*p), DefKind::Trait | DefKind::Impl { .. })
             });
             let taken = other.is_some_and(|p| {
                 tcx.associated_item_def_ids(p)
                     .iter()
                     .any(|m| tcx.opt_item_name(*m).is_some_and(|n| n.as_str() == name))
             });
-            if taken || !self.calls(&name) {
+            if taken || (!first && !self.calls(&name)) {
                 continue;
             }
             let args = tcx.mk_args_from_iter(whole.iter().map(|a| {
@@ -1276,12 +1330,23 @@ impl<'tcx> Reader<'tcx> {
                 }
             }));
             self.keys = before.clone();
-            out.push(Function {
-                again: !out.is_empty(),
-                ..self.instance(id, args, &name, on, HashMap::new())?
-            });
+            match self.instance(id, args, &name, on, HashMap::new()) {
+                Ok(one) => {
+                    plain = true;
+                    if self.calls(&name) {
+                        out.push(Function {
+                            again: !out.is_empty(),
+                            ..one
+                        });
+                    }
+                }
+                Err(e) => why = why.or(Some(e)),
+            }
         }
-        Ok(out)
+        match why {
+            Some(why) if !plain => Err(why),
+            _ => Ok(out),
+        }
     }
 
     fn instance(
@@ -1397,6 +1462,27 @@ impl<'tcx> Reader<'tcx> {
                 return Err("a lifetime that has to outlive another".into());
             }
         }
+        // rustc believes what the types of a signature imply, as `'b: 'a` for
+        // `&'a X<'b>`, and Proverb code doesn't have to show it. A value that is
+        // passed does show it, since nothing makes one without. `None` doesn't.
+        let mut implied = vec![];
+        let mut shown = vec![];
+        for t in sig.inputs().iter().copied().chain([output]) {
+            self.outlives(t, &mut implied);
+        }
+        for t in sig.inputs() {
+            let value = t.builtin_deref(true).unwrap_or(*t);
+            if value.ty_adt_def().is_some() && matches!(self.form(value)?, Form::Own { .. }) {
+                self.outlives(*t, &mut shown);
+            }
+        }
+        for (long, short) in implied {
+            if self.key(short).is_some() && !long.is_static() && !reaches(&shown, long, short) {
+                return Err(
+                    "a lifetime that has to outlive another, which no parameter shows".into(),
+                );
+            }
+        }
         let method = tcx.opt_associated_item(id).is_some_and(|a| a.is_method());
         let names = tcx.fn_arg_idents(id);
         let closures = callbacks.clone();
@@ -1438,9 +1524,12 @@ impl<'tcx> Reader<'tcx> {
                 }));
                 continue;
             }
-            if let ty::Ref(_, x, m) = t.kind()
+            if let ty::Ref(r, x, m) = t.kind()
                 && let ty::Dynamic(bounds, ..) = x.kind()
             {
+                if self.key(*r).is_some() {
+                    return Err("an implementation of a trait that Rust may keep".into());
+                }
                 let of = bounds.principal_def_id().ok_or("a `dyn` without a trait")?;
                 let methods = self.trait_methods(of)?;
                 let by = if m.is_mut() { "&mut " } else { "&" };
@@ -1458,6 +1547,12 @@ impl<'tcx> Reader<'tcx> {
                 Form::Copied(x) if matches!(*x, Form::Mirror { .. }) => *x,
                 form => form,
             };
+            if let ty::Ref(r, ..) = t.kind()
+                && matches!(form, Form::Copied(_) | Form::Mirror { .. })
+                && (self.key(*r).is_some() || by_place && place == Some(*r))
+            {
+                return Err("a borrow that Rust may keep of a value that is copied".into());
+            }
             let mode = match t.kind() {
                 ty::Ref(..) if matches!(form, Form::Copied(_)) => "",
                 ty::Ref(r, _, m)
@@ -1799,6 +1894,12 @@ impl<'tcx> Reader<'tcx> {
     }
 
     fn trait_methods(&mut self, of: DefId) -> Answer<Vec<Method>> {
+        if self.tcx.trait_def(of).safety.is_unsafe() {
+            let name = self.tcx.item_name(of);
+            return Err(format!(
+                "the trait `{name}`, which is `unsafe` to implement"
+            ));
+        }
         let mut out = Vec::new();
         for m in self.tcx.associated_item_def_ids(of).to_vec() {
             if self.tcx.def_kind(m) != DefKind::AssocFn {
@@ -1893,6 +1994,25 @@ fn free<'tcx>(x: impl ty::TypeVisitable<TyCtxt<'tcx>>) -> impl Iterator<Item = t
     let mut all = All(vec![]);
     x.visit_with(&mut all);
     all.0.into_iter()
+}
+
+/// Whether these pairs show that one lifetime outlives another.
+fn reaches<'tcx>(
+    pairs: &[(ty::Region<'tcx>, ty::Region<'tcx>)],
+    long: ty::Region<'tcx>,
+    short: ty::Region<'tcx>,
+) -> bool {
+    let mut open = vec![long];
+    let mut seen = HashSet::new();
+    while let Some(at) = open.pop() {
+        if at == short {
+            return true;
+        }
+        if seen.insert(at) {
+            open.extend(pairs.iter().filter(|(l, _)| *l == at).map(|(_, s)| *s));
+        }
+    }
+    false
 }
 
 /// `x` with a type in the place of one parameter.
