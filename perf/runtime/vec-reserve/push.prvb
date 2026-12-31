@@ -1,0 +1,23 @@
+use std::ops::assert;
+use std::perm::{Abort, Heap};
+
+fn batch(seed: u32) needs(&Heap, &Abort) {
+    let mut v: Vec<u32, Malloc> = Vec::new();
+    v.reserve(1000000).or_abort();
+    let mut i = 0u32;
+    while i < 1000000 {
+        v.push(i.wrapping_add(seed)).or_abort();
+        i += 1;
+    }
+    assert(v.len() == 1000000);
+    assert(v[0] == seed && v[999999] == seed.wrapping_add(999999));
+    v.clear();
+    v.deinit();
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    for seed in 0u32..32 {
+        batch(seed);
+    }
+    0
+}

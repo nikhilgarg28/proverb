@@ -1028,15 +1028,16 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         prove!(_) by search
     }
 
-    logic fn capacity_fits(
-        v: Snap<Self>,
-        n: Nat,
-        cap: Nat,
-        measured: @(len(Self::elems(v)) === v.l),
-        counted: @(v.l === n),
-        fits: @(n <= cap),
-    ) -> @(len(Self::elems(v)) <= cap) {
-        prove!(_) by |g: Goal| g.learn(names!(Self::length_is)).check()
+    logic fn room(self: Snap<Self>) -> Nat {
+        self.spare
+    }
+
+    logic fn capacity_split(v: Snap<Self>, measured: @(len(Self::elems(v)) === v.l)) -> @(
+        v.c === len(Self::elems(v)) + Self::room(v)
+    ) {
+        let empty = prove!(Self::room(v) === unfold!(Self::room(v)));
+        let split = v.split;
+        _
     }
 
     fn len(&self) -> (n: usize)
@@ -1048,11 +1049,44 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         self.len # (length, model_length(Self::elems(me), self.len, length))
     }
 
-    fn capacity(&self) -> (n: usize) gives(@(len(Self::elems(snap!(self))) <= n)) {
+    fn capacity(&self) -> (n: usize)
+        gives(@(n === len(Self::elems(snap!(self))) + Self::room(snap!(self))))
+    {
         let me = snap!(self);
         let measured = self.elems_len();
-        let fits = Self::capacity_fits(me, self.len, self.cap, measured, me.counted, me.fits);
-        self.cap
+        let split = Self::capacity_split(me, measured);
+        self.cap # (logical::trans(logical::sym(me.capped), split))
+    }
+
+    fn reserve(&mut self, additional: usize) -> (r: Result<(), ()>)
+        needs(&Heap, alloc: &mut A, &A::Needs, &mut A::NeedsMut)
+        gives(
+            @(Self::elems(snap!(final!(self))) === Self::elems(snap!(self))),
+            @(length(model!(final!(self))) === len(Self::elems(snap!(final!(self))))),
+            @(matches!(snap!(r), Ok(_)) ==> additional <= Self::room(snap!(final!(self)))),
+        )
+    {
+        let before = snap!(self);
+        let count = self.len();
+        if additional > usize::MAX - count {
+            let shown = Self::counted(before);
+            return Err(());
+        }
+        let end = count + additional;
+        let sum: @(end === count + additional) = _;
+        if !self.reserve_to(end) {
+            let shown = Self::counted(snap!(self));
+            return Err(());
+        }
+        let ready = snap!(self);
+        let kept: @(Self::elems(ready) === Self::elems(before)) = _;
+        let size = logical::congr(kept, |xs: List<Snap<T>>| len(xs));
+        let measured = self.elems_len();
+        let split = Self::capacity_split(ready, measured);
+        let enough: @(end <= ready.c) = _;
+        let fits: @(additional <= Self::room(ready)) = _;
+        let shown = Self::counted(ready);
+        Ok(())
     }
 
     // Keep the capacity fact across the two paths to the write.
@@ -4220,18 +4254,16 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let before = snap!(self);
         let count = self.len();
         let counted: @(count === len(Self::elems(before))) = _;
-        if xs.len() > usize::MAX - count {
-            let shown = Self::counted(snap!(self));
-            return Err(());
-        }
-        let end = count + xs.len();
-        let sum: @(end === count + xs.len()) = _;
-        if !self.reserve_to(end) {
-            let shown = Self::counted(snap!(self));
-            return Err(());
-        }
+        let Ok(_) = self.reserve(xs.len()) else { return Err(()) };
         let ready = snap!(self);
         let kept: @(Self::elems(ready) === Self::elems(before)) = _;
+        let size = logical::congr(kept, |xs: List<Snap<T>>| len(xs));
+        let measured = self.elems_len();
+        let split = Self::capacity_split(ready, measured);
+        let capped: @(ready.c === self.cap) = carry(ready.capped);
+        let fits: @(xs.len() <= Self::room(ready)) = _;
+        let end = count + xs.len();
+        let sum: @(end === count + xs.len()) = _;
         let room: @(end <= ready.c) = _;
         let parts = self.into_raw(A::id(), _);
         let bare = snap!(parts);
