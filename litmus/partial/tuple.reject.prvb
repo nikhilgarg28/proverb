@@ -1,0 +1,9 @@
+//~ question: Is a tuple filled part by part?
+//~ spec: partial.trait.std
+//~ rfc: 0216
+
+use std::partial::{Partible, open};
+
+fn f(t: (u8, bool)) {
+    let p = open(t); //~ error[P0225]: a tuple of slots can have another order in memory
+}

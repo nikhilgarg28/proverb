@@ -1,0 +1,12 @@
+//~ question: Is a slot changed in place known to hold what was written?
+//~ spec: partial.slot
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> u32 {
+    let mut s: Slot<u32> = Slot::Init(1);
+    s.get_mut() = 5;
+    prove!(s === Slot::Init(5));
+    s.take()
+}

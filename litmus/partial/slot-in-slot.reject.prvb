@@ -1,0 +1,11 @@
+//~ question: Is a slot full when it holds an empty slot?
+//~ spec: partial.slot
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> u32 {
+    let mut s: Slot<Slot<u32>> = Slot::Init(Slot::Uninit);
+    let mut t = s.take();
+    t.take() //~ error[P0312]: the inner slot is not known to be `Init`
+}

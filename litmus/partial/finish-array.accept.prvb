@@ -1,0 +1,13 @@
+//~ question: Can an array of slots filled out of order become an array?
+//~ spec: partial.slot.convert, partial.finish
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+fn f() -> [u32; 3] {
+    let mut a: [Slot<u32>; 3] = [Slot::Uninit; 3];
+    a[2].write(7);
+    a[0].write(5);
+    a[1].write(6);
+    a.finish()
+}

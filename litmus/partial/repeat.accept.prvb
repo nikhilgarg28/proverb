@@ -1,0 +1,12 @@
+//~ question: Can empty slots be repeated for a type that cannot be copied, and go out of scope?
+//~ spec: partial.slot.repeat, partial.drop
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+#[derive(!Discard)]
+struct Ticket { id: u32 }
+
+fn f() {
+    let _a: [Slot<Ticket>; 100] = [Slot::Uninit; 100];
+}
