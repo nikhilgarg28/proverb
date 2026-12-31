@@ -53,10 +53,16 @@ bytes-class/slice-too-long.reject.prvb:10 P0312: reported
 bytes-class/without-derive.reject.prvb:14 P0225: reported
 bytes-class/without-repr.reject.prvb:7 P0341: reported
 bytes-class/written-by-hand.reject.prvb:12 P0223: reported
+cell-views/bytes-as-an-argument.reject.prvb:12 P0225: reported
+cell-views/bytes-derived.reject.prvb:9 P0341: reported
+cell-views/bytes-derived.reject.prvb:13 P0341: reported
+cell-views/bytes-derived.reject.prvb:17 P0341: reported
 cell-views/cell-in-place-of-a-number.reject.prvb:15 P0312: reported
 cell-views/content-behind-a-borrow.reject.prvb:8 P0312: reported
 cell-views/content-from-a-cell.reject.prvb:8 P0312: reported
 cell-views/number-in-place-of-a-cell.reject.prvb:15 P0312: reported
+cell-views/union-common.reject.prvb:14 P0312: reported
+cell-views/wrapper-coerced.reject.prvb:11 P0312: reported
 coerce/drop.reject.prvb:21 P0312: reported
 coerce/empty-arrays-say-nothing.reject.prvb:8 P0312: reported
 coerce/empty-vec-size.reject.prvb:12 P0312: reported
