@@ -118,14 +118,37 @@ def writtenArguments (ms : List Mode) (args : List Atom) : List String :=
     | _ => if m == .mut then a.placePath.map Prod.fst else none
 
 mutual
+-- Every place that evaluating an expression lends by `&mut`, however deep
+-- the call is.
+def Atom.written : Atom → List String
+  | .passing _ ms args => writtenArguments ms args ++ Atom.writtenArgs args
+  | .callValue _ a | .annotated a _ => a.written
+  | .record _ fs => Atom.writtenFields fs
+  | .variant _ _ args => Atom.writtenArgs args
+  | _ => []
+termination_by structural a => a
+
+def Atom.writtenArgs : List Atom → List String
+  | [] => []
+  | a::xs => a.written ++ writtenArgs xs
+termination_by structural children => children
+
+def Atom.writtenFields : List (String × Atom) → List String
+  | [] => []
+  | (_,a)::fs => a.written ++ writtenFields fs
+termination_by structural children => children
+end
+
+mutual
 def Tree.written : Tree → List String
   | .elements _ x _ _ k => x :: k.written
   | .branch _ a b k => a.written ++ b.written ++ k.written
   | .loop a b | .tailIf _ a b | .matchPlace _ _ a b => a.written ++ b.written
   | .matchEnum _ arms k => Tree.writtenArms arms ++ k.written
-  | .assign x _ k _ => x :: k.written
-  | .statement (.passing _ ms args) k => writtenArguments ms args ++ k.written
-  | .bind _ _ k _ | .letPlace _ _ k | .call _ _ k | .statement _ k | .pending _ _ _ k | .valueIf _ _ _ _ k => k.written
+  | .assign x a k _ => x :: a.written ++ k.written
+  | .bind _ a k _ | .statement a k => a.written ++ k.written
+  | .valueIf _ a b _ k => a.written ++ b.written ++ k.written
+  | .letPlace _ _ k | .call _ _ k | .pending _ _ _ k => k.written
   | .afterTerminal _ _ | .ret _ | .done | .implicitReturn | .transfer _ => []
 
 def Tree.writtenArms : List (EnumPattern × Tree) → List String

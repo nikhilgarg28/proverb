@@ -1585,7 +1585,8 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
     cases planned with
     | bindCall => cases literal
     | bind selected _ continues =>
-      rw [literal.rename] at selected
+      rw [literal.rename] at selected continues
+      rw [show Atom.written _ = [] by cases literal <;> rfl, List.nil_append] at continues
       cases literal.selected K selected
       cases lowered with
       | bind _ fresh rest =>

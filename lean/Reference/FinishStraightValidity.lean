@@ -43,7 +43,9 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
   | bind : Build.Yields (select K rules w s p (a.rename (TypingCandidate.name names))) v →
       Build.Yields (bindName rules w {s with flow := v.after} p y) () →
       BodyValid K rules w (p ++ ".next") ((x,y)::names)
-        ({s with flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}}) next plan →
+        ({s with
+          flow := v.after.addLocal y {ty := v.ty, content := .whole v.value}
+          writes := (a.rename (TypingCandidate.name names)).written ++ s.writes}) next plan →
       BodyValid K rules w p names s (.bind x a next) (v.wrap (.bind y v.ty v.op plan))
   | call : Build.Yields (select K rules w s p (.localVar (TypingCandidate.name names x))) v →
       BodyValid K rules w (p ++ ".next") names {s with flow := v.after} next plan →
@@ -170,9 +172,11 @@ private theorem straightNode (K : Logic T L) (rules : SourceRules T L) (w : Worl
       change Work.Outcome.accept (v.wrap (.bind x v.ty v.op rest),after) =
         Work.Outcome.accept (plan,output) at h
       cases h
-      apply BodyValid.bind _ named (ih (.cons namesOk) continued)
-      rw [renameIdentity namesOk]
-      exact picked
+      refine BodyValid.bind (v := v) ?_ named ?_
+      · rw [renameIdentity namesOk]
+        exact picked
+      · rw [renameIdentity namesOk]
+        exact ih (.cons namesOk) continued
   | @call next f x _ ih =>
     simp only [Tree.fold,sourceNode] at accepted
     obtain ⟨v,picked,h⟩ := Build.stage_accept accepted

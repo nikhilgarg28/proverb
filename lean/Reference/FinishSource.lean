@@ -1265,7 +1265,8 @@ def loopBody (p : String) (body : Source T L) (base : Context T L) :
 
 def joinEdges (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String) (s a b : Context T L) :
     Build (JoinSummary T L × Context T L) := do
-  let changes := fun (q : Context T L) => q.writes.take (q.writes.length - s.writes.length)
+  let changes := fun (q : Context T L) =>
+    if q.live then q.writes.take (q.writes.length - s.writes.length) else []
   let edges := [("true",a),("false",b)].filterMap fun (tag,t) =>
     if t.live then some (tag,t.flow) else none
   let writes := changes a ++ changes b
@@ -1439,13 +1440,13 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p arg) fun v =>
     Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
-    let t := {s with flow := callResultState K p x ty v.after}
+    let t := {s with flow := callResultState K p x ty v.after, writes := arg.written ++ s.writes}
     Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath⟩ else t)) fun (rest,u) =>
     pure (v.wrap (.bindCall x ty {target := f,before := s.flow,after := v.after} v.op rest),u)
   | .bind x a k m =>
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (bindName rules w {s with flow := v.after} p x) fun () =>
-    let t := {s with flow := v.after.addLocal x {ty := v.ty,content := .whole v.value}}
+    let t := {s with flow := v.after.addLocal x {ty := v.ty,content := .whole v.value}, writes := a.written ++ s.writes}
     Build.stage (k (if m then t.setBinding x ⟨true,.onEveryPath⟩ else t)) fun (rest,u) =>
     pure (v.wrap (.bind x v.ty v.op rest),u)
   | .pending x (some ty) m k => do
@@ -1468,7 +1469,7 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
         focus K rules w {s with flow := v.after} p (some v.value) (.loc x) owner fields
     let steps ← storeSteps w p v (projected x fields) a
     let flow := (v.after.setContent x a.root).forget (fieldPath x fields)
-    let next := {s with flow,writes := x::s.writes}
+    let next := {s with flow,writes := x::rhs.written ++ s.writes}
     let next := if fields.isEmpty then
         {next with joined := s.joined.filter (· != x)}.setBinding x {s.binding x with assigned := .onEveryPath}
       else next
@@ -1488,12 +1489,12 @@ def sourceNode (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header
     return (.prove s.flow goal rest,u)
   | .statement (.passing f ms args) k => do
     let a ← select K rules w s p (.passing f ms args)
-    let (rest,u) ← k {s with flow := a.after,writes := writtenArguments ms args ++ s.writes}
+    let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args) ++ s.writes}
     return (.store a.steps rest,u)
   | .statement (.callValue f arg) k =>
     Build.stage (select K rules w s p arg) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
-    Build.stage (k {s with flow := a.after}) fun (rest,u) =>
+    Build.stage (k {s with flow := a.after,writes := arg.written ++ s.writes}) fun (rest,u) =>
     pure (a.wrap (.call c a.op rest),u)
   | .elements f x i j k =>
     Build.stage (indexedCall K rules w s p f x i j) fun (c,n) =>
