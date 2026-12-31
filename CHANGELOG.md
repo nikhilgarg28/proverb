@@ -12,7 +12,6 @@ only the current rules; the history lives here.
   struct without running code (`partial.finish`). Arrays, loans and boxes work the same way.
 - A vector lends its unused capacity as slots (`partial.spare`).
 - The trust model has a row for it, `trusted.slot-image`. The core has no new conversion rule.
-
 ### The kernel reads an element of a known list directly (RFC 0214, accepted)
 
 - For an array or a slice that is written out, the kernel finds the element at a known index without walking the list
