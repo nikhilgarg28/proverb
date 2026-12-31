@@ -2,6 +2,7 @@
 
 - **Kind:** decision
 - **Status:** closed
+- **Closed by:** RFC 0140 (`core.asm.select`), accepted 2026-12-25, and its build
 - **Blocks:** contracts of functions that read a union by `&`, or one that is not `Copy`
 - **Rules:** `core.check.select`, `ops.union`
 
