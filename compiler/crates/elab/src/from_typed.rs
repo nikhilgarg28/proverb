@@ -15409,7 +15409,7 @@ impl<'a> Body<'a> {
     /// (`values.open.join`); with what they wrote on the way from here of the
     /// whole ones, each place with a fresh name for its value.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
-        let flow = self.agree_linear(base, arrivals)?;
+        let mut flow = self.agree_linear(base, arrivals)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
         let holds = self
@@ -15425,6 +15425,14 @@ impl<'a> Body<'a> {
             .cloned()
             .collect();
         let listed = self.listed(places.iter(), &flow.written, |_| None);
+        // A local open before the join and whole after it has a new value as a
+        // whole, so a join around this one lists all of it too.
+        for l in listed.iter().filter(|l| l.fields.is_empty()) {
+            if !self.seg.flow.whole.contains(&l.place) {
+                let time = self.write_time();
+                flow.written.write(l.place.clone(), vec![], time);
+            }
+        }
         Ok((flow, listed))
     }
 
@@ -18409,11 +18417,12 @@ impl<'a> Body<'a> {
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
         // Unlike a regular join, a loop exit cannot introduce a
         // partial shape (core.check.join), even with just one break.
-        if flow
-            .open
-            .iter()
-            .any(|(x, fields)| !all_there(fields) && base.open.get(x) != Some(fields))
-        {
+        // An owned plain local becomes unavailable instead (values.open.join).
+        if flow.open.iter().any(|(x, fields)| {
+            !all_there(fields)
+                && base.open.get(x) != Some(fields)
+                && !self.owned.get(x).is_some_and(|ty| self.plain(ty))
+        }) {
             return Err(self.inconsistent_move());
         }
         // No `break` leaves the loop, so its exit takes a proof of `False`
