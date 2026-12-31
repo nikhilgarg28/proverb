@@ -368,7 +368,7 @@ use std::alloc::Raw;
 use std::heap::{Bytes, Receipt};
 
 fn pack<a: Loc, n: Nat>(ptr: Ptr<u8>, bytes: Bytes<a, n>, ticket: Receipt<a, n>) -> Raw<a, n>
-    needs(@(ptr.loc() === a), @(ticket.align() === bytes.block_align()))
+    needs(@(ptr.loc() === a), @(snap!(ticket).align() === snap!(bytes).block_align()))
 {
     Raw { ptr, at: _, bytes, ticket, paired: _ }
 }
@@ -379,7 +379,10 @@ fn main() {}
         proverb_testkit::checked::with_program(src, proverb_target::Target::host(), |_, _| ())
     };
     check(source).unwrap();
-    let missing = source.replace(", @(ticket.align() === bytes.block_align())", "");
+    let missing = source.replace(
+        ", @(snap!(ticket).align() === snap!(bytes).block_align())",
+        "",
+    );
     let error = check(&missing).unwrap_err();
     assert!(error.contains("elab.hole"), "{error}");
 }
@@ -982,6 +985,20 @@ fn types_that_contain_each_other_have_facts() {
     assert_source_returns_42(include_str!(
         "source-runs/types-that-contain-each-other.prvb"
     ));
+}
+
+/// A struct or enum that holds one with a record of typed memory is on the
+/// record's universe level itself (RFC 0159).
+#[test]
+fn records_inside_other_types_have_facts() {
+    assert_source_returns_42(include_str!("source-runs/records-inside-other-types.prvb"));
+}
+
+/// A `match` in logic gives each arm an equation at the type matched on,
+/// whose universe is not always that of ordinary types (RFC 0159).
+#[test]
+fn a_logic_match_reads_an_enum_that_holds_a_record() {
+    assert_source_returns_42(include_str!("source-runs/match-on-records-in-enums.prvb"));
 }
 
 #[test]
@@ -1618,6 +1635,11 @@ fn a_loop_keeps_the_fact_about_the_elements_it_has_written() {
 #[test]
 fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
     assert_source_returns_42(include_str!("source-runs/many-element-writes.prvb"));
+}
+
+#[test]
+fn elements_written_by_calls_are_known() {
+    assert_source_returns_42(include_str!("source-runs/elements-written-by-calls.prvb"));
 }
 
 #[test]

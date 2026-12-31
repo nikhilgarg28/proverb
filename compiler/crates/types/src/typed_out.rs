@@ -334,6 +334,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
         maybe_local: tr.local,
         copy: false,
         logical: false,
+        literal: false,
         bound_nodes: Vec::new(),
         default: None,
         in_contract: false,
@@ -1785,6 +1786,10 @@ impl<'a> Emit<'a> {
             Kind::Std(Std::Ptr, l) => {
                 let target = self.view.list(l)[0];
                 t::Ty::Ptr(self.ty_in(at, target, args)?)
+            }
+            Kind::Std(Std::Static, l) => {
+                let target = self.view.list(l)[0];
+                t::Ty::Static(self.ty_in(at, target, args)?)
             }
             Kind::Std(Std::Snap, l) => {
                 let of = self.view.list(l)[0];
@@ -3967,10 +3972,77 @@ impl<'a> Emit<'a> {
         } else {
             a
         };
-        if self.place_expr(inner) {
-            self.expr(inner)
-        } else {
-            self.value(inner)
+        match self.read_place(inner)? {
+            Some(place) => Ok(place),
+            None => self.value(inner),
+        }
+    }
+
+    /// The place that an index, a range, a length or a shared borrow reads:
+    /// `n`, or, where `n` is a constant or a part of one, its place in the
+    /// compiled program, so that reading one element of a table does not
+    /// copy the table (`const.use`). `None` where `n` is another value.
+    fn read_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        if self.place_expr(n) {
+            return self.expr(n).map(Some);
+        }
+        self.constant_place(n)
+    }
+
+    fn constant_place(&mut self, n: Node<'a>) -> R<Option<t::Expr>> {
+        let kind = match n.kind() {
+            K::ParenExpr => {
+                return match n.children().find(|c| !c.is_token()) {
+                    Some(inner) => self.constant_place(inner),
+                    None => Ok(None),
+                };
+            }
+            K::PathExpr if self.names_constant(n) => {
+                let value = self.expr(n)?;
+                // a number is no table, and a constant with parts that this
+                // module does not see is made by a call
+                if matches!(value.kind, t::ExprKind::Lit(_) | t::ExprKind::Call { .. }) {
+                    return Ok(None);
+                }
+                t::ExprKind::Constant(Box::new(value))
+            }
+            K::FieldExpr => {
+                let (base, field) = self.field_step(n)?;
+                let Some(base) = self.constant_place(base)? else {
+                    return Ok(None);
+                };
+                t::ExprKind::Field {
+                    base: Box::new(base),
+                    field,
+                }
+            }
+            _ => return Ok(None),
+        };
+        let ty = self.expr_ty(n)?;
+        Ok(Some(self.node_expr(n, ty, kind)))
+    }
+
+    /// Whether `n` is a constant, or a field of one.
+    fn part_of_constant(&self, n: Node<'_>) -> bool {
+        match n.kind() {
+            K::PathExpr => self.names_constant(n),
+            K::FieldExpr | K::ParenExpr => {
+                self.base(n).is_some_and(|base| self.part_of_constant(base))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the path `n` names a constant: an item, or an
+    /// implementation's.
+    fn names_constant(&self, n: Node<'_>) -> bool {
+        match self.variant_def(n) {
+            Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
+            Some(Def::Member) => {
+                let reader = crate::items::Reader::new(self.resolved);
+                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+            }
+            _ => false,
         }
     }
 
@@ -4723,9 +4795,94 @@ impl<'a> Emit<'a> {
                     _ => return Err(wrong()),
                 }
             }
+            (ConstValue::Text(text), Kind::Str) => t::ExprKind::Lit(t::Lit::Str(text.clone())),
+            (
+                ConstValue::Placed(_, len) | ConstValue::Static(_, len),
+                Kind::Std(Std::Static, target),
+            ) => {
+                let target = self.view.list(target)[0];
+                let to = self.handle_to(at, value, (target, *len), scope)?;
+                t::ExprKind::Handle(Box::new(to))
+            }
             _ => t::ExprKind::Lit(literal(value).ok_or_else(wrong)?),
         };
         Ok(self.node_expr(at, id, kind))
+    }
+
+    /// What the handle `value` leads to, a value of the type `target`, or
+    /// an array of `len` elements where that is a slice
+    /// (`types.static.form`).
+    fn handle_to(
+        &mut self,
+        at: Node<'_>,
+        value: &ConstValue,
+        (target, len): (Ty, Option<u64>),
+        scope: Option<&Application<'_>>,
+    ) -> R<t::Expr> {
+        let wrong = || Unsupported::new(at.index(), "a handle to this value");
+        // a type parameter of the declaration that the handle is a part of
+        if let (Kind::Param(i), Some(applied)) = (self.view.kind(target), scope) {
+            let target = applied.args[i as usize];
+            return self.handle_to(at, value, (target, len), applied.outer);
+        }
+        let known = scope.map(|applied| applied.known.as_slice());
+        let (ty, elem) = match (self.view.kind(target), len) {
+            (Kind::Slice(elem), Some(len)) => {
+                let of = self.ty_in(at, elem, known)?;
+                let array = t::Ty::Array {
+                    elem: of,
+                    len: t::LenKey::Lit(len),
+                };
+                (self.intern(array), Some(elem))
+            }
+            _ => (self.ty_in(at, target, known)?, None),
+        };
+        let value = match value {
+            ConstValue::Static(id, _) => {
+                let path = self.path(item_path(self.resolved, self.sigs, *id));
+                return Ok(self.node_expr(at, ty, t::ExprKind::Static(path)));
+            }
+            ConstValue::Placed(value, _) => value,
+            _ => return Err(wrong()),
+        };
+        let Some(elem) = elem else {
+            return self.constant_expr(at, value, target, scope);
+        };
+        let kind = match &**value {
+            ConstValue::Array(values) => t::ExprKind::Array(
+                (values.iter())
+                    .map(|v| self.constant_expr(at, v, elem, scope))
+                    .collect::<R<_>>()?,
+            ),
+            ConstValue::Repeat(value) => {
+                let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
+                    return Err(wrong());
+                };
+                t::ExprKind::Repeat {
+                    value: Box::new(self.constant_expr(at, value, elem, scope)?),
+                    len,
+                }
+            }
+            _ => return Err(wrong()),
+        };
+        Ok(self.node_expr(at, ty, kind))
+    }
+
+    /// The handle that the expression `n` forms (`types.static.form`).
+    fn handle(&mut self, n: Node<'a>) -> R<t::Expr> {
+        let ty = self.body.exprs.get(&n.index()).copied();
+        let ty = ty.ok_or_else(|| Unsupported::new(n.index(), "a handle of an unknown type"))?;
+        let Kind::Std(Std::Static, target) = self.view.kind(ty) else {
+            return unsupported(n, "a handle of another type");
+        };
+        let target = self.view.list(target)[0];
+        let reader = crate::items::Reader::new(self.resolved);
+        let of = (self.file, n);
+        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
+        {
+            Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
+            _ => unsupported(n, "a handle to this value"),
+        }
     }
 
     /// The use of a constant as the expression `n` (`const.use`): its
@@ -4787,6 +4944,8 @@ impl<'a> Emit<'a> {
                     .filter_map(|(name, v)| Some((v, ty(name)?)))
                     .unzip()
             }
+            // what a handle leads to is not built here
+            (ConstValue::Placed(..) | ConstValue::Static(..), _) => return true,
             // a type parameter's value is not looked into
             _ => return literal(value).is_some(),
         };
@@ -5236,6 +5395,9 @@ impl<'a> Emit<'a> {
 
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return false;
+        }
         match n.kind() {
             K::Lit => n
                 .child(K::Str)
@@ -5247,7 +5409,12 @@ impl<'a> Emit<'a> {
                     if self.resolved.world.item(id).kind == ItemKind::Static)
             }
             K::MethodCall if let Some(base) = self.element_base(n) => self.place_expr(base),
-            K::FieldExpr | K::IndexExpr | K::ParenExpr | K::ByExpr => {
+            // an element of a constant is read in place, and a whole
+            // constant or a field of one is a value
+            K::IndexExpr => self
+                .base(n)
+                .is_some_and(|base| self.place_expr(base) || self.part_of_constant(base)),
+            K::FieldExpr | K::ParenExpr | K::ByExpr => {
                 self.base(n).is_some_and(|base| self.place_expr(base))
             }
             // an accessor's result is a place (`fn.accessor`)
@@ -5486,6 +5653,9 @@ impl<'a> Emit<'a> {
     }
 
     pub(super) fn expr(&mut self, n: Node<'a>) -> R<t::Expr> {
+        if self.body.handles.binary_search(&n.index()).is_ok() {
+            return self.handle(n);
+        }
         if (n.kind() == K::ClosureExpr && self.is_proof(n))
             || n.kind() == K::WitnessExpr
             || self.matches_proof(n)
@@ -8511,11 +8681,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "an index of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
+        let Some(base) = self.read_place(base)? else {
             return unsupported(n, "an index of a value that is not a place");
-        }
+        };
         Ok(t::ExprKind::Index {
-            base: Box::new(self.expr(base)?),
+            base: Box::new(base),
             index: Box::new(self.value(index)?),
             via,
             proof: None,
@@ -8530,11 +8700,11 @@ impl<'a> Emit<'a> {
         if !base_ty.is_some_and(|t| matches!(self.view.kind(t), Kind::Array(..) | Kind::Slice(_))) {
             return unsupported(n, "a range of a value that is not an array or slice");
         }
-        if !self.place_expr(base) {
-            return unsupported(n, "a range of a value that is not a place");
-        }
         let (start, end) = range_ends(range)?;
-        let base = Box::new(self.expr(base)?);
+        let Some(base) = self.read_place(base)? else {
+            return unsupported(n, "a range of a value that is not a place");
+        };
+        let base = Box::new(base);
         let start = start.map(|e| self.value(e).map(Box::new)).transpose()?;
         let mut end = end.map(|e| self.value(e)).transpose()?;
         if range.child(K::DotDotEq).is_some() {
@@ -8570,11 +8740,11 @@ impl<'a> Emit<'a> {
 
     fn method_call(&mut self, n: Node<'a>) -> R<t::ExprKind> {
         if let Some(recv) = self.builtin_len(n) {
-            if !self.place_expr(recv) {
+            let Some(base) = self.read_place(recv)? else {
                 return unsupported(n, "the length of a value that is not a place");
-            }
+            };
             return Ok(t::ExprKind::Len {
-                base: Box::new(self.expr(recv)?),
+                base: Box::new(base),
             });
         }
         let recv = n

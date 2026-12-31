@@ -951,6 +951,47 @@ Checked main.prvb
     );
 }
 
+#[test]
+fn unused_struct_pattern_name_fixes_preserve_field_labels() {
+    let w = Workspace::new();
+    let source = "\
+struct P { a: u32, b: u32 }
+
+fn main() -> u32 {
+    let p = P { a: 1, b: 2 };
+    let P { a, b } = p;
+    a
+}
+";
+    let shorthand = "let P { a, b } = p;";
+    for (statement, expected) in [
+        (shorthand, "let P { a, b: _b } = p;"),
+        (
+            "let (P { a, b }, _) = (p, 0u32);",
+            "let (P { a, b: _b }, _) = (p, 0u32);",
+        ),
+        ("let P { a, b: spare } = p;", "let P { a, b: _spare } = p;"),
+    ] {
+        let program = source.replace(shorthand, statement);
+        w.write("main.prvb", &program);
+
+        let out = success(w.run(&["check", "main.prvb", "--json"]));
+        let warning: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(warning["code"], "W0003");
+        let edit = &warning["help"][0]["edits"][0];
+        let start = edit["start"].as_u64().unwrap() as usize;
+        let end = edit["end"].as_u64().unwrap() as usize;
+        let mut fixed = program.clone();
+        fixed.replace_range(start..end, edit["replacement"].as_str().unwrap());
+        assert_eq!(fixed, source.replace(shorthand, expected));
+
+        let rendered = text(&success(w.run(&["check", "main.prvb"])));
+        assert!(rendered.contains(expected), "{rendered}");
+        w.write("main.prvb", fixed);
+        success(w.run(&["check", "main.prvb", "--deny-warnings"]));
+    }
+}
+
 /// A proposition of a type uses the trait its method call goes through,
 /// and the library's own imports are never reported to a user.
 #[test]
@@ -15348,8 +15389,8 @@ use std::heap::{Grant, Slot, init, take};
 
 fn roundtrip<T: ?Discard, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, x: T)
     -> (out: T, empty: Grant<T, a, FULL>)
-    needs(@(p.loc() === a), @(g.slot() === Slot::Uninit))
-    gives(@(snap!(out) === snap!(x)), @(empty.slot() === Slot::Uninit))
+    needs(@(p.loc() === a), @(snap!(g).slot() === Slot::Uninit))
+    gives(@(snap!(out) === snap!(x)), @(snap!(empty).slot() === Slot::Uninit))
 {
     let g = init(p, g, x);
     take(p, g)
@@ -15379,7 +15420,7 @@ use std::heap::{Bytes, Grants, Spent, Slot};
 
 fn carve<T: ?Discard, a: Loc, n: Nat, count: Nat>(b: Bytes<a, n>)
     -> (g: Grants<T, a, count, FULL>, s: Spent<a, n>)
-    needs(@(count * layout_size<T>() === n && layout_align<T>() <= b.align()))
+    needs(@(count * layout_size<T>() === n && layout_align<T>() <= snap!(b).align()))
 {
     b.into_grants<T>(count)
 }
@@ -15387,8 +15428,8 @@ fn carve<T: ?Discard, a: Loc, n: Nat, count: Nat>(b: Bytes<a, n>)
 fn restore<T: ?Discard, a: Loc, other: Loc, n: Nat, count: Nat>(
     g: Grants<T, a, count, FULL>, s: Spent<a, n>,
 ) -> Bytes<a, n>
-    needs(@(s.size() === layout_size<T>() && s.count() === count),
-        @(every_is(g.slots(), snap!(Slot::Uninit))))
+    needs(@(snap!(s).size() === layout_size<T>() && snap!(s).count() === count),
+        @(every_is(snap!(g).slots(), snap!(Slot::Uninit))))
 {
     Bytes::from_grants(g, s)
 }
@@ -15486,10 +15527,10 @@ fn same_storage<T: ?Discard, U: ?Discard, a: Loc, n: Nat>(
     empty: Grant<Box<Vec<T, Malloc>, Malloc>, a, FULL>, block: Spent<a, n>,
 ) -> (out: Grant<Box<Vec<U, Malloc>, Malloc>, a, FULL>, next: Spent<a, n>)
     needs(
-        @(empty.slot() === Slot::Uninit),
-        @(block.size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && block.count() === 1),
+        @(snap!(empty).slot() === Slot::Uninit),
+        @(snap!(block).size() === layout_size<Box<Vec<T, Malloc>, Malloc>>() && snap!(block).count() === 1),
         @(layout_size<Box<Vec<T, Malloc>, Malloc>>() === n && layout_size<Box<Vec<U, Malloc>, Malloc>>() === n),
-        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= block.align()),
+        @(layout_align<Box<Vec<U, Malloc>, Malloc>>() <= snap!(block).align()),
     )
 {
     recarve<Box<Vec<T, Malloc>, Malloc>, Box<Vec<U, Malloc>, Malloc>, a, n>(empty, block)
@@ -15534,8 +15575,8 @@ fn move_all<T: ?Discard, a: Loc, b: Loc, n: Nat>(
     src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>,
 ) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, n, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === n),
-        @(all_init(src.slots())), @(every_is(dst.slots(), snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots(), snap!(Slot::Uninit)) && live.slots() === src.slots()))
+        @(all_init(snap!(src).slots())), @(every_is(snap!(dst).slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(snap!(empty).slots(), snap!(Slot::Uninit)) && snap!(live).slots() === snap!(src).slots()))
 {
     move_cells(p, q, len, src, dst)
 }
@@ -15545,11 +15586,11 @@ fn resize<T: ?Discard, a: Loc, b: Loc, n: Nat, m: Nat>(
     src: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, dst: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>,
 ) -> (empty: Grants<Box<Vec<T, Malloc>, Malloc>, a, n, FULL>, live: Grants<Box<Vec<T, Malloc>, Malloc>, b, m, FULL>)
     needs(@(p.loc() === a && q.loc() === b && len === k), @(k <= n && k <= m),
-        @(all_init(take(src.slots(), k))), @(every_is(skip(src.slots(), k), snap!(Slot::Uninit))),
-        @(every_is(dst.slots(), snap!(Slot::Uninit))))
-    gives(@(every_is(empty.slots(), snap!(Slot::Uninit))),
-        @(take(live.slots(), k) === take(src.slots(), k)),
-        @(every_is(skip(live.slots(), k), snap!(Slot::Uninit))))
+        @(all_init(take(snap!(src).slots(), k))), @(every_is(skip(snap!(src).slots(), k), snap!(Slot::Uninit))),
+        @(every_is(snap!(dst).slots(), snap!(Slot::Uninit))))
+    gives(@(every_is(snap!(empty).slots(), snap!(Slot::Uninit))),
+        @(take(snap!(live).slots(), k) === take(snap!(src).slots(), k)),
+        @(every_is(skip(snap!(live).slots(), k), snap!(Slot::Uninit))))
 {
     relocate(p, q, len, k, src, dst)
 }
@@ -17436,9 +17477,9 @@ use foundation::mem::{Loc, Frac, FULL, layout_size, layout_align};
 
 fn retype<T: ?Discard, U: ?Discard, a: Loc>(empty: Grant<T, a, FULL>)
     -> (out: Grant<U, a, FULL>)
-    needs(@(empty.slot() === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
+    needs(@(snap!(empty).slot() === Slot::Uninit), @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()))
-    gives(@(out.slot() === Slot::Uninit))
+    gives(@(snap!(out).slot() === Slot::Uninit))
 {
     empty.retype_empty<U>()
 }

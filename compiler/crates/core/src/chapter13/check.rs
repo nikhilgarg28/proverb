@@ -500,11 +500,7 @@ impl BodyFills {
         st: &'a mut Store,
         snaps: &'a LayeredVec<SnapDecl>,
     ) -> impl super::ids::Ids + 'a {
-        super::fill::Fill {
-            st,
-            snaps,
-            fs: &self.terms,
-        }
+        super::fill::Fill::new(st, snaps, &self.terms)
     }
 
     fn is_empty(&self) -> bool {
@@ -1088,7 +1084,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 (Some(Sep::Given(p)), Some((u, rest_us))) => {
                     let u = self.term_here(s, u, &p)?;
                     need!(
-                        self.k.has_type(self.st, &s.logic, &u, &p),
+                        self.k.has_type_in(self.st, &s.logic, &u, &p),
                         Rule::CheckApart,
                         "the proof does not show the places apart"
                     );
@@ -1264,7 +1260,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         need!(
             ls.iter().zip(ts).all(|(a, t)| {
                 let a = a.subst(self.st, &terms);
-                k.has_type(self.st, &s.logic, t, &a)
+                k.has_type_in(self.st, &s.logic, t, &a)
             }),
             Rule::AnyConstruct,
             "a logical witness does not have its binder's type"
@@ -1794,7 +1790,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let want = k.in_bounds(self.st, &i, &n);
                 let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &want),
+                    k.has_type_in(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
                     Cause::IndexProof,
                     "the index is not shown in bounds"
@@ -1845,7 +1841,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let want = k.range_in(self.st, &lo, &hi, &n);
                 let proof = self.bounds_proof(s, proof, &want)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &want),
+                    k.has_type_in(self.st, &s.logic, &proof, &want),
                     Rule::CheckElement,
                     Cause::RangeProof,
                     "the range is not shown in bounds"
@@ -2007,7 +2003,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let v = k.const_param(self.st, n);
                 let of = k.snap(self.st, &t);
                 need!(
-                    k.has_type(self.st, &s.logic, &v, &of),
+                    k.has_type_in(self.st, &s.logic, &v, &of),
                     Rule::CheckConst,
                     "{n} is not a const parameter in scope"
                 );
@@ -2132,12 +2128,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// The conversion judgement and portable error text are unchanged.
     fn require_type(
         &mut self,
-        l: &[(String, LogicalTy)],
+        l: &Logic,
         actual: &Ty,
         expected: &Ty,
         rule: Rule,
         detail: impl FnOnce() -> String,
     ) -> Chk<()> {
+        let k = self.k;
+        let _within = k.within(l);
         if self.k.conv_ty(self.st, l, actual, expected) {
             return Ok(());
         }
@@ -2463,7 +2461,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     };
                     let e = self.term_here(s, e, &a)?;
                     need!(
-                        k.has_type(self.st, &s.logic, &e, &a),
+                        k.has_type_in(self.st, &s.logic, &e, &a),
                         Rule::CheckPlaceTuple,
                         Cause::BindingType,
                         "the proof {f} passed for {x} does not check"
@@ -2593,7 +2591,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             err
                         }
                     })?;
-                    if !k.has_type(self.st, &s.logic, &t, &want) {
+                    if !k.has_type_in(self.st, &s.logic, &t, &want) {
                         let err = CoreError::new(
                             Rule::CheckCall,
                             format!("the term for {name} does not check"),
@@ -3424,7 +3422,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             };
             let h = self.term_here(&s2, proof, &want)?;
             need!(
-                k.has_type(self.st, &s2.logic, &h, &want),
+                k.has_type_in(self.st, &s2.logic, &h, &want),
                 Rule::LogicTransport,
                 Cause::BindingType,
                 "a proof does not prove its logical arguments equal"
@@ -3484,7 +3482,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 };
                 let value = self.term_here(&s, value, ty)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &value, ty),
+                    k.has_type_in(self.st, &s.logic, &value, ty),
                     Rule::CheckConstruct,
                     Cause::BindingType,
                     "the logical field does not check"
@@ -3709,7 +3707,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     lf.iter().all(|e| match lookup(&fs, e.0.as_str()) {
                         Some(Ty::Logical { ty: a, .. }) => {
                             let w = k.subst(self.st, &inst, a);
-                            k.has_type(self.st, &s.logic, &e.1, &w)
+                            k.has_type_in(self.st, &s.logic, &e.1, &w)
                         }
                         _ => true,
                     }),
@@ -3748,7 +3746,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 need!(
                     logical.len() == logic.len()
                         && logical.iter().zip(&logic).all(|(t, u)| match u {
-                            Ty::Logical { ty: a, .. } => k.has_type(self.st, &s.logic, t, a),
+                            Ty::Logical { ty: a, .. } => k.has_type_in(self.st, &s.logic, t, a),
                             _ => false,
                         }),
                     Rule::SyntaxStatements,
@@ -3809,7 +3807,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                             };
                             let e = self.term_here(&s1, e, a)?;
                             need!(
-                                k.has_type(self.st, &s1.logic, &e, a),
+                                k.has_type_in(self.st, &s1.logic, &e, a),
                                 Rule::TypesTupleDependent,
                                 Cause::BindingType,
                                 "the component {f}'s term does not check"
@@ -4230,7 +4228,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         };
         s.logic.iter().any(|(name, _)| {
             let proof = mk::var(self.st, name);
-            self.k.has_type(self.st, &s.logic, &proof, &goal)
+            self.k.has_type_in(self.st, &s.logic, &proof, &goal)
         })
     }
 
@@ -4640,7 +4638,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let ty = self.ty_here(&s, &ty)?;
                 let value = self.term_here(&s, value, &ty)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &value, &ty),
+                    k.has_type_in(self.st, &s.logic, &value, &ty),
                     Rule::SyntaxTerms,
                     Cause::BindingType,
                     "the term bound to {x} does not check"
@@ -4985,7 +4983,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let a = k.is_variant(self.st, &t, &v, variant);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &a),
+                    k.has_type_in(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
@@ -5080,7 +5078,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let a = k.is_variant(self.st, &t, &w, v);
                 let proof = self.term_here(&s, proof, &a)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &proof, &a),
+                    k.has_type_in(self.st, &s.logic, &proof, &a),
                     Rule::CheckSelect,
                     "the proof does not fix the variant"
                 );
@@ -5348,7 +5346,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 let f = k.false_prop(self.st);
                 let t = self.term_here(&s, t, &f)?;
                 need!(
-                    k.has_type(self.st, &s.logic, &t, &f),
+                    k.has_type_in(self.st, &s.logic, &t, &f),
                     Rule::CheckAbsurd,
                     "the term does not prove False"
                 );
@@ -9725,7 +9723,11 @@ fn declaration_checks(
     }
     super::founded::finite_ok(p)?;
     {
-        for d in &p.structs {
+        // The library's declarations were checked when it was stored, and a
+        // level judgment reads nothing that a program adds to it.
+        let (structs, enums, statics, erased) = library.map_or((0, 0, 0, 0), |l| l.types());
+        let functions = library.map_or(0, |l| l.functions());
+        for d in p.structs.iter().skip(structs) {
             k.declaration_levels(st, &d.name, &d.type_params, &d.indices, [])?;
             let under = k.scoped(d.type_params.clone());
             let mut l = d.indices.clone();
@@ -9740,7 +9742,7 @@ fn declaration_checks(
                 l.push((x.clone(), under.snap(st, t)));
             }
         }
-        for d in &p.enums {
+        for d in p.enums.iter().skip(enums) {
             k.declaration_levels(
                 st,
                 &d.name,
@@ -9749,10 +9751,14 @@ fn declaration_checks(
                 d.variants.iter().flat_map(|v| &v.1),
             )?;
         }
-        for d in &p.statics {
+        for d in p.statics.iter().skip(statics) {
             k.declaration_levels(st, &d.name, &[], &[], [&d.ty])?;
         }
-        for (name, sig) in k.functions().admission_signatures() {
+        let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
+        for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
+            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
+        }
+        for (name, sig, _) in k.functions().erased().skip(erased) {
             signature_levels(k, st, name, &sig.type_params, &[], sig)?;
         }
     }

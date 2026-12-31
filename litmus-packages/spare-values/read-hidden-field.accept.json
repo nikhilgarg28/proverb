@@ -1,0 +1,13 @@
+{
+  "question": "Does a client use a bound in a proof field that a `spec mod` hides?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\npub spec mod time {\n    pub struct Nanos { pub nanos: u32, .. }\n}\nimpl mod time {\n    struct Nanos { nanos: u32, ok: @(nanos < 1_000_000_000) }\n}\n\nlogic fn maybe() -> @(layout_size<Option<time::Nanos>>() === 4) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

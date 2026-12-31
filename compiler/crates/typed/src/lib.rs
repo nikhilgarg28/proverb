@@ -705,7 +705,7 @@ impl Expr {
     /// call or aggregate. Even a place can invoke an indexer or accessor.
     pub fn may_emit(&self) -> bool {
         match &self.kind {
-            ExprKind::Lit(_) | ExprKind::FnItem(_) => false,
+            ExprKind::Lit(_) | ExprKind::FnItem(_) | ExprKind::Handle(_) => false,
             ExprKind::Use { place, .. } | ExprKind::Borrow { place, .. } => {
                 !matches!(place.kind, ExprKind::Local(_))
             }
@@ -969,6 +969,14 @@ pub enum ExprKind {
     Lit(Lit),
     Local(LocalId),
     Static(PathId),
+    /// A handle to a value of the compiled program (`types.static.form`):
+    /// to the static this names, or to the constant that it writes out. The
+    /// value of a handle to a slice is an array.
+    Handle(Box<Expr>),
+    /// The place in the compiled program of the constant that this writes
+    /// out, where a part of it is read or it is lent (`const.use`). It is
+    /// never written.
+    Constant(Box<Expr>),
     /// A function item as a value, with its arguments.
     FnItem(Callee),
     /// A struct or tuple field; a tuple's fields are `0`, `1`, ..
@@ -1690,6 +1698,8 @@ pub enum Ty {
     },
     Slice(TyId),
     Ptr(TyId),
+    /// The address of a value in the compiled program (`types.static`).
+    Static(TyId),
     /// A struct, enum, union or `perm` (its declaration says which): its
     /// indices are terms, outside type identity.
     Adt {

@@ -1,0 +1,13 @@
+{
+  "question": "Do an alias, parentheses and a byte character change what is read?",
+  "spec": [
+    "layout.spare.read"
+  ],
+  "rfc": "0219",
+  "issue": "issues/niches-from-proofs.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::mem::layout_size;\n\ntype Id = u32;\n\nstruct User { id: Id, ok: @((id) != 0) }\nstruct Digit { d: u8, ok: @((d >= b'0') && (d <= b'9')) }\n\nlogic fn user() -> @(layout_size<Option<User>>() === 4) { _ }\nlogic fn digit() -> @(layout_size<Option<Digit>>() === 1) { _ }\n\nfn main() -> u32 { 0 }\n"
+  }
+}

@@ -1,0 +1,11 @@
+//~ question: Can a filled slot of a type that cannot be copied be repeated?
+//~ spec: partial.slot.repeat
+//~ rfc: 0216
+
+use std::partial::Slot;
+
+struct Name { id: u32 }
+
+fn f(n: Name) {
+    let _a = [Slot::Init(n); 100]; //~ error[P0225]: `Slot<Name>` is not `Copy`
+}
