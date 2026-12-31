@@ -25,9 +25,16 @@ matched with a reference goes through it, and the names in it are references to 
 
 In a contract, a proof or other logical code, a reference stands for its model. That of a `&'a T` is its
 referent's model. That of a `&'a mut T` is the model of what the referent holds at that point, so it changes with each
-write through the reference. `===` on two references compares these models, and never says that they are one borrow. In a `gives` block, a parameter's name is its value at entry, as
+write through the reference. Such a write, and an exclusive borrow of what `r` leads to, count as a write of `r` and of every place that holds it: each has a new version ([logic.version](05-logic.md)), a loop that does
+it writes them ([elab.loop.writes](132-proposed-loop-writes.md)), and it opens a struct in which the type of another field mentions the one with `r` ([values.open.dependent](03-values-and-places.md)). `snap!(r)` is the
+snapshot of what `r` leads to, as today for a parameter. Which borrow a stored reference is, is a part of the snapshot of the value that holds it. `===` on two references compares these models, and never says that they are one borrow. In a `gives` block, a parameter's name is its value at entry, as
 [fn.contract.final](04-functions.md) says. So contracts are written as today:
 `fn bump(n: &mut u32) gives(@(final!(n) === n + 1))`.
+
+`&T` and `&mut T` implement the traits of `std::cmp` and `std::hash` where `T` does, by the values that they lead to. So `a == b` and `a < b` work for two references of one type.
+
+A borrow of a computed value, as in `&make()`, lends a temporary. It lasts to the end of the statement, and to the end of the block where Rust's rule for `let` extends it, as in `let r = &make();`. A borrow of a constant, a static or a
+literal may have any lifetime.
 
 r[refs.lifetime]
 A lifetime is written `'` and a name directly after it, with no `'` directly after
@@ -44,14 +51,17 @@ parameters: `struct Parser<'a> { .. }`. In the signature of a function,
 
 A closure type, a function pointer type and the `Trait(A) -> R` form of a bound are signatures of their own by these rules.
 `for<'a>` before such a type declares a lifetime that each call chooses.
+Each `'_` in the header of an implementation is a lifetime parameter of its own. A borrowed permission in a `needs` block may have a lifetime, as in
+`fn held<'a, T>() -> (t: &'a T) needs(value: &'a T)`, and then the result keeps it borrowed. A result with a lifetime that no parameter has, as in `fn zero<'a>() -> &'a u32`, has it named, and the caller chooses it.
 A struct, enum or type alias names each of its lifetimes. In a type written in a body, a lifetime that is
 left out, or written `'_`, is the one that typing finds.
 
 ## The permission to read
 
 r[refs.alive]
-A function, a method of a trait among them, borrows `&Alive<'a>` for each lifetime `'a` in its signature or in
-the header of its implementation, and the `Live` of each type parameter ([refs.alive.trait]). Its `needs` block doesn't list them. They are part of the contract, so an interface shows
+A function of runtime code, a method of a trait among them, borrows `&Alive<'a>` for each lifetime `'a` that is that of a reference or an argument of a runtime type in its signature or in
+the header of its implementation, and the `Live` of each type parameter ([refs.alive.trait]). It doesn't for a lifetime whose `Alive` or `Dead` its contract names, nor for one that is a result ([fn.result.logical](04-functions.md)).
+A logic fn borrows nothing in this way, so it stays pure ([logic.fn.kinds](05-logic.md)). Its `needs` block doesn't list them. They are part of the contract, so an interface shows
 them and a caller must have them. In a program's own text `Alive` isn't written for a reference.
 
 A type `&'b X` or `&'b mut X` says that each lifetime in `X`, and each in what a type parameter or `Self` in `X` stands for, lasts at least as long as `'b`. This holds for
@@ -62,16 +72,16 @@ r[refs.alive.trait]
 Each type has a hidden companion that no program names: `Live`, a `Fungible` type. It is the tuple of `Alive<'a>` for each lifetime
 that the type names, and of the `Live` of each of its type arguments. It is `()` if there are none.
 
-- Each method of a trait borrows the `&Live` of `Self` and of the trait's arguments. That is part of the trait's contract. A bound adds
+- Each method of a trait that is runtime code borrows the `&Live` of `Self` and of the trait's arguments. The only exception is `Drop::drop`, which borrows their `Ends`. That is part of the trait's contract. A bound adds
   nothing, so a supertrait's method and a derived implementation need no more.
 - The type that an implementation gives for an associated type names only lifetimes and type parameters of `Self`, of the trait's arguments and of the associated type itself.
   So each part of its `Live` can be had from theirs. The compiler writes that step for each implementation, one part at a time, and generic code uses it for `T::Item`.
 - Letting a value go borrows less, a second companion `Ends`. It is `()` for a reference and for every type without a `Drop` in any part. It is `Live` for a type with a `Drop` of its own, and for a trait value. For any other type it
-  is made of those of its parts, and that of a type parameter is unknown and can be had from its `Live`. A `Drop` implementation has the `Live` of its type without listing it. So [values.drop.discard](49-drop.md) stays as it
+  is made of those of its parts, and that of a type parameter is unknown and can be had from its `Live`. A type that comes up again inside itself, as in a list, adds nothing the second time. A `Drop` implementation has the `Ends` of its type without listing it, which is its `Live` except with `OnlyDrops` ([refs.use]). So [values.drop.discard](49-drop.md) stays as it
   is: a type with a `Drop` that lists nothing is `Discard`, and generic code may let it go.
 - `T: Closed` says that the `Live` of `T` is `()`.
 - A binder of an `Any` type may have a lifetime among its bounds: `Any<|S: Show + 'a| -> Box<S>>`. That is how the type mentions `'a`, as [gen.any.keys](23-trait-values.md) asks if the hidden type does. The hidden type names no lifetime
-  that isn't mentioned, and no type parameter that isn't `Closed`. The `Live` of the trait value is `Alive<'a>`. A `Some` type in a result needs none: its hidden type may name the lifetimes of the signature, and its `Live` is made of theirs.
+  that isn't mentioned, and no type parameter that isn't `Closed`. The `Live` of the trait value is made of every lifetime and type parameter that the `Any` type mentions, `'a` among them. A `Some` type in a result needs none: its hidden type may name the lifetimes of the signature, and its `Live` is made of theirs.
 
 What a trait's methods need beyond this, such as a lock's permission, is still declared, as `type Needs`.
 
@@ -158,8 +168,8 @@ r[refs.shorter]
 The lifetime of a borrow `&p` or `&mut p` is a new one, also where `p` is reached through a reference `r`. While
 such a borrow lasts, `r` is in use, and if `r` is exclusive, only places apart from `p` can be reached through it.
 
-An exclusive reference `r` that is given as an argument, a field, an element or a result is borrowed again: `r` there stands for `&mut *r`. A `let` and an assignment
-move it. Where a `&T` is wanted, an exclusive `r` stands for `&*r`, in each of these places and in a `let` with a type.
+An exclusive reference `r` that is given as an argument, a field, an element or a result is borrowed again: `r` there stands for `&mut *r`. So it is in an assignment to a
+local or field of a reference type, and in a `let` with a type. A `let` without a type moves it. Where a `&T` is wanted, an exclusive `r` stands for `&*r`, in each of these places.
 
 Typing may make one lifetime of a parameter's `'a`, or one that is in scope for the whole body, and another such lifetime or that of a borrow made in the body, because a
 reference `r` with `'a` is used there. Then that use of `r` gets a new lifetime, which ends before `'a` does: a shared one is
@@ -185,11 +195,12 @@ So with `s: &'b &'a mut u32`, `&**s` can have the lifetime `'b` and not `'a`. Wi
 
 r[refs.final]
 `final!(r)` of an exclusive reference `r` is what its referent holds when the borrow ends. It is written only in a `gives`
-block, for a parameter or for a reference in the result, and in a proof that the function returns.
+block, for a parameter that is a reference, for a reference in a field of a parameter taken by value, as in `final!(w.buf)`, and for a reference in the result, and in a proof that the function returns.
 
 - If the reference is given up before the function returns, `final!(r)` is known at the return, as today.
 - If the result has references that are parts of `r`, the block may relate `final!(r)` to theirs. The caller learns
   what this says of `final!(r)` when it knows the others.
+- Otherwise `r` may still be used after the return, as where the function stored it in a place of the caller's. Then nothing can be proved of `final!(r)`. That what `r` leads to holds `v` at the return doesn't show that the borrow ends with `v`.
 
 When a borrow of a place ends, the place holds what the reference had when it was given up, if the function can see
 that it is the same reference: since the borrow it was in a local, or in a field, a variant or a tuple that was taken apart by name. That is lost if the place where the reference lies
@@ -199,7 +210,7 @@ whose contract doesn't say, nothing is known of the place. Equal values never sh
 A reference that lies in a `&mut` parameter, in its fields, is the same one after the call if the body of the function, or of the method of a type, leaves it alone on every path: it doesn't assign the place where the
 reference lies, and lends no place that holds it by `&mut`, unless to a function that leaves it alone too. The compiler adds this to the function's interface, and the core checks it. A call of a trait's method on a type that the caller knows goes by the implementation's method. For a call on a type parameter, for a function pointer and in a group of functions that call each other,
 nothing is known in this way. There a `gives` block may promise it, as `alias!(final!(self), self)`. For `a` and `b` of one type, or snapshots of it, `alias!(a, b)` is the proposition that they hold `&mut` references in the same positions, and that the origins of each two are equal. So a reborrow is no alias of the reference that it was made from.
-It says nothing of values, nor of `&` references. It is an error on a type that is known to hold no `&mut`.
+It says nothing of values, nor of `&` references, nor of references in a cell. It is true for a type that holds no `&mut`, so that such a type can implement a trait whose method promises it. Written outside of a trait's contract for such a type, it gets a warning.
 
 Before the borrow ends there is no term for its final value. A program can't bind, store or pass one, and no
 proposition states it. In the core it is an index of a permission, which comes to exist when the reference is given up
@@ -213,14 +224,14 @@ speaks of models, as that of `swap` does, says nothing of them.
 | Rule | Statement |
 |---|---|
 | Borrow | `&mut p` gives a `&'a mut T` whose origin `b` is equal to no earlier one |
-| Give up | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives `Last<b, v>`, where `v` is what the referent holds then |
-| Give back | The end of the block that holds the place gives `Left<b, w>`, where `w` is what the place holds then |
+| Give up | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives `Last<b, v>`, where `v` is the snapshot of what the referent holds then |
+| Give back | The end of the block that holds the place gives `Left<b, w>`, where `w` is the snapshot of what the place holds then |
 | Agree | `Last<b, v>` and `Left<b, w>` give `@(v === w)` |
 | Split | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a reference to each field, each with a new origin `ci`, and a permission that turns all of `Last<ci, ui>` into `Last<b, v>`, where `v` is the struct of the `ui`. No field's type may mention another field. For an enum that is known to be a certain variant, it gives one to each field of that variant, and `v` is the variant of the `ui` |
-| Freeze | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a `&'a T` and `Last<b, v>`, where `v` is the model of both |
-| Return | A call whose result has parts of a reference with the origin `b` gives a permission that turns their `Last<ci, ui>` into `Last<b, v>`, for a `v` of which the callee's `gives` block holds |
+| Freeze | With `&Alive<'a>`, a `&'a mut T` of the origin `b` is consumed and gives a `&'a T` and `Last<b, v>`, where `v` is the snapshot of what both lead to |
+| Return | A call whose result has parts of a reference with the origin `b` gives a permission that turns their `Last<ci, ui>` into `Last<b, v>`, for a `v` of which the callee's `gives` block holds. That `v` comes to exist only when the last of them is handed in |
 | Shorten | With `Outlasts<'a, 'b>`, a `&'a T` gives a `&'b T` with the same model |
-| Through | With `Outlasts<'a, 'b>`, a `&'b mut` to a place that holds a `&'a mut T` of the origin `c` is consumed and gives a `&'b mut T` of a new origin `d`, and a permission that turns `Last<d, u>` into the `Last` of the first, where the place holds the reference of the origin `c` with the model `u` |
+| Through | With `Outlasts<'a, 'b>`, a `&'b mut` to a place that holds a `&'a mut T` of the origin `c` is consumed and gives a `&'b mut T` of a new origin `d`, and a permission that turns `Last<d, u>` into the `Last` of the first, where the place holds the reference of the origin `c`, leading to `u`. If the place is a field that another field's type mentions, that struct is open meanwhile, as [refs.value] says |
 
 *Split* is only for fields, which the compiler names. A part that an accessor chose, such as `PartMut::get_mut`, goes by *Return*, since its body may write
 elsewhere before it returns the place. If its contract says nothing of `final!` of the whole, nothing is known.
@@ -274,30 +285,33 @@ no type in `g`'s signature names one of `g`'s runtime parameters.
 | `values.second-class`, `values.second-class.consequence`, `values.modes.syntax`, `values.alias.not-value` (chapter 3) | They go. A borrow is a value, and `&T` is a type. |
 | `values.modes.bare` (chapter 3) | A bare name of a reference is the reference, not the value there. |
 | `values.alias`, `values.alias.meaning`, `values.alias.extent`, `values.alias.whole` (chapter 3) | `let r = &p;` binds a reference, which ends after its last use. |
-| `values.match.modes`, `values.match.assign` (chapter 3) | A binding under `&` or `&mut` is a reference, and ends after its last use. The scrutinee may be assigned then. |
+| `values.match.modes`, `values.match.assign` (chapter 3), `ops.pat.modes` (chapter 31) | A binding under `&` or `&mut` is a reference, and ends after its last use. The scrutinee may be assigned then. `match x.field` with `x: &T` matches the field by value, as in Rust, and `match &x.field` borrows. |
+| `values.place.tuple` (chapter 3) | **Open** (choice 6). `(&mut a, &mut b)` is a tuple of two references. Where a `&mut (A, B)` is wanted, it may stay a place made of two. |
+| `values.open.dependent` (chapter 3), `logic.version` (chapter 5), `elab.loop.writes` (chapter 132) | A write through a stored `&mut` counts as a write of the place that holds it (`refs.value`). |
 | `overview` notation (chapter 1) | `&` and `&mut` are types, not modes. |
 | `types.param.logical` (chapter 2) | A lifetime may also be written `'a`. |
-| `fn.accessor`, `fn.accessor.origin`, `fn.accessor.final` (chapter 4), `fn.accessor.mixed` (chapter 135) | An accessor is a function whose result is a reference. It keeps the borrows that have the result's lifetime, not those of all arguments. |
+| `fn.accessor`, `fn.accessor.origin`, `fn.accessor.final` (chapter 4), `fn.accessor.mixed` (chapter 135) | An accessor is a function whose result is a reference. It keeps the borrows that have the result's lifetime, not those of all arguments. A result from a constant, a static or a borrowed permission names its lifetime. `litmus/types-static/read-outlives-handle.accept.prvb` is then written `fn name_of<'a>(f: Field) -> &'a str`. |
 | `fn.closure.second-class`, `fn.closure.type`, `fn.closure.generic` (chapter 4), `fn.capture.mode`, `fn.capture.storage` (chapter 91) | A closure that borrows can be kept (`refs.closure`). |
 | `fn.capture.all` (chapter 123), `fn.closure.needs`, `fn.closure.needs.lent` (chapter 133) | `Live` is supplied without being listed. |
 | `fn.pointer`, `fn.pointer.from` (chapter 4) | Extended by `refs.fn-pointer`. |
 | `values.modes`, `values.modes.where` (chapter 3) | `&` and `&mut` are modes only of a permission in a `needs` block. Elsewhere they make types. |
-| `fn.contract.final` (chapter 4) | `final!` also for a reference in the result (`refs.final`). |
+| `fn.contract.final` (chapter 4) | `final!` also for a reference in the result (`refs.final`). For a reference it is the value that the borrow ends with, which is that at the return only if the reference is given up by then. |
 | `life.one-lifetime` (chapter 10) | *Shorten* turns a shared reference at one lifetime into one at a shorter. |
 | `life.lend.final`, `life.rules` (chapter 10) | The place after a borrow is known by `refs.final.rules`. |
 | `life.project.exclusive`, `life.split` (chapter 10) | The whole's final value is known from those of the parts. |
-| `values.drop.discard`, `values.drop.param` (chapter 49) | No change, but letting a value go borrows its type's `Live`. |
-| `gen.trait.contract` (chapter 7), `values.drop.contract` (chapter 49) | A method also borrows `&Live`, that of `Drop` too. |
+| `values.drop.discard`, `values.drop.param` (chapter 49) | No change, but letting a value go borrows its type's `Ends`. |
+| `gen.trait.contract` (chapter 7), `values.drop.contract` (chapter 49) | A method also borrows `&Live`, and that of `Drop` borrows `&Ends`. |
 | `logic.final.pending` (chapter 5), `life.final`, `life.final.loops` (chapter 10) | Replaced by `refs.final`. Neither is built. |
-| `life.types`, `life.alive-explicit`, `life.shared-model` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`, and aren't public. `&Alive` is implied. The model of a `&mut` follows its writes. |
+| `life.types`, `life.alive-explicit`, `life.shared-model` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`, and aren't public. `&Alive` is implied. The model of a `&mut` follows its writes. This reverses [a decision of 2026-12-19](../design/decisions/refmut-keeps-its-starting-model.md). What was wrong with it then was a proof made before a write that was still believed after it. Now the write gives the reference a new version. |
 | `ops.receiver.only` (chapter 92) | Reversed for borrows: an argument, a field, a capture or a receiver may lend. It stays for every other scope. |
 | `ops.using.period.only`, `life.block` (chapter 145) | A borrow makes a lifetime too. `lend` and `lend_mut` go once `std` doesn't use them. `using` stays for every other scope. |
-| `ops.deref.std` (chapter 148, or 229 if RFC 0229 is accepted) | The rows of `Ref` and `RefMut` become those of `&'a T` and `&'a mut T`, which are built in. |
+| `ops.deref.std` (chapter 148, or 229 if RFC 0229 is accepted) | The rows of `Ref` and `RefMut` become those of `&'a T` and `&'a mut T`, which are built in. What is known through a `&'a mut T` is what it leads to now. |
 | `core.syntax.none` (chapter 13) | No change: the core has no references. |
 | `core.check.alias` (chapter 13), `elab.accessor-extent` (chapter 14) | The hold of an alias ends where `refs.end` says. |
 | `core.check.hold.exit`, `core.check.join` (chapter 13) | Extended by `core.check.join.release`. |
 | `core.check.fn-address`, `core.check.call-pointer` (chapter 13) | Extended by `core.check.fn-address.lifetime`. |
-| `values.exclusive.extent` as in RFC 0224 | A borrow made by an argument starts when the call is entered, unless `refs.early` starts it before. |
+| `thread.scoped` (chapter 134) | `spawn_scoped(job)` finds the lifetime from the job's type, and gives a `ScopedThread<'a, R>`. That is linear and names `'a`, so what the job borrows stays borrowed until the thread is joined. |
+| `values.exclusive.extent` as in [RFC 0224](https://github.com/nikhilgarg28/proverb/pull/1186), a draft that has to be accepted first | A borrow made by an argument starts when the call is entered, unless `refs.early` starts it before. |
 | `mixed.references` as in RFC 0226 | `Ref<k, T>` becomes `&'a T`, and a signature is written as in Rust. |
 
 Existing code changes where a body uses the value behind a reference: `x` becomes `*x`, and `x = e` becomes `*x = e`. A
