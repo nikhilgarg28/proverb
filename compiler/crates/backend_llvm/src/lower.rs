@@ -144,9 +144,7 @@ impl Lower<'_> {
     /// address, live elsewhere; an `End` with no `Start` is suppressed
     /// rather than paired with a `Start` that never comes.
     fn lifetime(&self, l: LocalId) -> Option<(String, u32)> {
-        if !self.release
-            || !self.started.contains(&l)
-            || self.f.params.iter().any(|a| a.local == l)
+        if !self.release || !self.started.contains(&l) || self.f.params.iter().any(|a| a.local == l)
         {
             return None;
         }

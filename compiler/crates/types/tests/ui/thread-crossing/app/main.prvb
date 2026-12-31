@@ -1,0 +1,39 @@
+// `foreign.thread.send`: what lacks `Send` crosses only with a `Current`.
+use std::ffi::Foreign;
+use std::marker::{Closed, OneThread};
+
+import c "window.h" {
+    pub struct window;
+
+    trusted "shows the window"
+    fn window_show(w: &mut window);
+
+    // it may call `f`, so it needs what `f` needs
+    trusted "calls f"
+    fn each(f: extern fn() needs(&Abort));
+
+    trusted "calls f"
+    fn each_waiting(f: extern fn() needs(&Deadlock));
+}
+
+pub struct Local { n: u32, stay: OneThread }
+#[derive(!Discard)]
+pub struct Pair<A: ?Discard + ?Send, B: ?Send> { a: A, b: B }
+
+// naming a C object does not exempt what stands beside it
+pub extern fn keep_beside(_p: Ptr<Pair<Foreign<window>, Local>>) {}
+
+// the trait solver cannot answer for this one, so the declarations do
+pub trait Tr { type Out: ?Send; }
+pub struct W<T> { v: T }
+impl<T: Closed> Tr for W<T> { type Out = Local; }
+pub struct Holds { o: <W<u32> as Tr>::Out }
+
+pub extern fn keep_unknown(_p: Ptr<Holds>) {}
+
+// the object itself and what points to it need no `Current`
+pub extern fn show(w: &mut window, _p: Ptr<window>) {
+    window_show(&mut w)
+}
+
+fn main() -> u32 { 0 }
