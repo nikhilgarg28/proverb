@@ -1,0 +1,16 @@
+pub extern fn bench(n: u32) -> u32 {
+    if n > 4096 {
+        return 4294967295;
+    }
+    let mut a = [0u32; 1024];
+    let mut x = n;
+    for i in 0usize..1024 {
+        a[i] = x;
+        x = x.wrapping_mul(33).wrapping_add(1);
+    }
+    let mut sum = 0u32;
+    for i in 0usize..1024 {
+        sum = sum.wrapping_mul(31).wrapping_add(a[i]);
+    }
+    sum
+}

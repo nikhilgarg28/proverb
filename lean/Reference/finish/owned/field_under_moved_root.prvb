@@ -1,0 +1,12 @@
+struct Pair {
+    a: u32,
+    b: u32,
+}
+
+fn consume(_p: Pair) {}
+
+fn f(first: Pair, value: u32) {
+    let mut p = first;
+    consume(p);
+    p.a = value;
+}

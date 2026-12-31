@@ -323,6 +323,12 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
 /-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
 private def sharedSupertraits (env : Lean.Environment) : Bool :=
   let decl (name : String) (parents : List String) : TraitDecl :=
@@ -352,6 +358,27 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- values.drop.union. Selecting the empty arm by value consumes a
+  -- Slot<T> even at T: ?Discard. Change only the evidence in the control.
+  let linear : Kernel.TyParam := { name := "T", maybeLinear := true }
+  let decl := { slotDecl true with typeParams := [linear] }
+  for want in ["Empty", "Full"] do
+    let sig : Sig := { typeParams := [linear], params := [("s", .val, slot (.param "T"))]
+                       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") want }]
+                       ret := .owned (.tuple []) }
+    let body : S := .selectVal (.move (loc "s")) "Empty" (v "h") "g" [] (.ret (.const .unit) [])
+    let t : TraitCase :=
+      { name := want, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)]
+        sig, body, expect := if want == "Empty" then "ok" else "core.check.select" }
+    let got := match (traitProgram P t).check with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    if got != t.expect then
+      IO.println s!"FAIL empty slot with evidence for {want}: {got}"
+      bad := bad + 1
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
+    bad := bad + 1
   -- Three instantiations of B precede the edge that decides each case.
   let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }
   let bs : List Bound := ([.bool, .ptr .bool, .ptr (.ptr .bool)] : List Ty).map fun t =>
@@ -970,7 +997,7 @@ def main (args : List String) : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length
+  let total := 2 + filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

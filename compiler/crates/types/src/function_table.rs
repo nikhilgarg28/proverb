@@ -303,8 +303,11 @@ impl Functions {
     }
     /// Allocating a declaration number is not a query on all signatures.
     /// Keep it outside the signature shard's recorded dependencies.
+    pub(crate) fn next_id(&self) -> crate::FnId {
+        crate::FnId((self.prefix() + self.rows.unrecorded().len()) as u32)
+    }
     pub(crate) fn push(&mut self, f: FnSig) -> crate::FnId {
-        let id = crate::FnId((self.prefix() + self.rows.unrecorded().len()) as u32);
+        let id = self.next_id();
         self.edit().push(f);
         id
     }
