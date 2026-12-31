@@ -181,3 +181,24 @@ fn generic_supertrait_projections_in_member_signatures() {
         assert!(invalid.contains("P0200"), "{invalid}");
     }
 }
+
+#[test]
+fn primitive_self_call_keeps_its_implementation() {
+    let source = "
+trait Count { fn count() -> u32; fn via_self() -> u32; }
+trait Other { fn count() -> bool; }
+impl Count for u32 {
+    fn count() -> u32 { 42 }
+    fn via_self() -> u32 { Self::count() }
+}
+impl Other for u32 { fn count() -> bool { true } }
+";
+    for width in [PointerWidth::W32, PointerWidth::W64] {
+        let report = errors(source, width);
+        assert!(!report.contains("error["), "{report}");
+        // Outside that implementation, the return type cannot break the tie.
+        let ambiguous = format!("{source}\nfn outside() -> u32 {{ u32::count() }}");
+        let report = errors(&ambiguous, width);
+        assert!(report.contains("P0219"), "{report}");
+    }
+}
