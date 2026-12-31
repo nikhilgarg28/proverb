@@ -372,6 +372,7 @@ pub fn emit_trait(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> R<t::TypedDec
             && a.discard
             && a.send
             && !a.logical
+            && !a.phantom
             && a.bounds.is_empty()
         {
             continue;

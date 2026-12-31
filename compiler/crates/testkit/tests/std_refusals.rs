@@ -161,6 +161,32 @@ fn cells_refuse_what_their_contracts_exclude() {
     each_is_refused("cells.prvb");
 }
 
+#[test]
+fn protocols_refuse_what_their_contracts_exclude() {
+    each_is_refused("cell-protocols.prvb");
+}
+
+/// What lies at a cell has no bytes, and it may be lost with the cell.
+#[test]
+fn a_deposit_is_a_permission_that_may_be_lost() {
+    for deposit in ["u32", "Must"] {
+        let program = format!(
+            "use std::cell::Protocol;
+use std::logical::Snap;
+#[derive(!Discard, Phantom)]
+pub struct Must {{}}
+pub struct Rule {{}}
+impl Protocol<u32> for Rule {{
+    type Deposit = {deposit}; //~ error[P0225]
+    open logic fn brings(v: Snap<u32>, d: {deposit}) -> Prop {{ v === v }}
+}}
+fn main() {{}}
+"
+        );
+        assert_eq!(wrong(&program), None, "{deposit}");
+    }
+}
+
 /// The proofs behind an atomic step go by what an order says of itself, so
 /// nobody else may declare one, with or without the trait that seals them.
 #[test]

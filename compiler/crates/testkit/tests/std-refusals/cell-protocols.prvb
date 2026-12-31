@@ -1,0 +1,104 @@
+// What a protocol at a cell doesn't let a caller do (`cell.right.shared`). The
+// protocol here is a lock's: the right to the value lies with the word 0.
+use std::cell::{AtomicRight, CellId, Lies, PrimitiveCell, Protocol, Rests, Right, there};
+use std::logical::Snap;
+use std::sync::{Acquire, Relaxed, Release};
+
+pub struct LockOf<j: CellId> {}
+
+impl<j: CellId> Protocol<u32> for LockOf<j> {
+    type Deposit = Lies<Right<j, u64>>;
+
+    open logic fn brings(v: Snap<u32>, d: Lies<Right<j, u64>>) -> Prop {
+        v === 0 ==> there(d)
+    }
+}
+
+impl<j: CellId> Rests<u32> for LockOf<j> {
+    open logic fn resting(v: Snap<u32>) -> Prop {
+        v !== 0
+    }
+
+    #[attr(Erase)]
+    fn rest<v: Snap<u32>>() -> (d: <LockOf<j> as Protocol<u32>>::Deposit)
+        needs(@(v !== 0))
+        gives(@(v === 0 ==> there(d)))
+    {
+        Lies::Away
+    }
+}
+
+fn a_free_word_needs_its_right<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+)
+    needs(@(word.id() === w))
+{
+    word.leave(&claim, 0, Release {}, Lies::Away); //~ error[P0312]
+}
+
+fn a_right_to_another_cell_is_no_deposit<w: CellId, v: CellId, o: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+    other: Right<o, u64>,
+)
+    needs(@(word.id() === w))
+{
+    word.leave(&claim, 0, Release {}, Lies::Here(other)); //~ error[P0200]
+}
+
+fn nothing_is_left_with_a_relaxed_store<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+    right: Right<v, u64>,
+)
+    needs(@(word.id() === w))
+{
+    word.leave(&claim, 0, Relaxed {}, Lies::Here(right)); //~ error[P0312]
+}
+
+fn nothing_is_taken_with_a_relaxed_step<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+) -> u32
+    needs(@(word.id() === w))
+{
+    let (old, _d) = word.take(&claim, 1, Relaxed {}); //~ error[P0312]
+    old
+}
+
+fn a_free_word_does_not_rest_alone<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+) -> u32
+    needs(@(word.id() === w))
+{
+    let (old, _d) = word.take(&claim, 0, Acquire {}); //~ error[P0312]
+    old
+}
+
+fn a_taken_lock_gives_nothing<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+)
+    needs(@(word.id() === w))
+{
+    let (_old, d) = word.take(&claim, 1, Acquire {});
+    let _right = d.unwrap(); //~ error[P0312]
+}
+
+fn a_claim_is_for_one_word<w: CellId, v: CellId>(
+    word: &PrimitiveCell<u32>,
+    claim: &AtomicRight<w, LockOf<v>>,
+) -> u32
+{
+    let (old, _d) = word.take(&claim, 1, Acquire {}); //~ error[P0312]
+    old
+}
+
+fn a_shared_right_is_gone<v: CellId>(own: Right<v, u32>, right: Right<v, u64>) -> Right<v, u32>
+    needs(@(own.value === 1))
+{
+    let _claim = own.share<LockOf<v>>(Lies::Here(right));
+    own //~ error[P0310]
+}

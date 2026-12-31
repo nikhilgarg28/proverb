@@ -27,15 +27,15 @@ impl<T: Atom + Copy> Atomic<T> {
     }
 
     fn load<O: LoadOrder>(&self, order: O) -> T {
-        self.cell.load(order, &self.right) # (self.is)
+        self.cell.load(&self.right, order) # (self.is)
     }
 
     fn store<O: StoreOrder>(&self, v: T, order: O) {
-        self.cell.store(v, order, &self.right) # (self.is)
+        self.cell.store(&self.right, v, order) # (self.is)
     }
 
     fn swap<O: StepOrder>(&self, v: T, order: O) -> T {
-        self.cell.swap(v, order, &self.right) # (self.is)
+        self.cell.swap(&self.right, v, order) # (self.is)
     }
 
     fn compare_exchange<O: StepOrder, F: LoadOrder>(
@@ -54,37 +54,37 @@ impl<T: Atom + Copy> Atomic<T> {
             ),
         )
     {
-        self.cell.compare_exchange(expected, v, order, failed, &self.right) # (self.is)
+        self.cell.compare_exchange(&self.right, expected, v, order, failed) # (self.is)
     }
 }
 
 impl<T: Atom + Counter + Copy> Atomic<T> {
     fn fetch_add<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_add(n, order, &self.right) # (self.is)
+        self.cell.fetch_add(&self.right, n, order) # (self.is)
     }
 
     fn fetch_sub<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_sub(n, order, &self.right) # (self.is)
+        self.cell.fetch_sub(&self.right, n, order) # (self.is)
     }
 
     fn fetch_and<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_and(n, order, &self.right) # (self.is)
+        self.cell.fetch_and(&self.right, n, order) # (self.is)
     }
 
     fn fetch_or<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_or(n, order, &self.right) # (self.is)
+        self.cell.fetch_or(&self.right, n, order) # (self.is)
     }
 
     fn fetch_xor<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_xor(n, order, &self.right) # (self.is)
+        self.cell.fetch_xor(&self.right, n, order) # (self.is)
     }
 
     fn fetch_min<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_min(n, order, &self.right) # (self.is)
+        self.cell.fetch_min(&self.right, n, order) # (self.is)
     }
 
     fn fetch_max<O: StepOrder>(&self, n: T, order: O) -> T {
-        self.cell.fetch_max(n, order, &self.right) # (self.is)
+        self.cell.fetch_max(&self.right, n, order) # (self.is)
     }
 }
 

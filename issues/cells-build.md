@@ -33,3 +33,6 @@ step that builds it: `mach.type`, `types.logical.held`, `corp.apart`, `mach.atom
 ## Log
 
 - 2026-12-31: opened when RFC 0217 was accepted.
+- 2026-12-31: steps under a protocol (`take`, `put`, `leave`) and `Right::share`, with a small lock as their first user.
+  Left of `cell.right.shared`: a deposit that has a `drop` without permissions is still accepted when it is the whole
+  `Deposit` (inside `Lies` it is refused), a deposit without `Send`, and the claim back into the right with what lies there.

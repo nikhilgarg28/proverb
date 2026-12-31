@@ -37,6 +37,11 @@ fn all_that_wait_are_woken() {
 }
 
 #[test]
+fn a_lock_guards_the_value_beside_its_word() {
+    assert_source_returns_42(include_str!("source-runs/cell-lock.prvb"));
+}
+
+#[test]
 fn nobody_sleeps_at_another_value() {
     assert_source_returns_42(include_str!("source-runs/thread-no-sleep.prvb"));
 }
