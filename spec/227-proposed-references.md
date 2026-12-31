@@ -31,13 +31,22 @@ parameters: `struct Parser<'a> { .. }`. In a signature,
 - a type with lifetime parameters is never written without them. `Parser<'_>` is
   allowed, and `Parser` alone is an error.
 
-A struct, enum or type alias names each of its lifetimes.
+A struct, enum or type alias names each of its lifetimes. In a type written in a body, a lifetime that is
+left out, or written `'_`, is the one that typing finds.
 
 r[refs.direct]
-A lifetime is *kept* in a signature if it occurs there inside another type: as an argument
-of a type, `Self` included, or as the lifetime of a reference in one. A tuple of references as the
-result doesn't count as another type. A reference whose lifetime is kept is stored, and every
-other reference in a signature is direct. A function with a direct result is an accessor, as
+A reference in a signature is direct if it is the whole type of a parameter, or a place in the
+result ([fn.accessor.mixed](135-proposed-contracts-as-parameters.md) says which those are), and its
+lifetime occurs only in such references. Every other occurrence makes all references with that
+lifetime stored: as an argument of a type or of a trait, in `Self`, in a bound or a `where` clause, in a
+contract, or behind another reference, as the `&'a u32` in `&mut &'a u32`. In an implementation of a
+trait, the trait's declaration decides, so a parameter declared as `x: T` is stored where `T` is a
+reference.
+
+For a signature that comes from Rust, lifetimes that a bound such as `'a: 'b` relates count as
+one here.
+
+A function with a direct result is an accessor, as
 [fn.accessor](04-functions.md) and [fn.accessor.origin](04-functions.md) say, whether or not its
 lifetimes are written.
 
@@ -65,13 +74,14 @@ header of its implementation, for a stored reference or for a type's parameter, 
 `&Alive<'a>`. Its `needs` block doesn't list it. It is part of the contract, so an interface shows
 it and a caller must have it.
 
-A method of a trait has the contract that the trait declares
-([gen.trait.contract](07-generics.md)), and nothing is added to it in an implementation. A trait
-whose methods may read through a reference has an associated type for what they need, and the
-implementation says `type Needs = Alive<'a>;`.
+A method that a trait declares borrows it for the lifetimes in the signature there, by the same rule. That is
+part of the trait's contract ([gen.trait.contract](07-generics.md)). An implementation adds nothing
+for the lifetimes in its header. A trait whose methods may read through a reference in `Self` has an associated type
+for what they need, and the implementation says `type Needs = Alive<'a>;`.
 
-An entry in a closure's list for a value whose type names `'a` is also an entry for
-`&Alive<'a>`.
+A closure with an entry for a value whose type names `'a` has `&Alive<'a>` in its `needs`
+block ([fn.closure.needs](133-proposed-closure-needs.md)), without listing it. Whoever calls the closure lends
+the permission. It isn't captured, so such a closure can be kept wherever the value could be.
 
 ## Where a borrow ends
 
@@ -92,7 +102,7 @@ place that holds when the borrow ends stays known afterwards.
 r[refs.use]
 A use of a lifetime is a use of a local whose type names it, in runtime code, in a
 proof or in a contract, and a use of a name for a place reached through such a local. The
-end of a local's scope is a use as well if letting the value go needs a permission of that lifetime:
+end of a local or of a temporary is a use as well if letting the value go needs a permission of that lifetime:
 if `Needs` or `NeedsMut` of its type's `Drop` names it
 ([values.drop.contract](49-proposed-drop-contracts.md)).
 
@@ -110,13 +120,17 @@ body. This is an error, which names the reference that [refs.shorter] could shor
 r[refs.early]
 Suppose a borrow is made in a loop, and its group's lifetime begins outside of the loop. Or it is
 made in a branch, the lifetime begins outside of the `if` or `match`, and it is used after it. Then the
-borrow starts earlier: immediately before the outermost such loop, `if` or `match`.
+borrow starts earlier, at the outermost such loop, `if` or `match`: immediately before a loop, and after the
+condition of an `if` or the scrutinee of a `match` has been evaluated. The condition of a `while` belongs to its body, and what a
+`for` goes over doesn't.
 
 What is borrowed there is the longest beginning of the place that consists of a local and its
-fields. If two such borrows of one group start at the same point and their beginnings overlap, there is
+fields. For a place reached through a stored reference `r`, it is that of `r.*` and its fields. If two such borrows of one group start at the same point and their beginnings overlap, there is
 one borrow for both, of the shorter beginning. It is exclusive if either is. The references
 that the program asks for are made from it where the program says, as [refs.part] says. So two
-exclusive ones can be made in two branches, and not one after the other.
+exclusive ones can be made in two branches, and not one after the other or on two passes of a loop.
+If the way to the place has an accessor call that [refs.part] doesn't allow, such as one that borrows two
+places, the program is refused.
 
 The place is protected from the earlier start. It must be whole there.
 
@@ -135,7 +149,7 @@ the lifetime of `r`.
 r[refs.shorter]
 `&'_ p` and `&'_ mut p` are borrows with a new lifetime, also where `p` is reached through a
 stored reference `r`. While such a borrow lasts, `r` is in use. If `r` is exclusive, only places apart from
-`p` can be reached through it otherwise. No other expression gives a stored reference a different
+`p` can be reached through it otherwise, and `r` can't be moved. No other expression gives a stored reference a different
 lifetime.
 
 ## The core
@@ -149,7 +163,8 @@ as today.
 The hold's scope must have been exited on each path that released it
 ([core.check.enter.pinned](13-core.md)). A hold of an accessor call is released as one, with every place that its
 arguments borrowed. A place that such a hold protected, and whose content isn't the same at every
-jump as at the `join` statement, is listed at the join, or is unavailable after it. Nothing that was
+jump as at the `join` statement, is listed at the join. If it isn't, it is unavailable after the join where
+[core.check.join](13-core.md) allows that, and otherwise the program is refused. Nothing that was
 known of the old content is known of the new one.
 
 A loop is unchanged: a hold in force on entry is in force at every `continue` and `break`.
@@ -161,11 +176,12 @@ A loop is unchanged: a hold in force on entry is in force at every `continue` an
 | `values.second-class`, `values.second-class.consequence`, `values.modes.syntax`, `values.alias.not-value` (chapter 3) | They describe direct references. A stored one is a value, and `&T` is also a type. |
 | `values.alias`, `values.alias.meaning`, `values.alias.extent`, `values.alias.whole` (chapter 3) | An alias ends after its last use, not at the end of its block. Its place is whole there. |
 | `values.match.modes` (chapter 3) | A binding under `&` or `&mut` ends after its last use, not at the end of the arm. |
+| `values.match.assign` (chapter 3) | A named pattern borrow doesn't last for the whole arm. The scrutinee may be assigned after its last use. |
 | `overview` notation (chapter 1) | The three modes stay. A borrow can be stored. |
 | `types.param.logical` (chapter 2) | A lifetime may also be written `'a`. |
-| `life.types`, `life.alive-explicit` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`. `&Alive` is implied by `refs.alive`, except in traits. |
+| `life.types`, `life.alive-explicit` (chapter 10) | `Ref` and `RefMut` are the types of `refs.type`. `&Alive` is implied by `refs.alive`, except for the lifetimes in the header of a trait's implementation. |
 | `ops.receiver.only` (chapter 92) | Reversed for borrows: an argument, a field, a capture or a receiver may lend, by `&` or by a stored `self`. It stays for every other scope. |
-| `fn.capture.all` (chapter 123) | An entry for a value also lists `&Alive` for the lifetimes in its type. |
+| `fn.capture.all` (chapter 123), `fn.closure.needs` (chapter 133) | The `needs` block of a closure has `&Alive` for the lifetimes in the types of its entries, without listing it. |
 | `ops.using.period.only`, `life.block` (chapter 145) | A borrow makes a lifetime too. `lend` and `lend_mut` go once `std` doesn't use them. `using` stays for every other scope. |
 | `ops.deref.std` (chapter 148) | The rows of `Ref` and `RefMut` become those of `&'a T` and `&'a mut T`, which are built in. |
 | `core.syntax.none` (chapter 13) | No change: the core has no references. |
@@ -173,3 +189,14 @@ A loop is unchanged: a hold in force on entry is in force at every `continue` an
 | `core.check.hold.exit`, `core.check.join` (chapter 13) | Extended by `core.check.join.release`. |
 | `values.exclusive.extent` as in RFC 0224 | A borrow made by an argument starts when the call is entered, for stored references too, unless `refs.early` starts it before. |
 | `mixed.references` as in RFC 0226 | `Ref<k, T>` becomes `&'a T`, and a signature is written as in Rust. `refs.direct` says which references are stored. |
+
+These decided examples are refused today and would be accepted, because an alias or a pattern's name would end after
+its last use. They keep their outcome until the owner decides. There may be others, since no compiler ends plain
+aliases early yet:
+
+- `litmus/type-numeric/match-replace.reject.prvb`
+- `litmus/values-match/borrowed-binding-holds-place.reject.prvb`
+- `litmus/values-match/indexed-match-borrows-variant-3.reject.prvb`
+- `litmus/values-alias/alias-root-read-in-proof.reject.prvb`
+- `litmus/values-hold/nested-alias-outer-used.reject.prvb`
+- `litmus/fn-accessor/alias-lasts-at-an-overlapping-result.reject.prvb`

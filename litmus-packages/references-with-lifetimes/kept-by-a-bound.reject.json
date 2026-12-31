@@ -1,0 +1,20 @@
+{
+  "question": "Is a reference stored if only a bound says that its lifetime matters elsewhere?",
+  "spec": [
+    "refs.direct",
+    "refs.share"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trait Keep<T> {\n    fn keep(&mut self, x: T);\n}\n\nfn fill<'a, V: Keep<&'a u32>>(v: &mut V, x: &'a u32) { v.keep(x); }\n\nstruct Last<'a> { x: Option<&'a u32> }\n\nimpl<'a> Keep<&'a u32> for Last<'a> {\n    fn keep(&mut self, x: &'a u32) { self.x = Some(x); }\n}\n\nfn f() -> u32 {\n    let mut n = 1u32;\n    let mut last = Last { x: None };\n    fill(&mut last, &n);\n    n = 2;\n    match last.x { Some(r) => r.*, None => 0 }\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "the borrow is used"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote await a parser build"
+  }
+}

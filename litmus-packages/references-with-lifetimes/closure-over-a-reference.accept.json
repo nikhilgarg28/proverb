@@ -1,0 +1,12 @@
+{
+  "question": "May a closure over a reference be given to an iterator without listing `&Alive`?",
+  "spec": [
+    "refs.alive"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(limit: u32) -> usize needs(a: Abort) {\n    let top = Some(&limit);\n    match top {\n        Some(r) => (0u32..9).filter([r] |x| x < r.*).count(),\n        None => 0,\n    }\n}\n\n// f(3) => 3\n"
+  }
+}

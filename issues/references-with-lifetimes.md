@@ -24,10 +24,11 @@ the recommended option of each choice.
    to the end of the whole `if`, and the usual "look up, insert if missing" is refused. This is
    a change to what is trusted, and the Lean model has to have it first.
 3. **`&Alive`.** *Recommended:* a lifetime in a signature implies it. This changes
-   `life.alive-explicit`, which wants it written, and `fn.capture.all`, which wants it in a closure's list. In a
-   trait it is still written, as `type Needs`.
+   `life.alive-explicit`, which wants it written, and the rules for closures, which want it in a list or a `needs`
+   block. For a reference in a type that implements a trait it is still written, as `type Needs`.
 4. **Names of places.** *Recommended:* `let s = &mut x;` also ends after its last use. This
-   changes `values.alias.extent`. The alternative keeps those to the end of the block, and
+   changes `values.alias.extent` and `values.match.assign`, and at least six decided examples that are refused today would be
+   accepted. [Chapter 227](../spec/227-proposed-references.md#applying-the-patch) lists them. The alternative keeps those to the end of the block, and
    then two kinds of borrow end by two rules.
 5. **A shorter lifetime.** *Recommended:* only where the program says `&'_ r.*`. The
    alternative is to let the compiler shorten by itself, as Rust does.
@@ -51,3 +52,9 @@ trait methods that their trait doesn't have, and missed that a `Drop` can say th
 borrow. It gave a borrow in a loop no place to start in some programs, and refused two branches that each borrow
 the same place exclusively. It didn't name five of the accepted rules that it changes. The rules were
 rewritten for these. No option above was decided.
+
+### 2026-12-31, second look by the same reviewer
+
+It found most of the 16 fixed, and 15 more points in the rewritten rules. The serious ones: the test for which references are
+stored missed lifetimes in bounds and in a trait's parameters, a closure over a reference couldn't be given to an iterator,
+and the draft didn't say that decided examples would change. These are fixed in the text. They haven't been reviewed again.
