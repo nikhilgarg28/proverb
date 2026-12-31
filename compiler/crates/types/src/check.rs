@@ -9195,7 +9195,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     Some(l) => self.repeat_count(*l),
                     None => self.unknown(),
                 };
-                self.repeats.push((n.span(), elem, len));
+                if !(parts.first()).is_some_and(|e| self.is_fieldless_variant(*e)) {
+                    self.repeats.push((n.span(), elem, len));
+                }
                 self.mk(Kind::Array(elem, len))
             }
             K::CallExpr => self.call(n),
@@ -16970,6 +16972,23 @@ impl<'c, 'r> Fcx<'c, 'r> {
         }
         let consumed = self.consumes_temporary(e) || self.binds_owned(p);
         self.require_kept(p, ty, consumed);
+    }
+
+    /// Whether `e` is written as a variant that has no fields, which
+    /// `[e; N]` makes new for each element (`types.array.repeat`).
+    fn is_fieldless_variant(&self, e: Node<'r>) -> bool {
+        match e.kind() {
+            K::ParenExpr => first_expr(e).is_some_and(|v| self.is_fieldless_variant(v)),
+            K::CallExpr => first_expr(e).is_some_and(|f| self.is_fieldless_variant(f)),
+            K::PathExpr => last_segment(e).is_some_and(|name| {
+                match self.cx.reader.def(self.file, name.index()) {
+                    Some(Def::Variant(id, i)) => (self.cx.sigs.adts.get(&id))
+                        .is_some_and(|a| a.variants[i as usize].payload.is_empty()),
+                    _ => false,
+                }
+            }),
+            _ => false,
+        }
     }
 
     /// A constructor temporary can be borrowed for the call, but

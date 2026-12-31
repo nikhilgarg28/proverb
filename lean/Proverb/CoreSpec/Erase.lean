@@ -3933,6 +3933,21 @@ def value (r : RVal KTm KTy) (t : Kernel.Ty) : LM (Option IValue) := do
     match ← operand P o with
     | some o => pure (some (.arrayRepeat o))
     | none => throwE (unsupported "an array of logical values")
+  | .repeatedVariant ty v _ => do
+    let ty ← liftM (closeTy P ty)
+    let rt ← liftE (rty P ty)
+    if !rt.isRuntime then throwE (unsupported "an array of logical values")
+    let vs ← liftE (enumVariants P ty)
+    let some vi := vs.findIdx? (·.1 == v)
+      | throwE (unsupported "a variant its enum does not declare")
+    -- a union's variant without fields has no cells to store
+    let union := match ty with
+      | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
+      | _ => false
+    if union then return none
+    let one ← liftM (temp rt)
+    emit (.assign ⟨one, []⟩ (.enum rt.show vi []))
+    return some (.arrayRepeat (.read ⟨one, []⟩))
   | .len p => do
     let .whole path source ← place P p
       | throwE (unsupported "the length of a place that is not whole")

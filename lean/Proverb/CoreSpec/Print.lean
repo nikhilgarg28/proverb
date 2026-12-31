@@ -260,6 +260,7 @@ def rval : RVal KTm KTy → String
   | .tuple os .. => "(" ++ commas (os.map operand) ++ ")"
   | .array t os => "array<" ++ ty t ++ ">[" ++ commas (os.map operand) ++ "]"
   | .repeated o n => "[" ++ operand o ++ "; " ++ len n ++ "]"
+  | .repeatedVariant t v n => "[" ++ ty t ++ "::" ++ v ++ "; " ++ len n ++ "]"
   | .len p => "len(&" ++ place p ++ ")"
   | .replace p o => "replace(&mut " ++ place p ++ ", " ++ operand o ++ ")"
   | .transport o T ps => operand o ++ " by (" ++ commas (ps.map term) ++ ") as " ++ ty T

@@ -434,6 +434,9 @@ inductive RVal (Tm LT : Type) where
   | array (elem : CTy Tm LT) (elems : List (Operand Tm LT))
   /-- `[o; n]` -/
   | repeated (o : Operand Tm LT) (n : Len)
+  /-- `[S::V; n]` for a variant without fields: `n` elements that are each
+  made new, so that `S` need not be `Copy` (`core.check.array.variant`). -/
+  | repeatedVariant (ty : CTy Tm LT) (v : String) (n : Len)
   /-- `len(&p)` (`core.check.len`). -/
   | len (p : Place Tm LT)
   /-- `replace(&mut p, o)`: the value at `p`, which `o` then replaces

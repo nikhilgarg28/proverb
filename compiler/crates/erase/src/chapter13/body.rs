@@ -2140,6 +2140,26 @@ impl<'p> Fx<'_, 'p> {
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
+            c::RVal::RepeatedVariant { ty, v, .. } => {
+                let one = c::RVal::Variant {
+                    ty: ty.clone(),
+                    v: v.clone(),
+                    fields: vec![],
+                    logical: vec![],
+                };
+                let ty = self.close(ty);
+                let rt = self.rty(&ty)?;
+                let Some(value) = self.value(&one, &ty)? else {
+                    return Err(unsupported("an array of logical values"));
+                };
+                // a union's variant without fields has no cells to store
+                if self.is_union(&ty) {
+                    return Ok(None);
+                }
+                let element = self.temp(rt);
+                self.emit(Stmt::Assign(Place::local(element), value));
+                Some(Value::ArrayRepeat(Operand::Read(Place::local(element))))
+            }
             c::RVal::Len { p } => {
                 let PlaceL::Whole(path, source) = self.place(p)? else {
                     return Err(unsupported("the length of a place that is not whole"));

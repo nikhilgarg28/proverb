@@ -1628,6 +1628,11 @@ fn facts_of_earlier_element_writes_do_not_slow_the_next_bounds_proof() {
 }
 
 #[test]
+fn a_variant_without_fields_is_repeated_at_any_type() {
+    assert_source_returns_42(include_str!("source-runs/repeated-variants.prvb"));
+}
+
+#[test]
 fn elements_written_by_calls_are_known() {
     assert_source_returns_42(include_str!("source-runs/elements-written-by-calls.prvb"));
 }

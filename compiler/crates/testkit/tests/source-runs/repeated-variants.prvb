@@ -1,0 +1,51 @@
+//~ exit 42
+// `[V; N]` for a variant without fields, of types that are not `Copy`
+// (RFC 0222).
+struct Name { id: u32 }
+
+enum Cell { Empty, Full(Name), Gone() }
+
+union Slot<T> { Uninit, Init(T) }
+
+impl Cell {
+    fn row() -> [Cell; 3] {
+        [Cell::Empty; 3]
+    }
+}
+
+fn cells<T, const N: usize>() -> [Option<T>; N] {
+    [None; N]
+}
+
+fn slots<T, const N: usize>() -> (s: [Slot<T>; N])
+    gives(@(forall |i: usize| i < N ==> s[i] === Slot::Uninit))
+{
+    let s: [Slot<T>; N] = [Slot::Uninit; N];
+    let _all: @(forall |i: usize| i < N ==> s[i] === Slot::Uninit) = |_i| |_h| _;
+    s
+}
+
+fn weight(c: &Cell) -> u32 {
+    match c {
+        Cell::Empty => 1,
+        Cell::Full(n) => n.id,
+        Cell::Gone() => 10,
+    }
+}
+
+fn main() -> u32 {
+    let row = Cell::row();
+    let alias = [(Cell::Empty); 4];
+    let gone = [Cell::Gone(); 2];
+    let mut names = cells<Name, 5>();
+    names[4] = Some(Name { id: 9 });
+    let first = match &names[0] { Some(_) => 100, None => 3 };
+    let last = match &names[4] { Some(n) => n.id, None => 100 };
+    let mut s # (empty) = slots<Name, 300>();
+    let _one: @(s[299] === Slot::Uninit) = empty(299, _);
+    s[7] = Slot::Init(Name { id: 6 });
+    s[7] = Slot::Uninit;
+    let kept = weight(&row[0]).wrapping_add(weight(&row[2])).wrapping_add(weight(&alias[3]));
+    let gone = weight(&gone[0]).wrapping_add(weight(&gone[1]));
+    kept.wrapping_add(gone).wrapping_add(first).wrapping_add(last).wrapping_add(7)
+}

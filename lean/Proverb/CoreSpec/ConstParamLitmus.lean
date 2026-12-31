@@ -238,6 +238,9 @@ def cases : List (TraitCase × Option Int) := [
       .case (.move (loc "m")) "was"
         [("Some", some ["x"], let_ "r" u8 (.use (.copy (.elem (loc "x") (ixc 2) (embed (numeralLe 3 3))))) <|
             .ret (.copy (loc "r")) []), ("None", some [], ret 1)]), some 5),
+  (case_ "variants without fields, repeated"
+    (let_ "a" (.array (maybeBuf (lit 3)) (.lit 2)) (.repeatedVariant (maybeBuf (lit 3)) "None" (.lit 2)) <|
+      .casePlace false (.elem (loc "a") (ixc 1) (embed (numeralLe 2 2))) "h" [("Some", ret 1), ("None", ret 5)]), some 5),
   (case_ "an implementation for every number"
     (filled "b" 4 7 <| let_ "x" u8 (.call { callee := .member "Sized" [buf (lit 4)] "size", evidence := [sizedEv 4] } [loc_ "b"] [] [] []) <|
       filled "d" 30 7 <| let_ "y" u8 (.call { callee := .fn "size_of_any", types := [buf (lit 30)], evidence := [sizedEv 30] } [loc_ "d"] [] [] []) <|

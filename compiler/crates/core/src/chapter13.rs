@@ -1140,6 +1140,14 @@ pub enum RVal {
         o: Operand,
         n: Len,
     },
+    /// `[S::V; n]` for a variant without fields: `n` elements that are each
+    /// made new, so that `S` need not be `Copy`
+    /// (`core.check.array.variant`).
+    RepeatedVariant {
+        ty: Ty,
+        v: String,
+        n: Len,
+    },
     Len {
         p: Place,
     },

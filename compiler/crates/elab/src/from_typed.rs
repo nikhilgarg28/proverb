@@ -21427,6 +21427,19 @@ impl<'a> Body<'a> {
                     elems: self.operands(es)?,
                 }
             }
+            // made new for each element (`types.array.repeat`)
+            K::Repeat { value, len }
+                if let K::Variant { variant, fields } = &value.kind
+                    && fields.is_empty()
+                    && let ty = self.ty(value)?
+                    && ty != c::Ty::Bool =>
+            {
+                c::RVal::RepeatedVariant {
+                    ty,
+                    v: variant.clone(),
+                    n: logic::core_len(len),
+                }
+            }
             K::Repeat { value, len } => c::RVal::Repeated {
                 o: self.operand(value)?,
                 n: logic::core_len(len),
