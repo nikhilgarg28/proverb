@@ -25,8 +25,8 @@ pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
         ValueArg::Param { name } => return mk::var(st, name),
         ValueArg::Data { d } => d,
     };
-    match d {
-        Datum::Const { c } => match c {
+    if let Datum::Const { c } = d {
+        match c {
             Const::Int {
                 value,
                 width,
@@ -40,8 +40,7 @@ pub fn value_term(st: &mut Store, t: &Ty, a: &ValueArg) -> Tm {
                 return super::tree::id(st, &super::tree::char_const(u128::from(*scalar)));
             }
             Const::Unit | Const::Str { .. } => {}
-        },
-        _ => {}
+        }
     }
     let name = value_name(st, t, d);
     mk::c(st, &name, &[])
