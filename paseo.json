@@ -1,0 +1,27 @@
+{
+  "scripts": {
+    "check": {
+      "command": "cd compiler && cargo xtask check"
+    },
+    "lint": {
+      "command": "cd compiler && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings"
+    },
+    "test": {
+      "command": "cd compiler && cargo test --workspace"
+    },
+    "lean": {
+      "command": "cd lean && lake build && python3 run-tests.py"
+    },
+    "pr-check": {
+      "command": "cd compiler && cargo xtask pr-check --base origin/main"
+    },
+    "build-driver": {
+      "command": "cd compiler && cargo build --locked -p proverb-driver"
+    }
+  },
+  "metadataGeneration": {
+    "pullRequest": {
+      "instructions": "State which kind of pull request this is: Design, Build, or Review. List the commands actually run and what they printed. If the branch builds on an unmerged pull request, name the pull requests that must be merged first. Never claim a check ran if it did not."
+    }
+  }
+}
