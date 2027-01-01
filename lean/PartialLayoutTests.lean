@@ -50,7 +50,9 @@ def main : IO Unit := do
     {original with typeParams := [{name := "T"}]},
     {companion with typeParams := [{name := "T"}]},
     {original with name := "Outer", fields := [("inner", .named "S" [.bool] [] [])]},
-    {companion with name := "OuterPartial", partialOf := some "Outer",
+    {companion with
+      name := "OuterPartial"
+      partialOf := some "Outer"
       fields := [("inner", .named "P" [arg] [] [])]}] }
   check (nested .bool) true
   check (nested .char) false
