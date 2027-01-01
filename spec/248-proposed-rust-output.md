@@ -240,7 +240,7 @@ Rust call may need a special precaution to satisfy them. The C adapter
 relies on all six promises.
 
 r[rustout.rustabi]
-An unrestricted `pub extern "Rust" fn` definition or inherent method requests a safe Rust entry whose signature can cross under RFCs 0228, 0232 and 0234 in reverse.
+An unrestricted `pub extern "Rust" fn` definition or inherent method requests a safe Rust entry under RFCs 0228, 0232 and 0234 in reverse, with the concrete result exception in `rustout.forget`.
 
 ```proverb
 impl Buffer {
@@ -279,11 +279,22 @@ be too powerful. Check retained calls, other threads, reentrancy, drop,
 `Send` and `Sync` under RFC 0234.
 
 r[rustout.forget]
-A `!Discard` result may leave through a safe projection of a concrete C entry only if ordinary Rust destruction is valid and forgetting can only leak its own storage.
+A concrete `!Discard` result of a `pub extern "C" fn` or `pub extern "Rust" fn` may reach safe Rust only if dropping it is valid and forgetting it can only leak its own storage.
+
+For example, a builder that owns only counters and buffers can qualify
+by value as well as in a box.
+
+```proverb
+pub extern "Rust" fn new(interval: usize) -> BlockBuilder {
+    BlockBuilder { interval: interval, entries: 0 }
+}
+```
 
 ```rust
 #[must_use]
-pub fn block_builder_new(interval: usize) -> Box<BlockBuilder> { /* ... */ }
+pub fn new(interval: usize) -> BlockBuilder {
+    BlockBuilder { interval, entries: 0 }
+}
 ```
 
 Check the original fields through scalars, closed records, tuples,
@@ -293,10 +304,13 @@ Allow local operations and reviewed allocation and release. Reject
 unknown effects, escaping loans, external rights, handles, global writes
 or duties another proof needs. Include erased `gives`, callbacks and
 replacements through `&mut`. A fieldless ticket that must clear a
-registration fails. Mark the function and generated result type
+registration fails. Keep a valid C entry returning such a ticket
+C-only. Reject a requested Rust entry at its declaration.
+Mark the function and generated result type
 `#[must_use]`. A warning cannot prevent `mem::forget`.
 
-This grants no Proverb `Type` implementation. A Rust caller can still
+This exception applies only to the concrete result. It grants no
+`Type` implementation under `rust.generic.types`. A Rust caller can still
 pass a builder to `id<T>`. Check that call with an opaque Rust value or
 restrict the bound.
 

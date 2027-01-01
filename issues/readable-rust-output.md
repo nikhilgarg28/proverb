@@ -7,7 +7,7 @@
 
 ## Question
 
-[Draft](../design/rfcs/0248-readable-rust.md) · [Proposed chapter](../spec/248-proposed-rust-output.md)
+[RFC 0248](../design/rfcs/0248-readable-rust.md) · [Proposed chapter](../spec/248-proposed-rust-output.md)
 
 ### 1. Which `!Discard` results may Rust forget?
 
@@ -16,10 +16,12 @@ let builder = block_builder_new(16);
 std::mem::forget(builder);
 ```
 
-**Recommend permitting a concrete C entry when forgetting only leaks its
-own storage.** Check fields, allocation, effects and other parties' duties
-as in `rustout.forget`. Mark the result `#[must_use]`. This needs a
-conservative analysis. A builder owning counters and buffers can qualify.
+**Recommend the same check for both languages.** A C entry returning a
+boxed builder and a Rust entry returning it by value can both qualify.
+Dropping the concrete result must be safe and forgetting it may only
+leak its own storage. Check fields, allocation, effects and duties as
+in `rustout.forget`. Mark the result `#[must_use]`. If the check fails,
+keep a valid C entry C-only and reject a requested Rust entry.
 
 Hiding every such result loses the builder constructor. Admitting every
 result would let a caller forget even a fieldless ticket that must clear

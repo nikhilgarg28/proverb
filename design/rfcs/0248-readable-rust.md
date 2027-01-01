@@ -135,9 +135,11 @@ The host still provides RFC 0115's normal process and thread conditions,
 such as keeping a library loaded while its code runs. A Rust caller
 owes no extra proof or unchecked argument promise.
 
-Rust may forget a result. A concrete `!Discard` result qualifies only
-if forgetting can leak just its own storage and normal destruction is safe.
-Use `#[must_use]`. A proof or a sealed input right makes a named external
+Rust may forget a result. For either language, a concrete `!Discard`
+result qualifies only if forgetting can leak just its own storage and
+normal destruction is safe. A Rust entry can then return a builder by
+value without making it a generic `Type` under RFC 0234. Use `#[must_use]`.
+A proof or a sealed input right makes a named external
 declaration invalid in the first place.
 
 ### Dependencies
@@ -271,12 +273,15 @@ byte as itself, including comments.
 
 ### Build order
 
-1. Print a real package end to end. Start with `bytes` above, its checked
-   tree, source comments, Cargo files, safe Rust client and in-place update.
+1. Print `bytes` above and a package containing LevelDB's `util/hash.prvb`
+   and `util/coding.prvb`. Build both and pass their tests. Include
+   comments, Cargo files, a safe Rust client and in-place updates.
    Use today's `extern` as C until the spelling change lands.
-2. Add dependency graphs, direct Rust calls, the library mappings and tests.
-3. Add native providers and the `c-api` adapters. Refuse unsupported
-   requests at every step.
+2. Print and build the whole LevelDB migration. Add the library mappings,
+   native imports and opt-in `c-api` adapters its C++ callers need.
+   Link the generated library into LevelDB and pass LevelDB's own tests.
+3. Cover the remaining dependency graphs, direct Rust calls and native
+   providers. Refuse unsupported requests at every step.
 4. Migrate the grammar, formatter, diagnostics and [existing examples](../rust-extern-migration.md)
    together. That separate migration needs `expectation-change`.
 
@@ -320,7 +325,7 @@ directory updater, file inventory and cache with printed C.
 | `rustout.types` | `litmus-packages/rust-output/types-ok.accept.json`, `litmus-packages/rust-output/types-bad.reject.json` |
 | `rustout.construct` | `litmus-packages/rust-output/construct-ok.accept.json`, `litmus-packages/rust-output/construct-bad.reject.json` |
 | `rustout.generic` | `litmus-packages/rust-output/generic-ok.accept.json`, `litmus-packages/rust-output/generic-bad.reject.json` |
-| `rustout.forget` | `litmus-packages/rust-output/ticket-ok.accept.json`, `litmus-packages/rust-output/ticket-bad.reject.json` |
+| `rustout.forget` | `litmus-packages/rust-output/ticket-ok.accept.json`, `litmus-packages/rust-output/ticket-bad.reject.json`, `litmus-packages/rust-output/rust-builder.accept.json`, `litmus-packages/rust-output/rust-ticket.reject.json` |
 | `rustout.crates` | `litmus-packages/rust-output/features-ok.accept.json`, `litmus-packages/rust-output/features-bad.reject.json` |
 | `rustout.import` | `litmus-packages/rust-output/import-ok.accept.json`, `litmus-packages/rust-output/import-bad.reject.json` |
 | `rustout.library` | `litmus-packages/rust-output/ceiling-ok.accept.json`, `litmus-packages/rust-output/ceiling-bad.reject.json` |
