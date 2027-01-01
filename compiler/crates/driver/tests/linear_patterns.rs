@@ -235,3 +235,79 @@ fn failed_patterns_account_for_remaining_variants() {
         check(body, Some("P0311"));
     }
 }
+
+#[test]
+fn shared_fallback_keeps_only_proved_exclusions() {
+    check(
+        "struct G { n: u32 }
+impl Drop for G {
+    type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+enum M { A(G), B, C }
+enum Left<X: ?Discard> { A(X), B(G), C }
+fn remains(x: Left<Ticket>) { if let Left::A(t) = x { eat(t); } }
+fn end(_t: G) {}
+fn end_m(_y: M) {}
+fn a(x: M, y: M) { match x { M::A(t) => end(t), _ => { end_m(y); } } }
+fn b(x: M, c: bool) { match x { M::A(t) => end(t), _ => { if c { return; } } } }
+fn c(x: M) { loop { match x { M::A(t) => { end(t); break; } _ => { break; } } } }
+fn d(x: Option<G>) { loop { if let Some(t) = x { end(t); break; } else { break; } } }",
+        None,
+    );
+}
+
+#[test]
+fn failed_pattern_break() {
+    check(
+        "fn f(x: Option<Ticket>) { loop { if let Some(t) = x { eat(t); break; } else { break; } } }",
+        None,
+    );
+}
+
+#[test]
+fn replace_failed_pattern() {
+    check("fn fin(x: Option<Ticket>) { match x { Some(t) => eat(t), None => {} } }
+fn f(x: Option<Ticket>, t2: Ticket) { let mut m = x; if let Some(t) = m { eat(t); eat(t2); } else { m = Some(t2); fin(m); } }",None);
+}
+
+#[test]
+fn successive_failed_patterns() {
+    check(
+        "enum Tri<X: ?Discard> { A(X), B(X), C }
+fn f(x: Tri<Ticket>) { if let Tri::A(t) = x { eat(t); } else if let Tri::B(t) = x { eat(t); } }",
+        None,
+    );
+}
+
+#[test]
+fn else_if_let_shares_the_fallback_in_core() {
+    let size = |n: usize| {
+        let w = workspace::Workspace::new();
+        let params = (0..n)
+            .map(|i| format!("x{i}: E<T>"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let links = (0..n)
+            .map(|i| format!("if let E::A(_t) = x{i} {{}}"))
+            .collect::<Vec<_>>()
+            .join(" else ");
+        w.write(
+            "main.prvb",
+            format!("enum E<X> {{ A(X), B, C, D }} fn f<T>({params}) {{ {links} }}"),
+        );
+        let out = w.run(&["elab", "--core", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout.len()
+    };
+    let six = size(6);
+    let twelve = size(12);
+    assert!(
+        six > 0 && twelve < 4 * six,
+        "6 links: {six}, 12 links: {twelve}"
+    );
+}

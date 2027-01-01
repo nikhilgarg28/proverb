@@ -6158,6 +6158,24 @@ pub(super) fn constructors_differ(
     if !is_const(st, goal, "False") {
         return None;
     }
+    // Apply the shared negative tag proof to this case equation.
+    for &(h, b) in known {
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let Some((s, v, _)) = variant(st, y) else {
+            continue;
+        };
+        let Some(tags) = variants(k, st, s) else {
+            continue;
+        };
+        let motive = excluded_tag(st, s, &tags, v);
+        let prop = instantiate(st, motive, h);
+        let prop = instantiate(st, prop, x);
+        if let Some(&(proof, _)) = known.iter().find(|(_, p)| *p == prop) {
+            return Some(Along::new(ty, x, y, h).forward(st, motive, proof));
+        }
+    }
     if let Some(p) = variants_differ(k, st, known) {
         return Some(p);
     }
@@ -6174,6 +6192,48 @@ pub(super) fn constructors_differ(
         return Some(e.forward(st, motive, intro));
     }
     None
+}
+
+/// On an unmoved enum a case equation proves the absence of each
+/// other tag. The proposition is independent of the payload names, so
+/// paths with different actual tags can pass the same fact to a join.
+pub(super) fn exclusions(k: &c::kernel::Kernel<'_>, st: &mut Store, h: Tm, b: Tm) -> Vec<(Tm, Tm)> {
+    let Some([ty, x, y]) = eq_parts(st, b) else {
+        return vec![];
+    };
+    let Some((s, actual, _)) = variant(st, y) else {
+        return vec![];
+    };
+    let Some(tags) = variants(k, st, s) else {
+        return vec![];
+    };
+    let mut facts = vec![];
+    for (excluded, _) in &tags {
+        if *excluded == actual {
+            continue;
+        }
+        let motive = excluded_tag(st, s, &tags, *excluded);
+        let intro = konst(st, "True.intro");
+        let proof = Along::new(ty, x, y, h).transport(st, motive, intro);
+        let prop = instantiate(st, motive, h);
+        facts.push((instantiate(st, prop, x), proof));
+    }
+    facts
+}
+
+fn excluded_tag(st: &mut Store, s: c::Shape, tags: &[(Sym, Vec<Tm>)], excluded: Sym) -> Tm {
+    let arms: Vec<_> = tags
+        .iter()
+        .map(|(v, fields)| {
+            let body = konst(st, if *v == excluded { "False" } else { "True" });
+            lams(st, fields, body)
+        })
+        .collect();
+    let snap = mk::shape_ty(st, s);
+    let prop = mk::sort(st, 0);
+    let family = mk::lam(st, snap, prop);
+    let value = mk::bound(st, 1);
+    mk::cases(st, s, value, family, 1, &arms)
 }
 
 /// `False` from an equation of two written variants of one enum snapshot
