@@ -11,11 +11,16 @@ open Reference.Straight Reference.Straight.Search
 StraightLineSafety. Only the boolean scrutinee can choose a successor. -/
 inductive Branching (calls drops : List String) : Body → Prop where
   | line {k} : Straight calls drops k → Branching calls drops k
-  | choose {yes no} : Branching calls drops yes → Branching calls drops no →
-      Branching calls drops (.case (.copy (.loc "flag")) "choice"
+  | choose {x h yes no} : Branching calls drops yes → Branching calls drops no →
+      Branching calls drops (.case (.copy (.loc x)) h
         [("true",none,yes),("false",none,no)])
   | join {k arms} : Branching calls drops k → Branching calls drops arms →
       Branching calls drops (.join "j" [] [] k arms)
+  | loop {body rest} : Branching calls drops body → Branching calls drops rest →
+      Branching calls drops (.loop "again" [] [] [] [] [] body rest)
+  | break : Branching calls drops (.break "again" [])
+  | continue : Branching calls drops (.continue "again" [])
+  | clear {x k} : Branching calls drops k → Branching calls drops (.clear (.loc x) k)
   | jump : Branching calls drops (.jump "j" [])
   | var {x T k} : Branching calls drops k → Branching calls drops (.var x T k)
   | assign {p r k} : Path p → Value calls drops r → Branching calls drops k →
@@ -35,9 +40,10 @@ def check (h : Shared.Header) (src : S) :=
   let K := logicFor envW
   checkFn K (Shared.declarations K envW) (oracle envW) (h.sig K) src
 
-def caller (flag : Bool) : S :=
+def caller (flag : Bool) (extra : List Bool := []) : S :=
   let call : S := .var "u" unitT (.assign (.loc "u")
-    (.call {callee := .fn "probe"} [.val (.const (.bool flag)),.val (.move b)] [] [] [])
+    (.call {callee := .fn "probe"} ([.val (.const (.bool flag)),.val (.move b)] ++
+      extra.map fun v => .val (.const (.bool v))) [] [] [])
     (.endE "u" (.ret (.const .unit) [])))
   .var "g" (nt "Guard") (.assign g (.struct (nt "Guard") [] [])
     (.var "e" (nt "Empty") (.assign e (.struct (nt "Empty") [] [])
@@ -46,17 +52,27 @@ def caller (flag : Bool) : S :=
 
 /-- Execution failures are distinct from model gaps and timeouts. Only
 an ownership fault can witness a seeded mistake. -/
-def run (env : Lean.Environment) (flag : Bool) (src : S) : Except String (Option Fault) := do
-  let entry::rest ← routines (caller flag) | throw "no caller"
-  let probe : Routine := ⟨"probe",header,src,← Input.body 99 src⟩
+def run (env : Lean.Environment) (flag : Bool) (src : S)
+    (h : Shared.Header := header) (extra : List Bool := []) (iterations : Nat := 0) :
+    Except String (Option Fault) := do
+  let entry::rest ← routines (caller flag extra) | throw "no caller"
+  let probe : Routine := ⟨"probe",h,src,← Input.body 99 src⟩
   let program := Straight.runtime env rs (probe::entry::rest)
   let mut m : Machine := {pc := .exec entry.code}
+  let mut continues := 0
+  let mut breaks := 0
   for _ in [:200] do
+    match m.pc with
+    | .exec (.continue ..) => continues := continues + 1
+    | .exec (.break ..) => breaks := breaks + 1
+    | _ => pure ()
     match (advance program).run m with
     | .ok (none,next) => m := next
     | .ok (some v,last) =>
       unless v.ids.isEmpty && (dropped last).mergeSort == List.range last.nextId do
         throw "wrong drops"
+      unless continues + breaks == iterations && breaks == min 1 iterations do
+        throw s!"expected {iterations} iterations, saw {continues} continues and {breaks} breaks"
       return none
     | .error (.fault f) => return some f.fault
     | .error (.gap g) => throw s!"gap {g.form}"
