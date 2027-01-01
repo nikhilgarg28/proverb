@@ -1367,10 +1367,27 @@ fn record() {
 enum E { X(G, G), Y(G, G), N }
 fn bound(e: E) { let (E::X(_, b) | E::Y(b, _)) = e else { return; }; marker(); }
 fn arm(e: E) { match e { E::X(_, b) | E::Y(b, _) => { marker(); }, E::N => {} } }
+enum I { A(G, G), N }
+enum K { A(I, G, G), B(G), N }
+fn nested(e: K) { let K::A(I::A(_, _), b, _) = e else { return; }; marker(); }
+fn rest(e: K) { let K::A(I::A(..), b, _) = e else { return; }; marker(); }
+fn empty(e: K) { let K::A(I::N, b, _) = e else { return; }; marker(); }
+fn guarded(e: E, c: bool) {
+    match e {
+        E::X(_, b) | E::Y(_, b) if c => { marker(); },
+        E::X(a, _) | E::Y(a, _) => { let _ = putchar(50i32); },
+        E::N => {}
+    }
+}
 fn main() -> u32 {
     stop(f()); stop(F::N); repeat(); record();
     bound(E::X(g(65i32), g(66i32))); bound(E::Y(g(65i32), g(66i32))); bound(E::N);
     arm(E::X(g(65i32), g(66i32))); arm(E::Y(g(65i32), g(66i32))); arm(E::N);
+    nested(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
+    rest(K::A(I::A(g(65i32), g(66i32)), g(67i32), g(68i32)));
+    empty(K::A(I::N, g(67i32), g(68i32)));
+    guarded(E::X(g(65i32), g(66i32)), true);
+    guarded(E::Y(g(65i32), g(66i32)), false);
     0
 }"#,
     );
@@ -1381,7 +1398,10 @@ fn main() -> u32 {
             "{profile}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        assert_eq!(out.stdout, b"1BAC1BAC1BAC1AB1AB1BA1AB1BA1AB", "{profile}");
+        assert_eq!(
+            out.stdout, b"1BAC1BAC1BAC1AB1AB1BA1AB1BA1AB1CABD1CABD1CD1BA2AB",
+            "{profile}"
+        );
     }
 }
 

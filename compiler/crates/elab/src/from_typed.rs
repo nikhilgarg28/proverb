@@ -15289,10 +15289,17 @@ impl<'a> Body<'a> {
         let h = self.fresh("h");
         let mut arms = vec![];
         let mut payload = vec![];
+        // Shared arms move ignored payloads across the jump. Mark
+        // their case binders just like those in an unguarded tree.
         for (w, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
-                .map(|t| (self.fresh("x"), t.subst_types(&sigma)))
+                .map(|t| {
+                    (
+                        self.fresh(if declare { "x" } else { "p" }),
+                        t.subst_types(&sigma),
+                    )
+                })
                 .collect();
             let names = xs.iter().map(|(x, _)| x.clone()).collect();
             if *w == v {
@@ -23295,7 +23302,9 @@ impl<'a> Body<'a> {
                     types.extend(part);
                 }
             }
-            P::Wild if payload => {
+            // An unbound nested variant is tested in place. Its
+            // enclosing case still owns the whole value, even for N.
+            P::Wild | P::Variant { .. } if payload => {
                 let ty = self.body_ty(pat.node, pat.ty)?;
                 if !self.plain(&ty) {
                     types.push(ty);
@@ -23372,12 +23381,12 @@ impl<'a> Body<'a> {
                 )?;
             }
         } else {
-            let Some(x) = slots.next() else {
-                return self.unlike_payloads(self.at);
+            let Some(x) = slots.next().filter(|x| self.owned[*x] == ty) else {
+                return bug(
+                    self.at,
+                    "ignored payload storage disagrees with the matched fields",
+                );
             };
-            if self.owned[x] != ty {
-                return self.unlike_payloads(self.at);
-            }
             self.moved(self.at, &p)?;
             self.write(
                 c::Place::Loc { x: x.clone() },
