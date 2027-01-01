@@ -39,7 +39,7 @@ followed. If `U` is known only in part, as `Box<_>`, the first type on the way t
 An operand is followed only as [ops.deref.operand] says, and a value that isn't a reference never. Two references of one type compare by [refs.value](https://github.com/nikhilgarg28/proverb/pull/1192). In `let p: &Point = &make();`, where `make` returns a box, the box lasts to the end of the block ([refs.value](https://github.com/nikhilgarg28/proverb/pull/1192)), so `p` may lead into it.
 
 r[ops.deref.operand]
-An operand of type `&N`, where `N` is a built-in number type or `bool`, is the value that it leads to if the operator is arithmetic, a shift, `&`, `|`, `^`, or a unary `-` or `!` that `N` has. So `r + 1` is `*r + 1`, and `r + s` is `*r + *s`. One reference is followed
+An operand of type `&N`, where `N` is a built-in number type or `bool`, is the value that it leads to if the operator is arithmetic, a shift, `&`, `|`, `^`, or a unary `-` or `!` that `N` has, and if the other operand, where there is one, is then a built-in number or `bool` too. Otherwise the operator's trait decides with the types as written, so `m * r` for a matrix `m` finds its `Mul<&u32>`. So `r + 1` is `*r + 1`, and `r + s` is `*r + *s`. One reference is followed
 and no other type, as in Rust, where the number types implement these operators for `&N`. A `&mut N` isn't followed. The right side of `+=` and its like is such an operand, and the left side isn't: `*r += 1`. The result is a value, and what the operator needs, such as that nothing overflows, is asked of the value.
 
 r[ops.deref.limit]

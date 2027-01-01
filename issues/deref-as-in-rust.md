@@ -41,3 +41,5 @@ A second look found that a `let` may keep what a computed value leads to, as in 
 ### 2027-01-01, the owner makes both choices
 
 "All look good", to a list with the alternatives: an argument is followed, and arithmetic takes the number that a reference leads to ([decision](../design/decisions/deref-as-in-rust.md)). The second is now the rule `ops.deref.operand`, for one shared reference to a built-in number, as in Rust. Accepting the RFC is still open.
+
+A session that didn't write the new rule read it. It left out the other operand, so an operator that a type implements for `&u32` would have been missed. The rule now asks that both operands are built-in. No example shows this, since an implementation of an operator needs several model traits.
