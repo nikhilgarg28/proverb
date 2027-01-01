@@ -15500,7 +15500,7 @@ impl<'a> Body<'a> {
         for (i, (x, t)) in payload.iter().enumerate().rev() {
             // The commit gives the tested payload a new local name.
             // Keep its known tag so cleanup ignores impossible variants.
-            if binds.is_empty() && self.needs_variant_proof(t) {
+            if self.needs_variant_proof(t) {
                 let field = payload_place(&p, &v, i);
                 if let Some(tag) = self.found.iter().rev().find_map(|f| match f {
                     Found::Variant { place, variant, .. } if place == &field => {

@@ -1007,3 +1007,25 @@ fn f(o: O<L>) {
         Some("P0311"),
     );
 }
+
+#[test]
+fn nested_cleanup_keeps_the_tested_tag_beside_a_binding() {
+    let program = "#[derive(!Discard)]
+struct L { n: u32 }
+fn end(l: L) { let L { n: _ } = l; }
+enum R<T: ?Discard> { A(T), C }
+enum O<T: ?Discard> { Z(R<T>, R<T>), Y(T) }
+fn h(r: R<L>) { match r { R::A(t) => end(t), R::C => {} } }
+fn f(o: O<L>) {
+    match o {
+        O::Y(t) => end(t),
+        O::Z(R::C, b) => h(b),
+        O::Z(a, b) => { h(a); h(b); }
+    }
+}";
+    check(program, None);
+    check(
+        &program.replace("O::Z(R::C, b)", "O::Z(R::A(_), b)"),
+        Some("P0245"),
+    );
+}
