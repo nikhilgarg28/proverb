@@ -81,8 +81,8 @@ int main(void) {
 
 
 def child_cpu():
-    """The daemon that compiles for a command ends after it and is ours to
-    wait for. Older compilers have none."""
+    """A command waits for the daemon that compiles for it. In compilers from
+    before #1274 the daemon ends after the command and is ours to wait for."""
     with contextlib.suppress(ChildProcessError):
         while True:
             os.wait()
