@@ -1,0 +1,25 @@
+use std::perm::Globals;
+use std::sync::{Atomic, Relaxed};
+
+struct Stats {
+    hits: Atomic<u64>,
+    limit: u64,
+}
+
+pub static HITS: Atomic<u64> = Atomic::new(0);
+
+static STATS: Stats = Stats { hits: Atomic::new(0), limit: 10 };
+
+static SLOTS: [Atomic<u64>; 2] = [Atomic::new(0), Atomic::new(0)];
+
+// lent whole, by a field and by an element
+pub fn lent() -> u64 needs(&Globals) {
+    let _ = HITS.fetch_add(1, Relaxed {});
+    let whole = &HITS;
+    whole.load(Relaxed {}).wrapping_add(STATS.hits.load(Relaxed {}))
+        .wrapping_add(SLOTS[1].load(Relaxed {}))
+}
+
+pub fn plain_part() -> u64 needs(&Globals) {
+    STATS.limit
+}

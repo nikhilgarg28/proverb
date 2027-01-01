@@ -83,15 +83,19 @@ impl Fixture {
         fs::write(path, text).unwrap();
     }
 
-    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_proverb"))
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proverb"));
+        command
             .args(arguments)
             .current_dir(self.0.path())
             .env("CARGO_NET_OFFLINE", "true")
             .env("PROVERB_RUST", rustc().1)
-            .env("PROVERB_RUST_BRIDGE", bridge())
-            .output()
-            .unwrap();
+            .env("PROVERB_RUST_BRIDGE", bridge());
+        command
+    }
+
+    fn proverb(&self, arguments: &[&str]) -> (Output, String) {
+        let output = self.command(arguments).output().unwrap();
         let said = [&output.stdout, &output.stderr].map(|b| String::from_utf8_lossy(b));
         let said = said.concat();
         (output, said)
@@ -2472,4 +2476,107 @@ fn room(x: &Buffer<Digit<Digit<Digit<Digit<End, One>, Zero>, Zero>, Zero>>) -> u
     check(p.size() == 3);",
     );
     f.succeeds(&["run"]);
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn two_libraries_in_one_c_program_call_their_own_rust() {
+    let side = |name: &str, n: u32| {
+        let f = Fixture::new(
+            &format!(
+                "pub fn answer() -> u32 {{ {n} }}
+pub fn twice<T: Clone>(x: T) -> (T, u32) {{ (x.clone(), {n}) }}
+pub struct Count(u32);
+impl Count {{
+    pub fn new() -> Count {{ Count({n}) }}
+    pub fn get(&self) -> u32 {{ self.0 }}
+}}
+impl Drop for Count {{ fn drop(&mut self) {{}} }}"
+            ),
+            "",
+            "",
+        );
+        fs::remove_file(f.0.path().join("src/main.prvb")).unwrap();
+        f.write(
+            "src/lib.prvb",
+            &format!(
+                "use std::perm::{{Abort, Globals, Heap}};
+use std::thread::{{Deadlock, Spawn}};
+use rust::helpers::{{Count, answer, twice}};
+
+pub extern fn value_{name}() -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {{
+    let count = Count::new();
+    let (_, n) = twice(7u32);
+    if n == answer() && count.get() == n {{ n }} else {{ 0 }}
+}}
+"
+            ),
+        );
+        f
+    };
+    let (left, right) = (side("left", 11), side("right", 22));
+    let c = left.0.path();
+    let mut command = Command::new("cc");
+    for f in [&left, &right] {
+        f.succeeds(&[
+            "build",
+            "--backend",
+            "c",
+            "--emit",
+            "obj",
+            "-o",
+            "program.o",
+        ]);
+        f.succeeds(&["build", "--backend", "c", "--emit", "header", "-o", "api.h"]);
+        command.arg(f.0.path().join("program.o"));
+    }
+    let made = |f: &Fixture, file| {
+        f.0.path()
+            .join("target/proverb-cache/rust/bridge")
+            .join(file)
+    };
+    let native = fs::read_to_string(made(&left, "native.txt")).unwrap();
+    fs::write(
+        c.join("host.c"),
+        format!(
+            "#include <stdio.h>\n#include \"api.h\"\n#include \"{}\"
+int main(void) {{ printf(\"%u %u\", value_left(), value_right()); return 0; }}",
+            right.0.path().join("api.h").display()
+        ),
+    )
+    .unwrap();
+    for f in [&left, &right] {
+        command.arg(made(f, "target/release/libproverb_rust_shim.a"));
+    }
+    let output = command
+        .arg(c.join("host.c"))
+        .args(native.split_whitespace())
+        .arg("-o")
+        .arg(c.join("host"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+    let output = Command::new(c.join("host")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "11 22");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn nothing_outside_turns_off_the_abort() {
+    let f = Fixture::new(
+        "pub fn lose() -> u32 { let _ = std::thread::spawn(|| panic!(\"lost\")).join(); 7 }",
+        "",
+        "check(rust::helpers::lose() == 7u32);",
+    );
+    let aborts = |name: &str, value: &str| {
+        let output = f.command(&["run"]).env(name, value).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(!output.status.success(), "the panic was ignored");
+        said
+    };
+    let said = aborts("CARGO_PROFILE_RELEASE_PANIC", "unwind");
+    assert!(said.contains("lost"), "{said}");
+    let said = aborts("RUSTFLAGS", "-Cpanic=unwind");
+    assert!(said.contains("has to end a Proverb program"), "{said}");
 }
