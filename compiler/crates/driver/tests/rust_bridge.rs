@@ -827,6 +827,9 @@ fn plain() -> u32 needs(&rust::Rust) {
     s.put(q);
     s.put(Pair { a: 8, b: 9 });
     if s.count() != 2 { return 4; }
+    let around = (1u64, Inline::new(Pair { a: 3, b: 4 }), 2u64);
+    if around.0 != 1 || around.1.n() != 77 || around.2 != 2 { return 8; }
+    if around.1.into().a != 3 { return 9; }
     match s.take() { Some(x) => { if x.a != 8 { return 5; } }, None => { return 6; } }
     let _ = s.take();
     match s.take() { Some(_) => { return 7; }, None => {} }
@@ -894,6 +897,12 @@ fn all() -> u32 needs(&rust::Rust) {
 #[ignore = "needs rustc-dev"]
 fn generic_rust_takes_the_types_of_the_program() {
     let rust = r#"pub struct Shelf<T> { all: Vec<T> }
+pub struct Inline<T> { x: T, n: u32 }
+impl<T> Inline<T> {
+    pub fn new(x: T) -> Self { Inline { x, n: 77 } }
+    pub fn n(&self) -> u32 { self.n }
+    pub fn into(self) -> T { self.x }
+}
 impl<T> Shelf<T> {
     pub fn new() -> Self { Shelf { all: vec![] } }
     pub fn put(&mut self, x: T) { self.all.push(x) }
@@ -913,7 +922,8 @@ pub fn either<T>(a: T, b: T, first: bool) -> T { if first { a } else { b } }
 pub fn swap<T>(a: &mut T, b: &mut T) { std::mem::swap(a, b) }
 pub fn tried<T>(x: T, ok: bool) -> Result<T, u32> { if ok { Ok(x) } else { Err(7) } }
 pub fn longer<'a, T>(a: &'a Shelf<T>, b: &'a Shelf<T>) -> &'a Shelf<T> { if a.count() >= b.count() { a } else { b } }"#;
-    let uses = "use rust::helpers::{Shelf, Token, either, gone, longer, pick, same, swap, tried};";
+    let uses =
+        "use rust::helpers::{Inline, Shelf, Token, either, gone, longer, pick, same, swap, tried};";
     let main = "    check(all() == 0);";
     let f = Fixture::new(rust, &format!("{uses}\n{SHELVES}"), main);
     for options in [
@@ -930,10 +940,14 @@ pub fn longer<'a, T>(a: &'a Shelf<T>, b: &'a Shelf<T>) -> &'a Shelf<T> { if a.co
     // a type that gets larger has another size in Rust then, too
     let larger = SHELVES.replace("a: u64, b: u8", "a: u64, b: u8, c: [u64; 9]");
     let larger = larger
+        .replace("b: 4 }", "b: 4, c: [3; 9] }")
         .replace("b: 6 }", "b: 6, c: [1; 9] }")
         .replace("b: 9 }", "b: 9, c: [2; 9] }");
-    f.main(&format!("{uses}\n{larger}\n{test}"), main);
-    f.succeeds(&["run"]);
+    for length in ["9]", "30]"] {
+        let larger = larger.replace("9]", length);
+        f.main(&format!("{uses}\n{larger}\n{test}"), main);
+        f.succeeds(&["run"]);
+    }
     f.succeeds(&["test"]);
 }
 
