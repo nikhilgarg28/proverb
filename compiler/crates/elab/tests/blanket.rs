@@ -57,6 +57,10 @@ fn blanket() {
             Err(msg) if name == "law-body.reject" => {
                 msg.starts_with("ELAB") && msg.contains("depends on itself")
             }
+            Err(msg) if name == "law-associated.reject" => {
+                msg.starts_with("ELAB")
+                    && msg.contains("a bound on something other than a type parameter")
+            }
             Err(_) => name.ends_with(".reject") && t.errors() != 0,
         };
         if !correct {

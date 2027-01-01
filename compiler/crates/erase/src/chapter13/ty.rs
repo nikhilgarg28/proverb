@@ -876,7 +876,11 @@ impl<'p> Cx<'p> {
                                     None
                                 }
                             });
-                        match fixed {
+                        // A declared binding wins. Otherwise only named
+                        // evidence can expose the blanket definition.
+                        match fixed
+                            .or_else(|| evidence.0.first().and_then(|e| self.ev_assoc(e, name)))
+                        {
                             Some(u) => self.norm_seeing(&u, scope, &seen, merged),
                             None => kept,
                         }
