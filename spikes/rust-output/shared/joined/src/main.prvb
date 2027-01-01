@@ -1,0 +1,3 @@
+fn main() -> u32 {
+    reader::read_token(parser::parse(42))
+}

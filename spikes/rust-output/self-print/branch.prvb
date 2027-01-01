@@ -1,0 +1,4 @@
+/// Cut off large samples.
+fn eval(x: u32) -> u32 {
+    if x > 42 { 42 } else { x }
+}

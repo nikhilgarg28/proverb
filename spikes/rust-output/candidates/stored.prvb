@@ -1,0 +1,8 @@
+struct View<'a> {
+    data: &'a [u32],
+}
+
+fn eval(x: &[u32]) -> usize {
+    let v = View { data: x };
+    v.data.len()
+}

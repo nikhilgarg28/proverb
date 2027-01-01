@@ -1,0 +1,8 @@
+use common::{Token, checked};
+
+pub extern fn parse(code: u32) -> Token {
+    if code > 255 {
+        return checked(0);
+    }
+    checked(code)
+}

@@ -1,0 +1,16 @@
+[package]
+name = "bounds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+
+[workspace]
+resolver = "3"
+[profile.dev]
+panic = "abort"
+[profile.release]
+panic = "abort"

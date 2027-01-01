@@ -1,0 +1,4 @@
+fn eval(a: &mut u32, b: &mut u32) {
+    let both = (a, b);
+    *both.0 = *both.1;
+}

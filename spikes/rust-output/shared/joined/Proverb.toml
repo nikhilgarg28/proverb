@@ -1,0 +1,7 @@
+[package]
+name = "joined"
+version = "0.1.0"
+
+[dependencies]
+parser = { path = "../parser" }
+reader = { path = "../reader" }

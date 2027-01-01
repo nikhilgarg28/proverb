@@ -1,0 +1,20 @@
+[package]
+name="hook"
+version="0.1.0"
+edition="2024"
+[dependencies]
+dep={path="dep"}
+[workspace]
+resolver = "3"
+
+[features]
+unwinding-tests = []
+
+[dev-dependencies]
+hook = {path=".", features=["unwinding-tests"]}
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

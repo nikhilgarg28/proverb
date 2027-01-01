@@ -1,0 +1,15 @@
+use shapes::{Area, side, square};
+
+fn sum(a: &Area, b: &Area) -> u32 { a.size().wrapping_add(b.size()) }
+
+fn main() -> u32 {
+    let four = square(2);
+    let nine = square(3);
+    if !side::equal(4, four.size()) { return 1; }
+    sum(&four, &nine)
+}
+
+#[test]
+fn areas() needs(Abort) {
+    std::ops::assert(square(3).size() == 9);
+}

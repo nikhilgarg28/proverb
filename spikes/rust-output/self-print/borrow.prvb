@@ -1,0 +1,11 @@
+fn first(data: &[u32]) -> u32 {
+    if data.len() == 0 {
+        return 0;
+    }
+    data[0]
+}
+
+fn eval(x: u32) -> u32 {
+    let values = [x];
+    first(&values[..])
+}

@@ -1,0 +1,4 @@
+fn eval(x: u32) -> u32 {
+    let mask = 0xff00_ff00u32;
+    x & mask
+}

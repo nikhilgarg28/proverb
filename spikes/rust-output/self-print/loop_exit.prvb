@@ -1,0 +1,10 @@
+fn eval(x: u32) -> u32 {
+    let mut y = x;
+    loop {
+        if y < 16 {
+            break;
+        }
+        y = y >> 4;
+    }
+    y
+}

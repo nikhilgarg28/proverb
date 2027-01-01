@@ -1,0 +1,4 @@
+fn eval(x: u32) -> u32 {
+    let r = &x;
+    *r
+}
