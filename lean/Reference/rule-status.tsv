@@ -1056,6 +1056,7 @@ rust.references.mut	outside the fragment
 rust.resolve	outside the fragment
 rust.rights	outside the fragment
 rust.rights.stated	outside the fragment
+rust.std	outside the fragment
 rust.threads	outside the fragment
 rust.threads.stay	outside the fragment
 rust.toolchain	outside the fragment

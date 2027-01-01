@@ -1,0 +1,17 @@
+{
+  "question": "May a manifest pick the version of Rust's own library?",
+  "spec": [
+    "rust.std",
+    "rust.toolchain"
+  ],
+  "rfc": "0249",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nstd = \"1\"\n",
+    "app/src/main.prvb": "fn main() -> u32 { 0 }\n"
+  },
+  "error": {
+    "path": "app/Proverb.toml",
+    "contains": "std"
+  }
+}

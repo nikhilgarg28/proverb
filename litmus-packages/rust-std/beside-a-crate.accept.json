@@ -1,0 +1,15 @@
+{
+  "question": "Does a package that lists a Rust crate have Rust's own library too?",
+  "spec": [
+    "rust.std",
+    "rust.names"
+  ],
+  "rfc": "0249",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn two() -> u32 { 2 }\n",
+    "app/src/main.prvb": "use rust::std::vec::Vec;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let mut v = Vec<u32>::new();\n    v.push(3);\n    match v.len() { 1 => 0, _ => 1 }\n}\n"
+  }
+}
