@@ -4,20 +4,20 @@
 // (`core.check.accessor.pass`).
 struct Pair { a: u32, b: u32 }
 struct Group { left: Pair, right: Pair }
-fn outer(p: &mut Group) -> (&mut Pair, &mut Pair) { (p.left, p.right) }
-fn inner(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
+fn outer(p: &mut Group) -> (&mut Pair, &mut Pair) { (&mut p.left, &mut p.right) }
+fn inner(p: &mut Pair) -> (&mut u32, &mut u32) { (&mut p.a, &mut p.b) }
 fn forward(p: &mut Pair) -> (&mut u32, &mut u32) {
-    let (a, b) = &mut inner(p);
+    let (a, b) = inner(p);
     (a, b)
 }
 
 fn update(g: &mut Group) {
     {
-        let (left, right) = &mut outer(g);
-        { let (a, b) = &mut inner(left); *a = 1u32; *b = 2u32; }
+        let (left, right) = outer(g);
+        { let (a, b) = inner(left); *a = 1u32; *b = 2u32; }
         left.a = 3u32;
         right.b = 4u32;
-        { let (c, d) = &mut forward(right); *c = 5u32; *d = 6u32; }
+        { let (c, d) = forward(right); *c = 5u32; *d = 6u32; }
     }
     g.left.b = 7u32;
 }

@@ -33,8 +33,8 @@ fn main() -> u32 needs(Heap) {
             let (q, digit) = retag(p);
             let q_at = logical::trans(prove!(q.loc() === p.loc()), here);
             let mut full = heap::init(p, g, 40u32);
-            let seen = full.get(q);
-            full.get_mut(q) = seen.wrapping_add(2);
+            let seen = *full.get(q);
+            *full.get_mut(q) = seen.wrapping_add(2);
             let (answer, empty) = heap::take(p, full);
             let bytes = Bytes::from_grant(empty, rest);
             heap::system_free(Raw { ptr, at, bytes, ticket, paired: _ });

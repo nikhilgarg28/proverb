@@ -12,7 +12,7 @@ struct Row { key: u32, hits: u32 }
 fn plain(e: &Entry, y: Snap<Row>) -> &Row
     needs(@(y.key === snap!(e).key))
 {
-    view_as(&e, y) //~ error[P0312]: cannot prove
+    view_as(e, y) //~ error[P0312]: cannot prove
 }
 
 fn main() {}

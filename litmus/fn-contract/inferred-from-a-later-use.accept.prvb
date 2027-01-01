@@ -16,7 +16,7 @@ fn touch<k: Lifetime>(_r: Ref<k, u32>)
 }
 
 fn late(x: &u32) {
-    using<k> x.lend() as _x {
+    using<k> *x.lend() as _x {
         let r = make();
         touch<k>(r);
     }
