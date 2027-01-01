@@ -57,6 +57,12 @@ Borrowing, runtime layout, proofs and the trust model are unchanged.
 Keeping every copied enum would break the Seat example. Consuming
 every such enum could lose the ticket in Mix.
 
+## Prior art
+
+In Rust, a `match` that binds only `Copy` payloads leaves the enum
+usable. Rust has no `!Discard` values, so it has no corresponding
+obligation to consume the enum.
+
 ## Unresolved questions
 
 [The wording decision](../../issues/plain-enum-payloads.md) concerns
