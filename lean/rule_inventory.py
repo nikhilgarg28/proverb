@@ -171,8 +171,12 @@ def branch_problems(old_spec, spec, old_table, table, old_unbuilt, unbuilt, rewo
             problems.append(f"{rule}: its note must say what the shared model lacks for it")
         elif row["lean"] and changed and not builds and rule not in unbuilt:
             problems.append(f"{rule}: its meaning changes and the model doesn't, so {UNBUILT.name} must list it")
+    # A step of a longer build answers for the rules that it finishes or
+    # advances. The others stay if their row already says what remains.
+    advanced = {row["rfc"] for rule, row in old_unbuilt.items() if unbuilt.get(rule) != row}
     for rule, row in sorted(unbuilt.items()):
-        if builds and row["rfc"] in built and old_unbuilt.get(rule) == row:
+        if (builds and row["rfc"] in built and old_unbuilt.get(rule) == row
+                and not (row["left"] and row["rfc"] in advanced)):
             problems.append(f"{rule}: this branch builds RFC {row['rfc']} and leaves its row in "
                             f"{UNBUILT.name} as it was")
     return problems

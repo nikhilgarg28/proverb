@@ -41,6 +41,17 @@ class Branch(unittest.TestCase):
             self.assertEqual(bool(self.problems(("x", OUTSIDE), ("x", row), LINE, built=["0300"])), wrong)
         self.assertTrue(self.problems(("x", APPLIES), ("x", APPLIES), LINE))
 
+    def test_a_step_of_a_longer_build_answers_for_some_rules(self):
+        spec = {rule: ("spec", "x") for rule in "ab"}
+        rows = {rule: NOTED for rule in "ab"}
+        left, empty = LINE | {"left": "Later steps."}, LINE
+
+        def step(old, new):
+            return branch_problems(spec, spec, rows, rows, old, new, set(), True, {"0300"})
+        self.assertFalse(step({"a": left, "b": left}, {"b": left}))
+        self.assertTrue(step({"a": left, "b": left}, {"a": left, "b": left}))
+        self.assertTrue(step({"a": left, "b": empty}, {"b": empty}))
+
     def test_older_rows_are_left_alone(self):
         for row in (OUTSIDE, APPLIES):
             self.assertFalse(self.problems(("x", row), ("x", row), built=["0300"]))

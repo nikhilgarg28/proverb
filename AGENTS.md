@@ -84,7 +84,8 @@ When a rule is added or its meaning changes:
   the rule touches, and the row names the Lean definition. Otherwise the
   row's note says what the model lacks for the rule.
 - A build of only a part of the rule keeps the line and says in its `left`
-  column what remains.
+  column what remains. Each step of a longer build removes or updates the
+  lines of the rules that it works on.
 
 `applies, not modelled` is not an answer for a new or changed rule. The
 rows that have it are older. A change of words alone, listed in the RFC's
