@@ -916,6 +916,11 @@ def bindingCases : List TraitCase :=
                 impls := [flagImpl (.tuple [.bool, .bool] [])]
                 sig := { params := [("p", .val, outOf pair)], ret := .owned .bool }
                 body := .ret (.copy (.field (loc "p") "1")) [] },
+    { base with name := "a projection that gives a struct is not opened"
+                impls := [flagImpl pair]
+                sig := { params := [("p", .val, outOf pair)], ret := .owned .bool }
+                body := .ret (.copy (.field (loc "p") "a")) []
+                expect := "core.syntax.places" },
     { base with name := "a field that the projection's type does not have"
                 impls := [flagImpl (.tuple [.bool, .bool] [])]
                 sig := { params := [("p", .val, outOf pair)], ret := .owned .bool }

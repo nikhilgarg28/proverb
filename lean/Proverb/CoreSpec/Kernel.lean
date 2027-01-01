@@ -3980,8 +3980,13 @@ def fieldsOfWritten (P : Program) : Ty → Option (List (String × Ty))
 /-- The fields of a struct type. -/
 def fieldsOf (P : Program) (T : Ty) : Option (List (String × Ty)) :=
   match T with
-  -- the type that the implementation gives (`types.assoc`)
-  | .assoc .. => fieldsOfWritten P (normTy P T)
+  -- a projection is opened only where the implementation gives a tuple
+  -- without proofs (`core.ty.assoc`): what a struct's declaration says is
+  -- looked up on the struct's name
+  | .assoc .. =>
+    match normTy P T with
+    | U@(.tuple _ []) => fieldsOfWritten P U
+    | _ => none
   | _ => fieldsOfWritten P T
 
 /-- `T`, if `S` is the content of a cell that holds a `T` (`cell.primitive`). -/

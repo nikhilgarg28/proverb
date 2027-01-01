@@ -703,7 +703,9 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
     /// `perm.struct`: a struct with a field not visible everywhere is
     /// built, unpacked and destructed only by the bodies of the module
     /// that sees every field and of its descendants (`mod.vis.default`).
-    fn unsealed(&self, t: &Ty, what: &str) -> Chk<()> {
+    fn unsealed(&mut self, t: &Ty, what: &str) -> Chk<()> {
+        let opened = self.k.opened(self.st, t);
+        let t = opened.as_ref().unwrap_or(t);
         need!(
             self.k.destructible(t, self.module.as_deref()),
             Rule::PermStruct,

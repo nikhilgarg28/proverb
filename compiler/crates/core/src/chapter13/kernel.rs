@@ -9773,15 +9773,30 @@ impl<'p> Kernel<'p> {
                     .map(|i| (i.to_string(), Ty::tuple_element(st, elems, i)))
                     .collect(),
             ),
-            // the type that the implementation gives (`types.assoc`)
             Ty::Assoc { .. } => {
-                let u = self.norm_ty(st, t);
-                match u {
-                    Ty::Assoc { .. } => None,
-                    u => self.fields_of(st, &u),
-                }
+                let u = self.opened(st, t)?;
+                self.fields_of(st, &u)
             }
             _ => self.fields_of_named(st, t),
+        }
+    }
+
+    /// The type that the implementation gives for the projection `t`
+    /// (`core.ty.assoc`), if its parts can be reached through the projection
+    /// (`Kernel.opened`): a tuple without proofs, which has no declaration
+    /// that says more about it. What a struct's declaration says (`linear`,
+    /// `drop`, proof fields) is looked up on the struct's name, so a
+    /// projection that gives a struct stays closed.
+    pub fn opened(&self, st: &mut Store, t: &Ty) -> Option<Ty> {
+        match t {
+            Ty::Assoc { .. } => match self.norm_ty(st, t) {
+                u @ Ty::Tuple { .. } => match &u {
+                    Ty::Tuple { proofs, .. } if proofs.is_empty() => Some(u),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
         }
     }
 
