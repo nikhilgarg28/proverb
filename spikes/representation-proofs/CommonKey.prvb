@@ -1,0 +1,52 @@
+// Same representation, two different logical records. The key includes
+// the erased history. Projecting only the u32 would lose a round trip.
+// The key exists only as a snapshot, never as a temporary runtime value.
+
+use foundation::mem::{coerce_via, reinterprets};
+
+#[attr(Erase)]
+fn certify<A: ?Discard, B: ?Discard>(x: Snap<A>, y: Snap<B>)
+    needs(@(reinterprets<A, B>(x, y)))
+    gives(@(reinterprets<A, B>(x, y)))
+{}
+
+#[repr(transparent)]
+struct Local {
+    n: u32,
+    history: Nat,
+}
+
+#[repr(transparent)]
+struct Wire {
+    bits: u32,
+    epoch: Nat,
+}
+
+#[repr(transparent)]
+struct Key {
+    payload: u32,
+    stamp: Nat,
+}
+
+fn convert(a: Local) -> (b: Wire)
+    gives(@(snap!(a).n === snap!(b).bits), @(snap!(a).history === snap!(b).epoch))
+{
+    let x = snap!(a);
+    let k: Snap<Key> = Key { payload: x.n, stamp: x.history };
+    let y: Snap<Wire> = Wire { bits: k.payload, epoch: k.stamp };
+    certify<Key, Wire>(k, y);
+    certify<Wire, Key>(y, k);
+    coerce_via<Local, Wire, Key>(
+        a,
+        |x: Snap<Local>| Key { payload: x.n, stamp: x.history },
+        |k: Snap<Key>| Local { n: k.payload, history: k.stamp },
+        |y: Snap<Wire>| Key { payload: y.bits, stamp: y.epoch },
+        |k: Snap<Key>| Wire { bits: k.payload, epoch: k.stamp },
+    )
+}
+
+fn main() -> u32 {
+    let w = convert(Local { n: 42, history: 99 });
+    let _still: @(snap!(w).epoch === 99) = _;
+    w.bits
+}

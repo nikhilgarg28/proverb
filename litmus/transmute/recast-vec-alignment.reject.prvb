@@ -1,0 +1,13 @@
+//~ question: May an owned buffer change to elements with another alignment?
+//~ spec: mem.recast
+//~ rfc: 0111
+
+use std::alloc::Malloc;
+use std::vec::Vec;
+
+
+fn raw(v: Vec<u32, Malloc>) -> Result<Vec<u8, Malloc>, Vec<u32, Malloc>> {
+    v.recast() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

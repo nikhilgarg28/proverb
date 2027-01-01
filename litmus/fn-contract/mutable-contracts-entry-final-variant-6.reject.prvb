@@ -6,8 +6,8 @@ fn set(n: &mut u32) -> (old:u32)
     needs(@(key(n) === key(7)))
     gives(@(key(n) === key(42)), @(key(old) === key(n)))
 {
-    let old = n;
-    n = 42;
+    let old = *n;
+    *n = 42;
     old //~ error[P0312]: no fact in scope proves what this needs
 }
 fn main() -> u32 {

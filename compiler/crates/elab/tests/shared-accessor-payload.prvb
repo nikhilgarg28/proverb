@@ -1,7 +1,7 @@
 enum Packet { Pair(u32, u32), Single(u32) }
 
 fn select(input: &Packet) -> &u32 {
-    match &input {
+    match &*input {
         Packet::Single(only) => only,
         Packet::Pair(_, second) => second
     }
@@ -10,7 +10,7 @@ fn select(input: &Packet) -> &u32 {
 fn main() -> u32 {
     let pair = Packet::Pair(7, 42);
     let single = Packet::Single(9);
-    let second = &select(&pair);
-    let only = &select(&single);
-    if only == 9 { second } else { 0 }
+    let second = &*select(&pair);
+    let only = &*select(&single);
+    if *only == 9 { *second } else { 0 }
 }

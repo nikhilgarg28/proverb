@@ -11,7 +11,7 @@ struct Pass {}
 
 impl Step for Pass {
     fn step<U, S: Step>(&self, x: U, next: &S) -> u32 {
-        next.step(Wrap { v: x }, &next)
+        next.step(Wrap { v: x }, next)
     }
 }
 

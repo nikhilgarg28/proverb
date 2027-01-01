@@ -14,7 +14,7 @@
 
         fn main() -> u32 {
             let n = 0u32;
-            using<key> n.lend() as reference {
+            using<key> *n.lend() as reference {
                 let wrapped: Indexed<key> = Indexed { data: reference.get() };
                 take(wrapped)
             }

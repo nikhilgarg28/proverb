@@ -2,7 +2,9 @@
 //! that are the borrow (`refs.value`). It finds in each program what will
 //! change its meaning, and the text that means the same before and after.
 //! `--write` puts that text in, if the program stays the same: the same core,
-//! or the same errors. `--std` does this for `std/` and `foundation/` in
+//! or the same errors. Without a path it goes over the examples and the test
+//! programs (`PROGRAMS`), so a branch can run it again after it has joined
+//! main. `--std` does this for `std/` and `foundation/` in
 //! place of the paths. It goes with the old meaning.
 
 use proverb_resolve::{PackageSource, Resolved, parse_all, resolve_beside};
@@ -11,6 +13,22 @@ use proverb_types::readings::{Form, readings};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+/// The folders it goes over when none is named. Snapshots and what Lean's own
+/// elaborator reads are not among them.
+const PROGRAMS: [&str; 8] = [
+    "litmus",
+    "litmus-packages",
+    "examples",
+    "perf",
+    "compiler/crates/elab/tests",
+    "compiler/crates/testkit/tests/source-runs",
+    "compiler/crates/testkit/tests/std-refusals",
+    "compiler/crates/types/tests/typed",
+];
+
+/// These examples are about the spelling `x.*` itself.
+const KEPT: &str = "litmus-packages/deref/";
 
 /// What a program is: its core, or the errors that refuse it.
 #[derive(PartialEq, Eq)]
@@ -46,14 +64,27 @@ pub fn run(root: &Path, args: &[String]) -> bool {
         return library(root, write, say);
     }
     let mut files = Vec::new();
-    for path in args.iter().filter(|a| !a.starts_with("--")) {
-        let path = root.join(path);
+    let mut paths: Vec<&str> = (args.iter().map(String::as_str))
+        .filter(|a| !a.starts_with("--"))
+        .collect();
+    let all = paths.is_empty();
+    if all {
+        paths.extend(PROGRAMS);
+    }
+    for named in paths {
+        let path = root.join(named);
         if path.is_dir() {
             files.extend(crate::repo::files(&path, "prvb"));
-            files.extend(crate::repo::files(&path, "json"));
+            // elsewhere a `.json` may be no package
+            if !all || named == "litmus-packages" {
+                files.extend(crate::repo::files(&path, "json"));
+            }
         } else {
             files.push(path);
         }
+    }
+    if all {
+        files.retain(|f| !crate::repo::rel(root, f).starts_with(KEPT));
     }
     if files.is_empty() {
         eprintln!("error: name the programs, or folders of them");

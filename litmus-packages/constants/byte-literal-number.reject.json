@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
-    "app/src/main.prvb": "fn one(x: &u8) -> u8 { x }\nfn main() -> u8 { one(b\"a\") }\n"
+    "app/src/main.prvb": "fn one(x: &u8) -> u8 { *x }\nfn main() -> u8 { one(b\"a\") }\n"
   },
   "error": {
     "path": "app/src/main.prvb",

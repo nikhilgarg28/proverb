@@ -1,0 +1,29 @@
+//~ question: Has a type a value of zeros, where its fields have one or 0 is a tag?
+//~ spec: transmute.zeroed
+//~ rfc: 0111
+
+use foundation::mem::{zeroed, Zeroable};
+
+#[repr(C)]
+#[derive(Zeroable)]
+struct Stat {
+    size: u64,
+    mode: u32,
+}
+
+#[repr(u8)]
+#[derive(Zeroable)]
+enum State {
+    Idle,
+    Busy,
+}
+
+fn stat() -> Stat {
+    zeroed()
+}
+
+fn state() -> State {
+    zeroed()
+}
+
+fn main() {}

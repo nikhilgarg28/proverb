@@ -24,7 +24,7 @@ struct Count {}
 impl Go for Count {
     fn go<B: Bin, S: Go>(&self, _b: Option<B>, next: &S) -> u32 {
         let up: Option<B::Inc> = None;
-        next.go(up, &next) //~ error[P0237]: main needs Count::go at each binary number, without end
+        next.go(up, next) //~ error[P0237]: main needs Count::go at each binary number, without end
     }
 }
 

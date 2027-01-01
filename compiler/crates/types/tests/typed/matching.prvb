@@ -12,9 +12,9 @@ struct Named {
 fn area(s: &Shape) -> u32 {
     match s {
         Shape::Dot => 0,
-        Shape::Circle(r) => 3 * r * r,
-        Shape::Rect(w, h) if w == h => w * w,
-        Shape::Rect(w, _) => w,
+        Shape::Circle(r) => 3 * *r * *r,
+        Shape::Rect(w, h) if *w == *h => *w * *w,
+        Shape::Rect(w, _) => *w,
     }
 }
 

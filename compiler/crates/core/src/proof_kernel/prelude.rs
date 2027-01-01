@@ -405,7 +405,7 @@ pub const LIST_OPERATIONS: [&str; 5] = [
 /// [`LIST_OPERATIONS`].
 pub fn defines_list_operation(d: &super::Definition) -> bool {
     LIST_OPERATIONS.contains(&d.name.as_str())
-        && (crate::chapter13::prelude().definitions.iter())
+        && (crate::chapter13::read_prelude().0.definitions.iter())
             .find(|p| p.name == d.name)
             .is_some_and(|p| {
                 p.level_params == d.level_params && p.r#type == d.r#type && p.value == d.value

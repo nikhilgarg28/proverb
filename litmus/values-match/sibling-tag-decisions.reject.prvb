@@ -5,7 +5,7 @@ enum Side { Left, Right }
 enum Pair { Both(Side, Side) }
 fn select(p: &Pair) -> u32 {
     let mut seen = false;
-    match &p { //~ error[P0214]: `Both(Left, Right)` and `Both(Right, Right)` are not matched by the `match` on
+    match &*p { //~ error[P0214]: `Both(Left, Right)` and `Both(Right, Right)` are not matched by the `match` on
         Pair::Both(Side::Left, _) if { seen = true; false } => 0,
         Pair::Both(_, Side::Right) if seen => 7,
         Pair::Both(Side::Left, Side::Left) => 3,
@@ -15,7 +15,7 @@ fn select(p: &Pair) -> u32 {
 }
 enum Wrapper<T> { Inner(T), Absent }
 fn deep(p: &Wrapper<Pair>) -> u32 {
-    match &p {
+    match &*p {
         Wrapper::Inner(Pair::Both(Side::Left, _)) => 7,
         Wrapper::Inner(Pair::Both(Side::Right, Side::Right)) => 42,
         Wrapper::Inner(Pair::Both(_, Side::Left)) => 3,

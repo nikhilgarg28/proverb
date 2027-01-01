@@ -10,7 +10,7 @@ static mut POOL: MemBlock<65536, 4096> = MemBlock::UNINIT;
 
 fn main() -> u32 needs(Globals, Heap, Abort) {
     let Some(mut cell) = POOL.acquire() else { abort() };
-    using <_b> cell.get_mut() as _q { }
+    using <_b> *cell.get_mut() as _q { }
     POOL.release(cell);
     42
 }

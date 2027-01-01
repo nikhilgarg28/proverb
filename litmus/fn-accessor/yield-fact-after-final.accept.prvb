@@ -9,14 +9,14 @@ fn front(s: &mut [u32], n: usize) -> (b: &mut [u32])
     gives(@(final!(s).len() === s.len()), @(n <= s.len() ==> b === s[..n]))
 {
     let same: @(n <= s.len() ==> s[..n] === s[..n]) = |_h| _;
-    s[..n]
+    &mut s[..n]
 }
 
 fn main() -> u32 {
     let mut data = [1u32, 2u32];
     {
         let s = &mut data[..];
-        let b = &mut front(&mut s, 1);
+        let b = &mut *front(s, 1);
         if 0 < b.len() { b[0] = 42; }
     }
     data[0]

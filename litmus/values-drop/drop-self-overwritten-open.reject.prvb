@@ -12,6 +12,6 @@ impl Drop for File {
     type Gives = ();
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         let _ = spend(self.name);
-        self = File { name: Name { len: 1 }, fd: 2 }; //~ error[P0304]: ends here with a field moved out
+        *self = File { name: Name { len: 1 }, fd: 2 }; //~ error[P0304]: ends here with a field moved out
     }
 }
