@@ -1,0 +1,18 @@
+{
+  "question": "Which test declarations can this integration root see?",
+  "spec": [
+    "rustout.test-selection"
+  ],
+  "rfc": "0248",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn ordinary() {}\n#[test]\nfn unit() {}\n",
+    "app/tests/client.prvb": "#[test]\nfn from_client() { demo::ordinary(); }\n",
+    "app/candidate.txt": "Include ordinary, from_client and unit together in this integration target.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "unit"
+  }
+}

@@ -7,7 +7,9 @@
     "refs.fn-pointer.extern",
     "trust.abi.pointer",
     "foreign.callback.type",
-    "foreign.value"
+    "foreign.value",
+    "trust.abi.callback",
+    "trust.abi.call"
   ],
   "rfc": "0248",
   "entry": "app",

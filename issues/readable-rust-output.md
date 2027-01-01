@@ -43,6 +43,17 @@ proof requires both packages in one implementation. Check type and
 static identity, features, impls, allocators and symbols in the final
 graph. Identical version strings cannot ensure this.
 
+## Decisions
+
+Nikhil chose explicit external entries and shared parts of `&Rust`.
+An ordinary `pub fn` stays inside. A C entry can also have a safe Rust
+function. The [earlier rights test](../design/decisions/rust-exports-take-foreign-roots.md)
+is superseded. Libraries generated together share one implementation.
+Only crates calling Rust or caller code guard against unwinding.
+Cargo tests use a hook. The printer refuses unknown operations.
+Compare with C and check shared programs byte for byte. The
+[register](../design/decisions/README.md) records these decisions.
+
 ## Evidence
 
 [External entries, shared types and hook counterexamples](https://github.com/nikhilgarg28/proverb/blob/118d534672ee58a4cb64ddf92572f84d82c6efac/spikes/rust-output/DIRECTION.md) ·

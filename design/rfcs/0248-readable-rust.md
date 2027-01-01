@@ -19,7 +19,7 @@ pub extern "C" fn byte(bytes: &[u8], i: usize) -> Option<u8> {
         return None;
     }
     // The bound holds here.
-    Some(at(bytes, i))
+    Some(at(&bytes, i))
 }
 ```
 
@@ -89,7 +89,7 @@ panic = "abort"
 
 `generated` holds the implementation. Its root declares the modules
 and any crate attributes. `bytes` depends on `generated` by path.
-Its entire library is `pub use generated::bytes::*;`. An edit to one body changes only that item's text when its dependencies
+After any `#![no_std]` attribute it just says `pub use generated::bytes::*;`. An edit to one body changes only that item's text when its dependencies
 and interface are stable. Adding an unrelated function leaves the rest
 alone. The report lists
 names, omissions, requirements and the checks that justified each export.
@@ -106,6 +106,8 @@ inserting `"C"`. Use the same marker on C function pointers and
 C-layout declarations. For example, `extern "c" type Count = u32;`
 requests C layout. Rust needs no layout marker for a public type. An ordinary `pub fn` stays inside the generated
 crate. An invalid external declaration is an error at its source.
+The two interfaces differ in both directions. Rust allows methods and
+generics. C can ask for promises that a safe Rust call cannot make.
 
 `pub extern "Rust" fn len(&self) -> usize` asks for a Rust method.
 This form also admits generics and closures. It creates no C symbol.
@@ -125,6 +127,10 @@ entries C-only and report the reason.
 | A C caller's extra promises that Rust types cannot enforce | A retained `extern "C" fn()` with restricted effects, a loan with no expressible lifetime, or `Foreign<Db>` of unknown origin |
 | An additional thread or process promise | A thread-bound handle without a thread check, or a callback into a library that may unload |
 | A duty that must eventually be discharged | A returned ticket that must clear a registration |
+
+The host still provides RFC 0115's normal process and thread conditions,
+such as keeping a library loaded while its code runs. A Rust caller
+owes no extra proof or unchecked argument promise.
 
 Rust may forget a result. A concrete `!Discard` result qualifies only
 if forgetting can leak just its own storage and normal destruction is safe.
@@ -188,7 +194,9 @@ The module imports `crate::testing::assert` for tests.
 The helper installs a panic hook. The test assertion marks its own failure
 on the current thread. The hook consumes that mark and lets the harness
 fail this test. Other panics reaching the hook abort the process.
-Callbacks and production code use the aborting assertion. Resuming an
+Callbacks, production code and tests with cleanup still due use the
+aborting assertion. A caught panic across a partial write could expose
+a broken invariant. Resuming an
 unwind bypasses the hook. Another hook can replace it. Tests written by
 a consumer do not install it.
 
@@ -206,8 +214,11 @@ C++ needs a C interface and its runtime. RFC 0253 covers publishing C.
 
 For example, build a C archive with
 `cargo rustc -p generated --release --features c-api --crate-type staticlib`.
-The `c-api` feature belongs to the implementation crate. It is off
-by default. A separate module provides each unmangled symbol and the
+The implementation crate leaves `c-api` off by default. In a `no_std`
+library enable `extern crate std` for this final archive to provide the
+panic handler and allocator. Refuse if the target or ceiling excludes it.
+
+A separate module provides each unmangled symbol and the
 header is exactly the one from `--emit header`. Even plain values use
 the same adapter pattern.
 
@@ -217,12 +228,14 @@ mod c_api {
     // SAFETY: the final link reserves this symbol for this adapter.
     #[unsafe(no_mangle)]
     unsafe extern "C" fn demo_id(n: u32) -> u32 {
-        super::demo::demo_id(n)
+        crate::runtime::with_float_env(|| super::demo::demo_id(n))
     }
 }
 ```
 
-The adapter calls the safe function where one exists. C-only entries
+The helper resets floating-point controls on entry and restores them
+on return, including on callbacks. The adapter calls the safe function
+where one exists. C-only entries
 have no public Rust path. For a slice, use `&[]` for zero length even
 with a null pointer. Otherwise the unsafe conversion cites the C caller's
 loan, range and validity promises. A Rust panic reaching `extern "C"`
@@ -276,6 +289,7 @@ directory updater, file inventory and cache with printed C.
 |---|---|
 | `rustout.command` | `litmus-packages/rust-output/destination-empty.accept.json`, `litmus-packages/rust-output/destination-occupied.reject.json` |
 | `rustout.update` | `litmus-packages/rust-output/update-ok.accept.json`, `litmus-packages/rust-output/update-bad.reject.json` |
+| `rustout.inputs` | `litmus-packages/rust-output/inputs-ok.accept.json`, `litmus-packages/rust-output/inputs-bad.reject.json` |
 | `rustout.atomic` | `litmus-packages/rust-output/atomic-ok.accept.json`, `litmus-packages/rust-output/atomic-bad.reject.json` |
 | `rustout.validate` | `litmus-packages/rust-output/validate-ok.accept.json`, `litmus-packages/rust-output/validate-bad.reject.json` |
 | `rustout.report` | `litmus-packages/rust-output/report-ok.accept.json`, `litmus-packages/rust-output/report-bad.reject.json` |
@@ -292,6 +306,7 @@ directory updater, file inventory and cache with printed C.
 | `rustout.signature` | `litmus-packages/rust-output/signature-ok.accept.json`, `litmus-packages/rust-output/signature-bad.reject.json` |
 | `rustout.rights` | `litmus-packages/rust-output/loan-ok.accept.json`, `litmus-packages/rust-output/loan-bad.reject.json` |
 | `rustout.symbol` | `litmus-packages/rust-output/symbol-ok.accept.json`, `litmus-packages/rust-output/symbol-bad.reject.json` |
+| `rustout.environment` | `litmus-packages/rust-output/environment-ok.accept.json`, `litmus-packages/rust-output/environment-bad.reject.json` |
 | `rustout.projection` | `litmus-packages/rust-output/projection-ok.accept.json`, `litmus-packages/rust-output/projection-bad.reject.json` |
 | `rustout.rustabi` | `litmus-packages/rust-output/rust-entry-ok.accept.json`, `litmus-packages/rust-output/rust-entry-bad.reject.json` |
 | `rustout.types` | `litmus-packages/rust-output/types-ok.accept.json`, `litmus-packages/rust-output/types-bad.reject.json` |
@@ -310,8 +325,10 @@ directory updater, file inventory and cache with printed C.
 | `rustout.panic` | `litmus-packages/rust-output/consumer-ok.accept.json`, `litmus-packages/rust-output/consumer-bad.reject.json` |
 | `rustout.feature` | `litmus-packages/rust-output/feature-ok.accept.json`, `litmus-packages/rust-output/feature-bad.reject.json` |
 | `rustout.tests` | `litmus-packages/rust-output/selection-ok.accept.json`, `litmus-packages/rust-output/selection-bad.reject.json` |
+| `rustout.test-selection` | `litmus-packages/rust-output/test-selection-ok.accept.json`, `litmus-packages/rust-output/test-selection-bad.reject.json` |
 | `rustout.harness` | `litmus-packages/rust-output/harness-ok.accept.json`, `litmus-packages/rust-output/harness-bad.reject.json` |
 | `rustout.hook` | `litmus-packages/rust-output/same-file-ok.accept.json`, `litmus-packages/rust-output/same-file-bad.reject.json` |
+| `rustout.cleanup` | `litmus-packages/rust-output/cleanup-ok.accept.json`, `litmus-packages/rust-output/cleanup-bad.reject.json` |
 | `rustout.callback` | `litmus-packages/rust-output/callback-ok.accept.json`, `litmus-packages/rust-output/callback-bad.reject.json` |
 | `fn.pointer.extern` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
 | `foreign.callback.type` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
@@ -321,12 +338,16 @@ directory updater, file inventory and cache with printed C.
 | `foreign.value` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
 | `foreign.value.enum` | `litmus-packages/rust-output/layout-enum-ok.accept.json`, `litmus-packages/rust-output/layout-enum-bad.reject.json` |
 | `foreign.value.struct` | `litmus-packages/rust-output/layout-ok.accept.json`, `litmus-packages/rust-output/layout-bad.reject.json` |
+| `ops.assert` | `litmus-packages/rust-output/callback-ok.accept.json`, `litmus-packages/rust-output/callback-bad.reject.json` |
 | `refs.fn-pointer.extern` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
+| `rust.toolchain` | `litmus-packages/rust-output/toolchain-ok.accept.json`, `litmus-packages/rust-output/toolchain-bad.reject.json` |
 | `syntax.data` | `litmus-packages/rust-output/layout-ok.accept.json`, `litmus-packages/rust-output/layout-bad.reject.json` |
 | `syntax.fn` | `litmus-packages/rust-output/language-ok.accept.json`, `litmus-packages/rust-output/language-bad.reject.json` |
 | `syntax.item` | `litmus-packages/rust-output/language-type-ok.accept.json`, `litmus-packages/rust-output/language-type-bad.reject.json` |
 | `syntax.type` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
 | `trust.abi` | `litmus-packages/rust-output/language-ok.accept.json`, `litmus-packages/rust-output/language-bad.reject.json` |
+| `trust.abi.call` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
+| `trust.abi.callback` | `litmus-packages/rust-output/language-pointer-ok.accept.json`, `litmus-packages/rust-output/language-pointer-bad.reject.json` |
 | `trust.abi.checks` | `litmus-packages/rust-output/signature-ok.accept.json`, `litmus-packages/rust-output/signature-bad.reject.json` |
 | `trust.abi.definition` | `litmus-packages/rust-output/language-ok.accept.json`, `litmus-packages/rust-output/language-bad.reject.json` |
 | `trust.abi.export` | `litmus-packages/rust-output/rust-entry-ok.accept.json`, `litmus-packages/rust-output/rust-entry-bad.reject.json` |
@@ -345,14 +366,18 @@ test hook and comparison strategy. See the [decision register](../decisions/READ
 
 Extend `trust.abi.foreign` for safe Rust clients and `trust.abi.export`
 for Rust entries. Explicit printing requires the release's Rust toolchain
-even for a pure package, an exception to `rust.toolchain`. Apply RFCs
-0227 and 0229 to borrows, 0243 to constants and 0228, 0232 and 0234
-to Rust calls. Preserve the chosen implementation as blanket impls land.
+even for a pure package, an exception to `rust.toolchain`. Use the accepted rules for stored references and implicit borrowing
+(RFCs 0227 and 0229), constants (0243) and Rust calls (0228, 0232,
+0234). The spike revision rejects some stored loans and adds explicit
+dereferences. It only retains simple constant names. Preserve the
+chosen implementation as blanket impls land.
 
 On acceptance extend [TRUST.md](../TRUST.md) for the printer, export
 checks, library mappings, Cargo graph, panic policy and Rust toolchain.
-The test exception cannot justify unsafe code. The trust report names every unsafe adapter and its obligations.
-No new proof assumption.
+The Cargo exception to `ops.assert` differs from [process abort](../decisions/an-abort-ends-the-process.md).
+It cannot justify unsafe code. Retain RFC 0115's host assumptions.
+The trust report names every unsafe adapter and its obligations.
+There is no new proof assumption.
 
 A later `using` scope could allow unwinding for particular calls. It
 would need to specify obligations on exceptional exits and how a local
@@ -371,6 +396,8 @@ loses ordinary discovery.
 [panic hooks](https://doc.rust-lang.org/std/panic/fn.set_hook.html),
 [unwinding across C](https://doc.rust-lang.org/reference/items/functions.html#unwinding),
 [process abort](https://doc.rust-lang.org/std/process/fn.abort.html)
+[panic handlers](https://doc.rust-lang.org/reference/panic.html#the-panic_handler-attribute),
+[Cargo discovery](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery)
 and [nextest isolation](https://nexte.st/docs/design/how-it-works/).
 
 ## Unresolved questions
