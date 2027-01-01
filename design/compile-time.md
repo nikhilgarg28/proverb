@@ -83,9 +83,9 @@ not designed.
 
 ## Functions callable in a constant
 
-[RFC 0243](rfcs/0243-const-fn.md), a draft, proposes the second of these designs.
+[RFC 0243](rfcs/0243-const-fn.md), accepted on 2027-01-01, takes the second of these designs.
 
-A computed table needs a function. Three designs, none adopted:
+A computed table needs a function. Three designs were weighed:
 
 | Design | What runs at compile time | Cost |
 |---|---|---|

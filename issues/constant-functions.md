@@ -1,7 +1,8 @@
 # Functions callable in a constant
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [RFC 0243 is accepted](../design/decisions/rfc-0243-accepted.md)
 
 ## Question
 
@@ -25,4 +26,4 @@ compiler's run of such a function for statics. The RFC leaves out a second readi
 Nikhil decided the same day that `const fn` is built first, and that the starting values of the draft RFC 0241
 (`static NEXT: Atomic<u64> = 0;`) aren't built.
 
-Open for Nikhil: is RFC 0243 accepted?
+Nikhil accepted RFC 0243 the same day.

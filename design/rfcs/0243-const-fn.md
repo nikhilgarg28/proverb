@@ -1,6 +1,6 @@
 # RFC 0243: Functions in constants, with `const fn`
 
-- **Status:** draft
+- **Status:** accepted
 - **Issue:** issues/constant-functions.md
 - **Supersedes:** none
 
@@ -244,7 +244,7 @@ that, so the build should prepare each function once for all of them. The times 
 | Modules, compilation and caching | See "Order and time". A package keeps the compiled form of its `const fn`s for its dependents, as it does for generic functions. |
 | C interoperability | An `extern fn` and a function of C can't be `const`. A constant made by a call can be exported as any other. |
 | Diagnostics | New errors for each part of `const.fn` and `const.fn.bounds`. The message "a constant cannot call a function" adds: that is not `const`. |
-| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values (one of them only a use of a constant for each element) and the check of `core.check.run`, in Lean first. |
+| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row is in `design/TRUST.md`, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values (one of them only a use of a constant for each element) and the check of `core.check.run`, in Lean first. |
 | RFC 0241 | It says what a shared static is, and changes the examples that used `= 0`. It is accepted. |
 
 ## Alternatives
@@ -282,8 +282,8 @@ Differences from Rust, all of them restrictions:
 
 ## Unresolved questions
 
-[The issue](../../issues/constant-functions.md) asks Nikhil whether the RFC is accepted. He has decided already that `const fn` comes first and that the special forms
-for atomics and locks go, so `= 0` is never built.
+None. Nikhil decided that `const fn` comes first and that the special forms for atomics and locks go, so `= 0` is never built
+([issue](../../issues/constant-functions.md)).
 
 Left for later, each without a change to what is proposed: trait methods in a `const fn`, calls in constants that depend on parameters,
 and `const { .. }` outside an array.

@@ -1,6 +1,7 @@
 # 243. Proposed: functions in constants (RFC 0243)
 
-**The rules in this chapter are from [RFC 0243](../design/rfcs/0243-const-fn.md), which is a draft.**
+**The rules in this chapter are from [RFC 0243](../design/rfcs/0243-const-fn.md), which Nikhil
+accepted on 2027-01-01. They are being built.**
 Rules marked "revised" add to their namesakes in chapters [3](03-values-and-places.md),
 [128](128-proposed-static-mut.md), [134](134-proposed-threads.md), [138](138-proposed-constants.md) and
 [222](222-proposed-repeated-variants.md), which keep their text until the build. The chapter builds on
