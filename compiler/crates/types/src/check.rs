@@ -2465,6 +2465,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let def = self.cx.reader.def(self.file, name.index());
                 matches!(def, Some(Def::Local(l)) if self.locals.contains_key(&l.decl))
             });
+            let star = entry.child(K::Star);
+            if let Some(star) = star
+                && !entry
+                    .captured_name()
+                    .is_some_and(|name| self.holds_borrow(name))
+            {
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "`*` in a closure's list follows a name that is a borrow",
+                        star.span(),
+                        "this is no borrow",
+                    )
+                    .help("list it without the `*`"),
+                );
+            }
             if local {
                 continue;
             }
@@ -2477,6 +2493,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.exprs.push((written.index(), ty));
             }
         }
+    }
+
+    /// Whether the local that `name` names is bound by `&` or `&mut`.
+    fn holds_borrow(&self, name: Node<'r>) -> bool {
+        let def = self.cx.reader.def(self.file, name.index());
+        matches!(def, Some(Def::Local(l))
+        if self.locals.get(&l.decl).is_some_and(|l| {
+            l.mode != Mode::Val && l.origin != Origin::ContractPermission
+        }))
     }
 
     /// Whether `ty`, written at `written`, is `Fungible`; reported if not.
@@ -7912,7 +7937,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (function.params.iter().zip(arguments))
             .filter(|(param, _)| about.contains(&param.decl))
             .find_map(|(_, mut argument)| {
-                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr) {
+                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr)
+                    || self.same_place(argument)
+                {
                     argument = first_expr(argument)?;
                 }
                 let name = last_segment(argument)?;
@@ -8172,6 +8199,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         path.clear();
                     }
                 }
+                K::DerefExpr if self.same_place(e) => {}
                 K::IndexExpr | K::DerefExpr => path.clear(),
                 K::MethodCall if self.is_element(e) => path.clear(),
                 K::ParenExpr | K::WithPerms | K::ByExpr => {}
@@ -8451,7 +8479,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// step before its receiver `e` (`ops.deref.dot`).
     fn require_mutable_through(&mut self, own: Option<Node<'r>>, e: Node<'r>, doing: &str) {
         let mut place = e;
-        while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+        while (matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+            || self.same_place(place))
             && let Some(inner) = first_expr(place)
         {
             place = inner;
@@ -13212,13 +13241,29 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
+        // what a call returns by is known once it is checked, and a name
+        // that is a borrow is one already (`refs.reborrow`)
+        let reborrowed = written == Mode::Val && mode != Mode::Val;
+        let early = match inner {
+            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            _ => None,
+        };
+        let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
+        let written = match held {
+            Some(held) if held == mode || mode == Mode::Shr => mode,
+            Some(held) => held,
+            None => written,
+        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
         let Some(e) = inner else {
             return self.unknown();
         };
-        let t = self.check_place(e, exp, written == Mode::Mut);
+        let t = match early {
+            Some(t) => t,
+            None => self.check_place(e, exp, written == Mode::Mut),
+        };
         if is_ref && !self.is_place(e) {
             self.report(
                 Diagnostic::new(
@@ -13284,7 +13329,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
             (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
-            (Mode::Mut, Mode::Shr) => d.fix(
+            // a name held by `&` cannot be lent by `&mut` either
+            (Mode::Mut, Mode::Shr) if arg.kind() == K::RefExpr => d.fix(
                 "borrow it exclusively",
                 Span::new(start, inner_start),
                 "&mut ",
@@ -17256,7 +17302,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether a place is a local by itself, not a part of one.
     fn whole_local(&self, e: Node<'r>) -> bool {
         let mut inner = e;
-        while inner.kind() == K::ParenExpr
+        while (inner.kind() == K::ParenExpr || self.same_place(inner))
             && let Some(of) = first_expr(inner)
         {
             inner = of;

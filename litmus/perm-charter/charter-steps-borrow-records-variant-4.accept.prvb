@@ -52,7 +52,7 @@ struct Right<R: ?Discard + Charter> {
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
-    certify<R>(right); //~ error[P0202]: `certify` takes `right` by `&`, and the argument is passed by value
+    certify<R>(right);
 }
 
 fn main() -> u32 {

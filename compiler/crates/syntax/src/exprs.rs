@@ -449,9 +449,11 @@ impl P<'_> {
                 self.expr_bp(PREFIX);
                 PrefixExpr
             }
+            // the value that it leads to, as `x.*` (`ops.deref.star`)
             Star => {
-                self.prefix_star();
-                PrefixExpr
+                self.bump();
+                self.expr_bp(PREFIX);
+                DerefExpr
             }
             Amp => {
                 self.bump();
@@ -536,38 +538,6 @@ impl P<'_> {
             }
         };
         Some(self.close(m, kind))
-    }
-
-    /// `*x`, which is written `x.*` (`syntax.expr`), and `**x`, which is
-    /// written `x.*.*`.
-    fn prefix_star(&mut self) {
-        let at = self.pos;
-        while self.eat(Star) {}
-        let steps = ".*".repeat(self.pos - at);
-        let atom = !self.at_any(&[Minus, Bang, Amp]);
-        let start = self.tok(0).start as usize;
-        self.expr_bp(PREFIX);
-        let end = self.prev_end() as usize;
-        let text = self.text;
-        self.report_at(at, |p| {
-            let mut d = Diagnostic::new(
-                codes::OLD_SPELLING,
-                "`.*` is written after the value that it follows",
-                p.tok(0).span(),
-                "not written so",
-            );
-            if start < end {
-                let value = &text[start..end];
-                let now = if atom {
-                    format!("{value}{steps}")
-                } else {
-                    format!("({value}){steps}")
-                };
-                let span = Span::new(p.tok(0).start, end as u32);
-                d = d.fix(format!("write `{now}`"), span, now);
-            }
-            d
-        });
     }
 
     fn postfix_expr(&mut self) -> Option<Closed> {
@@ -1188,8 +1158,12 @@ impl P<'_> {
     /// local's; resolution tells the two apart (`fn.capture.entry`).
     fn capture(&mut self) {
         let entry = self.open();
-        self.eat(Amp);
+        let borrows = self.eat(Amp);
         self.eat(Mut);
+        // `&*x` borrows what the borrow `x` leads to
+        if borrows {
+            self.eat(Star);
+        }
         if self.at(SelfLower) {
             self.bump();
         } else if self.at_type_start() {

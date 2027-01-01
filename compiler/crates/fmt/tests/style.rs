@@ -337,3 +337,16 @@ fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort
 ",
     );
 }
+
+#[test]
+fn a_prefix_star_stands_close() {
+    golden(
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) { * n = * n * * * b; g(& * n, &mut * n, (* b).x); h([& * n] |x| x); }",
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) {
+    *n = *n * **b;
+    g(&*n, &mut *n, (*b).x);
+    h([&*n] |x| x);
+}
+",
+    );
+}

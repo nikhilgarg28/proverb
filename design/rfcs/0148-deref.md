@@ -125,8 +125,8 @@ compiler looks at two types at most.
 | `ops.deref.explicit` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/argument-box.accept.json`, `litmus-packages/deref/argument-unfollowed.reject.json`, `litmus-packages/deref/argument-ref.accept.json`, `litmus-packages/deref/argument-slice.accept.json`, `litmus-packages/deref/argument-steps.accept.json`, `litmus-packages/deref/argument-itself.accept.json`, `litmus-packages/deref/argument-by-value.reject.json`, `litmus-packages/deref/operand.reject.json` |
 | `ops.deref.dot` | `litmus-packages/deref/own-type.accept.json`, `litmus-packages/deref/dot.accept.json`, `litmus-packages/deref/dot-private.accept.json`, `litmus-packages/deref/dot-two-steps.reject.json`, `litmus-packages/deref/dot-missing.reject.json`, `litmus-packages/deref/dot-computed.accept.json`, `litmus-packages/deref/dot-receiver.accept.json`, `litmus-packages/deref/dot-undetermined.reject.json`, `litmus-packages/deref/argument-steps.accept.json` |
 | `ops.deref.index` | `litmus-packages/deref/step-index.accept.json`, `litmus-packages/deref/index.accept.json`, `litmus-packages/deref/index-two-steps.reject.json` |
-| `ops.precedence` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
-| `syntax.expr` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.reject.json` |
+| `ops.precedence` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.accept.json` |
+| `syntax.expr` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-prefix.accept.json` |
 | `syntax.lex.tokens` | `litmus-packages/deref/written.accept.json`, `litmus-packages/deref/written-star.reject.json` |
 | `life.rules` | `litmus-packages/deref/step-shared-written.reject.json`, `litmus-packages/deref/argument-ref.accept.json` |
 

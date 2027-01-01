@@ -187,11 +187,11 @@ From loosest to tightest. Operators on one line hold equally.
 | `+` `-` | to the left |
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
-| prefix `-` `!` `&` `&mut` `take` | |
+| prefix `-` `!` `*` `&` `&mut` `take` | |
 | postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix   -- `*x`: the value that `x` leads to
             | `..` expr? | `..=` expr
             | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
@@ -202,7 +202,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
-                   | `.*`                            -- the value that it leads to
+                   | `.*`                            -- the same as a prefix `*`, until no file uses it
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
