@@ -1,0 +1,165 @@
+"""Bounded independent oracle for the scalar contracts in the shared model.
+
+From lean/, after building Reference.FinishGenerated, use a fresh directory:
+
+    python3 contract-search.py generate ../compiler/target/contracts
+    cd ../compiler
+    qcargo xtask shared-input target/contracts/input.json --directory target/contracts/cases
+    qcargo xtask shared-check target/contracts/list.json target/contracts/rust.json --jobs 2
+    cd ../lean
+    qlake env lean --run FinishVerdictMain.lean core ../compiler/target/contracts/input.json ../compiler/target/contracts/lean.json
+    python3 contract-search.py check ../compiler/target/contracts
+    qlake env python3 contract-mutations.py ../compiler/target/contracts
+
+The oracle evaluates only the final postcondition. A true postcondition does
+not imply that a written proof is correct or even that an assertion holds.
+"""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+from itertools import product
+import json
+from pathlib import Path
+
+
+KEEP = """fn keep(x: u32) -> (r: u32) needs(p: @(x > 0)) gives(pos: @(r > 0)) { x }
+"""
+
+
+@dataclass(frozen=True)
+class Case:
+    shape: str
+    left: int
+    right: int
+    refreshed: tuple[bool, bool]
+    goal: str
+
+    def source(self):
+        def write(n, refresh):
+            return f"x = {n};" + (" h = _;" if refresh else "")
+
+        a = write(self.left, self.refreshed[0])
+        b = write(self.right, self.refreshed[1])
+        start = "let mut x = keep(n) # (p);"
+        use = ""
+        if self.shape == "arms":
+            a += " prove!(x > 0);"
+            b += " prove!(x > 0);"
+        elif self.shape not in ("equation", "exit"):
+            start += " let mut h: @(x > 0) = _;"
+            use = " prove!(x > 0) by h;"
+        if self.shape == "loop":
+            # Exactly one back edge if the initial flag is false.
+            body = f"let mut stop = c; loop {{ if stop {{ break; }} {b} stop = true; }}"
+        elif self.shape in ("break", "exit"):
+            body = f"loop {{ if c {{ {a} break; }} {b} break; }}"
+        elif self.shape == "write":
+            body = a
+        else:
+            body = f"if c {{ {a} }} else {{ {b} }}"
+        return (KEEP + "fn f(n: u32, c: bool) -> (r: u32) needs(p: @(n > 0)) "
+                + f"gives(post: @({self.goal})) {{ {start} {body}{use} x }}\n")
+
+    def run(self, n, c):
+        # Interpret the generated fragment without consulting either checker.
+        # Proof statements are erased. All runs start with keep(n) returning n.
+        x = n
+        if self.shape == "loop":
+            for _ in range(2):
+                if c:
+                    break
+                x, c = self.right, True
+            else:
+                return None
+        elif self.shape == "write" or c:
+            x = self.left
+        else:
+            x = self.right
+        return x, {"r > 0": x > 0, "r === n": x == n, "r === 1": x == 1}[self.goal]
+
+
+def cases():
+    for shape in ("write", "branch", "break", "loop", "arms", "equation", "exit"):
+        for a, b, l, r in product(range(3), range(3), (False, True), (False, True)):
+            if shape == "write" and (b or r):
+                continue
+            if shape == "loop" and (a or l):
+                continue
+            if shape in ("arms", "equation", "exit") and (l or r):
+                continue
+            goals = ("r === n", "r === 1") if shape in ("equation", "exit") else ("r > 0",)
+            for goal in goals:
+                yield Case(shape, a, b, (l, r), goal)
+
+
+def programs():
+    return {f"{case.shape}_{i:03}.prvb": case for i, case in enumerate(cases())}
+
+
+def generate(root):
+    folder = root / "cases"
+    folder.mkdir(parents=True)
+    paths = []
+    for name, case in programs().items():
+        path = folder / name
+        path.write_text(case.source())
+        paths.append(str(path.resolve()))
+    (root / "list.json").write_text(json.dumps(paths))
+
+
+def check(root):
+    def read(name):
+        return json.loads((root / name).read_text())
+
+    corpus = programs()
+    paths, rows = read("list.json"), read("rust.json")
+    if len(paths) != len(rows):
+        raise ValueError("incomplete compiler verdicts")
+    rust = {Path(path).name: row["verdict"] for path, row in zip(paths, rows)}
+    lean = {row["name"]: row["verdict"] for row in read("lean.json")["cases"]}
+    if corpus.keys() != rust.keys() or corpus.keys() != lean.keys():
+        raise ValueError("incomplete verdicts")
+    totals = Counter()
+    for name, case in corpus.items():
+        source = case.source()
+        if (root / "cases" / name).read_text() != source:
+            raise ValueError(f"stale program {name}")
+        totals[lean[name]] += 1
+        if lean[name] != rust[name]:
+            print("difference", name, lean[name], rust[name])
+            totals["differences"] += 1
+        samples = failures = timeouts = 0
+        for n, c in product(range(4), (False, True)):
+            if not n > 0:
+                continue
+            samples += 1
+            outcome = case.run(n, c)
+            if outcome is None:
+                timeouts += 1
+                continue
+            result, holds = outcome
+            if not holds:
+                failures += 1
+                for checker, verdict in (("Lean", lean[name]), ("Rust", rust[name])):
+                    if verdict == "accept":
+                        print("counterexample", checker, name, n, c, result, case.goal, source)
+                        totals["counterexamples"] += 1
+        print("sample", name, samples, "false", failures, "timeouts", timeouts)
+        totals["timeouts"] += timeouts
+        totals["vacuous"] += int(not samples)
+        totals["runs"] += samples - timeouts
+        if samples and not failures and not timeouts and lean[name] == "reject":
+            print("true on sample but rejected", name, source)
+            totals["true but rejected"] += 1
+    print(dict(totals))
+    if (totals["counterexamples"] or totals["vacuous"] or totals["timeouts"]
+            or totals["differences"] or totals["accept"] + totals["reject"] != len(corpus)):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("generate", "check"))
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    (generate if args.action == "generate" else check)(args.directory)

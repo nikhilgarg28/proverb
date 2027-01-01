@@ -68,6 +68,11 @@ private def checkHoles : Except String Unit := do
 
 private def checkKept : Except String Unit := do
   let header : Header := {params := [("c",.val,.bool)], result := .int 32 false}
+  let same := Tree.assign "x" (.num 1 32 false) .done
+  let joined := Tree.bind "x" (.num 0 32 false)
+    (.branch "c" same same (.ret (.localVar "x"))) true
+  unless (resolved {header with resultName := "r", gives := [("pos",.positive "r")]} joined).isNone do
+    throw "positive upper endpoint defined by both arms"
   let finish := Tree.statement (.prove (.positive "x") (some "h")) (.ret (.localVar "x"))
   let run := fun (body : Tree) => resolved header
     (.bind "x" (.num 5 32 false) (.bind "h" (.prove (.positive "x") none) body true) true)

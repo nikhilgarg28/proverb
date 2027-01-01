@@ -261,6 +261,18 @@ def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → O
     return .boundProof i len
   | _, _ => none
 
+-- A common assignment at a join gives the upper endpoint a definition.
+-- Prove the bound on the RHS, then transport it back to the listed variable.
+private def boundToDef (ctx : Counter.Ctx) (x : Term) : Nat → Term → Option Term
+  | 0, _ => none
+  | fuel+1, .var y => do
+    let .definition _ rhs ← ctx.lookup y | none
+    let n := rhs.index
+    let prior ← lookup ctx (.lt x n) <|> boundFromDef ctx n (ctx.length+1) x <|>
+      boundToDef ctx x fuel n
+    return .trans prior (.symmetry (.unfoldDef y))
+  | _, _ => none
+
 -- A literal index forgets its width. Recover the actual endpoint
 -- from the equation before composing any proofs of scalar equality.
 private def indexChain (ctx : Counter.Ctx) (x y : Term) : Option Term := do
@@ -294,7 +306,9 @@ private def impossibleBound (ctx : Counter.Ctx) (goal : SortOf) : Option Term :=
 def search : Search Term SortOf where
   checks w ctx t goal := decide (inferIn w ctx t = some goal)
   fact ctx q := lookup ctx q <|> (match q with
-    | .lt x n => boundFromDef ctx n (ctx.length+1) x <|> rewriteBound ctx x n
+    | .lt x n =>
+      boundFromDef ctx n (ctx.length+1) x <|> boundToDef ctx x (ctx.length+1) n <|>
+        rewriteBound ctx x n
     | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none) <|> impossibleBound ctx q
