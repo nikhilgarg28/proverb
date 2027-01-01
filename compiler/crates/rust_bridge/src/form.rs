@@ -149,6 +149,20 @@ pub enum Wire {
     Whole(String, String),
 }
 
+/// For a type parameter, or a type that belongs to one as `<S as Serializer>::Ok`,
+/// the type parameter that says how its values cross: as they are, or as the
+/// record of a type that Rust chose (`rust.generic.picked`).
+pub fn mode(rust: &str) -> Option<String> {
+    let inner = rust.trim_start_matches('<');
+    let end = inner.find(|c: char| !(c == '_' || c.is_alphanumeric()));
+    let (name, rest) = inner.split_at(end.unwrap_or(inner.len()));
+    let own = match inner.len() == rust.len() {
+        true => rest.is_empty(),
+        false => rest.starts_with(" as "),
+    };
+    (own && !name.is_empty()).then(|| format!("M_{name}"))
+}
+
 impl Wire {
     /// What the struct of an array is called.
     fn many(&self) -> String {
@@ -164,7 +178,10 @@ impl Wire {
             Wire::Bytes(name, _) => format!("Bytes_{name}"),
             Wire::Slice((t, _)) => format!("*mut {t}"),
             Wire::Value => "*mut c_void".into(),
-            Wire::Whole(_, t) => format!("MaybeUninit<{t}>"),
+            Wire::Whole(_, t) => match mode(t) {
+                Some(m) => format!("MaybeUninit<<{m} as Mode>::Of<{t}>>"),
+                None => format!("MaybeUninit<{t}>"),
+            },
         }
     }
     pub fn proverb(&self) -> String {
@@ -383,6 +400,9 @@ impl Form {
                 let by = if *exclusive { "of_mut" } else { "of" };
                 format!("MaybeUninit::new(View::{by}({value}))")
             }
+            Form::Whole { rust, .. } if lang == Rust && mode(rust).is_some() => {
+                format!("MaybeUninit::new({}::put({value}))", mode(rust).unwrap())
+            }
             Form::Whole { .. } | Form::WholeRef { .. } => match lang {
                 Rust => format!("MaybeUninit::new({value})"),
                 Proverb => value.into(),
@@ -555,6 +575,13 @@ impl Form {
             } if lang == Rust && viewed(rust).is_some() => {
                 let by = if *exclusive { "get_mut" } else { "get" };
                 format!("{}.assume_init().{by}()", w[0])
+            }
+            Form::Whole { rust, .. } if lang == Rust && mode(rust).is_some() => {
+                format!(
+                    "{}::take::<{rust}>({}.assume_init())",
+                    mode(rust).unwrap(),
+                    w[0]
+                )
             }
             Form::Whole { .. } | Form::WholeRef { .. } => match lang {
                 Rust => format!("{}.assume_init()", w[0]),

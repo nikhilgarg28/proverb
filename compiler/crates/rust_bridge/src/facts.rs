@@ -81,6 +81,8 @@ pub struct TypeParam {
     pub unpin: bool,
     /// Other traits of Rust: the names in Proverb, and in Rust.
     pub traits: Vec<(String, String)>,
+    /// Code of the program may own a value, and can let go of it with `&Rust`.
+    pub loses: bool,
 }
 
 impl TypeParam {
@@ -92,6 +94,7 @@ impl TypeParam {
             closed: false,
             unpin: false,
             traits: vec![],
+            loses: false,
         }
     }
 
@@ -107,6 +110,9 @@ impl TypeParam {
         }
         if self.closed {
             bounds.push("Closed");
+        }
+        if self.loses {
+            bounds.push(LOSES);
         }
         bounds.extend(self.traits.iter().map(|t| t.0.as_str()));
         format!("{}: {}", self.name, bounds.join(" + "))
@@ -133,11 +139,41 @@ impl TypeParam {
     }
 }
 
-/// A trait of Rust that a program can implement (`rust.generic.implement`).
+/// What `Type` says of a value that generic code of the program owns
+/// (`rust.generic.types`).
+pub const LOSES: &str = "Drop<Needs = Rust, NeedsMut = (), Gives = ()>";
+
+/// A trait of Rust that a program can implement (`rust.generic.implement`), or
+/// that a type has which Rust chooses (`rust.generic.picked`).
 pub struct Trait {
     /// Its path in Rust, with its arguments.
     pub rust: String,
     pub members: Vec<Member>,
+    /// With any, only types that Rust chooses have the trait yet.
+    pub parts: Vec<Part>,
+}
+
+/// An associated type of a trait.
+#[derive(Clone)]
+pub struct Part {
+    /// Its name and bounds.
+    pub of: TypeParam,
+    /// What the bounds fix: of which of the traits, which associated type, and
+    /// to what, where `Self0` stands for `Self`.
+    pub fixed: Vec<(String, String, String)>,
+}
+
+impl Part {
+    /// `type Struct: SerializeStruct<Ok = Self::Ok>`
+    pub fn proverb(&self) -> String {
+        let mut of = self.of.clone();
+        for (name, _) in &mut of.traits {
+            let fixed = self.fixed.iter().filter(|(of, ..)| of == name);
+            let fixed: Vec<_> = fixed.map(|(_, x, to)| format!("{x} = {to}")).collect();
+            *name = crate::form::applied(name, &fixed);
+        }
+        of.proverb()
+    }
 }
 
 /// `FnMut(&T, u32) -> bool` as a trait with one method, which a closure of the
@@ -301,6 +337,8 @@ pub struct Reader<'tcx> {
     declared: HashMap<DefId, Vec<TypeParam>>,
     /// The traits in bounds, where `Self` is the type that has the bound.
     bounding: RefCell<BTreeMap<String, ty::TraitRef<'tcx>>>,
+    /// Whether types that belong to a parameter have a form now, as `S::Ok`.
+    projects: bool,
     /// Whether a program can implement these, and if not why.
     tried: HashMap<String, Answer<()>>,
     /// The closure types that bounds ask for, with the trait for each and its
@@ -341,6 +379,7 @@ impl<'tcx> Reader<'tcx> {
             generic: HashMap::new(),
             declared: HashMap::new(),
             bounding: RefCell::default(),
+            projects: false,
             tried: HashMap::new(),
             called: HashMap::new(),
             shapes: HashMap::new(),
@@ -984,17 +1023,29 @@ impl<'tcx> Reader<'tcx> {
 
     /// The members of a trait that an implementation has to have.
     fn trait_members(&mut self, name: &str, of: ty::TraitRef<'tcx>) -> Answer<()> {
-        if let Some(known) = self.tried.get(name) {
+        self.trait_read(name, of, false)
+    }
+
+    /// With `chosen`, only what Rust chooses has to have the trait, so the program
+    /// calls its members, and those without a form are left out.
+    fn trait_read(&mut self, name: &str, of: ty::TraitRef<'tcx>, chosen: bool) -> Answer<()> {
+        if let Some(known) = self.tried.get(name)
+            && (known.is_ok() || !chosen)
+        {
             return known.clone();
         }
         // one that needs itself needs no more
         self.tried.insert(name.into(), Ok(()));
-        let found = self.read_members(name, of);
+        let found = self.read_members(name, of, chosen);
         let known = match found {
-            Ok(members) => {
+            Ok((members, parts)) => {
                 let path = of.print_only_trait_path();
                 let rust = crate::named!(path.to_string());
-                let found = Trait { rust, members };
+                let found = Trait {
+                    rust,
+                    members,
+                    parts,
+                };
                 self.facts.members.insert(name.into(), found);
                 Ok(())
             }
@@ -1007,7 +1058,12 @@ impl<'tcx> Reader<'tcx> {
         known
     }
 
-    fn read_members(&mut self, name: &str, of: ty::TraitRef<'tcx>) -> Answer<Vec<Member>> {
+    fn read_members(
+        &mut self,
+        name: &str,
+        of: ty::TraitRef<'tcx>,
+        chosen: bool,
+    ) -> Answer<(Vec<Member>, Vec<Part>)> {
         let tcx = self.tcx;
         let lang = tcx.lang_items();
         if tcx.trait_def(of.def_id).safety.is_unsafe() {
@@ -1022,20 +1078,101 @@ impl<'tcx> Reader<'tcx> {
             _ => a,
         }));
         let mut out = vec![];
-        for id in tcx.associated_item_def_ids(of.def_id).to_vec() {
+        let mut parts = vec![];
+        let all = tcx.associated_item_def_ids(of.def_id).to_vec();
+        let typed = all.iter().any(|id| tcx.def_kind(*id) == DefKind::AssocTy);
+        for id in all {
             let item = tcx.associated_item(id);
+            if chosen && tcx.def_kind(id) == DefKind::AssocTy {
+                parts.push(self.part(id, args)?);
+                continue;
+            }
             if item.defaultness(tcx).has_value() {
                 continue;
             }
             if tcx.def_kind(id) != DefKind::AssocFn {
                 return Err(format!("`{}`, which isn't a function", item.name()));
             }
-            out.push(self.member(id, args, name)?);
+            // one with types of its own can't be implemented by a program yet
+            match self.member(id, args, name, typed) {
+                Ok(member) => out.push(member),
+                Err(_) if typed => {}
+                Err(why) => return Err(why),
+            }
         }
-        Ok(out)
+        Ok((out, parts))
     }
 
-    fn member(&mut self, id: DefId, args: GenericArgs<'tcx>, of: &str) -> Answer<Member> {
+    /// An associated type, with the bounds that Proverb has.
+    fn part(&mut self, id: DefId, args: GenericArgs<'tcx>) -> Answer<Part> {
+        let tcx = self.tcx;
+        let lang = tcx.lang_items();
+        let name = tcx.item_name(id).to_string();
+        if !tcx.generics_of(id).own_params.is_empty() {
+            return Err(format!("`{name}`, which has parameters"));
+        }
+        let me = Ty::new_projection(tcx, ty::IsRigid::No, id, args);
+        let mut of = TypeParam::new(&name);
+        of.loses = true;
+        let (mut send, mut sync) = (false, false);
+        let mut fixed = vec![];
+        let clauses = tcx.explicit_item_bounds(id);
+        let clauses: Vec<_> = (clauses.iter_instantiated_copied(tcx, args))
+            .map(|c| c.skip_norm_wip().0)
+            .collect();
+        for c in &clauses {
+            match c.kind().skip_binder() {
+                ty::ClauseKind::Trait(t) if t.self_ty() == me => {
+                    let known = t.def_id();
+                    if self.sized().contains(&Some(known)) {
+                        continue;
+                    }
+                    send |= tcx.is_diagnostic_item(sym::Send, known);
+                    sync |= lang.sync_trait() == Some(known);
+                    of.copy |= lang.copy_trait() == Some(known);
+                    if tcx.trait_is_auto(known) || lang.copy_trait() == Some(known) {
+                        continue;
+                    }
+                    // without one that has no form (`rust.generic.bounds`)
+                    let Some(one) = self.bound(t.trait_ref, me) else {
+                        continue;
+                    };
+                    let trait_ref = self.bounding.borrow()[&one.0];
+                    if self.trait_read(&one.0, trait_ref, true).is_ok() {
+                        of.traits.push(one);
+                    }
+                }
+                ty::ClauseKind::TypeOutlives(o) if o.0 == me => of.closed |= o.1.is_static(),
+                _ => {}
+            }
+        }
+        for c in &clauses {
+            if let ty::ClauseKind::Projection(p) = c.kind().skip_binder()
+                && let Some(to) = p.term.as_type()
+                && let Some((around, _)) = self.bound(p.projection_term.trait_ref(tcx), me)
+                && of.traits.iter().any(|t| t.0 == around)
+            {
+                let which = tcx.item_name(p.def_id()).to_string();
+                let before = std::mem::replace(&mut self.projects, true);
+                let form = self.form(to);
+                self.projects = before;
+                fixed.push((around, which, form?.proverb()));
+            }
+        }
+        of.send = send && sync;
+        if of.copy {
+            return Err(format!("`{name}`, which is `Copy`"));
+        }
+        Ok(Part { of, fixed })
+    }
+
+    fn member(
+        &mut self,
+        id: DefId,
+        args: GenericArgs<'tcx>,
+        of: &str,
+        chosen: bool,
+    ) -> Answer<Member> {
         let tcx = self.tcx;
         let me = self.me();
         let name = tcx.item_name(id).to_string();
@@ -1045,12 +1182,17 @@ impl<'tcx> Reader<'tcx> {
             std::mem::replace(&mut self.env, env),
             std::mem::take(&mut self.keys),
         );
+        let projects = std::mem::replace(&mut self.projects, true);
         let found = self.instances(id, args, &name, Some(me));
+        self.projects = projects;
         let keys;
         (self.env, keys) = (before.0, std::mem::replace(&mut self.keys, before.1));
         let mut found = found.map_err(no)?;
         if !keys.is_empty() {
             return Err(no("a lifetime".into()));
+        }
+        if found.is_empty() {
+            return Err(no("a type parameter that no type here fits".into()));
         }
         let mut function = found.remove(0);
         if function.waits {
@@ -1071,7 +1213,18 @@ impl<'tcx> Reader<'tcx> {
             closed: false,
             unpin: false,
             traits: vec![(of.to_string(), path)],
+            loses: false,
         }];
+        if chosen {
+            if (function.args.iter()).any(|a| matches!(a, Arg::Call(_))) {
+                return Err(no("a closure".into()));
+            }
+            return Ok(Member {
+                function,
+                header: String::new(),
+                picked: vec![],
+            });
+        }
         let mut picked = vec![];
         for t in &function.types {
             let [(one, _)] = &t.traits[..] else {
@@ -1088,8 +1241,10 @@ impl<'tcx> Reader<'tcx> {
             }
             picked.push((t.name.clone(), one.clone()));
         }
-        // a value of a type that Rust chose is only lent
+        // whether it is a type that Rust chose, or belongs to one
         let is = |x: &str| picked.iter().any(|(p, _)| p == x);
+        let belongs = |x: &str| x == "Self0" || is(x.split("::").next().unwrap());
+        let mut owned = vec![];
         for a in &function.args {
             let Arg::Plain(p) = a else {
                 return Err(no("a parameter that Rust calls".into()));
@@ -1098,7 +1253,10 @@ impl<'tcx> Reader<'tcx> {
                 Form::WholeRef { proverb, key, .. } => {
                     key.is_none() && (proverb == "Self0" || is(proverb))
                 }
-                Form::Whole { proverb, .. } => proverb == "Self0",
+                Form::Whole { proverb, .. } => {
+                    owned.push(proverb.clone());
+                    belongs(proverb)
+                }
                 Form::Text { exclusive, .. } => !exclusive,
                 Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
                 Form::Own { .. } => true,
@@ -1108,12 +1266,15 @@ impl<'tcx> Reader<'tcx> {
                 return Err(no(format!("the parameter `{}`", p.name)));
             }
         }
-        if !gives(&function.ret, false) {
+        for t in &mut function.types {
+            t.loses = owned.contains(&t.name);
+        }
+        if !gives(&function.ret, &belongs) {
             return Err(no("a result that Rust can't take yet".into()));
         }
         for (_, one) in &picked {
             let of = self.bounding.borrow()[one];
-            self.trait_members(one, of).map_err(no)?;
+            self.trait_read(one, of, true).map_err(no)?;
         }
         let args = self.bounding.borrow()[of].args;
         let args = GenericArgs::for_item(tcx, id, |p, _| {
@@ -1177,6 +1338,11 @@ impl<'tcx> Reader<'tcx> {
         loop {
             let all = self.bounding.borrow().clone();
             let Some((name, of)) = all.into_iter().find(|(name, _)| !done.contains(name)) else {
+                // the types that belong to one of Rust's own types aren't told yet
+                let Facts {
+                    implement, members, ..
+                } = &mut self.facts;
+                implement.retain(|(of, ..)| members.get(of).is_none_or(|m| m.parts.is_empty()));
                 return;
             };
             done.insert(name.clone());
@@ -1471,6 +1637,18 @@ impl<'tcx> Reader<'tcx> {
                 rust: p.name.to_string(),
                 keys: vec![],
             },
+            ty::Alias(_, a)
+                if self.projects
+                    && let ty::AliasTyKind::Projection { def_id } = a.kind
+                    && a.args.len() == 1
+                    && let Some(ty::Param(p)) = a.args[0].as_type().map(|t| t.kind()) =>
+            {
+                Form::Whole {
+                    proverb: format!("{}::{}", p.name, self.tcx.item_name(def_id)),
+                    rust: self.rust(t),
+                    keys: vec![],
+                }
+            }
             ty::Ref(r, x, m) if self.is_whole(*x) => {
                 let (of, slice) = match x.kind() {
                     ty::Slice(of) => (*of, true),
@@ -3514,7 +3692,7 @@ impl<'tcx> Reader<'tcx> {
             .map(|(i, t)| self.bounds(&clauses, *t, &format!("T{i}_"), true))
             .collect::<Answer<Vec<_>>>()?;
         let borrows = ret.walk().any(|x| x.as_region().is_some());
-        if borrows || !gives(&given, true) {
+        if borrows || !gives(&given, &|_| true) {
             return Err(format!("a closure that returns `{ret}`"));
         }
         let (named, lives) = self.for_each_lifetime(inputs);
@@ -3634,7 +3812,7 @@ fn opaque<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<(DefId, GenericArgs<'t
 
 /// Whether the program can give Rust a value of this form as a result. Only
 /// `Self` may be generic for a member of a trait, where Rust may choose types.
-fn gives(form: &Form, generic: bool) -> bool {
+fn gives(form: &Form, generic: &dyn Fn(&str) -> bool) -> bool {
     let gives = |x: &Form| gives(x, generic);
     match form {
         Form::Option(x) => gives(x),
@@ -3643,7 +3821,7 @@ fn gives(form: &Form, generic: bool) -> bool {
         Form::Mirror { variants, .. } => {
             (variants.iter().flat_map(|v| &v.fields)).all(|(_, f)| gives(f))
         }
-        Form::Whole { proverb, .. } => generic || proverb == "Self0",
+        Form::Whole { proverb, .. } => generic(proverb),
         Form::Unit | Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
         Form::Own { .. } => true,
         _ => false,

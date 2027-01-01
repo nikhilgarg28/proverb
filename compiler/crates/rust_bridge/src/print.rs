@@ -124,16 +124,8 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
         };
     }
     for name in out.picked.clone() {
-        let me = format!("Pick_{name}");
-        let bodies = in_place(&out.bodies[&name], "Self0", &me);
-        let _ = writeln!(out.table, "type\t{PACKAGE}::{me}\tpicked\t");
-        let _ = writeln!(
-            out.api,
-            "\n// Stands for the type that Rust chose, whichever it is (`rust.generic.picked`).
-// It is only ever lent, and the byte is there so that its address is passed.
-pub struct {me} {{ byte: u8, stays: std::marker::OneThread }}
-impl {name} for {me} {{\n{bodies}}}"
-        );
+        let path = &facts.members[&name].rust;
+        out.stand_in(facts, &name, path, &name, "P", &[(name.clone(), vec![])]);
     }
     for (name, of) in &facts.aliases {
         let _ = writeln!(out.api, "\npub type {name} = {of};");
@@ -219,6 +211,44 @@ impl {name} for {me} {{\n{bodies}}}"
         }
     }
     (out.rust, files)
+}
+
+/// Whether a type is this type parameter, or belongs to it.
+fn belongs(shown: &str, param: &str) -> bool {
+    shown.split("::").next() == Some(param)
+}
+
+/// The values in a result that is converted.
+fn leaves(form: &Form, each: &mut dyn FnMut(&Form)) {
+    match form {
+        Form::Option(x) => leaves(x, each),
+        Form::Result(x, y) => {
+            leaves(x, each);
+            leaves(y, each);
+        }
+        Form::Tuple(xs) => xs.iter().for_each(|x| leaves(x, each)),
+        form => each(form),
+    }
+}
+
+/// What stands for an associated type of what `me` stands for.
+fn standing(known: &[(String, String)], me: &str, own: &str) -> String {
+    let is = known.iter().find(|(x, _)| x == own);
+    is.map_or_else(|| format!("{me}_{own}"), |(_, is)| is.clone())
+}
+
+/// How the values of each type parameter cross, where that is known: as what
+/// `of` gives, or as they are.
+fn modes(text: &str, of: impl Fn(&str) -> Option<String>) -> String {
+    let mut all: Vec<_> = words(text)
+        .into_iter()
+        .filter_map(|w| w.strip_prefix("M_"))
+        .collect();
+    all.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    all.iter().fold(text.to_string(), |text, name| {
+        let by = of(name).unwrap_or("Plain".into());
+        in_place(&text, &format!("M_{name}"), &by)
+    })
 }
 
 /// The code with one word replaced.
@@ -488,10 +518,12 @@ impl{declared} Drop for {me} {{
         let mut rust = "#[path = \"instances.rs\"]
 pub mod instances;
 // for what stands where there is no value
-pub unsafe fn generic_nothing<T>(out: *mut u8) { unsafe { out.cast::<MaybeUninit<T>>().write(MaybeUninit::zeroed()) } }
-pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
+pub unsafe fn generic_nothing<T, M: Mode>(out: *mut u8) { unsafe { out.cast::<MaybeUninit<M::Of<T>>>().write(MaybeUninit::zeroed()) } }
+pub unsafe fn generic_forget<T, M: Mode>(_: *mut u8, _: *mut u8) {}
+pub unsafe fn generic_lose<T, M: Mode>(_: *mut u8, x: *mut u8) { unsafe { drop(M::take::<T>(x.cast::<M::Of<T>>().read())) } }
 "
         .to_string();
+        rust += MODES;
         for n in &self.many {
             let each = |f: &dyn Fn(usize) -> String| (0..*n).map(f).collect::<Vec<_>>().join(", ");
             let _ = writeln!(
@@ -507,8 +539,11 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
                 each(&|i| format!("a{i}: A{i}"))
             );
         }
-        for (name, count) in [("nothing", 0), ("forget", 1)] {
-            let _ = writeln!(self.table, "function\t{PACKAGE}::generic::{name}\t{count}");
+        for (name, count, at) in [("nothing", 0, "r"), ("forget", 1, "r"), ("lose", 1, "0v")] {
+            let _ = writeln!(
+                self.table,
+                "function\t{PACKAGE}::generic::{name}\t{count}\t{at}"
+            );
         }
         let text = format!(
             "{text}{}import c \"shim.h\" {{
@@ -516,6 +551,8 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
     fn nothing<T: ?Discard + ?Send>() -> T;
     pub trusted \"there is no value\"
     fn forget<T: ?Discard + ?Send>(x: T);
+    pub trusted \"Rust's destructor\"
+    fn lose<T: ?Discard + ?Send>(x: &mut T) needs(&Rust);
 {}}}
 ",
             self.generic, self.generic_imports
@@ -593,12 +630,16 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
                     true => ("&mut ", rust.trim_start_matches("&'static mut ")),
                     false => ("&", rust.trim_start_matches("&'static ")),
                 };
+                let at = crate::form::mode(of);
                 raw.push(format!("{name}: {by}{}", proverb));
                 calls.push(format!("{by}{value}"));
                 given.push(match viewed(rust) {
                     Some(view) => {
                         let get = if *exclusive { "get_mut" } else { "get" };
                         format!("p{count}.cast::<{view}>().read().{get}()")
+                    }
+                    None if at.is_some() => {
+                        format!("{by}*{}::at::<{of}>(p{count})", at.unwrap())
                     }
                     None => format!("{by}*p{count}.cast::<{of}>()"),
                 });
@@ -673,29 +714,39 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             [one] => one.clone(),
             _ => format!("Many{} {{ {} }}", names.len(), names.join(", ")),
         };
-        // where a type that Rust chose is only lent, so that its record can be
-        // passed. Nothing for a type that occurs elsewhere
-        let mut lent: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        let mut elsewhere = f.ret.proverb();
-        let mut at = 0;
-        for a in &f.args {
-            let Arg::Plain(p) = a else { continue };
-            match &p.form {
-                Form::WholeRef {
-                    proverb, key: None, ..
-                } => lent.entry(proverb).or_default().push(at.to_string()),
-                form => elsewhere += &format!(" {}", form.proverb()),
+        // where values are of a type parameter, or of a type that belongs to it:
+        // the records of such a type can be passed there. `v` is for one by
+        // value, and `r` for the result. Nothing if the type also occurs inside
+        // another, where a record can't be
+        let places = |t: &TypeParam| {
+            let mut found = vec![];
+            let mut at = 0;
+            for a in &f.args {
+                let Arg::Plain(p) = a else { continue };
+                match &p.form {
+                    Form::WholeRef {
+                        proverb, key: None, ..
+                    } if *proverb == t.name => found.push(at.to_string()),
+                    Form::Whole { proverb, .. } if belongs(proverb, &t.name) => {
+                        found.push(format!("{at}v"));
+                    }
+                    form if words(&form.proverb()).contains(t.name.as_str()) => return None,
+                    _ => {}
+                }
+                at += p.form.wires().len();
             }
-            at += p.form.wires().len();
-        }
-        let elsewhere = words(&elsewhere);
+            let mut apart = true;
+            leaves(&f.ret, &mut |form| match form {
+                Form::Whole { proverb, .. } if belongs(proverb, &t.name) => found.push("r".into()),
+                form => apart &= !words(&form.proverb()).contains(t.name.as_str()),
+            });
+            if found.is_empty() {
+                found.push("-".into());
+            }
+            apart.then(|| found.join("+"))
+        };
         let lent: Vec<_> = (types.iter())
-            .map(|t| match elsewhere.contains(t.name.as_str()) {
-                true => String::new(),
-                false => lent
-                    .get(t.name.as_str())
-                    .map_or(String::new(), |at| at.join("+")),
-            })
+            .map(|t| places(t).unwrap_or("x".into()))
             .collect();
         let _ = writeln!(
             self.table,
@@ -719,6 +770,10 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
                 }
             })
             .collect();
+        let bounds = bounds
+            .into_iter()
+            .chain(types.iter().map(|t| format!("M_{}: Mode", t.name)));
+        let bounds: Vec<_> = bounds.collect();
         let _ = writeln!(
             self.rust,
             "{}\npub unsafe fn generic_{shim}<{}>(out: *mut u8{addresses}) {{ unsafe {{
@@ -769,12 +824,89 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
         )
     }
 
+    /// What stands for the type `of` that Rust chose, whichever it is
+    /// (`rust.generic.picked`), or for one that belongs to it. `root` has the
+    /// trait for which the type was chosen, and `traits` are those that this one
+    /// has, with what is known of their associated types.
+    fn stand_in(
+        &mut self,
+        facts: &Facts,
+        root: &str,
+        path: &str,
+        name: &str,
+        of: &str,
+        traits: &[(String, Vec<(String, String)>)],
+    ) {
+        let me = format!("Pick_{name}");
+        let _ = writeln!(self.table, "picked\t{PACKAGE}::{me}\t{root}\t{path}\t{of}");
+        let _ = writeln!(
+            self.api,
+            "
+// Stands for a type that Rust chose, whichever it is (`rust.generic.picked`). It is
+// where the value is, and the functions for its type.
+pub struct {me} {{ at: Ptr<c_void>, all: Ptr<c_void> }}
+impl Drop for {me} {{
+    type Needs = Rust;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ generic::lose(&mut self) }}
+}}"
+        );
+        for (one, known) in traits {
+            let all = &facts.members[one];
+            let mut bodies = self.bodies[one].clone();
+            let mut parts = String::new();
+            for part in &all.parts {
+                let own = &part.of.name;
+                let is = match known.iter().find(|(x, _)| x == own) {
+                    Some((_, is)) => is.clone(),
+                    None => format!("Pick_{name}_{own}"),
+                };
+                let _ = writeln!(parts, "    type {own} = {is};");
+                bodies = in_place(&bodies, &format!("Self0::{own}"), &is);
+            }
+            let bodies = in_place(&bodies, "Self0", &me);
+            let _ = writeln!(self.api, "impl {one} for {me} {{\n{parts}{bodies}}}");
+        }
+        for (one, known) in traits {
+            let all = &facts.members[one];
+            for part in &all.parts {
+                let own = &part.of.name;
+                if known.iter().any(|(x, _)| x == own) {
+                    continue;
+                }
+                let name = format!("{name}_{own}");
+                let traits = part.of.traits.iter().map(|(of, _)| {
+                    let fixed = part.fixed.iter().filter(|(x, ..)| x == of);
+                    let fixed = fixed.map(|(_, x, to)| {
+                        let to = match to.strip_prefix("Self0::") {
+                            Some(own) => standing(known, me.as_str(), own),
+                            None => in_place(to, "Self0", &me),
+                        };
+                        (x.clone(), to)
+                    });
+                    (of.clone(), fixed.collect())
+                });
+                let traits: Vec<_> = traits.collect();
+                let of = format!("<{of} as {}>::{own}", all.rust);
+                self.stand_in(facts, root, path, &name, &of, &traits);
+            }
+        }
+    }
+
     /// A trait that a program can implement (`rust.generic.implement`): its
     /// declaration, how Proverb uses what Rust implements, and how Rust uses
     /// what the program implements.
     fn implementable(&mut self, name: &str, of: &Trait) {
         let (mut declared, mut bodies) = (String::new(), String::new());
         let (mut uses, mut template, mut all) = (vec![], String::new(), BTreeSet::new());
+        for part in &of.parts {
+            let _ = writeln!(
+                declared,
+                "    type {};",
+                in_place(&part.proverb(), "Self0", "Self")
+            );
+        }
         for m in &of.members {
             let f = &m.function;
             let text = self
@@ -783,6 +915,9 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             let head = text.split(" {\n").next().unwrap();
             let _ = writeln!(declared, "{};", in_place(head, "Self0", "Self"));
             bodies += &text;
+            if !of.parts.is_empty() {
+                continue;
+            }
             let by = format!("use{}_{}", self.count, f.name);
             uses.push(format!(
                 "{PACKAGE}::generic::{by}:{}",
@@ -802,6 +937,9 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             of.rust
         );
         self.bodies.insert(name.into(), bodies);
+        if !of.parts.is_empty() {
+            return;
+        }
         let picked: Vec<_> = all.iter().cloned().collect();
         let _ = writeln!(
             self.table,
@@ -925,6 +1063,7 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
             params.join(", ")
         );
         for (p, one) in picked {
+            text = text.replace(&format!("{p}::"), &format!("Pick_{one}_"));
             text = in_place(&text, p, &format!("Pick_{one}"));
         }
         self.generic += &text.replace("generic::", "");
@@ -956,8 +1095,18 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
     /// What the member does in Rust: it calls that function. `@` stands for the
     /// number of the type.
     fn used_by_rust(&mut self, f: &Function, by: &str, picked: &[(String, String)]) -> String {
-        let (mut before, mut given) = (String::new(), vec![]);
+        let (mut before, mut after, mut given) = (String::new(), String::new(), vec![]);
         let mut n = 0;
+        let many = |one: &str| {
+            let same = f.args.iter().filter(|a| match a {
+                Arg::Plain(p) => match &p.form {
+                    Form::WholeRef { proverb, .. } | Form::Whole { proverb, .. } => proverb == one,
+                    _ => false,
+                },
+                Arg::Call(_) => false,
+            });
+            same.count() > 1
+        };
         for (i, a) in f.args.iter().enumerate() {
             let Arg::Plain(p) = a else {
                 unreachable!("its members take no closure")
@@ -988,6 +1137,22 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
                             before,
                             "let mut in_{i} = Chosen {{ at: {at}, all: Table_{of}::<{proverb}>::ALL.as_ptr() }}; "
                         );
+                        // the program could swap the record with that of a value
+                        // that it owns, so the value moves into one for the call
+                        if *exclusive {
+                            let moves = match many(proverb) {
+                                true => "true".to_string(),
+                                false => format!("Table_{of}::<{proverb}>::OWNED"),
+                            };
+                            let _ = write!(
+                                before,
+                                "if {moves} {{ in_{i}.at = unsafe {{ boxed({at}.cast::<{proverb}>().read()) }}; }} "
+                            );
+                            let _ = write!(
+                                after,
+                                "if {moves} {{ {at}.cast::<{proverb}>().write(unboxed(in_{i}.at)); }} "
+                            );
+                        }
                         format!("(&raw mut in_{i}).cast::<u8>()")
                     }
                     None => at,
@@ -1008,10 +1173,14 @@ fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
         };
         let of = vec!["*mut u8"; given.len() + 1].join(", ");
         let given: String = given.iter().map(|x| format!(", {x}")).collect();
-        format!(
-            "{before}let f = USES@_{by}.load(Relaxed); assert!(!f.is_null()); let mut out = MaybeUninit::<{ret}>::uninit(); unsafe {{ let f: unsafe extern \"C\" fn({of}) = std::mem::transmute(f); f(out.as_mut_ptr().cast(){given}); let r = out.assume_init(); {} }}",
+        let text = format!(
+            "{before}let f = USES@_{by}.load(Relaxed); assert!(!f.is_null()); let mut out = MaybeUninit::<{ret}>::uninit(); unsafe {{ let f: unsafe extern \"C\" fn({of}) = std::mem::transmute(f); f(out.as_mut_ptr().cast(){given}); {after}let r = out.assume_init(); {} }}",
             f.ret.lift(Lang::Rust, &got)
-        )
+        );
+        modes(&text, |name| {
+            let one = picked.iter().find(|(p, _)| p == name);
+            one.map(|(p, of)| format!("Table_{of}::<{p}>"))
+        })
     }
 
     /// What the slices that cross need, for each type of element. Text has
@@ -1732,4 +1901,28 @@ impl<k: Lifetime> Str<k> {
     pub fn get(&self) -> &str needs(&Alive<k>) { raw::str_view(self.ptr, self.len) }
 }
 
+";
+
+/// How a value crosses in generic code: as it is, or for a type that Rust chose
+/// as a record, which says where it is and has the functions for its type.
+const MODES: &str = "pub trait Mode {
+    type Of<T>;
+    fn put<T>(x: T) -> Self::Of<T>;
+    unsafe fn take<T>(x: Self::Of<T>) -> T;
+    unsafe fn at<T>(p: *mut u8) -> *mut T;
+}
+pub struct Plain;
+impl Mode for Plain {
+    type Of<T> = T;
+    fn put<T>(x: T) -> T { x }
+    unsafe fn take<T>(x: T) -> T { x }
+    unsafe fn at<T>(p: *mut u8) -> *mut T { p.cast() }
+}
+#[derive(Clone, Copy)]
+pub struct Entry(pub *const ());
+unsafe impl Sync for Entry {}
+#[repr(C)]
+pub struct Chosen { pub at: *mut u8, pub all: *const Entry }
+pub fn boxed<T>(x: T) -> *mut u8 { Box::into_raw(Box::new(x)).cast() }
+pub unsafe fn unboxed<T>(at: *mut u8) -> T { unsafe { *Box::from_raw(at.cast::<T>()) } }
 ";

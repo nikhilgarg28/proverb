@@ -67,9 +67,12 @@ pub struct Generic {
     types: BTreeMap<String, (String, String)>,
     /// The traits that a program can implement.
     traits: BTreeMap<String, Trait>,
-    /// By the names of functions: for each type parameter, which values are
-    /// lent and have that type. None if it occurs elsewhere.
-    lent: BTreeMap<String, Vec<Vec<usize>>>,
+    /// By the names of functions: for each type parameter, which values have that
+    /// type or one that belongs to it, as the bridge writes it.
+    lent: BTreeMap<String, Vec<String>>,
+    /// For what stands for a type that Rust chose, or for one that belongs to it:
+    /// the trait for which that was chosen, and its path in Rust.
+    roots: BTreeMap<String, (String, String)>,
 }
 
 /// How a type implements a trait of Rust with what the program has.
@@ -497,24 +500,30 @@ impl Bridge {
         let mut types = BTreeMap::new();
         let mut traits = BTreeMap::new();
         let mut lent = BTreeMap::new();
+        let mut roots = BTreeMap::new();
         for line in text.lines() {
             let mut parts = line.split('\t');
             let mut next = || parts.next().unwrap_or_default().to_string();
             match &*next() {
                 "function" => {
                     let (name, count) = (next(), next().parse().unwrap_or(0));
-                    let places = next();
-                    let places = places.split(',').map(|one| {
-                        let places = one.split('+').filter_map(|at| at.parse().ok());
-                        places.collect()
-                    });
-                    lent.insert(last(&name).to_string(), places.collect());
+                    let places = parts.next();
+                    if let Some(places) = places {
+                        let places = places.split(',').map(String::from).collect();
+                        lent.insert(last(&name).to_string(), places);
+                    }
                     rust.functions.insert(name, count);
                 }
                 "type" => {
                     let (name, of) = (next(), (next(), next()));
                     rust.types.insert(name.clone());
                     types.insert(name, of);
+                }
+                "picked" => {
+                    let (name, root, path, of) = (next(), next(), next(), next());
+                    rust.types.insert(name.clone());
+                    roots.insert(last(&name).to_string(), (root, path));
+                    types.insert(name, ("picked".into(), of));
                 }
                 "room" => {
                     let (name, of) = (next(), (next(), next()));
@@ -568,6 +577,7 @@ impl Bridge {
             types,
             traits,
             lent,
+            roots,
         }))
     }
 
@@ -639,7 +649,7 @@ impl Bridge {
             if room.arguments.iter().any(|a| generic.stands(a)) {
                 return Err(only_lent(last(&room.name)));
             }
-            let arguments = own.write(generic, &room.arguments, &room.own);
+            let arguments = own.write(generic, &room.arguments, &room.own).join(", ");
             let of = generic.named(&room.name, &arguments);
             writeln!(types, "pub type Room{i} = {of};").unwrap();
         }
@@ -858,7 +868,7 @@ impl Own {
         for (at, name, arguments) in &call.implemented {
             let n = self.number(&call.own[*at]);
             let arguments = (arguments.iter())
-                .map(|a| self.write(generic, std::slice::from_ref(a), &call.own))
+                .flat_map(|a| self.write(generic, std::slice::from_ref(a), &call.own))
                 .collect();
             let one = (n, name.clone(), arguments);
             let known = self.implemented.iter().position(|x| *x == one);
@@ -933,16 +943,16 @@ impl Drop for Own{n} {{
     }
 
     /// Type arguments as Rust writes them.
-    fn write(&mut self, generic: &Generic, of: &[RustArgument], own: &[RustType]) -> String {
+    fn write(&mut self, generic: &Generic, of: &[RustArgument], own: &[RustType]) -> Vec<String> {
         let one = |a: &RustArgument| match a {
             RustArgument::Same(name) => name.clone(),
             RustArgument::Own(i) => format!("Own{}", self.number(&own[*i])),
             RustArgument::Rust(name, inside) => {
-                let inside = self.write(generic, inside, own);
+                let inside = self.write(generic, inside, own).join(", ");
                 generic.named(name, &inside)
             }
         };
-        of.iter().map(one).collect::<Vec<_>>().join(", ")
+        of.iter().map(one).collect()
     }
 
     /// The types, with what they implement. Without `runs`, only their sizes
@@ -1000,7 +1010,7 @@ impl Generic {
     fn named(&self, name: &str, arguments: &str) -> String {
         let (path, lifetimes) = &self.types[name];
         match arguments.is_empty() {
-            true if path == "picked" => "P".into(),
+            true if path == "picked" => lifetimes.clone(),
             true => path.clone(),
             false => format!("{path}<{lifetimes}{arguments}>"),
         }
@@ -1029,6 +1039,7 @@ impl Generic {
                 .map(|(name, of)| (path(name), of.clone()))
                 .collect(),
             lent: self.lent.clone(),
+            roots: self.roots.clone(),
             types: self
                 .types
                 .iter()
@@ -1045,7 +1056,7 @@ impl Generic {
         calls.sort_by_key(|call| (!call.function.starts_with("rs"), &call.symbol));
         let mut functions = String::new();
         // for each type that Rust chooses, what Proverb calls with it
-        let mut tables: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut tables: BTreeMap<&str, (bool, Vec<String>)> = BTreeMap::new();
         for call in calls {
             let implemented = own.implements(self, call);
             let arguments = own.write(self, &call.arguments, &call.own);
@@ -1056,7 +1067,7 @@ impl Generic {
             let all: Vec<_> = (0..call.parameters)
                 .map(|i| format!("p{i}: *mut u8"))
                 .collect();
-            let mut given: Vec<_> = (0..first).map(|i| format!("p{i}")).collect();
+            let given: Vec<_> = (0..first).map(|i| format!("p{i}")).collect();
             let drops = call
                 .own
                 .iter()
@@ -1077,22 +1088,22 @@ impl Generic {
                     format!("    USES{n}_{f}.store(*p{p}.cast::<*mut u8>(), Relaxed);\n")
                 })
                 .collect();
-            let function = format!("super::generic_{}::<{arguments}>", call.function);
-            let function = match self.chosen(call)? {
+            let chosen = self.chosen(call)?;
+            let function = self.function(call, &arguments, chosen.as_ref());
+            let function = match chosen {
                 None => function,
-                Some((of, places)) => {
+                // nothing is there, so no value of its type is needed
+                Some(chosen) if chosen.at.is_none() => function,
+                Some(Places { of, at, owns }) => {
                     let table = tables.entry(of).or_default();
-                    table.push(function);
+                    table.1.push(function);
+                    table.0 |= owns;
                     let types = vec!["*mut u8"; given.len()].join(", ");
                     // the first is where the result goes
-                    let record = |at: &usize| format!("(*p{}.cast::<Chosen>())", at + 1);
-                    for at in places {
-                        given[at + 1] = format!("{}.at", record(at));
-                    }
                     format!(
-                        "std::mem::transmute::<_, unsafe fn({types})>((*{}.all.add({})).0)",
-                        record(&places[0]),
-                        table.len() - 1
+                        "std::mem::transmute::<_, unsafe fn({types})>((*(*p{}.cast::<Chosen>()).all.add({})).0)",
+                        at.unwrap_or_default() + 1,
+                        table.1.len() - 1
                     )
                 }
             };
@@ -1113,22 +1124,28 @@ pub unsafe extern \"C\" fn {}({}) {{ unsafe {{
         for of in chosen.flat_map(|of| &of.picked) {
             tables.entry(of).or_default();
         }
-        for (of, all) in &tables {
-            let path = (self.traits.iter()).find(|(name, _)| last(name) == *of);
-            let path = path.map_or("", |(_, of)| &of.path);
+        for (of, (owns, all)) in &tables {
+            let path = (self.roots.values()).find(|(root, _)| root == of);
+            let path = path.map_or("", |(_, path)| path);
             let all: String = (all.iter())
                 .map(|f| format!("Entry({f} as *const ()), "))
                 .collect();
             writeln!(
                 functions,
                 "struct Table_{of}<P>(std::marker::PhantomData<P>);
-impl<P: {path}> Table_{of}<P> {{ const ALL: &'static [Entry] = &[{all}]; }}"
+impl<P: {path}> Table_{of}<P> {{ const ALL: &'static [Entry] = &[{all}]; const OWNED: bool = {owns}; }}
+impl<P: {path}> Mode for Table_{of}<P> {{
+    type Of<T> = Chosen;
+    fn put<T>(x: T) -> Chosen {{ Chosen {{ at: boxed(x), all: Self::ALL.as_ptr() }} }}
+    unsafe fn take<T>(x: Chosen) -> T {{ unsafe {{ unboxed(x.at) }} }}
+    unsafe fn at<T>(p: *mut u8) -> *mut T {{ unsafe {{ (*p.cast::<Chosen>()).at.cast() }} }}
+}}"
             )
             .unwrap();
         }
         // a size that rustc gave is checked where it is used
         for (i, room) in program.rust_rooms.iter().enumerate() {
-            let arguments = own.write(self, &room.arguments, &room.own);
+            let arguments = own.write(self, &room.arguments, &room.own).join(", ");
             let (size, align) = (room.size, room.align);
             let of = self.named(&room.name, &arguments);
             writeln!(
@@ -1140,18 +1157,67 @@ impl<P: {path}> Table_{of}<P> {{ const ALL: &'static [Entry] = &[{all}]; }}"
         Ok(format!("{MADE}{CHOSEN}{}{functions}", own.text(self, true)))
     }
 
-    /// For a function that is called with a type that Rust chose: the trait of
-    /// that type, and which of the values are of that type.
-    fn chosen(&self, call: &RustCall) -> Result<Option<(&str, &[usize])>> {
-        let mut all = (call.arguments.iter().enumerate()).filter(|(_, a)| self.stands(a));
-        let Some((i, one)) = all.next() else {
-            return Ok(None);
+    /// For a function that is called with types that Rust chose, which are one
+    /// and those that belong to it: where its table is.
+    fn chosen(&self, call: &RustCall) -> Result<Option<Places<'_>>> {
+        let Some(places) = self.lent.get(&call.function) else {
+            return match call.arguments.iter().any(|a| self.stands(a)) {
+                true => Err(only_lent(&call.function)),
+                false => Ok(None),
+            };
         };
-        let places = (self.lent.get(&call.function)).and_then(|places| places.get(i));
-        match (self.picked(one), places, all.next()) {
-            (Some(of), Some(places), None) if !places.is_empty() => Ok(Some((of, places))),
-            _ => Err(only_lent(&call.function)),
+        let mut found: Option<Places<'_>> = None;
+        // what follows the function's own type arguments says what belongs to them
+        for (one, places) in call.arguments.iter().zip(places) {
+            if !self.stands(one) {
+                continue;
+            }
+            let of = (self.picked(one)).filter(|_| places != "x");
+            let Some((of, itself)) = of else {
+                return Err(only_lent(&call.function));
+            };
+            let now = found.get_or_insert(Places {
+                of,
+                at: None,
+                owns: false,
+            });
+            if now.of != of {
+                return Err(only_lent(&call.function));
+            }
+            for place in places.split('+') {
+                now.owns |= itself && place.ends_with(['v', 'r']);
+                let at = place.trim_end_matches('v').parse().ok();
+                now.at = now.at.or(at);
+            }
         }
+        // these have a place where there is no value, so no record to read
+        let empty = ["nothing", "forget"].contains(&&*call.function);
+        match &found {
+            // `S::new()`, for which nothing says yet which type it is
+            Some(found) if found.at.is_none() && !empty => Err(only_lent(&call.function)),
+            _ => Ok(found),
+        }
+    }
+
+    /// The instance of a generic function, for types that are written so.
+    fn function(&self, call: &RustCall, arguments: &[String], chosen: Option<&Places>) -> String {
+        let name = &call.function;
+        let Some(places) = self.lent.get(name) else {
+            return format!("super::generic_{name}::<{}>", arguments.join(", "));
+        };
+        let own = match places[..] == [""] {
+            true => 0,
+            false => places.len(),
+        };
+        if chosen.is_some_and(|chosen| chosen.at.is_none()) {
+            return format!("super::generic_{name}::<Chosen, Plain>");
+        }
+        let modes = call.arguments.iter().take(own).map(|one| match chosen {
+            Some(chosen) if self.stands(one) => format!("Table_{}<P>", chosen.of),
+            _ => "Plain".into(),
+        });
+        let all: Vec<_> = (arguments.iter().take(own).cloned()).chain(modes).collect();
+        format!("super::generic_{name}::<{}>", all.join(", "))
     }
 
     /// Whether it has a type in it that stands for one that Rust chose.
@@ -1164,17 +1230,29 @@ impl<P: {path}> Table_{of}<P> {{ const ALL: &'static [Entry] = &[{all}]; }}"
         }
     }
 
-    /// The trait of a type argument that stands for the type that Rust chose
-    /// (`rust.generic.picked`).
-    fn picked(&self, argument: &RustArgument) -> Option<&str> {
+    /// For a type argument that stands for the type that Rust chose, or for one
+    /// that belongs to it (`rust.generic.picked`): the trait for which that was
+    /// chosen, and whether it is that type itself.
+    fn picked(&self, argument: &RustArgument) -> Option<(&str, bool)> {
         match argument {
             RustArgument::Rust(name, _) => {
-                let (name, (of, _)) = self.types.get_key_value(name)?;
-                (of == "picked").then(|| last(name).strip_prefix("Pick_"))?
+                let name = last(name);
+                let (root, _) = self.roots.get(name)?;
+                Some((root, name.strip_prefix("Pick_") == Some(root)))
             }
             _ => None,
         }
     }
+}
+
+/// Where a call has values of types that Rust chose.
+struct Places<'a> {
+    /// The trait for which the type was chosen.
+    of: &'a str,
+    /// The first of these values.
+    at: Option<usize>,
+    /// The program owns one afterwards, or did before.
+    owns: bool,
 }
 
 /// What Rust chose a type for is known by its address, and has no size here.
@@ -1197,13 +1275,7 @@ fn last(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-/// What the program gets in place of a value whose type Rust chose: where the
-/// value is, and the functions for its type.
 const CHOSEN: &str = "use super::*;
-#[derive(Clone, Copy)]
-struct Entry(*const ());
-unsafe impl Sync for Entry {}
-struct Chosen { at: *mut u8, all: *const Entry }
 ";
 
 /// `proverb-rust-bridge`, which lies beside the compiler.
