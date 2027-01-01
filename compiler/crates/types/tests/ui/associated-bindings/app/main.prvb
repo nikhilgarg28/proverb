@@ -1,0 +1,36 @@
+// the bound of an associated type fixes one of that type's own: every
+// implementation has to agree, and a bound by the trait brings it
+trait Source { type Item; fn next(&mut self) -> Self::Item; }
+trait Whole { type Item; type Part: Source<Item = Self::Item>; fn start(&self) -> Self::Part; }
+
+struct Count { n: u32 }
+impl Source for Count { type Item = u32; fn next(&mut self) -> u32 { self.n } }
+struct Good {}
+impl Whole for Good { type Item = u32; type Part = Count; fn start(&self) -> Count { Count { n: 1 } } }
+struct Wrong {}
+impl Whole for Wrong { type Item = bool; type Part = Count; fn start(&self) -> Count { Count { n: 1 } } }
+struct Around<S> { s: S }
+impl<S: Source> Whole for Around<S> { type Item = u32; type Part = S; fn start(&self) -> S { loop {} } }
+
+fn first<W: Whole>(w: &W) -> W::Item { let mut p = w.start(); p.next() }
+fn through<W: Whole>(w: &W) -> W::Item { first(&w) }
+fn known(w: &Good) -> u32 { first(&w) }
+fn other<W: Whole>(w: &W) -> u32 { let mut p = w.start(); p.next() }
+
+struct Both<W: Whole> { w: W }
+impl<W: Whole> Both<W> { fn first(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+
+// a required member has it for its own parameter
+trait Visit { fn visit<W: Whole>(&self, w: &W) -> W::Item; }
+impl Visit for Good { fn visit<W: Whole>(&self, w: &W) -> W::Item { first(&w) } }
+
+// an implementation of a trait has it for no parameter of the implementation
+trait First { type Out; fn of(&self) -> Self::Out; }
+impl<W: Whole> First for Both<W> { type Out = W::Item; fn of(&self) -> W::Item { let mut p = self.w.start(); p.next() } }
+
+// one that leads back to its own trait is followed once
+trait Node { type Item; type Child: Node<Item = Self::Item>; fn item(&self) -> Self::Item; fn child(&self) -> Self::Child; }
+fn below<N: Node>(n: &N) -> N::Item { n.child().item() }
+fn deeper<N: Node>(n: &N) -> N::Item { n.child().child().item() }
+
+fn main() {}

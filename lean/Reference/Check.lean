@@ -8951,7 +8951,8 @@ def requirements (w : World) (tb : Tables) : Array (Nat × String × Nat) := Id.
     let i := w.instances[ix]!
     let required := tb.traits.getD i.application.key #[]
     let some (_, tdecl, tsc) := traitScope w i.application.key | continue
-    let fixes := traitDeclEqualities w tsc tdecl
+    let fixes := traitDeclEqualities w tsc tdecl ++
+      (associatedBindings w i.application.key tsc tdecl).flatMap (·.2)
     if required.isEmpty && fixes.isEmpty then continue
     if tsc.generics.size - 1 != i.application.arguments.size then continue
     -- a signature inside the implementation, so its own projections are known
@@ -9610,6 +9611,56 @@ def memberErrors (w : World) (tb : Founded.Tables) : Array (Nat × String × Nat
       if let some at_ := contractDifference w own declared then out := out.push (i.file, "P0200", at_)
   return out
 
+/-- What a function's bounds say of the associated types of their traits:
+with `trait Whole { type Item; type Part: Source<Item = Self::Item>; }` a
+bound `W: Whole` also brings `W::Part: Source<Item = W::Item>`, as if it were
+written in a `where` clause. A member of a trait or of its implementation has
+this for its own type parameters alone, since an implementation's bound can't
+fix something to an associated type (`core.check.impl.founded`). No trait is
+followed inside itself: `type Child: Node<Item = Self::Item>` in `Node` has
+no end. -/
+def impliedBindings (w : World) (tb : Founded.Tables) : World := Id.run do
+  let mut of : Std.HashMap String (Nat × Array (TraitApplication × Array Equality)) := {}
+  for (k, _) in tb.traits.toList do
+    let some (_, decl, sc) := Founded.traitScope w k | continue
+    of := of.insert k (sc.generics.size - 1, associatedBindings w k sc decl)
+  if of.toList.all (·.2.2.all (·.2.isEmpty)) then return w
+  let fns := w.fns.map fun s => Id.run do
+    if s.logic then return s
+    -- how many of its type parameters are the trait's or the implementation's
+    let outer := if s.traitOwner.isSome then
+        (s.traitContext.map (·.arguments.size + 1)).getD s.generics.size
+      else if s.implementsTrait then
+        let f := w.files[s.file]!.src
+        ((w.instances.find? fun i =>
+          i.file == s.file && i.node < s.node && s.node < f.elems[i.node]!.next).map
+            (·.generics.size)).getD s.generics.size
+      else 0
+    let inner (b : TraitApplication) : Bool := match b.receiver with
+      | .param i => i >= outer
+      | _ => true
+    let mut todo := (s.bounds.filter inner).toList.reverse.map fun b => (b, ([] : List String))
+    let mut bounds := s.bounds
+    let mut own := s.equalities
+    while true do
+      let (b, path) :: rest := todo | break
+      todo := rest
+      let some (arity, members) := of[b.key]? | continue
+      if path.contains b.key || arity != b.arguments.size then continue
+      let path := b.key :: path
+      let head := #[b.receiver] ++ b.arguments
+      let mut more := (tb.traits.getD b.key #[]).toList.map (Founded.substApp head)
+      for (m, eqs) in members do
+        let m := Founded.substApp head m
+        if !eqs.isEmpty && !bounds.contains m then bounds := bounds.push m
+        for e in eqs do
+          let e := {e with projection := e.projection.subst head, value := e.value.subst head}
+          if !own.any (·.projection == e.projection) then own := own.push e
+        more := more ++ [m]
+      todo := more.reverse.map (·, path) ++ todo
+    return {s with bounds, equalities := own}
+  return {w with fns}
+
 /-- What each function's bounds fix through their traits: a bound
 `W: Words` with `trait Words: Source<Item = u32>` fixes `<W as Source>::Item`
 in the function too, through every supertrait in turn. -/
@@ -9847,7 +9898,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       someTypes w (fun fi => !alone && files[fi]!.standard) do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
   -- what a function's bounds fix through their traits' bounds, in turn
-  w := impliedEqualities w tb
+  w := impliedEqualities (impliedBindings w tb) tb
   w := {w with implEqualities := w.instances.any fun j =>
     !(declarationEqualities w (Founded.instanceScope j) j.node).isEmpty}
   -- An alias expands when referenced. Check hidden binders at the
