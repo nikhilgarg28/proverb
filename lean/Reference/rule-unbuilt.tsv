@@ -91,6 +91,20 @@ refs.shorter	0227	The build comes in steps, and none has finished this rule.
 refs.type	0227	The build comes in steps, and none has finished this rule.
 refs.use	0227	The build comes in steps, and none has finished this rule.
 refs.value	0227	The build comes in steps, and none has finished this rule.
+rustout.command	0248	Rust publication and validation remain unbuilt.
+rustout.crates	0248	Rust publication and validation remain unbuilt.
+rustout.forget	0248	Rust publication and validation remain unbuilt.
+rustout.hook	0248	Rust publication and validation remain unbuilt.
+rustout.library	0248	Rust publication and validation remain unbuilt.
+rustout.modules	0248	Rust publication and validation remain unbuilt.
+rustout.native	0248	Rust publication and validation remain unbuilt.
+rustout.operation	0248	Rust publication and validation remain unbuilt.
+rustout.panic	0248	Rust publication and validation remain unbuilt.
+rustout.public	0248	Rust publication and validation remain unbuilt.
+rustout.rights	0248	Rust publication and validation remain unbuilt.
+rustout.rustabi	0248	Rust publication and validation remain unbuilt.
+rustout.self	0248	Rust publication and validation remain unbuilt.
+rustout.tests	0248	Rust publication and validation remain unbuilt.
 static.made	0243	
 static.mut.init	0243	
 syntax.expr	0229	`.*` goes.

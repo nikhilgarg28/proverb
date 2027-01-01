@@ -1,18 +1,19 @@
 {
-  "question": "Can a value made by one generated root stand for this parameter?",
+  "question": "Do the selected libraries share the Point that crosses this call?",
   "spec": [
     "rustout.modules"
   ],
   "rfc": "0248",
   "entry": "app",
   "files": {
-    "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\ngeom = {path=\"../geom\", public=true}\n",
-    "app/src/lib.prvb": "pub fn make() -> geom::Point { geom::point() }\npub fn read(p: geom::Point) -> u32 { p.n }\n",
-    "geom/Proverb.toml": "[package]\nname = \"geom\"\nversion = \"0.1.0\"\n",
-    "geom/src/lib.prvb": "pub struct Point { pub n: u32 }\npub fn point() -> Point { Point { n: 1 } }\n",
-    "second/Proverb.toml": "[package]\nname = \"second\"\nversion = \"0.1.0\"\n[dependencies]\ngeom = {path=\"../geom\", public=true}\n",
-    "second/src/lib.prvb": "pub fn make() -> geom::Point { geom::point() }\n",
-    "app/request.txt": "Emit app and second independently. Compile client.rs against the two crates.\n",
-    "app/client.rs": "fn main() { demo::read(demo::make()); }\n"
+    "app/Proverb.toml": "[workspace]\nmembers = [\"demo\", \"geom\", \"second\"]\n",
+    "app/demo/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n[dependencies]\ngeom = {path=\"../geom\", public=true}\n",
+    "app/demo/src/lib.prvb": "pub extern fn demo_read(p: geom::Point) -> u32 { p.n }\n",
+    "app/geom/Proverb.toml": "[package]\nname = \"geom\"\nversion = \"0.1.0\"\n",
+    "app/geom/src/lib.prvb": "#[derive(Copy)]\npub extern struct Point { pub n: u32 }\npub fn point() -> Point { Point { n: 1 } }\n",
+    "app/second/Proverb.toml": "[package]\nname = \"second\"\nversion = \"0.1.0\"\n[dependencies]\ngeom = {path=\"../geom\", public=true}\n",
+    "app/second/src/lib.prvb": "pub extern fn make() -> geom::Point { geom::point() }\n",
+    "app/client.rs": "fn main() { demo::demo_read(second::make()); }\n",
+    "app/request.txt": "Emit -p demo -p second together. Compile client.rs against both thin crates.\n"
   }
 }

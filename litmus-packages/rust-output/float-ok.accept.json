@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    "app/src/lib.prvb": "pub fn round_trip(b: u64) -> u64 { f64::from_bits(b).to_bits() }\n",
-    "app/candidate.rs": "pub fn round_trip(b: u64) -> u64 { f64::from_bits(b).to_bits() }\n"
+    "app/src/lib.prvb": "fn round_trip(b: u64) -> u64 { f64::from_bits(b).to_bits() }\n",
+    "app/candidate.rs": "fn round_trip(b: u64) -> u64 { f64::from_bits(b).to_bits() }\n"
   }
 }
