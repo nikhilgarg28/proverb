@@ -2,13 +2,14 @@
 
 - **Kind:** decision
 - **Status:** open
-- **Blocks:** acceptance of RFC 0240 and implementation of #1284
+- **Blocks:** acceptance of RFC 0240
 - **Rules:** `core.check.join`, `core.check.loop`
 
 Should a surviving field keep its pre-join term when every incoming
-path supplies exactly that term, including at a loop exit? Today every
+path supplies exactly that term and its type still matches, including
+at a loop exit? Today every
 whole field of an inferred partial shape gets a fresh variable. That
-can separate a proof field from the number it describes.
+can lose a fact such as `v.n === 3` when only v.a was moved.
 
 [Draft RFC 0240](../design/rfcs/0240-partial-join-facts.md) recommends
 keeping the original term under this test. Alternatives are to keep

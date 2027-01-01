@@ -911,17 +911,9 @@ the same places and whole in the same places) enters `s1` in that shape.
 The checker infers the shape from the jumps. The statement does not
 write it.
 
-For each whole component of that inferred shape, start at the same
-field path in the state at the `join` statement. Follow opened fields
-and project any remaining path from a whole ancestor. Keep the resulting
-term exactly when it exists in that state and every jump supplies that
-same term at that path. Compare terms structurally, with the same
-bindings for their free variables. A proof of equality does not suffice.
-Otherwise give the component a fresh logical variable of its snapshot
-type, with no fact about its value. A moved-out component has no term.
-
-With those terms chosen, determine the type of each whole component
-in declaration order. Use the first applicable rule.
+Choose each component's type and term together in declaration order.
+Use the resulting terms of earlier siblings. For each whole component,
+choose its type by the first applicable rule.
 
 1. If every sibling named by the declared type is whole and the actual
    type at every jump is structurally the declared type instantiated
@@ -933,6 +925,21 @@ in declaration order. Use the first applicable rule.
 3. Otherwise a component of a logical type becomes unavailable as if
    moved out. It supplies no term. For any other type reject the merge.
    In particular, a permission cannot disappear this way.
+
+For a component still whole, follow its field path in the state at
+the `join` statement, projecting from a whole ancestor where necessary.
+Keep its term exactly when it exists there, every jump supplies that
+same term at that path, and the chosen type is structurally identical
+to the type of that term at the statement. Compare terms structurally
+with the same bindings for their free variables. A proof of equality
+does not suffice. Otherwise use a fresh logical variable of the chosen
+snapshot type, with no fact about its value.
+
+A moved-out component has no term. For a field already moved out at
+every jump, use the declared type at the resulting sibling terms if
+all named siblings are whole. Otherwise use a common type in scope as
+in rule 2 if possible, and the declaration itself as a last resort.
+The checker still checks the field types at `pack`.
 
 No fact local to a jump enters `s1` by this rule. Apply the same tests
 at a loop exit ([core.check.loop](#checking-statements)).
