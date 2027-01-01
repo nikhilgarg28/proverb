@@ -7,8 +7,5 @@
   "entry": "app",
   "files": {
     "app/main.prvb": "trait Count { fn count(&self) -> u32; }\nuniversal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "The universal impl spelling arrives with RFC 0016."
   }
 }
