@@ -2395,11 +2395,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.resolved_type(t)
                 })
                 .collect();
-            let method = self.cx.sigs.traits.get(&bound.interface);
-            let method = method.and_then(|tr| match tr.methods.as_slice() {
-                [id] => Some(&self.cx.sigs.fns[id.0 as usize]),
-                _ => None,
-            });
+            let method = crate::closure_interface(self.cx.sigs, bound.interface);
+            let method = method.map(|i| &self.cx.sigs.fns[i.method.0 as usize]);
             if let Some(method) = method
                 && let Some(d) = self.closure_count(
                     c,

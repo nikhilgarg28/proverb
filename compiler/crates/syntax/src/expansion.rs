@@ -53,10 +53,13 @@ impl Tokens {
         self.tokens.is_empty()
     }
 
-    /// Whether one of the tokens is the identifier `name`.
+    /// Whether one of the tokens is the identifier `name`, and not that of a
+    /// field or a method.
     pub fn mentions(&self, name: &str) -> bool {
-        (self.tokens.iter()).any(|t| {
-            t.kind == Kind::Ident && self.spellings[t.start as usize..t.end as usize] == *name
+        (self.tokens.iter().enumerate()).any(|(i, t)| {
+            t.kind == Kind::Ident
+                && self.spellings[t.start as usize..t.end as usize] == *name
+                && (i == 0 || self.tokens[i - 1].kind != Kind::Dot)
         })
     }
 

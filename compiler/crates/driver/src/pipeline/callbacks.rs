@@ -10,12 +10,13 @@ use proverb_syntax::{
 };
 use proverb_types::{
     Body, BodyCall, FnId, FnSig, Generic, GenericKind, Kind, Mode, Selected, Sigs, Std, View,
-    closure_inputs, items::contract_entries, takes_closure,
+    closure_inputs, closure_interface, items::contract_entries, takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub(super) mod diagnostics;
+mod logic;
 mod parameters;
 
 type Edit = (u32, Tokens, Tokens);
@@ -537,10 +538,9 @@ fn callback(
         .callback_inputs
         .iter()
         .find(|(pos, i, _)| *pos == position && *i == closure.index())?;
-    let [method] = sigs.traits.get(&bound.interface)?.methods.as_slice() else {
-        return None;
-    };
-    let method = signature(sigs, *method);
+    let members = closure_interface(sigs, bound.interface)?;
+    let method = signature(sigs, members.method);
+    let answer = members.answer.map(|id| signature(sigs, id));
     if method.logic
         || method.erase
         || method.written_receiver.is_some()
@@ -735,6 +735,12 @@ fn callback(
     .ok()?;
     let mut init = Tokens::default();
     let mut fields = Tokens::default();
+    // What a captured value and a parameter are in the function of the logic
+    // that says what the closure answers. An open body names only what every
+    // caller sees (`logic.fn.open`).
+    let itself = Tokens::invented(format!("_{prefix}Closure"), closure, src);
+    let mut named = HashMap::new();
+    let shown = Tokens::literal(if answer.is_some() { "pub" } else { "" });
     let mut bindings = Tokens::default();
     let mut state = std::collections::HashSet::new();
     let mut copy = true;
@@ -889,8 +895,9 @@ fn callback(
         let t = indices.spell(&view, local.ty, scope.params, site, token, Place::Field)?;
         let field_copy = proverb_types::is_copy(view, sigs, declared, local.ty);
         copy &= field_copy;
-        fields.splice(&quote!([field] ":" [t] ","));
+        fields.splice(&quote!([shown] [field] ":" [t] ","));
         init.splice(&quote!([field] ":" [value] ","));
+        named.insert(declaration, quote!([itself] "." [field]));
         if mentioned(declaration) {
             let borrow = match (field_copy, method.receiver?.0) {
                 (true, _) => Tokens::default(),
@@ -925,6 +932,7 @@ fn callback(
     let def = world.file(method.file);
     let def_src = &def.input(method.file);
     let declaration = def.parsed.tree.node(method.node);
+    let (mut body, mut result) = (body, result);
     let refs = &resolved.files[method.file.0 as usize].uses;
     // An entry or a clause of the method's contract, as the implementation
     // states it.
@@ -948,6 +956,51 @@ fn callback(
             types.get(i).map(|arg| quote!([arg]))
         }))
     };
+    let mut said = Tokens::default();
+    if let Some(answer) = answer {
+        if borrows || !logic::agrees(method, answer, declaration, def_src) {
+            return None;
+        }
+        let written = def.parsed.tree.node(answer.node).child(K::Params)?;
+        let mut written = (written.children()).filter(|p| p.kind() == K::Param);
+        let names = std::iter::once(&itself).chain(params_by_decl.iter().map(|(_, arg)| arg));
+        let mut takes = Tokens::default();
+        for name in names {
+            let ty = written
+                .next()?
+                .children()
+                .find(|n| n.kind().is_type_node())?;
+            takes.splice(&quote!([name] ":" [restated(ty)?] ","));
+        }
+        for (p, (_, arg)) in (params.children())
+            .filter(|n| n.kind() == K::ClosureParam)
+            .zip(&params_by_decl)
+        {
+            if let Some(name) = p.child(K::IdentPat).and_then(|n| n.child(K::Ident)) {
+                named.insert(name.index(), quote!([arg]));
+            }
+        }
+        let context = logic::Context {
+            site,
+            sigs,
+            body: enclosing,
+            view,
+            src,
+            generics: scope.params,
+        };
+        let proposition = context.proposition(expr, &named).ok()?;
+        let name = Tokens::ident(&answer.name);
+        said = quote!("open logic fn" [name] "(" [takes] ") -> Prop {" [proposition] "}");
+        let of = Tokens::capture(logic::result_name(declaration)?, def_src);
+        result = quote!("(" [of] ":" [result] ")");
+        // Only a branch of the program learns what a `matches!` says.
+        if inside
+            .clone()
+            .any(|i| tree.node(i).kind() == K::MatchesExpr)
+        {
+            body = quote!("if (" [body] ") { true } else { false }");
+        }
+    }
     // What the closure needs goes through associated types of the trait.
     // The accepting bound can fix one. Never grant a permission here:
     // ordinary checking must still prove the implementation and every call
@@ -1020,6 +1073,7 @@ fn callback(
         &fields,
         &bindings,
         &body,
+        &said,
         &arguments,
         &result,
         &contract,
@@ -1145,7 +1199,7 @@ fn callback(
     lent_arguments.splice(&arguments);
     let arguments = lent_arguments;
     let decl = quote!([derive] "struct" [record] [scope.declarations] "{" [fields] "} impl" [implementation] [interface] [generics] "for" [record] [scope.arguments]
-        "{" [associated] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
+        "{" [associated] [said] "fn" [apply] "(" [receiver] [arguments] ") ->" [result] [contract] "{" [code] "} }" [inherent]);
     let mut value = quote!([record] "{" [init] "}");
     // Where the closure's list names every key of the type, so can its value.
     let keys = needs.iter().flat_map(|(need, _)| {

@@ -1,13 +1,13 @@
 //! Report invalid capture lists on the user's literal, before replacing
 //! it with a record. Place overlap and moves still go through Core.
-use super::{K, Node, signature};
+use super::{K, Node, Tokens, quote, signature};
 use proverb_elab::codes::NOT_YET;
 use proverb_resolve::{
     Def, FileId, Resolved,
     captures::{self, Error, Mode},
 };
 use proverb_syntax::Diagnostic;
-use proverb_types::{Body, FnId, FnSig, Mode as TypeMode, codes, takes_closure};
+use proverb_types::{Body, FnId, FnSig, Mode as TypeMode, closure_interface, codes, takes_closure};
 
 /// What is wrong with the callbacks of the functions that a round is about.
 pub(crate) fn validate(round: super::Round<'_>) -> Vec<(FileId, Diagnostic)> {
@@ -77,6 +77,7 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
                     .find(|(_, lit, _)| *lit == c.index());
                 if let Some((position, ..)) = position {
                     diags.extend(needs(round, target, *position, c, source));
+                    diags.extend(unread(round, f, body, target, *position, c));
                 }
                 let stored = super::parameters::has_loans(c)
                     && call.callback_inputs.iter().any(|(pos, lit, _)| {
@@ -158,6 +159,51 @@ fn validate_function(round: super::Round<'_>, id: FnId, f: &FnSig) -> Vec<Diagno
     diags
 }
 
+/// The part of a closure's body that has no reading in the logic, where the
+/// closure stands for a trait with a function of the logic that says what it
+/// answers (`fn.closure.function`).
+fn unread(
+    round: super::Round<'_>,
+    f: &FnSig,
+    body: &Body,
+    target: &FnSig,
+    position: usize,
+    closure: Node<'_>,
+) -> Option<Diagnostic> {
+    let sigs = &round.checked.sigs;
+    let formal = target.params[position].ty;
+    let bound = target.bounds.iter().find(|b| b.receiver == formal)?;
+    closure_interface(sigs, bound.interface)?.answer?;
+    let world = &round.resolved.world;
+    let site = super::Site {
+        resolved: round.resolved,
+        file: f.file,
+    };
+    let context = super::logic::Context {
+        site,
+        sigs,
+        body,
+        view: proverb_types::View {
+            global: &sigs.interner,
+            local: &body.local,
+        },
+        src: &world.file(f.file).input(f.file),
+        generics: &f.generics,
+    };
+    let expr = closure.children().last()?;
+    // A capture is a field of the closure there.
+    let inside = closure.index()..closure.end_index();
+    let tree = &world.file(f.file).parsed.tree;
+    let captured = body.locals.keys().filter(|&at| !inside.contains(at));
+    let captured = captured.map(|&at| {
+        let name = Tokens::capture(tree.node(at), context.src);
+        (at, quote!("captured."[name]))
+    });
+    let read = context.proposition(expr, &captured.collect());
+    let name = &world.item(bound.interface).name;
+    read.err().map(|e| e.report(name))
+}
+
 /// The entries of a closure's `needs` that the function it is passed to
 /// cannot have supplied (`fn.closure.needs.type`, `fn.closure.needs.lent`).
 fn needs(
@@ -192,14 +238,11 @@ fn needs(
     }
     let formal = target.params[position].ty;
     let bound = target.bounds.iter().find(|b| b.receiver == formal);
-    let interface = bound.and_then(|b| Some((b.interface, sigs.traits.get(&b.interface)?)));
+    let interface = bound.and_then(|b| Some((b.interface, closure_interface(sigs, b.interface)?)));
     let Some((interface, declared)) = interface else {
         return Vec::new();
     };
-    let [method] = declared.methods.as_slice() else {
-        return Vec::new();
-    };
-    let method = &sigs.fns[method.0 as usize];
+    let method = &sigs.fns[declared.method.0 as usize];
     let view = proverb_types::View {
         global: &sigs.interner,
         local: &sigs.interner,

@@ -1,0 +1,100 @@
+// A closure's body is also the `logic fn` of the trait that it stands for
+// (`fn.closure.function`).
+use std::logical::ModelOf;
+
+trait Condition<T: ?Discard> {
+    open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;
+    fn holds(&self, v: &T) -> (r: bool)
+        gives(@(r === true <==> Self::answer(self, v)));
+}
+
+// The same with other names and two values.
+trait Order<T: ?Discard> {
+    open logic fn says(o: ModelOf<Self>, a: ModelOf<T>, b: ModelOf<T>) -> Prop;
+    fn before(&self, a: &T, b: &T) -> (yes: bool)
+        gives(@(yes === true <==> Self::says(self, a, b)));
+}
+
+struct Part { k: u32, on: bool }
+struct Queue { len: u32, room: u32, stop: bool, part: Part, b: u8 }
+enum Job { Idle, Run(u32) }
+const LIMIT: u32 = 7;
+
+fn ask<T, C: Condition<T>>(c: C, v: &T, mark: u32) -> (r: u32)
+    gives(@(r === mark ==> C::answer(c, v) || mark === 0))
+{
+    if c.holds(&v) { mark } else { 0 }
+}
+fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)
+    gives(@(r === true <==> C::answer(c, v)))
+{
+    c.holds(&v)
+}
+fn first<T, O: Order<T>>(o: O, a: &T, b: &T) -> bool { o.before(&a, &b) }
+
+fn ready(q: &Queue) -> (r: bool) gives(@(r === true <==> q.len > 3)) { q.len > 3 }
+fn stopped(q: &Queue) -> (r: bool) gives(@(r === q.stop)) { q.stop }
+fn two() -> (r: u32) gives(@(r === 2)) { 2 }
+impl Queue {
+    fn below(&self, n: u32) -> (r: bool) gives(@(r === true <==> self.len < n)) {
+        self.len < n
+    }
+}
+
+struct Named<T> { n: u32, value: T }
+fn in_generic_code<T: Discard>(w: &Named<T>, k: u32) -> bool { told([k] |w| w.n < k, &w) }
+
+fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }
+
+fn queues(q: &Queue, n: u32) -> bool {
+    told(|q| q.len > 3, &q)
+        && told([n] |q| q.len < n, &q)
+        && told(|q| !q.stop && q.part.on, &q)
+        && told(|q| q.stop || q.part.k == 1, &q)
+        && told(|q| q.stop != q.part.on, &q)
+        && told(|q| q.stop == (q.len > 5), &q)
+        && told(|q| q.len < LIMIT, &q)
+        && told(|q| 1 < q.len < 9, &q)
+        && told(|q| if q.stop { q.len > 9 } else { q.room > 2 }, &q)
+        && told(|q| if q.stop { true } else if q.len > 2 { q.room > 1 } else { false }, &q)
+        && told(|q| { let a = q.len; let b = a; b > 3 && a < q.room }, &q)
+        && told(|q| q.len < 100 && q.len + 1 < q.room, &q)
+        && told(|q| q.len < q.room && q.room - q.len > 2, &q)
+        && told(|q| q.len / 2 == 2 && q.len % 2 == 1, &q)
+        && told(|q| (q.len as u64) + (q.b as u64) < (q.room as u64), &q)
+        && told(|q| (q.b as i32) > 1, &q)
+}
+
+fn calls(q: &Queue, n: u32) -> bool {
+    told(|q| ready(&q), &q)
+        && told(|q| !stopped(&q) && q.b > 1, &q)
+        && told(|q| q.len > two(), &q)
+        && told([n] |q| q.below(n), &q)
+        && !told(|q| q.below(two()), &q)
+}
+
+fn jobs(j: &Job, n: u32) -> bool {
+    told(|j| matches!(j, Job::Run(_)), &j)
+        && told([n] |j| !matches!(j, Job::Idle) && n > 3, &j)
+        && told(|j| matches!(j, Job::Run(x) if x > 3), &j)
+        && told([n] |j| match j { Job::Idle => false, Job::Run(x) => x < n }, &j)
+        && told(|j| if let Job::Run(x) = j { x > 3 } else { false }, &j)
+        // the arm's `n` is another than the one that `m` stands for
+        && told([n] |j| { let m = n; match j { Job::Idle => false, Job::Run(n) => n < m } }, &j)
+}
+
+fn main() -> u32 {
+    let q = Queue { len: 5, room: 9, stop: false, part: Part { k: 1, on: true }, b: 2 };
+    let n = 8u32;
+    if !queues(&q, n) { return 1; }
+    if !calls(&q, n) { return 2; }
+    let j = Job::Run(4);
+    if !jobs(&j, n) { return 3; }
+    let (a, b) = (1u32, 2u32);
+    if !first(|a, b| a < b, &a, &b) || first(|x, y| x > y, &a, &b) { return 4; }
+    let w = Named { n: 1, value: 2u8 };
+    if !in_generic_code(&w, 3) || w.value != 2 { return 5; }
+    if ask(|q| q.stop, &q, 6) != 0 { return 6; }
+    // The caller knows what the closure says.
+    if told(|n| n < 9, &n) { small(n) + 34 } else { 7 }
+}
