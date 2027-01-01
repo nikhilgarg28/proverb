@@ -1,0 +1,24 @@
+{
+  "question": "Does a successful link bind the export to the selected root?",
+  "spec": [
+    "cpack.definition"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n[native.answer]\nlink = \"answer\"\nkind = \"static\"\nsearch = [\".\"]\n",
+    "app/src/lib.prvb": "import c \"answer.h\" {\n    trusted \"returns a number\" fn native_answer() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { native_answer() }\n",
+    "app/src/answer.h": "#include <stdint.h>\nuint32_t native_answer(void);\n",
+    "app/src/answer.c": "#include \"answer.h\"\nuint32_t native_answer(void) { return 42; }\n",
+    "app/request.txt": "Build app/libanswer.a from separate answer.c and also.c objects. Publish archive output for probe with the declared static provider. A native input also defines probe in a separate member. The validation link succeeds. Judge the link map.\n",
+    "app/candidate.txt": "probe resolves to the native member.\n",
+    "app/src/also.c": "#include <stdint.h>\nuint32_t probe(void) { return 0; }\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "probe"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

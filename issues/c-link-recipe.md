@@ -3,7 +3,7 @@
 - **Kind:** decision
 - **Status:** open
 - **Blocks:** accepting RFC 0253 and publishing linkable C packages
-- **Rules:** `cpack.command`, `cpack.target`, `cpack.publish`, `cpack.form`, `cpack.payload`, `cpack.recipe`, `cpack.arguments`, `cpack.inventory`, `cpack.validate`, `cpack.providers`, `cpack.copy`, `cpack.host`, `cpack.sources`, `cpack.graph`, `cpack.runtime`, `cpack.archive`, `cpack.metadata`, `cpack.final`
+- **Rules:** `cpack.command`, `cpack.target`, `cpack.publish`, `cpack.form`, `cpack.payload`, `cpack.recipe`, `cpack.arguments`, `cpack.inventory`, `cpack.validate`, `cpack.definition`, `cpack.providers`, `cpack.copy`, `cpack.headers`, `cpack.host`, `cpack.sources`, `cpack.graph`, `cpack.runtime`, `cpack.archive`, `cpack.location`, `cpack.metadata`, `cpack.final`
 
 ## Question
 
@@ -36,8 +36,10 @@ the consumer all compilation of generated C but hides its source.
 would save one option. A package directory can also contain a vendor
 library. Reporting the copy afterwards cannot establish permission.
 Require `--include-native answer` to copy it. Otherwise give the recipient
-the required path and digest. Require `--host native_answer` when the
-host supplies that symbol. Inferring this from a missing library could
+the required path and digest. Keep third-party headers external. A shared
+header can declare functions from several providers.
+
+Require `--host native_answer` when the host supplies that symbol. Inferring this from a missing library could
 hide a packaging mistake.
 
 ### 2. What if both libraries use Rust?
@@ -49,7 +51,7 @@ proverb build . -p left -p right --emit c-bundle --form archive -o dist
 **For the first release reject two known independent Rust builds and
 offer this joint build.** For example, `[native.left]` and `[native.right]`
 can select two finished archives. Their `link.json` files identify each
-archive by path and digest and say whether it contains Rust. Proverb
+archive by path and digest and give its Rust bridge status. Proverb
 can diagnose this pair before linking. Only the host sees a second
 archive added to its own link command.
 

@@ -22,11 +22,14 @@ cpack.archive	0253	C publication and final link validation remain unbuilt.
 cpack.arguments	0253	C publication and final link validation remain unbuilt.
 cpack.command	0253	C publication and final link validation remain unbuilt.
 cpack.copy	0253	C publication and final link validation remain unbuilt.
+cpack.definition	0253	C publication and final link validation remain unbuilt.
 cpack.final	0253	C publication and final link validation remain unbuilt.
 cpack.form	0253	C publication and final link validation remain unbuilt.
 cpack.graph	0253	C publication and final link validation remain unbuilt.
+cpack.headers	0253	C publication and final link validation remain unbuilt.
 cpack.host	0253	C publication and final link validation remain unbuilt.
 cpack.inventory	0253	C publication and final link validation remain unbuilt.
+cpack.location	0253	C publication and final link validation remain unbuilt.
 cpack.metadata	0253	C publication and final link validation remain unbuilt.
 cpack.payload	0253	C publication and final link validation remain unbuilt.
 cpack.providers	0253	C publication and final link validation remain unbuilt.

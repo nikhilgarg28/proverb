@@ -1,0 +1,20 @@
+{
+  "question": "Does naming a library authorize copying a shared external header?",
+  "spec": [
+    "cpack.headers"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n[native.answer]\nlink = \"answer\"\nkind = \"static\"\nsearch = [\".\"]\n[native.other]\nlink = \"other\"\nkind = \"static\"\nsearch = [\".\"]\n",
+    "app/src/lib.prvb": "import c \"answer.h\" {\n    trusted \"returns a number\" fn sum_answers() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { sum_answers() }\n",
+    "app/src/answer.h": "#include <stdint.h>\nuint32_t native_answer(void);\nuint32_t other_answer(void);\nstatic inline uint32_t sum_answers(void) { return native_answer() + other_answer(); }\n",
+    "app/src/answer.c": "#include \"answer.h\"\nuint32_t native_answer(void) { return 42; }\n",
+    "app/request.txt": "A vendor header shared by answer and other is required to compile a wrapper. Both libraries are available. Include only answer with --include-native answer. Check just the header plan.\n",
+    "app/src/other.c": "#include \"answer.h\"\nuint32_t other_answer(void) { return 0; }\n",
+    "app/candidate.txt": "Record answer.h as an external prerequisite with its include path and digest.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

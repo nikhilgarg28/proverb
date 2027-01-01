@@ -254,11 +254,14 @@ cpack.archive	outside the fragment
 cpack.arguments	outside the fragment
 cpack.command	outside the fragment
 cpack.copy	outside the fragment
+cpack.definition	outside the fragment
 cpack.final	outside the fragment
 cpack.form	outside the fragment
 cpack.graph	outside the fragment
+cpack.headers	outside the fragment
 cpack.host	outside the fragment
 cpack.inventory	outside the fragment
+cpack.location	outside the fragment
 cpack.metadata	outside the fragment
 cpack.payload	outside the fragment
 cpack.providers	outside the fragment

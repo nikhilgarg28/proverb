@@ -14,7 +14,7 @@
   },
   "error": {
     "path": "app/Proverb.toml",
-    "contains": "both contain Rust"
+    "contains": "each supply a Rust bridge"
   },
   "unparsed": {
     "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."

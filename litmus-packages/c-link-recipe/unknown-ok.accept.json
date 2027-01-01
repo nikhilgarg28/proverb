@@ -1,0 +1,18 @@
+{
+  "question": "May an unclassified archive alone trigger a two-bridge error?",
+  "spec": [
+    "cpack.final"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[native.left]\nlink = \"left\"\nkind = \"static\"\nsearch = [\"left/lib\"]\n\n[native.right]\nlink = \"right\"\nkind = \"static\"\nsearch = [\"right/lib\"]\n",
+    "app/src/lib.prvb": "import c \"pair.h\" {\n    trusted \"returns 11\" fn left() -> u32;\n    trusted \"returns 22\" fn right() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { if left() == 11 { right() } else { 0 } }\n",
+    "app/src/pair.h": "#include <stdint.h>\nuint32_t left(void);\nuint32_t right(void);\n",
+    "app/request.txt": "The left provider has a matching record marked present. The right provider is a bare archive without link.json. Judge only the two-bridge check, before any target link.\n",
+    "app/plan.txt": "Report right as unknown and proceed to link validation.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

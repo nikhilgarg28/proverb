@@ -1,0 +1,18 @@
+{
+  "question": "Can a stale inventory be treated as a missing one?",
+  "spec": [
+    "cpack.final"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[native.left]\nlink = \"left\"\nkind = \"static\"\nsearch = [\"left/lib\"]\n\n",
+    "app/src/lib.prvb": "import c \"pair.h\" {\n    trusted \"returns 11\" fn left() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { left() }\n",
+    "app/src/pair.h": "#include <stdint.h>\nuint32_t left(void);\nuint32_t right(void);\n",
+    "app/request.txt": "The provider left/lib/libleft.a is selected. left/link.json lists lib/libleft.a and the target matches. Judge the pre-link metadata check.\n",
+    "app/plan.txt": "The digest matches. The provider has one bridge and the build has none.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

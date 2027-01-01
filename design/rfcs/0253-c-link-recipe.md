@@ -17,7 +17,6 @@ proverb build pkg --emit c-bundle --form single --include-native answer -o dist
 ```text
 dist/
   include/api.h
-  include/answer.h
   src/program.c
   lib/libanswer.a
   link.json
@@ -38,8 +37,8 @@ supplies `main`. It needs no Proverb installation or build cache.
 ## Motivation
 
 The examples use `extern "C"` from [RFC 0248](https://github.com/nikhilgarg28/proverb/pull/1337).
-That spelling is their only dependency on it. For the commands measured
-on the earlier compiler, omit `"C"`.
+Until its grammar migration lands, omit `"C"` for the measured commands
+and the first build step below.
 
 `pkg/src/main.prvb`
 
@@ -108,15 +107,21 @@ supply. `link.rsp` preserves the target driver's argument order.
 | Option | When omitted |
 |---|---|
 | `--form single`, `modules` or `archive` | Write modules and internal headers, as for `--emit c` to a directory. |
-| `--include-native ID` | Leave package libraries and their headers with the publisher. Record where the recipient must install them. |
+| `--include-native ID` | Leave package libraries with the publisher. Record where the recipient must install them. |
 | `--host SYMBOL` | Fail if an import needs a definition that no selected provider supplies. |
 | Existing `--lib` or `--bin NAME` | Select each package's sole library or binary. Ask for a selector on ambiguity. |
 
-Use the existing `-p` and `--workspace` selection. A target selector
+Keep `-p` and `--workspace`. A target selector
 applies to every selected package. Repeat `--include-native` or `--host`
-for more than one input. A package may vendor a third-party archive.
-Its location cannot tell the publisher whether they may distribute it.
+for more than one input. A package may contain a third-party archive.
+Its location says nothing about redistribution rights.
 Require an explicit request to copy it and report what was copied.
+External headers stay with the publisher. In this example the generated
+C declares `native_answer` from the checked prototype.
+
+Before publication, validate the link and check the origin of each
+symbol. The link must use Proverb's `probe` even if a native library
+also defines that name.
 
 ### One final link
 
@@ -133,8 +138,9 @@ libraries and runtime flags in the recipe.
 If a package selects two finished archives as native libraries, Proverb
 can read their accompanying `link.json` files. When both identify a
 separate Rust build, it rejects the pair and suggests the joint command.
-It cannot see an extra archive added later by `cc`. If a host copies an archive
-without its inventory, Proverb reports the Rust contents as unknown.
+The check also counts a bridge built by this command. If a host copies
+an archive without its inventory, Proverb reports the Rust contents as
+unknown. Proverb cannot see an extra archive added later by `cc`.
 The C project must check the complete link.
 
 ### Build order
@@ -161,15 +167,18 @@ Start after steps 1 and 2 of RFC 0248's build.
 | `cpack.arguments` | `litmus-packages/c-link-recipe/arguments-ok.accept.json`, `litmus-packages/c-link-recipe/arguments-bad.reject.json` |
 | `cpack.inventory` | `litmus-packages/c-link-recipe/inventory-ok.accept.json`, `litmus-packages/c-link-recipe/inventory-bad.reject.json` |
 | `cpack.validate` | `litmus-packages/c-link-recipe/validate-ok.accept.json`, `litmus-packages/c-link-recipe/validate-bad.reject.json` |
+| `cpack.definition` | `litmus-packages/c-link-recipe/definition-ok.accept.json`, `litmus-packages/c-link-recipe/definition-bad.reject.json` |
 | `cpack.providers` | `litmus-packages/c-link-recipe/archive-ok.accept.json`, `litmus-packages/c-link-recipe/archive-bad.reject.json` |
 | `cpack.copy` | `litmus-packages/c-link-recipe/copy-ok.accept.json`, `litmus-packages/c-link-recipe/copy-bad.reject.json` |
+| `cpack.headers` | `litmus-packages/c-link-recipe/headers-ok.accept.json`, `litmus-packages/c-link-recipe/headers-bad.reject.json` |
 | `cpack.host` | `litmus-packages/c-link-recipe/host-ok.accept.json`, `litmus-packages/c-link-recipe/host-bad.reject.json` |
 | `cpack.sources` | `litmus-packages/c-link-recipe/source-ok.accept.json`, `litmus-packages/c-link-recipe/source-bad.reject.json` |
 | `cpack.graph` | `litmus-packages/c-link-recipe/graph-ok.accept.json`, `litmus-packages/c-link-recipe/graph-bad.reject.json` |
 | `cpack.runtime` | `litmus-packages/c-link-recipe/runtime-ok.accept.json`, `litmus-packages/c-link-recipe/runtime-bad.reject.json` |
 | `cpack.archive` | `litmus-packages/c-link-recipe/members-ok.accept.json`, `litmus-packages/c-link-recipe/members-bad.reject.json` |
+| `cpack.location` | `litmus-packages/c-link-recipe/location-ok.accept.json`, `litmus-packages/c-link-recipe/location-bad.reject.json` |
 | `cpack.metadata` | `litmus-packages/c-link-recipe/metadata-ok.accept.json`, `litmus-packages/c-link-recipe/metadata-bad.reject.json` |
-| `cpack.final` | `litmus-packages/c-link-recipe/combine-ok.accept.json`, `litmus-packages/c-link-recipe/combine-bad.reject.json` |
+| `cpack.final` | `litmus-packages/c-link-recipe/current-ok.accept.json`, `litmus-packages/c-link-recipe/unknown-ok.accept.json`, `litmus-packages/c-link-recipe/stale-ok.accept.json`, `litmus-packages/c-link-recipe/combine-ok.accept.json`, `litmus-packages/c-link-recipe/combine-bad.reject.json`, `litmus-packages/c-link-recipe/stale-bad.reject.json`, `litmus-packages/c-link-recipe/unknown-bad.reject.json`, `litmus-packages/c-link-recipe/current-bad.reject.json` |
 
 ## Interactions
 

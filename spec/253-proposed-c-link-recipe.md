@@ -74,10 +74,18 @@ not verify the inventory.
 r[cpack.validate]
 Validate the target link with a live reference to every published symbol before releasing the directory.
 
-Use the selected prerequisites. For each declared host symbol supply
-a check-only definition with the checked prototype. Never ship those
-definitions. An empty archive must fail even if a sample caller uses
+Use the selected prerequisites. Supply a temporary definition with the
+checked prototype only for an import explicitly left to the host.
+Never ship these definitions. An empty archive must fail even if a sample caller uses
 none of its members. Refuse a target without a reliable validation step.
+
+r[cpack.definition]
+Verify that each published name and each required external reference resolves to its intended definition in the validation link.
+
+For example, the Proverb object must supply `probe`. A native archive
+that satisfies the name instead makes the publication fail even if the
+link succeeds. Check the target linker's record of selected definitions
+or equivalent evidence. Reject ambiguity.
 
 ## Who supplies each import
 
@@ -98,10 +106,20 @@ For example, tell the recipient to put the selected archive at
 `lib/libanswer.a` before invoking the recipe. Never copy a system
 library. Record `-lz` for the system zlib.
 
+r[cpack.headers]
+List any external headers the recipient needs as prerequisites without copying them.
+
+For example, `answer.h` lets Proverb check the prototype. The generated
+C already declares `native_answer`, so this recipient needs no copy.
+If a wrapper needs a vendor inline definition, record its include path,
+version and digest. A header shared by two libraries stays external
+even if both libraries are copied. Ship generated headers as usual.
+
 r[cpack.host]
 An imported symbol without a selected provider requires an explicit `--host SYMBOL` and a checked prototype.
 
-Repeat the option for each such symbol. Without it an unresolved
+Reject a host request for an export, an unknown name or a symbol
+supplied by a selected provider. Without the option an unresolved
 import is an error. `--host native_answer` says the C project defines it. A declaration in
 `answer.h` alone supplies no definition. Check the references from
 generated wrappers for macros and inline functions. They may require
@@ -139,23 +157,32 @@ arguments. For `archive` include its members alongside the Proverb
 objects. A nested archive is invalid. Preserve symbol resolution and
 required members. Keep host, native and system requirements in the recipe.
 
+r[cpack.location]
+Place every shipped static archive at `lib/FILE` directly under the bundle root.
+
+This includes the program archive, the bridge for either C form and
+any copied native archives. Use distinct file names. For example,
+`lib/libbridge.a` can be found through the bundle's `link.json`.
+`deps/libbridge.a` cannot.
+
 r[cpack.metadata]
-For each shipped Proverb archive, `link.json` identifies its relative path, digest, target, roots and whether it contains the final Rust bridge.
+For every shipped static archive, `link.json` records its relative path, digest, target, known roots and Rust bridge status.
 
 For example, `left/link.json` identifies `left/lib/libleft.a` by
-`lib/libleft.a` and its digest. Retain this information when copying
-a known provider into another bundle.
+`lib/libleft.a` and its digest. Record `present` or `absent` for each
+archive built here. When copying a provider, record its new path and
+preserve its status. Record `unknown` for an unclassified input.
 
 r[cpack.final]
 Before the validation link, reject a second known Rust bridge among the selected providers and the current build.
 
 Count the current build's bridge, if any. For a selected static provider
 at `DIR/lib/FILE` within a package, read `DIR/link.json` if present.
-Count the archive if a matching record says it contains the bridge.
-Check the recorded path, target and digest before using the record.
-Reject a conflicting record. Count repeated references to the same
-provider only once. Apply the check even when the recipient supplies
-the file. No command from an input recipe runs.
+Find `lib/FILE` in the inventory. Validate its target and digest.
+Reject a malformed record, stale digest or target mismatch. A missing
+inventory or a file with no record means `unknown`. Count each distinct provider marked
+`present` once, even if repeated in the link or left for the recipient
+to install. Read metadata only. Never execute input recipes.
 
 For example, a package lists both providers below. Each directory
 contains a complete archive publication with its own Rust bridge.
@@ -173,12 +200,14 @@ search = ["right/lib"]
 ```
 
 ```text
-left/lib/libleft.a and right/lib/libright.a both contain Rust.
+Two selected archives each supply a Rust bridge.
+  native.left   left/link.json records lib/libleft.a
+  native.right  right/link.json records lib/libright.a
 Build left and right together in their source workspace.
 proverb build . -p left -p right --emit c-bundle --form archive -o dist
 ```
 
-Without a matching publication record, report the provider's Rust
-contents as unknown. A bare archive can contain Rust. Proverb cannot
-see extra files supplied later to a C linker. The C project is
-responsible for those inputs and the final runtime and allocator.
+Report every unknown input. Its lack of a record alone never triggers
+this refusal. Proverb cannot see extra files supplied later to a C linker.
+The C project is responsible for those inputs and the final runtime
+and allocator.
