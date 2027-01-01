@@ -2556,20 +2556,18 @@ impl<'p> Fx<'_, 'p> {
                     return Ok(None);
                 }
                 c::Stmt::Join { j, body, rest, .. } => {
-                    let label = self.label(j);
                     let saved = self.names.clone();
                     let after = self.nested(0, body)?;
                     self.names = saved;
-                    let first = self.nested(1, rest)?;
+                    let (label, first) = self.labeled(j, 1, rest)?;
                     let looped = self.emit(Stmt::Loop(label, first));
                     out.push(looped);
                     out.push(after);
                     return Ok(None);
                 }
                 c::Stmt::Loop { l, body, rest, .. } => {
-                    let label = self.label(l);
                     let saved = self.names.clone();
-                    let inner = self.nested(0, body)?;
+                    let (label, inner) = self.labeled(l, 0, body)?;
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
@@ -2620,12 +2618,21 @@ impl<'p> Fx<'_, 'p> {
         }
     }
 
-    fn label(&mut self, name: &str) -> usize {
+    /// A join binds its label only in its incoming code, a loop only in
+    /// its body. Restore both the outer label and its slot-release depth.
+    fn labeled(&mut self, name: &str, child: usize, s: &c::Stmt) -> Result<(usize, StmtId)> {
         let id = self.next_label;
         self.next_label += 1;
-        self.labels
-            .insert(name.to_string(), (id, self.opened_marks.len()));
-        id
+        let outer = self
+            .labels
+            .insert(name.to_owned(), (id, self.opened_marks.len()));
+        let result = self.nested(child, s);
+        if let Some(binding) = outer {
+            self.labels.insert(name.to_owned(), binding);
+        } else {
+            self.labels.remove(name);
+        }
+        result.map(|stmt| (id, stmt))
     }
 
     fn find_label(&self, name: &str) -> Result<(usize, usize)> {
