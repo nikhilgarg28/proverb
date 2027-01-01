@@ -15677,7 +15677,7 @@ impl<'a> Body<'a> {
             if self
                 .doomed
                 .get(j)
-                .is_some_and(|xs| xs.iter().any(|(_, part)| matches!(part, Part::Open(_))))
+                .is_some_and(|xs| xs.ends.iter().any(|(_, part)| matches!(part, Part::Open(_))))
             {
                 self.end_to(depth)?;
             }
