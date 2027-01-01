@@ -1,0 +1,59 @@
+diff --git a/compiler/crates/backend_c/src/lib.rs b/compiler/crates/backend_c/src/lib.rs
+index 99c817c050..2d4d63717e 100644
+--- a/compiler/crates/backend_c/src/lib.rs
++++ b/compiler/crates/backend_c/src/lib.rs
+@@ -506,9 +506,44 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
+         out.push_str(&body?);
+     }
+     foreign::definitions(prepared, &mut views, &mut out);
++    if let Some(path) = names_file() {
++        std::fs::write(path, names(p)).map_err(|e| e.to_string())?;
++        return Ok(out);
++    }
+     Ok(namespace_types(p, &out))
+ }
+ 
++/// Spike: where to write what the numbered names stand for.
++fn names_file() -> Option<&'static std::path::Path> {
++    static FILE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
++    FILE.get_or_init(|| std::env::var_os("PROVERB_C_NAMES").map(Into::into)).as_deref()
++}
++
++fn names(p: &Program) -> String {
++    let list = |items: Vec<String>| format!("[{}]", items.join(","));
++    let functions = p.functions.iter().map(|f| {
++        let locals = list(f.locals.iter().map(|l| format!("{:?}", l.name)).collect());
++        let export = matches!(f.linkage, Linkage::Export(_));
++        format!("{{\"name\":{:?},\"export\":{export},\"locals\":{locals}}}", f.name)
++    });
++    let structs = p.structs.iter().map(|s| {
++        let fields = list(s.fields.iter().map(|f| format!("{:?}", f.name)).collect());
++        format!("{{\"name\":{:?},\"internal\":{},\"fields\":{fields}}}", s.name, s.linkage.is_internal())
++    });
++    let enums = p.enums.iter().map(|e| {
++        let variants = list(e.variants.iter().map(|v| format!("{:?}", v.name)).collect());
++        format!("{{\"name\":{:?},\"internal\":{},\"variants\":{variants}}}", e.name, e.linkage.is_internal())
++    });
++    let statics = p.statics.iter().map(|s| format!("{:?}", s.name));
++    format!(
++        "{{\"functions\":{},\"structs\":{},\"enums\":{},\"statics\":{}}}\n",
++        list(functions.collect()),
++        list(structs.collect()),
++        list(enums.collect()),
++        list(statics.collect())
++    )
++}
++
+ /// The C initializer of a static's value of type `t`, from the scalars and
+ /// the variants that are left, or `None` where it has no part to name: C sets
+ /// the parts that an initializer does not name to zero.
+@@ -594,6 +629,9 @@ fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String
+ pub fn field_name(p: &Program, id: usize, field: usize) -> String {
+     let d = &p.structs[id];
+     if d.linkage.is_internal() {
++        if names_file().is_some() {
++            return format!("pv_m{id}_{field}");
++        }
+         format!("f{field}")
+     } else {
+         d.fields[field].name.clone()
