@@ -1,0 +1,16 @@
+{
+  "question": "May a place be written after the last use of its borrow?",
+  "spec": [
+    "refs.end",
+    "refs.use"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f() -> u32 {\n    let mut n = 41u32;\n    let kept = Some(&n);\n    let seen = match kept { Some(r) => *r, None => 0 };\n    n = seen.wrapping_add(1);\n    n\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

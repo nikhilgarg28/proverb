@@ -702,7 +702,8 @@ value is left (`core.check.drop-def`); else the end of each field or
 element, in order, and for an enum of the fields of the variant it holds. -/
 partial def dropAt (P : Kernel.Program) (b : Binding) : M Unit := do
   let .at l T _ := b | stuck "a drop of a tuple of places"
-  if isPlain P T || (← sizeM P T) == 0 then return
+  -- A zero-cell value may have its own destructor or contain one.
+  if isPlain P T then return
   if let some (f, ts, es) := dropFnOf P T then
     -- what it borrows has no parts, so nothing is there to lend
     let lent := ((P.fns.lookup f).map (·.params.length - 1)).getD 0

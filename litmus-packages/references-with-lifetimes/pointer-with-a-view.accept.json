@@ -1,0 +1,16 @@
+{
+  "question": "May a function pointer take a reference to a type with a lifetime?",
+  "spec": [
+    "refs.fn-pointer",
+    "core.check.fn-address.lifetime"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct View<'a> { n: &'a u32 }\n\ntrait Show { fn show(&self) -> u32; }\n\nimpl<'a> Show for View<'a> {\n    fn show(&self) -> u32 { *self.n }\n}\n\nfn read(v: &View<'_>) -> u32 { *v.n }\n\nfn f(n: u32) -> u32 {\n    let g: fn(&View<'_>) -> u32 = read;\n    g(&View { n: &n })\n}\n\n// f(42) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
