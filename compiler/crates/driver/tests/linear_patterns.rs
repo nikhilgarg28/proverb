@@ -985,3 +985,25 @@ fn f(e0: T, e1: T, e2: T, e3: T) -> u32 {{ let mut r = 0u32; {body} r }}",
         );
     }
 }
+
+#[test]
+fn nested_cleanup_uses_the_tag_tested_before_commit() {
+    let program = "#[derive(!Discard)]
+struct L { n: u32 }
+fn end(l: L) { let L { n: _ } = l; }
+enum R<T: ?Discard> { A(T), C }
+enum O<T: ?Discard> { X(R<T>), Y(T) }
+fn h(r: R<L>) { match r { R::A(t) => end(t), R::C => {} } }
+fn f(o: O<L>) {
+    match o {
+        O::Y(t) => end(t),
+        O::X(R::C) => {}
+        O::X(r) => h(r),
+    }
+}";
+    check(program, None);
+    check(
+        &program.replace("O::X(R::C)", "O::X(R::A(_))"),
+        Some("P0311"),
+    );
+}

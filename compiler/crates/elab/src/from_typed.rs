@@ -15497,7 +15497,23 @@ impl<'a> Body<'a> {
         });
         // Register payload storage oldest-last. Named bindings are added
         // later, so they end first, then ignored parts in declaration order.
-        for (x, t) in payload.iter().rev() {
+        for (i, (x, t)) in payload.iter().enumerate().rev() {
+            // The commit gives the tested payload a new local name.
+            // Keep its known tag so cleanup ignores impossible variants.
+            if binds.is_empty() && self.needs_variant_proof(t) {
+                let field = payload_place(&p, &v, i);
+                if let Some(tag) = self.found.iter().rev().find_map(|f| match f {
+                    Found::Variant { place, variant, .. } if place == &field => {
+                        Some(variant.clone())
+                    }
+                    _ => None,
+                }) {
+                    self.seg
+                        .flow
+                        .variants
+                        .insert((x.clone(), vec![]), BTreeSet::from([tag]));
+                }
+            }
             self.owned.insert(x.to_string(), t.clone());
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
