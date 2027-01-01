@@ -133,6 +133,12 @@ pub trait Revision: Send + Sync + 'static {
     fn declares(&self, name: &str) -> Result<bool> {
         Ok(self.resolve(name)?.is_some())
     }
+
+    /// Whether a process that enters it has a C function of this name: one of
+    /// the C library, or of the library that the process loads for it.
+    fn offers(&self, name: &str) -> bool {
+        crate::space::offers(name)
+    }
 }
 
 impl Revision for Program {
@@ -168,6 +174,10 @@ impl Snapshot {
 
     pub(crate) fn initializer(&self, name: &str) -> Result<Option<Arc<Initializer>>> {
         self.0.initializer(name)
+    }
+
+    pub(crate) fn offers(&self, name: &str) -> bool {
+        self.0.offers(name)
     }
 
     pub(crate) fn declares(&self, name: &str) -> Result<bool> {

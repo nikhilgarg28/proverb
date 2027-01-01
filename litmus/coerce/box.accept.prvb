@@ -1,0 +1,23 @@
+//~ question: Can a box change to a transparent type and give the block back after a write?
+//~ spec: coerce.inner
+
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+#[repr(transparent)]
+struct Count {
+    n: u32,
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let raw: Box<u32, Malloc> = Box::new(41u32).or_abort();
+    let mut count: Box<Count, Malloc> = raw.coerce_inner();
+    if count.get().n == 41 {
+        count.get_mut().n = 42;
+    }
+    let plain: Box<u32, Malloc> = count.coerce_inner();
+    plain.into_inner()
+}
+
+//~ run: main() => 42

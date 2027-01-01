@@ -10,6 +10,7 @@ mod advance;
 mod arithmetic;
 mod associated;
 mod births;
+mod bytes;
 mod check;
 pub mod codes;
 mod coherence;
@@ -28,12 +29,14 @@ mod image;
 pub mod items;
 pub mod keys;
 mod live;
+pub use dropping::Ending;
 pub use live::{CallTable, MadeCalls, Through};
 pub mod logical_access;
 mod members;
 mod objects;
 mod projection;
 mod queries;
+pub mod readings;
 pub mod record;
 mod recursive;
 pub mod replay;
@@ -41,6 +44,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
@@ -81,6 +85,54 @@ pub struct FileTypes {
     /// each local of a checked body, with where it is declared and its
     /// type as found; kept only by `check_with_locals`
     pub locals: Vec<(Span, String, String)>,
+}
+
+/// A type error in a generated test, such as a non-boolean result,
+/// rejects the derive. A check outside the generated code keeps its code.
+fn finish_diagnostics(resolved: &Resolved, files: &mut [FileTypes]) {
+    for (file, types) in resolved.world.files.iter().zip(files) {
+        // Once a class has been rejected at its bound, the missing
+        // operations in that particular generated impl are consequences
+        // of the rejection. Keep errors in other derives and in the
+        // author's expressions, including field tests.
+        if let Some(expansion) = &file.expansion {
+            let rejected: Vec<_> = types
+                .diags
+                .iter()
+                .filter(|d| d.code == codes::BYTE_DERIVE)
+                .map(|d| d.primary.span)
+                .collect();
+            if !rejected.is_empty() {
+                types.diags.retain(|d| {
+                    !expansion
+                        .origin(d.primary.span.start)
+                        .is_some_and(|o| rejected.contains(&o.at))
+                });
+            }
+        }
+        // Both the runtime test and its logical condition receive all
+        // preceding fields. Neither has to mention every parameter.
+        types.diags.retain(|d| {
+            let pos = d.primary.span.start;
+            d.code != codes::UNUSED_PARAMETER
+                || !(file.in_derive(pos) || file.field_test(pos).is_some())
+        });
+        for d in &mut types.diags {
+            if !d.is_warning()
+                && let Some((at, name)) = file.field_test(d.primary.span.start)
+            {
+                *d = Diagnostic::new(
+                    codes::BYTE_DERIVE,
+                    format!("the test for `{name}` is not a boolean expression over shared fields"),
+                    at,
+                    "invalid test for this proof field",
+                )
+                .note(d.message.clone())
+                .help("return a bool using only earlier fields and no additional permissions");
+            }
+        }
+        types.order();
+    }
 }
 
 pub struct Checked {
@@ -400,8 +452,7 @@ struct DeclStart {
 impl TypesPrefix {
     pub fn new(std: &proverb_resolve::StdPrefix, threads: usize) -> TypesPrefix {
         let resolved = std.resolved();
-        let mut sigs = items::collect(resolved, threads);
-        sigs.target = std.target();
+        let mut sigs = items::collect(resolved, threads, std.target());
         std::sync::Arc::make_mut(&mut sigs.identities).freeze();
         let identities = sigs.identities.clone();
         let reader = Reader::new(resolved);
@@ -799,12 +850,13 @@ impl Collected {
             resolved,
             identities.clone(),
             threads,
-            cache.map(|(cache, _)| cache).zip(revisions.as_deref()),
-            cache.is_some_and(|(_, verify)| verify),
+            target,
+            cache
+                .zip(revisions.as_deref())
+                .map(|((cache, verify), revisions)| (cache, revisions, verify)),
             prefix.map(|p| &p.merged),
             kept,
         );
-        sigs.target = target;
         if live {
             sigs.report_reads = ReportReads::kept();
         }
@@ -1561,7 +1613,7 @@ fn run(
             // with all of this still to check.
             let mut files = next.reports.files(resolved);
             next.exposures.check(resolved, &sigs, &mut files);
-            files.iter_mut().for_each(FileTypes::order);
+            finish_diagnostics(resolved, &mut files);
             memo.visited = edits.len();
             memo.sparse = true;
             memo.snapshot = Some(base.clone());
@@ -1993,7 +2045,7 @@ fn run(
     for (file, d) in reports.imports.unused(resolved, skipped) {
         files[file.0 as usize].diags.push(d);
     }
-    files.iter_mut().for_each(FileTypes::order);
+    finish_diagnostics(resolved, &mut files);
     // A provisional tree cannot admit a partial target. This includes
     // errors found only after exposure and import checking.
     let functions = exported_functions;
@@ -2658,6 +2710,228 @@ pub(crate) fn snap_reduce<S: ty::Store>(
     }
 }
 
+/// An argument contributes one bit to this query: a type has storage,
+/// or a const length is nonzero. Keying by those bits distinguishes
+/// `Un<()>` from `Un<u32>` without expanding recursive declarations.
+type StoredFields = FastMap<(ItemId, Vec<bool>), bool>;
+
+/// At the declaration site an open field counts even at length zero.
+/// Logical and phantom fields are exempt (`layout.repr`).
+fn repr_bytes(sigs: &Sigs, t: Ty, seen: &mut StoredFields) -> bool {
+    if logical_value(sigs, t)
+        || matches!(sigs.interner.global_kind(t), Kind::Adt(id, _) if sigs.adts.get(&id).is_some_and(|a| a.phantom))
+    {
+        return false;
+    }
+    sigs.interner.mentions_parameter(t) || stored_bytes(sigs, t, &[], seen)
+}
+
+fn stored_bytes(sigs: &Sigs, t: Ty, args: &[bool], seen: &mut StoredFields) -> bool {
+    let types = &sigs.interner;
+    match types.global_kind(t) {
+        Kind::Param(i) => args.get(i as usize).copied().unwrap_or(true),
+        Kind::Numeral(n) => n != 0,
+        Kind::Tuple(parts) => types
+            .global_list(parts)
+            .iter()
+            .any(|&t| stored_bytes(sigs, t, args, seen)),
+        Kind::Array(elem, n) => {
+            stored_bytes(sigs, n, args, seen) && stored_bytes(sigs, elem, args, seen)
+        }
+        Kind::Adt(id, actual) => {
+            let Some(adt) = sigs.adts.get(&id) else {
+                return true;
+            };
+            if adt.logical || adt.phantom {
+                return false;
+            }
+            let bits: Vec<_> = types
+                .global_list(actual)
+                .iter()
+                .map(|&t| stored_bytes(sigs, t, args, seen))
+                .collect();
+            let key = (id, bits);
+            if let Some(&bytes) = seen.get(&key) {
+                return bytes;
+            }
+            // Treat unfinished entries conservatively until the finite
+            // type check rejects a recursive declaration.
+            seen.insert(key.clone(), true);
+            let bytes = match adt.kind {
+                AdtKind::Enum => true,
+                AdtKind::Struct => adt
+                    .fields
+                    .iter()
+                    .any(|f| !f.logical && stored_bytes(sigs, f.ty, &key.1, seen)),
+                AdtKind::Union => adt
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.payload)
+                    .any(|&t| stored_bytes(sigs, t, &key.1, seen)),
+            };
+            seen.insert(key, bytes);
+            bytes
+        }
+        Kind::Never => false,
+        _ => !logical_value(sigs, t),
+    }
+}
+
+/// A transparent wrapper around text or a slice is itself unsized.
+/// The tail must be declared that way, independently of type arguments.
+fn unsized_kind(sigs: &Sigs, k: Kind) -> bool {
+    match k {
+        Kind::Str | Kind::Slice(_) => true,
+        Kind::Adt(id, _) => sigs.adts.get(&id).is_some_and(|a| {
+            matches!(a.fixed_repr, Some((_, _, true)))
+                && a.fields.last().is_some_and(|f| {
+                    matches!(sigs.interner.global_kind(f.ty), Kind::Str | Kind::Slice(_))
+                })
+        }),
+        _ => false,
+    }
+}
+
+fn unsized_value(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        codes::UNSIZED,
+        format!("`{name}` is unsized"),
+        at,
+        "the size of this value is known only through a borrow",
+    )
+    .help(format!("use `&{name}` or `&mut {name}` to borrow it"))
+}
+
+fn unsized_signatures(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
+    let mut out = Vec::new();
+    for i in sigs.pending_ids() {
+        let f = &sigs.fns[i];
+        let _row = sigs.report_reads.note(Row::Function(i));
+        let mut check = |ty, at| {
+            if unsized_kind(sigs, sigs.interner.global_kind(ty)) {
+                let name = show(reader, sigs, &f.generics, ty);
+                out.push((f.file, unsized_value(&name, at)));
+            }
+        };
+        if let (Some((Mode::Val, _)), Some(ty)) = (f.receiver, f.written_receiver.or(f.self_ty)) {
+            check(ty, f.name_span);
+        }
+        for p in &f.params {
+            if p.mode == Mode::Val {
+                check(p.ty, p.span);
+            }
+        }
+        if f.ret_mode == Mode::Val
+            && let Some(at) = f.ret_span
+        {
+            check(f.ret, at);
+        }
+    }
+    out
+}
+
+fn check_representation(sigs: &Sigs, adt: &AdtSig) -> Option<(FileId, Diagnostic)> {
+    for (i, field) in adt.fields.iter().enumerate() {
+        let k = sigs.interner.global_kind(field.ty);
+        // Plain records can carry a borrowed slice descriptor. The
+        // existing return-place check decides whether that borrow may
+        // escape. Only a fixed layout promises storage for the fields.
+        if adt.fixed_repr.is_none() && matches!(k, Kind::Str | Kind::Slice(_)) {
+            continue;
+        }
+        if unsized_kind(sigs, k)
+            && !(matches!(k, Kind::Str | Kind::Slice(_))
+                && matches!(adt.fixed_repr, Some((_, _, true)))
+                && i + 1 == adt.fields.len())
+        {
+            return Some((adt.file, Diagnostic::new(
+                codes::UNSIZED,
+                format!("the field `{}` is unsized", field.name),
+                field.span,
+                "this field cannot be stored by value",
+            ).help("only the last field of a `#[repr(transparent)]` struct can be `str` or a slice")));
+        }
+    }
+    let (file, at, transparent) = adt.fixed_repr?;
+    let (message, reason, help) = if adt.foreign && adt.kind == AdtKind::Struct {
+        (
+            format!("`{}` is an `extern struct` with C's layout", adt.name),
+            "the layout is already fixed",
+            "remove the attribute",
+        )
+    } else if adt.logical {
+        (
+            format!("`{}` is logical", adt.name),
+            "a logical type has no run-time layout",
+            "remove the attribute",
+        )
+    } else if let Some(tag) = adt.tag {
+        if adt.variants.is_empty() || adt.phantom {
+            (
+                format!("`{}` has no stored variant", adt.name),
+                "an integer tag needs at least one variant and a runtime representation",
+                "remove the attribute",
+            )
+        } else if !adt.c_payload
+            && let Some(v) = adt.variants.iter().find(|v| {
+                v.payload
+                    .iter()
+                    .any(|&t| repr_bytes(sigs, t, &mut FastMap::default()))
+            })
+        {
+            return Some((
+                file,
+                Diagnostic::new(
+                    codes::REPR,
+                    format!("`{}` has a payload with bytes", v.name),
+                    at,
+                    "an integer alone only stores the tag",
+                )
+                .help(format!(
+                    "use `#[repr(C, {})]` to store both tag and payload",
+                    tag.name()
+                )),
+            ));
+        } else {
+            return None;
+        }
+    } else if transparent {
+        let mut seen = FastMap::default();
+        let mut fields = adt
+            .fields
+            .iter()
+            .filter(|f| !f.logical && repr_bytes(sigs, f.ty, &mut seen));
+        let first = fields.next()?;
+        let second = fields.next()?;
+        let msg = if adt.generics.is_empty() {
+            format!("`{}` has two fields with bytes", adt.name)
+        } else {
+            format!("`{}` and `{}` may both have bytes", first.name, second.name)
+        };
+        let mut d = Diagnostic::new(
+            codes::REPR,
+            msg,
+            at,
+            "a transparent struct has at most one field with bytes",
+        );
+        if adt.file == file {
+            d = d
+                .also(first.span, "the first field")
+                .also(second.span, "another field");
+        }
+        return Some((
+            file,
+            d.help("use `#[repr(C)]` to keep both fields in declaration order"),
+        ));
+    } else {
+        return None;
+    };
+    Some((
+        file,
+        Diagnostic::new(codes::REPR, message, at, reason).help(help),
+    ))
+}
+
 /// Whether a logical field's type is a value that holds nothing at run
 /// time and is copied freely: a logical number, proposition, function or
 /// snapshot, a declared logical type, or a model (`types.logical.model`);
@@ -2738,6 +3012,45 @@ pub(crate) fn is_added(
 ) -> bool {
     text.map()
         .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
+}
+
+/// What a trait says of a closure that stands for it (`fn.closure.move.trait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClosureInterface {
+    /// the method that the closure's body is
+    pub method: FnId,
+    /// the open function of the logic that says what the method answers
+    /// (`fn.closure.function`)
+    pub answer: Option<FnId>,
+}
+
+/// The members of `interface` as those of a closure's trait: one method, and
+/// with it at most one open `logic fn` that gives a proposition about the
+/// closure and the method's arguments.
+pub fn closure_interface(sigs: &Sigs, interface: ItemId) -> Option<ClosureInterface> {
+    let members = sigs.traits.get(&interface)?.methods.as_slice();
+    if let &[method] = members {
+        let answer = None;
+        return Some(ClosureInterface { method, answer });
+    }
+    let &[a, b] = members else { return None };
+    let sig = |id: FnId| &sigs.fns[id.0 as usize];
+    let (answer, method) = if sig(a).logic { (a, b) } else { (b, a) };
+    let (f, m) = (sig(answer), sig(method));
+    let agree = f.logic
+        && f.open
+        && f.receiver.is_none()
+        && matches!(sigs.interner.kind(f.ret), Kind::Prop)
+        && f.params.len() == m.params.len() + 1
+        && !m.logic
+        && !m.erase
+        && matches!(m.receiver, Some((Mode::Shr, _)))
+        && m.params.iter().all(|p| p.mode != Mode::Mut)
+        && matches!(sigs.interner.kind(m.ret), Kind::Bool);
+    agree.then_some(ClosureInterface {
+        method,
+        answer: Some(answer),
+    })
 }
 
 /// What a callback passed at `position` of `f` is called with by `method`,
@@ -3181,6 +3494,16 @@ fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
 }
 
+/// How a struct with fields of these types, types of a body of `f`, ends
+/// (`values.drop.discard`).
+pub fn ending(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> Ending {
+    let mut store = ty::Types::with_local(view.global, view.local.clone());
+    (tys.iter())
+        .filter_map(|&t| dropping::ending(&mut store, sigs, &f.bounds, t))
+        .max()
+        .unwrap_or(Ending::Free)
+}
+
 /// What the class a struct or enum declares requires of its fields
 /// (`types.class.copy`, `types.class.discard.fields`).
 /// A parameter bounded both `Copy` and `?Discard`: a `Copy` value is
@@ -3300,11 +3623,14 @@ fn classes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
         .chain(impls.map(|i| (i.file, &i.generics)))
         .chain(sigs.pending_functions().map(|f| (f.file, &f.generics)));
     let mut out = copy_parameters(reader, lists);
+    out.extend(unsized_signatures(reader, sigs));
     for adt in adts {
         let _row = sigs.report_reads.note(Row::Adt(adt.item));
         if let Some(d) = partial_rejection(reader, sigs, adt) {
             out.push((adt.file, d));
         }
+        out.extend(check_representation(sigs, adt));
+        bytes::check(reader, sigs, adt, &mut out);
         out.extend(phantom_parts(reader, sigs, adt));
         out.extend(literal_parts(reader, sigs, adt));
         // The caller must be able to write the empty constructor and
@@ -3994,6 +4320,27 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
+                // a variant is named as the constant is, `Level::Low`
+                if what == "constant"
+                    && let Some(a) = sigs.adts.get(adt)
+                    && a.kind == AdtKind::Enum
+                    && let Some(variant) = a.variants.iter().find(|v| v.name == name)
+                {
+                    let item = world.item(*adt);
+                    let d = Diagnostic::new(
+                        codes::METHOD_CLASH,
+                        format!("`{}` already has a variant `{name}`", item.name),
+                        span,
+                        "a constant of the same name",
+                    );
+                    let d = if item.file == file {
+                        d.also(variant.span, "the variant")
+                    } else {
+                        d.related(&world.file(item.file).source(), variant.span, "the variant")
+                    };
+                    out.push((file, d.help("rename the constant")));
+                    continue;
+                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {
@@ -4003,10 +4350,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a {first} named `{name}`",
-                                world.item(*adt).name
-                            ),
+                            format!("`{}` already has a {first} `{name}`", world.item(*adt).name),
                             span,
                             second,
                         );

@@ -1,0 +1,38 @@
+//~ question: Does the type a call converts to come from its context, or from the call where it is written?
+//~ spec: transmute.value, fn.contract.determined
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+struct Sample {
+    level: f32,
+}
+
+fn take(_x: f32) {}
+
+fn from_result(n: u32) -> f32 {
+    n.transmute()
+}
+
+fn from_binding(n: u32) {
+    let _x: f32 = n.transmute();
+}
+
+fn from_argument(n: u32) {
+    take(n.transmute());
+}
+
+fn from_field(n: u32) -> Sample {
+    Sample { level: n.transmute() }
+}
+
+fn from_later_use(n: u32) {
+    let x = n.transmute();
+    take(x);
+}
+
+fn written(n: u32) {
+    let _x = n.transmute<f32>();
+}
+
+fn main() {}

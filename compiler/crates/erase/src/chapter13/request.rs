@@ -82,9 +82,19 @@ impl<'p> Erasure<'p> {
     /// Take from a library that was translated when it was made only what
     /// the program reaches.
     pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
-        self.cx.prebuilt = library
-            .and_then(|library| library.prefix(self.cx.st, self.cx.p))
-            .map_or(0, |library| library.fns.len());
+        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
+        self
+    }
+
+    /// The program uses generic Rust code. Each function is compiled once for
+    /// each choice of type arguments then, since a shared body doesn't know
+    /// the sizes that rustc gave.
+    pub fn with_rust(mut self, rust: Option<&'p crate::Rust>) -> Self {
+        self.cx.rust = rust;
+        if rust.is_some() {
+            self.policy.specialization = Specialization::AlwaysSpecialize;
+            self.cx.specialization = Specialization::AlwaysSpecialize;
+        }
         self
     }
 

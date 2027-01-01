@@ -183,6 +183,9 @@ pub struct Item {
     /// A tuple struct (`types.struct.tuple`): its name is also its
     /// constructor, a value (`mod.names.struct`).
     pub constructor: bool,
+    /// A constant or a static that a block declares (`const.local`): no name
+    /// of its module, and only its block sees it.
+    pub local: bool,
 }
 
 impl Item {
@@ -232,6 +235,47 @@ impl File {
             text: &self.text,
             file: id.0,
         }
+    }
+
+    /// The derive itself, excluding code copied from a user's field test.
+    /// Distinguish them by the origin of the generated item.
+    pub fn in_derive(&self, pos: u32) -> bool {
+        let Some(origin) = self.expansion.as_ref().and_then(|x| x.origin(pos)) else {
+            return false;
+        };
+        self.expanded_derives
+            .iter()
+            .any(|&n| self.parsed.tree.node(n).span() == origin.at)
+    }
+
+    /// A generated zero proof points to the proof annotation it must
+    /// establish. Only the generated item has this expansion origin.
+    pub fn zero_proof(&self, pos: u32, is_zero: impl Fn(u32) -> bool) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let field = self.parsed.tree.root().subtree().find(|n| {
+            n.kind() == Kind::Field && n.proof_annotation().is_some_and(|p| p.span() == at)
+        })?;
+        let decl = field.parent()?.parent()?;
+        let bound = decl.child(Kind::Bounds)?.children().find(|b| {
+            b.kind() == Kind::Bound
+                && b.subtree()
+                    .any(|tok| tok.kind() == Kind::Ident && is_zero(tok.index()))
+        })?;
+        Some((bound.span(), field.child(Kind::Ident)?.text(&self.text)))
+    }
+
+    /// A generated test belongs to a particular proof field. Match the
+    /// expansion's source span, never a generated name or diagnostic text.
+    pub fn field_test(&self, pos: u32) -> Option<(Span, &str)> {
+        let at = self.expansion.as_ref()?.origin(pos)?.at;
+        let test = self
+            .parsed
+            .tree
+            .root()
+            .subtree()
+            .find(|n| n.kind() == Kind::FieldCheck && n.span() == at)?;
+        let field = test.parent()?.parent()?;
+        Some((at, field.child(Kind::Ident)?.text(&self.text)))
     }
 
     /// The file as diagnostics show it: the written text only, with
@@ -436,6 +480,9 @@ pub struct World {
     /// complete, or another kind: written again (`mod.spec.final`). It is
     /// not a name of the module.
     pub written_again: Vec<(FileId, u32, ItemId)>,
+    /// The constants and statics that blocks declare (`const.local`), each
+    /// by the token of its name.
+    pub local_items: FastMap<(FileId, u32), ItemId>,
 }
 
 /// One block of a module with a spec, placed in the world.
@@ -676,7 +723,7 @@ impl World {
             .iter()
             .flat_map(|source| {
                 let mut inputs = vec![None; source.files.len()];
-                if let Layout::Embedded(input) = &source.layout {
+                if let Layout::Embedded(input, _) = &source.layout {
                     for (slot, module) in inputs.iter_mut().zip(&input.modules) {
                         *slot = Some(module.clone());
                     }
@@ -1113,7 +1160,8 @@ impl World {
         self.spec_declarations = (declarations.into_iter())
             .map(|(id, at)| (number(id), at))
             .collect();
-        for (_, _, id) in &mut self.written_again {
+        let written = self.written_again.iter_mut().map(|(_, _, id)| id);
+        for id in written.chain(self.local_items.values_mut()) {
             *id = number(*id);
         }
     }
@@ -1154,6 +1202,7 @@ impl World {
             constructor: kind == ItemKind::Struct
                 && (n.child(Kind::TupleFieldList).is_some()
                     || lang_attr(n, &file.text).as_deref() == Some("perm.merged")),
+            local: false,
         }
     }
 
@@ -1163,9 +1212,10 @@ impl World {
         let file = self.file(id);
         let mut found = Vec::new();
         collect(file.parsed.tree.root(), &file.text, &mut found);
-        let item = |(node, kind)| {
+        let item = |(node, kind, local)| {
             let n = file.parsed.tree.node(node);
-            Some(self.item_of(id, name_of(n)?, n, kind))
+            let item = self.item_of(id, name_of(n)?, n, kind);
+            Some(Item { local, ..item })
         };
         found.into_iter().filter_map(item).collect()
     }
@@ -1186,7 +1236,7 @@ impl World {
             .spec_blocks
             .get(&id)
             .is_some_and(|b| b.kind == crate::organization::BlockKind::Implementation);
-        for (node, kind) in found {
+        for (node, kind, local) in found {
             let n = file.parsed.tree.node(node);
             if n.span().start < start {
                 continue;
@@ -1194,6 +1244,13 @@ impl World {
             let Some(name) = name_of(n) else {
                 continue;
             };
+            if local {
+                let item = self.item_of(id, name, n, kind);
+                let item_id = ItemId(self.items.len() as u32);
+                self.local_items.insert((id, name.index()), item_id);
+                self.items.push(Item { local, ..item });
+                continue;
+            }
             // An implementation's copy of an open item of the spec completes
             // it: the module has one declaration (`mod.spec`).
             if implementation {
@@ -1553,17 +1610,47 @@ pub(crate) fn fields_of<'t>(n: Node<'t>, text: &'t str) -> Vec<(&'t str, u32)> {
         .collect()
 }
 
-fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind)>) {
-    let _ = text;
+fn collect(root: Node<'_>, text: &str, out: &mut Vec<(u32, ItemKind, bool)>) {
     for item in root.children() {
         if let Some(kind) = ItemKind::of(item.kind()) {
-            out.push((item.index(), kind));
-        } else if item.kind() == Kind::ForeignBlock
-            && let Some(list) = item.child(Kind::ItemList)
-        {
-            collect(list, text, out);
+            out.push((item.index(), kind, false));
+        }
+        if item.kind() == Kind::ForeignBlock {
+            if let Some(list) = item.child(Kind::ItemList) {
+                collect(list, text, out);
+            }
+        } else {
+            let locals = local_items(item, text);
+            out.extend(locals.into_iter().map(|(node, kind)| (node, kind, true)));
         }
     }
+}
+
+fn written_in_blocks(declaration: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let blocks = (declaration.subtree()).filter(|n| n.kind() == Kind::Block);
+    let items = blocks.flat_map(|block| block.children());
+    items.filter(|n| matches!(n.kind(), Kind::ConstItem | Kind::StaticItem))
+}
+
+/// Whether a block of a declaration declares a constant or a static
+/// (`const.local`).
+pub(crate) fn has_local_items(declaration: Node<'_>) -> bool {
+    written_in_blocks(declaration).next().is_some()
+}
+
+/// The constants and statics that the blocks of a declaration declare
+/// (`const.local`), in the order of the text.
+pub(crate) fn local_items(declaration: Node<'_>, text: &str) -> Vec<(u32, ItemKind)> {
+    let written = declaration.text(text);
+    // Most declarations have none, which their text shows without a walk.
+    if !written.contains("const") && !written.contains("static") {
+        return Vec::new();
+    }
+    let mut found: Vec<_> = written_in_blocks(declaration)
+        .filter_map(|n| Some((n.index(), ItemKind::of(n.kind())?)))
+        .collect();
+    found.sort_unstable_by_key(|(node, _)| *node);
+    found
 }
 
 /// `#[attr(Lang { item: "name" })]` among a declaration's attributes: the
@@ -1681,4 +1768,23 @@ fn use_leaves(
         ));
     }
     prefix.truncate(depth);
+}
+
+/// Whether it declares generic Rust functions. They have no C prototype: their
+/// parameters cross by address, and rustc has checked what may leave a thread
+/// (`rust.generic.instances`).
+pub fn generic_for_rust(path: &str) -> bool {
+    path.ends_with("/generic.prvb") && made_for_rust(path)
+}
+
+/// Whether the compiler made a file for the Rust crates of a program.
+pub fn made_for_rust(path: &str) -> bool {
+    let mut parts = std::path::Path::new(path)
+        .components()
+        .rev()
+        .map(|part| part.as_os_str());
+    parts.any(|part| part == "bridge")
+        && ["rust", "proverb-cache", "target"]
+            .iter()
+            .all(|name| parts.next() == Some(name.as_ref()))
 }

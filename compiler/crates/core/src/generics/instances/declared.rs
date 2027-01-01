@@ -730,6 +730,7 @@ fn local_of(p: &c::Place) -> Option<&str> {
         P::Field { p, .. }
         | P::Elem { p, .. }
         | P::Range { p, .. }
+        | P::Fixed { p, .. }
         | P::Payload { p, .. }
         | P::AnyPayload { p } => local_of(p),
     }

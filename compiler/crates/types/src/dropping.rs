@@ -8,7 +8,7 @@ use proverb_resolve::{Def, ItemId, Resolved};
 
 /// How values of a type end, the most permissive first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Ending {
+pub enum Ending {
     /// `Discard`: any code may let one go.
     Free,
     /// Its `drop` borrows or gives something, so letting one go is a call

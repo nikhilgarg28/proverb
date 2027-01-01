@@ -20,7 +20,7 @@ impl Job for Passes {
         let Passes { gate, number, deadlock } = self;
         let _right = &deadlock;
         while gate.get().load(Acquire {}) == 0 {
-            wait_until_woken(&gate.get(), 0);
+            wait_until_woken(gate.get(), 0);
         }
         (number, gate)
     }
@@ -68,7 +68,7 @@ fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend)
             let c =
                 spawn(Passes { gate: gate.clone(), number: 20, deadlock: deadlock.duplicate() });
             gate.get().store(1, Release {});
-            wake_all(&gate.get());
+            wake_all(gate.get());
             let (x, y, z) = (finish(a), finish(b), finish(c));
             end(gate);
             x.wrapping_add(y).wrapping_add(z)

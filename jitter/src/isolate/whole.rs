@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     os::fd::OwnedFd,
+    path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread,
 };
@@ -18,8 +19,10 @@ pub struct Whole {
     pub text: OwnedFd,
     pub slots: OwnedFd,
     pub entry: u64,
-    /// The functions that it may call in the C library.
+    /// The functions that it may call in the C library, and in its own.
     pub outside: Vec<Arc<str>>,
+    /// A dynamic library of its own, with more C functions. Whoever linked it sets this.
+    pub library: Option<PathBuf>,
 }
 
 impl Whole {
@@ -33,7 +36,11 @@ impl Whole {
         // SAFETY: As the caller says, and no code of it has run yet.
         unsafe {
             map_lent(&self.text)?;
-            map_runtime(worker::runtime(abort), &self.outside)?;
+            map_runtime(
+                worker::runtime(abort),
+                &self.outside,
+                self.library.as_deref(),
+            )?;
             map_slots(&self.slots)?;
         }
         arch::synchronize();
@@ -152,6 +159,7 @@ impl Linked {
             slots: write_slots(&self.slots)?,
             entry: u64::from_le_bytes(*entry.context("the entry is not linked")?),
             outside: self.worker.space.outsiders(),
+            library: None,
         })
     }
 

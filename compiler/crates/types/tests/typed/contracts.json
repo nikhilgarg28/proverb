@@ -2,7 +2,7 @@
   "path": 0,
   "paths": [
     "contracts::f",
-    "std::perm::Abort"
+    "foundation::perm::Abort"
   ],
   "file": 87,
   "module": "contracts",
@@ -734,7 +734,7 @@
   "path": 0,
   "paths": [
     "contracts::bump",
-    "std::perm::Abort"
+    "foundation::perm::Abort"
   ],
   "file": 87,
   "module": "contracts",
@@ -879,7 +879,7 @@
   "path": 0,
   "paths": [
     "contracts::caller",
-    "std::perm::Abort",
+    "foundation::perm::Abort",
     "contracts::bump"
   ],
   "file": 87,

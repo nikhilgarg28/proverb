@@ -18,7 +18,11 @@ use anyhow::{Context, Result, ensure};
 use rustix::mm::{MapFlags, MprotectFlags, ProtFlags, mmap_anonymous, mprotect, munmap};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    os::fd::{AsFd, OwnedFd},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::ffi::OsStrExt,
+    },
+    path::Path,
     ptr::NonNull,
     slice,
     sync::{
@@ -437,7 +441,6 @@ impl Space {
         let position = match known {
             Some(position) => position,
             None => {
-                ensure!(offers(name), "the C library has no {name}");
                 ensure!(state.outside.len() < OUTSIDE, "too many C functions");
                 state.outside.push(name.into());
                 state.outside.len() - 1
@@ -734,11 +737,39 @@ fn outside(name: &str) -> Option<u64> {
         // SAFETY: It is loaded already, or this finds nothing.
         unsafe { libc::dlopen(NAME.as_ptr(), libc::RTLD_LAZY | libc::RTLD_NOLOAD) as usize }
     });
+    within(NonNull::new(library as *mut libc::c_void)?, name)
+}
+
+/// Where a loaded library, which nothing closes, has the function of this name.
+fn within(library: NonNull<libc::c_void>, name: &str) -> Option<u64> {
     let name = std::ffi::CString::new(name).ok()?;
-    let library = NonNull::new(library as *mut libc::c_void)?;
     // SAFETY: The handle is never closed.
     let found = unsafe { libc::dlsym(library.as_ptr(), name.as_ptr()) };
     (!found.is_null()).then_some(found as u64)
+}
+
+/// Load the library with the C functions that a program brings along.
+fn load(path: &Path) -> Result<NonNull<libc::c_void>> {
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: It is part of the program that this process goes on as, and an
+    // executable would have run its initializers too.
+    let library = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    NonNull::new(library).with_context(|| {
+        // SAFETY: It gives a string, which the next call may change, or null.
+        let why = unsafe { libc::dlerror() };
+        let why = (!why.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(why) });
+        format!(
+            "cannot load {}: {}",
+            path.display(),
+            why.unwrap_or_default().to_string_lossy()
+        )
+    })
+}
+
+/// Stands for a function that only an earlier program of the space called.
+extern "C" fn gone() -> ! {
+    eprintln!("Jitter: a call to a C function that this program doesn't have");
+    std::process::abort()
 }
 
 /// Whether [`Linked`](crate::isolate::Linked) programs can call the function
@@ -748,18 +779,22 @@ pub fn offers(name: &str) -> bool {
 }
 
 /// Put gates to this process's own runtime where the space has those of its
-/// worker, and to its functions of these names in the C library.
+/// worker, and to its functions of these names, in the C library or in the
+/// one at this path.
 ///
 /// # Safety
 /// The space is mapped, and none of its code has run yet.
 pub(crate) unsafe fn map_runtime(
     runtime: [u64; RUNTIME.len()],
     outsiders: &[Arc<str>],
+    library: Option<&Path>,
 ) -> Result<()> {
     ensure!(outsiders.len() <= OUTSIDE, "too many C functions");
+    let library = library.map(load).transpose()?;
     let mut gates = runtime.map(arch::far_gate).to_vec();
     for name in outsiders {
-        let address = outside(name).with_context(|| format!("the C library has no {name}"))?;
+        let address = outside(name).or_else(|| within(library?, name));
+        let address = address.unwrap_or(gone as *const () as u64);
         gates.push(arch::far_gate(address));
     }
     let gates = gates.as_flattened();

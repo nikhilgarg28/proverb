@@ -14,4 +14,4 @@ impl<k: AllocId> Tagged<k> for Owned<k> {
 
 fn get<a: AllocId, T: Tagged<a>>(x: &T) -> Owned<a> { x.get() }
 
-fn again<k: AllocId>(x: &Owned<k>) -> Owned<k> { get(&x) }
+fn again<k: AllocId>(x: &Owned<k>) -> Owned<k> { get(x) }

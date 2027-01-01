@@ -1,5 +1,6 @@
-//! The derives of comparisons, of `Fungible` and of `Drop` are ordinary
-//! implementations. Append only to the selected module tree, so disabled items stay disabled and the indices
+//! The derives of comparisons, of the byte classes, of `Fungible` and of
+//! `Drop` are ordinary implementations. Append only to the selected module
+//! tree, so disabled items stay disabled and the indices
 //! of handwritten declarations and their source spans are unchanged.
 use crate::{Def, FileId, World};
 use proverb_syntax::{Expansion, Kind as K, Origin, Span, expansion::Tokens, quote};
@@ -98,6 +99,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
         };
         let mut imports = std::collections::BTreeMap::new();
         let mut direct = Vec::new();
+        let mut bytes = Vec::new();
         let mut model: Vec<(&'static str, Span)> = Vec::new();
         for attr in decl.children().filter(|n| n.kind() == K::Attr) {
             let words = attr.children().map(|c| c.text(text)).collect::<Vec<_>>();
@@ -188,6 +190,14 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
                     }
                     continue;
                 }
+                if let Some(key) = ["bytes.into", "bytes.try", "bytes.from", "bytes.zero"]
+                    .into_iter()
+                    .find(|key| world.is_lang(id, key))
+                {
+                    bytes.push((key, Tokens::capture(path, text), id, b.span()));
+                    expanded.push(b.index());
+                    continue;
+                }
                 if world.is_lang(id, "model")
                     && let Some(args) = b.child(K::DeriveArgs)
                 {
@@ -226,7 +236,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
                 }
             }
         }
-        if direct.is_empty() && model.is_empty() {
+        if direct.is_empty() && model.is_empty() && bytes.is_empty() {
             continue;
         }
         let input = Declaration::new(decl, text);
@@ -277,10 +287,119 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
             && (direct.iter().map(|d| d.0))
                 .chain(model.iter().map(|m| m.0))
                 .any(|relation| relation == "logic.partial_equiv");
+        // FromBytes includes TryFromBytes. Supply the second implementation
+        // once, also when both are listed or the imported name is an alias.
+        if !bytes.iter().any(|b| b.0 == "bytes.try")
+            && let Some(at) = bytes.iter().find(|b| b.0 == "bytes.from").map(|b| b.3)
+            && let Some(id) = world.lang_item("bytes.try")
+        {
+            let path = import(world, id, &prefix, &mut imports);
+            bytes.push(("bytes.try", path, id, at));
+        }
+        let byte_site = bytes.first().map(|b| b.3);
+        let writes = bytes.iter().any(|b| b.0 == "bytes.into");
+        if let Some(at) = bytes
+            .iter()
+            .find(|b| matches!(b.0, "bytes.into" | "bytes.try"))
+            .map(|b| b.3)
+        {
+            let representation = input.byte_representation(
+                &receiver,
+                &std_name("LogicalModule"),
+                &std_name("MemModule"),
+                writes,
+            );
+            generate(
+                &mut suffix,
+                representation,
+                at,
+                format!("the byte representation of `{name}`"),
+            );
+        }
+        let source_file = id;
+        for (key, path, id, at) in bytes {
+            let what = format!(
+                "the `{}` implementation derived for `{name}`",
+                world.item(id).name
+            );
+            if key == "bytes.try" {
+                for (test, site, field) in input.byte_checks(&prefix) {
+                    generate(
+                        &mut suffix,
+                        test,
+                        site,
+                        format!("the test of the proof field `{field}`"),
+                    );
+                }
+            }
+            let logical = std_name("LogicalModule");
+            let mem = std_name("MemModule");
+            let proof = std_name("ProofModule");
+            let goal = quote!([proof]"::Goal");
+            if matches!(key, "bytes.into" | "bytes.zero") {
+                imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
+                imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
+                if key == "bytes.into" {
+                    imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
+                }
+            }
+            let item = if key == "bytes.zero" {
+                let (item, proofs) = input.zero_impl(&prefix, &receiver, &logical, &mem, &goal);
+                if !proofs.is_empty() {
+                    imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
+                }
+                for (body, site, field) in proofs {
+                    generate(
+                        &mut suffix,
+                        body,
+                        site,
+                        format!("the zero proof for `{field}`"),
+                    );
+                }
+                item
+            } else if key == "bytes.into" || (decl.kind() == K::EnumItem && key == "bytes.from") {
+                input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
+            } else {
+                imports.insert("logical", quote!("use foundation::logical as "[logical]";"));
+                imports.insert("mem", quote!("use foundation::mem as "[mem]";"));
+                imports.insert("proof", quote!("use foundation::proof as "[proof]";"));
+                // The law is available exactly where the declaration and
+                // all its fields (including proofs) can be named.
+                let public = std::iter::once(decl)
+                    .chain(
+                        decl.children()
+                            .filter(|l| matches!(l.kind(), K::FieldList | K::TupleFieldList))
+                            .flat_map(|l| l.children())
+                            .filter(|n| matches!(n.kind(), K::Field | K::TupleField)),
+                    )
+                    .min_by_key(|&n| world.visibility_of(source_file, n))
+                    .and_then(|n| n.child(K::Vis))
+                    .map(|n| Tokens::capture(n, text))
+                    .unwrap_or_default();
+                let ctx = template::Reader {
+                    writes,
+                    public: &public,
+                    prefix: &prefix,
+                    logical: &logical,
+                    mem: &mem,
+                    goal: &goal,
+                    check: &quote!([proof]"::check"),
+                };
+                if decl.kind() == K::EnumItem {
+                    input.tag_reader(&ctx, &receiver).unwrap_or_else(|| {
+                        input.byte_class(key, &path, &receiver, &logical, &mem, &goal)
+                    })
+                } else {
+                    input.record_reader(&ctx, &receiver, key == "bytes.from")
+                }
+            };
+            generate(&mut suffix, item, at, what);
+        }
         let first = direct
             .first()
             .map(|d| d.3)
-            .or_else(|| model.first().map(|m| m.1));
+            .or_else(|| model.first().map(|m| m.1))
+            .or(byte_site);
         for (relation, path, id, at) in direct {
             let what = format!(
                 "the `{}` implementation derived for `{name}`",
@@ -388,7 +507,7 @@ pub(super) fn expand_file(world: &mut World, id: FileId) -> Option<u32> {
     {
         file.parsed.diags.push(proverb_syntax::Diagnostic::new(
             crate::codes::UNRESOLVED,
-            "cannot derive comparison for this declaration",
+            "cannot generate implementations for this declaration",
             file.parsed.tree.root().span(),
             "write the implementation explicitly",
         ));

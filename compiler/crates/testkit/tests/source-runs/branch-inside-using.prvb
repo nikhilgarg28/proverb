@@ -14,7 +14,7 @@ fn pick<k: Lifetime>(r: Ref<k, Table>, first: bool) -> u32
 
 fn main() -> u32 {
     let t = Table { a: 5u32, b: 42u32 };
-    let m = using t.lend() as r {
+    let m = using *t.lend() as r {
         let y = if pick(r, true) == 5u32 { 1u32 } else { 0u32 };
         match y {
             1u32 => pick(r, false),

@@ -345,6 +345,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             K::PrefixExpr => exprs(n).iter().all(|e| self.named(*e)),
             K::ByExpr => first_expr(n).is_some_and(|e| self.named(e)),
+            K::DerefExpr if self.same_place(n) => first_expr(n).is_some_and(|e| self.named(e)),
             K::MethodCall
                 if matches!(
                     self.builtins.get(&n.index()),

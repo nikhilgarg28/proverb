@@ -94,7 +94,9 @@ said! {
         indexed_assocs: Vec<String>,
         refused_supers: String,
         copy_assocs: Vec<String>,
+        assoc_values: (Vec<c::TyParam>, Vec<(c::Name, c::Ty)>),
         logical_assocs: Vec<String>,
+        observations: c::TmTree,
         logical_args: Vec<(c::Tm, c::TmTree)>,
         own_models: OwnModel,
         props: props::PropInfo,
@@ -105,6 +107,7 @@ said! {
     }
     sets {
         perms,
+        linear_tokens,
         drop_fns,
         accessors,
         element_projections,
@@ -115,6 +118,7 @@ said! {
         own_model_fns,
         own_holders,
         large_types,
+        byte_views,
         decidable,
     }
     // The ordered rows, what goes with `field_keys`, what is computed from the
@@ -122,6 +126,7 @@ said! {
     rest {
         pointer_width,
         scalar_align,
+        big_endian,
         field_witnesses,
         awaited,
         funext_fn,
@@ -129,8 +134,16 @@ said! {
         snaps,
         model_inductives,
         pow_fn,
+        ptr_addr,
+        option_addr,
         decidable_eq,
         list_get,
+        byte_fits,
+        reads_bytes,
+        slice_reads_bytes,
+        slice_bound,
+        value_size,
+        layout_align,
         fungible,
         scope_trait,
         scope_trait_mut,

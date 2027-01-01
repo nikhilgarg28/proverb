@@ -81,14 +81,12 @@ fn pair_get(x: &Pair) -> (result: val bool) {
 #[intrinsic(size_of)]
 fn query<T: ?Discard>() -> (result: val usize);
 
-fn main() -> (result: val usize; pf: @d322af7a) {
+fn main() -> (result: val usize; pf: @2e5aeac4) {
     var n: usize;
     n := query<At<u8, 536870912>>();
     return (copy n; Eq.refl.{1} Nat 1)
 }
 
-@dbe45ed5 := Layout.field 9223372036854775807 (Layout.placed 0 0 Bool.false) (Layout.scalar 9223372036854775807 0)
-@bd29c7c4 := Layout.whole 9223372036854775807 @dbe45ed5
-@428cf418 := Layout.aligned 9223372036854775807 536870912 @bd29c7c4
-@343368e2 := Layout.size 9223372036854775807 @428cf418
-@d322af7a := Eq.{1} Nat @343368e2 1
+@9c5b7012 := Layout.aligned 9223372036854775807 536870912 (Layout.make 9223372036854775807 0 1)
+@4d24480d := Layout.size 9223372036854775807 @9c5b7012
+@2e5aeac4 := Eq.{1} Nat @4d24480d 1

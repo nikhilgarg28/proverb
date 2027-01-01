@@ -1,0 +1,18 @@
+//~ question: Can a struct be changed into one that has a cell in place of its plain number?
+//~ spec: cell.bytes, reprchange.image
+
+use foundation::mem::reinterpret;
+use std::cell::Cell;
+
+#[repr(C)]
+struct Entry { key: u32, hits: u32 }
+#[repr(C)]
+struct Row { key: u32, hits: Cell<u32> }
+
+fn counted(e: Entry, y: Snap<Row>) -> Row
+    needs(@(y.key === snap!(e).key))
+{
+    reinterpret(e, y) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

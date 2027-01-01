@@ -385,6 +385,10 @@ inductive CleanupValid (K : Logic T L) (p : String) :
       name ∉ live → CleanupValid K p live cs rest tail →
       CleanupValid K p live (.drop ⟨.loc x,f::fs⟩ c::cs) rest
         (unitCall c.target name [.val (.move (projected chosen field))] [] [] tail)
+  | unpack : CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.unpack q::cs) rest (.unpack q tail)
+  | clear : CleanupValid K p live cs rest tail →
+      CleanupValid K p live (.clear q::cs) rest (.clear q tail)
   | endLocal : CleanupValid K p (live.filter (· != x)) cs rest tail →
       CleanupValid K p live (.endLocal x::cs) rest (.endE x tail)
 
@@ -469,6 +473,18 @@ private theorem cleanup_valid (K : Logic T L) (p : String) (cs : List (Cleanup T
     exact .done
   | cons c rest ih =>
     cases c with
+    | unpack q =>
+      simp only [closeAt] at accepted
+      obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
+      change Work.Outcome.accept (.unpack q tail) = Work.Outcome.accept out at done
+      cases done
+      exact .unpack (ih cleaned)
+    | clear q =>
+      simp only [closeAt] at accepted
+      obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
+      change Work.Outcome.accept (.clear q tail) = Work.Outcome.accept out at done
+      cases done
+      exact .clear (ih cleaned)
     | endLocal x =>
       simp only [closeAt] at accepted
       obtain ⟨tail,cleaned,done⟩ := Build.stage_accept accepted
@@ -635,7 +651,7 @@ private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Heade
         change Work.Outcome.accept (.ret (.const v) proofs) = Work.Outcome.accept tail at ret
         cases ret
         exact .ret verified (cleanup_valid K p _ clean)
-      | param | fnAddr | staticAddr => cases picked
+      | param | offsetOf | fnAddr | staticAddr => cases picked
       | move place | copy place =>
         simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ran
         obtain ⟨saved,selection,ran⟩ := Build.stage_accept ran

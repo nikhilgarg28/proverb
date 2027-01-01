@@ -203,7 +203,16 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let first ← pop
     if (← peek) != ":" then
       let some pat ← localPattern first | throw "unknown place match pattern"
-      want "="; want ">"; want "{"
+      want "="; want ">"
+      if !(← eat "{") then
+        let a ← atom result
+        discard (eat ",")
+        want "}"
+        if outer && result != .unit && (← peek) == "}" then
+          want "}"
+          return .matchPlace pat root (.ret a) .done
+        discard (eat ";")
+        return .matchPlace pat root (.statement a .done) (← block result outer)
       let arm ← block result false
       discard (eat ",")
       want "}"

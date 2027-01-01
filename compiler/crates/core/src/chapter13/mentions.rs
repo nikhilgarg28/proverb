@@ -38,6 +38,7 @@ impl Place {
             | Place::Payload { p: q, .. }
             | Place::AnyPayload { p: q } => q.mentions(p),
             Place::Elem { p: q, index, proof } => q.mentions(p) || index.mentions(p) || p.tm(proof),
+            Place::Fixed { p: q, proof, .. } => q.mentions(p) || p.tm(proof),
             Place::Range {
                 p: q,
                 lo,
@@ -54,7 +55,7 @@ impl Operand {
             Operand::Copy { p: q } | Operand::Move { p: q } | Operand::StaticAddr { p: q } => {
                 q.mentions(p)
             }
-            Operand::Const { .. } | Operand::Param { .. } => false,
+            Operand::Const { .. } | Operand::Param { .. } | Operand::OffsetOf { .. } => false,
             Operand::FnAddr { indices, .. } => terms(indices, p),
         }
     }

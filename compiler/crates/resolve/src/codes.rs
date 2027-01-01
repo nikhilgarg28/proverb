@@ -32,6 +32,9 @@ pub const HIDDEN_NAMES: Code = Code(130);
 /// `const` on a type other than `Ptr`, or outside a C import block
 /// (`trust.import.types`).
 pub const CONST_MARK: Code = Code(131);
+/// A constant or a static in a block that names what the function around it
+/// decides, or a `static mut` there (`const.local`).
+pub const LOCAL_CONSTANT: Code = Code(132);
 /// An `import` of a language the compiler has no provider for
 /// (`mod.import.language`).
 pub const NO_PROVIDER: Code = Code(133);
@@ -48,6 +51,8 @@ pub const SPEC_COMPLETE: Code = Code(127);
 /// A crate with a module that has no implementation is built, tested, run
 /// or used as a dependency (`mod.spec.complete`).
 pub const INCOMPLETE_CRATE: Code = Code(128);
+/// A construct the compiler does not support yet. The elaborator owns the code.
+pub const NOT_YET: Code = Code(300);
 
 /// The warnings of this crate (`Wnnnn`), which reject nothing.
 pub const UNUSED_IMPORT: Code = Code::warning(1);
@@ -87,6 +92,7 @@ pub const ALL: &[Code] = &[
     TRAIT_VALUE_FORM,
     HIDDEN_NAMES,
     CONST_MARK,
+    LOCAL_CONSTANT,
     NO_PROVIDER,
     UNUSED_IMPORT,
     INCOMPLETE_MODULE,

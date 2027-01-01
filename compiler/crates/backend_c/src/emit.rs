@@ -8,6 +8,8 @@ struct Emit<'p> {
     depth: usize,
     next: usize,
     borrowed: Vec<bool>,
+    readers: &'p [AtomicBool],
+    stores: &'p AtomicBool,
     locals: Vec<String>,
     loops: Vec<Loop>,
     switches: usize,
@@ -42,7 +44,7 @@ impl<'p> Emit<'p> {
         match i {
             Index::Literal(n) => format!("UINT64_C({n})"),
             Index::Local(id) => self.local(id),
-            Index::Deref(id) => self.place(&Place::local(id).deref()),
+            Index::Deref(id) => self.read(&Place::local(id).deref()),
         }
     }
     fn place(&self, p: &Place) -> String {
@@ -82,6 +84,67 @@ impl<'p> Emit<'p> {
         }
         out
     }
+    /// Internal calls can forward a view as a normal borrow or slice.
+    /// The pointed-to bytes may belong to a different C type even if
+    /// this function contains no cast. Keep place expressions as lvalues
+    /// for addressing, but copy the representation for the access itself.
+    fn indirect(&self, p: &Place) -> bool {
+        if matches!(p.root, Root::Local(id) if self.borrowed[id.0]) {
+            return true;
+        }
+        let mut ty = self.p.root_ty(self.f, p.root);
+        for &proj in &p.path {
+            if matches!(proj, Proj::Deref)
+                || matches!(proj, Proj::Element(_) if matches!(self.p.types[ty.0],Type::Slice(_)))
+            {
+                return true;
+            }
+            ty = self.p.project(ty, proj).expect("verified place");
+        }
+        false
+    }
+
+    fn read(&self, p: &Place) -> String {
+        let place = self.place(p);
+        if self.indirect(p) {
+            let t = self.p.place_ty(self.f, p);
+            if !self.p.zero_sized(t) {
+                self.readers[t.0].store(true, Ordering::Relaxed);
+                return format!("pv_read{}(&({place}))", t.0);
+            }
+        }
+        place
+    }
+
+    fn store(&self, ty: TypeId, dst: &str, src: &str) -> String {
+        self.stores.store(true, Ordering::Relaxed);
+        match self.p.types[ty.0] {
+            Type::U32
+            | Type::Integer {
+                bits: 8 | 16 | 32 | 64,
+                ..
+            }
+            | Type::Char
+            | Type::Bool
+            | Type::Float(_) => {
+                format!("pv_store_scalar({}, &({dst}), {src});", c_type(self.p, ty))
+            }
+            _ => format!("pv_store_bytes(&({dst}), &{src}, sizeof {src});"),
+        }
+    }
+
+    fn write(&mut self, p: &Place, value: &str) {
+        let dst = self.place(p);
+        if self.indirect(p) {
+            let ty = self.p.place_ty(self.f, p);
+            let t = c_type(self.p, ty);
+            // Evaluate the RHS once, including when the regions overlap.
+            let put = self.store(ty, &dst, "pv_value");
+            self.line(format!("{{ {t} pv_value = {value}; {put} }}"));
+        } else {
+            self.line(format!("{dst} = {value};"));
+        }
+    }
     fn operand(&self, o: &Operand) -> String {
         match *o {
             Operand::Read(ref p) => {
@@ -90,12 +153,14 @@ impl<'p> Emit<'p> {
                 {
                     return expression.clone();
                 }
-                self.place(p)
+                self.read(p)
             }
             // A zero-sized type has no C declaration; by the layout rule it
             // has size 0 and alignment 1. `layout_assertions` checks the
             // others against the rule where the C compiler lays them out.
-            Operand::SizeOf(t) | Operand::AlignOf(t) => layout_word(self.p, o, t),
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
+                layout_word(self.p, o, t)
+            }
             Operand::IsPointer(t) => self.p.is_pointer(t).to_string(),
             Operand::Function(id) => c_function(self.p, id),
             Operand::ForeignFn(id) => {
@@ -254,6 +319,7 @@ impl<'p> Emit<'p> {
                 let bits = self.p.pointer_bits();
                 format!("{{ .data = {address}, .len = (uint{bits}_t)({hi} - {lo}) }}")
             }
+            Value::SliceData(p) => format!("((void *)({}).data)", self.place(p)),
             Value::Len(p, bits) => match self.p.types[self.p.place_ty(self.f, p).0] {
                 Type::Array(_, n) => format!("UINT{bits}_C({n})"),
                 Type::Slice(_) => format!("({}).len", self.place(p)),
@@ -390,7 +456,8 @@ impl<'p> Emit<'p> {
                     format!("&({})", self.place(p))
                 }
             }
-            Value::Load(id) => format!("*({})", self.local(*id)),
+            Value::Load(id) => self.read(&Place::local(*id).deref()),
+            Value::PointerAddress(o) => format!("((uintptr_t)({}))", self.operand(o)),
             Value::PointerCast(o, t) => format!("(({})({}))", c_type(self.p, *t), self.operand(o)),
             Value::Slot(size, align) => {
                 format!("pv_slot({}, {})", self.operand(size), self.operand(align))
@@ -417,6 +484,16 @@ impl<'p> Emit<'p> {
             Value::JoinThread(thread) => format!("pv_thread_join({})", self.operand(thread)),
             // Even adding zero to a null pointer is undefined in C. A
             // synthetic run can have many cells with byte stride zero.
+            Value::PointerTag(p, n) => format!(
+                "pv_pointer_tag({}, {}, 0)",
+                self.operand(p),
+                self.operand(n)
+            ),
+            Value::PointerClear(p, n) => format!(
+                "pv_pointer_tag({}, 0, {})",
+                self.operand(p),
+                self.operand(n)
+            ),
             Value::Offset(base, bytes) => {
                 let base = self.operand(base);
                 let bytes = self.operand(bytes);
@@ -460,7 +537,9 @@ impl<'p> Emit<'p> {
                     Operand::Char(_) => Type::Char,
                     Operand::ForeignFn(_) => Type::ForeignFn,
                     Operand::Unit => Type::Unit,
-                    Operand::SizeOf(_) | Operand::AlignOf(_) => self.p.usize_type(),
+                    Operand::SizeOf(_) | Operand::AlignOf(_) | Operand::OffsetOf(_, _) => {
+                        self.p.usize_type()
+                    }
                     _ => unreachable!(),
                 };
                 TypeId(self.p.types.iter().position(|t| *t == ty).unwrap())
@@ -578,7 +657,7 @@ impl<'p> Emit<'p> {
                         self.line(format!(
                             "{} pv_arg{i} = {};",
                             c_type(self.p, t),
-                            self.place(p)
+                            self.read(p)
                         ));
                     }
                 }
@@ -598,10 +677,15 @@ impl<'p> Emit<'p> {
                         c_type(self.p, t),
                         self.operand(o)
                     ));
+                    let put = if self.indirect(p) {
+                        self.store(t, &format!("{dst}.data[pv_i]"), "pv_elem")
+                    } else {
+                        format!("{dst}.data[pv_i] = pv_elem;")
+                    };
                     // This array has storage, so its length is bounded by
                     // the native layout's i32::MAX byte limit.
                     self.line(format!(
-                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {dst}.data[pv_i] = pv_elem;"
+                        "for (uint32_t pv_i = 0; pv_i < UINT32_C({n}); ++pv_i) {put}"
                     ));
                     self.depth -= 1;
                     self.line("}");
@@ -615,7 +699,7 @@ impl<'p> Emit<'p> {
                     } else {
                         self.value(v)
                     };
-                    self.line(format!("{} = {value};", self.place(p)));
+                    self.write(p, &value);
                 }
                 if !copies.is_empty() {
                     self.depth -= 1;
@@ -640,6 +724,15 @@ impl<'p> Emit<'p> {
                         ));
                         (format!("pv_case{tmp}"), self.operand_ty(o))
                     }
+                    Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) if self.indirect(p) => {
+                        let ty = self.p.place_ty(self.f, p);
+                        self.line(format!(
+                            "{} pv_case{tmp} = {};",
+                            c_type(self.p, ty),
+                            self.read(p)
+                        ));
+                        (format!("pv_case{tmp}"), ty)
+                    }
                     Stmt::CasePlace(p, _) | Stmt::CaseMove(p, _) | Stmt::CaseShared(p, _) => {
                         (format!("({})", self.place(p)), self.p.place_ty(self.f, p))
                     }
@@ -655,6 +748,12 @@ impl<'p> Emit<'p> {
                         n.null,
                         1 - n.null
                     ),
+                    None if matches!(s, Stmt::CaseShared(p,_) if self.indirect(p)) => {
+                        // Only read the tag. Borrow the payload in place.
+                        let bits = self.p.tag_bits(id);
+                        self.line(format!("uint{bits}_t pv_tag{tmp}; memcpy(&pv_tag{tmp}, &({source}.tag), sizeof pv_tag{tmp});"));
+                        format!("pv_tag{tmp}")
+                    }
                     None => format!("{source}.tag"),
                 };
                 self.line(format!("switch ({variant}) {{"));
@@ -745,7 +844,7 @@ impl<'p> Emit<'p> {
             Stmt::Store(id, o) => {
                 if !matches!(self.p.types[self.f.locals[id.0].ty.0], Type::Pointer(t) if self.p.zero_sized(t))
                 {
-                    self.line(format!("*({}) = {};", self.local(*id), self.operand(o)))
+                    self.write(&Place::local(*id).deref(), &self.operand(o))
                 }
             }
             Stmt::Free(o) => self.line(format!("free({});", self.operand(o))),
@@ -882,7 +981,9 @@ impl<'p> Emit<'p> {
         let mut condition = self.operand(o);
         let (mut head, mut yes, mut no) = (head, yes, no);
         loop {
-            self.line(format!("{head} ({condition}) {{"));
+            // A folded comparison has parentheses of its own, and clang
+            // rejects `if ((a == b))`.
+            self.line(format!("{head} ({}) {{", unwrapped(&condition)));
             self.depth += 1;
             self.stmt(yes);
             self.depth -= 1;
@@ -922,6 +1023,23 @@ fn last_statement(f: &Function, id: StmtId) -> Option<StmtId> {
         Stmt::Start(_) | Stmt::End(_) => None,
         _ => Some(id),
     }
+}
+
+/// `c` without the pair of parentheses around all of it, if it has one.
+fn unwrapped(c: &str) -> &str {
+    let Some(inner) = c.strip_prefix('(').and_then(|c| c.strip_suffix(')')) else {
+        return c;
+    };
+    let mut depth = 0usize;
+    for b in inner.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return c,
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    inner
 }
 
 /// The C compiler sees that `id` leaves the function on every path. A `switch`
@@ -967,7 +1085,13 @@ pub(super) fn copied_argument<'a>(
     (structure && pointer && !p.zero_sized(ty)).then_some((ty, place))
 }
 
-pub(super) fn function(p: &Program, id: usize, prefix: &str) -> String {
+pub(super) fn function(
+    p: &Program,
+    id: usize,
+    prefix: &str,
+    readers: &[AtomicBool],
+    stores: &AtomicBool,
+) -> String {
     let f = &p.functions[id];
     let mut borrowed = vec![false; f.locals.len()];
     for p in &f.params {
@@ -983,6 +1107,8 @@ pub(super) fn function(p: &Program, id: usize, prefix: &str) -> String {
         depth: 0,
         next: 0,
         borrowed,
+        readers,
+        stores,
         locals: names::locals(p, f),
         loops: Vec::new(),
         switches: 0,
@@ -1087,6 +1213,23 @@ pub(super) fn constant(o: &Operand) -> String {
 /// where the C compiler lays them out.
 pub(crate) fn layout_word(p: &proverb_erase::Program, o: &Operand, t: TypeId) -> String {
     let bits = p.pointer_bits();
+    if let Operand::OffsetOf(_, i) = *o {
+        let Type::Struct(id) = p.types[t.0] else {
+            unreachable!("verified struct offset")
+        };
+        let fields = &p.structs[id].fields;
+        let at = |j| format!("offsetof({}, {})", c_type(p, t), field_name(p, id, j));
+        // C omits empty fields. An empty instance has alignment one and
+        // starts immediately after the last nonempty field.
+        let value = if !p.zero_sized(fields[i].ty) {
+            at(i)
+        } else if let Some(j) = fields[..i].iter().rposition(|f| !p.zero_sized(f.ty)) {
+            format!("{} + sizeof({})", at(j), c_type(p, fields[j].ty))
+        } else {
+            "0".to_string()
+        };
+        return format!("((uint{bits}_t)({value}))");
+    }
     let size = matches!(o, Operand::SizeOf(_));
     if p.zero_sized(t) {
         format!("UINT{bits}_C({})", u8::from(!size))

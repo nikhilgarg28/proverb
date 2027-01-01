@@ -1,0 +1,67 @@
+// The owner can certify a child image from a logical witness. A caller
+// uses that theorem under a different record, one field at a time.
+use foundation::mem::{reinterpret, reinterprets, view_as};
+
+#[attr(Erase)]
+fn certify<A: ?Discard, B: ?Discard>(a: Snap<A>, b: Snap<B>)
+    needs(@(reinterprets<A, B>(a, b)))
+    gives(@(reinterprets<A, B>(a, b)))
+{}
+
+#[repr(transparent)]
+struct Log {
+    n: u32,
+    history: Nat,
+}
+
+#[repr(C)]
+struct Entry {
+    tag: u8,
+    log: Log,
+}
+
+#[repr(C)]
+struct Wire {
+    tag: u8,
+    n: u32,
+}
+
+#[attr(Erase)]
+fn stamp(n: Snap<u32>, log: Snap<Log>)
+    needs(@(n === log.n))
+    gives(@(reinterprets<u32, Log>(n, log)))
+{
+    certify<u32, Log>(n, log);
+}
+
+// No inverse can infer history from the wire value. The caller chooses it.
+fn read(x: Wire, history: Nat) -> (entry: Entry)
+    gives(@(snap!(entry).log.history === history), @(entry.log.n === x.n))
+{
+    let target: Snap<Entry> = Entry { tag: snap!(x).tag, log: Log { n: snap!(x).n, history } };
+    stamp(snap!(x).n, target.log);
+    reinterpret(x, target)
+}
+
+// The shared projection retains the owner's logical history.
+fn project(x: &Entry) -> (wire: &Wire) gives(@(wire.n === x.log.n)) {
+    let y: Snap<Wire> = Wire { tag: snap!(x).tag, n: snap!(x).log.n };
+    certify<Log, u32>(snap!(x).log, y.n);
+    view_as(&x, y)
+}
+
+// Project just the selected element. Keeping the slice at its original
+// type preserves the logical histories of all the other elements.
+fn at(xs: &[Log], i: usize) -> &u32 needs(@(i < xs.len())) {
+    let x = &xs[i];
+    view_as<Log, u32>(&x, snap!(x).n)
+}
+
+fn main() -> u32 {
+    let entry = read(Wire { tag: 3, n: 42 }, 99);
+    let wire = &project(&entry);
+    let h: @(snap!(entry).log.history === 99) = _;
+    let logs = [Log { n: 12, history: 7 }, Log { n: wire.n, history: 9 }];
+    let result = &at(&logs[..], 1);
+    result
+}

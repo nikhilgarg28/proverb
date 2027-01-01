@@ -1,10 +1,8 @@
 exit: 1
-error[P0312]: cannot prove `a + b < pow2(32)`
-  --> app/main.prvb:15:5
+error[P0305]: the paths reaching this point disagree about which values have been moved
+  --> app/main.prvb:45:13
    |
-15 |     redeem(t) + n
-   |     ^^^^^^^^^^^^^ here
-   |
-   = the facts in scope do not imply it; state the step with `by` or as a named fact
-help: Here `a` and `b` are the left and right operands. Pass a proof of this proposition with `by`.
+45 |         let _ = redeem(t);
+   |             ^ here
+help: Move the same values on every path, or replace them before the paths meet.
 

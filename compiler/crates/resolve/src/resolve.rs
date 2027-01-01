@@ -331,6 +331,7 @@ struct R<'w> {
     in_header: bool,
     trusted_c_imports: Vec<u32>,
     foreign_methods: Vec<u32>,
+    derive_impls: Vec<u32>,
     implementation_header: bool,
     public_impls: Vec<Implementation>,
     signature_uses: Vec<SignatureUse>,
@@ -349,6 +350,10 @@ struct R<'w> {
     field_visibility: Vec<(u32, Vis)>,
     in_block: bool,
     local_functions: Vec<u32>,
+    local_constants: Vec<u32>,
+    /// In a constant or a static of a block: how many of `locals` stand
+    /// outside it, and what to call it.
+    constant: Option<(usize, &'static str)>,
     type_namespace: bool,
 }
 
@@ -622,6 +627,7 @@ pub(crate) fn function(w: &World, id: FileId, owner: u32, node: u32) -> FileName
     let nodes = node.index()..node.end_index();
     names.uses.edit().retain(|u| nodes.contains(&u.at));
     names.local_functions.retain(|at| nodes.contains(at));
+    names.local_constants.retain(|at| nodes.contains(at));
     names
         .owned_assumptions
         .retain(|a| nodes.contains(&a.expression));
@@ -657,14 +663,17 @@ impl<'w> R<'w> {
         self.report_missing();
         self.uses.sort_by_key(|u| u.at);
         self.local_functions.sort_unstable();
+        self.local_constants.sort_unstable();
         FileNames {
             local_functions: self.local_functions,
+            local_constants: self.local_constants,
             owned_assumptions: self.owned_assumptions,
             trusted_c_imports: self.trusted_c_imports,
             block_traits: self.block_traits,
             signature_uses: self.signature_uses,
             public_impls: self.public_impls,
             foreign_methods: self.foreign_methods,
+            derive_impls: self.derive_impls,
             uses: self.uses.into(),
             diags: self.diags,
             glob_names: self.glob_names,
@@ -711,6 +720,7 @@ impl<'w> R<'w> {
             in_header: false,
             trusted_c_imports: Vec::new(),
             foreign_methods: Vec::new(),
+            derive_impls: Vec::new(),
             implementation_header: false,
             public_impls: Vec::new(),
             signature_uses: Vec::new(),
@@ -724,6 +734,8 @@ impl<'w> R<'w> {
             field_visibility: Vec::new(),
             in_block: false,
             local_functions: Vec::new(),
+            local_constants: Vec::new(),
+            constant: None,
             type_namespace: false,
         }
     }
@@ -789,7 +801,7 @@ impl<'w> R<'w> {
             self.type_namespace = save.3;
             let logical = match self.canonical(def) {
                 Def::Builtin(i) => {
-                    ["Nat", "Int", "Prop", "Set", "Seq", "Snap"].contains(&BUILTIN[i as usize].0)
+                    ["Nat", "Int", "Prop", "Set", "Snap"].contains(&BUILTIN[i as usize].0)
                 }
                 Def::Planned(i) => ["Lifetime", "AllocId", "Addr", "Asset", "Bool"]
                     .contains(&PLANNED[i as usize].0),
@@ -1134,6 +1146,12 @@ impl<'w> R<'w> {
         }
     }
 
+    /// The constant or static that a name declared in a block stands for.
+    fn local_item(&self, l: &Local) -> Option<ItemId> {
+        let nested = l.kind == LocalKind::Nested;
+        nested.then(|| self.w.local_items.get(&(self.id, l.decl)).copied())?
+    }
+
     fn lexical_lookup(&self, name: &str, ty: bool) -> Lookup {
         let local = |slice: &[(&str, Local)]| {
             slice
@@ -1142,7 +1160,7 @@ impl<'w> R<'w> {
                 .find(|(n, l)| {
                     *n == name && (l.type_namespace == ty || l.kind == LocalKind::Hidden)
                 })
-                .map(|(_, l)| Def::Local(*l))
+                .map(|(_, l)| self.local_item(l).map_or(Def::Local(*l), Def::Item))
         };
         let mut end = self.locals.len();
         for block in self.blocks.iter().rev() {
@@ -1668,6 +1686,7 @@ impl<'w> R<'w> {
         self.select_name(name, lookup)
     }
 
+    #[inline]
     fn select_name(&mut self, name: Node<'w>, lookup: Lookup) -> Option<Def> {
         match lookup {
             Lookup::Missing => None,
@@ -1687,14 +1706,86 @@ impl<'w> R<'w> {
         }
     }
 
+    /// Whether a name that a constant or a static in a block uses is one that
+    /// the function around it binds, which is an error (`const.local`).
+    fn outside_constant(&mut self, name: Node<'w>, l: Local) -> bool {
+        let Some((outside, what)) = self.constant else {
+            return false;
+        };
+        if l.kind == LocalKind::Nested || !self.locals[..outside].iter().any(|(_, m)| *m == l) {
+            return false;
+        }
+        let text = self.text(name);
+        let noun = l.kind.noun();
+        let message = match l.kind {
+            LocalKind::Generic => match self.container_of(l) {
+                Some(around) => format!(
+                    "a {what} in a function cannot use the {noun} `{text}` of the {around} around it"
+                ),
+                None => format!("a {what} in a function cannot use its {noun} `{text}`"),
+            },
+            LocalKind::SelfValue => format!("a {what} cannot use `self`"),
+            _ => format!("a {what} cannot use the {noun} `{text}`"),
+        };
+        let decl = self.f.parsed.tree.node(l.decl).span();
+        let error = Diagnostic::new(
+            codes::LOCAL_CONSTANT,
+            message,
+            name.span(),
+            "the value of this can differ from call to call",
+        )
+        .also(decl, "declared here")
+        .note(format!("a {what} has one value, the same at every call"));
+        self.error(match l.kind {
+            LocalKind::Generic => error,
+            _ => error.help("use `let` for a value that a call works out"),
+        });
+        true
+    }
+
+    /// The trait or `impl` around, as messages say it, if a local is a
+    /// parameter of that and not of the function.
+    fn container_of(&self, l: Local) -> Option<&'static str> {
+        let container = self.container?;
+        let generics = container.child(Kind::Generics)?;
+        let its = (generics.index()..generics.end_index()).contains(&l.decl);
+        its.then_some(match container.kind() {
+            Kind::TraitItem => "trait",
+            _ => "`impl`",
+        })
+    }
+
+    /// `Self` in a constant or a static of a block, where it depends on the
+    /// parameters of the trait or `impl` around (`const.local`).
+    fn self_of_constant(&mut self, name: Node<'w>) -> Option<Def> {
+        let (_, what) = self.constant?;
+        let container = self.container?;
+        let label = if container.kind() == Kind::TraitItem {
+            "each type that has the trait"
+        } else if container.child(Kind::Generics).is_some() {
+            "a type with the generic parameters of the `impl`"
+        } else {
+            return None;
+        };
+        self.error(
+            Diagnostic::new(
+                codes::LOCAL_CONSTANT,
+                format!("a {what} in a function cannot use this `Self`"),
+                name.span(),
+                label,
+            )
+            .note(format!("a {what} has one value, the same at every call")),
+        );
+        Some(Def::Unresolved)
+    }
+
     /// Outside the locals: imports, the module, built-in and standard names.
-    fn lookup_outer(&mut self, name: Node<'w>) -> Option<Def> {
+    fn lookup_outer(&mut self, name: Node<'w>, text: &str) -> Option<Def> {
         if self.organized
             && let Some(def) = self.indexed_name(self.f.module, name)
         {
             return Some(def);
         }
-        let text = self.text(name);
         if let Some(i) = self
             .imports
             .iter()
@@ -1750,9 +1841,14 @@ impl<'w> R<'w> {
                 );
                 return Def::Unresolved;
             }
-            return Def::SelfType;
+            return self.self_of_constant(name).unwrap_or(Def::SelfType);
         }
         let lexical = self.lexical_lookup(text, self.type_namespace);
+        if let Lookup::Found(Def::Local(l)) = lexical
+            && self.outside_constant(name, l)
+        {
+            return Def::Unresolved;
+        }
         if let Some(def) = self.select_name(name, lexical) {
             return def;
         }
@@ -1768,7 +1864,7 @@ impl<'w> R<'w> {
             );
             return Def::Unresolved;
         }
-        if let Some(def) = self.lookup_outer(name) {
+        if let Some(def) = self.lookup_outer(name, text) {
             return def;
         }
         // a name whose own import failed: the import's error stands for it
@@ -2174,20 +2270,36 @@ impl<'w> R<'w> {
             self.used(*name, def);
         }
         if let Def::Module(m) = def {
-            let last = *names.last().expect("a path has a name");
-            self.error(
-                Diagnostic::new(
-                    codes::NOT_A_VALUE,
-                    format!("`{}` is a module", self.text(last)),
-                    last.span(),
-                    "a module, where a value or a type is needed",
-                )
-                .help(format!(
-                    "name something the module declares: `{}::Name`",
-                    self.text(last)
-                ))
-                .note(format!("it is the module `{}`", self.w.module(m).shown())),
-            );
+            self.module_as_value(*names.last().expect("a path has a name"), m);
+        }
+        def
+    }
+
+    #[cold]
+    fn module_as_value(&mut self, last: Node<'w>, m: ModuleId) {
+        self.error(
+            Diagnostic::new(
+                codes::NOT_A_VALUE,
+                format!("`{}` is a module", self.text(last)),
+                last.span(),
+                "a module, where a value or a type is needed",
+            )
+            .help(format!(
+                "name something the module declares: `{}::Name`",
+                self.text(last)
+            ))
+            .note(format!("it is the module `{}`", self.w.module(m).shown())),
+        );
+    }
+
+    // A bare name has no qualifier to look up in a different namespace.
+    // Keep that common case out of the multi-segment path walk.
+    fn bare_name(&mut self, name: Node<'w>) -> Def {
+        let def = self.lookup(name);
+        self.used(name, def);
+        self.check_exposed(name, def);
+        if let Def::Module(m) = def {
+            self.module_as_value(name, m);
         }
         def
     }
@@ -3199,16 +3311,18 @@ impl<'w> R<'w> {
                 }
             }
             Kind::ConstItem | Kind::StaticItem => {
-                // the type is the signature; the value is not
-                let mut past_eq = false;
+                let around = self.constant;
+                if site == DeclarationSite::Block {
+                    self.local_constant(n);
+                }
                 for c in n.children() {
+                    // the type is the signature; the value is not
                     if c.kind() == Kind::Eq {
-                        past_eq = true;
                         self.signature = None;
                     }
-                    let _ = past_eq;
                     self.walk(c);
                 }
+                self.constant = around;
             }
             _ => {
                 for c in n.children() {
@@ -3228,6 +3342,28 @@ impl<'w> R<'w> {
             self.container,
         ) = outer;
         self.member_visibility = inherited;
+    }
+
+    /// Enter a constant or a static of a block, which has one value for the
+    /// whole program (`const.local`).
+    fn local_constant(&mut self, n: Node<'w>) {
+        self.local_constants.push(n.index());
+        let what = match n.kind() {
+            Kind::StaticItem => "static",
+            _ => "constant",
+        };
+        self.constant = Some((self.locals.len(), what));
+        if let Some(mark) = n.child(Kind::Mut) {
+            self.error(
+                Diagnostic::new(
+                    codes::LOCAL_CONSTANT,
+                    "a function cannot declare a `static mut`",
+                    mark.span(),
+                    "a value that can change",
+                )
+                .help("declare it in the module, outside the function"),
+            );
+        }
     }
 
     fn function(&mut self, n: Node<'w>, site: DeclarationSite) {
@@ -3430,6 +3566,14 @@ impl<'w> R<'w> {
                                 format!("the field `{called}` of `{name}`"),
                             )
                         });
+                        // The proof and its test see the same preceding fields.
+                        for test in field
+                            .children()
+                            .filter(|a| a.kind() == Kind::Attr)
+                            .filter_map(|a| a.child(Kind::FieldCheck))
+                        {
+                            self.children(test);
+                        }
                         self.children(field);
                         if let Some(field_name) = field_name {
                             self.bind_group(from, field_name, LocalKind::Field);
@@ -3491,7 +3635,7 @@ impl<'w> R<'w> {
             && let Some(name) = segment.only_child()
             && is_name(name.kind())
         {
-            return self.path(&[name], false);
+            return self.bare_name(name);
         }
         let mut segments = n
             .children()
@@ -3499,9 +3643,16 @@ impl<'w> R<'w> {
             .filter_map(|seg| seg.children().find(|c| is_name(c.kind())));
         let first = segments.next();
         let def = if let Some(second) = segments.next() {
-            let mut names = vec![first.expect("a second segment has a first"), second];
-            names.extend(segments);
-            self.path(&names, absolute_path(n))
+            let first = first.expect("a second segment has a first");
+            let absolute = absolute_path(n);
+            match segments.next() {
+                None => self.path(&[first, second], absolute),
+                Some(third) => {
+                    let mut names = vec![first, second, third];
+                    names.extend(segments);
+                    self.path(&names, absolute)
+                }
+            }
         } else {
             // resolved without a heap allocation
             self.path(first.as_slice(), absolute_path(n))
@@ -3778,6 +3929,9 @@ impl<'w> R<'w> {
         let mut types: Vec<(Node<'w>, Def)> = Vec::new();
         for c in n.children() {
             match c.kind() {
+                Kind::Ident if implements && !self.in_block && self.text(c) == "derive" => {
+                    self.derive_impls.push(n.index());
+                }
                 Kind::PathType if implements => {
                     self.type_namespace = true;
                     let def = self.path_type(c);
@@ -4227,6 +4381,28 @@ impl<'w> R<'w> {
                     }
                 }
             }
+            Kind::AsmExpr => {
+                // The names in the braces are registers and instructions,
+                // which are not resolved yet. The inputs are ordinary code.
+                self.error(
+                    Diagnostic::new(
+                        codes::NOT_YET,
+                        "`asm` blocks are not supported yet",
+                        n.children().next().map_or(n.span(), |asm| asm.span()),
+                        "the compiler reads this block and cannot compile it yet",
+                    )
+                    .note("only its syntax has been checked"),
+                );
+                for input in n
+                    .child(Kind::AsmInputs)
+                    .into_iter()
+                    .flat_map(|l| l.children())
+                {
+                    for value in input.children().filter(|c| !c.is_token()) {
+                        self.walk(value);
+                    }
+                }
+            }
             Kind::StructExpr => {
                 for c in n.children() {
                     if c.kind() == Kind::PathExpr {
@@ -4379,6 +4555,19 @@ impl<'w> R<'w> {
                             // Capture names refer to the environment before parameters bind.
                             for entry in c.children().filter(|e| e.kind() == Kind::Capture) {
                                 self.captured(entry);
+                            }
+                        }
+                        // what the method calls its own (`fn.closure.generics`)
+                        Kind::Generics => {
+                            self.no_defaults(c, "each call says what it stands for");
+                            self.generics(c);
+                            // Without a bound, a name of a value of the logic.
+                            let unbound = c.children().filter(|p| p.child(Kind::Bounds).is_none());
+                            for name in unbound.filter_map(|p| p.child(Kind::Ident)) {
+                                let mut locals = self.locals[scope..].iter_mut();
+                                if let Some((_, l)) = locals.find(|(_, l)| l.decl == name.index()) {
+                                    l.type_namespace = false;
+                                }
                             }
                         }
                         Kind::Params => self.params(c, LocalKind::Param),

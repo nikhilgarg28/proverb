@@ -21,7 +21,7 @@ impl ScopeMut for Depth {
 }
 
 fn visit(d: &mut Depth) -> u32 {
-    using d as was { was }
+    using *d as was { was }
 }
 
 fn main() {}

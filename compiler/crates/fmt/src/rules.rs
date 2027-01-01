@@ -338,8 +338,9 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (p == Bang && !matches!(k, NeverType))
         || (p == Amp && matches!(k, RefType | RefPat | SelfParam | RefExpr | Capture))
         || (p == At && k == ProofType)
-        || (p == Minus && matches!(k, Lit | LitPat | GenericArgs | GenericParam))
+        || (p == Minus && matches!(k, Lit | LitPat | GenericArgs | GenericParam | Variant))
         || k == PrefixExpr
+        || (p == Star && matches!(k, DerefExpr | Capture))
         || (k == Bound && p == Question)
     {
         return Tight;

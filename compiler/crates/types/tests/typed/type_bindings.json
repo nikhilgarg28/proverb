@@ -31,7 +31,7 @@
   ],
   "file": 87,
   "module": "type_bindings",
-  "node": 222,
+  "node": 220,
   "tys": [
     {
       "param": "I"
@@ -137,7 +137,7 @@
   ],
   "file": 87,
   "module": "type_bindings",
-  "node": 239,
+  "node": 237,
   "tys": [],
   "terms": [],
   "kind": {
@@ -152,10 +152,10 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#448651477ff594b559e09672f587ac15abbb5a197b65f71a72ab40b87a9450c7",
+    "type_bindings::impl#f64c0779e2d4ae9c8ecf97d0cadbffcad3fb16a1fba9e9d835ed42a409a2cae8",
     "type_bindings::Source",
     "type_bindings::Words",
-    "type_bindings::impl#448651477ff594b559e09672f587ac15abbb5a197b65f71a72ab40b87a9450c7::get"
+    "type_bindings::impl#f64c0779e2d4ae9c8ecf97d0cadbffcad3fb16a1fba9e9d835ed42a409a2cae8::get"
   ],
   "file": 87,
   "module": "type_bindings",
@@ -199,11 +199,11 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#8f538e559d1acf32d53e49de4d3f228343b13a70db817cb1221d6d6c763c2a0e",
+    "type_bindings::impl#58aeac9d3e309d00505935b6887040094e5a943f15167f3d60c5791890caf4d1",
     "type_bindings::Wide",
     "type_bindings::Words",
     "type_bindings::Source",
-    "type_bindings::impl#448651477ff594b559e09672f587ac15abbb5a197b65f71a72ab40b87a9450c7"
+    "type_bindings::impl#f64c0779e2d4ae9c8ecf97d0cadbffcad3fb16a1fba9e9d835ed42a409a2cae8"
   ],
   "file": 87,
   "module": "type_bindings",
@@ -246,14 +246,14 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#4429ed472e345ef5ac5d2194c5e2cfb4f02dc8de4253bab462c3f160ea32229c",
+    "type_bindings::impl#902588b61c59384213400ab7b03e644c7c58f3dc5f35f283b605480219a02fdc",
     "type_bindings::Source",
     "type_bindings::Pack",
     "type_bindings::Wrap"
   ],
   "file": 87,
   "module": "type_bindings",
-  "node": 245,
+  "node": 243,
   "tys": [
     {
       "int": "u32"
@@ -377,7 +377,7 @@
 {
   "path": 0,
   "paths": [
-    "type_bindings::impl#448651477ff594b559e09672f587ac15abbb5a197b65f71a72ab40b87a9450c7::get",
+    "type_bindings::impl#f64c0779e2d4ae9c8ecf97d0cadbffcad3fb16a1fba9e9d835ed42a409a2cae8::get",
     "type_bindings::Words"
   ],
   "file": 87,
@@ -651,7 +651,7 @@
     "type_bindings::ok",
     "type_bindings::Words",
     "type_bindings::duplicate",
-    "type_bindings::impl#448651477ff594b559e09672f587ac15abbb5a197b65f71a72ab40b87a9450c7"
+    "type_bindings::impl#f64c0779e2d4ae9c8ecf97d0cadbffcad3fb16a1fba9e9d835ed42a409a2cae8"
   ],
   "file": 87,
   "module": "type_bindings",
@@ -739,7 +739,7 @@
                     "borrow": {
                       "mode": "shr",
                       "place": {
-                        "node": 217,
+                        "node": 215,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
@@ -764,7 +764,7 @@
   ],
   "file": 87,
   "module": "type_bindings",
-  "node": 283,
+  "node": 281,
   "tys": [
     {
       "tuple": []
@@ -788,7 +788,7 @@
       },
       "locals": [],
       "body": {
-        "node": 289,
+        "node": 287,
         "ty": 0,
         "stmts": [],
         "tail": null

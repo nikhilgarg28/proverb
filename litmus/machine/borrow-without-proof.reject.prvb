@@ -18,8 +18,8 @@ impl<T: ?Discard> State<HeapStake, Loc> for Value<T> {
 }
 
 fn read<a: Loc>(p: Ptr<u32>, c: &Claim<Heap, Loc, Value<u32>, a>, now: Snap<u32>) -> u32 {
-    let e = &borrow<u32, HeapStake, Heap, Loc, Value<u32>, a>(p, &c, now); //~ error[P0312]: no fact
-    e
+    let e = &*borrow<u32, HeapStake, Heap, Loc, Value<u32>, a>(p, c, now); //~ error[P0312]: no fact
+    *e
 }
 
 fn main() -> u32 { 0 }

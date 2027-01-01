@@ -1,0 +1,115 @@
+error[P0132]: a constant in a function cannot use the generic parameter `T` of the `impl` around it
+ --> app/main.prvb:8:27
+  |
+5 | impl<T> Holder<T> {
+  |      - declared here
+...
+8 |         const BAD: Holder<T> = 0;
+  |                           ^ the value of this can differ from call to call
+  |
+  = a constant has one value, the same at every call
+
+error[P0132]: a static in a function cannot use this `Self`
+ --> app/main.prvb:9:23
+  |
+9 |         static WHOLE: Self = 0;
+  |                       ^^^^ a type with the generic parameters of the `impl`
+  |
+  = a static has one value, the same at every call
+
+error[P0132]: a constant in a function cannot use this `Self`
+  --> app/main.prvb:24:20
+   |
+24 |         const BAD: Self = 0;
+   |                    ^^^^ each type that has the trait
+   |
+   = a constant has one value, the same at every call
+
+error[P0132]: a constant cannot use the parameter `n`
+  --> app/main.prvb:33:28
+   |
+29 | fn values<T, const N: usize>(n: u32) -> u32 {
+   |                              - declared here
+...
+33 |     const PARAMETER: u32 = n;
+   |                            ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+help: use `let` for a value that a call works out
+
+error[P0132]: a constant cannot use the local `m`
+  --> app/main.prvb:34:27
+   |
+30 |     let m = LATER;
+   |         - declared here
+...
+34 |     const VARIABLE: u32 = m;
+   |                           ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+help: use `let` for a value that a call works out
+
+error[P0132]: a constant in a function cannot use its generic parameter `T`
+  --> app/main.prvb:35:21
+   |
+29 | fn values<T, const N: usize>(n: u32) -> u32 {
+   |           - declared here
+...
+35 |     const GENERIC: [T; N] = 0;
+   |                     ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+
+error[P0132]: a constant in a function cannot use its generic parameter `N`
+  --> app/main.prvb:35:24
+   |
+29 | fn values<T, const N: usize>(n: u32) -> u32 {
+   |                    - declared here
+...
+35 |     const GENERIC: [T; N] = 0;
+   |                        ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+
+error[P0132]: a function cannot declare a `static mut`
+  --> app/main.prvb:36:12
+   |
+36 |     static mut CHANGES: u32 = 0;
+   |            ^^^ a value that can change
+help: declare it in the module, outside the function
+
+error[P0132]: a constant in a function cannot use its generic parameter `U`
+  --> app/main.prvb:40:21
+   |
+39 |     fn inner<U>(u: U) -> u32 {
+   |              - declared here
+40 |         const DEEP: U = u;
+   |                     ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+
+error[P0132]: a constant cannot use the parameter `u`
+  --> app/main.prvb:40:25
+   |
+39 |     fn inner<U>(u: U) -> u32 {
+   |                 - declared here
+40 |         const DEEP: U = u;
+   |                         ^ the value of this can differ from call to call
+   |
+   = a constant has one value, the same at every call
+help: use `let` for a value that a call works out
+
+error[P0101]: `TWICE` is declared twice
+  --> app/main.prvb:49:15
+   |
+48 |         const TWICE: u32 = 1;
+   |               ----- the first
+49 |         const TWICE: u32 = 2;
+   |               ^^^^^ a second declaration in this namespace
+
+error[P0100]: nothing named `OTHER` is in scope
+  --> app/main.prvb:54:25
+   |
+54 | fn elsewhere() -> u32 { OTHER }
+   |                         ^^^^^ not found
+
