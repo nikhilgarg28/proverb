@@ -318,6 +318,7 @@ fn random_aggregate_layouts() {
                             foreign: false,
                             merged: false,
                             order: None,
+                            closed: vec![],
                         });
                         p.types.push(Type::Struct(p.structs.len()));
                         p.structs.push(Struct {
@@ -397,6 +398,7 @@ fn random_aggregate_layouts() {
                             model: None,
                             phantom: false,
                             derived_drop: false,
+                            closed: vec![],
                         });
                         let e = p.enums.len();
                         // The integers of 8 to 64 bits are the first types.
