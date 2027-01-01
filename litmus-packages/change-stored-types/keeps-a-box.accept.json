@@ -1,8 +1,7 @@
 {
   "question": "Does a `Vec` of structs that own a block change to another struct that owns the same block?",
   "spec": [
-    "corp.convert.values",
-    "mach.value.fits"
+    "corp.convert.values"
   ],
   "rfc": "0247",
   "issue": "issues/change-cells-for-any-corp.md",

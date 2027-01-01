@@ -46,9 +46,13 @@ part of `v` that may not be lost is a part of `w`, and nothing is made that `v`
 did not hold.
 
 r[mach.value.fits]
-`size_of<T>()` and `align_of<T>()` also give `layout_fits<T>()`. A program that
-is built with a call of either at a type over the size limit is refused, also
-where the result is not used.
+A call of `size_of<T>()` or `align_of<T>()` also gives `layout_fits<T>()`.
+Carrying out such a call is an error for every `T` at which `layout_fits` does
+not hold, whatever part of `T` is at fault: also the element of an empty array,
+and a variant that has no values. That holds for a call in the built program,
+also where its result is not used, and for a call that the compiler evaluates
+for a constant. The fact comes from a call that is carried out. The term
+`size_of<T>()` in logic does not give it.
 
 ## `Heap`
 

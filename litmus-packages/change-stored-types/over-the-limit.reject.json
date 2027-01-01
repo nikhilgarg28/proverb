@@ -1,5 +1,5 @@
 {
-  "question": "May a run claim values for cells of a type too large to have a layout?",
+  "question": "May a run of empty cells change to a type too large to have a layout?",
   "spec": [
     "corp.convert",
     "corp.convert.values"
@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use foundation::corp::{Corp, Holding, convert_at};\nuse foundation::logical::{List, Nat};\nuse foundation::mem::Loc;\nuse foundation::option::Option;\nuse foundation::perm::Charter;\n\n#[repr(C)]\nstruct Big { a: [u8; 9223372036854775807], b: u32 }\n\n// In a proof `Big` has the size of `()`, and no value has `1 === 2`.\n#[attr(Erase)]\nfn absurd<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(\n    h: Holding<S, K, x>,\n    a: Loc,\n    v: Snap<()>,\n) -> (y: S, h2: Holding<S, K, y>) {\n    let (new, done, y, yt, h2) = convert_at<(), Big, S, K, x>(\n        h,\n        a,\n        List::Cons(Option::Some(v), List::Nil),\n        |l: Snap<()>| |r: Snap<Big>| 1 === 2,\n        |new: List<Option<Snap<Big>>>| x,\n    );\n    (y, h2)\n}\n"
+    "app/main.prvb": "use foundation::corp::{Corp, Holding, convert_at, relabels};\nuse foundation::logical::{List, Nat};\nuse foundation::mem::Loc;\nuse foundation::option::Option;\nuse foundation::perm::Charter;\n\n#[repr(C)]\nstruct Big { a: [u8; 9223372036854775807], b: u32 }\n\nlogic fn empty<T: ?Discard + ?Send>() -> List<Option<Snap<T>>> {\n    List::Cons(Option::None, List::Nil)\n}\n\n// In a proof `Big` has the size and alignment of `()`, and the books agree.\n#[attr(Erase)]\nfn grow<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(h: Holding<S, K, x>, a: Loc)\n    -> (y: S, h2: Holding<S, K, y>)\n    needs(\n        books: @(\n            forall |new: List<Option<Snap<Big>>>| relabels<K, (), Big>(x, a, empty<()>(), new, x)\n        ),\n    )\n{\n    let (new, done, y, yt, h2) = convert_at<(), Big, S, K, x>(\n        h,\n        a,\n        empty<()>(),\n        |l: Snap<()>| |r: Snap<Big>| true,\n        |new: List<Option<Snap<Big>>>| x,\n    ) # (_, _, _, _, _, |new: List<Option<Snap<Big>>>| |_ok| books(new));\n    (y, h2)\n}\n"
   },
   "error": {
     "code": "P0312",

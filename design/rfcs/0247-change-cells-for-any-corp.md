@@ -1,6 +1,6 @@
 # RFC 0247: Change the type of stored values for any `Corp`
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/change-cells-for-any-corp.md
 - **Supersedes:** none
 
@@ -23,7 +23,7 @@ this RFC authorizes the rules of
 [chapter 247](../../spec/247-proposed-change-stored-types.md) and their
 build. Nothing of it is in the compiler. The part that was uncertain, the
 proof for a whole run of `Heap` cells, was tried against std and passes the
-compiler ([what was tried](#what-was-tried)).
+compiler (a premise and some parts are left; [what was tried](#what-was-tried)).
 
 ## Motivation
 
@@ -98,9 +98,14 @@ has, and would prove false.
 
 For a type without parameters `_` proves that it fits. Generic code gets the
 fact from `size_of<T>()` and `align_of<T>()`, which gain
-`gives(@(layout_fits<T>()))`. Both are run-time functions, so the compiler lays
-out `T` where it builds the call, and refuses a type over the limit. The result
-is a constant, and an unused one costs nothing.
+`gives(@(layout_fits<T>()))`. The compiler has to know `T`'s layout to carry
+out such a call, in the program or for a constant, and it refuses every `T`
+that does not fit. The result is a constant, and an unused one costs nothing.
+This is new trust: as for `reinterpret`, the guarantee is about built programs,
+and `proverb check` alone accepts a function that calls `size_of<Big>()` and
+concludes something false from it. A build that calls `size_of<Big>()` and
+ignores the result is refused today (P0901). The other cases that the rule
+names, such as `[Big; 0]` and constants, have to be tested when it is built.
 
 `related` and `relabels` are ordinary logic functions, whose bodies are part of
 what is trusted:
@@ -266,7 +271,7 @@ them today (`replace_cell_ok`). Nothing was tried in Lean.
 |---|---|
 | `corp.convert` | `litmus-packages/change-stored-types/own-corp.accept.json`, `litmus-packages/change-stored-types/own-corp-books.reject.json` |
 | `corp.convert.values` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/keeps-a-box.accept.json`, `litmus-packages/change-stored-types/wrong-map.reject.json`, `litmus-packages/change-stored-types/over-the-limit.reject.json`, `litmus-packages/change-stored-types/loses-a-box.reject.json` |
-| `mach.value.fits` | `litmus-packages/change-stored-types/keeps-a-box.accept.json`, `litmus-packages/change-stored-types/size-of-over-the-limit.reject.json` |
+| `mach.value.fits` | `litmus-packages/change-stored-types/generic-fits.accept.json`, `litmus-packages/change-stored-types/size-of-over-the-limit.reject.json`, `litmus-packages/change-stored-types/size-of-empty-array.reject.json`, `litmus-packages/change-stored-types/size-of-in-a-constant.reject.json` |
 | `heap.convert` | `litmus-packages/change-stored-types/own-container.accept.json`, `litmus-packages/change-stored-types/shared-cells.reject.json` |
 | `reprchange.inner` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/empty-vec-size.reject.json`, `litmus-packages/change-stored-types/other-alignment.reject.json` |
 
