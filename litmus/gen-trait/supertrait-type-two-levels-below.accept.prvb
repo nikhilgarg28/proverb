@@ -30,7 +30,7 @@ fn found<S: Best>(k: &<S as Store>::Key)
     needs(h: @(S::owns(k)), e: @(S::best() === k))
     gives(@(S::owns(S::best())))
 {
-    S::is_best(k, e, h);
+    S::is_best(*k, e, h);
 }
 
 fn main() {}

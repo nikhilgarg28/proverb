@@ -1,0 +1,35 @@
+use foundation::mem::{map_slice, slice_image, view_as, USIZE_MAX};
+use foundation::logical::{length, snapshots, trans, congr};
+
+#[repr(transparent)]
+struct Log {
+    n: u32,
+    history: Nat,
+}
+
+fn values(xs: &[Log]) -> (ys: &[u32]) gives(@(xs.len() === ys.len())) {
+    let x = snap!(xs);
+    let bound: @(length(snapshots(x)) <= USIZE_MAX) = _;
+    let f: Snap<Log> -> Snap<u32> = |v: Snap<Log>| v.n;
+    let y = map_slice<Log, u32>(x, f, bound);
+    slice_image<Log, u32>(x, f, y, bound);
+    let r = &view_as<[Log], [u32]>(&xs, y);
+    let hit: @(snap!(r) === y) = _;
+    let size: @(length(snapshots(y)) === length(snapshots(x))) = _;
+    let same = trans(congr(hit, |z: Snap<[u32]>| length(snapshots(z))), size);
+    r
+}
+
+fn main() -> u32 {
+    let logs = [Log { n: 7, history: 3 }, Log { n: 42, history: 99 }];
+    let empty = &values(&logs[0..0]);
+    if empty.len() != 0 {
+        return 2;
+    }
+    let v = &values(&logs[..]);
+    if v.len() != 2 {
+        return 1;
+    }
+    let _keep: @(snap!(logs)[1].history === 99) = _;
+    v[1]
+}

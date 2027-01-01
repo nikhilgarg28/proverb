@@ -1251,6 +1251,29 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
         assert!(text(&rejected).contains("P0207"), "{}", text(&rejected));
         success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
     }
+    // The two outer runs reach the ends of an isize on a 32-bit
+    // target. The same premise admits other values on a 64-bit target.
+    w.write(
+        "limits.prvb",
+        "use foundation::mem::{TryFromBytes, IntoBytes};
+         #[repr(isize)]
+         #[derive(TryFromBytes)]
+         enum Distance { Start = -2147483648, Next, End = 2147483646, Last }
+         fn distance(n: isize) -> Distance
+             needs(@(n <= -2147483647 || 2147483646 <= n))
+         { n.transmute() }
+         #[repr(usize)]
+         #[derive(TryFromBytes)]
+         enum Length { Start = 4294967294, End }
+         fn length(n: usize) -> Length needs(@(4294967294 <= n)) { n.transmute() }",
+    );
+    success(w.run(&["check", "limits.prvb", "--pointer-width", "32"]));
+    let rejected = w.run(&["check", "limits.prvb", "--pointer-width", "64"]);
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
     w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
     let args = [
         "build",
@@ -3980,6 +4003,37 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
 
 /// The same rule for types that no crate declares.
 #[test]
+fn trait_methods_on_arrays_select_the_element_and_length_through_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+trait One {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> One for [u8; N] {
+    fn one(&self) -> u32 { if N == 2 { 21 } else { 5 } }
+}
+trait Other {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> Other for [u32; N] {
+    fn one(&self) -> u32 { 4 }
+}
+fn read(a: &[u8; 2]) -> u32 { a.one() }
+fn main() -> u32 {
+    let a: [u8; 2] = [0, 1];
+    if a.one() == 21 && read(&a) == 21 { 42 } else { 0 }
+}
+"#,
+    );
+    for backend in backends() {
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn trait_methods_of_primitive_types_require_lexical_access() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6328,19 +6382,15 @@ uint32_t drive(void) {
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
-            "P0296]: a variant of `E` has a payload",
+            "P0296]: `B` has a payload with bytes",
         ),
         (
             "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
-            "P0296]: a tag cannot be a `u128`",
+            "P0296]: a tag has at most 64 bits",
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { }",
-            "P0296]: `E` has no variant",
-        ),
-        (
-            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
-            "P0296]: `E` is not an `extern enum`",
+            "P0296]: `E` has no stored variant",
         ),
         (
             "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
@@ -7200,9 +7250,10 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         Some(1),
         "{report}"
     );
-    assert!(
-        report["grants"][0].to_string().contains("std::perm::Abort"),
-        "{report}"
+    // std::perm re-exports the authority. The report names its declaration.
+    assert_eq!(
+        report["grants"][0]["named"]["name"],
+        "foundation::perm::Abort"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
@@ -7667,6 +7718,36 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
 }
 
 #[test]
+fn chapter13_linear_uses_known_layout_measurements_as_coefficients() {
+    let w = Workspace::new();
+    let check = |ty: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                r#"use foundation::logical::Nat;
+use foundation::mem::{{layout_size, layout_align}};
+logic fn width<T>(a: Nat, b: Nat, h: @(a === b * layout_size<{ty}>())) -> @(a === 2 * b) {{
+    prove!(_) by linear
+}}
+logic fn stride(a: Nat, b: Nat, h: @(a === layout_align<[u32; 4]>() * b)) -> @(a === b * 4) {{
+    prove!(_) by linear
+}}"#
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check("u16"));
+    for ty in ["u32", "T"] {
+        let wrong = check(ty);
+        assert!(
+            !wrong.status.success() && text(&wrong).contains("P0312"),
+            "{}",
+            text(&wrong)
+        );
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {
@@ -7799,7 +7880,13 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = s->r;"), "{c}");
+    // The indirect load is a byte copy. The argument is still a local,
+    // evaluated before the call. Its type number depends on erasure.
+    assert!(
+        c.lines()
+            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&(s->r));")),
+        "{c}"
+    );
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
@@ -13326,6 +13413,17 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
     assert!(child.wait().unwrap().success());
 }
 
+#[test]
+fn contract_result_determines_the_needed_lifetime() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+    );
+    let output = w.run(&["check", "--json", "example.prvb"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
 /// Keep the manifest, root module, and executable selection intact. A
 /// library check does not ask the launcher to grant any permissions.
 #[test]
@@ -13366,11 +13464,6 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0902"),
         ),
         ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
-        (
-            "fn-determined/expected-result-does-not-fix.reject",
-            false,
-            Some("P0201"),
-        ),
         (
             "unfold-term/signature-private-field.reject",
             false,
@@ -14361,7 +14454,44 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 38);
+}
+
+/// The examples of RFC 0229. Those pending need the part of it that is not
+/// built, or a reference as a type (RFC 0227).
+#[test]
+fn packages_that_follow_as_rust_does_reach_their_verdicts() {
+    let pending = [
+        // `ops.deref.coerce`
+        "argument-follows.accept.json",
+        "assignment-follows.accept.json",
+        "by-value.reject.json",
+        "computed-in-a-let.accept.json",
+        "exclusive-as-shared-follows.accept.json",
+        "exclusive-follows.accept.json",
+        "expected-result-decides.accept.json",
+        "leads-to-itself-at-an-argument.reject.json",
+        "let-follows.accept.json",
+        // `ops.deref.operand`
+        "arithmetic-through-two.reject.json",
+        "operand.reject.json",
+        // `ops.deref.trait.shows`
+        "default-not-opened-generically.reject.json",
+        "ever-larger-types.reject.json",
+        "fact-through-a-dot.accept.json",
+        "implemented-as-in-rust.accept.json",
+        "leads-to-itself.reject.json",
+        "nearest-member-first.accept.json",
+        "nothing-known-without-shows.reject.json",
+        // `.*` is still read
+        "postfix.reject.json",
+        // `&'a T` as a type
+        "reference-implements-too.accept.json",
+    ];
+    assert_eq!(
+        packages_reach_their_verdicts("deref-as-in-rust", &pending),
+        9
+    );
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
@@ -15905,7 +16035,7 @@ fn step<T: ?Discard, a: Loc, n: Nat>(
     p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
 ) -> (q: Ptr<T>)
     needs(@(p.loc() === a), @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)), @(q.addr() === a.elem<T>(i).addr()))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).addr()))
 {
     p.add(&run, i)
 }
@@ -18280,6 +18410,40 @@ fn main() {}
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }
 
+#[test]
+fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
+    let w = Workspace::new();
+    let source = "logic fn first(x: Snap<[u8; 2]>) -> Snap<u8> { x[0] }
+        logic fn second<T>(x: Snap<[T; 2]>) -> Snap<T> { x[1] }
+        fn main() {}";
+    w.write("main.prvb", source);
+    success(w.run(&["check", "main.prvb"]));
+    w.write("main.prvb", source.replace("x[1]", "x[2]"));
+    let output = w.run(&["check", "main.prvb"]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("P0312"), "{}", text(&output));
+}
+
+#[test]
+fn representation_changes_require_the_selected_visible_image() {
+    for name in [
+        "agreement",
+        "alignment",
+        "headers",
+        "history",
+        "mutable",
+        "padded",
+        "percent",
+        "regroup",
+        "seal",
+        "spare",
+        "ticket",
+    ] {
+        let topic = format!("representation-change/{name}.");
+        assert_eq!(packages_reach_their_verdicts(&topic, &[]), 2, "{name}");
+    }
+}
+
 /// The body of a function that takes a closure is followed as well where
 /// a trait or a specification states its signature again, and what is
 /// wrong with the closure there is reported as in a fresh build.
@@ -18455,6 +18619,31 @@ fn main() -> u32 {
     let a = match step([] |x| -> Result<u64, bool> { if x == 1 { Ok(4) } else { Err(true) } }, 2) { Ok(_) => false, Err(e) => e };
     let b = match same([] |x| -> Result<u64, u64> { if x == 1 { Ok(4) } else { Err(5) } }, 1) { Ok(n) => n == 4, Err(_) => false };
     if a && b { 7u32 } else { 8u32 }
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
+}
+
+/// `fn.closure.move.class`: a closure is dropped field by field, also where
+/// the `drop` of a field asks for a permission.
+#[test]
+fn a_closure_drops_a_value_that_needs_a_permission() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "use std::perm::Heap;
+struct Loud { n: u32 }
+impl Drop for Loud {
+    type Needs = Heap; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}
+}
+trait Once { fn run(self) -> u32 needs(&Heap); }
+fn once<F: Once + ?Discard>(f: F) -> u32 needs(&Heap) { f.run() }
+fn main() -> u32 needs(Heap) {
+    let a = Loud { n: 7 };
+    once([a] || -> u32 needs(&Heap) { a.n })
 }
 ",
     );

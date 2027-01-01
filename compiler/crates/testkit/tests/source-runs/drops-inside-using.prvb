@@ -20,7 +20,7 @@ impl<k: Lifetime> Drop for Cursor<k> {
 
 fn look(n: &u32) -> u32 {
     let mut total = 0u32;
-    using n.lend() as r {
+    using *n.lend() as r {
         let _c = Cursor { at: r, v: Vec::new() };
         total = 1;
     }
@@ -28,7 +28,7 @@ fn look(n: &u32) -> u32 {
 }
 
 fn early(n: &u32, b: bool) -> u32 {
-    using n.lend() as r {
+    using *n.lend() as r {
         let _c = Cursor { at: r, v: Vec::new() };
         if b {
             return 7;
@@ -40,7 +40,7 @@ fn early(n: &u32, b: bool) -> u32 {
 fn rounds(n: &u32) -> u32 {
     let mut i = 0u32;
     while i < 9 {
-        using n.lend() as r {
+        using *n.lend() as r {
             let _c = Cursor { at: r, v: Vec::new() };
             if i == 4 {
                 break;

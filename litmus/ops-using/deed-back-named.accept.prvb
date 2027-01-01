@@ -7,7 +7,7 @@ use std::lifetime::{Alive, Lend, Lifetime};
 fn relay<k: Lifetime>(go: bool) -> bool needs(a: Alive<k>) gives(Alive<k>) { go # (a) }
 
 fn ok(n: &u32) -> u32 {
-    using<k> n.lend() as r {
+    using<k> *n.lend() as r {
         let went # a = relay<k>(true);
         7u32
     }

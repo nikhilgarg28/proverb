@@ -9,3 +9,9 @@ use foundation::logical::False;
 pub fn unreachable(p: @False) -> ! {
     match p {}
 }
+
+// Ends the process abnormally (`perm.root`): the one way a program stops
+// other than returning from its entry.
+#[attr(Lang { item: "abort" })]
+pub trusted "Abort ends the run"
+fn abort() -> ! needs(&Abort);

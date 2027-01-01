@@ -10,7 +10,7 @@ struct Runner {}
 
 impl<T> Step<T> for Runner {
     fn step(&self, x: T) -> u32 {
-        again(Wrap { v: x }, &self) //~ error[P0237]: step at T needs again<Wrap<T>, Runner>, which needs step at Wrap<T>, without end
+        again(Wrap { v: x }, self) //~ error[P0237]: step at T needs again<Wrap<T>, Runner>, which needs step at Wrap<T>, without end
     }
 }
 

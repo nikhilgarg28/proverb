@@ -5,8 +5,8 @@ struct Pair { value: u32, other: u32 }
 
 fn bump(p: &mut Pair, big: bool) -> u32 {
     let slot = &mut p.value;
-    if big { slot = 42u32; }
-    slot
+    if big { *slot = 42u32; }
+    *slot
 }
 
 fn main() -> u32 {

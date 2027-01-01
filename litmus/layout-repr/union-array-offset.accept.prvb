@@ -1,0 +1,27 @@
+//~ question: Does common follow an array at a nonzero field offset in the active variant?
+//~ spec: layout.repr.common
+
+#[repr(C)]
+#[derive(Copy)]
+struct Frame {
+    id: u32,
+    code: [u8; 2],
+}
+
+#[repr(C)]
+union Data {
+    Raw([u8; 6]),
+    Header(Frame),
+}
+
+fn read(d: &Data) -> u8 {
+    d.common(5)
+}
+
+fn main() -> u32 {
+    let x = Data::Raw([1u8, 2, 3, 4, 5, 6]);
+    let y = Data::Header(Frame { id: 1, code: [12u8, 36] });
+    if read(&x) == 6 && read(&y) == 36 { 42 } else { 1 }
+}
+
+//~ run: main() => 42

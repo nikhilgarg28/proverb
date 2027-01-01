@@ -11,6 +11,6 @@ fn main() -> u32 {
     let got = c.load(&claim, Acquire {});
     // Nobody else has the claim, so the right comes back.
     let (mut right, _) = claim.into_right(&c);
-    c.get_mut(&mut right) = got.wrapping_add(12);
+    *c.get_mut(&mut right) = got.wrapping_add(12);
     c.into_inner()
 }

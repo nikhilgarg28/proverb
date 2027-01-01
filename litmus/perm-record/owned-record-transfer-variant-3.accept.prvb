@@ -83,7 +83,7 @@ fn main() -> u32 {
     let answer: u32 = {
         let held = &other.owned;
         let (e, et, selected) = release_right<Piece, key>();
-        let held_valid = Share::validate(&held);
+        let held_valid = Share::validate(held);
         let selected_valid = Share::validate(&selected);
         42
     };

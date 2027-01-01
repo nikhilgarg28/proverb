@@ -1,0 +1,16 @@
+{
+  "question": "Is each element known where the block calls no function?",
+  "spec": [
+    "types.array.repeat.const",
+    "core.check.array.made"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(Literal)]\nstruct Entry { key: u32, used: bool }\nfn table<const N: usize>() -> (t: [Entry; N]) gives(@(forall |i: usize| i < N ==> t[i].used === false)) {\n    [const { Entry { key: 0, used: false } }; N]\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  }
+}

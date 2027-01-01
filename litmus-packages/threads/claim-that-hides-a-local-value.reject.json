@@ -9,7 +9,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use foundation::corp::Holding;\nuse foundation::typed::Loc;\nuse std::heap::{HeapStake, Slot, cell_of};\nuse std::marker::OneThread;\nuse std::perm::Heap;\n\nstruct Local { n: u32, here: OneThread }\n\n#[derive(!Discard)]\nstruct Parcel<a: Loc, s: Snap<Slot<Local>>> {\n    h: Holding<HeapStake, Heap, { cell_of<Local>(a, s) }>,\n}\n\nfn sent<T: ?Discard>(x: &T) {}\n\nfn send_it<a: Loc, s: Snap<Slot<Local>>>(p: &Parcel<a, s>) {\n    sent(&p);\n}\n"
+    "app/main.prvb": "use foundation::corp::Holding;\nuse foundation::typed::Loc;\nuse std::heap::{HeapStake, Slot, cell_of};\nuse std::marker::OneThread;\nuse std::perm::Heap;\n\nstruct Local { n: u32, here: OneThread }\n\n#[derive(!Discard)]\nstruct Parcel<a: Loc, s: Snap<Slot<Local>>> {\n    h: Holding<HeapStake, Heap, { cell_of<Local>(a, s) }>,\n}\n\nfn sent<T: ?Discard>(x: &T) {}\n\nfn send_it<a: Loc, s: Snap<Slot<Local>>>(p: &Parcel<a, s>) {\n    sent(p);\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

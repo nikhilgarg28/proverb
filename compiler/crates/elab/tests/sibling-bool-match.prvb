@@ -5,7 +5,7 @@ fn read(p: &Flags) -> (r: u32)
                             else { if b { r === 2 } else { r === 1 } },
         Flags::Empty => r === 0,
     })) {
-    match &p {
+    match &*p {
         Flags::Both(false, false) => 1,
         Flags::Both(false, true) => 2,
         Flags::Both(true, false) => 3,

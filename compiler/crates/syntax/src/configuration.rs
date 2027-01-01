@@ -1,6 +1,8 @@
 //! Explicit configuration inputs and selection over parsed source.
 
-use crate::codes::{BAD_CONFIGURATION, OLD_SPELLING, REPR, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE};
+use crate::codes::{
+    BAD_CONFIGURATION, BYTE_DERIVE, OLD_SPELLING, REPR, SIGNATURE_GATE, UNKNOWN_ATTRIBUTE,
+};
 use crate::lex::{Tok, lex};
 use crate::tree::Elem;
 use crate::{Diagnostic, Kind, Node, Parsed, Span, Tree};
@@ -469,7 +471,7 @@ impl Selector<'_> {
                 Self::skip_payload(tokens)?;
                 Ok(true)
             }
-            "test" | "path" | "decreases" | "decidable" | "repr" | "attr" => {
+            "test" | "path" | "decreases" | "check" | "decidable" | "repr" | "attr" => {
                 if depth > 0 && !matches!(name, "path" | "test") {
                     return Err(format!("unsupported conditional attribute `{name}`"));
                 }
@@ -502,38 +504,19 @@ impl Selector<'_> {
                         return Err("path applies to a module".into());
                     }
                     "repr" => {
-                        let align = align_argument(tokens.text, payload);
-                        if !align && !tag_argument(tokens.text, payload) {
-                            self.diags.push(
-                                Diagnostic::new(
-                                    REPR,
-                                    "`repr` takes `align(n)` on a struct, or the type of an \
-                                     enum's tag",
-                                    name_span,
-                                    "no other layout can be asked for",
-                                )
-                                .help(
-                                    "write `#[repr(align(n))]` before a struct, with a power of \
-                                     two for `n`, or `#[repr(u8)]` before an enum",
-                                ),
-                            );
-                            return Ok(true);
-                        }
-                        let (takes, message, label) = match align {
-                            true => (
-                                Kind::StructItem,
-                                "`repr(align(n))` is for a struct",
-                                "not on a struct",
-                            ),
-                            false => (
-                                Kind::EnumItem,
-                                "a `repr` with the type of a tag is for an enum",
-                                "not on an enum",
-                            ),
-                        };
-                        if active && position != takes {
-                            self.diags
-                                .push(Diagnostic::new(REPR, message, name_span, label));
+                        if let Err((message, help)) = representation(tokens.text, payload, position)
+                        {
+                            if active {
+                                self.diags.push(
+                                    Diagnostic::new(
+                                        REPR,
+                                        message,
+                                        name_span,
+                                        "this layout does not fit the declaration",
+                                    )
+                                    .help(help),
+                                );
+                            }
                             return Ok(true);
                         }
                     }
@@ -559,7 +542,7 @@ impl Selector<'_> {
                     )
                     .note(
                         "the attributes are `derive`, `cfg`, `cfg_attr`, `test`, `path`, \
-                         `decreases`, `decidable`, `repr` and `attr`",
+                         `decreases`, `decidable`, `check`, `repr` and `attr`",
                     ),
                 );
                 Self::skip_payload(tokens)?;
@@ -686,6 +669,7 @@ impl Selector<'_> {
         // parser reports a second list written directly
         let mut saw_derive: Option<bool> = None;
         let mut saw_repr = false;
+        let mut saw_check = false;
         if node.kind() == Kind::CfgExpr {
             if self.place == Place::Signature {
                 self.signature_gate(span, "`cfg!` in what a declaration says to its users");
@@ -751,16 +735,27 @@ impl Selector<'_> {
                     if named("test") {
                         test_marker = Some(attr_span);
                     }
-                    if named("repr") && std::mem::replace(&mut saw_repr, true) {
-                        self.diags.push(
-                            Diagnostic::new(
-                                REPR,
-                                "a declaration has one `repr`",
-                                attr_span,
-                                "the second one",
-                            )
-                            .help("remove one of the two"),
-                        );
+                    if child.child(Kind::FieldCheck).is_some() && self.elems.len() > start {
+                        let wrong = node.kind() != Kind::Field || node.proof_annotation().is_none();
+                        if wrong || std::mem::replace(&mut saw_check, true) {
+                            self.elems.truncate(start);
+                            let (message, label, help) = if wrong {
+                                (
+                                    "`#[check]` needs a proof field",
+                                    "this is not a proof field",
+                                    "put the test before the field it proves, such as `#[check(n != 0)] h: @(n !== 0)`",
+                                )
+                            } else {
+                                (
+                                    "a proof field has one test",
+                                    "a second `#[check]` here",
+                                    "use one test that proves the whole proposition",
+                                )
+                            };
+                            self.diags.push(
+                                Diagnostic::new(BYTE_DERIVE, message, attr_span, label).help(help),
+                            );
+                        }
                     }
                     if attributed && self.elems.len() > start {
                         self.elems.truncate(start);
@@ -780,6 +775,22 @@ impl Selector<'_> {
                     // read it, an expression over the parameters
                     // (`logic.fn.total`), `#[decidable(p)]` its name, and
                     // `#[repr(align(e))]` its alignment (`layout.repr.align`)
+                    if self.elems.len() > start
+                        && child
+                            .child(Kind::Ident)
+                            .is_some_and(|c| c.text(self.text) == "repr")
+                        && std::mem::replace(&mut saw_repr, true)
+                    {
+                        self.diags.push(
+                            Diagnostic::new(
+                                REPR,
+                                "a declaration has one `repr`",
+                                attr_span,
+                                "the second one",
+                            )
+                            .help("combine the layout and alignment in a single attribute"),
+                        );
+                    }
                     if self.elems.len() > start && child.children().any(|c| !c.is_token()) {
                         self.elems.truncate(start);
                         self.node(child, selected, Some(node.kind()), parent);
@@ -997,14 +1008,92 @@ pub fn select(parsed: Parsed, text: &str, configuration: &Configuration) -> Pars
     }
 }
 
-/// Whether `repr` has the argument `(align(..))` (`layout.repr.align`).
+/// Validate the outer shape here. Field sizes and visibility belong to
+/// the type checker and may depend on declarations in other files.
+fn representation(
+    text: &str,
+    payload: &[Tok],
+    position: Kind,
+) -> Result<(), (&'static str, &'static str)> {
+    let word = |t: &Tok| &text[t.start as usize..t.end as usize];
+    let forms = match position {
+        Kind::EnumItem => {
+            "use `#[repr(u8)]` or `#[repr(C, u8)]` on an enum, with the integer type of its tag"
+        }
+        _ => "use `#[repr(C)]`, `#[repr(transparent)]` or `#[repr(align(n))]` on a struct",
+    };
+    let [open, args @ .., end] = payload else {
+        return Err(("`repr` needs a layout", forms));
+    };
+    if open.kind != Kind::LParen || end.kind != Kind::RParen {
+        return Err(("`repr` needs a layout in parentheses", forms));
+    }
+    if args.first().is_some_and(|t| word(t) == "packed")
+        || args
+            .windows(2)
+            .any(|ts| ts[0].kind == Kind::Comma && word(&ts[1]) == "packed")
+    {
+        return Err((
+            "`packed` would leave fields unaligned",
+            "store each unaligned field as an array of bytes",
+        ));
+    }
+    let tag = |t: &Tok| {
+        matches!(
+            word(t),
+            "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize"
+        )
+    };
+    match args {
+        [t] if tag(t) && position == Kind::EnumItem => Ok(()),
+        [c, comma, t]
+            if word(c) == "C"
+                && comma.kind == Kind::Comma
+                && tag(t)
+                && position == Kind::EnumItem =>
+        {
+            Ok(())
+        }
+        [c] if word(c) == "C" => match position {
+            Kind::StructItem | Kind::UnionItem => Ok(()),
+            Kind::EnumItem => Err((
+                "an enum with `repr(C)` needs the type of the tag",
+                "write the tag type, for example `#[repr(C, u8)]`",
+            )),
+            _ => Err((
+                "`repr(C)` is for a struct or union",
+                "remove this attribute",
+            )),
+        },
+        [t] if word(t) == "transparent" && position == Kind::StructItem => Ok(()),
+        [c, comma, rest @ ..]
+            if word(c) == "C"
+                && comma.kind == Kind::Comma
+                && align_argument(text, rest)
+                && position == Kind::StructItem =>
+        {
+            Ok(())
+        }
+        _ if align_argument(text, args) && position == Kind::StructItem => Ok(()),
+        [t] if tag(t) && position == Kind::StructItem => {
+            Err(("a `repr` with the type of a tag is for an enum", forms))
+        }
+        [.., t] if matches!(word(t), "i128" | "u128") && position == Kind::EnumItem => Err((
+            "a tag has at most 64 bits",
+            "use a smaller integer type, such as `u8` or `u64`",
+        )),
+        _ => Err(("invalid `repr` for this declaration", forms)),
+    }
+}
+
+/// Whether the remaining arguments are `align(..)` (`layout.repr.align`).
 fn align_argument(text: &str, payload: &[Tok]) -> bool {
-    let [open, word, inner, .., close, end] = payload else {
+    let [word, inner, .., close] = payload else {
         return false;
     };
     // the first `(` inside is closed by the `)` before the last one
     let mut depth = 0;
-    let closed_early = payload[2..payload.len() - 2].iter().any(|t| {
+    let closed_early = payload[1..payload.len() - 1].iter().any(|t| {
         match t.kind {
             Kind::LParen => depth += 1,
             Kind::RParen => depth -= 1,
@@ -1012,32 +1101,10 @@ fn align_argument(text: &str, payload: &[Tok]) -> bool {
         }
         depth == 0
     });
-    open.kind == Kind::LParen
-        && &text[word.start as usize..word.end as usize] == "align"
+    &text[word.start as usize..word.end as usize] == "align"
         && inner.kind == Kind::LParen
         && close.kind == Kind::RParen
-        && end.kind == Kind::RParen
         && !closed_early
-}
-
-/// Whether `repr` has the argument `(u8)` or `(C, u8)`, with any integer type
-/// in the place of `u8` (`layout.repr.tag`). Which of them a tag can have, the
-/// type checker says.
-fn tag_argument(text: &str, payload: &[Tok]) -> bool {
-    let word = |t: &Tok| &text[t.start as usize..t.end as usize];
-    let ty = match payload {
-        [open, ty, close] if open.kind == Kind::LParen && close.kind == Kind::RParen => ty,
-        [open, c, comma, ty, close]
-            if open.kind == Kind::LParen
-                && word(c) == "C"
-                && comma.kind == Kind::Comma
-                && close.kind == Kind::RParen =>
-        {
-            ty
-        }
-        _ => return false,
-    };
-    ty.kind == Kind::Ident && crate::lex::INT_SUFFIXES.contains(&word(ty))
 }
 
 /// Whether the payload of `#[test..]` is empty, `(ignore)` or

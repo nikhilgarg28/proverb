@@ -82,9 +82,7 @@ impl<'p> Erasure<'p> {
     /// Take from a library that was translated when it was made only what
     /// the program reaches.
     pub fn beside(mut self, library: Option<&c::kernel::LibraryKernel>) -> Self {
-        self.cx.prebuilt = library
-            .and_then(|library| library.prefix(self.cx.st, self.cx.p))
-            .map_or(0, |library| library.fns.len());
+        self.cx.prebuilt = super::link::prebuilt(self.cx.st, self.cx.p, library);
         self
     }
 
