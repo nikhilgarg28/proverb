@@ -15335,7 +15335,9 @@ impl<'a> Body<'a> {
             v: v.clone(),
             arms,
         });
-        for (x, t) in &payload {
+        // Register payload storage oldest-last. Named bindings are added
+        // later, so they end first, then ignored parts in declaration order.
+        for (x, t) in payload.iter().rev() {
             self.owned.insert(x.to_string(), t.clone());
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
@@ -15496,6 +15498,7 @@ impl<'a> Body<'a> {
             .iter()
             .filter(|&x| {
                 is_temp(x)
+                    && !x.starts_with("$ignored")
                     && !self.any_opens.contains_key(x)
                     && !self.alias_temps.contains(x)
                     && !self.given_by_drop.contains_key(x)
@@ -23301,6 +23304,50 @@ impl<'a> Body<'a> {
         Ok(None)
     }
 
+    // Case binders end at the jump out of a let-else decision tree.
+    // Move non-plain leftovers to storage in the enclosing binding scope.
+    fn keep_ignored(
+        &mut self,
+        p: c::Place,
+        ty: c::Ty,
+        open: Option<&Opened>,
+        out: &mut Vec<String>,
+    ) -> R<()> {
+        if self.plain(&ty) {
+            return Ok(());
+        }
+        if let Some(fields) = open {
+            for (f, u) in self.fields_of(&ty)? {
+                let nested = match fields.get(&f) {
+                    Some(Part::Moved) => continue,
+                    Some(Part::Open(inner)) => Some(inner),
+                    None => None,
+                };
+                self.keep_ignored(
+                    c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f,
+                    },
+                    u,
+                    nested,
+                    out,
+                )?;
+            }
+        } else {
+            let x = self.fresh("ignored");
+            self.owned.insert(x.clone(), ty);
+            self.moved(self.at, &p)?;
+            self.write(
+                c::Place::Loc { x: x.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Move { p },
+                },
+            );
+            out.push(x);
+        }
+        Ok(())
+    }
+
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
     /// a name: its bindings are declared first, the tree on a path of its
     /// own, and the code after the `let` a join point a match jumps to.
@@ -23414,6 +23461,7 @@ impl<'a> Body<'a> {
             self.end_temps(depth)?;
             return self.hold_bindings(pat);
         }
+        let before_bindings = self.seg.flow.scope.len();
         self.declare_joined(pat)?;
         let scope = self.seg.flow.scope.clone();
         let depth = scope.len();
@@ -23438,6 +23486,18 @@ impl<'a> Body<'a> {
         // `h: let p = e else {..};`: each path where `p` matched passes
         // the proof that it did (`ops.match.named.let`)
         let params = self.named_params(name.map(|h| (h, true)), pat.node)?;
+        let mut scope = scope;
+        let ignored = &entries[0].scope[depth..];
+        if entries.iter().any(|e| &e.scope[depth..] != ignored) {
+            return unsupported(pat.node, "different ignored payloads in let alternatives");
+        }
+        for x in ignored {
+            self.push(Frame::Var {
+                x: x.clone(),
+                ty: self.owned[x].clone(),
+            });
+        }
+        scope.splice(before_bindings..before_bindings, ignored.iter().cloned());
         self.join_with(jk, &scope, &entries, params, tree)?;
         self.hold_bindings(pat)
     }
@@ -23917,7 +23977,9 @@ impl<'a> Body<'a> {
                             self.owned.insert(x.clone(), u);
                         }
                     }
-                    for x in &binds {
+                    // Scope cleanup runs backwards. Leave the case binder
+                    // list in layout order and reverse only its registration.
+                    for x in binds.iter().rev() {
                         flow.scope.push(x.clone());
                         flow.whole.insert(x.clone());
                     }
@@ -24463,7 +24525,24 @@ impl<'a> Body<'a> {
                         if arm_scope {
                             fx.leave_scope(fx.level)?;
                         }
+                        let mut ignored = vec![];
+                        if matches!(arm.code, ArmCode::Bound) {
+                            for x in fx.ends_from(depth) {
+                                let open = fx.seg.flow.open.get(&x).cloned();
+                                if x.starts_with("$p")
+                                    && (open.is_some() || fx.seg.flow.whole.contains(&x))
+                                {
+                                    fx.keep_ignored(
+                                        c::Place::Loc { x: x.clone() },
+                                        fx.owned[&x].clone(),
+                                        open.as_ref(),
+                                        &mut ignored,
+                                    )?;
+                                }
+                            }
+                        }
                         fx.end_to(depth)?;
+                        fx.seg.flow.scope.extend(ignored.into_iter().rev());
                         arrivals.push((j.clone(), fx.seg.flow.clone()));
                         let jump = fx.jump_with(j.clone(), proof.into_iter().collect());
                         fx.end_with(jump, vec![]);

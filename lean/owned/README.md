@@ -30,8 +30,8 @@ their emitted Core separately and records both execution and checker results.
 
 CI runs `python3 lean/owned-runs.py --ci` after shared agreement. It requires
 all three directed programs, four fixed owned fixtures, nine programs
-from seed 1004 (including indexed swap) and six cases in owned-extra
-(two continue loops and four exclusive calls) in both C profiles.
+from seed 1004 (including indexed swap) and eight cases in owned-extra
+(two partial enum patterns, two continue loops and four exclusive calls) in both C profiles.
 The compiler Core comparison adds a while loop with a bounded counter. A rejected or unsupported
 sample fails the run. The full comparison remains available without `--ci`.
 

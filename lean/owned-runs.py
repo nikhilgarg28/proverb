@@ -107,7 +107,7 @@ def batch(rows, profile, driver, work, whole=False):
 
 
 CI_CASES = (6, 8, 10, 11, 12, 14, 17, 18, 28)
-CI_EXTRA = ("n03", "n05", "b04", "b12", "b13", "b15")
+CI_EXTRA = ("n01", "partial_enum", "n03", "n05", "b04", "b12", "b13", "b15")
 CI_FIXTURES = ("enum_drop", "field_reinitialize", "let_record_keeps_drop", "partial_same")
 
 
