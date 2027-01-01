@@ -19,8 +19,8 @@ const CRC: [u32; 256] = table();                // a loop fills it
 The compiler runs the call and keeps the result as data. With this, no type needs a special way to be written in a static, so
 `static NEXT: Atomic<u64> = 0;` goes.
 
-It builds on the draft [RFC 0241](https://github.com/nikhilgarg28/proverb/tree/claude/rfc-0241-statics), by which a shared static is the value
-itself, and has to be accepted after it. Only the part of 0241 about `= 0` goes.
+It goes together with the draft [RFC 0241](https://github.com/nikhilgarg28/proverb/tree/claude/rfc-0241-statics), by which a shared static is the value
+itself. 0241 says what such a static is, and this RFC what stands after the `=`.
 
 It changes two decisions. RFC 0058 had no mark and let a constant call any function, and RFC 0138 then left calls out
 ("calls no function") because they were to come as a proposal of their own. This is that proposal. Nikhil decided on 2027-01-01 that
@@ -32,8 +32,8 @@ None of it is built.
 A static today can hold only what can be written out. That leaves out three kinds of program:
 
 - **Atomics and locks.** They have private fields, and parts that exist only for proofs. The accepted RFC 0134 needs the
-  trait `Global` for them, and the draft of RFC 0241 a table of four types of std for which `= 0` stands for `new(0)`.
-- **Types of one's own** with private fields, outside their module. Under RFC 0241 they can't be in a static there at all.
+  trait `Global` for them, in which `= 0` stands for `new(0)`.
+- **Types of one's own** with private fields, outside their module. They can't be in a static there at all.
 - **Tables** that a loop computes, such as the one of CRC-32. They are written out by hand today, or filled when the program starts.
 
 All three are the same wish, and Rust answers it with `const fn`.
@@ -119,8 +119,10 @@ for a variant. Since the block has run before the program starts, it can't abort
 For a **constant**, the core gets a literal and checks it as if it had been written. Should the compiler compute it wrongly, the program has
 a wrong number, but no proof of anything false. The same mistake in compiled code would have the same effect.
 
-For a static that is **made**, the core gets both the function and the data. It checks the function, its contract and the call, as
-everywhere. It also checks that what runs can't rest on its own result. Otherwise a function could prove something false from itself, through a static or through an array:
+For a static that is **made**, and for an array block that calls a function, the core gets both the function and the data. It doesn't run the function. It checks the function as
+everywhere, and believes the compiler that a run of it gave the data. So the data may hold something that can't be seen in the bytes, such as the right of a cell, or a proof.
+
+Then the run has to be one that could have taken place before everything else. Otherwise a value could get its proof from itself:
 
 ```proverb-loose
 struct W { n: u32, ok: @(false) }
@@ -130,14 +132,18 @@ const fn f() -> W {
 }
 ```
 
-If the compiler stored `{ n: 0 }` for the block, `f` would return just that. So a `const fn` names no static that is made, which the core checks
-at the function. And a block isn't reached by what it runs, which the core checks for the program. That check asks about functions and not about their type arguments, so it also
-refuses a `new::<A>` whose block calls `new::<B>`.
+If the compiler stored `{ n: 0 }` for the block, `f` would return just that. Reviews of this RFC found such a circle through a static, an array, a constant and an erased function. One
+rule refuses them all, `core.check.run`: what the compiler runs **stands on its own**. It asks for nothing, nothing in it is unknown, and it rests on no static that is made and not on the place
+that wants its result, however far one follows the names in it. Erased and logical code count as well. The core doesn't rely on the mark `const` for this, which is there for people and for good
+errors.
 
-It also checks that the data has the shape of the type: numbers in range, variants that exist, addresses of things that
-exist, and proof fields where the compiler could supply a proof. It doesn't run the function. So one thing is trusted:
+The check follows names and not calls, so it refuses a little too much, such as a `new::<A>` whose block calls `new::<B>`. It takes one pass over the declarations.
 
-> `trusted.evaluator`: if the compiler says that a call returned some bytes, then that call does return, and with those bytes, when it is run by the rules of chapter 13 in a memory that holds only plain statics, and where each `run` inside it is a call as well.
+The core also checks that the data has the shape of the type: numbers in range, variants that exist, addresses of things that
+exist, and proof fields where the compiler could supply a proof. So one thing is trusted:
+
+> `trusted.evaluator`: if the compiler says that `f`, with arguments in which nothing is unknown, returned some bytes, then the program that consists of `f` and what it rests on, started at `f` with no permission but
+> `&Abort`, has a run by the rules of chapter 13 that returns those bytes. Each `run` inside it stands for a call.
 
 This is the trust that a backend has for every function (`trusted.backend`), now also for code that runs early. Two kinds of mistake
 would matter. Bytes that break a promise of the type, such as a lock that starts taken, or a number in a `Mutex<Percent>` that is
@@ -173,8 +179,7 @@ steps instead. The compiler also bounds how many run at the same time, for the m
 | `const.fn.dependents` | `litmus-packages/const-fn/value-known.accept.json` |
 | `static.made` | `litmus-packages/const-fn/atomic.accept.json`, `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/type-of-ones-own.accept.json`, `litmus-packages/const-fn/static-mut.accept.json`, `litmus-packages/const-fn/once-and-lazy.accept.json`, `litmus-packages/const-fn/thread-local.accept.json`, `litmus-packages/const-fn/zero-for-an-atomic.reject.json`, `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `types.array.repeat.const` | `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json`, `litmus-packages/const-fn/array-without-const.reject.json`, `litmus-packages/const-fn/array-names-a-variable.reject.json`, `litmus-packages/const-fn/array-of-none-that-aborts.reject.json` |
-| `core.check.const.fn` | `litmus-packages/const-fn/table.accept.json`, `litmus-packages/const-fn/plain-function.reject.json` |
-| `core.check.const.run` | `litmus-packages/const-fn/array-in-a-const-fn.accept.json`, `litmus-packages/const-fn/array-proves-itself.reject.json` |
+| `core.check.run` | `litmus-packages/const-fn/array-in-a-const-fn.accept.json`, `litmus-packages/const-fn/array-proves-itself.reject.json`, `litmus-packages/const-fn/array-of-a-hidden-type.reject.json` |
 | `core.syntax.static.made` | `litmus-packages/const-fn/atomic.accept.json` |
 | `core.check.static.made` | `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `core.check.array.made` | `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json` |
@@ -185,20 +190,20 @@ the Lean model's core programs will cover it. `const.fn.dependents` is about wha
 Two examples that refuse a call stay as they are, since the function has no mark: `litmus-packages/constants/calls.reject.json` and
 `litmus/static-mut-cell/initializer-calls.reject.prvb`.
 
-These decided examples use a starting value and have to change when this RFC is accepted. What each of them tests stays, and so does its outcome. This pull request
-leaves them alone, because the draft of RFC 0241 edits some of the same files.
+The decided examples that write `= 0` for an atomic, or the like, change in RFC 0241.
 
-- `Atomic::new(0)` for each `0`: `cells/static-with-a-cell.accept`, `fibers/pool.accept`, `runtimes/machine-that-forgets-its-statics.accept`, `threads/static-atomic.accept`, `threads/static-atomic-unmarked.reject`.
-- `[const { Atomic::new(0) }; 2]`: `cells/static-array-of-atomics.accept`.
-- `Mutex::new(Log { .. })`, `Atomic::new(0)`: `threads/static-array-of-locks.accept`.
-- `Mutex::new(Vec::new())`: `threads/static-lock-around-a-vec.accept`.
-- `Mutex::new(0)`: `threads/static-lock-moved-out.reject`.
-- `Mutex::new(None)`: `threads/static-holds-a-permission.reject`, `threads/static-holds-a-thread.reject`, `threads/static-of-a-local-handle.reject`, `threads/static-with-a-way-to-an-abort.reject`.
-- `Lazy::new(table)`, `Once::new()`: `threads/lazy.accept`, `threads/lazy-that-reads-a-global.reject`, `threads/lazy-without-suspend.reject`.
+The build adds these programs to the Lean model's examples first, and then to the core checker's tests. The core has to refuse each:
 
-`references-with-lifetimes/borrow-of-an-atomic-static.accept` already writes `Atomic::new(0)`, which 0241 would take back. 0241 also adds
-`threads/static-struct-with-plain-fields` and `threads/static-mut-with-an-atomic`, which write `0` and would change, and
-`threads/static-made-by-new.reject` and `threads/starting-value-in-a-function.reject`, which this RFC would turn around or make pointless.
+- A made static whose function reads the static's own proof field (first review).
+- A function with an array block that runs that function, directly or through a second function with a block (second review).
+- A constant that holds such an array, named by the function in the block (third review).
+- An `f` that calls an erased function, which reads the static's proof field (review with RFC 0241).
+- An `f` with an entry `@(false)`, whose result has a field of that type, shown as `absent` (review with RFC 0241).
+- `run f<T>` in a function with the parameter `T`, where `f` returns only for some types (fourth review).
+- An `f` that calls a function through a pointer, where that function has the block (while writing the rule).
+- An `f` that calls an erased member of a type parameter, whose implementation reads the static (while writing the rule).
+
+And it has to accept a static with a pointer to a function that reads the static, as `static H: Handler = Handler::new(on_signal);`.
 
 ### What was run
 
@@ -218,15 +223,15 @@ that, so the build should prepare each function once for all of them. The times 
 
 | Area | Effect |
 |---|---|
-| Types and interfaces | `const` is part of a function's signature. Taking it away can break callers, adding it can't. `Global`, and the starting values of RFC 0241, aren't needed. |
+| Types and interfaces | `const` is part of a function's signature. Taking it away can break callers, adding it can't. `Global` isn't needed. |
 | Contracts, logic and proofs | A constant is its value. A static that is made is known by its type. A `const fn` is no logic function and can't be called in a proposition. |
 | Ownership and permissions | A call in a constant has `&Abort` and no other root. Rights and claims that `new` makes come from the checked call, as at run time. |
 | Erasure and runtime behavior | Calls leave only data. A static with a cell lies in writable memory (RFC 0217). |
 | Modules, compilation and caching | See "Order and time". A package keeps the compiled form of its `const fn`s for its dependents, as it does for generic functions. |
 | C interoperability | An `extern fn` and a function of C can't be `const`. A constant made by a call can be exported as any other. |
 | Diagnostics | New errors for each part of `const.fn` and `const.fn.bounds`. The message "a constant cannot call a function" adds: that is not `const`. |
-| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets a mark on functions, the content of a made static, and two array values, in Lean first. |
-| RFC 0241 | It keeps its main part: a shared static is the value itself. Its table, the mark in std and the step of the type checker for `= 0` go, or are never built. |
+| Trust model and Lean model | `trusted.evaluator` is new, for statics that are made. Its row goes into `design/TRUST.md` on acceptance, with the sentence above. The evaluator has a model in Lean (`TreeRun.lean`), and both are compared on all core examples and on random programs (PR 1307). The core gets the content of a made static, two array values and the check of `core.check.run`, in Lean first. |
+| RFC 0241 | It says what a shared static is, and changes the examples that used `= 0`. The two are accepted together. |
 
 ## Alternatives
 

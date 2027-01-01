@@ -3,7 +3,6 @@
   "spec": [
     "const.fn",
     "const.fn.call",
-    "core.check.const.fn",
     "const.fn.bounds"
   ],
   "rfc": "0243",

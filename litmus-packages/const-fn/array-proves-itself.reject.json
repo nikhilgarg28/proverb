@@ -1,7 +1,7 @@
 {
   "question": "Can a function get a proof of something false from an array of its own results?",
   "spec": [
-    "core.check.const.run"
+    "core.check.run"
   ],
   "rfc": "0243",
   "entry": "app",

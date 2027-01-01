@@ -24,7 +24,7 @@ method of a trait, no closure and no function pointer, and it drops no value who
 parameter, might. To index an array or a slice with an integer or a range is an operation that the compiler supplies, and so is
 `abort()`. It uses no `assert!`, which can write a message.
 
-The body takes no atomic step, contains no assembly, and names no shared static and no `static mut`. It turns no address into a
+The body takes no atomic step, contains no assembly, and names no static that is made (`static.made`). It turns no address into a
 number and no number into an address, and compares no two addresses.
 
 A function of a trait or of an implementation of a trait, a `logic fn` and an `extern fn` can't be `const`. A function without a body can be `const` in std,
@@ -39,7 +39,7 @@ at the body.
 r[const.fn.call]
 `const.expr`, revised: a call of a `const fn` is a constant expression if its arguments are. Of permissions the
 call gets `&Abort` and nothing else, also none that other calls find by themselves (`fn.contract.ambient`). So a function that needs a root, such as `&Globals` or `&Heap`, can't be
-called there. Its proofs are found as in a function body.
+called there. The `&Alive` that a function with a reference in its signature borrows (`refs.alive`) is there too. Its proofs are found as in a function body.
 
 A constant calls no function if it is declared in a trait, in an implementation with type or const parameters,
 or in a `spec mod`. Neither does a constant expression that stands for a `Static<T>` (`types.static.form`), so a call in a function
@@ -69,8 +69,8 @@ these errors don't wait for a build.
 r[const.fn.order]
 `const.eval.order`, revised: a constant or static whose initializer calls a `const fn` also needs what the signature
 and the *body* of that function name, also in a proof that a `_` or an operator has found, and so on through the functions that the body calls. As before, it is an
-error if a constant, a static or a type needs itself. This holds for the block of a repeated array too (`types.array.repeat.const`): it needs what its functions name, and a
-function that it calls can't reach the block again.
+error if a constant, a static or a type needs itself. This holds for the block of a repeated array too (`types.array.repeat.const`): it needs what its functions name, and no
+function that it calls may need the function or static in which the block stands.
 
 An array length, a count and a const argument may be computed by a function too, directly or through a
 constant. That function then is checked before the declarations that need the length.
@@ -80,7 +80,7 @@ r[const.fn.dependents]
 function computes it. So a signature that needs a computed array length is complete only when that function has been
 checked and run, and an error in the function is an error for what needs the length. After an edit of a function that a constant calls, the constant is computed again. Code
 that names the constant is checked again only if the value changed. For a static of `static.made` no other code is checked again
-in either case.
+in either case, except for `core.check.run`, which looks at the functions that were edited.
 
 ## Statics
 
@@ -101,9 +101,8 @@ that the static may have (`static.class`, `static.shared.class`, `static.thread`
 
 `static.mut.init`, revised: the initializer of a `static mut` may call a `const fn`.
 
-`static.shared` and `static.lazy`, revised: atomics, locks, `Once` and `Lazy` are made by their `new`, which is a `const fn`, and a
-type of one's own by any `const fn`. A value of another type isn't accepted in their place, as in `static NEXT: Atomic<u64> = 0;`.
-`Once::new()` takes the place of `Unset`.
+Atomics, locks, `Once` and `Lazy` are made by their `new`, which is a `const fn`, and a type of one's own by any `const fn`. No type has a form of its own, so
+`static NEXT: Atomic<u64> = 0;` is an error, as any expression of another type is.
 
 `static.thread` stays: a `ThreadLocal<T>` is written as a `T`. That `T` may be made by a call now, as in
 `static SEEN: ThreadLocal<Atomic<u64>> = Atomic::new(0);`, or be a literal as before, as in `static DEPTH: ThreadLocal<u32> = 0;`.
@@ -114,8 +113,8 @@ r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for every `N`. `e` is a constant
 expression and names no variable. Its type need not be `Copy`.
 
-If `e` calls a function, it names no type or const parameter, and no type argument that is inferred in it has one. In logical code and in an erased function it calls none.
-The value holds no address but that of a plain static or of a function. In the initializer of a static, the limits on the type of that static apply too.
+If `e` calls a function, no type and no const argument in it mentions an open name (`gen.any.closed`), also where it is inferred. In logical code `e` calls none.
+The value holds no address but that of a plain static or of a function, and its type reaches no root permission. In the initializer of a static, the limits on the type of that static apply too.
 The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
 `const.fn.bounds` are those of `e` alone. The array has `N` copies of the bytes, but it is as if `e` had been run for each element: each
 cell in it is a new one. In a function, and in a static that is made, an element is only known to have its type. A constant or a plain static has the value
@@ -128,46 +127,51 @@ Each element is known to have its value, at every index.
 
 ## The core
 
-r[core.check.const.fn]
-A function in the core may have the mark `const`. Then its body, and each proof in it, names no static that is made. What the body runs is only
-functions with the mark and the operations that the compiler supplies. These are a fixed list, in which no operation makes a number from an address or the reverse, compares addresses, or is an
-atomic step. Of a trait it calls only members that are erased. It calls no function pointer.
-
-The core checks this at the function, with the signatures of what it calls.
-
-r[core.check.const.run]
-If a function has a `run f` in its body (`core.check.array.made`), `f` doesn't reach that function: not through the calls in
-bodies and in the proofs in them, and not through each `run`. Which type arguments a call has makes no difference.
-
-`run f` is the value of a statement and not a term, so no logical code contains it. An erased function, the function of a constant
-(`core.syntax.const.item`) and the content of a plain static have none either. A constant gets what its blocks gave as written data.
-
-The core checks this for the whole program, and has to look only at functions that have a `run` and at what these reach.
-
 r[core.syntax.static.made]
 The content of a made static in the core (`core.syntax.decls`) is one of these:
 
 ```
 c ::= t                                a constant term
     | S { c.. } | S::V(c..) | [c..]    a struct or tuple, a variant, an array
-    | run f<a..> = d                   what a call of f returns, which is the data d
+    | run f<a..> = d                   f was run by itself and returned the data d
     | [c; n]                           n elements, each made from c on its own
 d ::= number | bool | char | S { d.. } | S::V(d..) | [d..] | [d; n]
-    | &static p | fn f<a..> | null | empty | absent
+    | &static p | fn f<a..> | null | empty | unwritten | absent
 ```
 
-`f` has the mark `const`, no parameters, no entry other than `&Abort`, and one result, of the type of that part. The compiler writes such a function for each call in an
-initializer: for `Atomic::new(0)` its body is that call. `absent` stands for each part that has no bytes. `p` is a place in a plain static.
+The compiler writes a function `f` for each call in an initializer: for `Atomic::new(0)` its body is that call. `p` is a place in a plain static.
+`unwritten` stands for memory that the type allows to have no value yet, such as that of `MemBlock::UNINIT`, and `absent` for each part that has no bytes.
+A trait value is not among the data.
 
-A static that is made has no term, and no handle leads to it. Naming a shared static needs `&Globals` and gives a place, whose snapshot is a new unknown value of its type at each use.
-A `static mut` is no place and is used as before (`core.check.static-mut`).
+A shared static has no term, and no handle leads to it. Naming it needs `&Globals` and gives a place, whose snapshot is a new unknown value of its type at each use.
+A `static mut` is used as before (`static.mut.handle`, `core.check.static-mut`).
+
+r[core.check.run]
+`run f<a..> = d` occurs in two places: in the content of a static that is made, and as the element of an array (`core.check.array.made`), which is the value of a statement
+and not a term. The core accepts it only if `f` *stands on its own*:
+
+1. **It asks for nothing.** `f` has no parameters, and no entry but `&Abort`, which is lent for the run only. It has no `gives` and no logical result. Its one result is owned, and the
+   type of the result reaches no root permission.
+2. **Nothing in it is unknown.** The arguments `a..` mention no open name.
+3. **It rests on nothing that is made, and not on the declaration in which this `run` occurs.**
+
+A declaration *rests on* each declaration that it names, in its signature, its body and the proofs in them, and on all that those rest on. It makes no difference whether what it names
+runs, is erased or is logical. These points make it exact:
+
+- What the end of a value's life calls counts as named.
+- The member of a trait for a type that is known is the one of its implementation. For a type that isn't, it is that member in every implementation.
+- Where only the address of a function is taken, the function is named with its signature and not its body. In return, nothing that `f` rests on calls a function through a pointer or through a trait
+  value.
+- Type arguments are not told apart: `g::<A>` and `g::<B>` are one declaration.
+
+So all runs of a program can be put in an order in which each rests only on earlier ones.
 
 r[core.check.static.made]
-The core checks `f` as any function, and that its result has the type of the part. It also checks that `d` has the
+For each `run f = d` in the content of a made static the core checks `f` as any function, `core.check.run`, and that the result of `f` has the type of the part. It also checks that `d` has the
 shape of that type:
 
 - each number is in range, each variant exists, and each address is that of a static or function of the right type;
-- `absent` stands exactly where there are no bytes;
+- `absent` stands exactly where there are no bytes, and `unwritten` only where the type allows it;
 - where the compiler gives a proof for a proof field of these data, the proof is checked.
 
 It doesn't check that `f` returns `d`, or that `f` returns at all. That is trusted (`trusted.evaluator`).
@@ -176,9 +180,9 @@ r[core.check.array.made]
 The core has two more array values. The first is for a block that calls a function:
 
 ```
-f<a..> : () -> (r: T) gives(@(P(r)))      f and d as in core.syntax.static.made;  d has the shape of T
-----------------------------------------------------------------------------------------
-[run f<a..> = d; n] : [T; n]     its content is a new list L with  len(L) = n  and  forall i < n, P(L[i])
+f<a..> : () -> T      run f<a..> = d  by core.check.run, and d has the shape of T
+----------------------------------------------------------------------------------
+[run f<a..> = d; n] : [T; n]     its content is a new list L with  len(L) = n
 ```
 
 It needs no permission, since `f` has run already. At run time it stores `d` in each element, and calls nothing.

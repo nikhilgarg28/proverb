@@ -1,7 +1,7 @@
 {
   "question": "May a `const fn` make an array from a block that calls another one?",
   "spec": [
-    "core.check.const.run"
+    "core.check.run"
   ],
   "rfc": "0243",
   "entry": "app",

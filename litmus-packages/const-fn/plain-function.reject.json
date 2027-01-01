@@ -1,7 +1,6 @@
 {
   "question": "May a `const fn` call a function without the mark, in a branch that isn't taken?",
   "spec": [
-    "core.check.const.fn",
     "const.fn"
   ],
   "rfc": "0243",
