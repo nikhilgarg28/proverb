@@ -7,7 +7,7 @@ use foundation::mem::IntoBytes;
 fn set(n: &mut u8)
     needs(@(n < 2))
 {
-    n.view_mut<bool>() = true;
+    *n.view_mut<bool>() = true;
 }
 
 fn main() {}

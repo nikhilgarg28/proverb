@@ -37,7 +37,7 @@ impl<T: ?Discard> Split<Pair<T>> for Both {
     fn split(self, whole: &mut Pair<T>) -> (a: &mut T, b: &mut T)
         needs(@(<Self as Split<Pair<T>>>::ok(self, whole)))
     {
-        (whole.a, whole.b)
+        (&mut whole.a, &mut whole.b)
     }
 }
 

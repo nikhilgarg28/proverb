@@ -9,6 +9,6 @@ fn write(a: &mut [u32; 2]) {
 }
 
 fn update(s: &mut [u32]) needs(@(s.len() === 2)) {
-    let a = &mut as_mut_array<u32, 2>(&mut s);
-    write(&mut a);
+    let a = &mut *as_mut_array<u32, 2>(s);
+    write(a);
 }

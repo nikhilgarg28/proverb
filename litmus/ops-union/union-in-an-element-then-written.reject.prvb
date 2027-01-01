@@ -6,10 +6,10 @@ union Slot { Empty, Full(u32) }
 fn element(a: &mut [Slot; 4], i: usize, j: usize) -> u32
     needs(@(i < 4), @(j < 4), @(matches!(a[i], Slot::Full(_))))
 {
-    match a[i] {
+    match &mut a[i] {
         Slot::Full(v) => {
             a[j] = Slot::Empty; //~ error[P0307]: conflicting borrows
-            v
+            *v
         }
         Slot::Empty => unreachable(_),
     }
