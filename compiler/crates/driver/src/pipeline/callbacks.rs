@@ -936,6 +936,10 @@ fn callback(
     let refs = &resolved.files[method.file.0 as usize].uses;
     // An entry or a clause of the method's contract, as the implementation
     // states it.
+    // The result has a name of its own: the closure's input may have the one
+    // in the trait.
+    let answered = answer.and_then(|_| logic::result_name(declaration));
+    let outcome = Tokens::invented(format!("_{prefix}Result"), closure, src);
     // `Self` in `Self::answer`, where `answer` says what the closure answers.
     let asks = |at: u32| {
         let tree = &def.parsed.tree;
@@ -961,6 +965,9 @@ fn callback(
             };
             if let Some((_, arg)) = params_by_decl.iter().find(|(d, _)| *d == l.decl) {
                 return Some(quote!([arg]));
+            }
+            if answered.is_some_and(|n| n.index() == l.decl) {
+                return Some(quote!([outcome]));
             }
             let i = method
                 .generics
@@ -1005,8 +1012,7 @@ fn callback(
         let proposition = context.proposition(expr, &named).ok()?;
         let name = Tokens::ident(&answer.name);
         said = quote!("open logic fn" [name] "(" [takes] ") -> Prop {" [proposition] "}");
-        let of = Tokens::capture(logic::result_name(declaration)?, def_src);
-        result = quote!("(" [of] ":" [result] ")");
+        result = quote!("(" [outcome] ":" [result] ")");
         // Only a branch of the program learns what a `matches!` says.
         if inside
             .clone()

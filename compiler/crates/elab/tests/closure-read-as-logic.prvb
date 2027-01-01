@@ -49,6 +49,7 @@ fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }
 fn queues(q: &Queue, n: u32) -> bool {
     told(|q| q.len > 3, &q)
         && told([n] |q| q.len < n, &q)
+        && told([n] |r| r.len < n, &q)
         && told(|q| !q.stop && q.part.on, &q)
         && told(|q| q.stop || q.part.k == 1, &q)
         && told(|q| q.stop != q.part.on, &q)
