@@ -1,0 +1,12 @@
+{
+ "question": "Does a value have no bytes in generic code where its type is a parameter or an associated type with the bound `Phantom`?",
+ "spec": [
+  "types.class.phantom",
+  "erase.phantom"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\ntrait Rule {\n    type Kept: Phantom;\n}\n\nstruct ByToken {}\n\nimpl Rule for ByToken { type Kept = Token; }\n\n#[derive(Phantom)]\nstruct Claim<D: Phantom> { kept: D }\n\n#[attr(Erase)]\nfn wrap<R: Rule>(k: <R as Rule>::Kept) -> Claim<<R as Rule>::Kept> { Claim { kept: k } }\n\nfn main() -> u32 {\n    let _c = wrap<ByToken>(Token { _seal: () });\n    3\n}\n"
+ }
+}

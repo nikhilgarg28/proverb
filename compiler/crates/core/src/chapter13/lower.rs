@@ -1015,6 +1015,28 @@ impl<'a> Lo<'a> {
         Ok(r)
     }
 
+    /// Puts `Nat` for each argument that proofs can't describe, such as a
+    /// function's model type, where the declaration of an inductive type
+    /// says nothing about it: any type may stand there (`Kernel.fillIdle`).
+    fn fill_idle(&mut self, f: Tm, args: &mut [Tm]) {
+        let unknown = |st: &Store, a: Tm| matches!(st.tm_view(a), View::Unrepresented { .. });
+        if !args.iter().any(|a| unknown(self.st, *a)) {
+            return;
+        }
+        let View::Const { name, .. } = self.st.tm_view(f) else {
+            return;
+        };
+        let all = self.scope.types.inductives;
+        let Some(d) = super::idle::params_of(all, self.st.name(name)) else {
+            return;
+        };
+        for (i, a) in args.iter_mut().enumerate() {
+            if unknown(self.st, *a) && super::idle::idle_param(all, &mut vec![], d, i) {
+                *a = mk::c(self.st, "Nat", &[]);
+            }
+        }
+    }
+
     fn lower(&mut self, ctx: Ctx, t: Tm) -> Result<Tm, String> {
         let v = match self.st.tm_view(t) {
             View::Var { x } => {
@@ -1029,8 +1051,9 @@ impl<'a> Lo<'a> {
                 View::Bound { i }
             }
             View::App { f, args } => {
-                let f = self.tm(ctx, f)?;
                 let mut args = self.st.args_items(args);
+                self.fill_idle(f, &mut args);
+                let f = self.tm(ctx, f)?;
                 for a in &mut args {
                     *a = self.tm(ctx, *a)?;
                 }

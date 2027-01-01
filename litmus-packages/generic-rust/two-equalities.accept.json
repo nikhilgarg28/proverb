@@ -1,0 +1,14 @@
+{
+  "question": "Can a float be an argument for Rust's `PartialEq`, which promises nothing?",
+  "spec": [
+    "rust.generic.bounds"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub fn same<T: PartialEq>(a: &T, b: &T) -> bool { a == b }\npub fn nan() -> f64 { f64::NAN }\n",
+    "app/src/main.prvb": "use rust::helpers::{nan, same};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let x = nan();\n    if same(&x, &x) { 1 } else { 0 }\n}\n"
+  }
+}

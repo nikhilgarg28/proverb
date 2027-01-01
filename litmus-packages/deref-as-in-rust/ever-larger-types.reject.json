@@ -1,0 +1,16 @@
+{
+  "question": "Does a type whose `Target` grows at each step stop the search?",
+  "spec": [
+    "ops.deref.limit"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::ops::Deref;\n\npub struct Grow<T> { pub inner: T }\n\nimpl<T> Deref for Grow<T> {\n    type Target = Grow<Option<T>>;\n    type Needs = ();\n    fn deref(&self) -> &Grow<Option<T>> { self.deref() }\n}\n\nfn f(g: &Grow<u32>) -> u32 { g.missing }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "128 steps"
+  }
+}

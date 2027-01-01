@@ -368,7 +368,30 @@ def aggregate(rng, family):
     second = pick(("h", "pass(h)", "R { n: 2 }", "g"))
     record = f"P {{ {path}: {arg}, {other}: {second} }}"
     args = "g: R, h: R"
-    if family == "build":
+    if family == "borrow_pair":
+        left, right = pick(("x", "y")), pick(("x", "y"))
+        first, second = pick(("&", "&mut ")), pick(("&", "&mut "))
+        return ("struct N { x: u32, y: u32 }\n"
+                f"fn call(a: {first}u32, b: {second}u32) {{}}\n"
+                f"fn f(n: &mut N) {{ call({first}n.{left}, {second}n.{right}); }}\n")
+    if family in ("borrow_refill", "borrow_early"):
+        args = "p: &mut P, g: R"
+        body = f"eat(p.{path}); "
+        if family == "borrow_early":
+            args += ", c: bool"
+            body += pick(("if c { return; } ", f"if c {{ p.{path} = g; return; }} "))
+        body += f"p.{path} = {arg};"
+    elif family in ("arm_sibling_overwrite", "loop_sibling_overwrite"):
+        args = "p: P, c: bool"
+        replace = pick(("R { n: 1 }", "pass(R { n: 2 })"))
+        refill = pick(("R { n: 3 }", "R { n: num(4) }"))
+        action = f"eat(p.{path}); p.{other} = {replace}; p.{path} = {refill};"
+        if family == "arm_sibling_overwrite":
+            control = f"if c {{ {action} }} else {{}}"
+        else:
+            control = f"loop {{ {action} if c {{ break; }} else {{ continue; }} }}"
+        body = f"let mut p = p; {control} pair(p);"
+    elif family == "build":
         value = pick((record, f"P {{ {path}: {arg} }}", f"P {{ a: {arg}, a: h }}",
                       f"P {{ a: {arg}, extra: h }}"))
         variant = pick((f"E::B({value})", f"E::A({arg}, {second})", f"E::A({arg})"))
@@ -454,12 +477,60 @@ def aggregate(rng, family):
     return header + f"fn f({args}) {{ {body} }}\n"
 
 
+def joined_bound(rng, loop, contract):
+    length = rng.randint(2, 9)
+    initial = rng.randrange(2 * length)
+    param = ", k: usize" if contract else ""
+    needs = f" needs(@(k < {length}))" if contract else ""
+    value = "k" if contract else str(rng.randrange(length + 2))
+    assign = f"i = {value};"
+    branch = (f"loop {{ {assign} if c {{ break; }} }}" if loop else
+              f"if c {{ {assign} }} else {{ {assign} }}")
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+            f"fn f(xs: [u32; {length}], c: bool{param}){needs} {{ "
+            f"let mut xs = xs; let mut i = {initial}usize; {branch} set(&mut xs[i], 1); }}\n")
+
+
+def nested_join(rng, shape):
+    initial = rng.randrange(12)
+    if shape == "record":
+        other = rng.choice([initial, initial + 1])
+        return ("struct N { x: u32, y: u32 }\n"
+                "fn f(n: N, c: bool, v: u32) { let mut n = n; "
+                f"if c {{ n = N {{ x: v, y: {initial} }}; }} "
+                f"else {{ n = N {{ x: v, y: {other} }}; }} prove!(n.x === v); }}\n")
+    bound = shape.endswith("_bound")
+    length = rng.randint(2, 9)
+    rhs = "k" if bound else rng.choice(["k", str(rng.randrange(12))])
+    assign = f"x = {rhs};"
+    inner = f"if d {{ {assign} }} else {{ {assign} }}"
+    body = (f"loop {{ {inner} if c {{ break; }} }}" if shape.startswith("loop") else
+            f"if c {{ {inner} }} else {{ {assign} }}")
+    if bound:
+        return ("fn set(x: &mut u32, v: u32) { x = v; }\n"
+                f"fn f(xs: [u32; {length}], c: bool, d: bool, k: usize) needs(@(k < {length})) {{ "
+                f"let mut xs = xs; let mut x = {initial}usize; {body} set(&mut xs[x], 1); }}\n")
+    return (f"fn f(c: bool, d: bool, k: u32) {{ let mut x = {initial}u32; "
+            f"{body} prove!(x === {rhs}); }}\n")
+
+
+def joined_call(rng, mutable):
+    before = "".join(f"set(&mut z, {rng.randrange(10)}); " for _ in range(rng.randrange(1, 4)))
+    call = ("let mut y = v; set(&mut y, v);" if mutable else "let y = get(&v);")
+    getter = "" if mutable else "fn get(x: &u32) -> u32 { 4 }\n"
+    return ("fn set(x: &mut u32, v: u32) { x = v; }\n" + getter
+            + "fn f(c: bool, d: bool, v: u32) { let mut z = 1u32; let mut x = 0u32; "
+            + f"if d {{ {before} }} {call} if c {{ x = y; }} else {{ x = y; }} prove!(x === y); }}\n")
+
+
 def generate(seed, count):
     rng = random.Random(seed)
     cases, seen = [], set()
     families = ("build", "nested", "assign", "pattern", "temporary", "loop", "branch",
                 "linear", "tuple", "deferred", "copy", "arm_build", "loop_build",
-                "partial_local", "partial_field", "loop_field")
+                "partial_local", "partial_field", "loop_field", "borrow_pair",
+                "borrow_refill", "borrow_early", "arm_sibling_overwrite",
+                "loop_sibling_overwrite")
     while len(cases) < count:
         # Rotate through every family before sampling further combinations.
         # Small families eventually exhaust their distinct shapes.
@@ -479,6 +550,18 @@ def generate(seed, count):
         if shape not in seen:
             cases.append(source)
             seen.add(shape)
+    # An independent stream preserves the numbering of earlier regressions.
+    bounds = random.Random(seed)
+    for index in (30, 31, 62, 63):
+        if index < count:
+            cases[index] = joined_bound(bounds, loop=index % 2, contract=index >= 62)
+    shapes = ("branch_eq", "loop_eq", "branch_bound", "loop_bound", "record")
+    for index, shape in enumerate(shapes, 64):
+        if index < count:
+            cases[index] = nested_join(bounds, shape)
+    for index in (69, 70):
+        if index < count:
+            cases[index] = joined_call(bounds, mutable=index == 69)
     return cases
 
 
@@ -765,8 +848,16 @@ def main():
         else:
             print(f"seed {args.seed}, {args.cases} generated programs", flush=True)
             cases = generate(args.seed, args.cases)
+            # Compare directed borrow programs through the very same compiler
+            # and model paths, without perturbing the seeded sample below.
+            borrows = sorted((LEAN / "Reference/finish/borrows").glob("*.prvb"))
+            cases.extend(path.read_text() for path in borrows)
             start = time.monotonic()
             _, rows, checks = evaluate(args, work, cases)
+            directed = rows[args.cases:]
+            for path, row in zip(borrows, directed, strict=True):
+                row["fixture"] = path.name
+            print("Borrow fixtures:", dict(Counter(row["result"] for row in directed)), flush=True)
             counts = dict(Counter(row["result"] for row in rows))
             elapsed = round(time.monotonic() - start, 2)
             print(f"{len(rows)} comparisons in {elapsed}s: {counts}", flush=True)
@@ -811,6 +902,7 @@ def main():
             summary["first_known_difference"] = min(first.values(), default=None)
             summary["first_known_difference_by_cause"] = first
             failed = any(key not in {"agree", "known-difference", "gap", "unsupported"} for key in counts)
+            failed |= any(row["result"] != "agree" for row in directed)
             # A conflict or silent site must fail even if another stage masks it.
             failed |= any(row[phase] in {"conflict", "silent"} for row in rows for phase in ("source", "model"))
             failed |= any(verdict in ("core-refusal", "rewrite-error") for _, verdict in alternates)
@@ -822,7 +914,7 @@ def main():
                 failed |= any(result["outcome"] != "detected" for result in mutations.values())
             cert_start = time.monotonic()
             try:
-                verified, timeouts, memories, refusals = certify(rows, work, args.seed, args.certificates, args.jobs)
+                verified, timeouts, memories, refusals = certify(rows[:args.cases], work, args.seed, args.certificates, args.jobs)
             except subprocess.CalledProcessError as error:
                 summary["certificate_error"] = str(error)
                 failed = True

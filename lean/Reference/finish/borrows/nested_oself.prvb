@@ -1,0 +1,15 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    let mut a = 0u32;
+    if c {
+        a = n.y;
+    } else {
+        a = n.y;
+    }
+    prove!(n.y === a);
+}

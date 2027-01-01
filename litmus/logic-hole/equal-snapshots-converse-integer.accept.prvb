@@ -1,0 +1,22 @@
+//~ question: Does search give equal snapshots from equal integers, whose model leaves nothing out?
+//~ spec: logic.hole.fact, types.logical.snapshot.int
+//~ rfc: 0225
+
+fn back(a: u32, b: u32)
+    needs(@(a === b))
+{
+    prove!(snap!(a) === snap!(b));
+}
+
+fn chars(a: char, b: char)
+    needs(@(a === b))
+{
+    prove!(snap!(a) === snap!(b));
+}
+
+// the equation of the numbers need not be a fact itself
+fn between(a: i64, b: i64)
+    needs(@(a <= b), @(b <= a))
+{
+    prove!(snap!(a) === snap!(b));
+}

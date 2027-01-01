@@ -3262,10 +3262,25 @@ fn aborting_entry(cx: &Cx<'_>, name: String, r#trait: &str, sig: &c::FnSig) -> R
         unreachable!()
     };
     let mut fx = Fx::new(cx, vec![]);
-    let params = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, &(mode, ty))| Param {
+    // a lent tuple is passed part by part, as in the type of a pointer to it
+    let mut parts = vec![];
+    for &(mode, ty) in inputs {
+        let mut pending = vec![(ty, true)];
+        while let Some((ty, whole)) = pending.pop() {
+            match &*ty {
+                RTyKind::Tuple(all)
+                    if mode != Mode::Value
+                        && (whole || mode == Mode::Shared && !all.is_empty()) =>
+                {
+                    pending.extend(all.iter().rev().map(|t| (*t, false)));
+                }
+                _ if ty.is_runtime() => parts.push((mode, ty)),
+                _ => {}
+            }
+        }
+    }
+    let params = (parts.into_iter().enumerate())
+        .map(|(i, (mode, ty))| Param {
             local: fx.new_local(&format!("arg{i}"), ty),
             mode,
             limits: None,

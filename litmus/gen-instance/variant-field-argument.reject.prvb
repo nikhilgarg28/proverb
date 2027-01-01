@@ -1,0 +1,11 @@
+//~ question: Is the type of a variant's field checked against its own parameters' classes?
+//~ spec: core.check.instance
+
+struct Plain { n: u32 }
+struct Sent<T: Copy> { x: T }
+
+enum Was {
+    A(Sent<Plain>), //~ error[P0225]: Plain is not Copy
+}
+
+fn main() {}

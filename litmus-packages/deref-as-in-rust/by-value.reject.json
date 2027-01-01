@@ -1,0 +1,16 @@
+{
+  "question": "Does an argument that isn't a reference follow?",
+  "spec": [
+    "ops.deref.coerce"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nfn twice(n: u32) -> u32 { n.wrapping_mul(2) }\n\nfn f() -> u32 needs(Heap, Abort) {\n    let b: Box<u32, Malloc> = Box::new(21u32).or_abort();\n    let n = twice(b);\n    n\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`*b`"
+  }
+}

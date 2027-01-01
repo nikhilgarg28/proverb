@@ -1,7 +1,7 @@
 allocator/ambient-with-private-field.reject.prvb: P0282
 allocator/birth-claim-from-c.reject.prvb: P0290
 allocator/birth-share-from-c.reject.prvb: P0290
-allocator/box-not-allocator.reject.prvb: P0225
+allocator/box-not-allocator.reject.prvb: P0225 P0225
 allocator/fresh-forged.reject.prvb: P0204
 allocator/fresh-unstated.reject.prvb: P0290
 allocator/id-of-other-crates-type.reject.prvb: P0290
@@ -83,6 +83,7 @@ gen-impl/model-head-written-model.reject.prvb: P0236
 gen-impl/overlapping.reject.prvb: P0235
 gen-impl/overrides-agree-variant-2.reject.prvb: P0200
 gen-impl/overrides-agree.reject.prvb: P0200
+gen-impl/snapshot-head-overlap.reject.prvb: P0235 P0235 P0235
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0203
 gen-impl/std-dictionary-selection.reject.prvb: P0203
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0203
@@ -91,8 +92,18 @@ gen-impl/trait-signatures-structural.reject.prvb: P0200
 gen-infer/allocator-nothing-says.reject.prvb: P0334
 gen-infer/none-alone.reject.prvb: P0334
 gen-infer/unused-parameter-of-call.reject.prvb: P0334
+gen-instance/annotation-argument.reject.prvb: P0225
 gen-instance/argument-not-copy.reject.prvb: P0225
+gen-instance/associated-type-argument.reject.prvb: P0225
+gen-instance/field-argument-of-itself.reject.prvb: P0225
+gen-instance/impl-head-argument.reject.prvb: P0225
+gen-instance/literal-generic-argument.reject.prvb: P0225
+gen-instance/literal-linear-argument.reject.prvb: P0225
+gen-instance/literal-linear-used-twice.reject.prvb: P0225
+gen-instance/logical-parameter-argument.reject.prvb: P0225
 gen-instance/unequal-keys-miss-bound.reject.prvb: P0225
+gen-instance/variant-argument.reject.prvb: P0225
+gen-instance/variant-field-argument.reject.prvb: P0225
 gen-member/qualified-unknown-trait-step.reject.prvb: P0203 P0203
 gen-param/field-of-parameter.reject.prvb: P0203
 gen-recursion/declared-type-grows.reject.prvb: P0237
@@ -282,7 +293,7 @@ perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: P0202
 perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0230 P0200
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb: P0200
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: P0200
-perm-charter/generic-charter-records-variant-3.reject.prvb: P0225 P0203
+perm-charter/generic-charter-records-variant-3.reject.prvb: P0225 P0203 P0225
 perm-charter/generic-charter-records-variant-4.reject.prvb: P0200
 perm-charter/inherent-charter-contract-variant-4.reject.prvb: P0200 P0200
 perm-charter/inherent-charter-owner-index-variant-3.reject.prvb: P0200
@@ -334,7 +345,7 @@ perm-deed/wrapper-index-apart-from-asset-variant-4.reject.prvb: P0200
 perm-deed/wrapper-index-apart-from-asset-variant-5.reject.prvb: P0200
 perm-deed/wrapper-index-apart-from-asset-variant-7.reject.prvb: P0200 P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-11.reject.prvb: P0201
-perm-deed/wrapper-keeps-declared-index-variant-12.reject.prvb: P0200 P0200
+perm-deed/wrapper-keeps-declared-index-variant-12.reject.prvb: P0200 P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-3.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-4.reject.prvb: P0200 P0200
 perm-deed/wrapper-keeps-declared-index-variant-6.reject.prvb: P0200 P0200
@@ -353,7 +364,7 @@ perm-record/declared.reject.prvb: P0201
 perm-record/erased-record-snapshot-fields-variant-3.reject.prvb: P0200
 perm-record/exclusive-record-field-access-variant-3.reject.prvb: P0210
 perm-record/indexed-permission-live-key.reject.prvb: P0200
-perm-record/nominal-permission-carrier-bound.reject.prvb: P0200
+perm-record/nominal-permission-carrier-bound.reject.prvb: P0225 P0200
 perm-record/owned-wrapper-identity-variant-4.reject.prvb: P0200
 perm-record/packed-permissions-opaque-index-variant-3.reject.prvb: P0200
 perm-record/shared-permission-relays-record-variant-2.reject.prvb: P0202
@@ -391,6 +402,14 @@ type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
+types-array/repeat-none-any-type.accept.prvb: P0225
+types-array/repeat-none-linear-dropped.reject.prvb: P0225
+types-array/repeat-none-linear.accept.prvb: P0225
+types-array/repeat-union-variant.accept.prvb: P0225
+types-array/repeat-variable-that-is-none.reject.prvb: P0225
+types-array/repeat-variant-with-a-permission.reject.prvb: P0225
+types-array/repeat-variant-with-a-value.reject.prvb: P0225
+types-array/repeat-variant-with-drop.accept.prvb: P0225
 types-class/copy-generic-bound.reject.prvb: P0225
 types-class/copy-generic-field.reject.prvb: P0215
 types-class/copy-generic-own-drop.reject.prvb: P0215 P0225
@@ -485,7 +504,7 @@ unfold-term/opening-permission-directional-variant-7.reject.prvb: P0250
 values-alias/alias-returned-final.accept.prvb: P0203 P0203
 values-drop/drop-concrete-argument.reject.prvb: P0259
 values-drop/drop-extra-bound.reject.prvb: P0259
-values-drop/drop-missing-bound.reject.prvb: P0259
+values-drop/drop-missing-bound.reject.prvb: P0259 P0225
 values-drop/drop-swapped-parameters.reject.prvb: P0259
 values-drop/not-discard-with-drop.reject.prvb: P0216
 values-fresh-field/assigned.reject.prvb: P0220

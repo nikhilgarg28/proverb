@@ -1,0 +1,16 @@
+{
+  "question": "May a loop keep a borrow of the largest element so far?",
+  "spec": [
+    "refs.early",
+    "refs.share"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn largest(xs: &[u32; 3]) -> u32 {\n    let mut best = None;\n    let mut most = 0u32;\n    let mut i = 0usize;\n    while i < 3 {\n        if xs[i] > most {\n            most = xs[i];\n            best = Some(&xs[i]);\n        }\n        i += 1;\n    }\n    match best { Some(r) => *r, None => 0 }\n}\n\n// largest(&[3, 42, 5]) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}

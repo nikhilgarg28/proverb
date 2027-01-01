@@ -1,0 +1,16 @@
+{
+  "question": "Does `*b` stand for the value that a box leads to?",
+  "spec": [
+    "ops.deref.star",
+    "ops.deref.written"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\nuse std::perm::{Abort, Heap};\n\nfn f() -> u32 needs(Heap, Abort) {\n    let mut b: Box<u32, Malloc> = Box::new(41u32).or_abort();\n    let n = *b;\n    *b = n.wrapping_add(1);\n    b.into_inner()\n}\n\n// f() => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "a prefix `*` awaits a parser build"
+  }
+}

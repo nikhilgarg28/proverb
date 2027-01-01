@@ -1,0 +1,5 @@
+[package]
+name = "plain"
+
+[native.t]
+link = "t"
