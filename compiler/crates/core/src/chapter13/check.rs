@@ -6477,14 +6477,10 @@ fn trait_defaults_ok(k: &Kernel<'_>, st: &mut Store, t: &super::TraitDecl) -> Ch
             if lookup(&t.defaults, m.as_str()).is_some() {
                 continue;
             }
-            signature_levels(
-                k,
-                st,
-                &format!("{}::{m}", t.name),
-                &[lead.as_slice(), sig.type_params.as_slice()].concat(),
-                &t.indices,
-                sig,
-            )?;
+            let params = [lead.as_slice(), sig.type_params.as_slice()].concat();
+            signature_scoped(k, st, &params, &t.indices, sig)
+                .map_err(|e| e.in_decl(&format!("{}::{m}", t.name)))?;
+            signature_levels(k, st, m, &params, &t.indices, sig)?;
         }
     }
     need!(
@@ -10430,7 +10426,6 @@ fn signature_levels(
     indices: &[(String, LogicalTy)],
     sig: &FnSig,
 ) -> Chk<()> {
-    signature_scoped(k, st, params, indices, sig).map_err(|e| e.in_decl(name))?;
     let mut l = [indices, &sig.generic].concat();
     k.declaration_levels(st, name, params, &l, [])?;
     let under = k.scoped(params.to_vec());
@@ -10445,6 +10440,12 @@ fn signature_levels(
         }
     }
     Ok(())
+}
+
+/// What a function's signature names, and the levels of its types.
+fn function_signature(k: &Kernel<'_>, st: &mut Store, name: &str, sig: &FnSig) -> Chk<()> {
+    signature_scoped(k, st, &sig.type_params, &[], sig).map_err(|e| e.in_decl(name))?;
+    signature_levels(k, st, name, &sig.type_params, &[], sig)
 }
 
 /// A represented tuple's snapshot binds each component at the universe
@@ -10541,10 +10542,10 @@ fn declaration_checks(
         }
         let ordinary = k.functions().admission().filter(|&(i, _)| i >= functions);
         for (name, sig) in ordinary.map(|(_, (name, sig, _))| (name, sig)) {
-            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
+            function_signature(k, st, name, sig)?;
         }
         for (name, sig, _) in k.functions().erased().skip(erased) {
-            signature_levels(k, st, name, &sig.type_params, &[], sig)?;
+            function_signature(k, st, name, sig)?;
         }
     }
     bound_ok(p)?;
@@ -11313,7 +11314,7 @@ impl Session {
             let row: Declared<'_> = (name, sig, body.is_some());
             names::function(name, sig).ok()?;
             consts.signature(name, sig).ok()?;
-            signature_levels(&k, st, name, &sig.type_params, &[], sig).ok()?;
+            function_signature(&k, st, name, sig).ok()?;
             foreign.signature(name, sig).ok()?;
             binds_once(&[], sig).ok()?;
             params_ok(name, &sig.type_params).ok()?;
