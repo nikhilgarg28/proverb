@@ -247,6 +247,10 @@ fn at_evidence(
     ty.subst_types(types)
 }
 
+/// The type parameters of an implementation and the associated types it
+/// defines over them.
+pub(crate) type AssocValues = (Vec<c::TyParam>, Vec<(c::Name, c::Ty)>);
+
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -495,7 +499,7 @@ pub struct Env {
     /// The run-time associated types that each implementation gives, by
     /// its path, with its type parameters: what a projection whose evidence
     /// names it stands for ([`Env::given`]).
-    pub assoc_values: LayeredMap<String, (Vec<c::TyParam>, Vec<(c::Name, c::Ty)>)>,
+    pub assoc_values: LayeredMap<String, AssocValues>,
     /// The associated types each trait declares `Logical`, by the trait's
     /// path.
     #[serde(default)]
@@ -2752,7 +2756,9 @@ impl Env {
         else {
             return ty.clone();
         };
-        let found = indices.is_empty().then(|| self.assoc_values.get(by.as_str()));
+        let found = indices
+            .is_empty()
+            .then(|| self.assoc_values.get(by.as_str()));
         let Some((params, values)) = found.flatten() else {
             return ty.clone();
         };
