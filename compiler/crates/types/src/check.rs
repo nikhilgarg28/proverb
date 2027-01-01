@@ -9471,7 +9471,31 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let Some(place) = first_expr(n) else {
             return self.unknown();
         };
-        let t = self.check_place(place, exp, written == Mode::Mut);
+        // A shared accessor in the library may yield text as its bytes.
+        // Keep the source place typed as str so Core checks the conversion,
+        // the original borrow and its snapshot at the return.
+        let bytes = exp.filter(|e| {
+            mode == Mode::Shr
+                && written == Mode::Shr
+                && matches!(self.kind(self.shallow(e.ty)),
+                    Kind::Slice(elem) if self.kind(self.shallow(elem)) == Kind::Int(IntTy::U8))
+                && self
+                    .cx
+                    .reader
+                    .std()
+                    .in_std(self.cx.reader.module(self.file))
+        });
+        let t = if let Some(bytes) = bytes {
+            let found = self.check_place(place, None, false);
+            if self.kind(self.shallow(found)) == Kind::Str {
+                bytes.ty
+            } else {
+                self.expect(place, found, exp);
+                found
+            }
+        } else {
+            self.check_place(place, exp, written == Mode::Mut)
+        };
         self.check_yielded_place(place, written == Mode::Mut && written == mode);
         if written != mode {
             let start = n.span().start;
