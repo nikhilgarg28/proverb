@@ -234,6 +234,8 @@ pub struct Env {
     /// Each enum's variants in declaration order, with the number of
     /// runtime fields of each.
     pub enums: LayeredMap<String, Vec<(String, usize)>>,
+    /// RFC 0239 counts erased payloads too. Record eligibility before erasure.
+    linear_tokens: LayeredSet<String>,
     /// The structs and enums as Core declares them, for deciding which
     /// values need a drop (`core.ctx.drop`).
     pub adts: (LayeredVec<c::StructDecl>, LayeredVec<c::EnumDecl>),
@@ -666,6 +668,7 @@ impl Env {
         self.structs.freeze();
         self.perms.freeze();
         self.enums.freeze();
+        self.linear_tokens.freeze();
         self.drop_fns.freeze();
         self.logical_adts.freeze();
         self.models.freeze();
@@ -1552,6 +1555,7 @@ impl Env {
             structs: LayeredMap::new(),
             perms: LayeredSet::new(),
             enums: LayeredMap::new(),
+            linear_tokens: LayeredSet::new(),
             adts: (LayeredVec::new(), LayeredVec::new()),
             drop_fns: LayeredSet::new(),
             type_levels: LayeredMap::new(),
@@ -1987,6 +1991,12 @@ impl Env {
                         (v.clone(), runtime)
                     })
                     .collect();
+                if e.linear
+                    && !e.variants.is_empty()
+                    && e.variants.iter().all(|(_, fs)| fs.is_empty())
+                {
+                    env.linear_tokens.insert(path.clone());
+                }
                 env.enums.insert(path, variants);
             }
         }
@@ -10513,19 +10523,27 @@ fn bool_case(o: c::Operand, h: String, yes: Closed, no: Closed) -> (c::Stmt, Vec
     )
 }
 
+fn payload_alternatives(pat: &t::Pat) -> bool {
+    matches!(&pat.kind, t::PatKind::Or(parts) if parts.iter().any(
+        |p| matches!(&p.kind, t::PatKind::Variant { fields, .. } if !fields.is_empty())
+    ))
+}
+
 /// Whether one arm binds a part by value, or leaves it in place with `_`,
 /// where another arm tests a variant at or inside it (`Item(Ready(t))`
 /// and `Item(rest)`, `V(t)` and `_`), as paths of components.
 fn binds_above_a_test(arms: &[t::Arm]) -> bool {
-    fn walk(
-        p: &t::Pat,
-        at: &mut Vec<usize>,
-        tests: &mut Vec<Vec<usize>>,
-        binds: &mut Vec<Vec<usize>>,
+    fn walk<'p>(
+        p: &'p t::Pat,
+        at: &mut Vec<(&'p str, usize)>,
+        tests: &mut Vec<Vec<(&'p str, usize)>>,
+        binds: &mut Vec<Vec<(&'p str, usize)>>,
     ) {
-        let parts: &[t::Pat] = match &p.kind {
+        let (tag, parts) = match &p.kind {
             t::PatKind::Bind { mode, sub, .. } => {
-                if *mode == t::BindMode::ByValue && !at.is_empty() {
+                // A whole fallback also needs the intact enum when
+                // another arm tests only the outer tag.
+                if *mode == t::BindMode::ByValue && (!at.is_empty() || sub.is_none()) {
                     binds.push(at.clone());
                 }
                 if let Some(sub) = sub {
@@ -10546,14 +10564,14 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
                 binds.push(at.clone());
                 return;
             }
-            t::PatKind::Variant { fields, .. } => {
+            t::PatKind::Variant { variant, fields } => {
                 tests.push(at.clone());
-                fields
+                (variant.as_str(), fields)
             }
-            t::PatKind::Tuple(fields) => fields,
+            t::PatKind::Tuple(fields) => ("", fields),
             t::PatKind::Struct { fields, .. } => {
                 for (i, (_, f)) in fields.iter().enumerate() {
-                    at.push(i);
+                    at.push(("", i));
                     walk(f, at, tests, binds);
                     at.pop();
                 }
@@ -10562,7 +10580,7 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
             _ => return,
         };
         for (i, f) in parts.iter().enumerate() {
-            at.push(i);
+            at.push((tag, i));
             walk(f, at, tests, binds);
             at.pop();
         }
@@ -11078,9 +11096,6 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
-    /// Open structs whose sibling-dependent fields got independent names
-    /// at a join. Using the fields separately is still allowed.
-    detached: BTreeSet<(String, Vec<String>)>,
     /// Outer variants still possible after a test on an owned local.
     /// Absence means no restriction. Core must prove each excluded case.
     variants: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
@@ -11836,12 +11851,6 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
         }
     }
     Flow {
-        detached: arrivals
-            .iter()
-            .flat_map(|a| &a.detached)
-            .filter(|(x, _)| scope.contains(x))
-            .cloned()
-            .collect(),
         variants,
         once,
         scope: scope.to_vec(),
@@ -12653,7 +12662,6 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
-            detached: BTreeSet::new(),
             variants: BTreeMap::new(),
             once: BTreeMap::new(),
             whole: params().collect(),
@@ -13993,7 +14001,6 @@ impl<'a> Body<'a> {
         let Some(x) = root(p).map(str::to_string) else {
             return;
         };
-        self.clear_detached(p);
         self.seg.flow.variants.retain(|(root, _), _| root != &x);
         self.changed(&Source::Place(x.clone()));
         // A place written while its local is whole is never one a sibling's
@@ -14837,7 +14844,7 @@ impl<'a> Body<'a> {
             return Ok(false);
         };
         if self.seg.flow.whole.remove(x) {
-            self.pack(&p)?;
+            self.push(Frame::Pack { p: p.clone() });
             // a place opened with access to write it has new content
             // after `pack`
             if let Some(r) = root(&p)
@@ -15063,7 +15070,8 @@ impl<'a> Body<'a> {
                 self.close(&fp, inner)?;
             }
         }
-        self.pack(p)
+        self.push(Frame::Pack { p: p.clone() });
+        Ok(())
     }
 
     /// Whether `p` is the `self` of the `drop` being elaborated.
@@ -15279,7 +15287,7 @@ impl<'a> Body<'a> {
             if !open.is_empty() || depth == 0 && self.tuples.contains_key(&x) {
                 break;
             }
-            self.pack(q)?;
+            self.push(Frame::Pack { p: q.clone() });
             if depth == 0 {
                 self.seg.flow.open.remove(&x);
                 self.seg.flow.whole.insert(x.clone());
@@ -15435,7 +15443,6 @@ impl<'a> Body<'a> {
             {
                 self.close(p, &fields)?;
             }
-            self.clear_detached(p);
             if self.exits.values().any(|e| e.place == x) {
                 self.used_up.insert(x, node);
             }
@@ -15480,7 +15487,6 @@ impl<'a> Body<'a> {
         {
             self.close(p, &fields)?;
         }
-        self.clear_detached(p);
         Ok(())
     }
 
@@ -15684,7 +15690,23 @@ impl<'a> Body<'a> {
         });
         // Register payload storage oldest-last. Named bindings are added
         // later, so they end first, then ignored parts in declaration order.
-        for (x, t) in payload.iter().rev() {
+        for (i, (x, t)) in payload.iter().enumerate().rev() {
+            // The commit gives the tested payload a new local name.
+            // Keep its known tag so cleanup ignores impossible variants.
+            if self.needs_variant_proof(t) {
+                let field = payload_place(&p, &v, i);
+                if let Some(tag) = self.found.iter().rev().find_map(|f| match f {
+                    Found::Variant { place, variant, .. } if place == &field => {
+                        Some(variant.clone())
+                    }
+                    _ => None,
+                }) {
+                    self.seg
+                        .flow
+                        .variants
+                        .insert((x.clone(), vec![]), BTreeSet::from([tag]));
+                }
+            }
             self.owned.insert(x.to_string(), t.clone());
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
@@ -16286,8 +16308,9 @@ impl<'a> Body<'a> {
         xs: impl Iterator<Item = &'x String>,
         written: &Writes,
         joined: &Flow,
+        at_head: bool,
         head: impl Fn(&str) -> Option<String>,
-    ) -> Vec<c::Listed> {
+    ) -> R<Vec<c::Listed>> {
         let mut out = vec![];
         for x in xs {
             let mut paths = written.since(&self.seg.flow.written, x);
@@ -16297,6 +16320,21 @@ impl<'a> Body<'a> {
                 };
                 if self.seg.flow.open.get(x) != Some(open) {
                     continue;
+                }
+                // An inner join can repack the owner, then drop a refilled
+                // field on the way here. Its fresh whole name also changed
+                // every surviving projection, even if the shape is back
+                // to the original one (#1271).
+                if paths.iter().any(Vec::is_empty)
+                    && let Some(ty) = self.owned.get(x).cloned()
+                {
+                    // After a join Core names the remaining fields itself. A
+                    // loop head has only the types from before the loop.
+                    if !at_head || self.sibling_typed(&ty, open)? {
+                        continue;
+                    }
+                    paths.clear();
+                    self.whole_fields(&ty, open, &[], &mut paths)?;
                 }
                 paths.retain(|path| {
                     let mut fields = open;
@@ -16322,7 +16360,7 @@ impl<'a> Body<'a> {
                 });
             }
         }
-        out
+        Ok(out)
     }
 
     /// Refuse a join point after here where the paths to it, which have
@@ -16340,6 +16378,28 @@ impl<'a> Body<'a> {
             );
         }
         Ok(())
+    }
+
+    /// Whether a field that an open place still has takes its type from a
+    /// sibling's value, at any depth.
+    fn sibling_typed(&mut self, ty: &c::Ty, open: &Opened) -> R<bool> {
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(d) = declared(&self.tys.env.adts.0, name)
+            && d.fields.iter().enumerate().any(|(i, (f, u))| {
+                !matches!(open.get(f), Some(Part::Moved))
+                    && d.fields[..i].iter().any(|(g, _)| u.mentions(self.st, g))
+            })
+        {
+            return Ok(true);
+        }
+        for (f, u) in self.fields_of(ty)? {
+            if let Some(Part::Open(inner)) = open.get(&f)
+                && self.sibling_typed(&u, inner)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The fields of an open place that are whole, at every depth.
@@ -16361,73 +16421,12 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
-    fn clear_detached(&mut self, p: &c::Place) {
-        if !self.seg.flow.detached.is_empty()
-            && let Some((x, path)) = variant_key(p)
-        {
-            self.seg
-                .flow
-                .detached
-                .retain(|(root, fields)| *root != x || !fields.starts_with(&path));
-        }
-    }
-
-    fn pack(&mut self, p: &c::Place) -> R<()> {
-        if !self.seg.flow.detached.is_empty()
-            && variant_key(p).is_some_and(|key| self.seg.flow.detached.contains(&key))
-        {
-            return unsupported(
-                self.at,
-                "rebuilding a struct after a join separated a proof from its sibling field",
-            );
-        }
-        self.push(Frame::Pack { p: p.clone() });
-        Ok(())
-    }
-
-    /// A change of shape gives every whole component a fresh name, including
-    /// proofs about siblings. Only packing needs the connection again.
-    fn mark_detached(
-        &mut self,
-        ty: &c::Ty,
-        open: &Opened,
-        key: (String, Vec<String>),
-        detached: &mut BTreeSet<(String, Vec<String>)>,
-    ) -> R<()> {
-        if let c::Ty::Named { name, .. } = ty
-            && let Some(d) = declared(&self.tys.env.adts.0, name)
-            && d.fields
-                .iter()
-                .enumerate()
-                .any(|(i, (_, u))| d.fields[..i].iter().any(|(f, _)| u.mentions(self.st, f)))
-        {
-            detached.insert(key.clone());
-        }
-        if open.values().any(|p| matches!(p, Part::Open(_))) {
-            for (f, u) in self.fields_of(ty)? {
-                if let Some(Part::Open(inner)) = open.get(&f) {
-                    let mut child = key.clone();
-                    child.1.push(f);
-                    self.mark_detached(&u, inner, child, detached)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
     /// (`values.open.join`), with a fresh name for each whole place written
     /// on the way, including fields under an unchanged open shape.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
-        for (x, fields) in &flow.open {
-            if self.seg.flow.open.get(x) != Some(fields)
-                && let Some(ty) = self.owned.get(x).cloned()
-            {
-                self.mark_detached(&ty, fields, (x.clone(), vec![]), &mut flow.detached)?;
-            }
-        }
         self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
@@ -16443,7 +16442,7 @@ impl<'a> Body<'a> {
             .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
             .cloned()
             .collect();
-        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None);
+        let listed = self.listed(places.iter(), &flow.written, &flow, false, |_| None)?;
         // Core joins a partly moved product by its remaining shape.
         // After repacking it, the old projections need not be definitionally
         // equal to the new ones. An enclosing loop or join must therefore
@@ -19531,9 +19530,9 @@ impl<'a> Body<'a> {
             .collect();
         self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
-        let listed = self.listed(changed.iter(), &back, &head, |x| {
+        let listed = self.listed(changed.iter(), &back, &head, true, |x| {
             Some(steps(x)?.head.clone())
-        });
+        })?;
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
@@ -23189,6 +23188,8 @@ enum ArmExit {
     /// The body is a join point the path jumps to, its bindings declared
     /// before the match.
     Join(String, Vec<String>),
+    /// A shared arm without bindings owns the intact enum until scope exit.
+    Whole(String, String),
 }
 
 impl<'a> Body<'a> {
@@ -23291,6 +23292,20 @@ impl<'a> Body<'a> {
             || !self.binder_ty(node, x).is_ok_and(|ty| self.copy(&ty))
     }
 
+    fn ends_token(&self, ty: t::TyId, names: impl Fn(&str) -> bool) -> bool {
+        let t::Ty::Adt { path, .. } = self.tys.d.ty(ty) else {
+            return false;
+        };
+        let name = self.tys.d.path_of(*path);
+        self.tys.env.linear_tokens.contains(name)
+            && self
+                .tys
+                .env
+                .enums
+                .get(name)
+                .is_some_and(|vs| vs.iter().all(|(v, _)| names(v)))
+    }
+
     fn pattern_moves(&mut self, pat: &t::Pat) -> bool {
         pat_bindings(pat)
             .into_iter()
@@ -23337,11 +23352,25 @@ impl<'a> Body<'a> {
         // match where one arm binds a part another arm tests inside, whose
         // test must not move that part. A Copy value is simply copied at
         // each binding.
+        // Test in place, then commit exactly once on the winning path.
+        // A failed guard leaves the token available to later tests.
+        let ends_token = by_value
+            && self.ends_token(scrutinee.ty, |v| {
+                arms.iter()
+                    .any(|a| a.guard.is_none() && a.pat.names_variant(v))
+            });
+        // Test in place so a winning alternative can transfer one intact
+        // enum to its shared body, independent of the payload layout.
+        let share = || {
+            arms.iter()
+                .any(|a| payload_alternatives(&a.pat) && pat_locals(&a.pat).is_empty())
+        };
         let mut commit = None;
         if by_value
-            && delayed
+            && (delayed || ends_token || share())
             && field_path(&place, &mut vec![]).is_some_and(|x| self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
+            && (delayed || ends_token || (!self.linear(&ty) && !self.plain(&ty)))
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
             && (!self.retains_payload(&ty) || arms.iter().any(|a| self.pattern_moves(&a.pat)))
@@ -23350,18 +23379,34 @@ impl<'a> Body<'a> {
         {
             commit = Some((place.clone(), name, args));
         }
+        let whole = |a: &t::Arm| {
+            commit.is_some()
+                && a.guard.is_none()
+                && matches!(
+                    a.pat.kind,
+                    t::PatKind::Bind {
+                        mode: t::BindMode::ByValue,
+                        sub: None,
+                        ..
+                    }
+                )
+        };
         let by_value = by_value && commit.is_none();
         // Where some arm moves the value, an arm that tests inside it
         // moves it too, binding names or not; an arm that is only `_` or
         // a name leaves it whole (`values.match.move`).
-        let moves = arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
+        let moves = !delayed || arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
         let refs: Vec<ArmRef> = arms
             .iter()
             .zip(states)
             .enumerate()
             .map(|(i, (a, states))| ArmRef {
                 commit: commit.clone().filter(|_| {
-                    !pat_locals(&a.pat).is_empty()
+                    if whole(a) {
+                        return false;
+                    }
+                    ends_token
+                        || !pat_locals(&a.pat).is_empty()
                         || moves
                             && !matches!(a.pat.kind, t::PatKind::Wild | t::PatKind::Bind { .. })
                 }),
@@ -23385,7 +23430,7 @@ impl<'a> Body<'a> {
             .map(|(i, a)| Row {
                 cols: vec![Col {
                     place: place.clone(),
-                    by_value,
+                    by_value: by_value || whole(a),
                     ty: scrutinee.ty,
                     pat: &a.pat,
                     known: None,
@@ -23684,9 +23729,33 @@ impl<'a> Body<'a> {
             // Each arm with path holds has its own lexical roots. The
             // body must live inside those holds even for an or-pattern.
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
-            if leaves[i] > 1 && !copied && !borrowed {
-                // An arm with unlike payload lists retains the existing
-                // per-path cleanup. Equal lists can cross the shared jump.
+            // A nameless arm can drop the whole enum in declaration order.
+            // Linear enums must still be opened, and unlike ignored fields
+            // beside named bindings have no common layout for the jump.
+            let local_cleanup = if let Some(pat) = a.pat
+                && leaves[i] > 1
+                && !copied
+                && !borrowed
+                && payload_alternatives(pat)
+            {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                let unnamed = pat_locals(pat).is_empty();
+                if unnamed && a.commit.is_some() && !self.linear(&ty) && !self.plain(&ty) {
+                    let x = self.fresh("ignored");
+                    self.owned.insert(x.clone(), ty.clone());
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x.clone(), ty));
+                    exits.push(ArmExit::Whole(self.fresh("j"), x));
+                    continue;
+                }
+                // Tests that leave the enum in place need no cleanup slot.
+                !self.plain(&ty)
+                    && (self.linear(&ty) && unnamed || self.ignored_types(pat, false)?.is_none())
+            } else {
+                false
+            };
+            if leaves[i] > 1 && !copied && !borrowed && !local_cleanup {
+                // Equal payload lists can cross the shared jump.
                 let slots = if let Some(pat) = a.pat {
                     self.ignored_slots(pat, false)?
                 } else {
@@ -23723,7 +23792,9 @@ impl<'a> Body<'a> {
             // Each arm's join point: its body, then the end.
             let mut rest = tree;
             for (i, exit) in exits.iter().enumerate().rev() {
-                let ArmExit::Join(j, _) = exit else { continue };
+                let (ArmExit::Join(j, _) | ArmExit::Whole(j, _)) = exit else {
+                    continue;
+                };
                 let entries: Vec<Flow> = arrivals
                     .iter()
                     .filter(|(a, _)| a == j)
@@ -24364,7 +24435,13 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let jk = self.fresh("j");
         let matched = self.matched_value(pat, 0, &place);
-        let commit = if by_value && els.is_some() {
+        let commit = if by_value
+            && els.is_none()
+            && self.ends_token(pat.ty, |v| pat.names_variant(v))
+            && let c::Ty::Named { name, args, .. } = self.body_ty(pat.node, pat.ty)?
+        {
+            Some((place.clone(), name, args))
+        } else if by_value && els.is_some() {
             self.conditional_commit(&place, pat)?
         } else {
             None
@@ -25482,7 +25559,7 @@ impl<'a> Body<'a> {
         if arm_scope {
             self.level += 1;
         }
-        let shared = matches!(exits[row.arm], ArmExit::Join(..));
+        let shared = !matches!(exits[row.arm], ArmExit::Inline);
         // A failed guard must leave the opened package available to
         // the next arm. Move the payload only once the guard succeeds.
         let mut before = row.clone();
@@ -25511,8 +25588,18 @@ impl<'a> Body<'a> {
             // as a logical parameter, just like a named let.
             let fact = fx.arm_fact(arm)?;
             if let Some((p, name, args)) = &arm.commit {
-                let declare = matches!(exits[row.arm], ArmExit::Inline);
-                fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
+                if let ArmExit::Whole(_, x) = &exits[row.arm] {
+                    fx.moved(arm.node, p)?;
+                    fx.write(
+                        c::Place::Loc { x: x.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p: p.clone() },
+                        },
+                    );
+                } else {
+                    let declare = matches!(exits[row.arm], ArmExit::Inline);
+                    fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
+                }
             }
             match &exits[row.arm] {
                 ArmExit::Inline => {
@@ -25533,7 +25620,7 @@ impl<'a> Body<'a> {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                     }
                 }
-                ArmExit::Join(j, slots) => {
+                ArmExit::Join(j, _) | ArmExit::Whole(j, _) => {
                     if !fx.ended() {
                         let proof = fact.map(|x| c::LArg::Term {
                             t: c::terms::mk::var(fx.st, &x),
@@ -25541,7 +25628,9 @@ impl<'a> Body<'a> {
                         if arm_scope {
                             fx.leave_scope(fx.level)?;
                         }
-                        if !slots.is_empty() {
+                        if let ArmExit::Join(_, slots) = &exits[row.arm]
+                            && !slots.is_empty()
+                        {
                             let mut slots = slots.iter();
                             for x in fx.ends_from(depth) {
                                 let open = fx.seg.flow.open.get(&x).cloned();

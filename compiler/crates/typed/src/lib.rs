@@ -1549,6 +1549,17 @@ pub struct Pat {
     pub kind: PatKind,
 }
 
+impl Pat {
+    /// RFC 0239 counts only explicit alternatives at the scrutinee root.
+    pub fn names_variant(&self, name: &str) -> bool {
+        match &self.kind {
+            PatKind::Variant { variant, .. } => variant == name,
+            PatKind::Or(ps) => ps.iter().any(|p| p.names_variant(name)),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PatKind {

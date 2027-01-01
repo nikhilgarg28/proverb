@@ -26,7 +26,21 @@ impl Failure {
     }
 
     pub fn at(self, at: Node<'_>, text: &str) -> Diagnostic {
-        let failure = self;
+        let mut failure = self;
+        // A move in a shared arm can be located at the enclosing match.
+        if failure.code == 310
+            && let Some(name) = std::iter::successors(Some(at), |n| n.parent())
+                .filter(|n| n.kind() == Kind::MatchExpr)
+                .find_map(|n| {
+                    let scrut = n.children().find(|c| !c.is_token())?;
+                    let name = single_name(scrut, text)?;
+                    (n.index() == at.index() || single_name(at, text) == Some(name)).then_some(name)
+                })
+        {
+            failure.help = format!(
+                "Use `match &{name}` to inspect the value and keep it available in the arm."
+            );
+        }
         let message = match (failure.code, at.kind()) {
             (312, proverb_syntax::Kind::ProveExpr) => at
                 .child(proverb_syntax::Kind::ParenExpr)
@@ -612,6 +626,11 @@ fn chapter13_failure(e: &proverb_core::chapter13::error::CoreError) -> Failure {
             312,
             "no fact in scope proves what this needs",
             "Establish the fact before this point with `needs` or an `assert`, or pass its proof.",
+        ),
+        Some(Cause::BindingType) if e.rule == Rule::CheckPack => Failure::new(
+            200,
+            "a logical field no longer matches the other fields of this struct",
+            "When a field changes, replace any proof about its old value with a proof about its new value on every affected path.",
         ),
         Some(Cause::BindingType | Cause::LogicalBinding(_)) => Failure::new(
             200,
