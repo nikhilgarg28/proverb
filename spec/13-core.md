@@ -907,13 +907,26 @@ shapes, whether whole, partly moved, or moved-out, it merges as unavailable.
 It supplies no content variable or fact and cannot be one of the join's
 listed whole places until initialized on every path. A local that every
 jump leaves partly moved in one shape (the same fields opened, moved-out in
-the same places and whole in the same places) enters `s1` in that shape,
-each whole component at a fresh logical variable of its snapshot type,
-about which nothing is known. The same rule applies to the breaks that
-reach a loop exit ([core.check.loop](#checking-statements)). The checker
-finds the shape from the jumps, as it
-finds the locals that merge as unavailable, so the statement does not
+the same places and whole in the same places) enters `s1` in that shape.
+The checker infers the shape from the jumps. The statement does not
 write it.
+
+For each whole component of that inferred shape, start at the same
+field path in the state at the `join` statement. Follow opened fields
+and project any remaining path from a whole ancestor. Keep the resulting
+term exactly when it exists in that state and every jump supplies that
+same term at that path. Compare terms structurally, with the same
+bindings for their free variables. A proof of equality does not suffice.
+Otherwise give the component a fresh logical variable of its snapshot
+type, with no fact about its value. A moved-out component has no term.
+
+Check field types in declaration order with the resulting terms for
+earlier fields. A retained term must still have its declared type. For
+a fresh variable, each jump must supply a value of its declared type
+after substituting that jump's contents for the fresh variables. Reject
+a merge that fails these checks. No fact local to a jump enters `s1` by
+this rule. The same test applies at a loop exit
+([core.check.loop](#checking-statements)).
 
 Where fields of a local are listed and not the local itself, the local has
 the same type and access at each jump as at the `join` statement, and each
@@ -936,8 +949,9 @@ current contents, and checks `t..` against the exit's parameter types. The
 checker merges the states at the breaks targeting this exit by
 [core.check.join](#checking-statements), even for a single break. A local
 left partly moved in the same shape on every break retains that shape
-after the loop. Its whole components have fresh logical variables and
-its moved components remain unavailable. The checker infers this shape
+after the loop. Compare each whole component on every break with its
+term at the loop statement, as in [core.check.join](#checking-statements).
+Moved components remain unavailable. The checker infers this shape
 from the breaks. Differing shapes must satisfy the ordinary join rules.
 Neither entry nor a `continue` participates in the exit merge. The head
 requirements above are unchanged. The same exit check applies to the
