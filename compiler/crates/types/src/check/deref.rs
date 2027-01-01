@@ -410,7 +410,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             return Dot::Of(ty);
         }
         let lead = self.lead(ty, DEREF);
-        if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(ty, name, true) {
+        if matches!(lead, Lead::None | Lead::Unknown) || self.has_method(n, ty, name, true) {
             return Dot::Of(ty);
         }
         let Lead::To(leading) = lead else {
@@ -424,14 +424,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if matches!(
             self.kind(target),
             Kind::Adt(..) | Kind::Param(_) | Kind::Associated(..)
-        ) && !self.has_method(target, name, true)
-            && self.has_method(ty, name, false)
+        ) && !self.has_method(n, target, name, true)
+            && self.has_method(n, ty, name, false)
         {
             return Dot::Of(ty);
         }
         let to = self.step(n, recv, ty, &leading);
         if matches!(self.kind(to), Kind::Adt(..))
-            && !self.has_method(to, name, true)
+            && !self.has_method(n, to, name, true)
             && let Some(help) = self.second_step(n, name)
         {
             let shown = self.show(to);
@@ -453,9 +453,16 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether a type has a method that a value of it can call here:
     /// visible, and with bounds that hold if `holds` asks for that. A method
     /// of a trait to import counts, and its call says so.
-    fn has_method(&mut self, ty: Ty, name: &str, holds: bool) -> bool {
+    fn has_method(&mut self, at: Node<'r>, ty: Ty, name: &str, holds: bool) -> bool {
         let sigs = self.cx.sigs;
-        if sigs.universal_methods.contains_key(name) {
+        if sigs.universal_candidates(name).iter().any(|&fid| {
+            let f = &sigs.fns[fid.0 as usize];
+            f.receiver.is_some()
+                && self.visible(f.vis, f.visibility_file)
+                && self
+                    .supplying_trait((fid, None))
+                    .is_some_and(|id| !self.trait_hidden(id, at, Some(ty)))
+        }) {
             return true;
         }
         let ty = self.zonk(ty);
@@ -716,7 +723,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let next = self.led(step.to)?;
         let (has, call) = if n.kind() == K::MethodCall {
             let known = matches!(self.kind(next), Kind::Adt(..) | Kind::Param(_));
-            (!known || self.has_method(next, name, true), "(..)")
+            (!known || self.has_method(n, next, name, true), "(..)")
         } else {
             (self.has_field(next, name), "")
         };

@@ -952,7 +952,7 @@ pub struct Sigs {
     /// the one implementation's function of each (`gen.impl.no-blanket`),
     /// which a call names directly, as there is nothing to select.
     #[serde(skip)]
-    pub(crate) universal_methods: FastMap<String, FnId>,
+    pub(crate) universal_methods: FastMap<String, Vec<FnId>>,
     /// the names of the functions each trait of the program declares
     pub interface_fns: crate::record::ItemTable<Vec<String>>,
     /// each type alias, by where it is declared
@@ -1103,14 +1103,14 @@ impl Sigs {
     }
 
     /// The method `name` of a derived trait, which every type has.
-    pub(crate) fn universal_method(&self, name: &str) -> Option<FnId> {
+    pub(crate) fn universal_candidates(&self, name: &str) -> &[FnId] {
         crate::record::record(crate::record::Dep::Derived(5));
-        self.universal_methods.get(name).copied()
+        self.universal_methods.get(name).map_or(&[], Vec::as_slice)
     }
     pub(crate) fn universal_methods(&self) -> impl Iterator<Item = (&str, FnId)> {
         self.universal_methods
             .iter()
-            .map(|(name, &id)| (name.as_str(), id))
+            .flat_map(|(name, ids)| ids.iter().map(move |&id| (name.as_str(), id)))
     }
 
     /// The type that the constant or static `id` is declared with, which is
@@ -7264,7 +7264,7 @@ impl Sigs {
         }
         for &f in imp.methods.iter().filter(|_| imp.universal) {
             let name = self.fns.name(f.0 as usize).to_owned();
-            self.universal_methods.insert(name, f);
+            self.universal_methods.entry(name).or_default().push(f);
         }
         let Some(GivenMethods { of, head, methods }) = self.given_methods(i) else {
             return;

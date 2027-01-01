@@ -1636,6 +1636,14 @@ pub(crate) fn restore(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A generated name must appear exactly once in the caller's module.
+    // Other packages (including std) may independently use the same name.
+    fn generated_count(fresh: &proverb_resolve::Resolved, name: &str) -> usize {
+        let world = &fresh.world;
+        let package = &world.packages[world.root_package().0 as usize];
+        world.module(package.root).names[name].len()
+    }
+
     fn index(parsed: &Parsed, text: &str) -> Option<Vec<u8>> {
         Builder(Vec::from([(
             PathBuf::from("lib"),
@@ -1811,7 +1819,7 @@ fn spare() {}
             );
             let fresh = resolve(PackageSource::from_example(&code));
             assert_eq!(fresh.errors(), 0, "{}", fresh.render());
-            assert_eq!(fresh.world.by_name["shared"].len(), 1);
+            assert_eq!(generated_count(&fresh, "shared"), 1);
             for changed in [
                 source.replace("Mode::Ref", "Mode::RefMut"),
                 source.replace("1u32", "let f = |x| x; f(1u32)"),
@@ -1864,7 +1872,7 @@ fn spare() {}
         assert!(!code.contains("fn spare") && code.contains("17u32"));
         let fresh = resolve(PackageSource::from_example(&code));
         assert_eq!(fresh.errors(), 0, "{}", fresh.render());
-        assert_eq!(fresh.world.by_name["generated"].len(), 1);
+        assert_eq!(generated_count(&fresh, "generated"), 1);
         for changed in [
             src.replace("if fail", "if !fail"),
             src.replace("input, false", "input, true"),
@@ -1942,7 +1950,7 @@ fn spare() {}
             }
             let fresh = resolve(PackageSource::from_example(&code));
             assert_eq!(fresh.errors(), 0, "{}", fresh.render());
-            assert_eq!(fresh.world.by_name["again"].len(), 1);
+            assert_eq!(generated_count(&fresh, "again"), 1);
             for input in [
                 "renamed",
                 "guarded",
@@ -2011,7 +2019,7 @@ fn spare() -> u32 { 8u32 }
             let fresh = resolve(PackageSource::from_example(&code));
             assert_eq!(fresh.errors(), 0, "{}", fresh.render());
             for name in ["Packet", "PacketId", "RowView"] {
-                assert_eq!(fresh.world.by_name[name].len(), 1);
+                assert_eq!(generated_count(&fresh, name), 1);
             }
         }
         for (old, new) in [

@@ -2853,3 +2853,26 @@ fn main() -> u32 { inspect("猫") }"#;
     );
     run(src, 43, None);
 }
+
+#[test]
+fn universal_methods_keep_their_trait_identity() {
+    let run = program_runner();
+    let first = "trait Count { fn count(&self) -> u32; }\nuniversal impl<T> Count for T { fn count(&self) -> u32 { 43u32 } }\n";
+    let second = first.replace("Count", "Tally").replace("43u32", "7u32");
+    let main = "fn main() -> u32 { true.count() }";
+    run(&format!("{first}{main}"), 43, None);
+    for src in [
+        format!("{first}{second}{main}"),
+        format!("{second}{first}{main}"),
+    ] {
+        run(
+            &src,
+            1,
+            Some((
+                "more than one trait supplies the method `count`",
+                "main.prvb:5:",
+            )),
+        );
+    }
+    run(&format!("{second}{main}"), 7, None);
+}

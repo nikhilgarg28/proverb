@@ -15680,10 +15680,50 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let rty = self.model_with_method(rty, &name).unwrap_or(rty);
         // a method of a derived trait, which every type has, where the
         // type has none of its own by that name (`gen.impl.no-blanket`)
-        if let Some(fid) = self.cx.sigs.universal_method(&name)
-            && !self.has_own_method(rty, &name)
-        {
-            return self.call_signature(n, fid, name_tok, &args, Some((rty, recv)), None);
+        let candidates = self.cx.sigs.universal_candidates(&name);
+        if !candidates.is_empty() && !self.has_own_method(rty, &name) {
+            let methods: Vec<_> = candidates.iter().map(|&fid| (fid, None)).collect();
+            match self.methods_in_scope(&methods, name_tok, Some(rty)) {
+                Err(id) => self.trait_not_in_scope(id, &name, name_tok),
+                Ok(found) => match found.as_slice() {
+                    [(fid, _)] => {
+                        let f = &self.cx.sigs.fns[fid.0 as usize];
+                        if self.visible(f.vis, f.visibility_file) {
+                            return self.call_signature(
+                                n,
+                                *fid,
+                                name_tok,
+                                &args,
+                                Some((rty, recv)),
+                                None,
+                            );
+                        }
+                        self.report(Diagnostic::new(
+                            codes::MEMBER_NOT_VISIBLE,
+                            format!("the method `{name}` is not visible here"),
+                            name_tok.span(),
+                            "private method",
+                        ));
+                    }
+                    many => {
+                        let mut d = Diagnostic::new(
+                            codes::METHOD_CLASH,
+                            format!("more than one trait supplies the method `{name}`"),
+                            name_tok.span(),
+                            "ambiguous method",
+                        );
+                        for &(fid, _) in many {
+                            let f = &self.cx.sigs.fns[fid.0 as usize];
+                            d = self.point(d, f.file, f.name_span, "one candidate".to_string());
+                        }
+                        self.report(
+                            d.help("write a fully qualified call naming the intended trait"),
+                        );
+                    }
+                },
+            }
+            self.unchecked_args(&args);
+            return self.error_ty();
         }
         // The library can project the same list from an explicit snapshot
         // as from a place. Preserve the receiver itself for elaboration.
