@@ -1,18 +1,3 @@
-error[P0202]: `mov` takes `d` by `&mut`, and the argument is passed by value
-   --> app/main.prvb:9:13
-    |
-  9 |         mov(low, 7);
-    |             ^^^ passed by value
-   ::: foundation/arch/x86_64.prvb:254:23
-    |
-254 | fn mov<D: General>(d: &mut Gpr<D>, s: u64) gives(@(final!(d) === Gpr::Set(s)));
-    |                       ----------- taken by `&mut`
-    |
-    = an argument is written with the mode of its parameter
-help: borrow it exclusively
-    |
-  9 |         mov(&mut low, 7);
-
 error[P0299]: `rcx` has the name `low` here, and is used by that name only
   --> app/main.prvb:12:10
    |

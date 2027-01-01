@@ -13800,7 +13800,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // that is a borrow is one already (`refs.reborrow`)
         let reborrowed = written == Mode::Val && mode != Mode::Val;
         let early = match inner {
-            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            // a place in memory that asm code writes is read by the rule of that
+            Some(e) if reborrowed && in_memory.is_none() => {
+                Some(self.check_place(e, exp, mode == Mode::Mut))
+            }
             _ => None,
         };
         let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));

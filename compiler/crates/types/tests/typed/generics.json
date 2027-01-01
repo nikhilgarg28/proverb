@@ -3,7 +3,7 @@
   "paths": [
     "generics::A"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 22,
   "tys": [
@@ -39,7 +39,7 @@
   "paths": [
     "generics::W"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 35,
   "tys": [
@@ -84,7 +84,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 1,
   "tys": [],
@@ -111,7 +111,7 @@
     "generics::A",
     "generics::impl#2c15742f106d5c039bc9121ed8a8d4f84fd343290c2492d48fdd3ed5da5e9f04::show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 53,
   "tys": [
@@ -150,7 +150,7 @@
     "generics::W",
     "generics::impl#51cb789453ea2fe008a31572d1dce5acb29a50659f4e1ec073000da03b800c93::show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 89,
   "tys": [
@@ -205,7 +205,7 @@
     "generics::Show::show",
     "generics::Show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 6,
   "tys": [
@@ -269,7 +269,7 @@
     "generics::impl#2c15742f106d5c039bc9121ed8a8d4f84fd343290c2492d48fdd3ed5da5e9f04::show",
     "generics::A"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 64,
   "tys": [
@@ -358,7 +358,7 @@
     "generics::W",
     "generics::Show::show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 117,
   "tys": [
@@ -515,7 +515,7 @@
     "generics::Show",
     "generics::Show::show"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 152,
   "tys": [
@@ -631,7 +631,7 @@
     "generics::Show",
     "generics::total"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 195,
   "tys": [
@@ -809,7 +809,7 @@
     "generics::impl#51cb789453ea2fe008a31572d1dce5acb29a50659f4e1ec073000da03b800c93",
     "generics::impl#2c15742f106d5c039bc9121ed8a8d4f84fd343290c2492d48fdd3ed5da5e9f04"
   ],
-  "file": 87,
+  "file": 90,
   "module": "generics",
   "node": 251,
   "tys": [
