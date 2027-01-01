@@ -30,15 +30,15 @@ fn a_right_is_for_one_cell() -> u32 {
 
 fn a_read_ends_before_a_write() -> u32 {
     let (_, c, mut right) = PrimitiveCell::new(1u32);
-    let p = &c.get(&right);
-    c.get_mut(&mut right) = 4; //~ error[P0307]
+    let p = c.get(&right);
+    *c.get_mut(&mut right) = 4; //~ error[P0307]
     p.wrapping_add(0)
 }
 
 fn a_lent_right_only_reads<i: CellId>(c: &PrimitiveCell<u32>, right: &Right<i, u32>)
     needs(@(snap!(c).id() === i))
 {
-    c.get_mut(&mut right) = 6; //~ error[P0210]
+    *c.get_mut(right) = 6; //~ error[P0202]
 }
 
 fn a_cell_stays_on_its_thread(c: Cell<u32>) -> Result<Arc<Cell<u32>>, Cell<u32>> needs(&Heap, m: &mut Malloc) { //~ error[P0225]

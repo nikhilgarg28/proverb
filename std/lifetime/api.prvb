@@ -124,7 +124,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> RefMut<k, T> {
     fn read_place(&self) -> (place: &T) needs(&Alive<k>);
 }
 
-// `r.*` is the referent, with the model that the reference captured.
+// `*r` is the referent, with the model that the reference captured.
 impl<k: Lifetime, T: ?Discard + ?Send> Deref for Ref<k, T> {
     type Target = T;
 
@@ -139,7 +139,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Deref for Ref<k, T> {
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))));
 }
 
-// `r.*` is the referent as it is now, of which the reference says nothing.
+// `*r` is the referent as it is now, of which the reference says nothing.
 impl<k: Lifetime, T: ?Discard + ?Send> Deref for RefMut<k, T> {
     type Target = T;
 

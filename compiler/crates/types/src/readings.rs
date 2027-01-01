@@ -27,8 +27,6 @@ pub enum Form {
     Result,
     /// `x` in a closure's list, which copies the value that `x` borrows
     Captured,
-    /// `x.*`
-    Postfix,
 }
 
 impl Form {
@@ -40,7 +38,6 @@ impl Form {
             Form::Again => "this will borrow the borrow",
             Form::Result => "a place that a function returns by a borrow will be written with `&`",
             Form::Captured => "this will copy the borrow, and no longer the value",
-            Form::Postfix => "`.*` will be written before the value",
         }
     }
 }
@@ -53,7 +50,6 @@ impl Form {
             Form::Again => "use the borrow itself, or borrow the value anew",
             Form::Result => "borrow the place",
             Form::Captured => "list the value",
-            Form::Postfix => "write it before the value",
         }
     }
 }
@@ -85,12 +81,7 @@ pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
 }
 
 /// Those in the checked body of one function.
-pub(crate) fn of_body(
-    resolved: &Resolved,
-    sigs: &Sigs,
-    f: &FnSig,
-    body: &Body,
-) -> Vec<Reading> {
+pub(crate) fn of_body(resolved: &Resolved, sigs: &Sigs, f: &FnSig, body: &Body) -> Vec<Reading> {
     let mut out = Vec::new();
     let tree = &resolved.world.file(f.file).parsed.tree;
     if let Some(block) = tree.node(f.node).child(K::Block).filter(|_| !f.logic) {
@@ -142,11 +133,6 @@ pub(crate) fn refuse(f: &FnSig, found: Vec<Reading>, diags: &mut Vec<(FileId, Di
                 codes::BORROW_AS_VALUE,
                 "a closure cannot keep a borrow by its name alone yet".to_string(),
                 "this is a borrow",
-            ),
-            Form::Postfix => (
-                codes::MISMATCH,
-                "`.*` is written `*` before the value".to_string(),
-                "a step behind the value",
             ),
         };
         let mut d = Diagnostic::new(code, message, r.span, label);
@@ -295,11 +281,7 @@ impl<'a> Finder<'a> {
     /// Whether `n` is a call that returns a tuple of borrows.
     fn borrows(&self, n: Node<'_>) -> bool {
         let call = self.body.calls.get(&bare(n).index());
-        call.is_some_and(|c| {
-            !self.sigs.fns[c.function.0 as usize]
-                .ret_places
-                .is_empty()
-        })
+        call.is_some_and(|c| !self.sigs.fns[c.function.0 as usize].ret_places.is_empty())
     }
 
     /// Put `&` or `&mut` before a place.
@@ -327,7 +309,14 @@ impl<'a> Finder<'a> {
     }
 
     fn walk(&mut self, n: Node<'_>, used: Use) {
-        if n.is_token() || logical(n) {
+        // a value that stands for its model, or is checked as logical code
+        let logic = [&self.body.in_logic, &self.body.models, &self.body.to_int];
+        if n.is_token()
+            || logical(n)
+            || logic
+                .iter()
+                .any(|found| found.binary_search(&n.index()).is_ok())
+        {
             return;
         }
         if matches!(n.kind(), K::PathExpr | K::CallExpr | K::MethodCall)
@@ -384,9 +373,20 @@ impl<'a> Finder<'a> {
                     self.returns = outer;
                 }
             }
-            K::DerefExpr => self.step(n, used),
+            // the value of a borrow, or one step further
+            K::DerefExpr => {
+                self.place(n, used);
+                if let Some(base) = inner(n) {
+                    self.walk(base, Use::Either);
+                }
+            }
             K::RefExpr => self.reference(n, used),
             K::CallExpr | K::MethodCall => {
+                // a call of a logic function is logical code
+                let called = self.body.calls.get(&n.index());
+                if called.is_some_and(|c| self.sigs.fns[c.function.0 as usize].logic) {
+                    return;
+                }
                 for (i, c) in n.children().filter(|c| !c.is_token()).enumerate() {
                     match c.kind() {
                         K::Args => self.arguments(n, c),
@@ -511,51 +511,6 @@ impl<'a> Finder<'a> {
                 }
             }
         }
-    }
-
-    /// `x.*`, and `*x`, which stays.
-    fn step(&mut self, n: Node<'_>, used: Use) {
-        let Some(base) = inner(n) else { return };
-        let Some(star) = n.child(K::DotStar) else {
-            // the value of a borrow, or one step further
-            self.place(n, used);
-            return self.walk(base, Use::Either);
-        };
-        // what a borrow leads to takes one star more
-        let stars = if self.borrow(base).is_some() {
-            "**"
-        } else {
-            "*"
-        };
-        let behind = n.parent().is_some_and(|p| {
-            matches!(
-                p.kind(),
-                K::FieldExpr
-                    | K::MethodCall
-                    | K::IndexExpr
-                    | K::CallExpr
-                    | K::TryExpr
-                    | K::DerefExpr
-            ) && inner(p).is_some_and(|e| e.index() == n.index())
-        });
-        let (open, close) = if behind { ("(", ")") } else { ("", "") };
-        let lent = match used {
-            Use::Result if self.returns == Mode::Mut => "&mut ",
-            Use::Result if self.returns == Mode::Shr => "&",
-            Use::Subject(Some(Mode::Mut)) => "&mut ",
-            Use::Subject(Some(_)) => "&",
-            _ => "",
-        };
-        let start = n.span().start;
-        self.found(
-            n,
-            Form::Postfix,
-            vec![
-                (Span::new(start, start), format!("{lent}{open}{stars}")),
-                (star.span(), close.to_string()),
-            ],
-        );
-        self.walk(base, Use::Either);
     }
 
     /// `&x` and `&mut x`.

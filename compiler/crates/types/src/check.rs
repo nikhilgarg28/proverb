@@ -371,7 +371,7 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
         }
         // the entries of `&x # (p)` and `*x # (p)` belong to the exit
         K::RefExpr | K::DerefExpr => match first_expr(e) {
-            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            Some(v) if is_entries_after_value(v) => found(v),
             _ => found(e),
         },
         _ => found(e),
@@ -602,6 +602,10 @@ pub struct Body {
     /// The expressions of run-time code whose value is a `Nat`, or has one
     /// as its model, and stands where an `Int` is expected, sorted.
     pub to_int: Vec<u32>,
+    /// The names, calls and borrows of run-time code that are checked as
+    /// logical code, such as the arguments of a logic function, sorted: a
+    /// borrowed name is the value there (`refs.value`).
+    pub in_logic: Vec<u32>,
     /// The constant expressions and names of statics that stand where a
     /// `Static` is expected, and form a handle to their value
     /// (`types.static.form`), sorted.
@@ -1090,6 +1094,8 @@ struct Fcx<'c, 'r> {
     /// the results `v # (p)` that pass the function's own `gives`: its
     /// body's tail and a `return`'s value (`fn.contract.return`)
     return_tails: Vec<u32>,
+    /// As in [`Body`], not sorted yet.
+    in_logic: Vec<u32>,
     call_input_indices: FastMap<u32, Vec<usize>>,
     call_output_names: FastMap<u32, Vec<(usize, u32)>>,
     call_agreements: FastMap<u32, Vec<(u32, u32, u32)>>,
@@ -1527,6 +1533,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             reference_fields: Vec::new(),
             exit_tails: Vec::new(),
             return_tails: Vec::new(),
+            in_logic: Vec::new(),
             call_input_indices: FastMap::default(),
             call_output_names: FastMap::default(),
             call_agreements: FastMap::default(),
@@ -6183,6 +6190,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     to_int.dedup();
                     to_int
                 },
+                in_logic: {
+                    let mut in_logic = self.in_logic;
+                    in_logic.sort_unstable();
+                    in_logic.dedup();
+                    in_logic
+                },
                 handles: {
                     let mut handles = self.handles;
                     handles.sort_unstable();
@@ -9001,6 +9014,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// An expression against what it is expected to be.
     fn check(&mut self, n: Node<'r>, exp: Option<&Exp<'r>>) -> Ty {
+        if self.logic
+            && !self.f.logic
+            && matches!(
+                n.kind(),
+                K::PathExpr | K::CallExpr | K::MethodCall | K::RefExpr | K::StructExpr
+            )
+        {
+            self.in_logic.push(n.index());
+        }
         let result = self.result;
         // Return evidence wraps the result. Check the enclosed places
         // individually, including each component of a tuple.

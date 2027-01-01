@@ -121,7 +121,11 @@ pub fn run(root: &Path, args: &[String]) -> bool {
     for (form, n) in forms {
         println!("{n:6}  {form:?}");
     }
-    let done = if write { "rewritten" } else { "would be rewritten" };
+    let done = if write {
+        "rewritten"
+    } else {
+        "would be rewritten"
+    };
     println!(
         "{} programs: {passes} {done}, {errors} with errors after it, \
          {refused} not; {unread} not read",

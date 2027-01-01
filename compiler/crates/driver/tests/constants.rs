@@ -74,7 +74,7 @@ fn a_static_mut_starts_with_its_initializer_and_keeps_what_is_written() {
 fn main() -> u32 needs(Globals) {
     let Some(mut first) = PAIR.acquire() else { return 1; };
     let n = (first.get().1).0;
-    first.get_mut() = (None, (n.wrapping_add(22), false));
+    *first.get_mut() = (None, (n.wrapping_add(22), false));
     PAIR.release(first);
     let Some(again) = PAIR.acquire() else { return 3; };
     let m = (again.get().1).0;
@@ -122,7 +122,7 @@ fn main() {{}}"
         ("match true { true => 1, false => 2 }", "use `match`"),
         ("{ let n = 1; n }", "have statements"),
         ("LIMIT", "read the static `LIMIT`"),
-        ("HANDLE.*", "read what a `Static` leads to"),
+        ("*HANDLE", "read what a `Static` leads to"),
     ] {
         let message = format!("a constant cannot {does}");
         refused(&program(initializer), "P0330", &message);
@@ -155,7 +155,7 @@ fn main() -> u32 {{
     let square = match SHAPE {{ Shape::Square(n) => n, Shape::Dot => 0, Shape::Seen(_) => 0 }};
     let parts = CHOSEN == 10 && LAST == 15 && square == 10 && CELL == 5;
     let letters = [0; LETTERS];
-    let lengths = LETTERS == 5 && count(&letters) == 5 && NAMES[1].*.len() == 5;
+    let lengths = LETTERS == 5 && count(&letters) == 5 && (*NAMES[1]).len() == 5;
     let table = table();
     if parts && lengths && table[3] == 5 {{ 42 }} else {{ 1 }}
 }}"
@@ -621,7 +621,7 @@ fn a_generic_function_has_a_static() {
 }
 fn main() -> u32 {
     let (a, b) = (bytes(1u8), bytes(2u64));
-    a.*.wrapping_add(b.*)
+    (*a).wrapping_add(*b)
 }",
     );
 }

@@ -107,7 +107,7 @@ fn read_and_matched() -> bool {
     let matched = match p.both() {
         (x, y) => *x == 40 && *y == 2,
     };
-    matched && v == (40, 2) && w == v && p.both() == (40, 2)
+    matched && *v == (40, 2) && w == *v && p.both() == (40, 2)
 }
 
 fn assigned() -> bool {

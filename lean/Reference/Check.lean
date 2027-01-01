@@ -189,6 +189,9 @@ structure BSt where
   matched : Option Nat := none
   /-- the proof type written for each `let` name (`logic.prop`) -/
   stated : Std.HashMap Nat Nat := {}
+  /-- the expressions checked as logical code, where a borrowed name is the
+  value (`refs.value`) -/
+  inLogic : Std.HashSet Nat := {}
   /-- the types of the parameters written without one of each proof closure
   being checked (`logic.prop.forall`) -/
   hypotheses : List Ty := []
@@ -2352,7 +2355,7 @@ def entriesAfterValue (f : SFile) (e : Nat) : Bool :=
 /-- What a function returns, without a prefix `&` or `*` before `v # (..)`:
 the entries belong to the exit, and not to `v`. -/
 def returnedValue (f : SFile) (e : Nat) : Nat :=
-  if ["RefExpr", "DerefExpr"].contains (f.kind e) && !f.has e "DotStar" then
+  if ["RefExpr", "DerefExpr"].contains (f.kind e) then
     match (f.nodes e)[0]? with
     | some v => if entriesAfterValue f v then v else e
     | none => e
@@ -2536,7 +2539,7 @@ partial def openParts : Ty → List Nat
   | .fnPtr ps r _ => ps.flatMap openParts ++ openParts r
   | _ => []
 
-/-- What `x.*` is for an `x` of some type (`ops.deref`). -/
+/-- What `*x` is for an `x` of some type (`ops.deref`). -/
 inductive Lead where
   /-- the place that this member of `Deref` yields, the trait at these types,
   and the type of the value there, as the implementation states it: it is
@@ -2574,7 +2577,7 @@ structure Way where
   steps : Array Leading := #[]
   stop : Option WayEnd := none
 
-/-- Where a step is recorded: at `x.*` itself, and at the dot or the bracket
+/-- Where a step is recorded: at `*x` itself, and at the dot or the bracket
 that leaves it out. -/
 def stepSite (f : SFile) (n : Nat) : Nat :=
   let token := match f.kind n with
@@ -2774,6 +2777,7 @@ mutual
 partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   let res := (← get).result
   modify fun s => { s with result := false }
+  if (← get).logic then modify fun s => { s with inLogic := s.inLogic.insert n }
   let t ← handleOr n exp res
   let t ← inLogic (← resolvedType t)
   -- in logical code, `unreachable(p)` is a value of the type expected
@@ -2789,6 +2793,11 @@ partial def expr (n : Nat) (exp : Option Ty) : B Ty := do
   -- what is expected of an expression whose type is not known takes that
   if t == .unknown then
     if let some e := exp then let _ ← unify e .unknown
+  -- a run-time value that stands for its model (`types.logical.model`)
+  if !(← get).logic then
+    if let some e := exp then
+      if [Ty.nat, .logicInt, .prop].contains (← shallow e) then
+        modify fun s => { s with inLogic := s.inLogic.insert n }
   record n t
   return t
 
@@ -3051,8 +3060,20 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
     expect n t exp
     return t
   | "DerefExpr" =>
-    let from_ ← expr parts[0]! none
-    let mark := ((f.child n "DotStar").orElse fun _ => f.child n "Star").getD n
+    -- `x.*` is no form of the language (`ops.deref.written`)
+    if f.has n "DotStar" then
+      let mut base := n
+      while f.kind base == "DerefExpr" && f.has base "DotStar" && !(f.nodes base).isEmpty do
+        base := (f.nodes base)[0]!
+      let _ ← expr base none
+      report "P0200" n
+      return .error
+    -- in `**b` for a borrow `b`, the inner star is none of its own in
+    -- logical code: `b` is the value there
+    let base := parts[0]!
+    let inner := if (← get).logic && (← samePlace base) then (f.nodes base)[0]! else base
+    let from_ ← expr inner none
+    let mark := (f.child n "Star").getD n
     if (← get).logic then
       -- a type's own logic fn names its value (`ops.deref.logic`), and a
       -- borrowed name is its value there
@@ -5010,7 +5031,7 @@ partial def stepChanges (n : Nat) : B Bool := do
     | .none =>
       let f ← file
       let code := if from_ matches .static _ then "P0228" else "P0225"
-      report code ((((f.child n "DotStar").orElse fun _ => f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
+      report code (((f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
       return false
     | _ => pure ()
   return true
@@ -8719,7 +8740,7 @@ and `places` are how the function returns its result (`refs.value`). -/
 partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (used : Used) : B Unit := do
   let f ← file
   let kind := f.kind n
-  if f.isToken n || readsValues kind then return
+  if f.isToken n || readsValues kind || (← get).inLogic.contains n then return
   let go := borrowsAsValues returns places
   let parts := f.nodes n
   let subject (e : Nat) (mode : Option Mode) : B Unit := do
@@ -8738,7 +8759,7 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
     apart e 64
   if ["PathExpr", "CallExpr", "MethodCall"].contains kind then
     if (← borrowedMode n).isSome && (← returnedBorrows n).isNone then
-      let wrong := match used with
+      let wrong : Bool := match used with
         | .value => true
         | .result => returns == .val
         | .subject mode => mode.isNone
@@ -8762,9 +8783,11 @@ partial def borrowsAsValues (returns : Mode) (places : List Mode) (n : Nat) (use
       if !through then report "P0211" n
     go e .either
   | "CallExpr" | "MethodCall" =>
+    let sig := ((← get).calls.find? (·.1 == n)).map (·.2)
+    -- a call of a logic function is logical code
+    if sig.any (·.logic) then return
     for (c, i) in parts.toList.zipIdx do
       if f.kind c == "Args" then
-        let sig := ((← get).calls.find? (·.1 == n)).map (·.2)
         for (a, i) in (f.nodes c).toList.zipIdx do
           let mode := sig.bind fun sig => match sig.receiver with
             | some (m, _) => if kind == "CallExpr" then

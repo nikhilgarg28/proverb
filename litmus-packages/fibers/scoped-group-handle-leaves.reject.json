@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::fiber;\n\nfn late(a: &u32) -> u32 needs(&mut Suspend, &Schedule, &Abort) {\n    using<k> a.lend() as x {\n        let f = using fiber::scoped_group<k>() as mut g {\n            g.spawn([x] || needs(&Alive<k>) { x.* }).or_abort()\n        };\n        f.join()\n    }\n}\n"
+    "app/main.prvb": "use std::fiber;\n\nfn late(a: &u32) -> u32 needs(&mut Suspend, &Schedule, &Abort) {\n    using<k> a.lend() as x {\n        let f = using fiber::scoped_group<k>() as mut g {\n            g.spawn([x] || needs(&Alive<k>) { *x }).or_abort()\n        };\n        f.join()\n    }\n}\n"
   },
   "error": {
     "path": "app/main.prvb",

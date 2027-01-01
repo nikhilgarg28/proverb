@@ -9,7 +9,7 @@ use proverb_types::readings::readings;
 /// The program with each edit made, and how many errors it had.
 fn moved(source: &str) -> (String, usize) {
     let target = proverb_target::Target::host();
-    let std = proverb_resolve::stdlib::Std::of(target).resolve(0);
+    let std = proverb_resolve::StdPrefix::new(target, 0);
     let types = proverb_types::TypesPrefix::new(&std, 0);
     let sources = PackageSource::from_example(source);
     let resolved = resolve_beside(&std, sources.clone(), parse_all(&sources, 1), 1);
