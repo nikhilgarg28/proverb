@@ -610,6 +610,25 @@ def checkedCore (p : Input) (task : Work (Body Term SortOf)) : Status := Id.run 
     | .error e => return some (.modelError s!"Core at {e.path}: {e}")
   | out => return status out
 
+-- spec: logic.unreachable.logic
+-- Logical empty elimination has an expected type but no runtime statement.
+inductive LogicalTarget where
+  | nat | bool | proof (prop : SortOf)
+
+structure LogicalAbsurd where
+  context : List (String × SortOf)
+  expected : LogicalTarget
+  proof : Option String
+
+structure EmptyMatch where
+  expected : LogicalTarget
+  scrutinee : Term
+
+def LogicalAbsurd.check (body : LogicalAbsurd) : Build EmptyMatch := do
+  let t ← proofAt logic search "body" "logic.unreachable.logic"
+    {logic := body.context} .falseProp body.proof
+  return ⟨body.expected,t⟩
+
 def checkedStatus (p : Input) : Status := checkedCore p (program (logicFor p.world) search p)
 
 def verdict (ps : List Input) : Status := ps.findSome? checkedStatus

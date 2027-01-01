@@ -81,7 +81,7 @@ def Valid (K : Logic T L) (p : Input) (plan : Plan T L) : Prop :=
 
 def Direct : Atom → Prop
   -- Proof binders add logical variables, not runtime locals.
-  | .prove .. | .proofInput .. | .applied .. | .callValue .. => False
+  | .absurd .. | .prove .. | .proofInput .. | .applied .. | .callValue .. => False
   | _ => True
 
 /-- The straight-line fragment can select values, perform cleanup, and
@@ -120,6 +120,7 @@ mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
   cases a <;> try simp only [Atom.rename,identityName h]
+  · simp [show TypingCandidate.name names = id from funext (identityName h)]
   · simp [show TypingCandidate.name names = id from funext (identityName h)]
   · rename_i q name; cases q <;> simp [Atom.rename,identityName h,show TypingCandidate.name names = id from funext (identityName h)]
   · rename_i x f rhs; cases rhs <;> rfl

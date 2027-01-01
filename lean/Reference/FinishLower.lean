@@ -332,7 +332,7 @@ private def arrivalSlots (j : JoinSummary T L) (tag : String) :=
 mutual
 private def callSlots (edge : String → Direction → List String) (p : String) :
     Plan T L → List String
-  | .done => []
+  | .done | .absurd .. => []
   | .transfer d => edge p d
   | .prepare steps k => stepSlots steps ++ callSlots edge p k
   | .store steps k => stepSlots steps ++ callSlots edge (p ++ ".next") k
@@ -487,6 +487,9 @@ mutual
 def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (p : String) (k : Body T L)
     (live : List String) : Plan T L → Build (Body T L)
+  | .absurd flow name => do
+    let t ← proofAt K s p "logic.unreachable" flow K.falseProp name
+    Build.act (coreAt p "core.check.absurd") (.absurd (emit.term t))
   | .done => .done k
   | .prepare steps next =>
     Build.stage (lowerWith emit K s h edge p k (constructionNames steps ++ live) next) fun rest =>

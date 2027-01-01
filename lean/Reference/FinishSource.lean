@@ -926,6 +926,7 @@ inductive Construction (T L : Type) where
   | variant (x : String) (ty : CTy T L) (tag : String) (slots : List (Operand T L))
 
 inductive Plan (T L : Type) where
+  | absurd (flow : Flow T L) (proof : Option String)
   | prepare (steps : List (Construction T L)) (next : Plan T L)
   | done
   | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L) (value : T)
@@ -1708,6 +1709,9 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
       bindings := bindings}
     let (rest,u) ← k next
     return (.loop head exit b rest,u)
+  -- spec: logic.unreachable
+  | .ret (.absurd proof) .omitted =>
+    return (.absurd s.flow (proof.map s.proofName),{s with live := false})
   | .ret (.applied f x) .omitted =>
     Build.stage (scalarCallType w p f false) fun ty =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>

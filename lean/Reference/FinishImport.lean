@@ -129,9 +129,15 @@ private partial def assignmentPlace (f : File) (n : Nat) :
     return (root, path ++ [← fieldName f n])
   return (← simplePath f n, [])
 
+private def importsItem (f : File) (path : List String) : Bool :=
+  (f.nodes 0).any fun i =>
+    f.kind i == "UseItem" && (f.useParts i).segs.toList.map (f.text ·) == path
+
 def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Except String Need := do
   let e := n
   let b ← if f.kind e == "ParenExpr" then node f e 0 else pure e
+  if ["PathExpr","PathType"].contains (f.kind b) && (simplePath f b).toOption == some "False" &&
+      importsItem f ["std","logical","False"] then return .falseProp
   unless f.kind b == "BinExpr" do throw "noncomparison requirement"
   let x ← simplePath f (← node f b 0)
   let y ← node f b 1
@@ -231,6 +237,9 @@ partial def atom (f : File) (n : Nat) : Except String Atom := do
       let args := f.nodes (← child f n "Args")
       return .variant ty tag (← args.mapM (atom f)).toList
     let (name,args) ← callParts f n
+    if name == "unreachable" && importsItem f ["std","ops","unreachable"] then
+      let #[proof] := args | throw "unreachable expects one proof"
+      return .absurd (← proofName f proof)
     if hasContract f name || args.size > 1 || args.any (fun a => f.kind a == "RefExpr") then
       let actuals ← args.toList.mapM fun a => do
         if f.kind a == "RefExpr" then
@@ -497,6 +506,9 @@ where
             if rest.isEmpty && !f.has st "Semi" && outer then return .ret a
             return .statement a (← next ())
           let (name,args) ← callParts f e
+          if name == "unreachable" && importsItem f ["std","ops","unreachable"] then
+            unless rest.isEmpty do throw "statements after unreachable"
+            return .ret (← atom f e)
           if let #[a,b] := args then
             if let (.ok (x,i),.ok (y,j)) := (elemArg f a,elemArg f b) then
               if x == y && f.has st "Semi" then return .elements name x i j (← next ())
@@ -530,8 +542,9 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
     throw "function declaration outside fragment"
   let name ← ident f item
   let raw := f.nodes (← child f item "Params")
-  let params ← (raw.mapM (parameter f cs)).map Array.toList
-  let mutableParams := (raw.toList.zip params).filterMap fun (i,x,_,_) =>
+  let (proofs,values) := raw.toList.partition fun n => f.has n "ProofType"
+  let params ← values.mapM (parameter f cs)
+  let mutableParams := (values.zip params).filterMap fun (i,x,_,_) =>
     if f.has i "Mut" then some x else none
   let (resultName,r) ← match f.child item "Ret" with
     | none => pure ("$result",Ty.unit)
@@ -542,7 +555,14 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
         let #[param] := f.nodes t | throw "expected one named result"
         let (x,.val,t) ← parameter f cs param | throw "borrowed result"
         pure (x,t)
-  let reqs := ((f.child item "Needs").map f.nodes).getD #[] |>.toList
+  -- A standalone body may refer to erased inputs in its local telescope.
+  -- Do not publish those inputs as contract slots at call sites.
+  if !proofs.isEmpty then
+    if proofs.any (fun i => f.has i "Mut") then throw "mutable proof parameter"
+    for i in [:f.elems.size] do
+      if f.kind i == "CallExpr" && (callParts f i).toOption.map Prod.fst == some name then
+        throw "calling a function with proof parameters"
+  let reqs := proofs ++ (((f.child item "Needs").map f.nodes).getD #[]).toList
   let needNames := reqs.map fun g => (f.child g "Ident").map f.text
   let requires ← reqs.mapM fun g => do
     comparison f cs params (← node f (← child f g "ProofType") 0)
@@ -571,6 +591,9 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
       if bound.contains x || (params.lookup x).isNone then
         throw "gap: dereference outside parameter fragment"
       stars := x :: stars
+  if importsItem f ["std","ops","unreachable"] then
+    if name == "unreachable" || names.contains "unreachable" || bound.contains "unreachable" then
+      throw "shadowed unreachable"
   let body ← block f cs r true root
   return (name,{params,mutableParams,result := r,writtenStars := stars,needs := requires,needNames,resultName,gives,finalEquals},body)
 
@@ -619,8 +642,14 @@ def convert (f : File) : Except String (List Input) := do
     | "UseItem" =>
       let parts := f.useParts n
       let path := parts.segs.toList.map (f.text ·)
-      unless path == ["std","mem","swap"] && parts.alias.isNone && parts.list.isNone &&
-          !f.has n "Vis" do throw "import outside fragment"
+      unless parts.alias.isNone && parts.list.isNone && !f.has n "Vis" do
+        throw "import outside fragment"
+      if path == ["std","ops","unreachable"] || path == ["std","logical","False"] then
+        if (items.filter fun i => f.kind i == "UseItem" &&
+            (f.useParts i).segs.toList.map (f.text ·) == path).size != 1 then
+          throw "duplicate logic import"
+        continue
+      unless path == ["std","mem","swap"] do throw "import outside fragment"
       let u := Ty.int 32 false
       let sig : Header := {params := [("a",.mut,u),("b",.mut,u)], finalEquals := [("a","b"),("b","a")]}
       w := {w with functions := ("swap",sig)::w.functions}
@@ -714,7 +743,7 @@ def convert (f : File) : Except String (List Input) := do
   return rest.reverse.map fun (_,h,b) =>
     ⟨w,h,b.fold resolve "body" h.bindings⟩
 
-def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
+private def isolatedFile (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String File := do
   let #[pkg] ← (← j.getObjVal? "packages").getArr? | throw "multiple packages or no package"
   let files ← (← pkg.getObjVal? "files").getArr?
   unless files.size == 1 do throw "multiple source files or no source"
@@ -723,6 +752,63 @@ def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except St
   let #[f] := p.files | throw "multiple source files or no source"
   if f.block.isSome then throw "split module"
   if f.elems.any (fun e => e.kind == "Error") then throw "compiler syntax error"
-  convert f
+  return f
+
+def isolated (kinds : Array String) (tokens : Array Bool) (j : Json) : Except String (List Input) := do
+  convert (← isolatedFile kinds tokens j)
+
+open Sample in
+private def logicalProofType (f : File) (ty : Nat) : Except String SortOf := do
+  let prop ← unparen f (← node f ty 0)
+  if ["PathType","PathExpr"].contains (f.kind prop) &&
+      (simplePath f prop).toOption == some "False" && importsItem f ["std","logical","False"] then
+    return .falseProp
+  unless f.kind prop == "BinExpr" && f.has prop "EqEqEq" do throw "logical proof outside fragment"
+  let lit : Nat → Except String Nat := fun i => do
+    let v ← node f prop i
+    unless f.kind v == "Lit" do throw "expected natural literal"
+    literalNat (f.text (← child f v "Int"))
+  return .equal (.numeral (← lit 0)) (.numeral (← lit 1))
+
+open Sample in
+private def logicalElimination (f : File) (item : Nat) : Except String LogicalAbsurd := do
+  let mut paths : List (List String) := []
+  for i in f.nodes 0 do
+    if i == item then continue
+    unless f.kind i == "UseItem" do throw "other declarations with logical elimination"
+    let u := f.useParts i
+    let path := u.segs.toList.map (f.text ·)
+    unless u.alias.isNone && u.list.isNone && !f.has i "Vis" &&
+        [["std","logical","False"],["std","ops","unreachable"]].contains path &&
+        !paths.contains path do throw "unsupported logic import"
+    paths := path :: paths
+  unless paths.contains ["std","ops","unreachable"] && (← ident f item) != "unreachable" &&
+      (f.children item).all (fun i => ["Logic","Fn","Ident","Params","Arrow","Ret","Block"].contains (f.kind i))
+    do throw "unsupported logical declaration"
+  let mut ctx : List (String × SortOf) := []
+  for arg in f.nodes (← child f item "Params") do
+    let x ← ident f arg
+    unless f.kind arg == "Param" && !f.has arg "Mut" && x != "unreachable" &&
+        (ctx.lookup x).isNone do throw "unsupported logical parameter"
+    ctx := (x,← logicalProofType f (← child f arg "ProofType")) :: ctx
+  let ret ← node f (← child f item "Ret") 0
+  let expected ← if f.kind ret == "ProofType" then
+      LogicalTarget.proof <$> logicalProofType f ret
+    else do
+      match ← simplePath f ret with
+      | "Nat" => pure LogicalTarget.nat
+      | "bool" => pure LogicalTarget.bool
+      | _ => throw "logical result outside elimination fragment"
+  let #[st] := f.nodes (← child f item "Block") | throw "expected a logical tail expression"
+  unless f.kind st == "ExprStmt" && !f.has st "Semi" do throw "expected a logical expression"
+  let .absurd proof ← atom f (← node f st 0) | throw "logical body outside elimination fragment"
+  return ⟨ctx,expected,proof⟩
+
+def verdictInput (kinds : Array String) (tokens : Array Bool) (j : Json) :
+    Except String (Sum Sample.LogicalAbsurd (List Input)) := do
+  let f ← isolatedFile kinds tokens j
+  if let #[item] := (f.nodes 0).filter (fun i => f.kind i == "FnItem" && f.has i "Logic") then
+    return .inl (← logicalElimination f item)
+  return .inr (← convert f)
 
 end Reference.Shared.JsonInput

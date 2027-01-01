@@ -823,12 +823,14 @@ theorem Related.writeElements [DecidableEq T] (K : Logic T L) (w : World)
   obtain ⟨write',step'⟩ := step.writeElement K w x j b element len midway noKnown noPayloads
   exact ⟨_,.cons write (.cons write' .nil),by simpa only [setContentTwice] using step'⟩
 
-theorem typedReturnStep (accepted :
+theorem typedReturnStep (value : ∀ proof, atom ≠ Atom.absurd proof) (accepted :
     Build.Yields (typeNode implicit w result site (.ret atom) env) ()) :
     Build.Yields (typeAtom w env site atom) result := by
-  simp only [typeNode] at accepted
-  obtain ⟨_,evaluated,agrees⟩ := Build.stage_accept accepted
-  simpa only [Option.some.inj (expectedType_accepted agrees)] using evaluated
+  cases atom <;> try exact (value _ rfl).elim
+  all_goals
+    simp only [typeNode] at accepted
+    obtain ⟨_,evaluated,agrees⟩ := Build.stage_accept accepted
+    simpa only [Option.some.inj (expectedType_accepted agrees)] using evaluated
 
 theorem typedBindStep (accepted :
     Build.Yields (typeNode implicit w result site (.bind x atom next) env) ()) :
@@ -1519,7 +1521,7 @@ private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L
     Checks K (declarations K w) (({params := [],result} : Header).sig K) [] core body := by
   induction fragment generalizing p types names plan body core source live with
   | ret literal =>
-    have ok := literal.correct (T := T) (L := L) (typedReturnStep typed)
+    have ok := literal.correct (T := T) (L := L) (typedReturnStep (by cases literal <;> simp) typed)
     cases planned with
     | result => cases literal
     | ret selected clean shape =>
@@ -1552,7 +1554,7 @@ private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L
           (by cases literal <;> rfl) (by cases literal <;> rfl)
           state.noHolds state.noKnown state.noPayloads (.const ok)
   | @retLocal x =>
-    have typedArg := typedLocal (typedReturnStep typed)
+    have typedArg := typedLocal (typedReturnStep (by simp) typed)
     obtain ⟨entry,located,ty⟩ := state.typesAgree x result typedArg
     obtain ⟨_,same,_⟩ := state.related.state
     let name := TypingCandidate.name names x

@@ -70,6 +70,24 @@ private def checkHoles : Except String Unit := do
   unless (infer [("h",.lt (.numeral 0) (.numeral 1))] invalid).isNone do
     throw "false evidence without a contradiction"
 
+private def checkUnreachable : Except String Unit := do
+  let h := {keepHeader with gives := [], needs := [Need.falseProp]}
+  for arg in [none,some "h"] do
+    unless (resolved h (.ret (.absurd arg))).isNone do throw "unreachable with False"
+  let some (.reject "logic.unreachable") := resolved h (.ret (.absurd (some "x")))
+    | throw "unreachable replaced an explicit value"
+  let some (.reject "logic.unreachable") :=
+    resolved {keepHeader with gives := []} (.ret (.absurd none))
+    | throw "unreachable without False"
+  for facts in [[Need.positive "x",.equal "x" 0],[.equal "x" 1,.equal "x" 2]] do
+    unless (resolved {h with needs := facts} (.ret (.absurd none))).isNone do
+      throw "contradiction failed to prove False"
+  let logical := fun (ctx : List (String × SortOf)) (arg : Option String) =>
+    status ((LogicalAbsurd.check ⟨ctx,.nat,arg⟩).run allRules Work.done).result
+  unless (logical [("p",.falseProp)] none).isNone do throw "logical empty match"
+  let some (.reject "logic.unreachable.logic") := logical [] none
+    | throw "logical empty match without proof"
+
 private def checkReview : Except String Unit := do
   let assign := Tree.assign "x" (.num 3 32 false) (.ret (.localVar "x"))
   let h : Header := {params := [("x",.val,.int 32 false)], result := .int 32 false}
@@ -136,6 +154,7 @@ private def checkKept : Except String Unit := do
 def check : Except String Unit := do
   checkKept
   checkReview
+  checkUnreachable
   checkNames
   checkHoles
   unless (afterWrite "old").isNone do throw "old fact lost after write"

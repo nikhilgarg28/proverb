@@ -719,6 +719,7 @@ private def coreBodyStep (next : Nat) : TacticM Nat := withMainContext do
       fresh := fresh + 1
   let result := Syntax.mkNumLit (toString (fresh - 1))
   let tactic ← match body.getAppFn.constName? with
+    | some ``Stmt.absurd => `(tactic| (apply Checks.absurd; rfl))
     | some ``Stmt.ret => `(tactic| (checkReturn))
     | some ``cycleNoExit => `(tactic| (
         apply checkCycleNoExit

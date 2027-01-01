@@ -54,6 +54,7 @@ private theorem Ty.equal_spec (a : Ty) : ∀ b, Ty.equal a b = true ↔ a = b :=
 instance : DecidableEq Ty := fun a b => decidable_of_iff _ (Ty.equal_spec a b)
 
 inductive Need where
+  | falseProp
   | above (x : String) (n : Nat)
   | same (x y : String)
   | equal (x : String) (n : Nat)
@@ -77,6 +78,7 @@ inductive ProofValue where
   deriving Repr, DecidableEq
 
 inductive Atom where
+  | absurd (proof : Option String)
   | proofInput (name : Option String)
   | prove (goal : Need) (byName : Option String)
   | proveEq (x : String) (field : Option String) (rhs : ProofValue)
@@ -291,6 +293,7 @@ structure LogicLaws (K : Logic T L) : Prop where
 def Ty.word := Ty.int 64 false true
 
 def Need.prop (K : Logic T L) (params : Params) : Need → L
+  | .falseProp => K.falseProp
   | .above x n =>
     let (bits,size) := match params.lookup x with
       | some (_,.int w false z) => (w,z)

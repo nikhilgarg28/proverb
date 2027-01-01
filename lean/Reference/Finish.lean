@@ -46,7 +46,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .writeIndex _ _ result => atomType w env result
-  | .integer .. | .annotated .. => none
+  | .absurd .. | .integer .. | .annotated .. => none
   | .unit | .proofInput .. | .prove .. | .proveEq .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
@@ -242,6 +242,7 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .applied f x => .applied f (name x)
   | .passing f ms xs proofs => .passing f ms (renameArgs name xs) {proofs with needs := proofs.needs.rename name}
   | .prove (.above x n) h => .prove (.above (name x) n) (h.map name)
+  | .absurd h => .absurd (h.map name)
   | .proofInput h => .proofInput (h.map name)
   | .prove (.equalU32 x n) h => .prove (.equalU32 (name x) n) (h.map name)
   | .prove (.equal x n) h => .prove (.equal (name x) n) (h.map name)
@@ -385,6 +386,7 @@ def typesPrimitive : Rule TypeInput Ty where
     | .need q =>
       let word := fun x => decide (input.locals.lookup x = some Ty.word)
       {checks := [("contract operand types", match q with
+        | .falseProp => true
         | .above x n => (input.locals.lookup x).any fun
           | .int bits false _ => decide (n < 2^bits)
           | _ => false
@@ -663,6 +665,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeArgs w env p (h.params.map (·.2.2)) xs
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
+  | .absurd _ => .blocked (atType p "logic.unreachable") "non-tail unreachable"
   | .proofInput _ => return .unit
   | .prove q _ =>
     checkNeed p q w env
@@ -742,6 +745,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .loop _ b k => b env; k env
   | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
   | .afterTerminal t k => t env; k env
+  | .ret (.absurd _) .omitted => pure ()
   | .ret a _ => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
   | .bind x a k _ => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
   | .letPlace pat root k =>
@@ -1249,7 +1253,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
-  | .proofInput a, .proofInput b => a == b
+  | .absurd a, .absurd b | .proofInput a, .proofInput b => a == b
   | .prove q a, .prove r b => q == r && a == b
   | .proveEq x f i, .proveEq y g j => x == y && f == g && i == j
   | .indexed x i, .indexed y j => x == y && i == j
