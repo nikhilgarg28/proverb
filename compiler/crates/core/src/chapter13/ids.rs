@@ -232,6 +232,8 @@ impl Stmt {
 impl StructDecl {
     pub fn ids(&mut self, m: &mut dyn Ids) {
         let StructDecl {
+            fixed_layout: _,
+            coerce_field: _,
             closed: _,
             c_abi: _,
             name: _,
@@ -292,12 +294,18 @@ impl EnumDecl {
             copy: _,
             drop: _,
             model,
+            storage,
             union: _,
-            phantom: _,
             // an integer type, which has no ids
             tag: _,
+            tag_values: _,
+            fixed_layout: _,
+            phantom: _,
         } = self;
         ty_params(type_params, m);
+        if let Some(t) = storage {
+            *t = m.tm(*t);
+        }
         named(variants, m, |ts, m| types(ts, m));
         if let Some(t) = model {
             *t = m.tm(*t);

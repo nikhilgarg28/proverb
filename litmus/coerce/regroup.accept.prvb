@@ -1,0 +1,21 @@
+//~ question: Are the elements of an array of arrays those of one array, for every type?
+//~ spec: coerce.match, coerce.value
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn flat<T: ?Discard>(g: [[T; 3]; 2]) -> [T; 6] {
+    g.coerce()
+}
+
+fn rows<T: ?Discard>(a: [T; 6]) -> [[T; 3]; 2] {
+    a.coerce()
+}
+
+fn chunks<T>(s: &[T]) -> &[[T; 16]]
+    needs(@(s.len() % 16 === 0))
+{
+    s.coerce_ref()
+}
+
+fn main() {}

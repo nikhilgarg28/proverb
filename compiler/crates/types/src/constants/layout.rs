@@ -225,8 +225,8 @@ impl<'r> Eval<'_, 'r> {
         // an open enum of a spec has it there
         let (file, node) = self.reader.unrecorded().world.attributed(id);
         let text = self.reader.text(file);
-        let tag = proverb_syntax::declared_tag(self.reader.node(file, node), text)?;
-        IntTy::from_name(tag.ty.text(text))
+        let (tag, _) = proverb_syntax::declared_tag(self.reader.node(file, node), text)?;
+        IntTy::from_name(tag.text(text))
     }
 
     /// Whether a value of the type `ty` does not exist when the program runs

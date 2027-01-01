@@ -562,8 +562,8 @@ impl<'a> Current<'a> {
                     .sigs
                     .derived_methods()
                     .filter_map(|(name, id)| {
-                        let f = self.sigs.fns.original(id.0 as usize)?;
-                        Some((name, identities.of(f.file, f.node)))
+                        let (file, node) = self.sigs.fns.original_location(id.0 as usize)?;
+                        Some((name, identities.of(file, node)))
                     })
                     .collect();
                 all.sort_unstable();

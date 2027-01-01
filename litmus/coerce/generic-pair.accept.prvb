@@ -1,0 +1,13 @@
+//~ question: Does a function coerce what it is told is one type in memory?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::{coerces, takes, Coerce};
+
+fn each<T, U>(x: &[T]) -> &[U]
+    needs(@(coerces<T, U>()), @(takes<[T], [U]>(snap!(x))))
+{
+    x.coerce_ref()
+}
+
+fn main() {}

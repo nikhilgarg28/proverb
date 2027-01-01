@@ -94,13 +94,13 @@ impl Clone for char {
 }
 
 impl Clone for f32 {
-    fn clone(&self) -> (r: Self) gives(@(snap!(r) === snap!(self))) {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
         *self
     }
 }
 
 impl Clone for f64 {
-    fn clone(&self) -> (r: Self) gives(@(snap!(r) === snap!(self))) {
+    fn clone(&self) -> (r: Self) gives(@(r === self)) {
         *self
     }
 }

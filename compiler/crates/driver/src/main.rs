@@ -480,6 +480,13 @@ fn source_command(stage: SourceStage, args: &[String]) -> ExitCode {
     }
 }
 
+fn report_exposed_impls(resolved: &proverb_resolve::Resolved, json: bool) -> usize {
+    let errors = proverb_types::items::exposed_class_impls(resolved);
+    let diagnostics = errors.iter().map(|(file, d)| (file.0 as usize, d));
+    pipeline::report(&resolved.world.files, diagnostics, json);
+    errors.len()
+}
+
 fn examine(
     resolved: &proverb_resolve::Resolved,
     stage: SourceStage,
@@ -491,8 +498,12 @@ fn examine(
     }
     let files = resolved.files.iter().map(|f| &f.diags[..]);
     let mut warnings = report_files(resolved, files, options.json);
-    if matches!(stage, SourceStage::Resolve) || resolved.errors() > 0 {
+    if matches!(stage, SourceStage::Resolve) {
         return outcome(resolved.errors(), warnings, options);
+    }
+    if resolved.errors() > 0 {
+        let extra = report_exposed_impls(resolved, options.json);
+        return outcome(resolved.errors() + extra, warnings, options);
     }
     if matches!(stage, SourceStage::Typecheck) {
         let checked =

@@ -1225,6 +1225,11 @@ fn leaves_its_thread(
     }
 }
 
+/// Whether Rust has the function, which checks itself what these rules are for.
+fn generic(reader: &Reader<'_>, f: &FnSig) -> bool {
+    proverb_resolve::generic_for_rust(&reader.resolved().world.file(f.file).path)
+}
+
 /// A type that lacks `Send` crosses only where the function borrows the
 /// `Current` of a thread (`foreign.thread.send`): in the signature of a
 /// function that C knows, and in that of each `extern fn` type there, which
@@ -1236,7 +1241,9 @@ pub(crate) fn thread_bound(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Dia
     };
     let mut errors = vec![];
     for (_, f) in sigs.fns.beside_image() {
-        if f.logic || sigs.done(f.file) {
+        // what the compiler prints for Rust takes each thread's values there
+        let rust = proverb_resolve::made_for_rust(&reader.resolved().world.file(f.file).path);
+        if f.logic || sigs.done(f.file) || rust {
             continue;
         }
         let decl = reader.node(f.file, f.node);
@@ -1285,7 +1292,7 @@ pub(crate) fn imported_parameters(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(File
     let mut errors = vec![];
     for f in sigs.pending_functions() {
         let of_types = |g: &&crate::items::Generic| g.kind != GenericKind::Logical;
-        if f.logic || !f.generics.iter().any(|g| of_types(&g)) {
+        if f.logic || !f.generics.iter().any(|g| of_types(&g)) || generic(reader, f) {
             continue;
         }
         if !crate::objects::imported(reader.node(f.file, f.node)) {

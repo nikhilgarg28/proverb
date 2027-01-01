@@ -490,6 +490,7 @@ impl SourceText {
 }
 impl std::ops::Index<Range<usize>> for SourceText {
     type Output = str;
+    #[inline]
     fn index(&self, r: Range<usize>) -> &str {
         self.slice(r).expect("source range")
     }

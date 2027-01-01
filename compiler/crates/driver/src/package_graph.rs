@@ -195,7 +195,10 @@ impl Selection<'_> {
             let below = &mut self.graph.edges[view].aliases;
             below.insert(crate::rust_bridge::ALL.into(), (all, true));
             let target = (PackageId(view as u32), true);
-            self.graph.edges[id].aliases.insert("rust".into(), target);
+            let own = &mut self.graph.edges[id].aliases;
+            own.insert("rust".into(), target);
+            // what the compiler writes for a closure names a trait where it is
+            own.insert(crate::rust_bridge::ALL.into(), (all, true));
         }
         Ok(())
     }

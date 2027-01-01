@@ -1,0 +1,52 @@
+// The proof of existence stays in Prop. No rule extracts a value
+// from a proof. Each premise about representation must be supplied.
+use foundation::mem::{same_parts, parts_one, TryFromBytes, reads_one, layout_fits};
+use foundation::logical::List;
+
+logic fn direct<B: ?Discard>(repr: Snap<B> -> Prop, y: Snap<B>, h: @(repr(y))) -> @(
+    exists |b: Snap<B>| repr(b) && b === y && (forall |c: Snap<B>| c === y ==> b === c)
+) {
+    Exists::Witness(y) @ _
+}
+
+logic fn structure_proof<A: ?Discard, B: ?Discard>(
+    a: Snap<A>,
+    repr: Snap<B> -> Prop,
+    transport: @(forall |b: Snap<B>| same_parts<A, B>(a, b) ==> repr(b)),
+    valid: @(exists |b: Snap<B>| same_parts<A, B>(a, b)),
+) -> @(
+    exists |b: Snap<B>|
+        repr(b) && same_parts<A, B>(a, b)
+            && (forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c)
+) {
+    match valid {
+        Exists::Witness(b) @ hb => {
+            let accepted: @(repr(b)) = transport(b)(hb);
+            let unique: @(forall |c: Snap<B>| same_parts<A, B>(a, c) ==> b === c) =
+                |c: Snap<B>| |hc: @(same_parts<A, B>(a, c))| parts_one<A, B>(a, b, c, hb, hc);
+            Exists::Witness(b) @ _
+        },
+    }
+}
+
+logic fn bytes_proof<B: ?Discard + TryFromBytes>(
+    bytes: List<Snap<u8>>,
+    repr: Snap<B> -> Prop,
+    transport: @(forall |b: Snap<B>| B::reads(bytes, b) ==> repr(b)),
+    valid: @(exists |b: Snap<B>| B::reads(bytes, b)),
+    fits: @(layout_fits<B>()),
+) -> @(
+    exists |b: Snap<B>|
+        repr(b) && B::reads(bytes, b) && (forall |c: Snap<B>| B::reads(bytes, c) ==> b === c)
+) {
+    match valid {
+        Exists::Witness(b) @ hb => {
+            let accepted: @(repr(b)) = transport(b)(hb);
+            let unique: @(forall |c: Snap<B>| B::reads(bytes, c) ==> b === c) =
+                |c: Snap<B>| |hc: @(B::reads(bytes, c))| reads_one<B>(bytes, b, c, hb, hc, fits);
+            Exists::Witness(b) @ _
+        },
+    }
+}
+
+fn main() {}

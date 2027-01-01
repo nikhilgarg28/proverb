@@ -2,7 +2,8 @@
 //! compute, and propositions that hold or fail by others.
 
 use super::terms::{
-    Computes, case, cases_of, decides, given, is_literal, is_value, made, scrutinee, spelled,
+    Computes, case, cases_of, decides, given, is_literal, is_value, made, number, scrutinee,
+    spelled,
 };
 use super::{Cx, LINKS, Later, Link, NodeId, Op, PROOF, Table, Undo, Why};
 use crate::from_typed::arrays::array_length;
@@ -494,7 +495,11 @@ impl Table {
                     return None;
                 }
                 let at_value = mk::apps(st, head, args);
-                (at_value, case(cx, st, at_value)?)
+                let result = match computes {
+                    Computes::Numbers => number(cx, st, at_value),
+                    _ => case(cx, st, at_value),
+                };
+                (at_value, result?)
             }
             _ => return None,
         };
@@ -524,8 +529,7 @@ impl Table {
             return None;
         }
         let at_value = mk::apps(st, head, args);
-        let result = cx.k.whnf(st, cx.l, &at_value)?;
-        is_literal(st, result).then_some((at_value, result))
+        Some((at_value, number(cx, st, at_value)?))
     }
 
     /// A `match` or an `if` whose cases take the proof of which case it is,

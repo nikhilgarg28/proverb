@@ -31,7 +31,7 @@ theorem coreAtEntry [DecidableEq T] (K : Logic T L) (w : World) (h : Header) (bo
   unfold CoreStage.Valid FnChecks
   have params : (h.sig K).called.params = (h.sig K).params := by simp [FnSig.called,Header.sig,ordinary]
   rw [params]
-  exact ⟨And.right,fun checked => ⟨(fun erased => nomatch erased),checked⟩⟩
+  exact ⟨And.right,fun checked => ⟨⟨sizedHeader K w h,(fun erased => nomatch erased)⟩,checked⟩⟩
 
 theorem Related.addLocal {source : Context T L} {core : State T L} (related : Related names source core) (fresh : core.fresh y)
     (x : String) (entry : Local T L) :
@@ -132,14 +132,18 @@ theorem Related.addVisible {source : Context T L} {core : State T L} (related : 
     exact ⟨by simp [State.addLogic,declared],by simpa [State.names,State.addLogic,distinct] using unused⟩
 
 /-- Extending both logic contexts by the same checked guarantees
-preserves the relation even when the Core context has hidden results. -/
-theorem Related.addGives {core after : State T L} (ok : GivesOk K core σ namesOut gives after σ')
+preserves the relation even when the Core context has hidden results.
+The fragment has no conversion whose guarantee opens into a second fact
+(`reprchange.parts`). -/
+theorem Related.addGives {core after : State T L}
+    (plain : ∀ m facts σ A, K.partsResult m facts σ A = none) (ok : GivesOk K core σ namesOut gives after σ')
     {source : Context T L} (related : Related names source core) :
     ∃ facts : List (String × L), facts.map Prod.fst = namesOut ∧
       after = core.addLogic facts ∧ Related names {source with flow := source.flow.addLogic facts} after := by
   induction ok generalizing source with
   | nil => exact ⟨[],rfl,by simp [State.addLogic],by simpa [State.addLogic] using related⟩
   | @cons start finish initial final x xs w A gs fresh rest ih =>
+    rw [State.givesScope, plain] at rest ih
     let fact := (x,K.subst initial A)
     obtain ⟨facts,namesEq,stateEq,continued⟩ := ih (related.addVisible fresh fact.2)
     refine ⟨fact::facts,by simp [fact,namesEq],?_,?_⟩
@@ -226,6 +230,7 @@ private theorem operandUse [DecidableEq T] {K : Logic T L} {D : Decls T L}
   | move located _ _ _ _ _ _ => exact ⟨_,.move located,.cons .nil .nil⟩
   | const => exact ⟨[],.const,.nil⟩
   | param => exact ⟨[],.param,.nil⟩
+  | offsetOf => exact ⟨[],.offsetOf,.nil⟩
   | fnAddr => exact ⟨[],.fnAddr,.nil⟩
   | staticAddr => exact ⟨[],.staticAddr,.nil⟩
 

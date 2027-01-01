@@ -8,7 +8,19 @@
 // elements needs none. A zero-sized `T` takes no memory.
 
 use foundation::logical::{List, Nat, Snap, append, get, len, length, project, set, snapshots};
-use foundation::mem::{layout_align, layout_size};
+use foundation::mem::{
+    IntoBytes,
+    TryFromBytes,
+    sequence,
+    reads_sequence,
+    fits,
+    layout_align,
+    layout_size,
+    coerces,
+    coerces_layout,
+    takes,
+    same_parts,
+};
 use std::alloc::{Allocator, Issuer};
 use std::logical::{Model, ModelOf};
 use std::ops::{Assurance, Deref, DerefMut, Index, IndexMut};
@@ -118,6 +130,28 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             @(snapshots<T>(snap!(s)) === Self::elems(snap!(self))),
             @(Self::elems(snap!(final!(self))) === snapshots<T>(snap!(final!(s)))),
             @(len(Self::elems(snap!(final!(self)))) === len(Self::elems(snap!(self)))),
+        );
+
+    // Keep the allocation, changing only the type of its cells.
+    pub fn coerce_inner<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
+        needs(
+            ok: @(coerces<T, U>()),
+            accepts: @(
+                forall |i: Nat|
+                    i < len(Self::elems(snap!(self)))
+                        ==> takes<T, U>(get(Self::elems(snap!(self)), i))
+            ),
+        )
+        gives(
+            @(len(Vec::elems(snap!(v))) === len(Self::elems(snap!(self)))),
+            @(
+                forall |i: Nat|
+                    i < len(Vec::elems(snap!(v)))
+                        ==> same_parts<T, U>(
+                            get(Self::elems(snap!(self)), i),
+                            get(Vec::elems(snap!(v)), i),
+                        )
+            ),
         );
 
     // Reuse an empty buffer without touching the allocator. Equal widths
@@ -301,4 +335,30 @@ impl<T: ?Discard + ?Send> Parts<T> {
     // No elements and no block, for the allocator `id`.
     pub fn new(id: Issuer) -> (p: Self)
         gives(@(Self::elems(snap!(p)) === List::Nil), @(Self::is_from(snap!(p), id)));
+}
+
+impl<T: ?Send + IntoBytes, A: ?Discard + ?Send + Allocator> Vec<T, A> {
+    // The live bytes must fit the new elements. If the allocation as a
+    // whole does not divide evenly, return the vector unchanged.
+    pub fn recast<U: ?Send + TryFromBytes>(self) -> (r: Result<Vec<U, A>, Self>)
+        needs(
+            @(0 < layout_size<T>() && 0 < layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()),
+            divisible: @(len(sequence<T>(Self::elems(snap!(self)))) % layout_size<U>() === 0),
+            accepts: @(
+                fits<[U]>(len(sequence<T>(Self::elems(snap!(self)))))
+                    ==> <[U] as TryFromBytes>::valid(sequence<T>(Self::elems(snap!(self))))
+            ),
+        )
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(v) => reads_sequence<U>(
+                        sequence<T>(Self::elems(snap!(self))),
+                        Vec::elems(v),
+                    ),
+                    Err(original) => original === snap!(self),
+                }
+            ),
+        );
 }
