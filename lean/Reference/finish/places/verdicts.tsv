@@ -5,8 +5,8 @@ enum_temporary.accept.prvb	accept
 extra_payload.reject.prvb	reject	ops.pat.forms
 field_replace.accept.prvb	accept
 let_temporary.accept.prvb	accept
-linear_let.reject.prvb	reject	ops.pat.linear
-linear_match.reject.prvb	reject	ops.pat.linear
+linear_let.accept.prvb	accept
+linear_match.accept.prvb	accept
 match_call.accept.prvb	accept
 match_temporary.accept.prvb	accept
 nested_again.reject.prvb	reject	values.open.use

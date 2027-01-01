@@ -20,7 +20,7 @@ impl Job for Passes {
         let Passes { gate, number, deadlock } = self;
         let _right = &deadlock;
         while gate.get().load(Acquire {}) == 0 {
-            wait_until_woken(gate.get(), 0);
+            wait_until_woken(&gate.get(), 0);
         }
         (number, gate)
     }
@@ -54,32 +54,24 @@ fn finish(started: Result<Thread<(u32, Arc<Atomic<u32>>)>, Passes>) -> u32
 
 fn main() -> u32 needs(Abort, Heap, Spawn, mut deadlock: Deadlock, &mut Suspend) {
     let mut _m = Malloc {};
-    match Atomic::new(0u32) {
-        Err(_n) => 1,
-        Ok(n) => match Arc::new(n) {
-            Err(n) => {
-                let _ = n.into_inner();
-                2
-            }
-            Ok(gate) => {
-                let a =
-                    spawn(
-                        Passes { gate: gate.clone(), number: 10, deadlock: deadlock.duplicate() },
-                    );
-                let b =
-                    spawn(
-                        Passes { gate: gate.clone(), number: 12, deadlock: deadlock.duplicate() },
-                    );
-                let c =
-                    spawn(
-                        Passes { gate: gate.clone(), number: 20, deadlock: deadlock.duplicate() },
-                    );
-                gate.get().store(1, Release {});
-                wake_all(gate.get());
-                let (x, y, z) = (finish(a), finish(b), finish(c));
-                end(gate);
-                x.wrapping_add(y).wrapping_add(z)
-            },
+    let n = Atomic::new(0u32);
+    match Arc::new(n) {
+        Err(n) => {
+            let _ = n.into_inner();
+            2
+        }
+        Ok(gate) => {
+            let a =
+                spawn(Passes { gate: gate.clone(), number: 10, deadlock: deadlock.duplicate() });
+            let b =
+                spawn(Passes { gate: gate.clone(), number: 12, deadlock: deadlock.duplicate() });
+            let c =
+                spawn(Passes { gate: gate.clone(), number: 20, deadlock: deadlock.duplicate() });
+            gate.get().store(1, Release {});
+            wake_all(&gate.get());
+            let (x, y, z) = (finish(a), finish(b), finish(c));
+            end(gate);
+            x.wrapping_add(y).wrapping_add(z)
         },
     }
 }
