@@ -54,7 +54,7 @@ def declaredChecks : List (String × String) :=
 
 -- Every rule seen in the suite has a decided body to which Case.traceKnockout
 -- applies. No separate syntax inventory is consulted by the pipeline.
-#guard corpus.length == 204 + borrowCases.length
+#guard corpus.length == 206 + borrowCases.length
 #guard (ids corpus).all (fun id => id ∈ ids decided)
 
 def documentedRules : List String :=
@@ -126,6 +126,7 @@ def exercise (p : Input) (tags : List String) : Bool :=
         | "logic.hole.fact" | "logic.hole" => part == "hole term"
         | "elab.hole" => part == "no counterexample"
         | "elab.element" => part == "index model"
+        | "types.class.discard" => part == "linear values consumed"
         | "values.drop" => part == "drop place" || part == "drop action"
         | _ => false
       | _ => false

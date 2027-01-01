@@ -10998,6 +10998,9 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// Outer variants still possible after a test on an owned local.
+    /// Absence means no restriction. Core must prove each excluded case.
+    variants: BTreeMap<(String, Vec<String>), BTreeSet<String>>,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -11219,8 +11222,8 @@ struct LoopCx {
     level: usize,
     conts: Vec<Flow>,
     breaks: Vec<Flow>,
-    /// Owned locals to drop wherever an exit still has them whole.
-    exit_drops: Vec<String>,
+    /// Owned locals and fields still to drop on each exit.
+    exit_drops: Vec<(String, Part)>,
     /// The propositions of the loop's `gives`, each exit's to prove
     /// (`ops.loop.gives`), lowered at each exit so that each reads the
     /// current values there.
@@ -11412,6 +11415,34 @@ enum WrappedValue {
     Before(String),
 }
 
+/// A source join may occur more than once in a decision tree. Rewind
+/// the visit number with the paths, independently of generated names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DropSite {
+    Arms(Option<t::NodeId>),
+    If(t::NodeId),
+    Else(t::NodeId),
+    Test(t::NodeId),
+    Gather(t::NodeId),
+    Pattern(t::NodeId, bool),
+}
+
+struct JoinPlan {
+    site: DropSite,
+    ends: Vec<(String, Part)>,
+    // Only the sources to snapshot. Proofs and saved values belong to
+    // the current path and must be built anew on every replay.
+    stale: Stale,
+}
+
+#[derive(Default)]
+struct JoinDrops {
+    ends: Vec<(String, Part)>,
+    // Drops mask the moves that justified them. Recompute the exact plan
+    // from pre-drop paths, including nested fields and variant evidence.
+    incoming: Vec<Flow>,
+}
+
 struct Body<'a> {
     st: &'a mut Store,
     tys: Types<'a>,
@@ -11461,7 +11492,9 @@ struct Body<'a> {
     /// For a join point, the locals that some paths to it move and others
     /// do not: each path that reaches it with one whole drops it there
     /// (`values.open.join`, owner decision 2026-12-09).
-    doomed: BTreeMap<String, Vec<String>>,
+    doomed: BTreeMap<String, JoinDrops>,
+    drop_visit: usize,
+    drop_plans: BTreeMap<usize, JoinPlan>,
     /// The depth each match being lowered ends to: an arm reached on one
     /// path ends the binders of the arms reached on more than one too.
     match_depths: Vec<usize>,
@@ -11694,7 +11727,20 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
     for flow in arrivals {
         written.extend(&flow.written);
     }
+    let mut variants = BTreeMap::new();
+    for x in arrivals.first().into_iter().flat_map(|a| a.variants.keys()) {
+        if scope.contains(&x.0) && arrivals.iter().all(|a| a.variants.contains_key(x)) {
+            variants.insert(
+                x.clone(),
+                arrivals
+                    .iter()
+                    .flat_map(|a| a.variants[x].iter().cloned())
+                    .collect(),
+            );
+        }
+    }
     Flow {
+        variants,
         once,
         scope: scope.to_vec(),
         whole,
@@ -11795,6 +11841,15 @@ fn field_path<'p>(p: &'p c::Place, out: &mut Vec<&'p str>) -> Option<&'p str> {
         }
         _ => None,
     }
+}
+
+fn variant_key(p: &c::Place) -> Option<(String, Vec<String>)> {
+    let mut fields = vec![];
+    let x = field_path(p, &mut fields)?;
+    Some((
+        x.to_string(),
+        fields.into_iter().map(str::to_string).collect(),
+    ))
 }
 
 fn root(p: &c::Place) -> Option<&str> {
@@ -12479,6 +12534,7 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
+            variants: BTreeMap::new(),
             once: BTreeMap::new(),
             whole: params().collect(),
             scope: params().collect(),
@@ -12543,6 +12599,8 @@ impl<'a> Body<'a> {
             owned,
             scope,
             doomed: BTreeMap::new(),
+            drop_visit: 0,
+            drop_plans: BTreeMap::new(),
             binder_tys: BTreeMap::new(),
             match_depths: Vec::new(),
             prims: BTreeMap::new(),
@@ -13753,6 +13811,7 @@ impl<'a> Body<'a> {
         let Some(x) = root(p).map(str::to_string) else {
             return;
         };
+        self.seg.flow.variants.retain(|(root, _), _| root != &x);
         self.changed(&Source::Place(x.clone()));
         // A place written while its local is whole is never one a sibling's
         // type mentions: Core refuses that write.
@@ -14246,10 +14305,52 @@ impl<'a> Body<'a> {
         Ok(flow)
     }
 
+    // Only a payload that could require explicit use needs a tag proof.
+    // Ordinary Drop values must still run the usual cleanup on every path.
+    fn needs_variant_proof(&mut self, ty: &c::Ty) -> bool {
+        if self.linear(ty) {
+            return true;
+        }
+        if self.plain(ty) || self.own_drop(ty) {
+            return false;
+        }
+        match ty {
+            c::Ty::Param { name } => self.scope.iter().any(|p| p.name == *name && p.maybe_linear),
+            c::Ty::Named { args, .. } => args.iter().any(|t| self.needs_variant_proof(t)),
+            c::Ty::Tuple { elems, .. } => elems.iter().any(|t| self.needs_variant_proof(t)),
+            c::Ty::Array { elem, .. } => self.needs_variant_proof(elem),
+            c::Ty::Assoc { .. } | c::Ty::Any { .. } => true,
+            _ => false,
+        }
+    }
+
+    // An opaque witness may be plain after specialization. A variant
+    // with no fields cannot carry that witness, regardless of its type.
+    fn empty_remainder(&self, x: &str, flow: &Flow) -> bool {
+        let Some(c::Ty::Named { name, .. }) = self.owned.get(x) else {
+            return false;
+        };
+        let Some(vs) = flow.variants.get(&(x.to_string(), vec![])) else {
+            return false;
+        };
+        declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+            !e.linear
+                && e.variants
+                    .iter()
+                    .all(|(v, ts)| !vs.contains(v) || ts.is_empty())
+        })
+    }
+
     /// Drop `x` if it is an owned local, whole, of a type that is not plain
     /// (`elab.table`: a place going out of scope).
     fn drop_local(&mut self, x: &str) -> R<()> {
         if self.linear_left(x, &[]) {
+            if self.empty_remainder(x, &self.seg.flow)
+                && let c::Ty::Named { name, args, .. } = self.owned[x].clone()
+            {
+                self.seg.flow.whole.remove(x);
+                return self.consume_enum(c::Place::Loc { x: x.to_string() }, &name, &args);
+            }
             return Err(self.unconsumed_linear());
         }
         if let Some(fs) = self.seg.flow.open.remove(x) {
@@ -15069,7 +15170,9 @@ impl<'a> Body<'a> {
         {
             return Err(self.unconsumed_linear());
         }
+        // Replace transfers the old snapshot, including its tag proof.
         let old = self.temp(ty);
+        let previous = variant_key(&p).and_then(|key| self.seg.flow.variants.remove(&key));
         // The place changes too: a join after this lists it.
         self.wrote(&p);
         let owner = root(&p)
@@ -15080,6 +15183,9 @@ impl<'a> Body<'a> {
             c::Place::Loc { x: old.clone() },
             c::RVal::Replace { p, o },
         );
+        if let Some(vs) = previous {
+            self.seg.flow.variants.insert((old.clone(), vec![]), vs);
+        }
         if let Some(x) = owner {
             self.record_local(&x);
         }
@@ -15311,10 +15417,17 @@ impl<'a> Body<'a> {
         let h = self.fresh("h");
         let mut arms = vec![];
         let mut payload = vec![];
+        // Shared arms move ignored payloads across the jump. Mark
+        // their case binders just like those in an unguarded tree.
         for (w, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
-                .map(|t| (self.fresh("x"), t.subst_types(&sigma)))
+                .map(|t| {
+                    (
+                        self.fresh(if declare { "x" } else { "p" }),
+                        t.subst_types(&sigma),
+                    )
+                })
                 .collect();
             let names = xs.iter().map(|(x, _)| x.clone()).collect();
             if *w == v {
@@ -15342,7 +15455,9 @@ impl<'a> Body<'a> {
             v: v.clone(),
             arms,
         });
-        for (x, t) in &payload {
+        // Register payload storage oldest-last. Named bindings are added
+        // later, so they end first, then ignored parts in declaration order.
+        for (x, t) in payload.iter().rev() {
             self.owned.insert(x.to_string(), t.clone());
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
@@ -15419,13 +15534,26 @@ impl<'a> Body<'a> {
         let mut arms = Vec::new();
         let mut children = Vec::new();
         let mut arrivals = Vec::new();
+        let possible = variant_key(&p)
+            .filter(|_| !e.linear)
+            .and_then(|key| base.variants.get(&key));
         for (v, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
                 .map(|t| (self.fresh("x"), t.subst_types(sigma)))
                 .collect();
             let (s, a) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
-                for (x, t) in &xs {
+                if possible.is_some_and(|vs| !vs.contains(v)) {
+                    let id = fx.next_id;
+                    fx.next_id += 1;
+                    let t = fx.id(&c::TmTree::Hole { id });
+                    fx.end_with(c::Stmt::Absurd { t }, vec![]);
+                    return Ok(());
+                }
+                // Cleanup visits locals newest first. Register the fields
+                // backwards so they drop in declaration order (values.drop).
+                // The case binders below still follow the variant layout.
+                for (x, t) in xs.iter().rev() {
                     fx.owned.insert(x.clone(), t.clone());
                     fx.seg.flow.scope.push(x.clone());
                     fx.seg.flow.whole.insert(x.clone());
@@ -15500,6 +15628,7 @@ impl<'a> Body<'a> {
             .iter()
             .filter(|&x| {
                 is_temp(x)
+                    && !x.starts_with("$ignored")
                     && !self.any_opens.contains_key(x)
                     && !self.alias_temps.contains(x)
                     && !self.given_by_drop.contains_key(x)
@@ -15544,6 +15673,14 @@ impl<'a> Body<'a> {
             return Ok(None);
         }
         if let Exit::Jump(j) = &exit {
+            // An arm's own locals end before the fields of outer locals.
+            if self
+                .doomed
+                .get(j)
+                .is_some_and(|xs| xs.iter().any(|(_, part)| matches!(part, Part::Open(_))))
+            {
+                self.end_to(depth)?;
+            }
             self.drop_doomed(j)?;
         }
         self.end_to(depth)?;
@@ -15596,35 +15733,171 @@ impl<'a> Body<'a> {
         Ok((r?, path))
     }
 
-    /// The owned locals of `scope`, not plain, that some of `arrivals` have
-    /// whole and others moved-out.
-    fn doomed_at(&self, scope: &[String], arrivals: &[Flow]) -> Vec<String> {
-        scope
-            .iter()
-            .filter(|x| {
-                self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
-                    && arrivals.iter().any(|a| a.whole.contains(*x))
-                    && arrivals
-                        .iter()
-                        .any(|a| !a.whole.contains(*x) && !a.open.contains_key(*x))
-            })
-            .cloned()
-            .collect()
+    /// At joins and loop exits, a move of a product subsumes moves of
+    /// its fields. Otherwise keep the union of missing fields recursively.
+    fn join_ends(&self, scope: &[String], arrivals: &[Flow]) -> Vec<(String, Part)> {
+        fn include(target: &mut Opened, incoming: &Opened) {
+            for (f, part) in incoming {
+                match (target.get_mut(f), part) {
+                    (Some(Part::Open(a)), Part::Open(b)) => include(a, b),
+                    (Some(Part::Moved), _) => {}
+                    _ => {
+                        target.insert(f.clone(), part.clone());
+                    }
+                }
+            }
+        }
+        let mut ends = vec![];
+        for x in scope {
+            if !self.owned.get(x).is_some_and(|t| !self.plain(t))
+                && !(self.opaque_linear.contains_key(x)
+                    && arrivals.iter().any(|a| {
+                        self.empty_remainder(x, a)
+                            || a.variants
+                                .keys()
+                                .any(|(owner, fields)| owner == x && !fields.is_empty())
+                    }))
+            {
+                continue;
+            }
+            let mut missing = Opened::new();
+            let mut moved = false;
+            let mut present = false;
+            for a in arrivals {
+                if let Some(fields) = a.open.get(x) {
+                    include(&mut missing, fields);
+                    present = true;
+                } else if a.whole.contains(x) {
+                    present = true;
+                } else {
+                    moved = true;
+                }
+            }
+            if present && moved {
+                ends.push((x.clone(), Part::Moved));
+            } else if !all_there(&missing)
+                && arrivals.iter().any(|a| a.open.get(x) != Some(&missing))
+            {
+                ends.push((x.clone(), Part::Open(missing)));
+            }
+        }
+        ends
     }
 
-    /// Drop the locals doomed at `j` that this path has whole, each moved
-    /// to a temporary that the drop then ends, so that every path reaches
-    /// `j` with them moved-out.
+    /// End only the parts that another path already moved. The map is
+    /// for lookup only. Field declaration order determines drop order.
+    fn end_join_fields(
+        &mut self,
+        p: c::Place,
+        ty: &c::Ty,
+        here: &Opened,
+        missing: &Opened,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let Some(target) = missing.get(&f) else {
+                continue;
+            };
+            let current = match here.get(&f) {
+                Some(Part::Moved) => continue,
+                Some(Part::Open(children)) => Some(children),
+                None => None,
+            };
+            let q = c::Place::Field {
+                p: Box::new(p.clone()),
+                f,
+            };
+            match target {
+                Part::Open(children) => {
+                    self.end_join_fields(q, &u, current.unwrap_or(&Opened::new()), children)?
+                }
+                Part::Moved => {
+                    // An opaque witness can specialize to a plain type.
+                    // It still requires the original shape unless a tag
+                    // proof rules out every payload that could hold it.
+                    let key = variant_key(&q).expect("owned field path");
+                    // No implicit drop for a declared linear field. Its
+                    // original mismatch remains visible to the join check.
+                    if self.linear(&u) {
+                        continue;
+                    }
+                    if self
+                        .opaque_linear
+                        .get(&key.0)
+                        .is_some_and(|paths| paths.iter().any(|path| path.starts_with(&key.1)))
+                    {
+                        let empty = match (&u, self.seg.flow.variants.get(&key)) {
+                            (c::Ty::Named { name, .. }, Some(vs)) => {
+                                declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+                                    !e.linear
+                                        && e.variants
+                                            .iter()
+                                            .all(|(v, ts)| !vs.contains(v) || ts.is_empty())
+                                })
+                            }
+                            _ => false,
+                        };
+                        if !empty {
+                            return Err(if self.linear_left(&key.0, &key.1) {
+                                self.unconsumed_linear()
+                            } else {
+                                self.inconsistent_move()
+                            });
+                        }
+                    }
+                    self.moved(self.at, &q)?;
+                    if let Some(parts) = current.filter(|parts| !all_there(parts)) {
+                        self.drop_open(q.clone(), &u, parts)?;
+                        self.push(Frame::Clear { p: q });
+                    } else {
+                        let variants = self.seg.flow.variants.remove(&key);
+                        let t = self.taken(q, u);
+                        if let Some(vs) = variants {
+                            self.seg.flow.variants.insert((t.clone(), vec![]), vs);
+                        }
+                        self.end(&t)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn drop_doomed(&mut self, j: &str) -> R<()> {
-        let Some(xs) = self.doomed.get(j).cloned() else {
+        let Some(plan) = self.doomed.get_mut(j) else {
             return Ok(());
         };
-        self.drop_whole(&xs)
+        plan.incoming.push(self.seg.flow.clone());
+        let xs = plan.ends.clone();
+        self.drop_join_ends(xs)
+    }
+
+    fn drop_join_ends(&mut self, xs: Vec<(String, Part)>) -> R<()> {
+        for (x, target) in xs.into_iter().rev() {
+            match target {
+                Part::Moved if self.seg.flow.open.contains_key(&x) => {
+                    self.drop_local(&x)?;
+                    self.push(Frame::Clear {
+                        p: c::Place::Loc { x },
+                    });
+                }
+                Part::Moved => self.drop_whole(&[x])?,
+                Part::Open(missing) => {
+                    let here = self.seg.flow.open.get(&x).cloned().unwrap_or_default();
+                    let ty = self.owned[&x].clone();
+                    self.end_join_fields(c::Place::Loc { x }, &ty, &here, &missing)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn drop_whole(&mut self, xs: &[String]) -> R<()> {
         for x in xs.iter().rev() {
             if !self.seg.flow.whole.contains(x) {
+                continue;
+            }
+            if self.linear_left(x, &[]) {
+                self.drop_local(x)?;
                 continue;
             }
             let ty = self.owned[x].clone();
@@ -15637,6 +15910,9 @@ impl<'a> Body<'a> {
                     },
                 },
             );
+            if let Some(vs) = self.seg.flow.variants.remove(&(x.clone(), vec![])) {
+                self.seg.flow.variants.insert((t.clone(), vec![]), vs);
+            }
             self.seg.flow.whole.remove(x);
             self.end(&t)?;
         }
@@ -15650,28 +15926,89 @@ impl<'a> Body<'a> {
     /// about.
     fn with_drops<T>(
         &mut self,
+        site: DropSite,
         j: &str,
         scope: &[String],
         mut paths: impl FnMut(&mut Self) -> R<(T, Vec<Flow>)>,
     ) -> R<(T, Vec<Flow>)> {
+        #[cfg(test)]
+        tests::JOIN_VISITS.set(tests::JOIN_VISITS.get() + 1);
+        let visit = self.drop_visit;
+        self.drop_visit += 1;
         let fresh = self.fresh;
         let marks: Vec<(usize, usize)> = self
             .loops
             .iter()
             .map(|l| (l.conts.len(), l.breaks.len()))
             .collect();
+        let frames = self.seg.frames.len();
+        let mut prior = None;
+        if let Some(plan) = self.drop_plans.get(&visit)
+            && plan.site == site
+            && plan.ends.iter().all(|(x, _)| scope.contains(x))
+            && plan.stale.values().flatten().all(|source| match source {
+                Source::Place(x) => scope.contains(x),
+                Source::Value(_) => true,
+            })
+        {
+            self.doomed.insert(
+                j.to_string(),
+                JoinDrops {
+                    ends: plan.ends.clone(),
+                    ..Default::default()
+                },
+            );
+            if !plan.stale.is_empty() {
+                let stale = plan.stale.clone();
+                prior = Some(self.bases.clone());
+                self.join_stale.insert(j.to_string(), stale.clone());
+                for h in stale.keys() {
+                    self.save_reads(*h)?;
+                }
+            }
+        }
         let (out, arrivals) = paths(self)?;
-        let doomed = self.doomed_at(scope, &arrivals);
+        if let Some(bases) = prior {
+            self.bases = bases;
+        }
+        let applied = self.doomed.remove(j);
+        let doomed = self.join_ends(scope, &arrivals);
         let stale = self.stale_at(j)?;
-        if doomed.is_empty() && stale.is_empty() {
+        let valid = applied
+            .as_ref()
+            .is_none_or(|plan| self.join_ends(scope, &plan.incoming) == plan.ends);
+        // Recompute the exact sources from this pass's edges, even if
+        // the prediction required no drops.
+        let same_reads = match self.join_stale.get(j) {
+            Some(predicted) => *predicted == stale,
+            None => stale.is_empty(),
+        };
+        if valid && doomed.is_empty() && same_reads {
             return Ok((out, arrivals));
         }
+        self.drop_visit = visit + 1;
         self.fresh = fresh;
         self.edges.remove(j);
         for (l, (c, b)) in self.loops.iter_mut().zip(marks) {
             l.conts.truncate(c);
             l.breaks.truncate(b);
         }
+        if applied.is_some() {
+            // A changed path or proof needs the ordinary discovery pass.
+            self.join_stale.remove(j);
+            self.seg.frames.truncate(frames);
+            self.drop_plans.remove(&visit);
+            self.drop_visit = visit;
+            return self.with_drops(site, j, scope, paths);
+        }
+        self.drop_plans.insert(
+            visit,
+            JoinPlan {
+                site,
+                ends: doomed.clone(),
+                stale: stale.clone(),
+            },
+        );
         self.join_stale.insert(j.to_string(), stale.clone());
         // a path that proves none of them again has the proof from here,
         // whose saved values are in scope only up to the join point
@@ -15681,7 +16018,13 @@ impl<'a> Body<'a> {
         }
         // An enclosing replay resets `fresh` and can reuse this name for
         // a different join. Only this replay may apply these drops.
-        self.doomed.insert(j.to_string(), doomed);
+        self.doomed.insert(
+            j.to_string(),
+            JoinDrops {
+                ends: doomed,
+                ..Default::default()
+            },
+        );
         let r = paths(self);
         self.doomed.remove(j);
         self.bases = bases;
@@ -15690,19 +16033,38 @@ impl<'a> Body<'a> {
 
     /// What a join point after here lists of the locals `xs`: each part that
     /// the paths to it, which have `written`, wrote since here, with a name
-    /// for its value, which for the whole of a local `head` may give. A local
-    /// that is not whole here is listed as all of it: a part keeps the rest as
-    /// it is.
+    /// for its value, which for the whole of a local `head` may give.
+    /// When a product stays open in the same shape, list only writes
+    /// to whole fields. A repacked local gets a new name as a whole.
     fn listed<'x>(
         &mut self,
         xs: impl Iterator<Item = &'x String>,
         written: &Writes,
+        joined: &Flow,
         head: impl Fn(&str) -> Option<String>,
     ) -> Vec<c::Listed> {
         let mut out = vec![];
         for x in xs {
             let mut paths = written.since(&self.seg.flow.written, x);
-            if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
+            if !joined.whole.contains(x) {
+                let Some(open) = joined.open.get(x) else {
+                    continue;
+                };
+                if self.seg.flow.open.get(x) != Some(open) {
+                    continue;
+                }
+                paths.retain(|path| {
+                    let mut fields = open;
+                    for field in path {
+                        match fields.get(field) {
+                            None => return true,
+                            Some(Part::Moved) => return false,
+                            Some(Part::Open(next)) => fields = next,
+                        }
+                    }
+                    false
+                });
+            } else if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
                 paths = vec![vec![]];
             }
             for fields in paths {
@@ -15735,12 +16097,63 @@ impl<'a> Body<'a> {
         Ok(())
     }
 
+    /// The fields of an open place that are whole, at every depth.
+    fn whole_fields(
+        &mut self,
+        ty: &c::Ty,
+        open: &Opened,
+        at: &[String],
+        out: &mut Vec<Vec<String>>,
+    ) -> R<()> {
+        for (f, u) in self.fields_of(ty)? {
+            let path = [at, std::slice::from_ref(&f)].concat();
+            match open.get(&f) {
+                None => out.push(path),
+                Some(Part::Moved) => {}
+                Some(Part::Open(inner)) => self.whole_fields(&u, inner, &path, out)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// When an open shape changes, Core gives its remaining fields independent
+    /// fresh names. A proof about a sibling would no longer type-check on pack.
+    fn check_open_dependencies(&mut self, ty: &c::Ty, open: &Opened) -> R<()> {
+        if let c::Ty::Named { name, .. } = ty
+            && let Some(d) = declared(&self.tys.env.adts.0, name)
+            && d.fields
+                .iter()
+                .enumerate()
+                .any(|(i, (_, u))| d.fields[..i].iter().any(|(f, _)| u.mentions(self.st, f)))
+        {
+            return unsupported(
+                self.at,
+                "joining a partly moved struct whose field type depends on another field",
+            );
+        }
+        if open.values().any(|p| matches!(p, Part::Open(_))) {
+            for (f, u) in self.fields_of(ty)? {
+                if let Some(Part::Open(inner)) = open.get(&f) {
+                    self.check_open_dependencies(&u, inner)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
-    /// (`values.open.join`); with what they wrote on the way from here of the
-    /// whole ones, each place with a fresh name for its value.
+    /// (`values.open.join`), with a fresh name for each whole place written
+    /// on the way, including fields under an unchanged open shape.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
+        for (x, fields) in &flow.open {
+            if self.seg.flow.open.get(x) != Some(fields)
+                && let Some(ty) = self.owned.get(x).cloned()
+            {
+                self.check_open_dependencies(&ty, fields)?;
+            }
+        }
         self.joins_no_tuple(&flow.written)?;
         // A hold an alias names is a place too: one written on some path
         // takes the join's value like a local (`core.check.join`).
@@ -15753,10 +16166,28 @@ impl<'a> Body<'a> {
         let places: Vec<String> = base
             .iter()
             .chain(holds)
-            .filter(|x| flow.whole.contains(*x))
+            .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
             .cloned()
             .collect();
-        let listed = self.listed(places.iter(), &flow.written, |_| None);
+        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None);
+        // Core joins a partly moved product by its remaining shape.
+        // After repacking it, the old projections need not be definitionally
+        // equal to the new ones. An enclosing loop or join must therefore
+        // list the whole product if it becomes whole again.
+        for (x, fields) in &flow.open {
+            if self.seg.flow.whole.contains(x) && !all_there(fields) {
+                flow.written.write(x.clone(), vec![], self.write_time());
+            } else if let Some(before) = self.seg.flow.open.get(x)
+                && before != fields
+                && let Some(ty) = self.owned.get(x).cloned()
+            {
+                let mut paths = vec![];
+                self.whole_fields(&ty, fields, &[], &mut paths)?;
+                for path in paths {
+                    flow.written.write(x.clone(), path, self.write_time());
+                }
+            }
+        }
         // A local open before the join and whole after it has a new value as a
         // whole, so a join around this one lists all of it too.
         for l in listed.iter().filter(|l| l.fields.is_empty()) {
@@ -18123,18 +18554,19 @@ impl<'a> Body<'a> {
             if self.return_result(&l)? {
                 return Ok(());
             }
-            self.end_facts_from(inside);
         } else {
-            self.end_facts_from(inside);
             self.leave_scope(inside)?;
         }
         let depth = self.loops[i].depth;
         self.end_to(depth)?;
         let exit_drops = self.loops[i].exit_drops.clone();
         if !exit_drops.is_empty() {
-            self.drop_whole(&exit_drops)?;
+            self.drop_join_ends(exit_drops)?;
             self.end_to(depth)?;
         }
+        // The cleanup still belongs to this path and can use its tag
+        // proofs. End the block facts only when handing off to the exit.
+        self.end_facts_from(inside);
         self.loops[i].breaks.push(self.seg.flow.clone());
         self.end_with(c::Stmt::Break { l, args }, vec![]);
         Ok(())
@@ -18637,6 +19069,18 @@ impl<'a> Body<'a> {
             let mut seen = vec![head.clone()];
             seen.extend(cx.conts.iter().cloned());
             let mut next = self.agree_linear(&base.scope, &seen)?;
+            // Only exits can insert field drops. A partial owned value
+            // cannot disappear into the loop head's unavailable set.
+            for x in &base.scope {
+                if !next.open.contains_key(x)
+                    && self.owned.get(x).is_some_and(|ty| !self.plain(ty))
+                    && seen
+                        .iter()
+                        .any(|a| a.open.get(x).is_some_and(|o| !all_there(o)))
+                {
+                    return Err(self.inconsistent_move());
+                }
+            }
             // what a pass writes is added below, once the passes are known
             next.written = base.written.clone();
             let more: Vec<t::LocalId> = cx
@@ -18653,7 +19097,7 @@ impl<'a> Body<'a> {
             }
             if next == head && more.is_empty() && !newly_stale {
                 if exit_drops.is_empty() {
-                    exit_drops = self.doomed_at(&base.scope, &cx.breaks);
+                    exit_drops = self.join_ends(&base.scope, &cx.breaks);
                     if !exit_drops.is_empty() {
                         // Rebuild the exits now that their join's drops are known.
                         // The head still has to agree with every back edge.
@@ -18741,23 +19185,15 @@ impl<'a> Body<'a> {
             .scope
             .iter()
             .chain(holds)
-            .filter(|x| head.whole.contains(*x))
+            .filter(|x| head.whole.contains(*x) || head.open.contains_key(*x))
             .cloned()
             .collect();
         self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
-        let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
+        let listed = self.listed(changed.iter(), &back, &head, |x| {
+            Some(steps(x)?.head.clone())
+        });
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
-        // Unlike a regular join, a loop exit cannot introduce a
-        // partial shape (core.check.join), even with just one break.
-        // An owned plain local becomes unavailable instead (values.open.join).
-        if flow.open.iter().any(|(x, fields)| {
-            !all_there(fields)
-                && base.open.get(x) != Some(fields)
-                && !self.owned.get(x).is_some_and(|ty| self.plain(ty))
-        }) {
-            return Err(self.inconsistent_move());
-        }
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
         let never = cx.breaks.is_empty().then(|| self.fresh("never"));
@@ -22384,7 +22820,7 @@ enum ArmExit {
     Inline,
     /// The body is a join point the path jumps to, its bindings declared
     /// before the match.
-    Join(String),
+    Join(String, Vec<String>),
 }
 
 impl<'a> Body<'a> {
@@ -22431,7 +22867,8 @@ impl<'a> Body<'a> {
         dest: Dest,
     ) -> R<()> {
         let held = self.holds.len();
-        let (place, by_value) = self.matched(scrutinee)?;
+        let delayed = arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms);
+        let (place, by_value) = self.matched_for_test(scrutinee, delayed)?;
         // A place an accessor yields is held for the whole match, the
         // smallest statement that uses it (`elab.accessor-extent`), and
         // released before each exit from the arms as an alias's is.
@@ -22447,7 +22884,7 @@ impl<'a> Body<'a> {
         let level = self.level;
         self.alias_holds
             .extend(named.iter().map(|h| (level, h.clone())));
-        let r = self.match_held(place, by_value, scrutinee, arms, states, dest);
+        let r = self.match_held((place, by_value), scrutinee, arms, states, dest, delayed);
         self.alias_holds.retain(|(_, h)| !named.contains(h));
         r?;
         if !self.ended() {
@@ -22495,12 +22932,12 @@ impl<'a> Body<'a> {
     /// [`Self::match_stating`] once the scrutinee is a place.
     fn match_held(
         &mut self,
-        place: c::Place,
-        by_value: bool,
+        (place, by_value): (c::Place, bool),
         scrutinee: &t::Expr,
         arms: &[t::Arm],
         states: &[Option<(States, bool)>],
         dest: Dest,
+        delayed: bool,
     ) -> R<()> {
         if self.ended() {
             return Ok(());
@@ -22534,8 +22971,8 @@ impl<'a> Body<'a> {
         // each binding.
         let mut commit = None;
         if by_value
-            && (arms.iter().any(|a| a.guard.is_some()) || binds_above_a_test(arms))
-            && matches!(&place, c::Place::Loc { x } if self.owned.contains_key(x))
+            && delayed
+            && field_path(&place, &mut vec![]).is_some_and(|x| self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
@@ -22695,6 +23132,10 @@ impl<'a> Body<'a> {
     /// The place a `match` or a `let` takes apart, and whether it is the
     /// matched value's own (a temporary, or a local moved in).
     fn matched(&mut self, scrutinee: &t::Expr) -> R<(c::Place, bool)> {
+        self.matched_for_test(scrutinee, false)
+    }
+
+    fn matched_for_test(&mut self, scrutinee: &t::Expr, delayed: bool) -> R<(c::Place, bool)> {
         use t::ExprKind as K;
         Ok(match &scrutinee.kind {
             K::Borrow { mode, place } => {
@@ -22796,11 +23237,13 @@ impl<'a> Body<'a> {
             }
             // An owned product field is itself a place. Moving it into
             // a temporary here would lose any fields the pattern leaves.
+            // A delayed enum match also needs the original field on failure.
             K::Use {
                 mode: t::UseMode::Move,
                 place,
             } if matches!(place.kind, K::Field { .. })
                 && (matches!(self.tys.d.ty(place.ty), t::Ty::Tuple(_))
+                    || (delayed && self.enum_adt(&place.ty))
                     || matches!(self.tys.d.ty(place.ty), t::Ty::Adt { path, .. }
                             if declared(&self.tys.env.adts.0, self.tys.d.path_of(*path)).is_some()))
                 && {
@@ -22882,6 +23325,17 @@ impl<'a> Body<'a> {
             // body must live inside those holds even for an or-pattern.
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
             if leaves[i] > 1 && !copied && !borrowed {
+                // An arm with unlike payload lists retains the existing
+                // per-path cleanup. Equal lists can cross the shared jump.
+                let slots = if let Some(pat) = a.pat {
+                    self.ignored_slots(pat, false)?
+                } else {
+                    vec![]
+                };
+                for x in slots.iter().rev() {
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x.clone(), self.owned[x].clone()));
+                }
                 for x in a.pat.map(pat_locals).unwrap_or_default() {
                     let ty = self.binder_ty(a.node, x)?;
                     let x = self.local(x);
@@ -22889,7 +23343,7 @@ impl<'a> Body<'a> {
                     self.seg.flow.scope.push(x.clone());
                     shared.push((x, ty));
                 }
-                exits.push(ArmExit::Join(self.fresh("j")));
+                exits.push(ArmExit::Join(self.fresh("j"), slots));
             } else {
                 exits.push(ArmExit::Inline);
             }
@@ -22897,7 +23351,8 @@ impl<'a> Body<'a> {
         let inner = self.seg.flow.clone();
         let inner_depth = inner.scope.len();
         self.match_depths.push(depth);
-        let r = self.with_drops(&end, &base.scope, |fx| {
+        let site = DropSite::Arms(arms.first().map(|a| a.node));
+        let r = self.with_drops(site, &end, &base.scope, |fx| {
             let mut arrivals = vec![];
             // The tree, on a path of its own that ends in jumps.
             let tree = fx.path_from(inner.clone(), |fx| {
@@ -22908,7 +23363,7 @@ impl<'a> Body<'a> {
             // Each arm's join point: its body, then the end.
             let mut rest = tree;
             for (i, exit) in exits.iter().enumerate().rev() {
-                let ArmExit::Join(j) = exit else { continue };
+                let ArmExit::Join(j, _) = exit else { continue };
                 let entries: Vec<Flow> = arrivals
                     .iter()
                     .filter(|(a, _)| a == j)
@@ -22992,6 +23447,44 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// A failing if-let, while-let or let-else pattern is a wildcard arm. Test the
+    /// owned enum in place and commit only the successful arm, as for
+    /// an explicit match with a wildcard (ops.match.if-let).
+    fn conditional_commit(
+        &mut self,
+        place: &c::Place,
+        pat: &t::Pat,
+    ) -> R<Option<(c::Place, c::Name, c::List<c::Ty>)>> {
+        let Some(x) = field_path(place, &mut vec![]) else {
+            return Ok(None);
+        };
+        // A temporary has no source place to preserve on failure. Keep
+        // its ordinary by-value case, including dependent payload proofs.
+        if is_temp(x) {
+            return Ok(None);
+        }
+        let Some(owner) = self.owned.get(x) else {
+            return Ok(None);
+        };
+        let ty = match place {
+            c::Place::Loc { .. } => owner.clone(),
+            _ if self.enum_adt(&pat.ty) => self.body_ty(pat.node, pat.ty)?,
+            _ => return Ok(None),
+        };
+        let c::Ty::Named { name, args, .. } = &ty else {
+            return Ok(None);
+        };
+        if declared(&self.tys.env.adts.1, name).is_none()
+            || self.copy(&ty)
+            || self.kept_whole(place, &ty)
+            || pat_locals(pat).is_empty()
+            || (self.retains_payload(&ty) && !self.pattern_moves(pat))
+        {
+            return Ok(None);
+        }
+        Ok(Some((place.clone(), *name, args.clone())))
+    }
+
     /// `if` with `let` links: the links on their own paths, each failure
     /// jumping to one join point that runs the `else`, and the join point
     /// after both branches.
@@ -23008,7 +23501,7 @@ impl<'a> Body<'a> {
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
-        let (rest, ends) = self.with_drops(&end, &base.scope, |fx| {
+        let (rest, ends) = self.with_drops(DropSite::If(then.node), &end, &base.scope, |fx| {
             let ce = ChainEnd::If {
                 then,
                 dest: dest.clone(),
@@ -23017,7 +23510,8 @@ impl<'a> Body<'a> {
                 depth,
                 name,
             };
-            let ((chain, mut arrivals), entries) = fx.with_drops(&je, &base.scope, |fx| {
+            let site = DropSite::Else(then.node);
+            let ((chain, mut arrivals), entries) = fx.with_drops(site, &je, &base.scope, |fx| {
                 let mut arrivals = vec![];
                 let chain = fx.path(|fx| fx.condition_chain(links, &ce, &mut arrivals))?;
                 let entries: Vec<Flow> = arrivals
@@ -23115,14 +23609,20 @@ impl<'a> Body<'a> {
                 self.chain(rest, ce, arrivals)
             }
             t::Link::Let { pat, value } => {
-                let (place, by_value) = self.matched(value)?;
+                let (place, by_value) = self.matched_for_test(value, true)?;
                 if self.ended() {
                     return Ok(());
                 }
                 self.matched_types(&place, [pat])?;
+                let commit = if by_value {
+                    self.conditional_commit(&place, pat)?
+                } else {
+                    None
+                };
+                let by_value = by_value && commit.is_none();
                 let arms = [
                     ArmRef {
-                        commit: None,
+                        commit,
                         node: pat.node,
                         pat: Some(pat),
                         guard: None,
@@ -23170,7 +23670,7 @@ impl<'a> Body<'a> {
                 let scope = self.seg.flow.scope.clone();
                 let depth = scope.len();
                 let jc = self.fresh("j");
-                let exits = [ArmExit::Join(jc.clone()), ArmExit::Inline];
+                let exits = [ArmExit::Join(jc.clone(), vec![]), ArmExit::Inline];
                 let mut here = vec![];
                 let tree = self.path(|fx| {
                     fx.tree(rows, &arms, &exits, "", depth, &Dest::Discard, &mut here)
@@ -23305,6 +23805,149 @@ impl<'a> Body<'a> {
         Ok(None)
     }
 
+    /// The by-value enum payloads left to end after the bindings. A
+    /// product inside a payload contributes its untouched fields in
+    /// declaration order, including the fields omitted with `..`.
+    fn ignored_types(&mut self, pat: &t::Pat, payload: bool) -> R<Option<Vec<c::Ty>>> {
+        use t::PatKind as P;
+        let mut types = vec![];
+        match &pat.kind {
+            P::Or(ps) => {
+                for (i, p) in ps.iter().enumerate() {
+                    let Some(next) = self.ignored_types(p, payload)? else {
+                        return Ok(None);
+                    };
+                    if i != 0 && next != types {
+                        return Ok(None);
+                    }
+                    types = next;
+                }
+            }
+            P::Variant { fields, .. } if !pat_locals(pat).is_empty() => {
+                for p in fields {
+                    let Some(part) = self.ignored_types(p, true)? else {
+                        return Ok(None);
+                    };
+                    types.extend(part);
+                }
+            }
+            P::Struct { fields, .. } if payload => {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                for (f, u) in self.fields_of(&ty)? {
+                    if let Some((_, p)) = fields.iter().find(|(name, _)| *name == f) {
+                        let Some(part) = self.ignored_types(p, true)? else {
+                            return Ok(None);
+                        };
+                        types.extend(part);
+                    } else if !self.plain(&u) {
+                        types.push(u);
+                    }
+                }
+            }
+            P::Tuple(parts) => {
+                for p in parts {
+                    let Some(part) = self.ignored_types(p, payload)? else {
+                        return Ok(None);
+                    };
+                    types.extend(part);
+                }
+            }
+            // An unbound nested variant is tested in place. Its
+            // enclosing case still owns the whole value, even for N.
+            P::Wild | P::Variant { .. } if payload => {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                if !self.plain(&ty) {
+                    types.push(ty);
+                }
+            }
+            _ => {}
+        }
+        Ok(Some(types))
+    }
+
+    fn ignored_slots(&mut self, pat: &t::Pat, bound: bool) -> R<Vec<String>> {
+        if binds_alias(pat) {
+            return Ok(vec![]);
+        }
+        let Some(types) = self.ignored_types(pat, false)? else {
+            if bound {
+                return self.unlike_payloads(pat.node);
+            }
+            return Ok(vec![]);
+        };
+        let mut slots = vec![];
+        for ty in types {
+            let x = self.fresh("ignored");
+            self.owned.insert(x.clone(), ty);
+            slots.push(x);
+        }
+        Ok(slots)
+    }
+
+    fn unlike_payloads<T>(&self, node: t::NodeId) -> R<T> {
+        Err(Unsupported {
+            node,
+            file: None,
+            internal: false,
+            construct: "different ignored payloads in let alternatives".into(),
+            diagnostic: Some(SourceError {
+                file: self.tys.d.file,
+                code: crate::codes::NOT_YET.0,
+                message: SourceMessage::Plain(
+                    "the compiler cannot yet handle `let` alternatives that leave different fields to drop",
+                ),
+                help: "Write a `match` with one pattern per arm.".into(),
+            }),
+        })
+    }
+
+    // Case binders end at the jump. Move their non-plain leftovers to
+    // the slots declared outside the tree, before any path could exit.
+    fn keep_ignored(
+        &mut self,
+        p: c::Place,
+        ty: c::Ty,
+        open: Option<&Opened>,
+        slots: &mut std::slice::Iter<'_, String>,
+    ) -> R<()> {
+        if self.plain(&ty) {
+            return Ok(());
+        }
+        if let Some(fields) = open {
+            for (f, u) in self.fields_of(&ty)? {
+                let nested = match fields.get(&f) {
+                    Some(Part::Moved) => continue,
+                    Some(Part::Open(inner)) => Some(inner),
+                    None => None,
+                };
+                self.keep_ignored(
+                    c::Place::Field {
+                        p: Box::new(p.clone()),
+                        f,
+                    },
+                    u,
+                    nested,
+                    slots,
+                )?;
+            }
+        } else {
+            let Some(x) = slots.next().filter(|x| self.owned[*x] == ty) else {
+                return bug(
+                    self.at,
+                    "ignored payload storage disagrees with the matched fields",
+                );
+            };
+            self.moved(self.at, &p)?;
+            self.write(
+                c::Place::Loc { x: x.clone() },
+                c::RVal::Use {
+                    o: c::Operand::Move { p },
+                },
+            );
+        }
+        Ok(())
+    }
+
     /// `let p = e`, or `let p = e else { b }`, with a pattern that is not
     /// a name: its bindings are declared first, the tree on a path of its
     /// own, and the code after the `let` a join point a match jumps to.
@@ -23315,7 +23958,7 @@ impl<'a> Body<'a> {
         els: Option<&t::Block>,
         name: Option<t::LocalId>,
     ) -> R<()> {
-        let (place, by_value) = self.matched(init)?;
+        let (place, by_value) = self.matched_for_test(init, els.is_some())?;
         self.bind_pattern(pat, place, by_value, init.ty, els, name)
     }
 
@@ -23353,8 +23996,14 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let jk = self.fresh("j");
         let matched = self.matched_value(pat, 0, &place);
+        let commit = if by_value && els.is_some() {
+            self.conditional_commit(&place, pat)?
+        } else {
+            None
+        };
+        let by_value = by_value && commit.is_none();
         let mut arms = vec![ArmRef {
-            commit: None,
+            commit,
             node: pat.node,
             pat: Some(pat),
             guard: None,
@@ -23418,10 +24067,20 @@ impl<'a> Body<'a> {
             self.end_temps(depth)?;
             return self.hold_bindings(pat);
         }
+        // The else block may break or continue. Its exit must end the
+        // still uninitialized storage just like the pattern bindings.
+        let slots = if by_value {
+            self.ignored_slots(pat, true)?
+        } else {
+            vec![]
+        };
+        for x in slots.iter().rev() {
+            self.declare(x.clone(), self.owned[x].clone());
+        }
         self.declare_joined(pat)?;
         let scope = self.seg.flow.scope.clone();
         let depth = scope.len();
-        let exits = [ArmExit::Join(jk.clone()), ArmExit::Inline];
+        let exits = [ArmExit::Join(jk.clone(), slots), ArmExit::Inline];
         let mut arrivals = vec![];
         let tree = self.path(|fx| {
             fx.tree(
@@ -23819,8 +24478,18 @@ impl<'a> Body<'a> {
                     return self
                         .union_test(rows, &col, &ctors, arms, exits, end, depth, dest, arrivals);
                 }
-                let h = self.fresh("h");
                 let is_bool = ty == c::Ty::Bool;
+                // A retained local can reach cleanup through the fallback
+                // join. Temporaries still follow ordinary by-value matching.
+                let retained = variant_key(&col.place).filter(|(x, fields)| {
+                    !is_bool
+                        && !is_temp(x)
+                        && self.owned.contains_key(x)
+                        && !self.linear(&ty)
+                        && (self.linear_left(x, fields) || self.needs_variant_proof(&ty))
+                });
+                let tracked = retained.is_some();
+                let h = self.fresh(if tracked { common::REMAINING } else { "h" });
                 let mut outs = vec![];
                 let mut origins = vec![];
                 // a Copy value matched by value is copied, not moved
@@ -23892,6 +24561,16 @@ impl<'a> Body<'a> {
                 } else {
                     operand
                 };
+                // A nested case can take a field of a product bound by
+                // the outer case. Record that move before walking the arms
+                // so cleanup keeps only the siblings of the consumed enum.
+                if every
+                    && !copied
+                    && matches!(col.place, c::Place::Field { .. })
+                    && root(&col.place).is_some_and(|x| x.starts_with("$p"))
+                {
+                    self.moved(col.pat.node, &col.place)?;
+                }
                 for (v, n, mut binds, read) in plans {
                     let moving = read || every;
                     let sub = if moving {
@@ -23921,7 +24600,24 @@ impl<'a> Body<'a> {
                             self.owned.insert(x.clone(), u);
                         }
                     }
-                    for x in &binds {
+                    if !moving && let Some(x) = &retained {
+                        // A second test can exclude another variant but cannot
+                        // bring back one excluded by the first test.
+                        if flow.variants.get(x).is_some_and(|vs| !vs.contains(v)) {
+                            let t = self.hole();
+                            outs.push((v.clone(), None, c::Stmt::Absurd { t }));
+                            origins.push(vec![Origin {
+                                node: self.at,
+                                value: self.at,
+                                children: vec![],
+                            }]);
+                            continue;
+                        }
+                        flow.variants.insert(x.clone(), BTreeSet::from([v.clone()]));
+                    }
+                    // Scope cleanup runs backwards. Leave the case binder
+                    // list in layout order and reverse only its registration.
+                    for x in binds.iter().rev() {
                         flow.scope.push(x.clone());
                         flow.whole.insert(x.clone());
                     }
@@ -24416,7 +25112,7 @@ impl<'a> Body<'a> {
         if arm_scope {
             self.level += 1;
         }
-        let shared = matches!(exits[row.arm], ArmExit::Join(_));
+        let shared = matches!(exits[row.arm], ArmExit::Join(..));
         // A failed guard must leave the opened package available to
         // the next arm. Move the payload only once the guard succeeds.
         let mut before = row.clone();
@@ -24459,13 +25155,29 @@ impl<'a> Body<'a> {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                     }
                 }
-                ArmExit::Join(j) => {
+                ArmExit::Join(j, slots) => {
                     if !fx.ended() {
                         let proof = fact.map(|x| c::LArg::Term {
                             t: c::terms::mk::var(fx.st, &x),
                         });
                         if arm_scope {
                             fx.leave_scope(fx.level)?;
+                        }
+                        if !slots.is_empty() {
+                            let mut slots = slots.iter();
+                            for x in fx.ends_from(depth) {
+                                let open = fx.seg.flow.open.get(&x).cloned();
+                                if x.starts_with("$p")
+                                    && (open.is_some() || fx.seg.flow.whole.contains(&x))
+                                {
+                                    fx.keep_ignored(
+                                        c::Place::Loc { x: x.clone() },
+                                        fx.owned[&x].clone(),
+                                        open.as_ref(),
+                                        &mut slots,
+                                    )?;
+                                }
+                            }
                         }
                         fx.end_to(depth)?;
                         arrivals.push((j.clone(), fx.seg.flow.clone()));

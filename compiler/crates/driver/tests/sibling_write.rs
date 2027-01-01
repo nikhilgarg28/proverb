@@ -41,7 +41,9 @@ fn break_with_a_missing_field() {
 fn f(c: bool, p: P) -> P {{ let mut p = p; loop {{ eat(p.a); if c {{ break; }} else {{ p.a = mk1(1); }} }} p }}
 "));
     assert!(
-        errors.contains("P0305") && !errors.contains("P0907"),
+        errors.contains("error[P0304]")
+            && errors.contains("main.prvb:11:101")
+            && !errors.contains("P0907"),
         "{errors}"
     );
 }
@@ -68,19 +70,23 @@ fn d(u: U) -> U {{ let mut u = u; loop {{ em(u.a); break; }} u = U {{ a: mm(1), 
 
 #[test]
 fn a_partial_break_neither_restores_the_owner_nor_ends_a_borrow() {
-    for (source, code) in [
+    for (source, code, location) in [
         (
             "fn use_after(u: U) -> U { loop { em(u.a); break; } u }",
-            "P0310",
+            "P0304",
+            "main.prvb:6:52",
         ),
         (
             "fn borrowed(u: &mut U) { loop { em(u.a); break; } }",
-            "P0305",
+            "P0306",
+            "main.prvb:6:26",
         ),
     ] {
         let errors = check(&format!("{PLAIN}{source}"));
         assert!(
-            errors.contains(code) && !errors.contains("P0907"),
+            errors.contains(&format!("error[{code}]"))
+                && errors.contains(location)
+                && !errors.contains("P0907"),
             "{errors}"
         );
     }
@@ -92,5 +98,31 @@ fn the_back_edge_sees_the_whole_value_created_by_an_inner_join() {
 fn e(c: bool, p: P) {{ let mut p = p; loop {{ eat(p.a); if c {{ return; }} else {{ p.a = mk1(1); }} }} }}
 fn f(c: bool, p: P) {{ let mut p = p; loop {{ eat(p.a); if c {{ p.a = mk1(1); }} else {{ p.a = mk1(2); }} }} }}
 "));
+    assert!(errors.is_empty(), "{errors}");
+}
+
+#[test]
+fn a_changed_inner_shape_refreshes_untouched_siblings_at_the_outer_join() {
+    for body in [
+        "if c { if d { eat(w.b); } w.b = mk1(3); }",
+        "while c { if d { eat(w.b); } w.b = mk1(3); }",
+    ] {
+        let errors = check(&format!(
+            "{HEADER}
+struct W {{ a: G, b: G, c: G }}
+fn t(c: bool, d: bool, x: W) {{ let mut w = x; eat(w.a); {body} eat(w.c); }}"
+        ));
+        assert!(errors.is_empty(), "{body}: {errors}");
+    }
+    let errors = check(&format!(
+        "{HEADER}
+struct W {{ s: P, c: G }}
+fn t(c: bool, d: bool, x: W) {{
+    let mut w = x;
+    eat(w.s.a);
+    if c {{ if d {{ eat(w.c); }} w.c = mk1(3); }}
+    eat(w.s.b);
+}}"
+    ));
     assert!(errors.is_empty(), "{errors}");
 }

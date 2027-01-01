@@ -2815,6 +2815,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if listed.iter().any(|fields| fields.is_empty()) || c == d {
             return true;
         }
+        let below = |f: &String| {
+            listed
+                .iter()
+                .filter_map(|fields| fields.split_first())
+                .filter(|(g, _)| *g == f)
+                .map(|(_, rest)| rest)
+                .collect::<Vec<_>>()
+        };
+        if let (Content::Opened(fs, ob), Content::Opened(gs, other)) = (c, d) {
+            // A listed leaf may change value, never availability. Keep the
+            // obligation and the field order, including moved-out siblings.
+            return !listed.is_empty()
+                && ob == other
+                && fs.len() == gs.len()
+                && fs.iter().zip(gs).all(|((f, t, a), (g, u, b))| {
+                    let paths = below(f);
+                    f == g
+                        && t == u
+                        && (!paths.iter().any(|p| p.is_empty())
+                            || matches!((a, b), (Content::Whole(_), Content::Whole(_))))
+                        && self.agree_but(l, &paths, t, a, b)
+                });
+        }
         let (Content::Whole(t), Content::Whole(u)) = (c, d) else {
             return false;
         };
@@ -2825,12 +2848,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return false;
         };
         fields.iter().all(|(f, ty)| {
-            let below: Vec<&[String]> = listed
-                .iter()
-                .filter_map(|fields| fields.split_first())
-                .filter(|(g, _)| *g == f)
-                .map(|(_, rest)| rest)
-                .collect();
+            let below = below(f);
             let step = RProj::Field(f.clone());
             let c = Content::Whole(self.k.part(self.st, t, &step));
             let d = Content::Whole(self.k.part(self.st, u, &step));
@@ -3252,7 +3270,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         shaped: &[(String, Content)],
     ) -> Chk<State> {
         let k = self.k;
-        let leaf_name = |x: &str, p: &[String]| format!("{x}.{}", p.join("."));
+        // Match State.leafName. Labels can leave scope while the
+        // logical variables of earlier joins are still live.
+        let leaf_name = |x: &str, p: &[String]| {
+            let mut name = format!("{x}.{}", p.join("."));
+            while base.has_name(&name) {
+                name.push('\'');
+            }
+            name
+        };
         let shaped: Vec<(String, Content)> = shaped
             .iter()
             .map(|e| {
@@ -5198,17 +5224,16 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckLoop,
                     "the locals unavailable at the loop head do not settle"
                 );
-                // A loop's exit takes no shapes: a partly moved local there
-                // merges as the plain rule says (`core.check.loop`).
+                // Breaks agree on partial shapes just like jumps. This
+                // leaves the fixed point for entry and continue unchanged.
                 let exits = self.take_jumps(&exit_name);
-                let (mut ue, moved_e, shaped_e) = Self::diffs_of(&exits);
-                ue.extend(shaped_e.into_iter().map(|e| e.0));
+                let (ue, moved_e, shaped_e) = Self::diffs_of(&exits);
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
                 let iteration: Vec<&str> = listed.iter().map(|l| l.var.as_str()).collect();
                 let (exit_listed, exit_params) =
                     &self.common_params(&s, exit_listed, exit_params, &exits, &iteration)?;
-                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
+                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &shaped_e)?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
                     .map(|()| None)

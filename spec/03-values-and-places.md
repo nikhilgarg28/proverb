@@ -300,6 +300,14 @@ out of scope, it is dropped: if its type implements `Drop`, its `drop`
 method runs, and then its fields are dropped in declaration order. Locals
 are dropped newest first.
 
+When a successful pattern takes an owned enum apart, its bindings
+end as locals. Then drop the remaining ignored fields in declaration
+order, visiting a nested field before the next sibling of its parent.
+Fields covered by `..` count as ignored. A name such as `_b` binds.
+Skip values already moved away. This order applies on every exit from
+the binding scope, including early exits, and also to successful
+`if let`, `while let` and `let … else` patterns.
+
 r[values.drop.trait]
 `trait Drop { fn drop(&mut self); }`
 
