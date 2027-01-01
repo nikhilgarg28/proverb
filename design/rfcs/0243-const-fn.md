@@ -24,7 +24,7 @@ itself, and has to be accepted after it. Only the part of 0241 about `= 0` goes.
 
 It changes two decisions. RFC 0058 had no mark and let a constant call any function, and RFC 0138 then left calls out
 ("calls no function") because they were to come as a proposal of their own. This is that proposal. Nikhil decided on 2027-01-01 that
-there is a keyword, `const`. Accepting this RFC authorizes the rules, the additions to the core and one new entry in the trust model.
+there is a keyword, `const`, and that no special form for atomics and locks stays. Accepting this RFC authorizes the rules, the additions to the core and one new entry in the trust model.
 None of it is built.
 
 ## Motivation
@@ -254,11 +254,8 @@ Differences from Rust, all of them restrictions:
 
 ## Unresolved questions
 
-[The issue](../../issues/constant-functions.md) asks Nikhil for two decisions:
-
-1. Is the RFC accepted?
-2. Should `= 0` be skipped, so that statics of atomics and locks are first built with `Atomic::new(0)`? Recommended: yes. The
-   first step below is all that it waits for, and what `= 0` needs would be thrown away.
+[The issue](../../issues/constant-functions.md) asks Nikhil whether the RFC is accepted. He has decided already that `const fn` comes first and that the special forms
+for atomics and locks go, so `= 0` is never built.
 
 Left for later, each without a change to what is proposed: trait methods in a `const fn`, calls in constants that depend on parameters,
 and `const { .. }` outside an array.
