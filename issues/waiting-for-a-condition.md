@@ -25,3 +25,6 @@ proofs know of the value, and a closure can be one.
   a chosen fiber that nobody runs. The contract is now stated on models, a chosen entry keeps its place in the list,
   and the model and the prototype were changed to what the text says.
 - 2026-12-31: every `Mutex` gets the pointer (`design/decisions/mutex-has-a-pointer-to-those-that-wait.md`).
+- 2026-12-31: `lock_when` was tried in std. The scope owns the condition and holds a `Ref` to the `Mutex`, and the `?`
+  for a cancelled wait stands in the block: a `?` in the line of `using` keeps its one meaning, a failure before the
+  block is entered. The text and the examples now have this form, and the RFC gives the times.

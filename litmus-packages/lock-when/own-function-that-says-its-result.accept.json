@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn ready(n: &u32) -> (r: bool) gives(@(r === true <==> n > 3)) { n > 3 }\n\nfn wait(a: &Mutex<u32>) -> Result<(), Cancelled> needs(&mut Suspend) {\n    using a.lock_when(|n| ready(&n))? as mut _n { Ok(()) }\n}\n"
+    "app/main.prvb": "use std::lifetime::{Alive, Lifetime, Ref};\nuse std::sync::Mutex;\nuse std::task::Cancelled;\n\nfn ready(n: &u32) -> (r: bool) gives(@(r === true <==> n > 3)) { n > 3 }\n\nfn wait<k: Lifetime>(a: Ref<k, Mutex<u32>>) -> Result<(), Cancelled> needs(&Alive<k>, &mut Suspend) {\n    using a.lock_when(|n| ready(&n)) as n {\n        let _n = n?;\n        Ok(())\n    }\n}\n"
   }
 }

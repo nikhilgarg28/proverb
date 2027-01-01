@@ -398,8 +398,9 @@ If a part of the body has no such reading, it is an error at that part. The proo
 guarantee is then checked as any other, so a wrong reading is an error too. `f` is open, as the trait says, so
 the code that has the closure knows what it stands for.
 
-A `move` closure is a value that implements the trait (`fn.closure.move.trait`). A closure without `move` may be
-given to a function that keeps it no longer than the call (`fn.closure.second-class`). A program can also
+A closure that lists only values is itself a value, which implements the trait and may be kept. One that borrows
+what it lists may be given to a function that keeps it no longer than the call (`fn.closure.second-class`). A
+program can also
 implement the trait for a type of its own and write `f` itself.
 
 r[fn.closure.move.needs]

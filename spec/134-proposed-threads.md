@@ -499,13 +499,19 @@ fn push(queue: &Mutex<Vec<Task, Malloc>>, task: Task, limit: usize) -> bool
 holder that could wait may be waited for.
 
 r[std.lock.when]
-`m.lock_when(c)` is a scope like that of `m.lock()`, entered when the lock is free and the condition
-`c` holds of the value. The wait may be cancelled, so it gives a `Result<RefMut<k, T>, Cancelled>`, and
-holds no lock where that is an `Err`.
+`m.lock_when(c)`, for an `m: Ref<o, Mutex<T>>`, is a scope like that of `m.lock()`, entered when the lock
+is free and the condition `c` holds of the value. It is a value that holds `m` and `c`, so it needs
+`&Alive<o>`. The wait may be cancelled, so the block gets a `Result<RefMut<k, T>, Cancelled>`, and holds no
+lock where that is an `Err`.
 
 ```proverb
-fn next(queue: &Mutex<Queue>) -> Result<Task, Cancelled> needs(&mut Suspend) {
-    using queue.lock_when(|q| !q.is_empty())? as mut q { Ok(q.take_first()) }
+fn next<o: Lifetime>(queue: Ref<o, Mutex<Queue>>) -> Result<Task, Cancelled>
+    needs(&Alive<o>, &mut Suspend)
+{
+    using queue.lock_when(|q| !q.is_empty()) as q {
+        let mut q = q?;
+        Ok(q.take_first())
+    }
 }
 ```
 
@@ -522,8 +528,8 @@ pub trait Condition<T: ?Discard> {
 
 In the block it is known that `C::answer(c, v)` held of the value `v` at its entry.
 
-`c` has `Send`, and is only borrowed while `lock_when` waits, so a closure without `move` may be given. It
-runs with the lock held, on the thread that waits or on another one that frees the lock. How often it runs
+`c` has `Send`, and is owned by the scope, so a closure given here lists only what it can own, as `limit` in
+`[limit] |q| q.len < limit`. It runs with the lock held, on the thread that waits or on another one that frees the lock. How often it runs
 and on which thread is not promised. Its method lists no permission, so it can't wait by `Suspend`. Its answer
 changes only when the value does, since a model shows no content of a cell (`cell.id`).
 
