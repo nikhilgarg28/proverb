@@ -1,19 +1,19 @@
 {
-  "question": "Can a static get a proof of something false from itself?",
+  "question": "Can a function get a proof of something false from an array of its own results?",
   "spec": [
-    "core.check.const.fn"
+    "core.check.const.run"
   ],
   "rfc": "0243",
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "struct W { n: u32, ok: @(false) }\nstatic mut S: W = make();\nconst fn make() -> W { W { n: 0, ok: S.ok } }\n"
+    "app/main.prvb": "struct W { n: u32, ok: @(false) }\nconst fn f() -> W {\n    let a = [const { f() }; 1];\n    let h: @(false) = a[0].ok;\n    W { n: 0, ok: h }\n}\n"
   },
   "unparsed": {
     "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "`S`"
+    "contains": "itself"
   }
 }

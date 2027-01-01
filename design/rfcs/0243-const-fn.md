@@ -120,18 +120,23 @@ For a **constant**, the core gets a literal and checks it as if it had been writ
 a wrong number, but no proof of anything false. The same mistake in compiled code would have the same effect.
 
 For a static that is **made**, the core gets both the function and the data. It checks the function, its contract and the call, as
-everywhere. It also checks that a `const fn` names no static that is made. Otherwise a static could prove itself:
+everywhere. It also checks that what runs can't rest on its own result. Otherwise a function could prove something false from itself, through a static or through an array:
 
 ```proverb-loose
 struct W { n: u32, ok: @(false) }
-static mut S: W = make();
-const fn make() -> W { W { n: 0, ok: S.ok } }        // refused, also by the core
+const fn f() -> W {
+    let a = [const { f() }; 1];      // refused: this block needs itself
+    W { n: 0, ok: a[0].ok }
+}
 ```
+
+If the compiler stored `{ n: 0 }` for the block, `f` would return just that. So a `const fn` names no static that is made, which the core checks
+at the function. And a block isn't reached by what it runs, which the core checks for the program.
 
 It also checks that the data has the shape of the type: numbers in range, variants that exist, addresses of things that
 exist, and proof fields where the compiler could supply a proof. It doesn't run the function. So one thing is trusted:
 
-> `trusted.evaluator`: if the compiler says that a call returned some bytes, then that call does return, and with those bytes, when it is run by the rules of chapter 13 in a memory that holds only plain statics.
+> `trusted.evaluator`: if the compiler says that a call returned some bytes, then that call does return, and with those bytes, when it is run by the rules of chapter 13 in a memory that holds only plain statics, and where each `run` inside it is a call as well.
 
 This is the trust that a backend has for every function (`trusted.backend`), now also for code that runs early. Two kinds of mistake
 would matter. Bytes that break a promise of the type, such as a lock that starts taken, or a number in a `Mutex<Percent>` that is
@@ -167,7 +172,8 @@ steps instead. The compiler also bounds how many run at the same time, for the m
 | `const.fn.dependents` | `litmus-packages/const-fn/value-known.accept.json` |
 | `static.made` | `litmus-packages/const-fn/atomic.accept.json`, `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/type-of-ones-own.accept.json`, `litmus-packages/const-fn/static-mut.accept.json`, `litmus-packages/const-fn/once-and-lazy.accept.json`, `litmus-packages/const-fn/thread-local.accept.json`, `litmus-packages/const-fn/zero-for-an-atomic.reject.json`, `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `types.array.repeat.const` | `litmus-packages/const-fn/array-of-locks.accept.json`, `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json`, `litmus-packages/const-fn/array-without-const.reject.json`, `litmus-packages/const-fn/array-names-a-variable.reject.json`, `litmus-packages/const-fn/array-of-none-that-aborts.reject.json` |
-| `core.check.const.fn` | `litmus-packages/const-fn/table.accept.json`, `litmus-packages/const-fn/static-proves-itself.reject.json` |
+| `core.check.const.fn` | `litmus-packages/const-fn/table.accept.json`, `litmus-packages/const-fn/plain-function.reject.json` |
+| `core.check.const.run` | `litmus-packages/const-fn/array-in-a-const-fn.accept.json`, `litmus-packages/const-fn/array-proves-itself.reject.json` |
 | `core.syntax.static.made` | `litmus-packages/const-fn/atomic.accept.json` |
 | `core.check.static.made` | `litmus-packages/const-fn/lock-around-a-struct.accept.json`, `litmus-packages/const-fn/first-value-not-known.reject.json` |
 | `core.check.array.made` | `litmus-packages/const-fn/array-in-code.accept.json`, `litmus-packages/const-fn/array-elements-known.accept.json` |
@@ -190,6 +196,7 @@ leaves them alone, because the draft of RFC 0241 edits some of the same files.
 - `Lazy::new(table)`, `Once::new()`: `threads/lazy.accept`, `threads/lazy-that-reads-a-global.reject`, `threads/lazy-without-suspend.reject`.
 
 `references-with-lifetimes/borrow-of-an-atomic-static.accept` already writes `Atomic::new(0)`, which 0241 would take back. 0241 also adds
+`threads/static-struct-with-plain-fields` and `threads/static-mut-with-an-atomic`, which write `0` and would change, and
 `threads/static-made-by-new.reject` and `threads/starting-value-in-a-function.reject`, which this RFC would turn around or make pointless.
 
 ### What was run
@@ -249,6 +256,7 @@ Differences from Rust, all of them restrictions:
 
 - A `const { .. }` block stands only in an array. If it calls a function it can't name a type parameter of the function around it, and a constant of a generic `impl` or a trait
   can't call at all. Both wait for a rule on constants that depend on parameters.
+- A `const fn` can't use `assert!` at first, only `if !ok { abort() }`, because a message needs code that isn't `const`.
 - A `const fn` can't be `extern`, and can't turn a number into a pointer, which Rust programs use for the registers of a device.
 - A run has a fixed limit, where Rust gives a warning that can be turned off.
 
