@@ -73,6 +73,7 @@ and the *body* of that function name, also in a proof that a `_` or an operator 
 error if a constant, a static or a type needs itself. This holds for the block of a repeated array too (`types.array.repeat.const`): it needs what its functions name, and no
 function that it calls may need the function or static in which the block stands.
 For the initializer of a static that is made, and for such a block, erased functions and proofs need what their bodies name too, and none of it may be a static that is made.
+Here `g::<A>` and `g::<B>` count as one function, and a member for a type that isn't known as that member in every implementation.
 
 An array length, a count and a const argument may be computed by a function too, directly or through a
 constant. That function then is checked before the declarations that need the length.
@@ -116,7 +117,7 @@ r[types.array.repeat.const]
 expression and names no variable. Its type need not be `Copy`.
 
 If `e` calls a function or its type isn't `Literal`, no type and no const argument in it mentions a variable of any kind, also where it is inferred. A parameter with the bound `Closed` is a variable too.
-Its value holds no address but that of a plain static or of a function, and the type of the value reaches no root permission. In logical code `e` calls none.
+Its value holds no address but that of a plain static or of a function, and the type of the value reaches no root permission. In logical code and in an erased function there is no such block.
 In the initializer of a static, the limits on the type of that static apply too.
 The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
 `const.fn.bounds` are those of `e` alone. The array has `N` copies of the bytes, but it is as if `e` had been run for each element: each
@@ -140,14 +141,14 @@ d ::= number | bool | char | S { d.. } | S::V(d..) | [d..] | [d; n]
 
 `f` is a function that the compiler writes, with the whole initializer as its body. `p` is a place in a plain static.
 `unwritten` stands for memory that the type allows to have no value yet, such as that of `MemBlock::UNINIT`, and `absent` for each part that has no bytes.
-A trait value is not among the data.
+`S::V(d..)` names the variant also for a union, whose bytes don't tell it. A trait value is not among the data.
 
 A shared static has no term, and no handle leads to it. Naming it needs `&Globals` and gives a place, whose snapshot is a new unknown value of its type at each use.
 A `static mut` is used as before (`static.mut.handle`, `core.check.static-mut`).
 
 r[core.check.run]
 `run f<a..> = d` occurs in two places: as the content of a static that is made, and as the element of an array (`core.check.array.made`), which is the value of a statement
-and not a term. The core accepts it only if `f` *stands on its own*:
+and not a term. It doesn't occur in an erased function or an erased member of a trait. The core accepts it only if `f` *stands on its own*:
 
 1. **It asks for nothing.** `f` has no parameters, and no entry but `&Abort`, which is lent for the run only. It has no `gives` and no logical result. Its one result is owned, and the
    type of the result reaches no root permission.
@@ -160,11 +161,18 @@ runs, is erased or is logical. These points make it exact:
 - What the end of a value's life calls counts as named.
 - The location of a `static mut` (`static.mut.handle`) is a constant. To name only that is not to name the static.
 - The member of a trait for a type that is known is the one of its implementation. For a type that isn't, it is that member in every implementation.
-- To take the address of a function is not to rest on it, but only on what its signature names. In return, neither `f` nor anything that it rests on calls a function through a pointer or
-  through a trait value.
-- Of functions without a body, `f` rests only on those that run nothing of the program: the primitive operations (`core.check.prim`), functions that are erased, and a fixed list of functions of
-  std that only move, store or read a value, such as the one that fills a new cell. So it rests on no C function, no `thread::start` and no `has_avx2`.
+- To take the address of a function is not to rest on it, but only on what its signature names. In return, neither `f` nor anything that it rests on calls a function through a pointer, also
+  one that is passed as a closure, or through a trait value.
+- To name a function without a body is also to name every member of the implementations that its bounds ask for. `f` rests only on these functions without a body: the primitive operations
+  (`core.check.prim`), functions that are erased, and those of the list below. So it rests on no C function, no `thread::start`, no `has_avx2` and no step on a cell that may be shared.
 - Type arguments are not told apart: `g::<A>` and `g::<B>` are one declaration.
+
+The list, which a later function of std can join if it runs nothing of the program and tells nothing of the machine or of an address:
+
+- `size_of` and `align_of`;
+- making the empty value of a container, as in `Vec::new`, and unwritten memory;
+- making a cell from a value, and taking the value out of a cell that `f` owns whole;
+- moving, reading and writing memory that `f` owns or has borrowed with `&mut`.
 
 So all runs of a program can be put in an order in which each rests only on earlier ones.
 
@@ -192,7 +200,7 @@ It needs no permission, since `f` has run already. At run time it stores `d` in 
 The second is for a block that calls no function and has a `Literal` type. Such a block is a constant without a name, `c`, with the parameters that it mentions (`core.syntax.const.item`, `core.check.const.item`):
 
 ```
-c<a..> is a constant of type T
+c<a..> is a constant of type T      T is Literal
 ------------------------------------------------------------
 [c<a..>; n] : [T; n]     its content is  replicate(n, c.model<a..>())
 ```
