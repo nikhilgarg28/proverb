@@ -1462,7 +1462,7 @@ def loopBody (p : String) (body : Source T L) (base : Context T L) :
 private def proofGoal (K : Logic T L) (rules : SourceRules T L) (w : World)
     (s : Context T L) (p : String) (q : Need) : Build L := do
     let vars ← match q with
-      | .above x _ => pure [x]
+      | .above x _ | .equal x _ => pure [x]
       | .same x y => pure [x,y]
       | _ => Build.blocked (src p "logic.prove") "proof form"
     let mut inst : Inst T L := {}
@@ -1637,6 +1637,29 @@ private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (
   let (rest,out) ← next updated
   return (.matchEnum pick.op tag plans (some join) rest,out)
 
+-- spec: logic.prove
+-- A statement supplies evidence to the rest of this block. The generated
+-- proof binder has no source spelling and expires with its scope.
+private def establish (s : Context T L) (p : String) (goal : L) (byName : Option String)
+    (k : Source T L) : Build (Plan T L × Context T L) := do
+  let x := "$proved." ++ p
+  let (rest,u) ← k {s with flow := s.flow.addLogic [(x,goal)]}
+  return (.prove s.flow goal rest (byName.map s.proofName) (some x),u)
+
+private def refreshProof (K : Logic T L) (rules : SourceRules T L) (w : World)
+    (s : Context T L) (p x : String) (written : Option Need) (byName : Option String)
+    (k : Source T L) : Build (Plan T L × Context T L) := do
+  let b := s.binding x
+  let some (q,_) := b.kept | return ← .blocked (src p "logic.kept") "not a proof binding"
+  unless b.mutable do return ← .reject (src p "logic.kept")
+  let goal ← proofGoal K rules w s p q
+  if let some prop := written then
+    unless (← proofGoal K rules w s p prop) == goal do return ← .reject (src p "logic.kept")
+  let name := "$kept." ++ p
+  let t := {s with flow := s.flow.addLogic [(name,goal)]}
+  let (rest,u) ← k (t.setBinding x {b with kept := some (q,name)})
+  return (.prove s.flow goal rest (byName.map s.proofName) (some name),u)
+
 def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World) (h : Header) (p : String)
     (node : Layer (Source T L)) : Source T L := fun s => do
   let step := src p "elab.decides"
@@ -1712,15 +1735,8 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let t := {s with flow := s.flow.addLogic [(x,goal)]}
     let (rest,u) ← k (t.setBinding x ⟨m,.onEveryPath,some (q,x)⟩)
     return (.prove s.flow goal rest (byName.map s.proofName) (some x),u)
-  | .assign x .proofHole k [] => do
-    let b := s.binding x
-    let some (q,_) := b.kept | return ← .blocked (src p "logic.kept") "not a proof binding"
-    unless b.mutable do return ← .reject (src p "logic.kept")
-    let goal ← proofGoal K rules w s p q
-    let name := "$kept." ++ p
-    let t := {s with flow := s.flow.addLogic [(name,goal)]}
-    let (rest,u) ← k (t.setBinding x {b with kept := some (q,name)})
-    return (.prove s.flow goal rest none (some name),u)
+  | .assign x .proofHole k [] => refreshProof K rules w s p x none none k
+  | .assign x (.prove q byName) k [] => refreshProof K rules w s p x (some q) byName k
   | .bind x (.applied f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>
     Build.stage (select K rules w s p (.localVar arg)) fun v =>
@@ -1775,8 +1791,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
   -- spec: logic.prove
   | .statement (.prove q byName) k => do
     let goal ← proofGoal K rules w s p q
-    let (rest,u) ← k s
-    return (.prove s.flow goal rest (byName.map s.proofName),u)
+    establish s p goal byName k
   | .statement (.proveEq x f rhs) k => do
     let a ← select K rules w s p (f.elim (Atom.localVar x) (Atom.field x))
     let b ← match rhs with
@@ -1786,8 +1801,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
         pure (K.const (.int n (if size then 64 else 32) false size))
     let some goal := K.eqAt s.flow.logic a.value b
       | return ← .blocked (src p "logic.prove") "equality unavailable"
-    let (rest,u) ← k s
-    return (.prove s.flow goal rest,u)
+    establish s p goal none k
   | .statement (.passing f ms args proofs) k => do
     let a ← select K rules w s p (.passing f ms args proofs)
     let (rest,u) ← k {s with flow := a.after,writes := Atom.written (.passing f ms args proofs) ++ s.writes}

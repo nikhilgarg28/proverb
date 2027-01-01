@@ -154,6 +154,21 @@ private def proofName (f : File) (n : Nat) : Except String (Option String) := do
   unless f.kind n == "PathExpr" do throw "unsupported proof term"
   return some (← simplePath f n)
 
+private def proofExpr (f : File) (cs : Lengths) (e : Nat) (due : Option Need := none) :
+    Except String Atom := do
+  let paren ← child f e "ParenExpr"
+  let byName ← match f.nodes e with
+    | #[_] => pure none
+    | #[_,term] => proofName f term
+    | _ => throw "unsupported proof initializer"
+  if f.kind (← node f paren 0) == "Hole" then
+    let some q := due | throw "no proof due"
+    if byName.isNone then throw "missing explicit proof"
+    return .prove q byName
+  let q ← comparison f cs [] paren
+  if due.any (· != q) then throw "different written proof template"
+  return .prove q byName
+
 private def inputs (f : File) (n : Nat) : Except String (Contract.Slots (Option String)) := do
   if f.kind n == "Args" then return .positional (← (f.nodes n).toList.mapM (proofName f))
   unless f.kind n == "NamedPerms" do throw "expected proof arguments"
@@ -356,17 +371,14 @@ where
           unless f.has st "Eq" do throw "missing proof initializer"
           let v ← ns.back?.require "missing proof"
           let q ← comparison f cs [] (← node f ty 0)
+          if f.kind v == "ProveExpr" then
+            return .bind x (← proofExpr f cs v (some q)) (← next ()) (f.has pat "Mut")
           return .bind x (.prove q (← proofName f v)) (← next ()) (f.has pat "Mut")
         if !f.has st "Colon" && f.has st "Eq" then
           if let some v := ns.back? then
             if f.kind v == "ProveExpr" then
               if f.has pat "Mut" then throw "mutable proof needs a template"
-              let q ← comparison f cs [] (← child f v "ParenExpr")
-              let byName ← match f.nodes v with
-                | #[_] => pure none
-                | #[_,term] => proofName f term
-                | _ => throw "unsupported proof initializer"
-              return .bind x (.prove q byName) (← next ()) false
+              return .bind x (← proofExpr f cs v) (← next ()) false
         let annotated := f.has st "Colon"
         let annotation ← if annotated then some <$> (node f st 1 >>= ty f cs) else pure none
         if !f.has st "Eq" then return .pending x annotation (f.has pat "Mut") (← next ())
@@ -436,6 +448,8 @@ where
           unless f.has e "Eq" do throw "assignment outside statement fragment"
           let (x,fields) ← assignmentPlace f (← node f e 0)
           let rhs ← node f e 1
+          if fields.isEmpty && f.kind rhs == "ProveExpr" then
+            return .assign x (← proofExpr f cs rhs) (← next ())
           if fields.isEmpty && f.kind rhs == "Hole" then return .assign x .proofHole (← next ())
           return .assign x (← atom f rhs) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>

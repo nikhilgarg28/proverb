@@ -295,6 +295,16 @@ def equalityProof (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flo
 def proofAt (K : Logic T L) (s : Search T L) (p rule : String) (flow : Flow T L)
     (goal : L) (name : Option String) : Build T := do
   let some x := name | return ← equalityProof K s p rule flow goal
+  -- spec: logic.prove
+  -- Explicit procedures may only use the selected procedure. A locally
+  -- bound proof of the same name still goes through ordinary checking.
+  if rule == "logic.prove" && !flow.names.contains x && (x == "compute" || x == "linear") then
+    let some t := if x == "compute" then s.compute goal else s.linear flow.logic goal
+      | if x == "linear" then return ← .blocked (lowerAt p rule) "linear"
+        else return ← .reject (lowerAt p rule)
+    unless s.checks s.world flow.logic t goal do
+      return ← RuleSite.modelError .lower p "invalid proof candidate"
+    return ← Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)
   let t := K.var x
   unless s.checks s.world flow.logic t goal do return ← .reject (lowerAt p rule)
   Build.evidence (lowerAt p rule) (K.hasType flow.logic t goal) (.done t)

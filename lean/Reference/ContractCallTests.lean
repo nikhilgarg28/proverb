@@ -68,6 +68,11 @@ private def checkHoles : Except String Unit := do
 
 private def checkKept : Except String Unit := do
   let header : Header := {params := [("c",.val,.bool)], result := .int 32 false}
+  let computed := Tree.statement (.prove (.positive "x") (some "compute")) (.ret (.localVar "x"))
+  unless (resolved header (.bind "x" (.num 1 32 false) computed)).isNone do
+    throw "explicit computation"
+  let some (.reject "logic.prove") := resolved {keepHeader with gives := []} computed
+    | throw "explicit computation used a hypothesis"
   let same := Tree.assign "x" (.num 1 32 false) .done
   let joined := Tree.bind "x" (.num 0 32 false)
     (.branch "c" same same (.ret (.localVar "x"))) true
@@ -79,6 +84,11 @@ private def checkKept : Except String Unit := do
   let refresh := fun (n : Int) (k : Tree) =>
     Tree.assign "x" (.num n 32 false) (.assign "h" .proofHole k)
   let stale := fun (k : Tree) => Tree.assign "x" (.num 3 32 false) k
+  let written := Tree.assign "h" (.prove (.positive "x") none) finish
+  unless (run (stale written)).isNone do throw "written proof refresh"
+  let wrong := Tree.assign "h" (.prove (.above "x" 2) none) finish
+  let some (.reject "logic.kept") := run (stale wrong)
+    | throw "different assigned proposition"
   let branch := fun rhs => Tree.branch "c" (refresh 4 .done) rhs finish
   unless (run (branch (refresh 3 .done))).isNone do throw "distinct proof arguments at join"
   let some (.reject "logic.prove") := run (branch (stale .done))

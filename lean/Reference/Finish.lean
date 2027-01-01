@@ -242,6 +242,7 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .applied f x => .applied f (name x)
   | .passing f ms xs proofs => .passing f ms (renameArgs name xs) {proofs with needs := proofs.needs.rename name}
   | .prove (.above x n) h => .prove (.above (name x) n) (h.map name)
+  | .prove (.equal x n) h => .prove (.equal (name x) n) (h.map name)
   | .prove (.same x y) h => .prove (.same (name x) (name y)) (h.map name)
   | .callValue f a => .callValue f (a.rename name)
   | .proveEq x f rhs => .proveEq (name x) f (match rhs with
