@@ -172,6 +172,7 @@ pub struct Metadata {
     pub restored_declarations: Option<usize>,
     pending_std: PendingStd,
     pub files: Vec<SourceFile>,
+    pub c_sources: proverb_backend_c::Sources,
     /// Those of the program's functions.
     pub origins: Origins,
     pub tests: std::sync::Arc<crate::testing::TestList>,
@@ -1339,6 +1340,7 @@ pub fn load_in(
                 restored_declarations: None,
                 pending_std: Default::default(),
                 files: vec![],
+                c_sources: Default::default(),
                 origins: Default::default(),
                 tests: Default::default(),
                 inputs: SourcePaths::from_iter([path.clone()]),
@@ -2014,6 +2016,41 @@ pub fn load_in(
             "bulk_headers":bulk,"function_regions":regions,"packed_copy":packed,"source_splice":source
         }));
     }
+    let c_sources = if options.emit == crate::build_options::Emit::C && !options.ahead {
+        timings.measure("c-source-docs", || {
+            use proverb_source_print::{Comments, Documentation, containing_module};
+            let world = &resolved.world;
+            let modules: std::collections::BTreeMap<_, _> = world
+                .modules
+                .iter()
+                .map(|module| (module.path.join("::"), &module.path))
+                .collect();
+            let mut sources = proverb_backend_c::Sources::default();
+            let mut written_comments = std::collections::HashMap::new();
+            for origin in origins.iter() {
+                let file = &world.files[origin.file as usize];
+                let module = containing_module(&origin.name, |parent| modules.get(parent).copied())
+                    .unwrap_or(&world.module(file.module).path)
+                    .clone();
+                let comments = written_comments
+                    .entry(origin.file)
+                    .or_insert_with(|| Comments::of(&file.text));
+                let docs = Documentation::of(
+                    file.parsed.tree.node(origin.decl.0),
+                    &file.text,
+                    comments.as_ref(),
+                );
+                sources.declarations.insert(
+                    origin.name.clone(),
+                    proverb_backend_c::Source { module, docs },
+                );
+            }
+            sources.modules = modules.into_values().cloned().collect();
+            sources
+        })
+    } else {
+        Default::default()
+    };
     Ok(Loaded {
         core: Chapter13 {
             target: options.target,
@@ -2036,6 +2073,7 @@ pub fn load_in(
             restored_declarations,
             pending_std,
             files: source_files(resolved),
+            c_sources,
             origins,
             tests,
             inputs,

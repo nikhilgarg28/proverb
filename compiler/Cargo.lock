@@ -885,6 +885,7 @@ dependencies = [
  "proverb-codegen",
  "proverb-core",
  "proverb-erase",
+ "proverb-source-print",
  "proverb-target",
  "serde_json",
 ]
@@ -986,6 +987,7 @@ dependencies = [
  "proverb-fmt",
  "proverb-package",
  "proverb-resolve",
+ "proverb-source-print",
  "proverb-store",
  "proverb-syntax",
  "proverb-sysroot",
@@ -1095,6 +1097,13 @@ dependencies = [
  "proverb-target",
  "proverb-work",
  "serde",
+]
+
+[[package]]
+name = "proverb-source-print"
+version = "0.0.0"
+dependencies = [
+ "proverb-syntax",
 ]
 
 [[package]]

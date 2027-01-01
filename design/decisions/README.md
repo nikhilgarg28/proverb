@@ -19,6 +19,7 @@ when it is out of date.
 | [A statement that gives a value and ignores it is an error, for every type and with no mark; `let _ = e;` ignores it on purpose](a-statement-ignores-no-value.md) | 2026-12-25 21:43Z, 22:19Z | `ops.statement.value` | — |
 | [A new thread has only the permissions that its closure lists, and whoever starts it has to have them; the right to start one is `Spawn`](a-thread-has-what-its-job-lists.md) | 2026-12-25 08:24Z | `thread.start`, `perm.root.spawn` (proposed) | — |
 | [Bind the future snapshots in an explicit proof at an accessor return](accessor-release-proofs.md) | 2026-12-21 | fn.contract.return, fn.contract.release | — |
+| [Allow a declaring macro to rely on any earlier derive whose dependencies are acyclic](acyclic-derive-inputs.md) | 2027-01-01 09:49Z | macro.fn.tier, macro.use.options, macro.attr | — |
 | [Iterator adapters get their own `fold`, as in Rust: a closure may borrow a closure parameter, the rule on generic recursion is relaxed, and `Iterator` gets no `pull`](adapters-fold-as-in-rust.md) | 2026-12-24 16:43Z | `gen.recursion`, `fn.closure.forward`, std iterators | — |
 | [Loops take labels, so that `break` and `continue` can be of an outer loop](add-loop-labels.md) | 2026-12-22 21:01Z | `ops.loop.label` (proposed) | — |
 | [`adopt` and `release` are declared once in foundation, for every Corp, and any module may call them](adopt-is-declared-once-for-every-corp.md) | 2026-12-23 06:29Z | `corp.adopt`, `env.birth` | — |
@@ -337,6 +338,7 @@ when it is out of date.
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
 | [Labels in ordinary code wait, and only asm labels are built now](ordinary-labels-later.md) | 2026-12-25 05:36Z | the rules of chapter 97 (proposed), `asm.label` | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
+| [Naming all variants consumes a payload-free linear enum before the arm body runs](payload-free-enums.md) | 2027-01-01 08:20Z | `values.match.move` | — |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |
 | [At the end of a scope its values are dropped first, and its permissions are let go after them](permissions-outlive-the-values-of-their-scope.md) | 2026-12-10 09:42Z | `values.drop.order` (proposed) | — |

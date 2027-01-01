@@ -895,7 +895,7 @@ def structFields (t : Kernel.Ty) : Except String (List (String × Kernel.Ty)) :=
     | some d => do
       let s ← bindTypes' d.typeParams args
       let evs := evidenceFor d.typeParams es
-      pure (d.fields.map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
+      pure (d.stored.map fun (f, ft) => (f, normTy P (P.substTyEv s [] evs d.typeParams ft)))
     | none => .error (unsupported "a field of a value that is not a struct")
   | _ => .error (unsupported "a field of a value that is not a struct")
 
@@ -1221,19 +1221,37 @@ def borrowsMerged (sig : FnSig KTm KTy) : Bool :=
   let P := { P with lentAsTuple := false, scope := sig.typeParams }
   sig.params.any fun (_, mode, t) => mode != .val && anyComponent (isMerged P) (normTy P t)
 
+/-- Whether a value of the type has a cell in it (`cell.holds`), not behind a
+pointer (the compiler's `Cx::holds_cell`). A static's place counts as one. -/
+partial def holdsCell (t : Kernel.Ty) : Bool :=
+  match t with
+  | .tuple ts .. => ts.any holdsCell
+  | .array u _ => holdsCell u
+  | .named n .. =>
+    if P.structs.any (·.name == n) then
+      (cellOf P t).isSome || (staticMutOf P t).isSome ||
+        ((structFields P t).toOption.getD []).any (holdsCell ·.2)
+    else ((enumVariants P t).toOption.getD []).any (·.2.any holdsCell)
+  | _ => false
+
 /-- Whether an instance borrows a tuple of places that its caller may hold
-apart (the compiler's `Cx::lends_apart`): a `Merged`, or what an implementation
-says that a member borrows (`gen.trait.perm.modes`). A shared body takes the
+apart (the compiler's `Cx::lends_apart`): a `Merged`, what an implementation
+says that a member borrows (`gen.trait.perm.modes`), or a tuple with a cell in
+it, which is never at two places. A shared body takes the
 address of one tuple, and copying the places into one would make two places of
-each. -/
-def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev) : Bool :=
+each. `outer` binds the parameters of the trait of a trait's member. -/
+def lendsApart (sig : FnSig KTm KTy) (types : List Kernel.Ty) (evidence : List Kernel.Ev)
+    (outer : List (String × Kernel.Ty) := []) : Bool :=
   match bindTypes' sig.typeParams types with
   | .error _ => false
-  | .ok s =>
+  | .ok own =>
+    let s := outer ++ own
     let at' (P : Kernel.Program) := (closeSigEv P sig sig.typeParams s (evidenceFor sig.typeParams evidence)).1
     let parts := (sig.params.zip (at' P)).any fun ((_, mode, t), (_, _, u)) =>
-      t matches .assoc .. && mode != .val && match u with
-        | .tuple ts .. => ts.any fun t => (rty P t).toOption.any (·.isRuntime)
+      mode != .val && match u with
+        | .tuple ts .. =>
+          (mentionsParam t || t matches .assoc ..) && holdsCell P u ||
+            t matches .assoc .. && ts.any fun t => (rty P t).toOption.any (·.isRuntime)
         | _ => false
     parts || (at' { P with lentAsTuple := false }).any (anyComponent (isMerged P) ·.2.2)
 
@@ -1359,19 +1377,21 @@ partial def misaligned (t : Kernel.Ty) (seen : List Kernel.Ty := []) : Bool :=
 parameters are not known, needs what that function's shared body cannot
 give it: the member table of a bound at a type that is not a type parameter
 but mentions one (a shared body has static tables for concrete types and
-its caller's for its type parameters), or the shared body of a function in
-`forced`, at type arguments that mention a type parameter. -/
+its caller's for its type parameters), the shared body of a function in
+`forced`, at type arguments that mention a type parameter, or a member
+through a table that borrows places which can't become one tuple
+(`lendsApart`). -/
 def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
   let types := f.types.map (normTy P)
   -- the function called, its type arguments, and its type parameters with
   -- the substitution and the evidence its bounds are read under
   let called : Option (Option String × List Kernel.Ty × List Kernel.TyParam ×
-      List (String × Kernel.Ty) × List (String × List Kernel.Ev)) :=
+      List (String × Kernel.Ty) × List (String × List Kernel.Ev) × Bool) :=
     match f.callee with
     | .fn g => do
       let sig ← runtimeSig P g
       let s ← (bindTypes' sig.typeParams types).toOption
-      pure (some g, types, sig.typeParams, s, evidenceFor sig.typeParams f.evidence)
+      pure (some g, types, sig.typeParams, s, evidenceFor sig.typeParams f.evidence, false)
     | .member I args m _ =>
       let args := args.map (normTy P)
       match args.head? with
@@ -1380,20 +1400,23 @@ def needsSpecializing (forced : List String) (f : Target KTm KTy) : Bool :=
         let (_, msig) ← ((runtimeMembers P I).toOption.getD []).find? (·.1 == m)
         let own ← (bindTypes' msig.typeParams types).toOption
         let s ← (traitSubst P I args).toOption
-        pure (none, types, msig.typeParams, s ++ own,
-          evidenceFor msig.typeParams (f.ownEvidence msig.typeParams))
+        let evs := f.ownEvidence msig.typeParams
+        -- the table's entry takes the address of one tuple
+        pure (none, types, msig.typeParams, s ++ own, evidenceFor msig.typeParams evs,
+          lendsApart P msig types evs s)
       | _ => do
         let (g, ts, es) ← (memberFn P I args m types f.evidence).toOption
         let sig ← runtimeSig P g
         let s ← (bindTypes' sig.typeParams ts).toOption
-        pure (some g, ts, sig.typeParams, s, evidenceFor sig.typeParams es)
+        pure (some g, ts, sig.typeParams, s, evidenceFor sig.typeParams es, false)
   match called with
   | none => false
-  | some (g, ts, params, s, evs) =>
+  | some (g, ts, params, s, evs, apart) =>
     let dynamic := ts.any mentionsParam
     let throughTable := g.isNone
     -- an atomic step is one machine operation at a known type and order
     let atomic := g.any fun g => (runtimeSig P g).any (·.intrinsic matches some (.atomic _))
+    apart ||
     (dynamic && (atomic || g.any forced.contains || ts.any (·.unsized))) ||
     ((dynamic || throughTable) && (params.zip ts).any fun (p, u) =>
       !(u matches .param _) &&
@@ -1507,7 +1530,8 @@ structure Reg where
   tags : List (String × IType) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
-  /-- The `StaticMut`s among `structs`. -/
+  /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
+  and each content of a cell (`cell.holds`). -/
   shared : List String := []
   /-- The width of the target's `usize`. -/
   word : Nat := 64
@@ -1602,7 +1626,7 @@ partial def itype : RTy → RM (Option IType)
           return some (.struct name)
         if let some n := P.declaredAlign ty then
           modify fun r => { r with aligned := r.aligned ++ [(name, n)] }
-        if (staticMutOf P ty).isSome then
+        if (staticMutOf P ty).isSome || (cellOf P ty).isSome then
           modify fun r => { r with shared := r.shared ++ [name] }
         let fs ← liftM (structFields P ty)
         let mut fields := []
@@ -1797,7 +1821,8 @@ partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
     | .ptr _ | .static _ => pure (some (.bool true))
     | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
     | .named n _ _ _ =>
-      if P.structs.any (·.name == n) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
+      -- what lies in a cell gives no spare values (`cell.bytes`)
+      if P.structs.any (fun d => d.name == n && d.cell.isNone) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
         let fs ← liftM (structFields P t)
         solePointer (fs.map (·.2)) (Prod.fst <$> witness t)
       else pure none
@@ -3034,6 +3059,10 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     if i matches .mem .staticStorage then
       return ← bareBlock P ret (if stored then .address (part 0) else .emptyPtr)
     return ← markStatic P i (part (if stored then 1 else 0)) ret
+  if i matches .mem .cellAt then
+    let ([.shared place], .owned (.ptr t)) := (as, ret) | throwE (unsupported "a cell's address without its place")
+    if !(← liftE (rty P t)).isRuntime then return .emptyPtr
+    return .address { place with path := place.path ++ [.field 0] }
   if i matches .mem .enterInline then
     -- a place without bytes is not passed
     let some T := ins.head? | throwE (unsupported "a mem block operation without its place")
@@ -3049,6 +3078,16 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
     let ([p], .owned (.tuple parts _)) := (os, ret) | throwE (unsupported "a mem block operation without its pointer")
     let some ptr := parts.find? (· matches .ptr _) | throwE (unsupported "a block without its pointer")
     return ← bareBlock P ret (.pointerCast p (← liftM (typeOf P (← liftE (rty P ptr)))))
+  if i matches .mem .cellNew then
+    let .owned t := ret | throwE (unsupported "a cell without its type")
+    let rt ← liftE (rty P t)
+    return if rt.isRuntime then .struct rt.show os else .use .unit
+  if i matches .mem .cellInto then
+    let ([o], .owned t, some cell) := (os, ret, ins.head?) | return .use .unit
+    if !(← liftE (rty P t)).isRuntime then return .use .unit
+    let whole ← liftM (temp (← liftE (rty P cell)))
+    emit (.assign ⟨whole, []⟩ (.use o))
+    return .use (.read ⟨whole, [.field 0]⟩)
   if let .mem op := i then
     if op == .reserveSystem then
       let ([n, al], .owned (t@(.named _ [data@(.tuple parts _)] _ _))) := (os, ret)
@@ -3080,7 +3119,13 @@ def intrinsic (i : Intrinsic) (ins : List Kernel.Ty) (ret : Result KTm KTy) (as 
       return .pointerCast p (← liftM (typeOf P (← liftE (rty P t))))
     let value ← memOp P op ins os
     -- A load or take through a Corp's Share gives the Share back beside
-    -- the value (`corp.trait`): a tuple whose other parts erase.
+    -- the value (`corp.trait`): a tuple whose other parts erase. One that
+    -- gives just the value has the type that the pointer leads to, which may
+    -- be a tuple too.
+    let bare := match ins, ret with
+      | .ptr t :: _, .owned r => t == r
+      | _, _ => false
+    if bare then return value
     match op, ret with
     | .load, .owned (.tuple (first :: rest) ..) | .take, .owned (.tuple (first :: rest) ..) =>
       for e in rest do
@@ -3203,6 +3248,11 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
       return .use .unit
     let .whole path _ ← dynField P l S mark | throwE (unsupported "a static mut without its mark")
     return ← markStatic P (.mem op) (path.then (.payload 1 0)).ir ret
+  if op == .cellAt then
+    let [.shr p] := as | throwE (unsupported "a cell's address without its place")
+    let .dyn l _ ← place P p | throwE (unsupported "a cell of a known type")
+    writePointer P dest (.use (.read ⟨l, []⟩))
+    return .use .unit
   if op == .ptrCast then
     let ([T, U], [p]) := (types, as) | throwE (unsupported "invalid pointer cast")
     let src ← ptrArg P T p
@@ -3232,6 +3282,10 @@ def memDyn (op : MemOp) (types : List Kernel.Ty) (ret : Result KTm KTy) (as : Li
   | .store, p :: .val v :: _ => do
     let src ← dynSource P v
     emit (.copyBytes (← ptr p) (.read ⟨src, []⟩) size)
+  -- a cell has the bytes of its content
+  | .cellNew, [.val v] | .cellInto, [.val v] => do
+    let some d := dest | throwE (unsupported "a generic result with nowhere to go")
+    emit (.copyBytes d (.read ⟨← dynSource P v, []⟩) size)
   | .offset, [p, _, i] => do
     writePointer P dest (.offset (← ptr p) (← bytes i))
   | .copy, [s, d, n] => emit (.copyBytes (← ptr d) (← ptr s) (← bytes n))
@@ -4250,6 +4304,12 @@ def holdShared (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM 
     emit (.assign ⟨r, []⟩ (.use (← ptrArg P T h (.static T))))
     setName x (.dyn r T)
     return true
+  -- a cell has the bytes of its content
+  if sig.intrinsic matches some (.mem .cellGet) | some (.mem .cellGetMut) then
+    let (T :: _, .shr c :: _) := (types, as) | throwE (unsupported "a cell's content without its place")
+    let .dyn l _ ← place P c | throwE (unsupported "a cell of a known type")
+    setName x (.dyn l T)
+    return true
   let evs ← f.evidence.mapM fun e => liftM (closeEv P e)
   holdSharedFn P x g sig types evs as
   pure true
@@ -4300,6 +4360,11 @@ def holdCall (x : String) (f : Target KTm KTy) (as : List (Arg KTm KTy)) : LM Un
       | .value p :: _ => pure (IValue.use p)
       | .moved p :: _ => pure (IValue.use (.read p))
       | _ => throwE (unsupported "via without its pointer")
+    -- the content of a cell: a place with bytes is passed
+    else if i matches some (.mem .cellGet) | some (.mem .cellGetMut) then
+      match as with
+      | .shared p :: _ => pure (.address { p with path := p.path ++ [.field 0] })
+      | _ => pure (.use .unit)
     else
       pure (.call (← liftM (callee P g types evs)) as)
   emit (.assign ⟨tmp, []⟩ v)

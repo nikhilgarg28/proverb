@@ -19,7 +19,8 @@ proverb build app/ --profile dev --backend cranelift -o target/app
 proverb run app/ --profile release
 proverb build app/ --emit obj -o library.o
 proverb build app/ --emit header -o library.h
-proverb build app/ --emit c -o library.c
+proverb build app/ --backend c --emit c -o library-c
+proverb build app/ --backend c --emit c -o library.c
 proverb build app/ --emit clif -o library.clif
 proverb build --core program.json --timings --timings-json target/timings.json
 ```
@@ -133,8 +134,12 @@ newer set: `x86-64-v2`, `x86-64-v3`, `x86-64-v4`, or `native` for the features
 of the build machine. Cranelift always uses the features of the build machine.
 The flag is an error where LLVM generates no code.
 
-The default path is `target/<profile>/<first-input-name>` with `.o`, `.c`,
-`.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it. `run` always
+The default path is `target/<profile>/<first-input-name>` with `.o`, `-c`,
+`.h`, `.clif` or `.ll` for non-executable artifacts. `-o` overrides it.
+For `--emit c`, a path ending in `.c` produces one translation unit.
+Other paths produce a directory of module sources and headers. Compile all
+the `.c` files in that directory with the C backend's compiler flags.
+Executable and object builds compile one translation unit. `run` always
 builds an executable at the default path and forwards its status. Program
 arguments are currently unsupported. On Unix, a signal is
 reported as `128 + signal`; ordinary nonzero program statuses are not compiler
@@ -154,10 +159,12 @@ that backend is selected; no silent fallback changes the requested backend. `che
 uses neither compiler nor linker. This prototype supplies only the five
 model memory primitives, not arbitrary trusted FFI imports or test bindings.
 
-Inputs cannot be artifact/report destinations. A successful build atomically
-replaces the output on its filesystem; a failed compile/link leaves the old
-artifact intact and retains intermediates at a printed directory. Concurrent
-builds use distinct temporary directories. `--json` writes one diagnostic
+Inputs cannot be artifact/report destinations. File artifacts replace their
+previous version atomically. For a C directory, the driver stages the bundle
+before moving the previous directory aside and publishing the new one.
+A failed compile or link leaves the old artifact intact and retains
+intermediates at a printed directory. Concurrent builds use distinct
+temporary directories. `--json` writes one diagnostic
 object per line to stdout; progress and timings use stderr. Source bounds proof
 failures are reported as P0312. Unexpected Core rejections of elaborated source
 are reported as compiler bugs.

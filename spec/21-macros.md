@@ -110,11 +110,17 @@ bodies of its macros, every function those reach, and every
 compile-time-only function of the package. The *declaring closure* is
 the part of it that the declaring macros reach: their bodies, their
 templates and every function those reach. The declaring closure may name
-only
-declarations written in the program and declarations of other packages.
-They may not name a declaration a macro generates in the same package,
-nor rely on an implementation one generates, nor name a written
-declaration whose signature names one. An expression macro may name any
+written declarations and declarations from other packages. It may
+also rely on an implementation supplied by an earlier derive in this
+package. This includes implementations used to check options and
+attribute values. A derive is earlier if it can be checked and evaluated
+first in dependency order. Source order alone does not supply evidence.
+A use depends on a derive if checking or evaluating the use, including
+its transitive helpers and inputs, needs that derive's implementation.
+A cycle of these dependencies, including a use needing its own output,
+is rejected. Requirements checked only after the merge do not create
+such dependencies. Other generated names remain unavailable, including
+through a written signature that names one. An expression macro may name any
 declaration. A template of a declaring macro contains no `name!(..)` use
 of a macro. It may write `#[derive(..)]` on a type it declares
 (`macro.derive.generated`).
@@ -135,9 +141,10 @@ A package is compiled in this order:
 2. the declaring closure is checked: resolved with no pending name,
    type-checked, and checked by the core as any code is, once; so are the
    constant arguments of the uses of declaring macros (`macro.use.const`);
-3. every use of a declaring macro is evaluated; the result of a use does
-   not depend on the order of evaluation, and uses may be evaluated at
-   the same time;
+3. each checked use is evaluated. Steps 2 and 3 proceed in dependency
+   order, making a completed derive's implementation available to its
+   dependants. Independent uses may run at the same time and must give
+   the same results in either order;
 4. the generated declarations are merged, their names are checked
    (`macro.collision`), the pending names are resolved against them, and
    every requirement is checked (`macro.require`);

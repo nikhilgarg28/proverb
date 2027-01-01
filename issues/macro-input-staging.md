@@ -1,7 +1,8 @@
 # Evidence needed before a declaring macro runs
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Owner decision](../design/decisions/acyclic-derive-inputs.md) in PR #1280
 - **Blocks:** resolving staging for local options and data attributes in RFC 0016
 - **Rules:** `macro.fn.tier`, `macro.use.params`, `macro.use.options`, `macro.attr`
 
@@ -22,3 +23,8 @@ restriction on user macro dependencies and matches the existing examples.
 ### 2027-01-01
 Review of the staged compiler found that publishing all zero-option trait
 derives on Literal types could expose unrelated generated implementations.
+
+The owner chose to allow any earlier derive whose dependencies are
+acyclic. The exception covers implementations from user derives as
+well as library derives. Generated type names and pending function
+handles retain their separate restrictions.

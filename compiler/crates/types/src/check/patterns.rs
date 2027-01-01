@@ -1081,17 +1081,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
         })
     }
 
-    /// A pattern that consumes its scrutinee leaves no part of a linear
-    /// type under `_` or `..`, which would drop it (`ops.pat.linear`). It
-    /// consumes a value that is not a place, and a place when the pattern
-    /// (or an arm of its `match`) moves a part out of it
-    /// (`values.match.move`). One error, at the first such part.
-    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, consumed: bool) {
-        // logical values are models, copied and dropped freely
-        if !consumed || self.logic {
+    /// Report the first immediate loss under `_` or `..` (`ops.pat.linear`).
+    /// A temporary or loop item disappears. Moving a field from a struct
+    /// or tuple place leaves its siblings available and still owed at exit.
+    pub(super) fn require_kept(&mut self, p: Node<'r>, ty: Ty, temporary: bool) {
+        if self.logic || (!temporary && !self.binds_owned(p)) {
             return;
         }
-        if let Some((what, at)) = self.dropped_part(p, ty) {
+        if let Some((what, at)) = self.dropped_part(p, ty, temporary) {
             self.report(
                 Diagnostic::new(
                     codes::LINEAR_UNBOUND,
@@ -1099,37 +1096,42 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     at,
                     "left unbound here",
                 )
-                .note("a value of a `!Discard` type must be used exactly once, and a part a pattern taken by value does not bind is dropped")
+                .note("a value of a `!Discard` type must be used exactly once, and this part will no longer be available")
                 .help("bind it and use it, or match by `&` to leave it in place"),
             );
         }
     }
 
-    /// The first linear part a by-value pattern leaves under `_` or `..`:
-    /// how to name it, and where.
-    fn dropped_part(&mut self, p: Node<'r>, ty: Ty) -> Option<(String, Span)> {
+    /// When `lost` is false, look only for nested patterns that consume
+    /// their own value, such as a move out of a variant.
+    fn dropped_part(&mut self, p: Node<'r>, ty: Ty, lost: bool) -> Option<(String, Span)> {
         let subs: Vec<Node<'r>> = p.children().filter(|c| is_pattern(c.kind())).collect();
         match p.kind() {
-            K::WildPat => self
+            K::WildPat if lost => self
                 .linear_ty(ty)
                 .then(|| (format!("the `{}`", self.show(ty)), p.span())),
-            K::ParenPat | K::WitnessPat => subs.first().and_then(|s| self.dropped_part(*s, ty)),
-            K::OrPat => subs.iter().find_map(|s| self.dropped_part(*s, ty)),
+            K::ParenPat | K::WitnessPat => {
+                subs.first().and_then(|s| self.dropped_part(*s, ty, lost))
+            }
+            K::OrPat => subs.iter().find_map(|s| self.dropped_part(*s, ty, lost)),
             K::TuplePat => {
                 let Kind::Tuple(l) = self.kind(ty) else {
                     return None;
                 };
                 let parts = self.tys.list(l).to_vec();
-                self.positional_dropped(&subs, &parts, |i| format!("part {i}"))
+                self.positional_dropped(&subs, &parts, lost, |i| format!("part {i}"))
             }
             K::TupleStructPat | K::PathPat => match self.shape(ty) {
                 Shape::Variants(vs) => {
+                    let lost = lost || self.binds_owned(p);
                     let (_, i) = self.variant_of(p)?;
                     let parts = vs.get(i)?.clone();
-                    self.positional_dropped(&subs, &parts, |i| format!("part {i} of the payload"))
+                    self.positional_dropped(&subs, &parts, lost, |i| {
+                        format!("part {i} of the payload")
+                    })
                 }
                 Shape::Single(parts) => {
-                    self.positional_dropped(&subs, &parts, |i| format!("`{i}`"))
+                    self.positional_dropped(&subs, &parts, lost, |i| format!("`{i}`"))
                 }
                 _ => None,
             },
@@ -1155,10 +1157,13 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     };
                     named[i] = true;
                     if let Some(sub) = f.children().find(|c| is_pattern(c.kind()))
-                        && let Some(found) = self.dropped_part(sub, parts[i])
+                        && let Some(found) = self.dropped_part(sub, parts[i], lost)
                     {
                         return Some(found);
                     }
+                }
+                if !lost {
+                    return None;
                 }
                 let rest = p.children().find(|c| c.kind() == K::RestPat)?;
                 (0..parts.len())
@@ -1178,7 +1183,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                             return Some((format!("each `{shown}` under `..`"), s.span()));
                         }
                     } else if s.kind() != K::BindPat
-                        && let Some(found) = self.dropped_part(*s, elem)
+                        && let Some(found) = self.dropped_part(*s, elem, true)
                     {
                         return Some(found);
                     }
@@ -1196,6 +1201,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         &mut self,
         subs: &[Node<'r>],
         parts: &[Ty],
+        lost: bool,
         name: impl Fn(usize) -> String,
     ) -> Option<(String, Span)> {
         let rest = subs.iter().position(|s| s.kind() == K::RestPat);
@@ -1206,6 +1212,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         for (i, s) in subs.iter().enumerate() {
             match rest {
                 Some(r) if i == r => {
+                    if !lost {
+                        continue;
+                    }
                     let covered = r..r + (parts.len() - written);
                     if let Some(k) = covered.clone().find(|&k| self.linear_ty(parts[k])) {
                         return Some((name(k), s.span()));
@@ -1216,7 +1225,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         Some(r) if i > r => parts.len() - (subs.len() - i),
                         _ => i,
                     };
-                    if let Some(found) = self.dropped_part(*s, parts[at]) {
+                    if let Some(found) = self.dropped_part(*s, parts[at], lost) {
                         return Some(found);
                     }
                 }

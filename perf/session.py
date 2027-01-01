@@ -244,6 +244,43 @@ def check_leaf_replay(row):
             raise RuntimeError(f"sample {row['sample']} {stage} expected {expected}, got {actual}")
 
 
+def beside(kind):
+    """Match the leaf offset even when only the candidate contains the macro."""
+    if kind in ("plain", "copy"):
+        attr = "#[derive(Copy)]"
+        return (attr if kind == "copy" else " " * len(attr)) + "\npub struct Marker { pub v: u32 }\n"
+    header = ("use std::macros::Expr;\n"
+              "macro fn square(x: Expr<u32>) -> Expr<u32> { `{ let v = $x; v.wrapping_mul(v) }` }\n")
+    body = "pub fn marker(n: u32) -> u32 { "
+    expanded = body + "{ let v = n; v.wrapping_mul(v) } }\n"
+    fixed = header + body + "square!(n) }\n"
+    return fixed if kind == "fixed" else expanded.rjust(len(fixed))
+
+
+def check_beside(row):
+    """A restarted test may load a few roots. It must not visit every filler."""
+    if not row["sample"]:
+        return
+    stages = row["stages"]
+    # A test target may cover its library after a file comparison.
+    # A missing body stage by itself is never evidence for that.
+    targets = sum(s["stage"] == "typed-export" for s in stages)
+    if targets != 2 and not (targets == 1 and any(s["stage"] == "compared-files" for s in stages)):
+        raise RuntimeError(f"sample {row['sample']} unexpected target count {targets}")
+    for stage, field, maximum in [
+        ("resident-bodies", "visited", 5 if row["fresh"] else 1),
+        ("checked-body", "recomputed", 4 if row["fresh"] else 1),
+    ]:
+        counts = [s[field] for s in stages if s["stage"] == stage]
+        if len(counts) != targets or any(n < 1 or n > maximum for n in counts):
+            raise RuntimeError(f"sample {row['sample']} {stage}.{field}: "
+                               f"expected 1..{maximum} per target, got {counts}")
+    if row["mode"] == "jitter":
+        emitted = [s["recomputed"] for s in stages if s["stage"] == "jitter-object"]
+        if emitted != [1]:
+            raise RuntimeError(f"sample {row['sample']} expected one JIT object, got {emitted}")
+
+
 def edits(args):
     if args.edit_some:
         # Keep the visible API fixed. A warm edit of the producer must
@@ -375,6 +412,8 @@ def edits(args):
                       "#[test] fn report() -> Result<(),u32> { Err(leaf()) }\n")
             yield source, value, None
         return
+    if args.beside:
+        prefix = beside(args.beside) + prefix
     caller = "leaf()"
     if args.untaken:
         calls = "".join(f"let _ = unused_{i}(); " for i in range(args.untaken))
@@ -452,6 +491,10 @@ def measure(args, root, jitter, compiler, sysroot):
                 row["modules"] = True
             if args.siblings:
                 row["siblings"] = args.siblings
+            if args.beside:
+                row["beside"] = args.beside
+                if args.check_beside:
+                    check_beside(row)
             if args.callbacks:
                 row["callbacks"] = True
                 if jitter:
@@ -591,6 +634,10 @@ def main():
                           help="grow and shrink a leaf before all other functions")
     workload.add_argument("--check-leaf", action="store_true",
                           help="require warm declaration reuse and one changed body per target")
+    workload.add_argument("--beside", choices=["plain", "copy", "expanded", "fixed"],
+                          help="edit a leaf beside a struct, a Copy derive, an expanded or a fixed macro")
+    parser.add_argument("--check-beside", action="store_true",
+                        help="require bounded warm frontend work on --beside, including after restart")
     workload.add_argument("--unchanged", action="store_true",
                           help="repeat the same filtered request without touching the source")
     workload.add_argument("--edit-mixed", action="store_true",
@@ -640,6 +687,9 @@ def main():
         parser.error("need at least three functions, one sample and one job")
     if args.check_leaf and (args.fresh or args.verify_incremental or args.samples >= 90000):
         parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
+    if args.check_beside and (not args.beside or args.verify_incremental or args.samples >= 90000
+                              or args.functions < 10):
+        parser.error("--check-beside needs --beside, >=10 functions, fixed-width edits and verification off")
     if args.edit_method and args.functions < 6:
         parser.error("--edit-method needs at least 6 functions")
     if args.edit_some and args.functions < 5:

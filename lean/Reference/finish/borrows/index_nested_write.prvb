@@ -1,0 +1,11 @@
+fn inc(x: &mut u32) -> u32 {
+    x = 9;
+    1
+}
+
+fn f(xs: [u32; 3], i: usize, c: bool) needs(@(i < 3)) {
+    let mut xs = xs;
+    if c {
+        let a = inc(&mut xs[i]);
+    }
+}

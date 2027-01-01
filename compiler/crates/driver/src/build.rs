@@ -89,7 +89,8 @@ fn normalized(path: &Path) -> PathBuf {
     }
     out
 }
-fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
+/// Refuse a path where the output would take the place of an input.
+fn protect_inputs(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
     let target = normalized(path);
     if inputs.iter().any(|p| {
         normalized(p) == target
@@ -105,6 +106,10 @@ fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
         failure.file = Some(path.into());
         return Err(failure);
     }
+    Ok(())
+}
+fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
+    protect_inputs(path, inputs)?;
     if path.is_dir() {
         return Err(Failure::new(
             903,
@@ -720,7 +725,13 @@ fn emit(
         return Ok(None);
     }
     let output = options.artifact();
-    protect(&output, &loaded.inputs)?;
+    let split_c = options.emit == Emit::C && output.extension().is_none_or(|ext| ext != "c");
+    if split_c {
+        // The directory may exist. Publishing checks what is in it.
+        protect_inputs(&output, &loaded.inputs)?;
+    } else {
+        protect(&output, &loaded.inputs)?;
+    }
     let scratch = Scratch::new(&output)?;
     let result = (|| -> Result<()> {
         let artifact = if options.emit == Emit::Header {
@@ -748,6 +759,17 @@ fn emit(
                     }
                 })
                 .map_err(|error| preparation_error(error, loaded, options))?;
+            if split_c {
+                let files = timings
+                    .measure("codegen-c", || {
+                        proverb_backend_c::emit_modules(&prepared, &loaded.c_sources)
+                    })
+                    .map_err(backend_error)?;
+                let artifact = timings.measure("write-c", || write_c_directory(&scratch, files))?;
+                return timings.measure("publish-artifact", || {
+                    publish_c_directory(&scratch, &artifact, &output)
+                });
+            }
             let gcc = |flags: &[&str], input: &Path, output: &Path, libraries: &[String], stage| {
                 let paths = if toolchain.is_some() {
                     [input.file_name().unwrap(), output.file_name().unwrap()]
@@ -777,6 +799,9 @@ fn emit(
                         .measure("codegen-c", || match entry {
                             Some(entry) => {
                                 proverb_backend_c::emit_executable_prepared(&prepared, entry)
+                            }
+                            None if options.emit == Emit::C => {
+                                proverb_backend_c::emit_documented(&prepared, &loaded.c_sources)
                             }
                             None => proverb_backend_c::emit_prepared(&prepared),
                         })
@@ -912,6 +937,61 @@ fn emit(
     let _ = fs::remove_dir_all(&scratch.path);
     Ok(Some(output))
 }
+fn write_c_directory(scratch: &Scratch, files: BTreeMap<String, String>) -> Result<PathBuf> {
+    let path = scratch.path.join("c");
+    fs::create_dir(&path).map_err(|e| Failure::io(&path, e))?;
+    let mut manifest = String::new();
+    for (name, text) in files {
+        let file = path.join(&name);
+        fs::write(&file, text).map_err(|e| Failure::io(&file, e))?;
+        manifest.push_str(&name);
+        manifest.push('\n');
+    }
+    let index = path.join(".proverb-c");
+    fs::write(&index, manifest).map_err(|e| Failure::io(&index, e))?;
+    Ok(path)
+}
+
+fn publish_c_directory(scratch: &Scratch, artifact: &Path, output: &Path) -> Result<()> {
+    match fs::symlink_metadata(output) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Ok(info) if info.is_dir() => {
+            let entries = fs::read_dir(output)
+                .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
+                .map_err(|e| Failure::io(output, e))?;
+            let manifest = fs::read_to_string(output.join(".proverb-c")).unwrap_or_default();
+            if entries.iter().any(|entry| {
+                !entry.file_type().is_ok_and(|t| t.is_file())
+                    || !entry.file_name().to_str().is_some_and(|name| {
+                        name == ".proverb-c" || manifest.lines().any(|known| name == known)
+                    })
+            }) {
+                return Err(Failure::new(
+                    903,
+                    format!("output directory {} contains other files", output.display()),
+                    "Choose an empty directory or a different output path.",
+                ));
+            }
+            let previous = scratch.path.join("previous-c");
+            fs::rename(output, &previous).map_err(|e| Failure::io(output, e))?;
+            if let Err(e) = fs::rename(artifact, output) {
+                let _ = fs::rename(previous, output);
+                return Err(Failure::io(output, e));
+            }
+            return Ok(());
+        }
+        Ok(_) => {
+            return Err(Failure::new(
+                903,
+                format!("output {} is not a directory", output.display()),
+                "Choose a directory for module output or a path ending in .c for one file.",
+            ));
+        }
+        Err(e) => return Err(Failure::io(output, e)),
+    }
+    fs::rename(artifact, output).map_err(|e| Failure::io(output, e))
+}
+
 pub(crate) fn cranelift(
     prepared: &proverb_codegen::Prepared<'_>,
     native: &proverb_backend_cranelift::NativeOptions,

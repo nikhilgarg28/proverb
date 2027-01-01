@@ -325,18 +325,21 @@ macro fn empty_view() -> Expr<AView> { `AView {}` }                             
 ```
 
 A macro whose result is declarations, or a `Type`, is a declaring macro.
-Its code and templates may name only written declarations and other
-packages (`macro.fn.tier`). The order in a package is: resolve the
+Its code and templates may use written declarations, other packages
+and implementations from earlier derives (`macro.fn.tier`). Earlier
+means earlier in dependency order. The compiler rejects a cycle through
+inputs or helpers, including a derive that needs its own implementation.
+For example a local options record may get its Structural law from an
+independent derive. Library and user derives follow the same rule. The order in a package is: resolve the
 written declarations, leaving pending a name a macro may add; check
 the compile-time closure (the macros, every function they reach and the
 compile-time-only functions) and the constant arguments of the uses
-against those alone, once; evaluate every
-declaring use, in any order; merge what they generated, report
+once, evaluating each use after the derives it needs; merge what they generated, report
 collisions (`macro.collision`) and check every `require`; then check
 everything else, including expression macros, which may name generated
 declarations as `empty_view` does.
 
-For the second step to need nothing generated, three things are limited.
+Three restrictions still apply.
 A constant argument, an option and an attribute's value contain no
 `size_of` or `align_of` and name no generated declaration
 (`macro.use.const`). No constructor or `Default` runs to build options
@@ -542,8 +545,8 @@ no proof that an arbitrary transformation preserves the contract. See
 `macro.use.function` and `macro.template.proof`.
 
 Names enter the same declaration batch as a derive. An earlier caller
-can refer to `traced_add`, yet no declaring use may depend on another
-generated declaration in the same package. A collision rejects the use
+can refer to `traced_add`, yet a declaring use may not take that
+generated function as an input. A collision rejects the use
 and publishes none of its outputs. A body-only edit of `add` leaves the
 generator reusable. Ordinary dependencies such as inlining still apply.
 Compare clean builds and edits against a handwritten forwarding function,
@@ -572,9 +575,8 @@ struct P { x: u32 }
 ```
 
 An option may be left out only when its field is an `Option`
-(owner, 2026-12-10). There is no `Default` trait in the language, a
-derived one would itself be a macro's output in the same package, and
-this way no constructor runs to build options; each value is a constant
+(owner, 2026-12-10). There is no `Default` trait in the language, and
+no constructor runs to build options; each value is a constant
 argument. Field defaults
 written in the struct can be added later without breaking this. In
 macro code `==` on such a value is done by the compiler part by part,
@@ -732,7 +734,7 @@ withdrawn, and the case records that the form is rejected.
 | Contracts, logic and proofs | A use means its expansion, so contracts are those of the generated code. Declaring macros write their proofs from lemmas (`macro.template.proof`). The kernel checks every assembled proof |
 | Ownership and permissions | Macro code holds no permission but `Abort`. Generated code is checked for ownership where it is placed; an argument placed twice is evaluated twice |
 | Erasure and runtime behavior | Nothing of a macro reaches the compiled program but the code it generated |
-| Modules, compilation and caching | The uses of declaring macros run before the rest of the package is type-checked, in parallel, with no rounds; the macros themselves and their constant arguments are checked first, against written declarations (`macro.fn.tier`). A cached result must preserve every observable input, including source text (B9, N10). A macro is exported with `pub` and imported with `use` like a function, and a package exports its macros and compile-time-only functions with their checked templates. A template may name a private item of the macro's module, and that stays valid where the macro is used. RFC 0050 removes glob imports, so a generated name cannot silently take the place of a glob-imported one |
+| Modules, compilation and caching | The uses of declaring macros run before the rest of the package is type-checked, in dependency order, with independent uses in parallel. Their code and constant arguments can rely on earlier derives (`macro.fn.tier`). A cached result must preserve every observable input, including source text (B9, N10). A macro is exported with `pub` and imported with `use` like a function, and a package exports its macros and compile-time-only functions with their checked templates. A template may name a private item of the macro's module, and that stays valid where the macro is used. RFC 0050 removes glob imports, so a generated name cannot silently take the place of a glob-imported one |
 | C interoperability | None. A macro cannot call foreign code |
 | Diagnostics | An error is reported at the use and at the part of the subject or argument it concerns (`macro.error`), in the user's terms. A fault inside a macro names the macro. No message shows generated names or compiler terms |
 | Trust model and Lean model | No new trust: generated core is checked like any core, and the evaluator's output is only code to be checked. The Lean model gets the template and expansion semantics, with full expansion as the reference the compiler is compared against |

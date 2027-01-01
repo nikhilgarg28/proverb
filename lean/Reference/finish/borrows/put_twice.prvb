@@ -1,0 +1,15 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn put(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
+    x = v;
+}
+
+fn f(n: N) {
+    let mut n = n;
+    put(&mut n.x, 4);
+    put(&mut n.x, 5);
+    prove!(n.x === 4);
+}
