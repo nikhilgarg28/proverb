@@ -16,6 +16,7 @@ only the current rules; the history lives here.
 
 - `_` proves `snap!(a) === snap!(b)` where two integers, or two `char`s, are known to be equal as numbers (`types.logical.snapshot.int`,
   `logic.hole.fact`). For a type that declares its own model it still doesn't.
+
 ### Rust crates in a Proverb program (RFC 0228, accepted)
 
 - A package lists Rust crates in a table `rust` of its dependencies, and names their items with `use rust::regex::Regex;` (`rust.package`,
