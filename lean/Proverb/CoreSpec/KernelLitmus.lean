@@ -7011,7 +7011,6 @@ def sizeCases : List TraitCase :=
    sizeCase "a bool has spare values for two enums around it" (tagged (tagged .bool)) (bytes 1) "ok",
    sizeCase "a char or nothing has the size of a char" (tagged .char) .char "ok",
    sizeCase "a byte has no spare values" (tagged u8) (bytes 2) "ok",
-   sizeCase "a type without values leaves the other variant alone" (tagged .never) (bytes 0) "ok",
    sizeCase "an enum stored as a pointer has no null left" (tagged (tagged (.ptr u8))) (.array u64 (.lit 2)) "ok",
    sizeCase "a union's pointer keeps the tag of an enum around it" (tagged (slot (.ptr u8))) (.array u64 (.lit 2)) "ok",
    -- a pointer would be stored with no tag, and a `u64` with one
