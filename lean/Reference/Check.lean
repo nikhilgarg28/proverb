@@ -1369,6 +1369,19 @@ def expressionIndex (w : World) (t : Ty) : Option Ty :=
   | .adt key [x] => if w.lang["macros.expr"]? == some key then some x else none
   | _ => none
 
+/-- A single quotation splicing only parameter names is checked at its
+runtime indices. A computed splice still has expression handles in scope. -/
+def fixedExpression (w : World) (s : FnSig) : Bool := Id.run do
+  let f := w.files[s.file]!.src
+  if f.kind s.node != "MacroItem" || (expressionIndex w s.ret).isNone ||
+      macroRest f s.node || s.params.any (fun p => (expressionIndex w p.ty).isNone) then return false
+  let some body := f.child s.node "Block" | return false
+  let #[stmt] := f.nodes body | return false
+  if f.kind stmt != "ExprStmt" || f.has stmt "Semi" || !f.has stmt "TemplateExpr" then return false
+  for i in [stmt:f.elems[stmt]!.next] do
+    if f.kind i == "Splice" && !f.has i "PathExpr" then return false
+  return true
+
 /-- A bang call supplies the expressions represented by handles. The
 caller checks options separately, and repeats the final parameter once
 per variadic argument. The macro body always has its original signature. -/
@@ -1439,6 +1452,26 @@ partial def containsCode (w : World) : Ty → Bool
 def computesCode (w : World) (s : FnSig) : Bool :=
   containsCode w s.ret || s.params.any (fun p => containsCode w p.ty)
 
+/-- A direct implementation has no computation to check additional
+subject bounds. Methods with spliced parameters or bodies are computed. -/
+private def directProducer (f : SFile) (decl : Nat) : Bool := Id.run do
+  let some body := f.child decl "Block" | return false
+  let some tail := (f.nodes body).back? | return false
+  unless f.kind tail == "ExprStmt" && !f.has tail "Semi" && f.has tail "TemplateExpr" do
+    return false
+  for i in [body:f.elems[body]!.next] do
+    if f.kind i != "ImplItem" then continue
+    let some members := f.child i "ItemList" | continue
+    let #[method] := f.nodes members | continue
+    if let some ps := f.child method "Params" then
+      if (f.nodes ps).any (fun p => f.has p "Splice") then return false
+    if let some block := f.child method "Block" then
+      for j in [block:f.elems[block]!.next] do
+        if f.kind j == "Splice" &&
+            !((List.range j).reverse.find? (fun k => f.elems[k]!.next > j)).any
+              (fun parent => f.kind parent == "FieldExpr") then return false
+  return true
+
 /-- A derive takes a view of its subject. The view can be restricted to
 one shape or accept either shape. The output predicate is separate from
 the bounds explicitly required of the subject. -/
@@ -1449,6 +1482,14 @@ def deriveProducer (w : World) (s : FnSig) : Bool := Id.run do
   let .adt k [.param 0] := p.ty | return false
   let f := w.files[s.file]!.src
   let view := ["macros.decl", "macros.enum", "macros.struct"].any fun key => w.lang[key]? == some k
+  if directProducer f s.node then
+    let ordinary := g.boundNodes.filter fun b =>
+      !((f.child b "PathType").bind (fun path => (segments f path).1.back?)).any fun tok =>
+        match w.files[s.file]!.names[tok]? with
+        | some (.builtin _ "DerivedModel") | some (.planned _ "DerivedModel") => true
+        | _ => false
+    unless ordinary.isEmpty || (ordinary.size == 1 && genericMaybeLinear w.files[s.file]! g) do
+      return false
   return view && p.mode == .val && !p.mutable &&
     g.kind == .type && g.default.isNone &&
     !f.has s.node "WhereClause" && !macroRest f s.node &&
@@ -1459,7 +1500,12 @@ be selected. A nested implementation is never a method operand. -/
 private def implementationHead (tf : TFile) (s : FnSig) (n : Nat) : Bool := Id.run do
   let some out := s.outputTrait | return false
   let f := tf.src
-  unless f.has n "For" && !f.has n "Generics" && !f.has n "WhereClause" do return false
+  unless f.has n "For" && !f.has n "WhereClause" do return false
+  -- The producer may splice a checked sequence of generic parameters.
+  -- Written binders would change the identity of the subject.
+  if let some gs := f.child n "Generics" then
+    let #[hole] := f.nodes gs | return false
+    unless f.kind hole == "Splice" do return false
   let #[interface, subject] := (f.nodes n).filter (fun c => isType (f.kind c)) | return false
   let bare := fun path => Id.run do
     let (ns, args) := segments f path
@@ -3385,6 +3431,13 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
           if f.kind hole != "Splice" || enclosingQuote f n hole != some n then continue
           let some operand := (f.nodes hole)[0]? | continue
           let t ← expr operand none
+          if let some gs := f.child code "Generics" then
+            if f.child gs "Splice" == some hole then
+              let valid := match t with
+                | .adt family [.adt item []] =>
+                  w.lang["macros.fragments"]? == some family && w.lang["macros.generic"]? == some item
+                | _ => false
+              unless valid || t == .error do report "P0271" hole
           modify fun st => { st with captures := st.captures.insert hole t }
         expect n s.ret exp
         return s.ret
@@ -9141,6 +9194,10 @@ private def checkBody (w : World) (tb : Founded.Tables) (s : FnSig)
     if typeEntry w w.files[s.file]! s.node then
       if (fixedType w s.file s.node).isSome then return .ok {}
       return .ok { errors := #[("P0272", f.line s.node)] }
+    if fixedExpression w s then
+      if let some gs := f.child s.node "Generics" then
+        if let some param := f.child gs "ConstParam" then
+          return .ok { errors := #[("P0271", f.line param)] }
     let result := (macroSuccess w s.ret).getD s.ret
     if (expressionIndex w result).isNone && !deriveProducer w s then
       return .ok { errors := #[("P0272", f.line s.node)] }
@@ -11095,7 +11152,8 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1), why, false) }
     | some (.ok st) =>
       if let some h := st.hidden then hidden := hidden.push (keyOf w.files[s.file]! s.node, h)
-      let index := fun t => if expressionMacro then (expressionIndex w t).getD t else t
+      let fixed := fixedExpression w s
+      let index := fun t => if fixed then (expressionIndex w t).getD t else t
       let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ (index t).text)) ++
         st.locals.toArray.map (fun (d, l) =>
           (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ (index l.ty).text))

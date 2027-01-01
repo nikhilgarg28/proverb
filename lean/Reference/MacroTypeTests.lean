@@ -650,6 +650,13 @@ private def checkProofLocals (w : World) (sig : FnSig) : IO Unit := do
   let register := "derive Label using make;"
   let emit := "`impl Label for S {}`"
   producer register "S: Label" emit []
+  let generic := "#[attr(Lang { item: \"macros.generic\" })] pub struct Generic {}
+    pub fn parameters() -> Fragments<Generic>;"
+  producer register "S: Label"
+    "let gs = parameters(); `impl<$gs> Label for S {}`" []
+    "use std::macros::parameters;" (support := generic)
+  producer register "S: Label" "let gs = true; `impl<$gs> Label for S {}`" ["P0271"]
+    (support := generic)
   producer register "S: Label" emit [] (subject := "S: ?Discard")
   producer "" "S: Label" emit ["P0272"] (subject := "S: ?Discard + Copy")
   producer register "S: Label" emit []
