@@ -329,7 +329,14 @@ def glueStep (P : Program) (v : Stored) (rest : List Stored) : Action Control :=
       throw (.fault ⟨⟨(← get).nextBlock,[]⟩,.lostLinear i⟩)
     let some (f,[],[]) := Run.dropFnOf P (.named name [] [] []) | gap "destructor"
     emit (.drop i name v)
-    invoke P f [.node name none tag parts] none (.glue rest)
+    -- Compiler Core includes the two empty Needs and NeedsMut arguments.
+    -- Supply unit only for that exact signature. Lean lowering omits both.
+    let some sig := P.fns.lookup f | gap "destructor signature"
+    let extra ← match sig.params with
+      | [_] => pure []
+      | [_,(_, .shr, .tuple [] []),(_, .mut, .tuple [] [])] => pure [anonymous [], anonymous []]
+      | _ => gap "destructor context"
+    invoke P f (.node name none tag parts :: extra) none (.glue rest)
 
 def resultOf : Prim.Result → Action Stored
   | .int n => pure (.scalar (.int n))

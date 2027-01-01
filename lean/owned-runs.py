@@ -14,7 +14,7 @@ ROOT = HERE.parent
 WORK = HERE / ".lake" / "owned"
 
 
-def instrument(source, runs):
+def instrument(source, runs, compiler=False):
     # A different byte for every (guard type, number). Unrecognized values
     # print !, which can never equal a model observation.
     numbers = {}
@@ -37,9 +37,15 @@ def instrument(source, runs):
                 cleanup = f"match {name} {{ E::A(t) => {{ let L {{ n: _ }} = t; }} }}"
             else:
                 raise ValueError("unrecognized linear return")
+        if compiler:
+            calls.append(f"{{ {run.get('setup', '')}let {name} = {run['call']}; {cleanup} }}")
+            continue
         calls.append(f"""{{ let _ = putchar(60i32);
             {run.get("setup", "")}let {name} = {run['call']};
             let _ = putchar(62i32); {cleanup} }}""")
+
+    if compiler:
+        return source + "\npub fn exercise() {\n" + "\n".join(calls) + "\n}"
 
     def log(match):
         checks = "".join(
@@ -119,6 +125,40 @@ def prepare(cargo, lake, work, ci):
                        cwd=HERE, check=True)
 
 
+def compiler_runs(args, work, driver, rows):
+    # Compile the same samples, with original destructor bodies and no I/O.
+    subprocess.run([args.lake, "build", "Reference.Owned", "Proverb.CoreSpec.Export"], cwd=HERE, check=True)
+    files = []
+    names = {}
+    for i in range(0, len(rows), args.batch):
+        src = work / f"batch{i}.prvb"
+        code = []
+        for j, (name, caller) in enumerate(rows[i:i + args.batch]):
+            code.append(f"mod m{j} {{\n{caller}\n}}")
+            names[f"batch{i}::m{j}::exercise"] = name
+        src.write_text("\n".join(code))
+        path = src.with_suffix(".json")
+        with path.open("wb") as out:
+            result = subprocess.run(driver + ["elab", "--core", str(src)], stdout=out,
+                                    stderr=subprocess.PIPE, cwd=ROOT / "compiler", timeout=900)
+        if result.returncode:
+            (work / "elab.log").write_bytes(result.stderr)
+            raise RuntimeError(result.stderr.decode(errors="replace")[-1000:])
+        files.append(str(path))
+    manifest = work / "manifest.json"
+    manifest.write_text(json.dumps(files))
+    output = work / "compiler.json"
+    subprocess.run([args.lake, "env", "lean", "--run", "OwnedCompilerMain.lean", manifest, output],
+                   cwd=HERE, check=True)
+    results = json.loads(output.read_text())
+    if len(results) != len(rows) or {n for n, _ in results} != names.keys():
+        raise RuntimeError("compiler caller list does not match input")
+    print("compiler Core", Counter(status for _, status in results))
+    faults = [(names[n], status) for n, status in results if status.startswith("FAULT")]
+    if faults:
+        raise RuntimeError(faults[:10])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--batch", type=int, default=25)
@@ -127,10 +167,11 @@ def main():
     parser.add_argument("--cargo", default="cargo")
     parser.add_argument("--lake", default="lake")
     parser.add_argument("--reuse", action="store_true", help="reuse previous corpus outputs")
+    parser.add_argument("--compiler-core", action="store_true", help="execute compiler Core instead of C")
     parser.add_argument("--ci", action="store_true", help="require the fixed sample and directed cases")
     args = parser.parse_args()
     if args.ci:
-        if args.start or args.limit is not None or args.reuse:
+        if args.compiler_core or args.start or args.limit is not None or args.reuse:
             parser.error("--ci always regenerates and runs the entire sample")
         WORK.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=WORK) as tmp:
@@ -156,12 +197,18 @@ def compare(args, work):
                 raise RuntimeError(row)
             if "runs" in row:
                 root = ROOT if corpus == "fixtures" else HERE / "owned" if corpus == "directed" else work / "cases"
-                rows.append((row["name"], *instrument((root / row["name"]).read_text(), row["runs"])))
+                source = (root / row["name"]).read_text()
+                if args.compiler_core:
+                    rows.append((row["name"], instrument(source, row["runs"], True)))
+                else:
+                    rows.append((row["name"], *instrument(source, row["runs"])))
     if args.ci and len(rows) != len(CI_CASES) + len(CI_FIXTURES) + 3:
         raise RuntimeError("a required owned execution was rejected or hit a coverage gap")
     rows = rows[args.start:]
     if args.limit:
         rows = rows[:args.limit]
+    if args.compiler_core:
+        return compiler_runs(args, work, driver, rows)
     errors = 0
     for i in range(0, len(rows), args.batch):
         chunk = rows[i:i + args.batch]

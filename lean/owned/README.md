@@ -39,3 +39,13 @@ loaned slots alongside the result. Both interpreters use an explicit
 exchange for the imported u32 swap. C only compares destructor events.
 A loop that exhausts fuel on any input excludes the entire program from
 the C run, since executing that input could hang the comparison.
+
+Use --reuse --compiler-core after a full run to execute the compiler's
+own Core. The script submits the same sample callers to elab --core with
+their original empty destructors. OwnedCompilerMain runs each caller,
+including its final cleanup, with a shared fuel budget of 100,000 steps
+per program. It supplies the Core drop intrinsic and the two empty unit
+contexts of compiler drop methods. External library bodies are absent
+from the export and count as gaps if reached. The script checks caller
+coverage and fails on ownership faults. This measures execution coverage
+only. The return and destructor comparisons above remain separate.
