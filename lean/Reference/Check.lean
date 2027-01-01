@@ -140,8 +140,9 @@ structure BSt where
   /-- the places about to be changed, whose elements `IndexMut` finds -/
   changedPlaces : Std.HashSet Nat := {}
   /-- each step to the value that a value leads to (`ops.deref`), by the
-  expression that writes it or leaves it out: the types it goes from and to -/
-  steps : Std.HashMap Nat (Ty × Ty) := {}
+  expression that writes it or leaves it out: the type that each step there
+  goes from, in order, and the one that the last leads to -/
+  steps : Std.HashMap Nat (Array Ty × Ty) := {}
   /-- each `unfold!` of the body, by its call and the function it calls,
   for the access rules once the call's types are known
   (`logic.unfold.lookup`) -/
@@ -2311,7 +2312,7 @@ def byOwes (target : Nat) : B Nat := do
 
 /-- `ops.by.operands`: whether an operand has a name in logic. The place
 that a step yields has none (`ops.deref.index`). -/
-partial def byNamed (f : SFile) (steps : Std.HashMap Nat (Ty × Ty)) (n : Nat) : Bool :=
+partial def byNamed (f : SFile) (steps : Std.HashMap Nat (Array Ty × Ty)) (n : Nat) : Bool :=
   !steps.contains n &&
   match f.kind n with
   | "PathExpr" | "Lit" => true
@@ -2547,6 +2548,31 @@ inductive Lead where
   | undetermined
   /-- the type is not known here, or an error is reported -/
   | unknown
+
+/-- A step that a type has: the member of `Deref`, the trait at these types,
+and the type it leads to, as `Lead.to` has them. -/
+abbrev Leading := Nat × Array Ty × Option Ty
+
+/-- Why a way goes no further than its last type. -/
+inductive WayEnd where
+  /-- the type leads nowhere, or is not known here -/
+  | last
+  /-- which implementation the type has is not known yet -/
+  | undetermined
+  /-- its next type is one that was there before, or it has as many steps as
+  are allowed -/
+  | endless
+  deriving BEq
+
+/-- How many steps a dot or an index leaves out at most (`ops.deref.limit`). -/
+def maxSteps : Nat := 128
+
+/-- The types that a value leads to, one after the other, found as far as
+they were asked for, and the steps between them (`ops.deref.auto`). -/
+structure Way where
+  types : Array Ty
+  steps : Array Leading := #[]
+  stop : Option WayEnd := none
 
 /-- Where a step is recorded: at `x.*` itself, and at the dot or the bracket
 that leaves it out. -/
@@ -3020,7 +3046,7 @@ partial def exprInner (n : Nat) (exp : Option Ty) (res : Bool) : B Ty := do
       return from_
     match ← leadOf from_ with
     | .to member application target =>
-      let t ← stepTo n from_ member application target
+      let t ← stepTo n from_ #[(member, application, target)]
       expect n t exp
       return t
     | .none =>
@@ -4925,41 +4951,87 @@ partial def leadOf (t : Ty) (iface : String := "Deref") (name : String := "deref
       return value.subst ((Array.range inst.generics.size).map fun i => at_[i]?.getD .unknown)
     return .to m #[t] target
 
-/-- The step from a value of the type `from_`, which `n` writes or leaves
-out, by the member of `Deref` that `leadOf` found: the type of the place
-that it yields. -/
-partial def stepTo (n : Nat) (from_ : Ty) (member : Nat) (application : Array Ty) (target : Option Ty) : B Ty := do
-  let sig := (← read).w.fns[member]!
-  let vs ← genericArguments n sig none
-  for (v, t) in vs.toList.zip application.toList do
-    let _ ← unify v t
-  let t ← resolvedType (target.getD (sig.ret.subst vs))
-  modify fun st => { st with
-    requirements := st.requirements.push (n, sig, vs)
-    steps := st.steps.insert n (from_, t)
-    calls := (n, sig) :: st.calls }
+/-- The steps from a value of the type `from_`, which `n` writes or leaves
+out, by the members of `Deref` that `leadOf` found: the type of the place
+that the last one yields. -/
+partial def stepTo (n : Nat) (from_ : Ty) (leadings : Array Leading) : B Ty := do
+  let mut froms := #[]
+  let mut t := from_
+  for (member, application, target) in leadings do
+    let sig := (← read).w.fns[member]!
+    let vs ← genericArguments n sig none
+    for (v, a) in vs.toList.zip application.toList do
+      let _ ← unify v a
+    froms := froms.push t
+    t ← resolvedType (target.getD (sig.ret.subst vs))
+    modify fun st => { st with
+      requirements := st.requirements.push (n, sig, vs)
+      calls := (n, sig) :: st.calls }
+  let made := (froms, t)
+  modify fun st => { st with steps := st.steps.insert n made }
   let site := stepSite (← file) n
   if site != n then record site t
   return t
 
-/-- Whether a place is changed through the step `n`, which then takes
-`DerefMut` (`ops.deref`). -/
+/-- Whether a place is changed through the steps at `n`, each of which then
+takes `DerefMut` (`ops.deref`). -/
 partial def stepChanges (n : Nat) : B Bool := do
-  let some (from_, _) := (← get).steps[n]? | return true
-  match ← leadOf from_ "DerefMut" "deref_mut" with
-  | .to member application _ =>
+  let some (froms, _) := (← get).steps[n]? | return true
+  for from_ in froms.reverse do
+    match ← leadOf from_ "DerefMut" "deref_mut" with
+    | .to member application _ =>
+      let sig := (← read).w.fns[member]!
+      let vs ← genericArguments n sig none
+      for (v, t) in vs.toList.zip application.toList do
+        let _ ← unify v t
+      modify fun st => { st with requirements := st.requirements.push (n, sig, vs) }
+    | .none =>
+      let f ← file
+      let code := if from_ matches .static _ then "P0228" else "P0225"
+      report code ((((f.child n "DotStar").orElse fun _ => f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
+      return false
+    | _ => pure ()
+  return true
+
+/-- The way one type further, or with its end set. -/
+partial def further (way : Way) : B Way := do
+  if way.stop.isSome then return way
+  match ← leadOf way.types.back! with
+  | .to member application target =>
     let sig := (← read).w.fns[member]!
-    let vs ← genericArguments n sig none
-    for (v, t) in vs.toList.zip application.toList do
-      let _ ← unify v t
-    modify fun st => { st with requirements := st.requirements.push (n, sig, vs) }
+    let to ← zonk (← resolvedType (target.getD (sig.ret.subst application)))
+    if way.types.contains to || way.steps.size == maxSteps then
+      return { way with stop := some .endless }
+    return { way with
+      types := way.types.push to
+      steps := way.steps.push (member, application, some to) }
+  | .undetermined => return { way with stop := some .undetermined }
+  | .none | .unknown => return { way with stop := some .last }
+
+/-- The way up to the first type that `fits`, and whether there is one. -/
+partial def wayTo (way : Way) (fits : Ty → B Bool) : B (Way × Bool) := do
+  if ← fits way.types.back! then return (way, true)
+  let next ← further way
+  if next.stop.isSome then return (next, false)
+  wayTo next fits
+
+/-- Makes the steps of a way up to its type `at_`, which is returned. -/
+partial def goTo (n : Nat) (way : Way) (at_ : Nat) : B Ty := do
+  if at_ == 0 then return way.types[0]!
+  stepTo n way.types[0]! (way.steps.extract 0 at_)
+
+/-- Reports a way with no end, on which nothing was found, or a first type
+that has to be known. True if it is so. -/
+partial def noEnd (n base : Nat) (way : Way) : B Bool := do
+  match way.stop with
+  | some .undetermined =>
+    if !way.steps.isEmpty then return false
+    report "P0334" base
     return true
-  | .none =>
-    let f ← file
-    let code := if from_ matches .static _ then "P0228" else "P0225"
-    report code ((((f.child n "DotStar").orElse fun _ => f.child n "Star").orElse fun _ => f.child n "Dot").getD n)
-    return false
-  | _ => return true
+  | some .endless =>
+    report "P0225" (((← file).child n "Ident").getD n)
+    return true
+  | _ => return false
 
 /-- Whether brackets index a type itself, by some type of index. -/
 partial def isIndexed (t : Ty) (range : Bool) : B Bool := do
@@ -4971,28 +5043,16 @@ partial def isIndexed (t : Ty) (range : Bool) : B Bool := do
     return !range && (← boundMembers t "index").any fun (_, b) => isOpsTrait w b.key "Index"
   | _ => return true
 
-/-- What `x[i]` indexes (`ops.deref.index`): `x` of the type `base` if that
-is an array or a slice, or has an `Index`; else what it leads to, one step
-and no more. A range is a part of an array or a slice only. None if an error
-is reported. -/
+/-- What `x[i]` indexes (`ops.deref.auto`): the first type with brackets of
+its own, from the type `base` of `x` on. A range is a part of an array or a
+slice only. None if an error is reported. -/
 partial def indexedType (n : Nat) (base : Ty) (range : Bool) : B (Option Ty) := do
   if (← get).logic then return some base
   let base ← zonk (← resolvedType base)
-  if ← isIndexed base range then return some base
-  match ← leadOf base with
-  | .to member application target =>
-    let to ← zonk (← stepTo n base member application target)
-    if !(← isIndexed to range) then
-      if let some next ← leadsTo to then
-        if ← isIndexed next range then
-          report "P0225" n
-          let _ ← expr ((← file).nodes n)[1]! none
-          return none
-    return some to
-  | .undetermined =>
-    report "P0334" ((← file).nodes n)[0]!
-    return none
-  | _ => return some base
+  let (way, found) ← wayTo { types := #[base] } (isIndexed · range)
+  if !found then
+    if ← noEnd n ((← file).nodes n)[0]! way then return none
+  return some (← goTo n way (way.types.size - 1))
 
 /-- Whether a type has a field of this name, visible here or not. A type
 that is not known yet may have one. -/
@@ -5066,9 +5126,8 @@ partial def hasMethod (at_ : Nat) (t : Ty) (name : String) (holds := true) : B B
 
 /-- The type that `t` leads to, without the step (`ops.deref`). -/
 partial def leadsTo (t : Ty) : B (Option Ty) := do
-  let .to member application target ← leadOf t | return none
-  let sig := (← read).w.fns[member]!
-  return some (← zonk (← resolvedType (target.getD (sig.ret.subst application))))
+  let way ← further { types := #[t] }
+  return way.types[1]?
 
 /-- The method `name` of `target` that a receiver written
 `self: Ref<k, Self>` makes a method of `Ref` (`ops.deref.dot`), for a
@@ -6489,9 +6548,10 @@ partial def modelOperandOf (recv : Nat) : B (Option Ty) := do
   | some (at_, t) => return if at_ == recv then some t else none
   | none => return none
 
-/-- `x.m(..)` (`ops.deref.dot`): the method of the type of `x`, else a
-method whose receiver is written with that type, else the method of what `x`
-leads to. -/
+/-- `x.m(..)` (`ops.deref.auto`): the first type that has the method, from
+that of `x` on. A type has those whose receiver is written with it too, of a
+type further on. Where none has one, the first with a method whose bounds do
+not hold is the one meant, and its call says which. -/
 partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
   let f ← file
   let recv := (f.nodes n)[0]!
@@ -6512,23 +6572,30 @@ partial def methodCall (n : Nat) (exp : Option Ty) : B Ty := do
           let own := w.methods.getD key #[] ++ w.ifaceMethods.getD key #[]
           if own.any (fun i => w.fns[i]!.name == name) then rt := view
   if (← get).logic || (← hasMethod n rt name) then return ← methodOn n recv rt name exp
-  match ← leadOf rt with
-  | .to member application target =>
-    if let some led := ← leadsTo rt then
-      if let some choice := ← writtenMethod n rt led name then
-        return ← selectedCall n recv rt led choice exp
-      -- else a method of the type of `x` whose bounds do not hold is the one
-      -- meant, and its call says so
-      if led matches .adt .. | .param _ | .assoc .. then
-        if !(← hasMethod n led name) && (← hasMethod n rt name (holds := false)) then
-          return ← methodOn n recv rt name exp
-    let t ← stepTo n rt member application target
-    methodOn n recv t name exp
-  | .undetermined =>
-    report "P0334" recv
+  let mut way ← further { types := #[rt] }
+  let mut i := 0
+  while i < way.types.size do
+    let here := way.types[i]!
+    -- any other type has what it has: no step leaves it
+    let leaves := here matches .adt .. | .param _ | .assoc .. | .static _ | .var _
+    if !leaves || (← hasMethod n here name) then
+      return ← methodOn n recv (← goTo n way i) name exp
+    let mut j := i + 1
+    repeat
+      if j == way.types.size then way ← further way
+      if j ≥ way.types.size then break
+      if let some choice := ← writtenMethod n here way.types[j]! name then
+        let receiver ← goTo n way i
+        return ← selectedCall n recv receiver way.types[j]! choice exp
+      j := j + 1
+    i := i + 1
+  for k in [:way.types.size] do
+    if ← hasMethod n way.types[k]! name (holds := false) then
+      return ← methodOn n recv (← goTo n way k) name exp
+  if ← noEnd n recv way then
     unknownArgs n
     return .error
-  | _ => methodOn n recv rt name exp
+  methodOn n recv (← goTo n way (way.types.size - 1)) name exp
 
 /-- Whether `t` declares a logic method `name` whose receiver takes a plain
 name: `self` or `self: ModelOf<Self>`. -/
@@ -6760,19 +6827,21 @@ partial def fieldOf (n : Nat) : B Ty := do
   let some tok := (f.children n).find? (fun c => f.kind c == "Ident" || f.kind c == "Int") | return .error
   let name := f.text tok
   let rt ← zonk rt
-  -- the type's own field, else that of what it leads to (`ops.deref.dot`)
+  -- the first type that has the field, from that of `x` on. Where none has
+  -- one that is visible here, the first with one that is not is the one
+  -- meant (`ops.deref.auto`)
   if !(← get).logic && !(← hasField rt name) then
-    match ← leadOf rt with
-    | .to member application target =>
-      -- one that is not visible here is the one meant, where the target has none
-      let w := (← read).w
-      let led := (← leadsTo rt).getD .error
-      if !(namesField w rt name && !namesField w led name) then
-        return ← fieldAt (← stepTo n rt member application target) name tok
-    | .undetermined =>
-      report "P0334" recv
-      return .error
-    | _ => pure ()
+    let (way, found) ← wayTo { types := #[rt] } (hasField · name)
+    let w := (← read).w
+    let last := way.types.size - 1
+    let named := way.types.findIdx? (namesField w · name)
+    if found && namesField w way.types[last]! name then
+      return ← fieldAt (← goTo n way last) name tok
+    if let some hidden := named then
+      return ← fieldAt (← goTo n way hidden) name tok
+    if !found then
+      if ← noEnd n recv way then return .error
+    return ← fieldAt (← goTo n way last) name tok
   fieldAt rt name tok
 
 /-- The field `name`, written at `tok`, of a type. -/

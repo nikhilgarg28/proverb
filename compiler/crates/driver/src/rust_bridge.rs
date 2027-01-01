@@ -210,7 +210,7 @@ impl Bridge {
         let asks = proverb_package::sha256(self.asked(used).as_bytes());
         write!(
             text,
-            "pub extern crate std as rust_std;\n// {asks} {}\n",
+            "pub extern crate std as rust_std;\npub fn from_value<P, T: Into<P>>(value: T) -> P {{ value.into() }}\n// {asks} {}\n",
             stamp(&program()?)
         )
         .unwrap();

@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant refused if its function doesn't end?",
+  "spec": [
+    "const.fn.bounds"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn odd() -> u32 {\n    let mut i = 0u32;\n    while i != 5 { i = i.wrapping_add(2); }\n    i\n}\nconst N: u32 = odd();\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "steps"
+  }
+}
