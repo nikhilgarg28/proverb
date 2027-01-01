@@ -2621,7 +2621,7 @@ fn edit<a: Loc>(p: Ptr<u32>, g: &mut Grant<u32, a, FULL>)
     needs(@(p.loc() === a), @(matches!(snap!(g).slot(), Slot::Init(_))))
 {
     let mut e = g.get_mut(p);
-    e = 42u32;
+    *e = 42u32;
 }
 fn main() {}
 "#;

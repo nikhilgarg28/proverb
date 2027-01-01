@@ -425,7 +425,7 @@ fn main() {}
 fn repeating_a_value_zero_times_still_evaluates_it_once() {
     runs::runs(
         "fn bump(n: &mut u32) -> u8 {
-             if n == 0 { n = 1; } else { n = 2; }
+             if *n == 0 { *n = 1; } else { *n = 2; }
              7
          }
          fn repeat<const N: usize>(x: u8) -> [u8; N] { [x; N] }

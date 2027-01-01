@@ -11,7 +11,7 @@ const PAIR: &str = "
 struct Pair { a: u32, b: u32 }
 
 fn left(p: &Pair) -> &u32 {
-    p.a
+    &p.a
 }
 
 fn take(_x: &u32) -> u32 { 0 }

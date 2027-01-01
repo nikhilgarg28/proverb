@@ -522,7 +522,7 @@ union Slot<T> { Empty, Full(T) }
 fn take_full(s: &mut Slot<u32>) -> u32
     needs(@(match s { Slot::Full(_) => false, Slot::Empty => true }))
 {
-    match replace(&mut s, Slot::Empty) {
+    match replace(s, Slot::Empty) {
         Slot::Full(x) => x,
         Slot::Empty => unreachable(_),
     }

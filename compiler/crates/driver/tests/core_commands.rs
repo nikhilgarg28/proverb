@@ -306,7 +306,7 @@ fn a_using_head_is_held_whole_before_it_is_entered() {
         "fn main() -> u32 {
             let mut a = 1u32;
             let b = 7u32;
-            using (a.lend_mut(), b.lend()) as (mut x, y) { x.deref_mut() = y.get(); }
+            using (*a.lend_mut(), *b.lend()) as (mut x, y) { *x.deref_mut() = y.get(); }
             a
         }",
     );

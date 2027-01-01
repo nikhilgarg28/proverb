@@ -160,8 +160,8 @@ fn selection_parts_the_slice_around_one_rank() -> TestResult {
                 {
                     let s = &mut natural[..n];
                     let _in: @(i < s.len()) = _;
-                    let (left, pivot, right) = &mut s.select_nth_unstable(i);
-                    ok = ok && pivot == up[i] && left.len() == i;
+                    let (left, pivot, right) = s.select_nth_unstable(i);
+                    ok = ok && *pivot == up[i] && left.len() == i;
                     left.sort_unstable();
                     right.sort_unstable();
                 }
@@ -171,10 +171,10 @@ fn selection_parts_the_slice_around_one_rank() -> TestResult {
                 {
                     let s = &mut down[..n];
                     let _in: @(i < s.len()) = _;
-                    let (left, pivot, right) = &mut s.select_nth_unstable_by(i, Falling {});
-                    ok = ok && pivot == up[n - 1 - i];
+                    let (left, pivot, right) = s.select_nth_unstable_by(i, Falling {});
+                    ok = ok && *pivot == up[n - 1 - i];
                     left.fill(101);
-                    pivot = 102;
+                    *pivot = 102;
                     right.fill(103);
                 }
                 for j in 0usize..5 {
@@ -193,8 +193,8 @@ fn selection_parts_the_slice_around_one_rank() -> TestResult {
                 {
                     let s = &mut digit[..n];
                     let _in: @(i < s.len()) = _;
-                    let (_left, pivot, _right) = &mut s.select_nth_unstable_by_key(i, Tens {});
-                    ok = ok && pivot / 10 == up[i] / 10;
+                    let (_left, pivot, _right) = s.select_nth_unstable_by_key(i, Tens {});
+                    ok = ok && *pivot / 10 == up[i] / 10;
                 }
                 digit[..n].sort_unstable();
                 ok = ok && sorts(&a, n, Order::Up, &digit);

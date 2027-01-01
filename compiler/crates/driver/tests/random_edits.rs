@@ -1040,14 +1040,14 @@ static mut MISSES: u32 = 20;
 pub fn hit() -> u32 needs(&Globals, &Abort) {
     let Some(mut cell) = HITS.acquire() else { abort() };
     let n = cell.get().wrapping_add(1);
-    cell.get_mut() = n;
+    *cell.get_mut() = n;
     HITS.release(cell);
     n
 }
 pub fn miss() -> u32 needs(&Globals, &Abort) {
     let Some(mut cell) = MISSES.acquire() else { abort() };
     let n = cell.get().wrapping_add(1);
-    cell.get_mut() = n;
+    *cell.get_mut() = n;
     MISSES.release(cell);
     n
 }
@@ -1071,7 +1071,7 @@ use crate::lead::{Hold, Lead, LeadMut};
 use crate::values::{LIMITS, PAIR, Page};
 pub fn stored() -> u32 {
     let mut h = Hold { id: 3, value: 1u32 };
-    h.lead_mut() = 9;
+    *h.lead_mut() = 9;
     h.value
 }
 pub fn sum() -> u32 {

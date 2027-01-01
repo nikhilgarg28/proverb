@@ -20,7 +20,7 @@ impl Deref for Shared {
     fn deref(&self) -> (r: &Point)
         needs(&Self::Needs)
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
-    { self.at }
+    { &self.at }
 }
 
 fn takes(p: &Point) -> u32 { p.x }
@@ -56,7 +56,7 @@ fn by_index(b: &Box<Box<[u32; 2], Malloc>, Malloc>, p: &Box<Point, Malloc>) -> u
     one
 }
 // `get` is the handle's own and needs `Point: Copy`; `Point` has no `get`.
-fn not_copied(p: Point) -> Point { using p.lend() as r { r.get() } }
+fn not_copied(p: Point) -> Point { using *p.lend() as r { r.get() } }
 fn mistyped(b: &mut Box<u32, Malloc>) -> bool {
     b.* = true;
     b.* += 1u8;

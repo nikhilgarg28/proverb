@@ -25,8 +25,8 @@ pub fn given(j: &mut Journal) -> Merged<Journal, Cache> { given(&mut j) }
 pub fn argument<S: Source>(s: &S, p: &Pair<S::NeedsMut>) {}
 
 fn generic<N: ?Discard>(n: &mut N) {}
-pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(&mut m); }
-pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(&mut n); }
+pub fn inferred(m: &mut Merged<Journal, Cache>) { generic(m); }
+pub fn written<S: Source>(n: &mut S::NeedsMut) { generic<S::NeedsMut>(n); }
 
 // a type that is known has values, whatever the member is called
 pub struct Known {}

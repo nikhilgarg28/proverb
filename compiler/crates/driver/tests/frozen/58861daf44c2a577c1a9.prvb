@@ -1,6 +1,6 @@
 #[derive(!Discard)]
 enum Ticket { Seat(u32), Row(u32) }
-fn redeem(t: Ticket) -> u32 { match t { Ticket::Seat(n) => n, Ticket::Row(n) => n } }
+fn redeem(t: Ticket) -> u32 { match t { Ticket::Seat(n) => *n, Ticket::Row(n) => *n } }
 fn collect(t: Ticket, go: bool) -> u32 {
     match t {
         h: Ticket::Seat(n) if go => {

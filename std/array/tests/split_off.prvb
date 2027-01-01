@@ -18,7 +18,7 @@ fn holds<k: Lifetime>(part: Option<Ref<k, [u32]>>, present: bool, want: &[u32]) 
     match part {
         None => !present,
         Some(x) => {
-            let s = &x.deref();
+            let s = &*x.deref();
             if !present || s.len() != want.len() {
                 return false;
             }
@@ -54,7 +54,7 @@ fn taken_apart(n: usize, mid: usize, prefix: bool) -> bool needs(@(n <= 4)) {
     let one = lo.wrapping_add(1) == hi;
     {
         let s = &start[..n];
-        using s.lend() as r {
+        using *s.lend() as r {
             let mut slot = Some(r);
             let part = split_off(&mut slot, mid, prefix);
             let first = split_off_first(&mut slot);
@@ -90,20 +90,20 @@ fn taken_apart(n: usize, mid: usize, prefix: bool) -> bool needs(@(n <= 4)) {
     let mut a = start;
     {
         let s = &mut a[..n];
-        using s.lend_mut() as r {
+        using *s.lend_mut() as r {
             let mut slot = Some(r);
             let part = split_off_mut(&mut slot, mid, prefix);
             let first = split_off_first_mut(&mut slot);
             let last = split_off_last_mut(&mut slot);
             match last {
                 Some(mut x) => {
-                    x.deref_mut() = 8;
+                    *x.deref_mut() = 8;
                 },
                 None => {},
             }
             match first {
                 Some(mut x) => {
-                    x.deref_mut() = 7;
+                    *x.deref_mut() = 7;
                 },
                 None => {},
             }

@@ -256,7 +256,7 @@ pub extern fn lower_by_four(items: &mut [i16], count: &mut u32) {
         items[i] = items[i].wrapping_sub(4);
         i += 1;
     }
-    count = 7;
+    *count = 7;
 }
 pub extern fn last_y(all: &[Point]) -> u8 {
     if all.len() == 0 { return 255; }
@@ -404,10 +404,10 @@ pub extern fn least(o: Order, a: u32, b: u32, c: u32) -> u32 {
 }
 pub extern fn lend(n: &mut u32, f: extern fn(&mut u32, &u32, i8) -> i16) -> i16 {
     let more = 5u32;
-    f(&mut n, &more, -3)
+    f(&mut *n, &more, -3)
 }
 pub extern fn texts(all: &[u16], name: &str, f: extern fn(&[u16], &str) -> usize) -> usize {
-    f(&all, &name)
+    f(&*all, &*name)
 }
 pub extern fn values(s: Small, l: Large, f: extern fn(u8, Small, Large, char) -> Large) -> Large {
     f(200, s, l, 'x')
@@ -420,10 +420,10 @@ pub extern fn own(x: u32) -> u32 { run(on_empty, x) }
 fn times<C>(ctx: &mut C, n: u32, f: extern fn(&mut C, u32) -> u32) -> u32 {
     let mut i = 0u32;
     let mut last = 0u32;
-    while i < n { last = f(&mut ctx, i); i = i.wrapping_add(1); }
+    while i < n { last = f(&mut *ctx, i); i = i.wrapping_add(1); }
     last
 }
-pub extern fn count(n: &mut u32, f: extern fn(&mut u32, u32) -> u32) -> u32 { times(&mut n, 3, f) }
+pub extern fn count(n: &mut u32, f: extern fn(&mut u32, u32) -> u32) -> u32 { times(n, 3, f) }
 "#;
 
 #[test]
@@ -541,11 +541,11 @@ pub struct Inner { depth: u16 }
 pub struct Nothing { }
 pub enum State { Idle, Busy(u32) }
 
-pub extern fn first_of(t: &Table) -> &u32 { t.first }
-pub extern fn uses_of(t: &mut Table) -> &mut u32 { t.uses }
-pub extern fn at_of(t: &Table) -> &Point { t.at }
-pub extern fn inner_of(t: &Table) -> &Inner { t.inner }
-pub extern fn inner_to_change(t: &mut Table) -> &mut Inner { t.inner }
+pub extern fn first_of(t: &Table) -> &u32 { &t.first }
+pub extern fn uses_of(t: &mut Table) -> &mut u32 { &mut t.uses }
+pub extern fn at_of(t: &Table) -> &Point { &t.at }
+pub extern fn inner_of(t: &Table) -> &Inner { &t.inner }
+pub extern fn inner_to_change(t: &mut Table) -> &mut Inner { &mut t.inner }
 pub extern fn depth_of(i: &Inner) -> u16 { i.depth }
 pub extern fn deepen(i: &mut Inner) { i.depth = 9; }
 pub extern fn all_of(data: &[u8]) -> &[u8] { data }
@@ -556,8 +556,8 @@ pub extern fn name_of(name: &str) -> &str { name }
 pub extern fn is_busy(s: &State) -> bool { match s { State::Idle => false, State::Busy(_) => true } }
 // an object without bytes is still an address to C
 pub extern fn after_nothing(n: &Nothing, x: u32) -> u32 { x }
-pub extern fn same_as_first(t: &Table) -> (out: &u32) gives(@(out === t.first)) { t.first }
-pub extern fn read_through(t: &Table) -> u32 { first_of(&t) }
+pub extern fn same_as_first(t: &Table) -> (out: &u32) gives(@(out === t.first)) { &t.first }
+pub extern fn read_through(t: &Table) -> u32 { *first_of(&t) }
 "#;
 
 #[test]

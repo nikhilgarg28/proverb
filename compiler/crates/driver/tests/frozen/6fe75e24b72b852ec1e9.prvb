@@ -3,8 +3,8 @@ logic fn key(n: Nat) -> Nat { n }
 fn write(n: &mut u32) -> (old: u32)
     gives(@(key(final(n)) === key(42)), @(key(old) === key(n))) {
     let old = n;
-    n = 42;
-    old
+    *n = 42;
+    *old
 }
 
 fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
@@ -12,11 +12,11 @@ fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
     gives(@(key(final(n)) === key(42)), @(key(r) === key(n))) {
     let old = n;
     loop {
-        if repeat { n = 8; repeat = false; continue; }
-        n = 42;
+        if repeat { *n = 8; repeat = false; continue; }
+        *n = 42;
         break;
     }
-    old
+    *old
 }
 
 fn main() -> u32 {

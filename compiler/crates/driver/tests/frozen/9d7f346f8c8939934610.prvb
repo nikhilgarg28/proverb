@@ -7,9 +7,9 @@ fn put<T>(p: &mut Slot<T>, next: T) -> (out: &mut T)
 fn main() -> u32 {
     let mut p: Slot<u32> = Slot::Empty;
     {
-        let v = &mut put(&mut p, 7u32);
+        let v = &mut *put(&mut p, 7u32);
         prove(v === 7);
-        v = 42u32;
+        *v = 42u32;
     }
     match { p } { Slot::Full(x) => x, Slot::Empty => 0 }
 }

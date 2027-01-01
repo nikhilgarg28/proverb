@@ -4,8 +4,8 @@ fn store(x: u32) -> Result<(), u32> {
 }
 
 fn next(x: &mut u32) -> u32 {
-    x = x + 1;
-    x
+    *x = *x + 1;
+    *x
 }
 
 fn all(x: &mut u32) -> Result<(), u32> needs(&Abort) {
@@ -13,9 +13,9 @@ fn all(x: &mut u32) -> Result<(), u32> needs(&Abort) {
     store(1)?;
     store(2).or_abort();
     let _ = store(41);
-    next(&mut x);
-    let _ = next(&mut x);
-    if x > 3 { next(&mut x) } else { 0 };
+    next(x);
+    let _ = next(x);
+    if *x > 3 { next(x) } else { 0 };
     Ok(())
 }
 

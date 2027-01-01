@@ -1,7 +1,7 @@
 // `(&mut a, &mut b)` where one place of tuple type is taken.
 fn set(p: &mut (u32, u32)) { p.0 = 1u32; }
 fn read(p: &(u32, bool)) -> u32 { p.0 }
-fn one(p: &mut u32) { p = 1u32; }
+fn one(p: &mut u32) { *p = 1u32; }
 
 fn main() {
     let mut a = 0u32;

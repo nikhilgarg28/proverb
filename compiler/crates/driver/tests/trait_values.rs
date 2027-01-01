@@ -125,7 +125,7 @@ fn a_returned_payload_borrow_requires_a_borrowed_owner() {
     let src = include_str!("../../testkit/tests/source-runs/any-payload.prvb");
     w.write(
         "main.prvb",
-        format!("{src}\nfn owned(m: Message) -> &u32 {{ let Any::<F>(p) = &m; p.1 }}"),
+        format!("{src}\nfn owned(m: Message) -> &u32 {{ let Any::<F>(p) = &m; &p.1 }}"),
     );
     let out = check_opaque(&w);
     let err = String::from_utf8_lossy(&out.stderr);
@@ -144,7 +144,7 @@ fn hidden_calls_require_a_compatible_abi() {
     for source in [
         "
 trait Show { fn show(&self) -> u32; }
-impl Show for u32 { fn show(&self) -> u32 { self } }
+impl Show for u32 { fn show(&self) -> u32 { *self } }
 type Factory = Any<|S: Show| -> fn() -> S>;
 fn make() -> u32 { 42 }
 fn call(m: Factory) -> u32 { let Any(f) = m; f().show() }
@@ -192,7 +192,7 @@ struct Num { n: u32 }
 struct Linear { n: u32 }
 impl Show for Num { fn show(&self) -> u32 { self.n } }
 impl Show for Linear { fn show(&self) -> u32 { self.n } }
-impl Show for u32 { fn show(&self) -> u32 { self } }
+impl Show for u32 { fn show(&self) -> u32 { *self } }
 struct W<T> { v: T, n: u32 }
 fn eat<T>(_v: T) {}
 fn end<T: ?Discard>(_v: T) { loop {} }
@@ -331,7 +331,7 @@ fn a_local_opaque_result_does_not_promote_its_witness_to_send() {
             format!(
                 "
 trait Show: ?Send {{ fn show(&self) -> u32; }}
-impl Show for u32 {{ fn show(&self) -> u32 {{ self }} }}
+impl Show for u32 {{ fn show(&self) -> u32 {{ *self }} }}
 fn hidden() -> Some<|S: Show{mark}| -> S> {{ 42u32 }}
 fn send<T>(_x: T) {{}}
 fn main() {{ send(hidden()); }}
@@ -392,7 +392,7 @@ fn linear_some_is_consumed_field_by_field_on_every_path() {
     let w = Workspace::new();
     let prelude = "
 trait Show { fn show(&self) -> u32; fn end(self); }
-impl Show for u32 { fn show(&self) -> u32 { self } fn end(self) {} }
+impl Show for u32 { fn show(&self) -> u32 { *self } fn end(self) {} }
 struct L<T: ?Discard> { v: T, n: u32 }
 fn nd() -> Some<|S: Show + ?Discard| -> S> { 1u32 }
 fn stop<T: Show + ?Discard>(t: T) { t.end() }
@@ -637,7 +637,7 @@ fn associated_copy_requires_a_public_promise() {
             format!(
                 "
 trait Peek {{ fn tag(&self) -> u32; }}
-impl Peek for u32 {{ fn tag(&self) -> u32 {{ self }} }}
+impl Peek for u32 {{ fn tag(&self) -> u32 {{ *self }} }}
 trait Mk {{ type Out: {bound}; fn mk(self) -> Self::Out; }}
 impl Mk for u32 {{ type Out = u32; fn mk(self) -> u32 {{ self }} }}
 fn h0() -> Some<|S: Mk| -> S> {{ 3u32 }}
@@ -892,7 +892,7 @@ fn opaque_results_in_allocating_containers() {
             "main.prvb",
             r#"
 trait Show { fn show(&self) -> u32; fn end(self); }
-impl Show for u32 { fn show(&self) -> u32 { self } fn end(self) {} }
+impl Show for u32 { fn show(&self) -> u32 { *self } fn end(self) {} }
 fn one() -> Some<|S: Show| -> S> { 1u32 }
 fn eat<T: Show>(b: Box<T, Malloc>) needs(&Heap, &Abort) { b.into_inner().end() }
 fn boxed<T: ?Discard>(b: Box<T, Malloc>) -> Box<T, Malloc> { b }
@@ -988,7 +988,7 @@ impl<T:Copy> Tr for Option<T> {
     fn or(self, o:Option<Self>) -> (r:Self) gives(@(r === match o {Some(x)=>x,None=>self}))
     { match o {Some(x)=>x,None=>self} }
     fn with<U:Copy>(self, u:U) -> (r:(Option<Self>,U)) gives(@(r === (None,u))) { (None,u) }
-    fn put(&mut self, v:Self) gives(@(final!(self) === v)) { self=v; }
+    fn put(&mut self, v:Self) gives(@(final!(self) === v)) { *self=v; }
 }
 fn none<T:Copy>(_o:Option<T>, _h:@(_o === None)) {}
 fn isnt<T:Copy>(_k:K<T>, _h:@(!(_k === K::B))) {}
@@ -996,7 +996,7 @@ fn either<T:Copy>(_o:Option<T>, _y:T, _h:@(_o === None || _o === Some(_y))) {}
 fn second<T:Copy>(_p:[Option<T>;2], _h:@(_p[1] === None)) {}
 fn good<T:Tr>(_a:&T, _n:u32, _h:@(T::good(_n))) {}
 fn place<T:Copy>(_p:&mut Option<T>, _h:@(_p === None)) {}
-fn setp<T:Copy>(p:&mut T, v:T) gives(@(final!(p) === v)) { p=v; }
+fn setp<T:Copy>(p:&mut T, v:T) gives(@(final!(p) === v)) { *p=v; }
 fn main() {}
 ";
     let methods = |ty: &str, three: &str| {
@@ -1126,11 +1126,11 @@ impl<k: Lifetime> Tag for Ref<k, Table> { fn tag(&self) -> u32 { 7u32 } }
 fn hide<T: Tag>(t: T) -> Some<|S: Tag| -> S> { t }
 fn main() {
     let t = Table { a: 5u32, b: 42u32 };
-    using t.lend() as r { let h = hide(r); };
-    using t.lend() as r {
+    using *t.lend() as r { let h = hide(r); };
+    using *t.lend() as r {
         let h = if true { hide(r) } else { hide(r) };
         let other = Table { a: 1u32, b: 2u32 };
-        using other.lend() as r2 { let g = hide(r2); let _x = g.tag(); };
+        using *other.lend() as r2 { let g = hide(r2); let _x = g.tag(); };
         let _n = h.tag();
     };
 }
@@ -1155,7 +1155,7 @@ logic fn id<T:Logical + Copy>(x:T) -> T { x }
 fn echo<T:Copy>(x:T) -> (r:T) gives(@(id(r) === id(x))) { x }
 fn mkm<A:Copy>(x:A) -> (r:M<A>) gives(@(r.v === x)) { M {v:x,n:1} }
 fn sw<A:Copy,B:Copy>(x:A,y:B) -> (r:(B,A)) gives(@(r.0 === y), @(r.1 === x)) { (y,x) }
-fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { p=v; }
+fn setp<T:Copy>(p:&mut T,v:T) gives(@(final!(p) === v)) { *p=v; }
 #[derive(Copy)]
 enum K<T> { A(T), B }
 fn either<T:Copy>(x:T)->(r:Option<T>) gives(@(r===None || r===Some(x))) {Some(x)}
@@ -1163,7 +1163,7 @@ fn readp<T:Copy>(p:&(T,u32))->(r:T) gives(@(r===p.0)){p.0}
 fn unchanged<T:Copy>(p:&mut M<T>) gives(@(final!(p)===p)){}
 fn first<T:Copy>(p:&[T;2])->(r:Option<T>) gives(@(r===Some(p[0]))){Some(p[0])}
 fn none<T:Copy>(_x:T)->(r:Option<T>) gives(@(r===None)){None}
-fn clr<T:Copy>(p:&mut Option<T>) gives(@(final!(p)===None)){p=None;}
+fn clr<T:Copy>(p:&mut Option<T>) gives(@(final!(p)===None)){*p=None;}
 fn setmv<T:Copy>(p:&mut M<T>,v:T) gives(@(final!(p).v===v)){p.v=v;}
 fn rmv<T:Copy>(p:M<T>)->(r:T) gives(@(r===p.v)){p.v}
 fn readmv<T:Copy>(p:&M<T>)->(r:T) gives(@(r===p.v)){p.v}

@@ -371,7 +371,7 @@ fn step<i: CellId>(c: &Counted, plain: &[u32; 9], right: &mut Right<i, u32>) -> 
     needs(@(snap!(c).hits.id() === i))
 {
     let was = c.hits.get(&right).wrapping_add(plain[0]);
-    c.hits.get_mut(&mut right) = was;
+    *c.hits.get_mut(right) = was;
     c.rest[0].wrapping_add(was)
 }
 pub fn kernel(n: u32) -> u32 {

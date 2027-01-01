@@ -52,7 +52,7 @@ fn an_implementation_keeps_the_promises_of_its_trait() {
 fn a_call_may_name_the_key_of_its_block() {
     accepted(&with(
         KEYS,
-        "fn f(l: &Lock) -> u32 { using<t> l as x { read<t>(&x) } }",
+        "fn f(l: &Lock) -> u32 { using<t> *l as x { read<t>(&x) } }",
     ));
     accepted(
         "use std::lifetime::{Alive, Lend, Lifetime, Ref};
@@ -88,7 +88,7 @@ fn a_block_keeps_its_key_and_its_permission() {
     for (item, code) in [
         (
             "fn eat<t: Turn>() needs(pass: Pass<t>) { let Pass { _s } = pass; }
-             fn f(l: &Lock) -> u32 { using<t> l as x { eat<t>(); 1u32 } }",
+             fn f(l: &Lock) -> u32 { using<t> *l as x { eat<t>(); 1u32 } }",
             "P0316",
         ),
         (
@@ -235,7 +235,7 @@ fn a_tuple_of_scopes_is_its_parts() {
             "P0229",
         ),
         (
-            "fn f(d: &(Door, Door)) -> (r: u32) gives(@(r === d.0.v)) { using d as (_x, y) { y } }",
+            "fn f(d: &(Door, Door)) -> (r: u32) gives(@(r === d.0.v)) { using *d as (_x, y) { y } }",
             "P0312",
         ),
         (
@@ -290,7 +290,7 @@ fn what_names_a_key_stays_in_its_block() {
     let view = "struct V<k: Nat> { v: u32 }
         fn mk<k: Nat>(x: u32) -> V<k> { V { v: x } }";
     for item in [
-        "fn f(l: &Lock) -> u32 { let y = loop { using l as x { break x; } }; y.v }",
+        "fn f(l: &Lock) -> u32 { let y = loop { using *l as x { break x; } }; y.v }",
         "fn f(l: &Lock) -> u32 { let y = loop { using<t> l as x { break (t, x); } }; y.1.v }",
         "fn f(l: &Lock) -> u32 { let y = using<t> l as _x { mk<{t.n}>(1u32) }; y.v }",
         "fn f(l: &Lock) { let p; using<t> l as _x { p = mk<{t.n}>(1u32); } let _q = p; }",
