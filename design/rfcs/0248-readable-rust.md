@@ -1,6 +1,6 @@
 # RFC 0248: Print a checked package as readable Rust
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/readable-rust-output.md
 - **Supersedes:** none
 
