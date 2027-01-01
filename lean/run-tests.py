@@ -7,6 +7,7 @@ is reported after the tests and also makes the script exit with status 1.
 
     python3 run-tests.py              # all of them
     python3 run-tests.py enum loop    # executables whose name has a word
+    python3 run-tests.py --skip NAME  # build all, run all but that one
 """
 import concurrent.futures
 import os
@@ -35,6 +36,12 @@ def run(name):
 
 
 def main(words):
+    skipped = None
+    if words[:1] == ['--skip']:
+        skipped, words = words[1], words[2:]
+        if skipped not in executables():
+            print(f'error: no test executable {skipped}', file=sys.stderr)
+            return 2
     inventory_error = None
     if not words:
         try:
@@ -50,6 +57,9 @@ def main(words):
         print('error: the tests do not build', file=sys.stderr)
     else:
         print(f'built {len(targets)} targets in {time.monotonic() - start:.1f} s')
+        if skipped:
+            names = [n for n in names if n != skipped]
+            print(f'skipped {skipped}')
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool:
             for name, done, took in pool.map(run, names):
                 ok = done.returncode == 0

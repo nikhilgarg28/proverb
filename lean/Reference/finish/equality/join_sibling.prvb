@@ -1,0 +1,19 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(n: N, c: bool) {
+    let mut n = n;
+    n.x = 3;
+    if c {
+        set(&mut n.y, 4);
+    }
+    three(&n.x);
+}

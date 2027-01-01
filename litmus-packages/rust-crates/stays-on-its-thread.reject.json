@@ -1,0 +1,18 @@
+{
+  "question": "May a function that has no `Current` use a Rust value that is not `Send`?",
+  "spec": [
+    "rust.threads.stay"
+  ],
+  "rfc": "0228",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "use std::rc::Rc;\n\npub struct Here { n: Rc<u32> }\npub fn here() -> Here { Here { n: Rc::new(1) } }\nimpl Here { pub fn get(&self) -> u32 { *self.n } }\n",
+    "app/src/main.prvb": "use rust::Rust;\nuse rust::helpers::{Here, here};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Current, Deadlock, Spawn, ThreadId};\n\nfn read<t: ThreadId>(h: &Here<t>) -> u32 needs(&Rust) { h.get() }\n\nfn main<t: ThreadId>() -> u32 needs(&Current<t>, Abort, Heap, Globals, Spawn, Deadlock) {\n    let h = here();\n    read(&h)\n}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "Current"
+  }
+}

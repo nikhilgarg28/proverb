@@ -15,6 +15,8 @@ fn-contract/proof-requirement-shared-record.accept.prvb P0312
 fn-contract/sparse-named-inputs-outputs.accept.prvb P0300
 fn-contract/unit-arguments-requirements.accept.prvb P0300
 gen-exact-equiv/runtime-laws-bound.accept.prvb P0312
+gen-instance/built-type-condition.accept.prvb P0300
+gen-instance/required-member-condition.accept.prvb P0300
 gen-recursion/nested-closures.accept.prvb P0100
 gen-trait/typed-members-erased-permissions-variant-2.accept.prvb P0312
 gen-trait/typed-members-erased-permissions-variant-3.accept.prvb P0300
@@ -160,6 +162,12 @@ type-numeric/rotate.accept.prvb P0312
 type-numeric/rotation-max-count.accept.prvb P0312
 type-numeric/unreached-unordered.accept.prvb P0300
 type-numeric/variant-order.accept.prvb P0312
+types-array/repeat-none-any-type.accept.prvb P0225
+types-array/repeat-none-linear.accept.prvb P0225
+types-array/repeat-union-variant.accept.prvb P0225
+types-array/repeat-variant-in-static.accept.prvb P0225
+types-array/repeat-variant-with-drop.accept.prvb P0225
+types-array/repeated-element-any-index.accept.prvb P0312
 types-class/structural-enum.accept.prvb P0017
 types-class/structural-written-eq.accept.prvb P0017
 types-logical/model-of-opaque-element.accept.prvb P0300
