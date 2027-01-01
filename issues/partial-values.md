@@ -194,9 +194,9 @@ convert, by value and borrowed. A viewed slice keeps its count.
 | D. `finish` for structs | A, B, C, PR 1132 | E, F |
 | E. `finish` for arrays and slices, and `[T::uninit(); N]` | A, B | C, D, F |
 | F. `finish_box` | B, and the change of PR 994's "What comes later" for `Box` | D, E |
-| G0. `forget_empty` | nothing: start now | all |
+| G0. `forget_empty` | built: PR 1187, on PR 1168 | all |
 | G. `Filling<T, N>` | E, G0 | F, H1 |
-| H1. `Vec::reserve` | nothing: start now | all |
+| H1. `Vec::reserve` | built: PR 1174 | all |
 | H2. `Vec::spare` | B, E, H1, and a decision below | F, G |
 
 Three things that every piece meets:
@@ -477,3 +477,10 @@ pieces. Items 5, 6 and 7 of the list that this work had sent to PR 994 are built
 there: exclusive views from a starting value, element layouts by proof, and the
 count of a viewed slice. Item 8, two structs known to have one layout, is piece C.
 Records inside a `Box` are listed there as a later change, which piece F needs.
+
+### 2027-01-01, state
+
+Steps 2 to 5 are in PR 1168, which contains PRs 1109, 1110, 1114 and 1132. Of the
+pieces, A (PR 1178), G0 (PR 1187) and H1 (PR 1174) are built and reviewed, and not yet
+merged. B, C, D, E, F, G and H2 remain, and so does step 9. They wait for PR 994,
+directly or through another piece.
