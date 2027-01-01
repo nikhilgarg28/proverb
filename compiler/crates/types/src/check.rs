@@ -581,6 +581,10 @@ pub struct Body {
     pub locals: FastMap<u32, BodyLocal>,
     /// Resolved declaration and inferred arguments retained for elaboration.
     pub calls: FastMap<u32, BodyCall>,
+    /// The steps that a dot or an index leaves out before its last one, in
+    /// order, each with the type of the place it yields. The last one is in
+    /// `calls`, by the same token (`ops.deref.auto`).
+    pub chains: Chains,
     /// Concrete dictionaries needed by checked calls and operators in this body.
     pub implementations: Vec<ImplId>,
     /// Opaque argument positions fixed before unifying the call's result.
@@ -875,6 +879,34 @@ pub struct BodyCall {
     /// (`logic.call.infer.agree`): the parameter's position among the
     /// callee's parameters, the generic's index, and the found term's node.
     pub agreements: Vec<(u32, u32, u32)>,
+}
+
+/// By node, the steps before its last one, each with the type it leads to.
+pub type Chains = FastMap<u32, Vec<(BodyCall, Ty)>>;
+
+/// The calls of a body by their node, and apart from them the steps before
+/// the last one at each node that has a type `between` its steps. The steps
+/// of a node come in order.
+pub(crate) fn separate_chains(
+    all: impl IntoIterator<Item = (u32, BodyCall)>,
+    between: FastMap<u32, Vec<Ty>>,
+) -> (FastMap<u32, BodyCall>, Chains) {
+    let mut calls = FastMap::default();
+    let mut earlier: FastMap<u32, Vec<BodyCall>> = FastMap::default();
+    for (n, call) in all {
+        if let Some(before) = calls.insert(n, call)
+            && between.contains_key(&n)
+        {
+            earlier.entry(n).or_default().push(before);
+        }
+    }
+    let chains = between.into_iter().map(|(n, types)| {
+        let mut made = earlier.remove(&n).unwrap_or_default();
+        // those of an earlier look at the same expression come first
+        let made = made.split_off(made.len().saturating_sub(types.len()));
+        (n, made.into_iter().zip(types).collect())
+    });
+    (calls, chains.collect())
 }
 
 /// What meets one requirement of a call.
@@ -5846,7 +5878,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.lower_some_evidence(evidence, &let_hidden);
                 }
             }
-            let calls: FastMap<_, _> = calls
+            let calls: Vec<_> = calls
                 .into_iter()
                 .zip(call_impls)
                 .zip(call_contracts)
@@ -5893,6 +5925,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                 })
                 .collect();
+            let mut between = FastMap::default();
+            for (&n, step) in &self.steps.clone() {
+                if step.between().is_empty() {
+                    continue;
+                }
+                let site = deref::step_site(self.cx.reader.node(self.file, n)).index();
+                let types = step.between().iter().map(|&t| {
+                    let ty = self.final_type(t);
+                    self.represented_receiver(ty, &let_hidden)
+                });
+                between.insert(site, types.collect());
+            }
+            let (calls, chains) = separate_chains(calls, between);
             let exprs: Vec<(u32, Ty)> = std::mem::take(&mut self.exprs);
             let exprs = exprs
                 .into_iter()
@@ -5958,7 +6003,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 })
                 .collect();
 
-            (exprs, pats, locals, calls)
+            (exprs, pats, locals, calls, chains)
         });
         let mut opened: Vec<BodyOpened> = std::mem::take(&mut self.opened)
             .into_iter()
@@ -5980,13 +6025,14 @@ impl<'c, 'r> Fcx<'c, 'r> {
             locals,
             callees,
             exposure: self.exposure,
-            body: body.map(|(exprs, pats, locals, calls)| Body {
+            body: body.map(|(exprs, pats, locals, calls, chains)| Body {
                 local: self.tys.into_local(),
                 source_projections,
                 exprs,
                 pats,
                 locals,
                 calls,
+                chains,
                 implementations,
                 call_input_indices: self.call_input_indices,
                 passed_names: self.passed_names,
@@ -14526,8 +14572,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let name = name_tok.text(self.text).to_string();
         let rty = match self.method_of_step(n, recv, rty, &name) {
             deref::Dot::Of(ty) => ty,
-            deref::Dot::Written(written) => {
-                let (fid, owner, recv) = (written.method, written.owner, Some((rty, recv)));
+            deref::Dot::Written(written, held) => {
+                let (fid, owner, recv) = (written.method, written.owner, Some((held, recv)));
                 if let Some(at) = &written.application {
                     return self.call_signature(n, fid, name_tok, &args, recv, Some(at));
                 }
@@ -15075,9 +15121,6 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         if self.find_method_quiet(id, &name) {
                             d = d.help(format!("`{name}` is a method: call it, `{name}(..)`"));
                         }
-                        if let Some(help) = self.second_step(n, &name) {
-                            d = d.help(help);
-                        }
                         self.report(d);
                         self.error_ty()
                     }
@@ -15279,7 +15322,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         };
         let mutable = self.mutable_place == Some(n.index());
         let bty = self.check_place(base, None, mutable);
-        let Some(bty) = self.index_of_step(n, (base, idx), bty) else {
+        let Some(bty) = self.index_of_step(n, base, bty, idx.kind() == K::RangeExpr) else {
             return self.error_ty();
         };
         // Element brackets are accessor calls. Bounds on abstract

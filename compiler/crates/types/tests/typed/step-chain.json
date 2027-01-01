@@ -1,0 +1,1481 @@
+{
+  "path": 0,
+  "paths": [
+    "step-chain::Point"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 9,
+  "tys": [
+    {
+      "int": "u32"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "struct": {
+      "c_abi": false,
+      "type_params": [],
+      "indices": [],
+      "fields": [
+        {
+          "name": "x",
+          "ty": 0,
+          "public": true
+        }
+      ],
+      "tuple": false,
+      "logical": false,
+      "copy": false,
+      "linear": false,
+      "drops": false,
+      "drop": null
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "step-chain::Point",
+    "step-chain::Point::read"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 25,
+  "tys": [
+    {
+      "adt": {
+        "path": 0,
+        "args": [],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "impl": {
+      "type_params": [],
+      "trait": null,
+      "self_ty": 0,
+      "assoc_tys": [],
+      "members": [
+        [
+          "read",
+          1
+        ]
+      ]
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "step-chain::Point::read",
+    "step-chain::Point"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 32,
+  "tys": [
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "int": "u32"
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "shr",
+          "ty": 0
+        }
+      ],
+      "needs": [],
+      "ret": 1,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "self",
+          "ty": 0,
+          "mutable": false,
+          "node": 39
+        }
+      ],
+      "body": {
+        "node": 46,
+        "ty": 1,
+        "stmts": [],
+        "tail": {
+          "node": 49,
+          "ty": 1,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 49,
+                "ty": 1,
+                "role": "runtime",
+                "kind": {
+                  "field": {
+                    "base": {
+                      "node": 50,
+                      "ty": 0,
+                      "role": "runtime",
+                      "kind": {
+                        "local": 0
+                      }
+                    },
+                    "field": "x"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+{
+  "path": 0,
+  "paths": [
+    "step-chain::field",
+    "step-chain::Point",
+    "std::alloc::Malloc",
+    "std::boxed::Box",
+    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "std::ops::Deref::deref",
+    "std::boxed::impl#53ca1a74c38b2e961cc3e0312b121c29525680a1f6e4908a5673e5f21f0b9385",
+    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
+    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "foundation::marker::Drop",
+    "foundation::perm::Merged"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 57,
+  "tys": [
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 3,
+        "args": [
+          0,
+          1
+        ],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 3,
+        "args": [
+          2,
+          1
+        ],
+        "indices": []
+      }
+    },
+    {
+      "int": "u32"
+    },
+    {
+      "tuple": []
+    },
+    {
+      "tuple": [
+        5,
+        5
+      ]
+    },
+    {
+      "tuple": [
+        1,
+        5
+      ]
+    },
+    {
+      "adt": {
+        "path": 10,
+        "args": [
+          7,
+          5
+        ],
+        "indices": []
+      }
+    },
+    {
+      "tuple": [
+        5,
+        6
+      ]
+    },
+    {
+      "adt": {
+        "path": 10,
+        "args": [
+          7,
+          8
+        ],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "shr",
+          "ty": 3
+        }
+      ],
+      "needs": [],
+      "ret": 4,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "b",
+          "ty": 3,
+          "mutable": false,
+          "node": 63
+        }
+      ],
+      "body": {
+        "node": 96,
+        "ty": 4,
+        "stmts": [],
+        "tail": {
+          "node": 99,
+          "ty": 4,
+          "role": "runtime",
+          "kind": {
+            "use": {
+              "mode": "copy",
+              "place": {
+                "node": 99,
+                "ty": 4,
+                "role": "runtime",
+                "kind": {
+                  "field": {
+                    "base": {
+                      "node": 103,
+                      "ty": 0,
+                      "role": "runtime",
+                      "kind": {
+                        "deref": {
+                          "node": 103,
+                          "ty": 0,
+                          "role": "runtime",
+                          "kind": {
+                            "call": {
+                              "callee": {
+                                "item": 5,
+                                "types": [
+                                  2
+                                ],
+                                "logical": [],
+                                "impls": [
+                                  {
+                                    "impl": {
+                                      "path": 6,
+                                      "args": [
+                                        0,
+                                        1
+                                      ],
+                                      "impls": [
+                                        {
+                                          "impl": {
+                                            "path": 4,
+                                            "args": [],
+                                            "impls": []
+                                          }
+                                        },
+                                        {
+                                          "impl": {
+                                            "path": 7,
+                                            "args": [],
+                                            "impls": []
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                ]
+                              },
+                              "args": [
+                                {
+                                  "node": 103,
+                                  "ty": 2,
+                                  "role": "runtime",
+                                  "kind": {
+                                    "borrow": {
+                                      "mode": "shr",
+                                      "place": {
+                                        "node": 103,
+                                        "ty": 2,
+                                        "role": "runtime",
+                                        "kind": {
+                                          "deref": {
+                                            "node": 103,
+                                            "ty": 2,
+                                            "role": "runtime",
+                                            "kind": {
+                                              "call": {
+                                                "callee": {
+                                                  "item": 5,
+                                                  "types": [
+                                                    3
+                                                  ],
+                                                  "logical": [],
+                                                  "impls": [
+                                                    {
+                                                      "impl": {
+                                                        "path": 6,
+                                                        "args": [
+                                                          2,
+                                                          1
+                                                        ],
+                                                        "impls": [
+                                                          {
+                                                            "impl": {
+                                                              "path": 4,
+                                                              "args": [],
+                                                              "impls": []
+                                                            }
+                                                          },
+                                                          {
+                                                            "impl": {
+                                                              "path": 7,
+                                                              "args": [],
+                                                              "impls": []
+                                                            }
+                                                          }
+                                                        ]
+                                                      }
+                                                    }
+                                                  ]
+                                                },
+                                                "args": [
+                                                  {
+                                                    "node": 100,
+                                                    "ty": 3,
+                                                    "role": "runtime",
+                                                    "kind": {
+                                                      "borrow": {
+                                                        "mode": "shr",
+                                                        "place": {
+                                                          "node": 100,
+                                                          "ty": 3,
+                                                          "role": "runtime",
+                                                          "kind": {
+                                                            "local": 0
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                ],
+                                                "needs": [
+                                                  {
+                                                    "perm": {
+                                                      "ty": 5,
+                                                      "mode": "shr"
+                                                    }
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              ],
+                              "needs": [
+                                {
+                                  "perm": {
+                                    "ty": 5,
+                                    "mode": "shr"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "field": "x"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "impl": {
+            "path": 4,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ],
+    [
+      3,
+      [
+        {
+          "impl": {
+            "path": 4,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ]
+  ],
+  "drops": [
+    {
+      "ty": 2,
+      "by": {
+        "impl": {
+          "path": 8,
+          "args": [
+            0,
+            1
+          ],
+          "impls": [
+            {
+              "builtin": {
+                "trait": 9,
+                "elems": [
+                  0
+                ],
+                "impls": []
+              }
+            },
+            {
+              "impl": {
+                "path": 4,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 6,
+      "needs_mut": 8,
+      "gives": 5
+    },
+    {
+      "ty": 3,
+      "by": {
+        "impl": {
+          "path": 8,
+          "args": [
+            2,
+            1
+          ],
+          "impls": [
+            {
+              "impl": {
+                "path": 8,
+                "args": [
+                  0,
+                  1
+                ],
+                "impls": [
+                  {
+                    "builtin": {
+                      "trait": 9,
+                      "elems": [
+                        0
+                      ],
+                      "impls": []
+                    }
+                  },
+                  {
+                    "impl": {
+                      "path": 4,
+                      "args": [],
+                      "impls": []
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "impl": {
+                "path": 4,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 9,
+      "needs_mut": 10,
+      "gives": 5
+    }
+  ]
+}
+{
+  "path": 0,
+  "paths": [
+    "step-chain::method",
+    "step-chain::Point",
+    "std::alloc::Malloc",
+    "std::boxed::Box",
+    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "step-chain::Point::read",
+    "std::ops::Deref::deref",
+    "std::boxed::impl#53ca1a74c38b2e961cc3e0312b121c29525680a1f6e4908a5673e5f21f0b9385",
+    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
+    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "foundation::marker::Drop",
+    "foundation::perm::Merged"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 106,
+  "tys": [
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 3,
+        "args": [
+          0,
+          1
+        ],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 3,
+        "args": [
+          2,
+          1
+        ],
+        "indices": []
+      }
+    },
+    {
+      "int": "u32"
+    },
+    {
+      "tuple": []
+    },
+    {
+      "tuple": [
+        5,
+        5
+      ]
+    },
+    {
+      "tuple": [
+        1,
+        5
+      ]
+    },
+    {
+      "adt": {
+        "path": 11,
+        "args": [
+          7,
+          5
+        ],
+        "indices": []
+      }
+    },
+    {
+      "tuple": [
+        5,
+        6
+      ]
+    },
+    {
+      "adt": {
+        "path": 11,
+        "args": [
+          7,
+          8
+        ],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "shr",
+          "ty": 3
+        }
+      ],
+      "needs": [],
+      "ret": 4,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "b",
+          "ty": 3,
+          "mutable": false,
+          "node": 112
+        }
+      ],
+      "body": {
+        "node": 145,
+        "ty": 4,
+        "stmts": [],
+        "tail": {
+          "node": 148,
+          "ty": 4,
+          "role": "runtime",
+          "kind": {
+            "call": {
+              "callee": {
+                "item": 5,
+                "types": [],
+                "logical": [],
+                "impls": []
+              },
+              "args": [
+                {
+                  "node": 152,
+                  "ty": 0,
+                  "role": "runtime",
+                  "kind": {
+                    "borrow": {
+                      "mode": "shr",
+                      "place": {
+                        "node": 152,
+                        "ty": 0,
+                        "role": "runtime",
+                        "kind": {
+                          "deref": {
+                            "node": 152,
+                            "ty": 0,
+                            "role": "runtime",
+                            "kind": {
+                              "call": {
+                                "callee": {
+                                  "item": 6,
+                                  "types": [
+                                    2
+                                  ],
+                                  "logical": [],
+                                  "impls": [
+                                    {
+                                      "impl": {
+                                        "path": 7,
+                                        "args": [
+                                          0,
+                                          1
+                                        ],
+                                        "impls": [
+                                          {
+                                            "impl": {
+                                              "path": 4,
+                                              "args": [],
+                                              "impls": []
+                                            }
+                                          },
+                                          {
+                                            "impl": {
+                                              "path": 8,
+                                              "args": [],
+                                              "impls": []
+                                            }
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                },
+                                "args": [
+                                  {
+                                    "node": 152,
+                                    "ty": 2,
+                                    "role": "runtime",
+                                    "kind": {
+                                      "borrow": {
+                                        "mode": "shr",
+                                        "place": {
+                                          "node": 152,
+                                          "ty": 2,
+                                          "role": "runtime",
+                                          "kind": {
+                                            "deref": {
+                                              "node": 152,
+                                              "ty": 2,
+                                              "role": "runtime",
+                                              "kind": {
+                                                "call": {
+                                                  "callee": {
+                                                    "item": 6,
+                                                    "types": [
+                                                      3
+                                                    ],
+                                                    "logical": [],
+                                                    "impls": [
+                                                      {
+                                                        "impl": {
+                                                          "path": 7,
+                                                          "args": [
+                                                            2,
+                                                            1
+                                                          ],
+                                                          "impls": [
+                                                            {
+                                                              "impl": {
+                                                                "path": 4,
+                                                                "args": [],
+                                                                "impls": []
+                                                              }
+                                                            },
+                                                            {
+                                                              "impl": {
+                                                                "path": 8,
+                                                                "args": [],
+                                                                "impls": []
+                                                              }
+                                                            }
+                                                          ]
+                                                        }
+                                                      }
+                                                    ]
+                                                  },
+                                                  "args": [
+                                                    {
+                                                      "node": 149,
+                                                      "ty": 3,
+                                                      "role": "runtime",
+                                                      "kind": {
+                                                        "borrow": {
+                                                          "mode": "shr",
+                                                          "place": {
+                                                            "node": 149,
+                                                            "ty": 3,
+                                                            "role": "runtime",
+                                                            "kind": {
+                                                              "local": 0
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  ],
+                                                  "needs": [
+                                                    {
+                                                      "perm": {
+                                                        "ty": 5,
+                                                        "mode": "shr"
+                                                      }
+                                                    }
+                                                  ]
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                ],
+                                "needs": [
+                                  {
+                                    "perm": {
+                                      "ty": 5,
+                                      "mode": "shr"
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "type_impls": [
+    [
+      2,
+      [
+        {
+          "impl": {
+            "path": 4,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ],
+    [
+      3,
+      [
+        {
+          "impl": {
+            "path": 4,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ]
+  ],
+  "drops": [
+    {
+      "ty": 2,
+      "by": {
+        "impl": {
+          "path": 9,
+          "args": [
+            0,
+            1
+          ],
+          "impls": [
+            {
+              "builtin": {
+                "trait": 10,
+                "elems": [
+                  0
+                ],
+                "impls": []
+              }
+            },
+            {
+              "impl": {
+                "path": 4,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 6,
+      "needs_mut": 8,
+      "gives": 5
+    },
+    {
+      "ty": 3,
+      "by": {
+        "impl": {
+          "path": 9,
+          "args": [
+            2,
+            1
+          ],
+          "impls": [
+            {
+              "impl": {
+                "path": 9,
+                "args": [
+                  0,
+                  1
+                ],
+                "impls": [
+                  {
+                    "builtin": {
+                      "trait": 10,
+                      "elems": [
+                        0
+                      ],
+                      "impls": []
+                    }
+                  },
+                  {
+                    "impl": {
+                      "path": 4,
+                      "args": [],
+                      "impls": []
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "impl": {
+                "path": 4,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 9,
+      "needs_mut": 10,
+      "gives": 5
+    }
+  ]
+}
+{
+  "path": 0,
+  "paths": [
+    "step-chain::store",
+    "std::alloc::Malloc",
+    "std::boxed::Box",
+    "std::alloc::impl#34119141993cc2262985b81ac4b22fb01df362957e1d3b557603eb3145712ab3",
+    "std::ops::IndexMut::index_mut",
+    "std::ops::Proved",
+    "std::slice::impl#6a808dda3b8894c495d823a19fbcf41669e6339d11c8b1d154c68499067008c7",
+    "std::ops::impl#d23237cc198d58fb2462a5ccacf311faed009a7bbb8955bcf4aaae68dba37b33",
+    "std::ops::DerefMut::deref_mut",
+    "std::boxed::impl#dcd9902d0f56adfd2ba245de4f155165d5e09c28f10e32fff37adab2ae16d9e4",
+    "std::alloc::impl#cf05a55ed37a9b2ab3e8be792146ea029aca3774821812ad2f6db63e0ee234d7",
+    "std::boxed::impl#5dfd06d28fc813242a25abb148a5fc42b98d6e933aa6897512e5c2c09e3a84b7",
+    "foundation::marker::Drop",
+    "foundation::perm::Merged"
+  ],
+  "file": 86,
+  "module": "step-chain",
+  "node": 158,
+  "tys": [
+    {
+      "int": "u32"
+    },
+    {
+      "array": {
+        "elem": 0,
+        "len": {
+          "lit": 2
+        }
+      }
+    },
+    {
+      "adt": {
+        "path": 1,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [
+          1,
+          2
+        ],
+        "indices": []
+      }
+    },
+    {
+      "adt": {
+        "path": 2,
+        "args": [
+          3,
+          2
+        ],
+        "indices": []
+      }
+    },
+    {
+      "tuple": []
+    },
+    {
+      "int": "usize"
+    },
+    {
+      "adt": {
+        "path": 5,
+        "args": [],
+        "indices": []
+      }
+    },
+    {
+      "const": {
+        "lit": 2
+      }
+    },
+    {
+      "tuple": [
+        5,
+        5
+      ]
+    },
+    {
+      "tuple": [
+        2,
+        5
+      ]
+    },
+    {
+      "adt": {
+        "path": 13,
+        "args": [
+          10,
+          5
+        ],
+        "indices": []
+      }
+    },
+    {
+      "tuple": [
+        5,
+        9
+      ]
+    },
+    {
+      "adt": {
+        "path": 13,
+        "args": [
+          10,
+          11
+        ],
+        "indices": []
+      }
+    }
+  ],
+  "terms": [],
+  "kind": {
+    "fn": {
+      "type_params": [],
+      "generic": [],
+      "params": [
+        {
+          "local": 0,
+          "mode": "mut",
+          "ty": 4
+        }
+      ],
+      "needs": [],
+      "ret": 5,
+      "result": null,
+      "gives": [],
+      "attrs": {
+        "erased": false,
+        "trusted": false,
+        "c_abi": false,
+        "lang": null
+      },
+      "locals": [
+        {
+          "name": "b",
+          "ty": 4,
+          "mutable": false,
+          "node": 164
+        }
+      ],
+      "body": {
+        "node": 199,
+        "ty": 5,
+        "stmts": [
+          {
+            "expr": {
+              "node": 202,
+              "ty": 5,
+              "role": "runtime",
+              "kind": {
+                "assign": {
+                  "place": {
+                    "node": 203,
+                    "ty": 0,
+                    "role": "runtime",
+                    "kind": {
+                      "index": {
+                        "base": {
+                          "node": 207,
+                          "ty": 1,
+                          "role": "runtime",
+                          "kind": {
+                            "deref": {
+                              "node": 207,
+                              "ty": 1,
+                              "role": "runtime",
+                              "kind": {
+                                "call": {
+                                  "callee": {
+                                    "item": 8,
+                                    "types": [
+                                      3
+                                    ],
+                                    "logical": [],
+                                    "impls": [
+                                      {
+                                        "impl": {
+                                          "path": 9,
+                                          "args": [
+                                            1,
+                                            2
+                                          ],
+                                          "impls": [
+                                            {
+                                              "impl": {
+                                                "path": 3,
+                                                "args": [],
+                                                "impls": []
+                                              }
+                                            },
+                                            {
+                                              "impl": {
+                                                "path": 10,
+                                                "args": [],
+                                                "impls": []
+                                              }
+                                            }
+                                          ]
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "args": [
+                                    {
+                                      "node": 207,
+                                      "ty": 3,
+                                      "role": "runtime",
+                                      "kind": {
+                                        "borrow": {
+                                          "mode": "mut",
+                                          "place": {
+                                            "node": 207,
+                                            "ty": 3,
+                                            "role": "runtime",
+                                            "kind": {
+                                              "deref": {
+                                                "node": 207,
+                                                "ty": 3,
+                                                "role": "runtime",
+                                                "kind": {
+                                                  "call": {
+                                                    "callee": {
+                                                      "item": 8,
+                                                      "types": [
+                                                        4
+                                                      ],
+                                                      "logical": [],
+                                                      "impls": [
+                                                        {
+                                                          "impl": {
+                                                            "path": 9,
+                                                            "args": [
+                                                              3,
+                                                              2
+                                                            ],
+                                                            "impls": [
+                                                              {
+                                                                "impl": {
+                                                                  "path": 3,
+                                                                  "args": [],
+                                                                  "impls": []
+                                                                }
+                                                              },
+                                                              {
+                                                                "impl": {
+                                                                  "path": 10,
+                                                                  "args": [],
+                                                                  "impls": []
+                                                                }
+                                                              }
+                                                            ]
+                                                          }
+                                                        }
+                                                      ]
+                                                    },
+                                                    "args": [
+                                                      {
+                                                        "node": 204,
+                                                        "ty": 4,
+                                                        "role": "runtime",
+                                                        "kind": {
+                                                          "borrow": {
+                                                            "mode": "mut",
+                                                            "place": {
+                                                              "node": 204,
+                                                              "ty": 4,
+                                                              "role": "runtime",
+                                                              "kind": {
+                                                                "local": 0
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    ],
+                                                    "needs": [
+                                                      {
+                                                        "perm": {
+                                                          "ty": 5,
+                                                          "mode": "shr"
+                                                        }
+                                                      }
+                                                    ]
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ],
+                                  "needs": [
+                                    {
+                                      "perm": {
+                                        "ty": 5,
+                                        "mode": "shr"
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "index": {
+                          "node": 208,
+                          "ty": 6,
+                          "role": "runtime",
+                          "kind": {
+                            "lit": {
+                              "int": "1"
+                            }
+                          }
+                        },
+                        "via": {
+                          "item": 4,
+                          "types": [
+                            1,
+                            6,
+                            7
+                          ],
+                          "logical": [],
+                          "impls": [
+                            {
+                              "impl": {
+                                "path": 6,
+                                "args": [
+                                  0,
+                                  8
+                                ],
+                                "impls": []
+                              }
+                            },
+                            {
+                              "impl": {
+                                "path": 7,
+                                "args": [],
+                                "impls": []
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "value": {
+                    "node": 212,
+                    "ty": 0,
+                    "role": "runtime",
+                    "kind": {
+                      "lit": {
+                        "int": "5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "tail": null
+      }
+    }
+  },
+  "type_impls": [
+    [
+      3,
+      [
+        {
+          "impl": {
+            "path": 3,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ],
+    [
+      4,
+      [
+        {
+          "impl": {
+            "path": 3,
+            "args": [],
+            "impls": []
+          }
+        }
+      ]
+    ]
+  ],
+  "drops": [
+    {
+      "ty": 3,
+      "by": {
+        "impl": {
+          "path": 11,
+          "args": [
+            1,
+            2
+          ],
+          "impls": [
+            {
+              "builtin": {
+                "trait": 12,
+                "elems": [
+                  1
+                ],
+                "impls": []
+              }
+            },
+            {
+              "impl": {
+                "path": 3,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 9,
+      "needs_mut": 11,
+      "gives": 5
+    },
+    {
+      "ty": 4,
+      "by": {
+        "impl": {
+          "path": 11,
+          "args": [
+            3,
+            2
+          ],
+          "impls": [
+            {
+              "impl": {
+                "path": 11,
+                "args": [
+                  1,
+                  2
+                ],
+                "impls": [
+                  {
+                    "builtin": {
+                      "trait": 12,
+                      "elems": [
+                        1
+                      ],
+                      "impls": []
+                    }
+                  },
+                  {
+                    "impl": {
+                      "path": 3,
+                      "args": [],
+                      "impls": []
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "impl": {
+                "path": 3,
+                "args": [],
+                "impls": []
+              }
+            }
+          ]
+        }
+      },
+      "needs": 12,
+      "needs_mut": 13,
+      "gives": 5
+    }
+  ]
+}

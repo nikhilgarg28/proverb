@@ -2004,6 +2004,13 @@ fn generic_code_follows_a_step_by_its_bounds() {
     assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
 }
 
+/// `ops.deref.auto`: a dot and an index go through several types, and the
+/// nearest member is taken.
+#[test]
+fn a_dot_and_an_index_follow_any_number_of_types() {
+    assert_source_returns_42(include_str!("source-runs/step-chain.prvb"));
+}
+
 #[test]
 fn a_loop_s_exit_knows_what_its_condition_came_to() {
     assert_source_returns_42(include_str!("source-runs/loop-exit-results.prvb"));

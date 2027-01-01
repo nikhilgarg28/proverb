@@ -14361,7 +14361,44 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 38);
+}
+
+/// The examples of RFC 0229. Those pending need the part of it that is not
+/// built, or a reference as a type (RFC 0227).
+#[test]
+fn packages_that_follow_as_rust_does_reach_their_verdicts() {
+    let pending = [
+        // `ops.deref.coerce`
+        "argument-follows.accept.json",
+        "assignment-follows.accept.json",
+        "by-value.reject.json",
+        "computed-in-a-let.accept.json",
+        "exclusive-as-shared-follows.accept.json",
+        "exclusive-follows.accept.json",
+        "expected-result-decides.accept.json",
+        "leads-to-itself-at-an-argument.reject.json",
+        "let-follows.accept.json",
+        // `ops.deref.operand`
+        "arithmetic-through-two.reject.json",
+        "operand.reject.json",
+        // `ops.deref.trait.shows`
+        "default-not-opened-generically.reject.json",
+        "ever-larger-types.reject.json",
+        "fact-through-a-dot.accept.json",
+        "implemented-as-in-rust.accept.json",
+        "leads-to-itself.reject.json",
+        "nearest-member-first.accept.json",
+        "nothing-known-without-shows.reject.json",
+        // `.*` is still read
+        "postfix.reject.json",
+        // `&'a T` as a type
+        "reference-implements-too.accept.json",
+    ];
+    assert_eq!(
+        packages_reach_their_verdicts("deref-as-in-rust", &pending),
+        9
+    );
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
