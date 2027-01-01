@@ -8,6 +8,7 @@ run_cmd do
   | .error e => throwError e
   | .ok witness => Lean.logInfo witness
   let counts ← search env 40 11
-  unless counts == (5,3,2) do throwError "unexpected nested coverage {counts}"
+  -- Accepted, join and branch, two of each, loop, combined loop, bounded runs.
+  unless counts == (4,4,3,4,4,10) do throwError "unexpected nested coverage {counts}"
 
 end Reference.NestedSearch
