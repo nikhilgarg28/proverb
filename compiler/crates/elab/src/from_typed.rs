@@ -15370,6 +15370,31 @@ impl<'a> Body<'a> {
         self.consume_variants(p, &e, &sigma)
     }
 
+    /// An ignored enum can itself contain a tested linear payload. Follow
+    /// only the selected variants, since another tag may carry no obligation.
+    fn ignored_linear(&mut self, p: &c::Place, ty: &c::Ty) -> R<bool> {
+        if self.linear(ty)
+            || matches!(ty, c::Ty::Param { name }
+            if self.scope.iter().any(|q| q.name == *name && q.maybe_linear))
+        {
+            return Ok(true);
+        }
+        let Some(v) = self.found.iter().rev().find_map(|f| match f {
+            Found::Variant { place, variant, .. } if place == p => Some(variant.clone()),
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        if !self.own_drop(ty) {
+            for (i, field) in self.variant_tys(ty, &v)?.iter().enumerate() {
+                if self.ignored_linear(&payload_place(p, &v, i), field)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// A guarded arm on an owned linear enum wins (`values.match.move`):
     /// its guard read the payload in place, and failing would have left
     /// the value whole for the next arm. Now the value moves: a `case` by
@@ -15471,14 +15496,12 @@ impl<'a> Body<'a> {
         }
         // A discarded linear payload is already an error at the pattern.
         // Diagnose it before a later use of the moved scrutinee masks it.
-        if binds.is_empty()
-            && payload.iter().any(|(_, ty)| {
-                self.linear(ty)
-                    || matches!(ty, c::Ty::Param { name }
-                if self.scope.iter().any(|q| q.name == *name && q.maybe_linear))
-            })
-        {
-            return Err(self.unconsumed_linear());
+        if binds.is_empty() {
+            for (i, (_, ty)) in payload.iter().enumerate() {
+                if self.ignored_linear(&payload_place(&p, &v, i), ty)? {
+                    return Err(self.unconsumed_linear());
+                }
+            }
         }
         self.moved(node, &p)?;
         self.push(Frame::Commit {
