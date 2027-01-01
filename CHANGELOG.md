@@ -15,6 +15,13 @@ only the current rules; the history lives here.
   `universal impl` in the trait's module. The unique implementation for
   every type is independent of opt-in derives.
 
+### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
+
+- A by-value match that names every variant in unguarded patterns consumes
+  a payload-free `!Discard` enum before the selected arm body runs
+  (`values.match.move`). Match on `&x` to keep x available.
+- An irrefutable `let` naming the only variant consumes it too.
+
 ### More Rust functions cross (RFC 0232, accepted)
 
 - 128-bit integers, arrays of a fixed length and the type `!` cross from and to Rust (`rust.types.wide`, `rust.types.arrays`, `rust.never`).

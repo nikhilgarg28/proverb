@@ -338,6 +338,7 @@ when it is out of date.
 | [A proof of `p \|\| q` is split by hand with a match on `Or::Left @ a` and `Or::Right @ b`](or-is-split-by-a-match.md) | 2026-12-23 08:06Z | logic.prop.or | — |
 | [Labels in ordinary code wait, and only asm labels are built now](ordinary-labels-later.md) | 2026-12-25 05:36Z | the rules of chapter 97 (proposed), `asm.label` | — |
 | [Parity corpus becomes ordinary `litmus/<topic>/*.prvb` files (existing machinery, no new format); files carry no legacy references; programs with `main` get `//~ run:` lines](parity-corpus-as-litmus-files.md) | 2026-12-16 20:09Z-20:12Z | litmus | D120 |
+| [Naming all variants consumes a payload-free linear enum before the arm body runs](payload-free-enums.md) | 2027-01-01 08:20Z | `values.match.move` | — |
 | [All permission programs in the corpus (deferred and passing) are rewritten now in RFC 0080 syntax as decided examples, recorded as gaps until the build](permission-programs-rewritten-in-rfc-0080.md) | 2026-12-16 20:10Z, 20:41Z | litmus, ch08 | D121 |
 | [PROVISIONAL (agent): RFC 0080 Core build: a permission type's seal covers its declaring module and that module's descendants; a `Phantom` enum has at most one variant; transport proofs pair with the changed indices in pre-order](permission-seal-covers-module-tree.md) | 2026-12-17 21:30Z | ch02 `types.param.index`, ch08 | D127 |
 | [At the end of a scope its values are dropped first, and its permissions are let go after them](permissions-outlive-the-values-of-their-scope.md) | 2026-12-10 09:42Z | `values.drop.order` (proposed) | — |

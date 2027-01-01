@@ -136,11 +136,12 @@ impl Abi {
             .map(|&(mode, t)| match mode {
                 Mode::Value => String::new(),
                 _ if p.is_foreign_object(t) => String::new(),
-                // The place of a `static mut` is written behind its `&`, and
-                // anyone can name it (`static.mut.handle`).
-                Mode::Shared if p.shared_writes(t) => {
-                    format!("dereferenceable({})", layouts[t.0].size)
-                }
+                // What lies in a cell is written behind the `&`, and the last
+                // right to it may let another thread free the place before
+                // the call ends (`cell.holds`). The place of a `static mut`
+                // is written too, and anyone can name it
+                // (`static.mut.handle`).
+                Mode::Shared if p.shared_writes(t) => String::new(),
                 Mode::Shared if borrowed_slice(mode, t) => "noalias readonly".into(),
                 Mode::Mutable if borrowed_slice(mode, t) => "noalias".into(),
                 Mode::Shared => {

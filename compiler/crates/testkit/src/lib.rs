@@ -43,8 +43,8 @@ fn harness(p: &Program) -> Result<String> {
                 }
                 out.push_str(&format!(
                     "{} test_mint(void) {{ return; }} /* {} */\n",
-                    c_type(f.result),
-                    c_type(f.result)
+                    c_type(p, f.result),
+                    c_type(p, f.result)
                 ));
             }
             "redeem" => {
@@ -54,8 +54,8 @@ fn harness(p: &Program) -> Result<String> {
                 let t = f.locals[f.params[0].local.0].ty;
                 out.push_str(&format!(
                     "{} test_redeem(void) {{ return; }} /* {} */\n",
-                    c_type(f.result),
-                    c_type(t)
+                    c_type(p, f.result),
+                    c_type(p, t)
                 ));
             }
             _ => (),
@@ -71,7 +71,7 @@ fn harness(p: &Program) -> Result<String> {
         return Err("the test entry needs runtime arguments".into());
     }
     out.push_str("int main(void) {\n");
-    let mut call = format!("{}()", c_function(id));
+    let mut call = format!("{}()", c_function(p, id));
     // A struct whose runtime payload is one value is observed as that
     // value, as Lean's run reports it.
     let mut result = f.result;

@@ -26,7 +26,7 @@ theorem typing_valid (accepted : Build.Yields (typing p) typed) : Valid p typed.
 end TypingStage
 
 namespace SourceStage
-variable [DecidableEq T] [DecidableEq L]
+variable [DecidableEq T] [DecidableEq L] [JoinOps T L]
 
 /-- The candidate chooses binders. The operand, edit and cleanup commitments
 are the results of the source sites, including their registered checks. -/
@@ -67,7 +67,7 @@ inductive BodyValid (K : Logic T L) (rules : SourceRules T L) (w : World) :
       Build.Yields (indexedCall K rules w s p f (TypingCandidate.name names x)
         (TypingCandidate.name names i) (TypingCandidate.name names j)) (c,n) →
       BodyValid K rules w (p ++ ".next") names
-        {s with flow := c.after, writes := TypingCandidate.name names x::s.writes} next plan →
+        {s with flow := c.after, writes := (TypingCandidate.name names x,[])::s.writes} next plan →
       BodyValid K rules w p names s (.elements f x i j next)
         (.elements c (TypingCandidate.name names x) (TypingCandidate.name names i)
           (TypingCandidate.name names j) n plan)
@@ -118,9 +118,12 @@ private theorem identityName (h : IdentityBindings names) (x : String) :
 mutual
 private theorem renameIdentity (h : IdentityBindings names) (a : Atom) :
     a.rename (TypingCandidate.name names) = a := by
-  cases a <;> simp only [Atom.rename,identityName h]
+  cases a <;> try simp only [Atom.rename,identityName h]
+  · rename_i x f rhs; cases rhs <;> rfl
   · rw [renameIdentity h]
   · rw [renameArgsIdentity h]
+  · rw [renameIdentity h]
+  · rename_i x i; cases i <;> simp only [Atom.rename,identityName h]
   · rw [renameIdentity h]
   · rw [renameFieldsIdentity h]
   · rw [renameArgsIdentity h]
@@ -256,7 +259,7 @@ private theorem bareAnswers (K : Logic T L) (w : World) (s : Context T L) (x : S
   exact ⟨RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice]),
     RuleSite.accepted_answer resolved registered rfl applies (by simp [valuesModesBare,localHere,choice])⟩
 
-theorem selectedLocal (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
+theorem selectedLocal [JoinOps T L] (K : Logic T L) (w : World) (s : Context T L) (p x : String) (ty : Ty)
     (localHere : s.flow.lookup x = some ⟨ty.core,m,.whole y⟩)
     (accepted : Build.Yields (select K (sourceRules K) w s p (.localVar x)) v) :
     (w.copies (ty.core : CTy T L) = true ∧
@@ -331,7 +334,7 @@ private theorem lookupOpened (K : Logic T L) (old : T) (f : String)
 
 /-- A copying field read consults the declaration and carries the same
 snapshot to Core. Runtime fields in this fragment have no dependent types. -/
-theorem copiedFieldSelection (K : Logic T L) (laws : LogicLaws K) (w : World)
+theorem copiedFieldSelection [JoinOps T L] (K : Logic T L) (laws : LogicLaws K) (w : World)
     (s : Context T L) (p x f : String) (ty : Ty)
     (root : s.flow.lookup x = some ⟨rootTy,m,.whole value⟩)
     (fields : w.fields rootTy = some table) (fieldTy : table.lookup f = some ty.core)
@@ -388,12 +391,12 @@ inductive CleanupValid (K : Logic T L) (p : String) :
 inductive BodyValid (K : Logic T L) (h : Header) :
     String → List String → Plan T L → Stmt T L → Prop
   | done : BodyValid K h p live .done (.ret (.const .unit) [])
-  | ret : Build.Checked (returnProofs K search p h flow) proofs →
+  | ret : Build.Checked (returnProofs {} K search p h flow) proofs →
       CleanupValid K p live cs (.ret (.const v) proofs) body →
       BodyValid K h p live (.ret (.const v) cs flow) body
-  | direct : Build.Checked (returnProofs K search p h flow) proofs →
+  | direct : Build.Checked (returnProofs {} K search p h flow) proofs →
       Build.Yields (operand p o) o → BodyValid K h p live (.ret o [] flow) (.ret o proofs)
-  | saved : Build.Checked (returnProofs K search p h flow) proofs →
+  | saved : Build.Checked (returnProofs {} K search p h flow) proofs →
       Build.Yields (operand p o) o → name ∉ live →
       CleanupValid K p (name::live) cs (.ret (savedOperand name o) proofs) rest →
       BodyValid K h p live (.ret o cs flow) (.var name h.result.core (.assign (.loc name) (.use o) rest))
@@ -401,7 +404,7 @@ inductive BodyValid (K : Logic T L) (h : Header) :
       BodyValid K h (p ++ ".next") (x::live) next rest →
       BodyValid K h p live (.bind x ty o next) (.var x ty (.assign (.loc x) (.use o) rest))
   | prepare : BodyValid K h p (constructionNames steps ++ live) next rest →
-      Build.Checked (consumeAt K search p rest steps) body →
+      Build.Checked (consumeAt {} K search h p rest steps) body →
       BodyValid K h p live (.prepare steps next) body
   | unpack : BodyValid K h p live next rest →
       BodyValid K h p live (.unpack x next) (.unpack (.loc x) rest)
@@ -556,7 +559,7 @@ private theorem Straight.wrap (v : Selected T L) (straight : Straight plan) : St
   · exact .unpack straight
   · exact .prepare straight
 
-private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+private theorem straight_body [JoinOps T L] [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.BodyValid K rules w p names flow tree plan) : Straight plan := by
   induction valid with
   | finish => exact .done
@@ -568,7 +571,7 @@ private theorem straight_body [DecidableEq L] {K : Logic T L} {plan : Plan T L}
   | bindCall _ _ _ _ ih => exact .bindCall ih
   | elements _ _ ih => exact .elements ih
 
-theorem straight_source [DecidableEq L] {K : Logic T L} {plan : Plan T L}
+theorem straight_source [JoinOps T L] [DecidableEq L] {K : Logic T L} {plan : Plan T L}
     (valid : SourceStage.Valid K input plan) : Straight plan := straight_body valid
 
 def terminalWithoutIndexed : Plan T L → Prop
@@ -583,7 +586,7 @@ private theorem terminalWrap (v : Selected T L) (h : terminalWithoutIndexed rest
   unfold Selected.wrap
   split <;> exact h
 
-theorem terminal_body [DecidableEq L] {K : Logic T L}
+theorem terminal_body [JoinOps T L] [DecidableEq L] {K : Logic T L}
     (source : SourceStage.BodyValid K rules w p names flow tree plan)
     (scope : SourceStage.Straight false tree) : terminalWithoutIndexed plan := by
   induction source with
@@ -604,7 +607,7 @@ theorem terminal_body [DecidableEq L] {K : Logic T L}
 
 private theorem lowerNode_valid (K : Logic T L) (search : Search T L) (h : Header)
     (edge : String → Direction → Build (Body T L)) (straight : Straight plan)
-    (accepted : Build.Checked (lowerWith K search h edge p (.ret (.const .unit) []) live plan) out) :
+    (accepted : Build.Checked (lowerWith {} K search h edge p (.ret (.const .unit) []) live plan) out) :
     BodyValid K h p live plan out := by
   induction straight generalizing p live out with
   | done =>

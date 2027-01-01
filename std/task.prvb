@@ -10,6 +10,7 @@
 
 use foundation::corp::atomic::steps_at;
 use foundation::corp::{Corp, Holding};
+use std::cell::{AtomicRight, CellId, Free};
 use std::perm::Charter;
 use std::sync::Atomic;
 
@@ -33,6 +34,11 @@ fn sleep<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(
     by: &Holding<S, K, x>,
 )
     needs(here: @(steps_at<K, u32>(x, p.loc())), &mut Suspend, &Deadlock);
+
+// The same at the word of a cell `i`, which is lent for as long as it takes.
+pub(crate) trusted "The system stops the caller only if the word holds `old`, and until it is woken"
+fn sleep_at<i: CellId>(p: Ptr<u32>, old: u32, by: &AtomicRight<i, Free>)
+    needs(&mut Suspend, &Deadlock);
 
 pub(crate) trusted "The system wakes a thread that waits at this address, and reads nothing there"
 fn wake_first(p: Ptr<u32>);

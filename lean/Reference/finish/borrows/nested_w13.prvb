@@ -1,0 +1,12 @@
+fn f(c: bool, d: bool, v: u32) {
+    let mut x = 1u32;
+    if c {
+        x = v;
+    } else {
+        x = v;
+    }
+    if d {
+        x = v;
+    }
+    prove!(x === v);
+}
