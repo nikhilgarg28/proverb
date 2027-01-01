@@ -109,6 +109,7 @@ predate numbered RFCs without changing their status.
 | [227-proposed-references](227-proposed-references.md) | One kind of reference, with lifetimes as in Rust, and where borrows end (RFC 0227, accepted, being built) |
 | [229-proposed-deref-as-in-rust](229-proposed-deref-as-in-rust.md) | Following a type to its value as Rust does: `*x`, and `&b` at an argument (RFC 0229, accepted, being built) |
 | [228-proposed-rust-crates](228-proposed-rust-crates.md) | Rust crates in a Proverb program (RFC 0228, accepted, being built) |
+| [232-proposed-more-rust-functions](232-proposed-more-rust-functions.md) | 128-bit integers, arrays and `!` for Rust functions (RFC 0232, accepted) |
 
 ## Conventions
 

@@ -1007,6 +1007,7 @@ rust.claims	outside the fragment
 rust.drop	outside the fragment
 rust.instances	outside the fragment
 rust.names	outside the fragment
+rust.never	outside the fragment
 rust.package	outside the fragment
 rust.panic	outside the fragment
 rust.references	outside the fragment
@@ -1020,8 +1021,10 @@ rust.threads	outside the fragment
 rust.threads.stay	outside the fragment
 rust.toolchain	outside the fragment
 rust.types	outside the fragment
+rust.types.arrays	outside the fragment
 rust.types.copied	outside the fragment
 rust.types.slices	outside the fragment
+rust.types.wide	outside the fragment
 rust.unsupported	outside the fragment
 rust.waits	outside the fragment
 select.first	outside the fragment
