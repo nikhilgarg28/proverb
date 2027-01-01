@@ -9,7 +9,12 @@ open Reference.Types
 
 def provisional (w : World) (tb : Founded.Tables) (producer : FnSig)
     (subject : String) : Except String TraitInstance := do
-  unless structProducer w producer do throw "expected a struct producer"
+  unless deriveProducer w producer do throw "expected a derive producer"
+  let .adt k _ := producer.params[0]!.ty | throw "expected a subject view"
+  unless w.lang["macros.struct"]? == some k do throw "expected a struct producer"
+  let g := producer.generics[0]!
+  unless g.boundNodes.isEmpty || (g.boundNodes.size == 1 && genericMaybeLinear w.files[producer.file]! g) do
+    throw "the provisional struct audit requires an unconstrained subject"
   let some output := producer.outputTrait | throw "missing implementation result"
   let some a := w.adts[subject]? | throw "unknown subject"
   let tf := w.files[a.file]!

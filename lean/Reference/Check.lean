@@ -1428,6 +1428,7 @@ partial def containsCode (w : World) : Ty → Bool
   | t@(.adt key [_, _]) => w.lang["macros.impl"]? == some key || (macroSuccess w t).isSome
   | .adt key [x] => w.lang["macros.expr"]? == some key || w.lang["macros.var"]? == some key ||
       w.lang["macros.some"]? == some key || w.lang["macros.struct"]? == some key ||
+      w.lang["macros.decl"]? == some key || w.lang["macros.enum"]? == some key ||
       w.lang["macros.impl"]? == some key ||
       (w.lang["macros.fragments"]? == some key && statementType w == some (.adt key [x])) ||
       (w.lang["macros.const_array"]? == some key &&
@@ -1438,18 +1439,18 @@ partial def containsCode (w : World) : Ty → Bool
 def computesCode (w : World) (s : FnSig) : Bool :=
   containsCode w s.ret || s.params.any (fun p => containsCode w p.ty)
 
-/-- A struct producer is polymorphic over the subject itself. Its
-output predicate does not supply a bound for that parameter. The
-producer may relax the implicit Discard bound on its subject. -/
-def structProducer (w : World) (s : FnSig) : Bool := Id.run do
+/-- A derive takes a view of its subject. The view can be restricted to
+one shape or accept either shape. The output predicate is separate from
+the bounds explicitly required of the subject. -/
+def deriveProducer (w : World) (s : FnSig) : Bool := Id.run do
   let some output := s.outputTrait | return false
   let #[g] := s.generics | return false
   let #[p] := s.params | return false
   let .adt k [.param 0] := p.ty | return false
   let f := w.files[s.file]!.src
-  return w.lang["macros.struct"]? == some k && p.mode == .val && !p.mutable &&
+  let view := ["macros.decl", "macros.enum", "macros.struct"].any fun key => w.lang[key]? == some k
+  return view && p.mode == .val && !p.mutable &&
     g.kind == .type && g.default.isNone &&
-    (g.boundNodes.isEmpty || (g.boundNodes.size == 1 && genericMaybeLinear w.files[s.file]! g)) &&
     !f.has s.node "WhereClause" && !macroRest f s.node &&
     output.receiver == .param 0 && output.arguments.isEmpty
 
@@ -5359,6 +5360,12 @@ operator is defined on `a` (`ops.int.bits`). -/
 partial def rightOperand (n : Nat) (op : String) (a : Ty) (r : Nat) : B Bool := do
   let shift := ["<<", ">>"].contains op
   -- arithmetic and bits: both operands of one type
+  if (expressionIndex (← read).w (← shallow a)).isSome then
+    -- No arithmetic operator accepts an expression handle. Check the
+    -- right operand independently to avoid a spurious mismatch.
+    let _ ← expr r none
+    report "P0206" n
+    return false
   if shift then shiftCount r else let _ ← expr r (some a)
   let bits := ["&", "|", "^"].contains op
   let defined ← match ← shallow a with
@@ -9135,7 +9142,7 @@ private def checkBody (w : World) (tb : Founded.Tables) (s : FnSig)
       if (fixedType w s.file s.node).isSome then return .ok {}
       return .ok { errors := #[("P0272", f.line s.node)] }
     let result := (macroSuccess w s.ret).getD s.ret
-    if (expressionIndex w result).isNone && !structProducer w s then
+    if (expressionIndex w result).isNone && !deriveProducer w s then
       return .ok { errors := #[("P0272", f.line s.node)] }
     if erasedHandle w result then
       return .ok { errors := #[("P0271", f.line s.node)] }
@@ -10706,7 +10713,7 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
       let sig := w.fns[i]!
       let error := if w.files[owner]!.pkg != tf.pkg then some head
         else if w.files[sig.file]!.src.kind sig.node != "MacroItem" ||
-            !structProducer w sig || sig.outputTrait.map (·.key) != some key then some producer
+            !deriveProducer w sig || sig.outputTrait.map (·.key) != some key then some producer
         else if registered.contains key then some n else none
       if let some pos := error then
         out := out.modify fi fun r => { r with errors := r.errors.push ("P0271", f.line pos) }
@@ -10819,7 +10826,11 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
   for h in heads do
     if let some (.variable _) := h.parts.head? then
       let source := w.files[h.file]!.src
-      if (source.children h.node).any (fun c => source.kind c == "Ident" && source.text c == "universal") then continue
+      if let some (declFile, _) := w.locate h.traitId then
+        if let #[param] := genericsOf w h.file h.node then
+          if inModuleOf w declFile h.file && inModuleOf w h.file declFile &&
+              param.kind == .type && param.boundNodes.all (fun b => source.has b "Question") &&
+              !source.has h.node "WhereClause" then continue
       out := out.modify h.file fun r => {r with errors := r.errors.push ("P0238", source.line h.node)}
   let (headErrors, headSkipped) := coherenceErrors w
   for (fi, pos) in headErrors do
@@ -11032,7 +11043,12 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         "logical type-index identity is not represented by the runtime reference", true)
       out := out.modify s.file fun r => { r with skipped := r.skipped.push skipped }
       continue
-    out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, s.text) }
+    -- The checker retains handles in the private computation. The public
+    -- type table describes the caller's signature and the placed values.
+    let expressionMacro := f.kind s.node == "MacroItem" &&
+      (expressionIndex w ((macroSuccess w s.ret).getD s.ret)).isSome
+    let exposed := if expressionMacro then bangSignature w s (macroRest f s.node) else s
+    out := out.modify s.file fun r => { r with uses := r.uses.push (s.node, exposed.text) }
     for at_ in foreignPermissions w sc s do
       out := out.modify s.file fun r => {r with errors := r.errors.push ("P0290", f.line at_)}
     -- the errors of the types the signature writes
@@ -11079,9 +11095,10 @@ def checkAll (files : Array TFile) (alone : Bool) (pointerBits : Nat := 64) : Ar
         { r with skipped := r.skipped.push (s.node, stop, f.line s.node, f.line (stop - 1), why, false) }
     | some (.ok st) =>
       if let some h := st.hidden then hidden := hidden.push (keyOf w.files[s.file]! s.node, h)
-      let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ t.text)) ++
+      let index := fun t => if expressionMacro then (expressionIndex w t).getD t else t
+      let uses := st.exprs.map (fun (n, t) => (n, "expr " ++ (index t).text)) ++
         st.locals.toArray.map (fun (d, l) =>
-          (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ l.ty.text))
+          (d, "local " ++ (if l.mutable then "mut " else "") ++ l.mode.text ++ (index l.ty).text))
       out := out.modify s.file fun r => { r with uses := r.uses ++ uses, errors := r.errors ++ st.errors, warnings := r.warnings ++ st.warnings }
   for (fi, code, pos) in ownResults w hidden do
     out := out.modify fi fun r => {r with errors := r.errors.push (code, w.files[fi]!.src.line pos)}
