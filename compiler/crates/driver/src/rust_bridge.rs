@@ -253,7 +253,23 @@ impl Bridge {
     fn asked(&self, used: &Used) -> String {
         let mut text = used.text(&self.crates.tokio);
         writeln!(text, "runtime {}", self.tokio()).unwrap();
+        let names = self.names(&text);
+        writeln!(text, "names {names}").unwrap();
         text
+    }
+
+    /// What the names of this program's C functions have that no other
+    /// program's have, as two of them can be linked into one C program. Like
+    /// Cargo, this tells packages apart by where they are.
+    fn names(&self, used: &str) -> String {
+        let mut all = blake3::Hasher::new();
+        for (manifest, _) in &self.packages {
+            all.update(manifest.as_os_str().as_encoded_bytes());
+            all.update(b"\n");
+        }
+        all.update(self.crates.lock.to_string().as_bytes());
+        all.update(used.as_bytes());
+        all.finalize().to_hex()[..16].into()
     }
 
     /// The name that this program has for Tokio.
@@ -302,6 +318,9 @@ impl Bridge {
         command
             .args(["rustc", "--quiet", "--release", "--offline", "--lib", "-p"])
             .arg(package)
+            // stronger than the environment and the files of Cargo, which
+            // are stronger than the manifest
+            .args(["--config", "profile.release.panic=\"abort\""])
             .current_dir(&self.folder);
         if let Some(target) = self.target {
             command.args(["--target", target]);
@@ -497,7 +516,13 @@ impl Bridge {
     fn generic(&self) -> Result<Option<Generic>> {
         let path = self.folder.join("generic.txt");
         let text = fs::read_to_string(&path).map_err(|error| Failure::io(&path, error))?;
-        let mut rust = Rust::default();
+        let used = self.folder.join("used.txt");
+        let used = fs::read_to_string(&used).map_err(|error| Failure::io(&used, error))?;
+        let names = used.lines().find_map(|line| line.strip_prefix("names "));
+        let mut rust = Rust {
+            names: names.unwrap_or_default().into(),
+            ..Rust::default()
+        };
         let mut types = BTreeMap::new();
         let mut traits = BTreeMap::new();
         let mut lent = BTreeMap::new();
@@ -1023,6 +1048,7 @@ impl Generic {
         let all = |paths: &BTreeSet<String>| paths.iter().map(path).collect();
         Self {
             rust: Rust {
+                names: self.rust.names.clone(),
                 functions: (self.rust.functions.iter())
                     .map(|(name, count)| (path(name), *count))
                     .collect(),

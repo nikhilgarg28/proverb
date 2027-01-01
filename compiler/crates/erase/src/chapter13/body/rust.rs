@@ -419,7 +419,8 @@ pub(crate) fn lower_import(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
         })
         .collect::<Result<Vec<_>>>()?;
     let (_, function) = inst.name.rsplit_once("::").unwrap_or(("", &inst.name));
-    let id = blake3::Hash::from_bytes(inst.key.symbol()).to_hex();
+    let names = cx.rust.map_or("", |rust| &rust.names);
+    let id = blake3::keyed_hash(&inst.key.symbol(), names.as_bytes()).to_hex();
     let call = RustCall {
         symbol: format!("{function}_{}", &id[..16]),
         function: function.into(),
