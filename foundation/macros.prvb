@@ -109,6 +109,9 @@ impl<T: Copy> ConstArray<T> {
     #[attr(Lang { item: "macros.const_array.at" })]
     fn at(self, i: usize) -> Option<T>;
 
+    #[attr(Lang { item: "macros.const_array.count" })]
+    fn count(self) -> usize;
+
     /// Retain the selected elements in their original order.
     pub fn filter<F: Select<T> + Copy>(self, select: F) -> Self {
         let mut out = self.blank();
@@ -117,9 +120,13 @@ impl<T: Copy> ConstArray<T> {
             match self.at(i) {
                 None => break,
                 Some(x) => {
-                    if select.keep(x) { out = out.append(x); }
-                    if i < self.len() { i += 1usize; }
-                }
+                    if select.keep(x) {
+                        out = out.append(x);
+                    }
+                    if i < self.count() {
+                        i += 1usize;
+                    }
+                },
             }
         }
         out

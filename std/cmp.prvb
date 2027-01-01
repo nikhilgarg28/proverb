@@ -312,134 +312,168 @@ impl<T: ?Discard + ?Send + Ord> TotalOrder for ModelOf<Option<T>> {
 use std::proof::search;
 
 pub trait Structural: Eq {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b);
 }
 
 impl Structural for bool {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for char {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for u8 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for u16 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for u32 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for u64 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for u128 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for usize {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for i8 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for i16 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for i32 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for i64 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for i128 {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl Structural for isize {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         prove!(_) by search
     }
 }
 
 impl<T: Literal + Structural> Structural for Static<T> {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         T::identical(a, b, h)
     }
 }
 
 impl<T: Structural> Structural for Option<T> {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         match a {
             None => match b {
@@ -468,9 +502,14 @@ impl<T: Structural> Structural for Option<T> {
 
 use std::macros::{Decl, Struct, Impl, Stmts, Var, FieldOf, Expr, Generics, Arms};
 
-logic fn field_identity<T: Structural>(a: Snap<T>, b: Snap<T>,
-    h: @(<T as Model>::model(a) == <T as Model>::model(b))
-) -> @(a === b) { T::identical(a, b, h) }
+logic fn field_identity<T: Structural>(
+    a: Snap<T>,
+    b: Snap<T>,
+    h: @(<T as Model>::model(a) == <T as Model>::model(b)),
+) -> @(a === b) {
+    T::identical(a, b, h)
+}
+
 open logic fn same_model<T: Structural>(a: Snap<T>, b: Snap<T>) -> Prop {
     <T as Model>::model(a) == <T as Model>::model(b)
 }
@@ -479,11 +518,15 @@ logic fn impossible_identity<T>(a: Snap<T>, b: Snap<T>, h: @(false)) -> @(a === 
     let g: @(a === b) = unreachable(refute(h));
     g
 }
+
 derive Structural using derive_identity;
+
 macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Structural> {
     match subject.as_struct() {
-        Some(s) => { return derive_record_identity(s); }
-        None => {}
+        Some(s) => {
+            return derive_record_identity(s);
+        }
+        None => {},
     }
     let mut gens: Generics = ``;
     for param in subject.generics {
@@ -509,7 +552,10 @@ macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Stru
                         for x in a.fields {
                             match b.fields.get(i) {
                                 Some(y) => {
-                                    let left: Some<|T: Structural + Eq + PartialEq| -> Expr<Snap<T>>> = x.require();
+                                    let left: Some<
+                                        |T: Structural + Eq + PartialEq| -> Expr<Snap<T>>,
+                                    > =
+                                        x.require();
                                     let part: Expr<Prop> = `same_model($left, $y)`;
                                     if i == 0usize {
                                         claim = part;
@@ -519,7 +565,7 @@ macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Stru
                                     let step: Stmts = `let p = field_identity($left, $y, _);`;
                                     steps = `$steps $step`;
                                 }
-                                None => {}
+                                None => {},
                             }
                             i = i.wrapping_add(1usize);
                         }
@@ -531,22 +577,33 @@ macro fn derive_identity<S: Eq + DerivedModel>(subject: Decl<S>) -> Impl<S: Stru
                         },`;
                         rhs = `$rhs $yes`;
                     } else {
-                        let no: Arms = `$(b.pat) => { impossible_identity($l, $r, _) },`;
+                        let no: Arms = `$(b.pat) => {
+                            impossible_identity($l, $r, _)
+                        },`;
                         rhs = `$rhs $no`;
                     }
                 }
-                let arm: Arms = `$(a.pat) => { let p: @($l === $r) = match $r { $rhs }; p },`;
+                let arm: Arms = `$(a.pat) => {
+                    let p: @($l === $r) = match $r {
+                        $rhs
+                    };
+                    p
+                },`;
                 cases = `$cases $arm`;
             }
-        }
+        },
     }
     `impl<$gens> Structural for S {
-        logic fn identical(left: Snap<Self>, right: Snap<Self>,
-            h: @(<S as Model>::model(left) == <S as Model>::model(right))
+        logic fn identical(
+            left: Snap<Self>,
+            right: Snap<Self>,
+            h: @(<S as Model>::model(left) == <S as Model>::model(right)),
         ) -> @(left === right) {
             let $l = left;
             let $r = right;
-            match left { $cases }
+            match left {
+                $cases
+            }
         }
     }`
 }
@@ -576,8 +633,10 @@ fn derive_record_identity<S: Eq>(s: Struct<S>) -> Impl<S: Structural> {
         steps = `$steps $step`;
     }
     `impl<$gens> Structural for S {
-        logic fn identical(left: Snap<Self>, right: Snap<Self>,
-            h: @(<S as Model>::model(left) == <S as Model>::model(right))
+        logic fn identical(
+            left: Snap<Self>,
+            right: Snap<Self>,
+            h: @(<S as Model>::model(left) == <S as Model>::model(right)),
         ) -> @(left === right) {
             let $a = left;
             let $b = right;
@@ -595,8 +654,13 @@ fn derive_record_identity<S: Eq>(s: Struct<S>) -> Impl<S: Structural> {
 // Equality of the projected list determines each component by its own law.
 use std::logical::{List, project};
 
-logic fn recover_components<T: Structural>(xs: List<Snap<T>>, ys: List<Snap<T>>,
-    h: @(project(xs, |v: Snap<T>| <T as Model>::model(v)) == project(ys, |v: Snap<T>| <T as Model>::model(v)))
+logic fn recover_components<T: Structural>(
+    xs: List<Snap<T>>,
+    ys: List<Snap<T>>,
+    h: @(
+        project(xs, |v: Snap<T>| <T as Model>::model(v))
+            == project(ys, |v: Snap<T>| <T as Model>::model(v))
+    ),
 ) -> @(xs === ys) {
     match xs {
         List::Nil => match ys {
@@ -614,8 +678,11 @@ logic fn recover_components<T: Structural>(xs: List<Snap<T>>, ys: List<Snap<T>>,
                 g
             },
             List::Cons(y, b) => {
-                let both: @(<T as Model>::model(x) == <T as Model>::model(y)
-                    && project(a, |v: Snap<T>| <T as Model>::model(v)) == project(b, |v: Snap<T>| <T as Model>::model(v))) = _;
+                let both: @(
+                    <T as Model>::model(x) == <T as Model>::model(y)
+                        && project(a, |v: Snap<T>| <T as Model>::model(v))
+                            == project(b, |v: Snap<T>| <T as Model>::model(v))
+                ) = _;
                 let first = T::identical(x, y, _);
                 let rest = recover_components<T>(a, b, _);
                 _
@@ -625,8 +692,10 @@ logic fn recover_components<T: Structural>(xs: List<Snap<T>>, ys: List<Snap<T>>,
 }
 
 impl<T: Structural, const N: usize> Structural for [T; N] {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         let xs: List<Snap<T>> = a.element_snapshots();
         let ys: List<Snap<T>> = b.element_snapshots();
@@ -636,8 +705,10 @@ impl<T: Structural, const N: usize> Structural for [T; N] {
 }
 
 impl Structural for str {
-    logic fn identical(a: Snap<Self>, b: Snap<Self>,
-        h: @(<Self as Model>::model(a) == <Self as Model>::model(b))
+    logic fn identical(
+        a: Snap<Self>,
+        b: Snap<Self>,
+        h: @(<Self as Model>::model(a) == <Self as Model>::model(b)),
     ) -> @(a === b) {
         let xs: List<Snap<u8>> = a.element_snapshots();
         let ys: List<Snap<u8>> = b.element_snapshots();

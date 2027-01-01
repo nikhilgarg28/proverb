@@ -200,13 +200,15 @@ macro fn clone_record<S: DerivedModel>(subject: Decl<S>) -> Impl<S: Clone> {
                             result # (law)
                         },`;
                     }
-                }
+                },
             }
             `impl<$gens> Clone for S {
                 fn clone(&$me) -> (r: Self) gives(@(r === $me)) {
-                    match &$me { $arms }
+                    match &$me {
+                        $arms
+                    }
                 }
             }`
-        }
+        },
     }
 }

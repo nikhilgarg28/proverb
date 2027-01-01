@@ -585,3 +585,11 @@ fn field_attributes_preserve_value_tokens() {
         "struct Row {\n    #[attr(Tag { n: 1u32 })]\n    x: u32,\n}\n",
     );
 }
+
+#[test]
+fn complete_arm_splices_supply_their_own_separators() {
+    let input = "fn select(arms: Arms) -> Expr<bool> { `match value { $arms }` }";
+    let output = format_source(input, SourceKind::Module).unwrap();
+    assert!(output.contains("$arms\n"), "{output}");
+    assert_eq!(format_source(&output, SourceKind::Module).unwrap(), output);
+}

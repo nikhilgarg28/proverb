@@ -454,6 +454,7 @@ fn array_primitive(resolved: &Resolved, sigs: &Sigs, f: &FnSig) -> R<Option<Arra
     let node = file.parsed.tree.node(f.node);
     Ok(
         match proverb_resolve::lang_attr(node, &file.text).as_deref() {
+            Some("macros.const_array.count") => Some(ArrayMethod::Len),
             Some("macros.const_array.blank") => Some(ArrayMethod::Blank),
             Some("macros.const_array.append") => Some(ArrayMethod::Append),
             Some("macros.const_array.at") => Some(array_get(resolved, sigs, node)?),

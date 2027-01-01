@@ -164,11 +164,12 @@ impl PartialEq for str {
         let xa: @(length(xs) === a.len()) = trans(ax, al);
         let yb: @(length(ys) === b.len()) = trans(bys, bl);
         if a.len() != b.len() {
-            let different: @(!(a == b)) = |same| {
-                let identical = <List<Nat> as ExactEquiv>::exact(xs, ys, same);
-                let size: @(length(xs) === length(ys)) = _;
-                _
-            };
+            let different: @(!(a == b)) =
+                |same| {
+                    let identical = <List<Nat> as ExactEquiv>::exact(xs, ys, same);
+                    let size: @(length(xs) === length(ys)) = _;
+                    _
+                };
             return false;
         }
         // Each equal pair leaves only the two suffixes to compare.
@@ -193,9 +194,7 @@ impl PartialEq for str {
                         |u: Nat| u == read_at(ys, i, ly),
                         subst(sym(head_b), |v: Nat| av == v, yes),
                     );
-                let next: @(
-                    (a == b) <==> (drop_list(i + 1, xs) == drop_list(i + 1, ys))
-                ) = _;
+                let next: @((a == b) <==> (drop_list(i + 1, xs) == drop_list(i + 1, ys))) = _;
                 i += 1;
                 within = _;
                 same = next;
