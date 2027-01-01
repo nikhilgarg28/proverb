@@ -21,16 +21,16 @@ chapter 134 says of them:
    on x86-64. A build of std that switches threads at each atomic step, from a
    seed, is missing, and so are a sanitizer run and a run on ARM.
 5. **Other systems.** Threads start through `pthread_create`. Only
-   the C backend also has `CreateThread` for Windows, and only Linux has run.
-   Waiting is a system call of Linux in the native backends. The C backend has
-   it for macOS and Windows too, and elsewhere it lets others run instead.
+   the C backend also has `CreateThread` for Windows. Linux and macOS have run.
+   Waiting is a call of the system on both, in every backend. The C backend has
+   one for Windows too, and elsewhere it lets others run instead.
 
 Found beside it:
 
 6. A bound `T: Closed` on the parameter of an `impl` makes every question about
    that trait unanswerable (P0200 for `<W<T> as Trait>::Output`). The bound on
    the function that needs it works, and std does that.
-7. `#[derive(!Send)]` is accepted and does nothing. It should be an error that
+7. `#[derive(!Send)]` was accepted and did nothing. Now it is P0339, which
    names `?Send` and `OneThread`.
 8. A local that only an implicit `needs` or a proof search uses gets the
    warning W0003, "never used".

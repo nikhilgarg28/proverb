@@ -21,6 +21,7 @@ use crate::shared::{Shared, Tree};
 use proverb_store::terms::{
     Args, Few, Id, Info, List, Numeral, PAYLOADS, Sort, Store, Sym, View as Kernel, is_numeral, tag,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A Core term: the id of its node.
@@ -551,7 +552,34 @@ pub mod mk {
 
 /// The id of `t` in `s`, putting in what `s` lacks. A numeral that is not
 /// decimal digits is refused, and so is a number past [`PAYLOADS`].
+///
+/// A part that the tree holds in several places is read once: a proof can be
+/// exponentially larger written out than as the parts it shares.
 pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
+    intern_in(s, t, &mut Seen::default())
+}
+
+/// The ids of the shared parts of one tree, by where each is.
+type Seen = HashMap<*const Tm, TmId>;
+
+fn intern_part(s: &mut Store, t: &Arc<Tm>, seen: &mut Seen) -> Result<TmId, String> {
+    intern_held(s, t, Arc::strong_count(t) > 1, seen)
+}
+
+/// [`intern_part`], where `shared` says that the tree may reach `t` again.
+fn intern_held(s: &mut Store, t: &Arc<Tm>, shared: bool, seen: &mut Seen) -> Result<TmId, String> {
+    if !shared {
+        return intern_in(s, t, seen);
+    }
+    if let Some(&id) = seen.get(&Arc::as_ptr(t)) {
+        return Ok(id);
+    }
+    let id = intern_in(s, t, seen)?;
+    seen.insert(Arc::as_ptr(t), id);
+    Ok(id)
+}
+
+fn intern_in(s: &mut Store, t: &Tm, seen: &mut Seen) -> Result<TmId, String> {
     Ok(match t {
         Tm::Var { x } => {
             let x = s.sym(x);
@@ -570,60 +598,71 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
         }
         Tm::App { .. } => {
             // the call is one node, with all its arguments
-            let (mut f, mut given) = (t, vec![]);
-            while let Tm::App { f: of, a } = f {
-                given.push(a);
-                f = of;
+            // (`t` is an application, so both loops have a first step)
+            // The calls inside this one are not nodes of their own: where
+            // one is shared, so are its function and arguments.
+            let (mut f, mut given) = (None, vec![]);
+            let (mut at, mut shared) = (t, false);
+            while let Tm::App { f: of, a } = at {
+                given.push((a, shared || Arc::strong_count(a) > 1));
+                shared |= Arc::strong_count(of) > 1;
+                f = Some(of);
+                at = of;
             }
-            let f = intern(s, f)?;
+            let f = f.expect("an application");
+            let f = intern_held(s, f, shared, seen)?;
             let mut args = TmIds::new();
-            for a in given.into_iter().rev() {
-                args.push(intern(s, a)?);
+            for (a, shared) in given.into_iter().rev() {
+                args.push(intern_held(s, a, shared, seen)?);
             }
             mk::apps(s, f, args)
         }
         Tm::Lam { domain, body } => {
-            let (domain, body) = (intern(s, domain)?, intern(s, body)?);
+            let (domain, body) = (intern_part(s, domain, seen)?, intern_part(s, body, seen)?);
             s.tm(View::Lam { domain, body })
         }
         Tm::Pi { domain, body } => {
-            let (domain, body) = (intern(s, domain)?, intern(s, body)?);
+            let (domain, body) = (intern_part(s, domain, seen)?, intern_part(s, body, seen)?);
             s.tm(View::Pi { domain, body })
         }
         Tm::LetE { ty, value, body } => {
-            let (ty, value, body) = (intern(s, ty)?, intern(s, value)?, intern(s, body)?);
+            let (ty, value, body) = (
+                intern_part(s, ty, seen)?,
+                intern_part(s, value, seen)?,
+                intern_part(s, body, seen)?,
+            );
             s.tm(View::LetE { ty, value, body })
         }
         Tm::Nat { n } if is_numeral(n) => TmId(s.nat(n)),
         Tm::Nat { .. } => return Err("invalid natural literal".into()),
         Tm::Field { t, f } => {
-            let t = intern(s, t)?;
+            let t = intern_part(s, t, seen)?;
             let f = s.sym(f);
             s.tm(View::Field { t, f })
         }
         Tm::SetField { t, f, v } => {
-            let t = intern(s, t)?;
+            let t = intern_part(s, t, seen)?;
             let f = s.sym(f);
-            let v = intern(s, v)?;
+            let v = intern_part(s, v, seen)?;
             s.tm(View::SetField { t, f, v })
         }
         Tm::Record { s: sh, values } => {
-            let sh = intern_shape(s, sh)?;
-            let values = intern_all(s, values)?;
+            let sh = shape_in(s, sh, seen)?;
+            let values = intern_all(s, values, seen)?;
             s.tm(View::Record { s: sh, values })
         }
         Tm::Variant { s: sh, v, values } => {
-            let sh = intern_shape(s, sh)?;
+            let sh = shape_in(s, sh, seen)?;
             let v = s.sym(v);
-            let values = intern_all(s, values)?;
+            let values = intern_all(s, values, seen)?;
             s.tm(View::Variant { s: sh, v, values })
         }
         Tm::IsBool { t, value } => {
-            let t = intern(s, t)?;
+            let t = intern_part(s, t, seen)?;
             s.tm(View::IsBool { t, value: *value })
         }
         Tm::ShapeTy { s: sh } => {
-            let sh = intern_shape(s, sh)?;
+            let sh = shape_in(s, sh, seen)?;
             s.tm(View::ShapeTy { s: sh })
         }
         Tm::Cases {
@@ -633,23 +672,24 @@ pub fn intern(s: &mut Store, t: &Tm) -> Result<TmId, String> {
             u,
             arms,
         } => {
-            let sh = intern_shape(s, sh)?;
-            let (t, r) = (intern(s, t)?, intern(s, r)?);
-            let mut items = vec![TmId(s.sort(fits(*u)?)), r];
+            let sh = shape_in(s, sh, seen)?;
+            let (t, r) = (intern_part(s, t, seen)?, intern_part(s, r, seen)?);
+            let u = u.intern(s)?;
+            let mut items = vec![TmId(s.sort(u)), r];
             for a in arms {
-                items.push(intern(s, a)?);
+                items.push(intern_in(s, a, seen)?);
             }
             let list = s.tms(&items).list;
             s.tm(View::Cases {
                 s: sh,
                 t,
                 r,
-                u: *u,
+                u,
                 arms: Tms { list, skip: 2 },
             })
         }
         Tm::Model { t, r } => {
-            let (t, r) = (intern(s, t)?, intern(s, r)?);
+            let (t, r) = (intern_part(s, t, seen)?, intern_part(s, r, seen)?);
             s.tm(View::Model { t, r })
         }
         Tm::Unrepresented { what } => {
@@ -672,43 +712,51 @@ fn fits(n: u32) -> Result<u32, String> {
         .ok_or_else(|| format!("{n} is too large"))
 }
 
-fn intern_all(s: &mut Store, ts: &[Tm]) -> Result<Tms, String> {
+fn intern_all(s: &mut Store, ts: &[Tm], seen: &mut Seen) -> Result<Tms, String> {
     let items = ts
         .iter()
-        .map(|t| intern(s, t))
+        .map(|t| intern_in(s, t, seen))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(s.tms(&items))
 }
 
 /// The id of shape `sh` in `s`, putting in what `s` lacks.
 pub fn intern_shape(s: &mut Store, sh: &Shape) -> Result<ShapeId, String> {
+    shape_in(s, sh, &mut Seen::default())
+}
+
+fn shape_in(s: &mut Store, sh: &Shape, seen: &mut Seen) -> Result<ShapeId, String> {
     Ok(match sh {
         Shape::Scalar { r#type } => {
-            let r#type = intern(s, r#type)?;
+            let r#type = intern_part(s, r#type, seen)?;
             s.shape(ShapeView::Scalar { r#type })
         }
         Shape::Proof { prop } => {
-            let prop = intern(s, prop)?;
+            let prop = intern_part(s, prop, seen)?;
             s.shape(ShapeView::Proof { prop })
         }
         Shape::Record { name, fields } => {
             let name = s.sym(name);
-            let fields = intern_parts(s, fields)?;
+            let fields = intern_parts(s, fields, seen)?;
             s.shape(ShapeView::Record { name, fields })
         }
         Shape::Named { name, args } => {
             let name = s.sym(name);
-            let args = intern_all(s, args)?;
+            let args = intern_all(s, args, seen)?;
             s.shape(ShapeView::Named { name, args })
         }
     })
 }
 
-fn intern_parts(s: &mut Store, parts: &[(String, Shape)]) -> Result<Parts, String> {
+fn intern_parts(
+    s: &mut Store,
+    parts: &[(String, Shape)],
+    seen: &mut Seen,
+) -> Result<Parts, String> {
     let mut items = vec![];
     for (f, sh) in parts {
         let f = s.sym(f);
-        let sh = intern_shape(s, sh)?;
+        let sh = shape_in(s, sh, seen)?;
         items.push(s.mk_node(tag::SHAPE_PART, &[f.0, sh.0.0]).0);
     }
     Ok(Parts(s.list(&items)))
@@ -784,7 +832,7 @@ pub fn unfold(s: &Store, t: TmId) -> Tm {
             s: Arc::new(unfold_shape(s, sh)),
             t: bx(t),
             r: bx(r),
-            u,
+            u: crate::proof_kernel::Level::read(s, u),
             arms: all(arms),
         },
         View::Model { t, r } => Tm::Model { t: bx(t), r: bx(r) },
@@ -905,6 +953,16 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
     if fs.is_empty() {
         return t;
     }
+    fill_by(st, t, snaps, &|i| fs.iter().find(|e| e.0 == i).map(|e| e.1))
+}
+
+/// [`fill`] with what `of` gives for each number.
+pub fn fill_by(
+    st: &mut Store,
+    t: TmId,
+    snaps: &LayeredVec<SnapDecl>,
+    of: &dyn Fn(u32) -> Option<TmId>,
+) -> TmId {
     let mut memo = Default::default();
     TmId(st.rewrite(
         t.0,
@@ -914,10 +972,10 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
             // Kernel::part. A dependent sibling can mention fields which
             // cannot be reconstructed as a standalone product in logic.
             // Only a checked current value qualifies, never a written term.
-            if let Some((of, f)) = read(st, id)
-                && let Some(now) = now(st, of.0)
-                && let Some((_, value)) = fs.iter().find(|(i, _)| *i == now)
-                && let View::Record { s, values } = st.tm_view(*value)
+            if let Some((read, f)) = read(st, id)
+                && let Some(now) = now(st, read.0)
+                && let Some(value) = of(now)
+                && let View::Record { s, values } = st.tm_view(value)
                 && let Some(i) = super::snaps::field_index(snaps, st, s, f)
             {
                 return st.tms_items(values).get(i).map(|t| t.0);
@@ -927,7 +985,7 @@ pub fn fill(st: &mut Store, t: TmId, snaps: &LayeredVec<SnapDecl>, fs: &[(u32, T
                 None => id.hole().or_else(|| now(st, id)),
             };
             let asked = asked?;
-            fs.iter().find(|(i, _)| *i == asked).map(|(_, v)| v.0)
+            of(asked).map(|v| v.0)
         },
         &mut memo,
     ))
@@ -1536,14 +1594,14 @@ pub fn as_ids() -> bool {
 }
 
 /// The default universe of a case analysis's family: `Sort 1`, types.
-pub fn sort_one() -> u32 {
-    1
+pub fn sort_one() -> crate::proof_kernel::Level {
+    1.into()
 }
 
 /// Whether a case analysis's universe may be left out when written: it is
 /// the default, as [`omit_false`].
-pub fn omit_one(u: &u32) -> bool {
-    *u == 1 && !as_ids()
+pub fn omit_one(u: &crate::proof_kernel::Level) -> bool {
+    *u == 1.into() && !as_ids()
 }
 
 /// Whether a `false` field may be left out when written: only in the

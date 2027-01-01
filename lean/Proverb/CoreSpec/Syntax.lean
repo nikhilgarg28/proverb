@@ -100,7 +100,7 @@ inductive CTy (Tm LT : Type) where
   no names: `body` writes type binder `i` of the trait value type `d` levels
   out as `.param (anyBinder d i)`, and logical binder `j` as the logical
   variable `anyLogical d j` (`d = 0` for the innermost). -/
-  | any (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (logicals : List LT)
+  | any (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (logicals : List LT)
       (body : CTy Tm LT)
 
 /-- Which type of the logic an argument of a type is (`core.type.logical`),
@@ -483,8 +483,10 @@ inductive Stmt (Tm LT : Type) where
   /-- `case M p of { V => s | .. }`, on the tag of a place, `M` being `&` or
   `&mut`; the payload is `p@V` in each arm. -/
   | casePlace (exclusive : Bool) (p : Place Tm LT) (h : String) (arms : List (String × Stmt Tm LT))
-  /-- `select p as V using t; s` -/
-  | select (p : Place Tm LT) (v : String) (proof : Tm) (rest : Stmt Tm LT)
+  /-- `select p as V using t as h; s`: `t` fixes that the union at `p` is
+  `V`, and `h` names its payload as an arm of a `case` on the tag of a place
+  does. -/
+  | select (p : Place Tm LT) (v : String) (proof : Tm) (h : String) (rest : Stmt Tm LT)
   /-- `select o as V(x..) using t as h; s`, by value: `t` fixes that the union
   `o` is `V`, `o` is moved whole, its runtime payload is the new locals
   `x..`, and `h : @(o === V(y..))` names the payload as in a `case` arm. -/

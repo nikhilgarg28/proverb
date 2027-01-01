@@ -1,0 +1,12 @@
+{
+  "question": "Can a by-value let leave a linear field under a wildcard?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0223",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct Ticket { n: u32 }\n\nfn eat(_x: Ticket) needs(&Abort) { loop {} }\n\nfn f(p: (Ticket, Ticket)) needs(&Abort) {\n    let (a, _) = p;\n    eat(a);\n    eat(p.1);\n}\n"
+  }
+}

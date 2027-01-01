@@ -159,7 +159,9 @@ partial def ty : CTy KTm KTy → String
   | .any bs ls body =>
       let tys := bs.mapIdx fun i (bounds, marks) =>
         let bs' := (if marks.maybeLinear then ["?Discard"] else []) ++ (if marks.maybeLocal then ["?Send"] else [])
-          ++ bounds.map fun (I, args) => if args.isEmpty then I else I ++ "<" ++ commas (args.map ty) ++ ">"
+          ++ bounds.map fun (I, args, fixed) =>
+            let shown := args.map ty ++ fixed.map fun (n,t) => n ++ " = " ++ ty t
+            if shown.isEmpty then I else I ++ "<" ++ commas shown ++ ">"
         anyBinder 0 i ++ (if bs'.isEmpty then "" else ": " ++ " + ".intercalate bs')
       let logicals := ls.mapIdx fun j A => anyLogical 0 j ++ ": " ++ kty A
       let binders := match logicals with
@@ -297,7 +299,8 @@ partial def stmt (d : Nat) : Stmt KTm KTy → String
   | .openAny p t xs ls body =>
       indent d ++ "open " ++ place p ++ ": " ++ ty t ++ " as <" ++ commas (xs ++ ls) ++ "> {\n"
         ++ stmt (d + 1) body ++ indent d ++ "}\n"
-  | .select p v t s => line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ ";") s
+  | .select p v t h s =>
+    line ("select " ++ place p ++ " as " ++ v ++ " using " ++ term t ++ " as " ++ h ++ ";") s
   | .selectVal o v t h xs s =>
     line ("select " ++ operand o ++ " as " ++ v ++ "(" ++ commas xs ++ ") using " ++
       term t ++ " as " ++ h ++ ";") s

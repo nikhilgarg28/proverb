@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`Current<t>` is not `Send`, and `T` is not marked `?Send`"
+    "contains": "`Current<t>` does not satisfy `Send` required by `hold`"
   }
 }

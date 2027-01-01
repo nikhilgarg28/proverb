@@ -265,17 +265,20 @@ struct Atomic<T: Atom + Copy + Typed> {
     n: Nat,
     sized: @(n === layout_size<T>()),
     rest: Spent<a, n>,
-    carved: @(rest.size() === layout_size<T>() && rest.count() === 1),
+    carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> ticket.issuer() === Malloc::id()) && ticket.align() === rest.block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === Malloc::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 fn start<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, g: Grant<T, a, FULL>, v: T) -> (
     c: Claim<Heap, Loc, Shared<T>, a>,
 )
-    needs(at: @(p.loc() === a), free: @(g.slot() === Slot::Uninit))
+    needs(at: @(p.loc() === a), free: @(snap!(g).slot() === Slot::Uninit))
 {
-    let same: @(g.slot() === emptied<T>()) = trans(free, sym(emptied_is<T>()));
+    let same: @(snap!(g).slot() === emptied<T>()) = trans(free, sym(emptied_is<T>()));
     let h = g.into_holding(emptied<T>());
     let b: @(
         atomic::begins<Heap, T>(
@@ -327,7 +330,7 @@ fn stop<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, c: Claim<Heap, Loc, Shared<T>
     g: Grant<T, a, FULL>,
 )
     needs(at: @(p.loc() === a))
-    gives(@(g.slot() === Slot::Uninit))
+    gives(@(snap!(g).slot() === Slot::Uninit))
 {
     let ok = shared_ok<T>(c.state, a);
     let h =
@@ -368,7 +371,7 @@ fn stop<T: Atom + Copy + Typed, a: Loc>(p: Ptr<T>, c: Claim<Heap, Loc, Shared<T>
             exchanges_equal<Heap>(y, cell_of<T>(a, emptied<T>()), e),
         );
     let g = Grant::from_holding(emptied<T>(), h);
-    let r: @(g.slot() === Slot::Uninit) = trans(_, emptied_is<T>());
+    let r: @(snap!(g).slot() === Slot::Uninit) = trans(_, emptied_is<T>());
     (v, g)
 }
 
@@ -393,8 +396,8 @@ impl<T: Atom + Copy + Typed> Atomic<T> {
     fn made(v: T, a: Loc, n: Nat, block: Raw<a, n>) -> Atomic<T>
         needs(
             @(n === layout_size<T>()),
-            @(layout_align<T>() <= block.bytes.align()),
-            @(n > 0 ==> block.ticket.issuer() === Malloc::id()),
+            @(layout_align<T>() <= snap!(block.bytes).align()),
+            @(n > 0 ==> snap!(block.ticket).issuer() === Malloc::id()),
         )
     {
         let Raw { ptr: raw, at: raw_at, bytes, ticket, paired } = block;

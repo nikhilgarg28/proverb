@@ -404,9 +404,9 @@ def anyAt (Cs : List (CTy Tm LT)) (ts : List Tm) (body : CTy Tm LT) : CTy Tm LT 
   body.instAny 0 Cs (fun d => K.substTm (σ d)) (fun d => K.subst (σ d))
 
 /-- The bounds of a binder at the witnesses given. -/
-def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT))) :
+def boundsAt (Cs : List (CTy Tm LT)) (ts : List Tm) (bs : List (String × List (CTy Tm LT) × List (String × CTy Tm LT))) :
     List (Bound Tm LT) :=
-  bs.map fun b => { trait := b.1, args := b.2.map (anyAt K Cs ts) }
+  bs.map fun b => { trait := b.1, args := b.2.1.map (anyAt K Cs ts), bindings := b.2.2.map fun (n,t) => (n, anyAt K Cs ts t) }
 
 /-- `core.any.witness` for a type witness `C` of a construction of type
 `T`: exactly a name bound by an enclosing `open`, whose open names (those
@@ -430,7 +430,7 @@ type with the binders named; each opened type in `L` as a type parameter
 with its binder's bounds; each opened logical name in `L` at its binder's
 type; every opened name recorded with the place's type. -/
 def openedState (S1 : State Tm LT) (T : CTy Tm LT)
-    (binders : List (List (String × List (CTy Tm LT)) × BinderMarks)) (ls : List LT)
+    (binders : List (List (String × List (CTy Tm LT) × List (String × (CTy Tm LT))) × BinderMarks)) (ls : List LT)
     (names lnames : List String) : State Tm LT :=
   let Cs := names.map CTy.param
   let ts := lnames.map K.var
@@ -615,7 +615,7 @@ inductive RValOk : State Tm LT → RVal Tm LT → CTy Tm LT → Tm → State Tm 
       -- one piece of evidence for each bound of each binder, proving it
       evs.length = ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).length →
       (∀ p ∈ ((binders.zip Cs).flatMap fun e => (boundsAt K Cs ts e.1.1).map (e.2, ·)).zip evs,
-        D.proves S.logic p.2 p.1.1 p.1.2) →
+        D.proves S.logic p.2 p.1.1 p.1.2 ∧ (p.1.2.bindings = [] ∨ D.implements p.1.1 p.1.2)) →
       (∀ e ∈ binders.zip Cs, D.classes e.1.2.param e.2) →
       (∀ e ∈ ls.zip ts,
         K.hasType S.logic e.2 (K.subst { terms := ts.mapIdx fun j t => (anyLogical 0 j, t) } e.1)) →
@@ -753,7 +753,7 @@ inductive ErasedBody : Stmt Tm LT → Prop
       ErasedBody (.case o h arms)
   | casePlace {e p h arms} : p.noStatic = true → (∀ a ∈ arms, ErasedBody a.2) →
       ErasedBody (.casePlace e p h arms)
-  | select {p v t s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t s)
+  | select {p v t h s} : p.noStatic = true → ErasedBody s → ErasedBody (.select p v t h s)
   | selectVal {o v t h xs s} : o.noStatic = true → ErasedBody s →
       ErasedBody (.selectVal o v t h xs s)
   | join {j l ps b s} : ErasedBody b → ErasedBody s → ErasedBody (.join j l ps b s)
@@ -775,7 +775,7 @@ def ErasedSig (fs : FnSig Tm LT) : Prop :=
 /-- The functions a body calls by name. -/
 partial def Stmt.callees : Stmt Tm LT → List (Callee Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s =>
     s.callees
   | .assign _ (.call f ..) s => f.callee :: s.callees
@@ -795,7 +795,7 @@ declarations answer for as for its own type parameters (`Decls`,
 `core.any.open`). -/
 partial def Stmt.openedScope : Stmt Tm LT → List (TyParam Tm LT)
   | .var _ _ s | .letE _ _ _ s | .bind _ _ s  | .unpack _ s | .destruct _ s
-  | .pack _ _ s | .select _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
+  | .pack _ _ s | .select _ _ _ _ s | .selectVal _ _ _ _ _ s | .endE _ s | .clear _ s
   | .hold _ _ _ _ s | .release _ _ s | .assign _ _ s | .holdCall _ _ _ _ _ _ s | .enter _ _ _ _ _ s => s.openedScope
   | .case _ _ arms => arms.flatMap fun a => a.2.2.openedScope
   | .casePlace _ _ _ arms => arms.flatMap fun a => a.2.openedScope
@@ -954,6 +954,16 @@ def armState (S S1 : State Tm LT) (T : CTy Tm LT) (t : Tm) (h v : String)
         (e.1, { ty := e.2.2, content := .whole (K.var e.2.1) })
       logic := S1.logic ++ armFacts K T t h v Us }
 
+/-- The state where the enum or union at the place `rp` is known to be its
+variant `v`: the payload `p@V` is the payload's names (`core.check.case`,
+`core.check.select`). -/
+def inVariant (S : State Tm LT) (rp : RPlace Tm) (T : CTy Tm LT) (t : Tm) (h v : String)
+    (Us : List (CTy Tm LT)) : State Tm LT :=
+  let S2 := S.addLogic (armFacts K T t h v Us)
+  { S2 with
+    known := (rp, v) :: S2.known
+    payloads := (rp, v, K.variant T v ((payloadNames h Us.length).map K.var)) :: S2.payloads }
+
 /-- The declared field type at the values currently in the open record.
 An absent sibling must never resolve to an unrelated ambient variable. -/
 def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
@@ -1073,8 +1083,8 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       Writes K D S rp
         (.anyOpen m t (anyAt K (names.map CTy.param) (lnames.map K.var) body) (.whole (K.var e)))
         S1 →
-      Checks J (openedState K (S1.addLogic [(e, K.snap (anyAt K (names.map CTy.param)
-        (lnames.map K.var) body))]) T binders ls names lnames) s →
+      Checks J ((openedState K S1 T binders ls names lnames).addLogic
+        [(e, K.snap (anyAt K (names.map CTy.param) (lnames.map K.var) body))]) s →
       Checks J S (.openAny p T names lnames s)
   /-- `core.any.close`: the payload is whole and no hold is on it; the place
   is whole again, at its content at the `open` after read access and at a
@@ -1108,18 +1118,16 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       (if ex then S.canWrite K rp else S.canRead K rp) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us → ∀ y ∈ payloadNames h Us.length, S.fresh y) →
       (∀ a ∈ arms, ∀ Us, vs.lookup a.1 = some Us →
-        let S2 := S.addLogic (armFacts K T t h a.1 Us)
-        Checks J { S2 with
-          known := (rp, a.1) :: S2.known
-          payloads := (rp, a.1, K.variant T a.1 ((payloadNames h Us.length).map K.var)) ::
-            S2.payloads } a.2) →
+        Checks J (inVariant K S rp T t h a.1 Us) a.2) →
       Checks J S (.casePlace ex p h arms)
-  /-- `core.check.select`: there is no `case` on a union. -/
-  | select {J S p rp T t vs v pr s} :
-      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → v ∈ vs.map Prod.fst →
-      K.hasType S.logic pr (K.isVariant T t v) →
-      Checks J { S with known := (rp, v) :: S.known } s →
-      Checks J S (.select p v pr s)
+  /-- `core.check.select`: there is no `case` on a union. What follows knows
+  what the arm of a `case` on the tag of a place does. -/
+  | select {J S p rp T t vs v Us pr h s} :
+      PlaceOk K D S p rp T (.whole t) → D.union T = some vs → vs.lookup v = some Us →
+      K.hasType S.logic pr (K.isVariant T t v) → S.fresh h →
+      (∀ y ∈ payloadNames h Us.length, S.fresh y) →
+      Checks J (inVariant K S rp T t h v Us) s →
+      Checks J S (.select p v pr h s)
   /-- `core.check.select`, by value: the union is moved whole, as by a
   `case` arm with a binder list, and its runtime payload is the new locals;
   `h` names the payload as in that arm. -/
@@ -1311,13 +1319,20 @@ def ForeignLoanOk (exclusive : Bool) (T : CTy Tm LT) : Prop :=
   D.complete T ∨ D.object T ∨ (∃ E, T = .slice E ∧ D.complete E) ∨
     (exclusive = false ∧ T = .str)
 
+/-- A right that names something, as a thread's `Current` does, is only lent with
+`&`: by value or with `&mut` foreign code could keep it past the call. -/
+def ForeignRightOk (mode : Mode) (T : CTy Tm LT) : Prop :=
+  D.lendable T ∧ match T with
+    | .named _ _ (_ :: _) _ => mode = .shr
+    | _ => True
+
 /-- What foreign code may pass for one parameter: a plain value, the right to
 one of its own objects or a box (`foreign.own.cross`), a borrow, or a right that the
 signature lists: lent with `&`, or a new one for the call (`foreign.roots`). -/
 def ForeignParamOk : Mode → CTy Tm LT → Prop
-  | .val, T => D.complete T ∨ D.owner T ∨ D.lendable T
-  | .mut, T => ForeignLoanOk D true T
-  | .shr, T => ForeignLoanOk D false T ∨ D.lendable T
+  | .val, T => D.complete T ∨ D.owner T ∨ ForeignRightOk D .val T
+  | .mut, T => ForeignLoanOk D true T ∨ ForeignRightOk D .mut T
+  | .shr, T => ForeignLoanOk D false T ∨ ForeignRightOk D .shr T
 
 /-- `core.check.foreign`: the entry rules for a defined C-ABI function. It has
 no logical or const parameters and no `needs`: foreign code proves nothing. It

@@ -404,6 +404,30 @@ fn a_command_goes_on_from_what_the_others_did() {
 /// An edit that puts an implementation back leaves the daemon with it last.
 /// The error it reports is still that of the function written first.
 #[test]
+fn an_edit_that_breaks_a_proof_is_reported() {
+    let program = |result: &str| {
+        format!(
+            "struct Pair {{ x: u32, y: u32 }}\n\
+             logic fn same(a: Nat, b: Nat) -> Prop {{ a === b }}\n\
+             logic fn witness(a: Nat, b: Nat, h: @(a <= b)) -> @({result}) {{ h }}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let w = Workspace::new(&program("a <= b"));
+    success(&w.run(&["check"]));
+    w.0.write("src/main.prvb", program("b <= a"));
+    let daemon = w.daemon();
+    let out = w.run(&["check"]);
+    assert!(
+        !out.status.success() && said(&out).contains("P0312"),
+        "{}",
+        said(&out)
+    );
+    // a daemon that crashed is replaced, and the next one reports the same
+    assert_eq!(w.daemon(), daemon, "{}", said(&out));
+}
+
+#[test]
 fn the_first_error_in_the_source_is_reported_after_an_edit() {
     // one body that the search cannot prove in each of the two
     const IMPL: &str = "impl Get for Cell { fn get(&self) -> u32 { self.n + 9u32 } }\n";
@@ -424,6 +448,9 @@ fn the_first_error_in_the_source_is_reported_after_an_edit() {
     let without = said(&w.run(&["check"]));
     assert!(without.contains("main.prvb:4:19"), "{without}");
     w.0.write("src/main.prvb", program(IMPL));
+    // the fresh check that it is compared with names the same one
+    let compared = said(&w.run(&["check", "--verify-incremental"]));
+    assert!(compared.contains("main.prvb:3:44"), "{compared}");
     let again = said(&w.run(&["check"]));
     assert!(again.contains("main.prvb:3:44"), "{again}");
 }

@@ -135,9 +135,11 @@ def writeImage (l : Loc) (img : Image) : M Unit := do
   modify fun h => { h with blocks := h.blocks.set! l.block (some b) }
 
 def alloc (n : Nat) : M Loc := do
-  let h ← get
-  set { h with blocks := h.blocks.push (some (empty n)) }
-  pure ⟨h.blocks.size, 0⟩
+  -- Read the index before extending the array. Keeping the old heap
+  -- alive across the push copies every previous block at each allocation.
+  modifyGet fun h =>
+    let index := h.blocks.size
+    (⟨index, 0⟩, { h with blocks := h.blocks.push (some (empty n)) })
 
 /-- The bytes of the slot stack: `proverb_erase::SLOT_STACK_BYTES`. -/
 def slotStackBytes : Nat := 8 * 2 ^ 20
@@ -435,6 +437,9 @@ partial def callFn (P : IProgram) (g : String) (args : List (IArg × Frame)) : M
   for ((x, _), (a, caller)) in f.params.zip args do
     match a with
     | .value o => writeImage locals[x]! (← operand P caller o).1
+    | .moved p => do
+      let (l, t) ← placeOf P caller p
+      writeImage locals[x]! (← readImage l (← size P t))
     | .shared p | .mutable p => do
       let (l, _) ← placeOf P caller p
       locals := locals.set! x l
@@ -606,6 +611,7 @@ partial def exec (P : IProgram) (fr : Frame) : IStmt → M Flow
   | .ret o => do pure (.ret (← operand P fr o).1)
   | .unreachable => stuck "a statement with a proof of False ran"
   | .abort => throw .abort
+  | .startE _ => pure .normal
   | .endE _ => pure .normal
   | .free ptr => do
     systemFree (← asLoc (← cell P fr ptr))

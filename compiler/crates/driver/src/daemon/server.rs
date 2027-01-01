@@ -156,7 +156,7 @@ impl Daemon {
     fn open(&self, listener: &UnixListener, queue: &Sender<Job>) {
         loop {
             let received = listener.accept().and_then(|(command, _)| {
-                command.set_read_timeout(Some(Duration::from_secs(10)))?;
+                wire::wait_at_most(&command, Some(Duration::from_secs(10)))?;
                 Ok((Request::receive(&command)?, command))
             });
             let ((request, streams), command) = match received {

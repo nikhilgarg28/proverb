@@ -302,6 +302,7 @@ pub enum Cause {
     SealedOpen,
     OverlappingResults,
     HeldResult,
+    HeldPayload,
     BindingType,
     LogicalBinding(usize),
     NestedBinding(Box<crate::proof_kernel::Term>),

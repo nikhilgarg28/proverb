@@ -1,0 +1,12 @@
+//~ question: Is a plain name rejected where a field of a logical value holds a snapshot?
+//~ spec: logic.capture.written
+//~ rfc: 0218
+
+struct Flag { on: bool }
+struct Held { flag: Snap<Flag> }
+
+fn check(f: &Flag)
+    needs(@(Held { flag: f }.flag.on == true)) //~ error[P0200]: a name here is the model, and this takes a snapshot
+{}
+
+fn main() {}

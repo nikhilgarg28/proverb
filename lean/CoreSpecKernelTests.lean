@@ -323,6 +323,12 @@ example : splice (splice four 0 2 (.Cons 9 (.Cons 8 .Nil))) 2 4 (.Cons 7 (.Cons 
     .Cons 9 (.Cons 8 (.Cons 7 (.Cons 6 .Nil))) := rfl
 end
 
+private def structuralClassDepth (P : Program) : Bool :=
+  let P := {P with scope := [{name := "T", maybeLinear := true}]}
+  let nest := fun (t : Ty) => (List.range 100).foldl (fun u _ => .tuple [.bool, .array u (.lit 1)]) t
+  [(.bool, true), (.param "T", false)].all fun (leaf, expected) =>
+    let t := nest leaf
+    isCopy P t == expected && isPlain P t == expected && isDiscardF P 64 t == expected
 /-- Three paths to Shared. Its duplicate queue entries must not hide Base. -/
 private def sharedSupertraits (env : Lean.Environment) : Bool :=
   let decl (name : String) (parents : List String) : TraitDecl :=
@@ -352,6 +358,31 @@ def main (args : List String) : IO UInt32 := do
   -- for functions checked on their own, without `Program.check`
   let snapped := P.withSnapshots
   let mut bad := 0
+  -- Each call spends one unit of fuel. Even with no cells, a Z takes
+  -- three calls (main, drop<T>, Z's destructor), also inside a wrapper.
+  let z : Ty := .named "Z" [] [] []
+  let wrapper : Ty := .named "Wrapper" [] [] []
+  let endZ : Sig := { params := [("self", .mut, z)], ret := .owned (.tuple []), dropDef := true }
+  for nested in [false, true] do
+    let body : S := if nested then
+        .var "x" wrapper (.assign (loc "x") (.struct wrapper [("z", .move (loc "z"))] [])
+          (ignoreBody wrapper))
+      else ignoreBody z
+    let init : S := .var (if nested then "z" else "x") z
+      (.assign (loc (if nested then "z" else "x")) (.struct z [] []) body)
+    let sample : Program := Exact.withExactTypes {
+      env := env
+      structs := [{ name := "Z", fields := [], drop := some "endZ" },
+                  { name := "Wrapper", fields := [("z", z)] }]
+      fns := [("main", { ret := .owned (.tuple []) }), ("drop", dropPrimSig), ("endZ", endZ)]
+      bodies := [("main", init), ("endZ", .ret (.const .unit) [])] }
+    unless sample.check.isOk && (Run.run sample "main" 2 matches .outOfFuel) &&
+        (Run.run sample "main" 3 matches .returned []) do
+      IO.println s!"FAIL zero-size destructor (nested = {nested})"
+      bad := bad + 1
+  unless structuralClassDepth base do
+    IO.println "FAIL structural Copy, plain or Discard classification"
+    bad := bad + 1
   -- Three instantiations of B precede the edge that decides each case.
   let b : TraitDecl := { name := "B", params := ["T"], interface := .lam (.sort 1) (strictTrait []).interface }
   let bs : List Bound := ([.bool, .ptr .bool, .ptr (.ptr .bool)] : List Ty).map fun t =>

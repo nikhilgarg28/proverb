@@ -70,6 +70,8 @@ pub const UNNAMED_OPERAND: Code = Code(324);
 /// (`logic.strategy.names`)
 pub const NAMES_PLACE: Code = Code(327);
 pub const DERIVE_ARGUMENT: Code = Code(240);
+/// a name in a derive list that says nothing there (`types.class.derive`)
+pub const DERIVE_NAME: Code = Code(339);
 pub const UNREACHABLE: Code = Code(241);
 pub const EMPTY_RANGE: Code = Code(242);
 pub const GUARD_CHANGES: Code = Code(243);
@@ -153,6 +155,10 @@ pub const CONST_ARGUMENT_IN_HEAD: Code = Code(295);
 pub const REPR: Code = proverb_syntax::codes::REPR;
 /// A try block whose carrier type nothing says (`ops.try.target`).
 pub const TRY_CARRIER: Code = Code(287);
+/// A `Some` type written against `gen.some.type` or `gen.some.position`
+pub const SOME_TYPE: Code = Code(297);
+/// A function's `Some` result hidden against `gen.some.result`
+pub const SOME_RESULT: Code = Code(298);
 /// RFC 0063 `logic.fn.open.privacy`: the body of an `open` logic fn names
 /// something that not all of its callers can
 pub const OPEN_NAMES_HIDDEN: Code = Code(257);
@@ -218,6 +224,7 @@ pub const ALL: &[Code] = &[
     UNNAMED_OPERAND,
     NAMES_PLACE,
     DERIVE_ARGUMENT,
+    DERIVE_NAME,
     UNREACHABLE,
     EMPTY_RANGE,
     GUARD_CHANGES,
@@ -237,6 +244,8 @@ pub const ALL: &[Code] = &[
     UNUSED_LOCAL,
     BINDING_NAMED_AS_VARIANT,
     TRAIT_VALUE_TYPE,
+    SOME_TYPE,
+    SOME_RESULT,
     UNREACHABLE_STATEMENT,
     PHANTOM_FIELD,
     LITERAL_FIELD,

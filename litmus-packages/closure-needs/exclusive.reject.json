@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/main.prvb",
-    "contains": "&mut Abort"
+    "contains": "two permissions of type `Abort`"
   }
 }

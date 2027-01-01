@@ -17,8 +17,9 @@
 //! that mention the type), possibly under function arguments that do not mention it.
 //! A nested occurrence `I Ds` is an auxiliary type of the block, its
 //! constructors `I`'s at `Ds`, found in order of first occurrence and
-//! checked the same way (Lean 4's kernel, `core.decl.inductive`): the
-//! block's recursors `T.rec`, `T.rec_1`, .. take one motive per block type
+//! checked the same way (Lean 4's kernel, `core.decl.inductive`). With `I`
+//! come the types declared together with it, at `Ds` too and in their own
+//! order (`core.decl.inductive.group`). The block's recursors `T.rec`, `T.rec_1`, .. take one motive per block type
 //! and one minor premise per constructor of the block, and an auxiliary
 //! type stays written as `I Ds` with `I`'s own constructors.
 //!
@@ -36,7 +37,7 @@ use super::memo::Reach;
 use super::{Context, Counts, Definition, HashMap, Id, Kernel, Node, Result, Values};
 use crate::layered::LayeredVec;
 use crate::shared::SharedTerm;
-use proverb_store::terms::{Ids, Sym};
+use proverb_store::terms::{Ids, List, Sym};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -184,7 +185,7 @@ struct Block {
     /// The declared types, block types 0, 1, .. .
     own: Vec<Own>,
     /// The auxiliary types, the block types after those, in order of first
-    /// occurrence; `T.rec_k`, for the first declared type `T`, is the
+    /// occurrence, each with the group it was declared in; `T.rec_k`, for the first declared type `T`, is the
     /// recursor of the `k`th.
     aux: Vec<Aux>,
 }
@@ -715,7 +716,9 @@ impl Kernel {
         let mut own_types = vec![];
         for i in types {
             let ty = self.input_shared(&i.r#type, level_params)?;
-            self.sort_of(ty)?;
+            if !self.stored_types {
+                self.sort_of(ty)?;
+            }
             let Some((param_types, sort)) = self.telescope(ty, params) else {
                 return Err("an inductive type has fewer parameters than it declares".into());
             };
@@ -813,8 +816,9 @@ impl Kernel {
 
     /// The declared types' constructors and the auxiliary types of their
     /// nested occurrences, each checked: a declared type's constructors are
-    /// checked as written, and each nested occurrence `I Ds` adds `I`'s
-    /// constructors at `Ds`, whose fields are classified the same way.
+    /// checked as written, and each nested occurrence `I Ds` adds the types
+    /// of `I`'s group at `Ds`, whose constructors' fields are classified the
+    /// same way.
     fn admit_block(
         &mut self,
         types: &[&Inductive],
@@ -843,7 +847,7 @@ impl Kernel {
             });
         }
         // The block's types, classified in order; a nested occurrence adds
-        // a type at the end.
+        // types at the end.
         for c in own.iter_mut().flat_map(|t| &mut t.ctors) {
             c.recursive = self.classify(&mut making, &c.name, &c.fields)?;
         }
@@ -876,7 +880,9 @@ impl Kernel {
     ) -> Result<AdmittedCtor> {
         let level_params = making.types[0].level_params;
         let ty = self.input_shared(&c.r#type, level_params)?;
-        self.sort_of(ty)?;
+        if !self.stored_types {
+            self.sort_of(ty)?;
+        }
         let Some((ps, rest)) = self.telescope(ty, making.params) else {
             return Err(format!(
                 "the constructor {} does not take the parameters",
@@ -894,6 +900,14 @@ impl Kernel {
                 c.name
             ));
         };
+        if self.stored_types {
+            return Ok(AdmittedCtor {
+                name: c.name.clone(),
+                fields,
+                recursive: vec![],
+                at,
+            });
+        }
         // Each field's universe.
         let mut context = Context {
             level_params,
@@ -990,35 +1004,32 @@ impl Kernel {
             let k = match making.aux.iter().position(|x| x.major == major) {
                 Some(k) => k,
                 None => {
-                    if making.aux.len() == MAX_AUX {
+                    // The whole group that the type was declared in comes in,
+                    // so a member at `ds` is there only if all are.
+                    let first_new = making.aux.len();
+                    let group = nested.as_ref().map_or(1, |a| a.block.own.len());
+                    if first_new + group > MAX_AUX {
                         return Err(format!("{first} nests more than {MAX_AUX} types in itself"));
                     }
-                    let mut ctors = vec![];
-                    if nested.is_none() {
-                        ctors.push(self.pair_ctor(ds[0], ds[1])?);
-                    }
-                    for x in nested.iter().flat_map(|a| a.ctors()) {
-                        // each field under the parameters, and the fields
-                        // before it
-                        let mut fields = vec![];
-                        for (r, &f) in x.fields.iter().enumerate() {
-                            let f = self.at_levels(f, levels)?;
-                            fields.push(self.instantiate_under(f, &ds, r as u32)?);
+                    match &nested {
+                        None => {
+                            let pair = self.pair_ctor(ds[0], ds[1])?;
+                            making.aux.push(Aux {
+                                major,
+                                args: ds,
+                                ctors: vec![pair],
+                                levels: self.levels(levels),
+                            });
+                            first_new
                         }
-                        ctors.push(AdmittedCtor {
-                            name: x.name.clone(),
-                            fields,
-                            recursive: vec![],
-                            at: vec![],
-                        });
+                        Some(a) => {
+                            for t in &a.block.own {
+                                let aux = self.nested_type(t, levels, &ds)?;
+                                making.aux.push(aux);
+                            }
+                            first_new + a.at as usize
+                        }
                     }
-                    making.aux.push(Aux {
-                        major,
-                        args: ds,
-                        ctors,
-                        levels: self.levels(levels),
-                    });
-                    making.aux.len() - 1
                 }
             };
             out.push(Some(Recursive {
@@ -1028,6 +1039,34 @@ impl Kernel {
             }));
         }
         Ok(out)
+    }
+
+    /// The admitted type `t` at `levels` and the arguments `ds`, as an
+    /// auxiliary type whose fields are not classified yet.
+    fn nested_type(&mut self, t: &Own, levels: List, ds: &[Id]) -> Result<Aux> {
+        let name = self.sym(&t.name);
+        let head = self.constant_at(name, levels);
+        let mut ctors = vec![];
+        for x in &t.ctors {
+            // each field under the parameters, and the fields before it
+            let mut fields = vec![];
+            for (r, &f) in x.fields.iter().enumerate() {
+                let f = self.at_levels(f, levels)?;
+                fields.push(self.instantiate_under(f, ds, r as u32)?);
+            }
+            ctors.push(AdmittedCtor {
+                name: x.name.clone(),
+                fields,
+                recursive: vec![],
+                at: vec![],
+            });
+        }
+        Ok(Aux {
+            major: self.apps(head, ds),
+            args: ds.to_vec(),
+            ctors,
+            levels: self.levels(levels),
+        })
     }
 
     /// `PSigma.mk` at the parameters `a` and `b`, as a constructor of the
@@ -1327,12 +1366,18 @@ impl Kernel {
         if fields.len() != p + ci.fields.len() {
             return Ok(None);
         }
+        let minor = n + blocks + (a.first_ctor(b) as usize) + j;
+        // Reading a field of a struct, without putting the others in.
+        if ci.recursive.iter().all(Option::is_none)
+            && let Some(at) = self.picked(args[minor], ci.fields.len())
+        {
+            return Ok(Some(self.apps(fields[p + at], &args[major_at + 1..])));
+        }
         let Node::Constant(_, levels) = self.node(head) else {
             return Ok(None);
         };
         let levels = self.levels(levels);
         let fixed = &args[..major_at];
-        let minor = n + blocks + (a.first_ctor(b) as usize) + j;
         let mut out = self.apps(args[minor], &fields[p..]);
         // The ctor's type at the actual parameters and fields, to read the
         // argument types of a recursive field under functions.
@@ -1538,6 +1583,68 @@ mod tests {
         assert!(CheckedLogicEnv::with_inductives(&[large(vec![negative])], vec![]).is_err());
     }
 
+    /// A function that returns a field of a constructor gets that field, and
+    /// one that does more, or takes more than the fields, is called.
+    #[test]
+    fn a_recursor_reads_the_field_that_is_asked_for() {
+        let nat = || constant("Nat", vec![]);
+        let number = |n: u32| Term::Nat {
+            value: n.to_string(),
+        };
+        let lams = |n: usize, body: Term| {
+            (0..n).fold(body, |body, _| Term::Lam {
+                domain: Box::new(nat()),
+                body: Box::new(body),
+            })
+        };
+        let either = || constant("Either", vec![]);
+        let of = |name: &str, n: usize| ctor(name, (0..n).fold(either(), |t, _| pi(nat(), t)));
+        let decl = Inductive {
+            level_params: 0,
+            group: vec![],
+            after: None,
+            name: "Either".into(),
+            params: 0,
+            r#type: Term::Sort { level: 1.into() }.into(),
+            ctors: vec![of("Either.Two", 2), of("Either.Three", 3)],
+        };
+        let mut k = Kernel::default();
+        k.admit_inductives(&[decl]).unwrap();
+        let two = apps(constant("Either.Two", vec![]), [10, 11].map(number));
+        let three = apps(constant("Either.Three", vec![]), [20, 21, 22].map(number));
+        let mut read = |result: Term, minors: [Term; 2], of: &Term, more: Option<u32>| {
+            let motive = Term::Lam {
+                domain: Box::new(either()),
+                body: Box::new(result),
+            };
+            let [a, b] = minors;
+            let call = apps(constant("Either.rec", vec![1]), [motive, a, b, of.clone()]);
+            let e = k.input(&apps(call, more.map(number))).unwrap();
+            let v = k.whnf(e).unwrap();
+            let Node::Nat(n) = k.node(v) else {
+                panic!("not a number")
+            };
+            k.number(n).into_owned()
+        };
+        for i in 0..2 {
+            for j in 0..3 {
+                let minors = || [lams(2, bound(1 - i)), lams(3, bound(2 - j))];
+                assert_eq!(read(nat(), minors(), &two, None), (10 + i).into());
+                assert_eq!(read(nat(), minors(), &three, None), (20 + j).into());
+            }
+        }
+        let next = |i| app(constant("Nat.succ", vec![]), bound(i));
+        let minors = || [lams(2, next(1)), lams(3, number(7))];
+        assert_eq!(read(nat(), minors(), &two, None), 11_u32.into());
+        assert_eq!(read(nat(), minors(), &three, None), 7_u32.into());
+        // each returns a function of one more number
+        let to_nat = || pi(nat(), nat());
+        for (i, want) in [(0, 9_u32), (1, 22), (2, 21), (3, 20)] {
+            let minors = [lams(3, bound(1)), lams(4, bound(i))];
+            assert_eq!(read(to_nat(), minors, &three, Some(9)), want.into());
+        }
+    }
+
     #[test]
     fn a_small_claim_can_index_a_large_stake_without_resizing_it() {
         let small = Term::Sort { level: 1.into() };
@@ -1682,6 +1789,61 @@ mod tests {
             .err()
             .unwrap();
         assert!(e.contains("unknown logical constant List"), "{e}");
+    }
+
+    /// A type that nests in one of two types declared together takes both into
+    /// its block, side by side and in their own order, as in Lean 4. It does
+    /// so whichever it holds, also where the one doesn't contain the other.
+    #[test]
+    fn a_nested_type_brings_its_group() {
+        let list = |t: Term| app(constant("List", vec![]), t);
+        let type_ = |level: u32| Term::Sort {
+            level: level.into(),
+        };
+        let group = vec!["Dir".to_string(), "Entry".to_string()];
+        // `Dir<T> { mk(List<Entry<T>>) }` and `Entry<T> { mk(back) }`
+        let container = |name: &str, field: Term| Inductive {
+            level_params: 0,
+            group: group.clone(),
+            name: name.into(),
+            params: 1,
+            r#type: pi(type_(1), type_(1)).into(),
+            after: None,
+            ctors: vec![ctor(
+                &format!("{name}.mk"),
+                pi(type_(1), pi(field, app(constant(name, vec![]), bound(1)))),
+            )],
+        };
+        let of = |t: &str, x: Term| app(constant(t, vec![]), x);
+        let t = || constant("T", vec![]);
+        let (dirs, entries) = (|| list(of("Dir", t())), || list(of("Entry", t())));
+        let both = || [of("Dir", t()), of("Entry", t())];
+        // what `Entry` holds, what `T` holds a list of, and the lists in the
+        // block before and after the two
+        for (back, held, before, after) in [
+            (list(of("Dir", bound(0))), "Dir", dirs(), vec![entries()]),
+            (list(of("Dir", bound(0))), "Entry", entries(), vec![dirs()]),
+            (bound(0), "Dir", dirs(), vec![entries()]),
+            (bound(0), "Entry", entries(), vec![]),
+        ] {
+            let mut k = Kernel::default();
+            k.admit_inductives(&[list_inductive()]).unwrap();
+            k.admit_inductives(&[
+                container("Dir", list(of("Entry", bound(0)))),
+                container("Entry", back),
+            ])
+            .unwrap();
+            k.admit_inductives(&[tree_over(list(of(held, t())))])
+                .unwrap();
+            let block = Arc::clone(&k.inductives["T"].block);
+            let found: Vec<Id> = block.aux.iter().map(|a| a.major).collect();
+            let expected = [before].into_iter().chain(both()).chain(after);
+            let expected: Vec<Id> = expected.map(|t| k.input(&t).unwrap()).collect();
+            assert_eq!(found, expected, "{held}");
+            // `T.leaf`, `T.node`, two for each kind of list, one each for the
+            // two types
+            assert_eq!(block.all_ctors() as usize, 2 + 2 * (expected.len() - 2) + 2);
+        }
     }
 
     /// `PSigma (_ : first), second`, with `second` under the first component.

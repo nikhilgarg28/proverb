@@ -34,7 +34,20 @@ instance (priority := high) : FromJson Univ where
   fromJson? j := match j.getNat? with
     | .ok n => pure (.num n)
     | _ => instFromJsonUniv.fromJson? j
-instance : ToString Univ := ⟨fun u => (toJson u).compress⟩
+/-- As the compiler writes a level. -/
+def Univ.text : Univ → String
+  | .num n => toString n
+  | .param i => s!"u{i}"
+  | .succ u => s!"succ({u.text})"
+  | .max a b => s!"max({a.text}, {b.text})"
+instance : ToString Univ := ⟨Univ.text⟩
+
+/-- Whether the level is `Prop`'s, a level parameter standing for a level
+above it (`core.kernel.level`). -/
+def Univ.isProp : Univ → Bool
+  | .num n => n == 0
+  | .param _ | .succ _ => false
+  | .max a b => a.isProp && b.isProp
 
 inductive Term where
   | sort (level : Univ)
@@ -150,6 +163,13 @@ def level (n : Nat) : Level := (List.range n).foldl (fun l _ => .succ l) .zero
 
 private def paramName (i : Nat) : Name := .num `u i
 private def parameters (n : Nat) := (List.range n).map paramName
+
+/-- The level where every parameter is that of an ordinary type. -/
+def Univ.atOrdinary : Univ → Nat
+  | .num n => n
+  | .param _ => 1
+  | .succ u => u.atOrdinary + 1
+  | .max a b => Nat.max a.atOrdinary b.atOrdinary
 
 def Univ.toLevel (arity : Nat) : Univ → Except String Level
   | .num n => pure (level n)

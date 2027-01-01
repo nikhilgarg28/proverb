@@ -245,6 +245,21 @@ def check_leaf_replay(row):
 
 
 def edits(args):
+    if args.edit_some:
+        # Keep the visible API fixed. A warm edit of the producer must
+        # refresh its readers without visiting the unrelated functions.
+        prefix = ("trait Read { fn read(&self) -> u32; }\n"
+                  "impl Read for u32 { fn read(&self) -> u32 { 32 } }\n"
+                  "impl Read for u64 { fn read(&self) -> u32 { 64 } }\n")
+        prefix += "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
+                          for i in range(args.functions - 5))
+        for i in range(args.samples + 1):
+            width = 64 if i % 2 else 32
+            source = (prefix + f"fn hidden() -> Some<|S: Read| -> S> {{ 1u{width} }}\n"
+                      "fn caller() -> u32 { hidden().read() }\n"
+                      "#[test] fn report() -> Result<(),u32> { Err(caller()) }\n")
+            yield source, width, None
+        return
     if args.edit_body or args.edit_method:
         caller = "let n = Number { value: 3u32 }; n.other()" if args.edit_method else "leaf()"
         rest = "".join(f"fn unused_{i}() -> u32 {{ {i}u32 }}\n"
@@ -464,6 +479,8 @@ def measure(args, root, jitter, compiler, sysroot):
                 row["call_chain"] = True
             if args.edit_static:
                 row["edit_static"] = True
+            if args.edit_some:
+                row["edit_some"] = True
             if args.edit_signature:
                 row["edit_signature"] = True
             if args.edit_generic_body:
@@ -564,6 +581,8 @@ def main():
     parser.add_argument("--ranges", action="store_true",
                         help="supply the changed literal or body as a revision-relative byte range")
     workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--edit-some", action="store_true",
+                          help="change the private witness of an opaque result")
     workload.add_argument("--edit-method", action="store_true",
                           help="grow and shrink a receiver method before another method and mixed declarations")
     workload.add_argument("--edit-body", action="store_true",
@@ -623,6 +642,8 @@ def main():
         parser.error("--check-leaf needs a live session with fixed-width edits and verification off")
     if args.edit_method and args.functions < 6:
         parser.error("--edit-method needs at least 6 functions")
+    if args.edit_some and args.functions < 5:
+        parser.error("--edit-some needs at least 5 functions")
     if args.edit_body and args.functions < 5:
         parser.error("--edit-body needs at least 5 functions")
     if args.edit_mixed and args.functions < 4:
