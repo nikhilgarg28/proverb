@@ -1,0 +1,11 @@
+//~ question: Must an impl ask for the classes that its own type asks for?
+//~ spec: core.check.instance
+
+struct Sent<T: Copy> { x: T }
+
+impl<T> Sent<T> { //~ error[P0225]: nothing says that T is Copy
+    fn get(self) -> T { self.x }
+    fn first(self, _other: Self) -> T { self.x }
+}
+
+fn main() {}

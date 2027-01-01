@@ -1,0 +1,15 @@
+//~ question: May a linear value be put into a struct whose parameter says ?Discard?
+//~ spec: core.check.instance
+
+#[derive(!Discard)]
+struct Once { n: u32 }
+
+#[derive(!Discard)]
+struct Sent<T: ?Discard> { x: T }
+
+fn main() -> u32 {
+    let s = Sent { x: Once { n: 1 } };
+    let Sent { x } = s;
+    let Once { n } = x;
+    n
+}

@@ -48,7 +48,7 @@ struct Generic<T> { value: T }
 
 enum Opt { None, Some(bool) }
 
-enum Maybe<T> { None, Some(T) }
+enum Maybe<T: ?Discard> { None, Some(T) }
 
 trait Flag {
     interface := fun _: Sort 1 => fun _: Sort 1 => Bool;
