@@ -3271,6 +3271,20 @@ pub fn const_params_of(t: &Ty, out: &mut Vec<Name>) {
         _ => {}
     }
 }
+
+impl Ty {
+    /// A type parameter or an associated type of one, for which no evidence is
+    /// an implementation (`core.check.evidence`): an associated type of it
+    /// stays as it is written (`Kernel.isAbstract`).
+    pub(super) fn is_abstract(&self) -> bool {
+        match self {
+            Ty::Param { .. } => true,
+            Ty::Assoc { args, .. } => matches!(args.first(), Some(Ty::Param { .. })),
+            _ => false,
+        }
+    }
+}
+
 /// The type parameters a type mentions (`Kernel.tyParamsOf`).
 pub fn ty_params_of(t: &Ty, out: &mut Vec<Name>) {
     match t {
@@ -3339,169 +3353,6 @@ pub(super) fn logical_names<'v>(
         vars.clone().find(is)
     }));
     constants
-}
-
-/// A most general substitution of `vars` making two types equal
-/// (`Kernel.unifyTy`, first-order unification with the occurs check).
-pub fn unify_ty(vars: &[Name], s: &mut Vec<(Name, Ty)>, a: &Ty, b: &Ty) -> Option<()> {
-    let is_var = |x: &str| vars.iter().any(|v| v == x);
-    let walk = |t: &Ty, s: &Vec<(Name, Ty)>| match t {
-        Ty::Param { name }
-        | Ty::Const {
-            arg: Len::Param { name },
-        } if is_var(name) => lookup(s, name.as_str())
-            .cloned()
-            .unwrap_or_else(|| t.clone()),
-        _ => t.clone(),
-    };
-    let (a, b) = (walk(a, s), walk(b, s));
-    match (&a, &b) {
-        // a const argument is a number or a const parameter
-        // (`gen.impl.const`)
-        (p @ Ty::Param { name: x }, t)
-        | (t, p @ Ty::Param { name: x })
-        | (
-            p @ Ty::Const {
-                arg: Len::Param { name: x },
-            },
-            t @ Ty::Const { .. },
-        )
-        | (
-            t @ Ty::Const { .. },
-            p @ Ty::Const {
-                arg: Len::Param { name: x },
-            },
-        ) if is_var(x) && lookup(&*s, x.as_str()).is_none() => {
-            if t == p {
-                return Some(());
-            }
-            let t = t.subst_types(s);
-            let mut ps = vec![];
-            ty_params_of(&t, &mut ps);
-            if ps.contains(x) {
-                return None;
-            }
-            let one = [(*x, t.clone())];
-            for e in s.iter_mut() {
-                e.1 = e.1.subst_types(&one);
-            }
-            s.push((*x, t));
-            Some(())
-        }
-        (Ty::Ptr { target: p }, Ty::Ptr { target: t })
-        | (Ty::Static { target: p }, Ty::Static { target: t }) => unify_ty(vars, s, p, t),
-        (Ty::Slice { elem: p }, Ty::Slice { elem: t }) => unify_ty(vars, s, p, t),
-        (Ty::Array { elem: p, len: n }, Ty::Array { elem: t, len: m }) => {
-            unify_ty(vars, s, &const_arg(n), &const_arg(m))?;
-            unify_ty(vars, s, p, t)
-        }
-        (Ty::Tuple { elems: ps, .. }, Ty::Tuple { elems: ts, .. }) => unify_tys(vars, s, ps, ts),
-        // indices are disregarded: an implementation is selected by types
-        // alone (`gen.impl.coherence`), its index constraints checked after
-        (
-            Ty::Named {
-                name: n, args: ps, ..
-            },
-            Ty::Named {
-                name: m, args: ts, ..
-            },
-        ) if n == m => unify_tys(vars, s, ps, ts),
-        (
-            Ty::FnPtr {
-                modes: ms,
-                params: ps,
-                ret: r,
-            },
-            Ty::FnPtr {
-                modes: ns,
-                params: ts,
-                ret: q,
-            },
-        ) if ms == ns => {
-            unify_ty(vars, s, r, q)?;
-            unify_tys(vars, s, ps, ts)
-        }
-        (
-            Ty::ExternFn {
-                modes: ms,
-                params: ps,
-                ret: r,
-            },
-            Ty::ExternFn {
-                modes: ns,
-                params: ts,
-                ret: q,
-            },
-        ) if ms == ns => {
-            unify_ty(vars, s, r, q)?;
-            unify_tys(vars, s, ps, ts)
-        }
-        (Ty::Logical { ty: p, form: f }, Ty::Logical { ty: t, form: g }) if p == t => {
-            unify_form(vars, s, f, g)
-        }
-        _ => (a == b).then_some(()),
-    }
-}
-
-/// [`unify_ty`] on the forms of two types of the logic (`Kernel.unifyForms`).
-fn unify_form(vars: &[Name], s: &mut Vec<(Name, Ty)>, f: &Form, g: &Form) -> Option<()> {
-    match (f, g) {
-        (Form::Snap { ty: p }, Form::Snap { ty: t })
-        | (Form::Model { ty: p }, Form::Model { ty: t })
-        | (Form::Itself { ty: p }, Form::Itself { ty: t }) => unify_ty(vars, s, p, t),
-        (Form::Parts { forms: fs }, Form::Parts { forms: gs }) if fs.len() == gs.len() => {
-            (fs.iter().zip(gs)).try_for_each(|(f, g)| unify_form(vars, s, f, g))
-        }
-        _ => (f == g).then_some(()),
-    }
-}
-
-pub fn unify_tys(vars: &[Name], s: &mut Vec<(Name, Ty)>, ps: &[Ty], ts: &[Ty]) -> Option<()> {
-    if ps.len() != ts.len() {
-        return None;
-    }
-    for (p, t) in ps.iter().zip(ts) {
-        unify_ty(vars, s, p, t)?;
-    }
-    Some(())
-}
-
-/// Two implementations of one trait could apply to one type: their heads,
-/// with the parameters of each renamed apart, unify (`Kernel.Impl.overlaps`).
-pub fn impls_overlap(i: &super::Impl, j: &super::Impl) -> bool {
-    if i.r#trait != j.r#trait {
-        return false;
-    }
-    // The PR's rule: a suffix of primes longer than any binder of `i`,
-    // so that no renamed binder of `j` can meet one of `i`'s.
-    let suffix = if i.type_params.iter().any(|q| q.name.ends_with('\'')) {
-        let longest = i
-            .type_params
-            .iter()
-            .map(|q| q.name.chars().count())
-            .max()
-            .unwrap_or(0);
-        Cow::Owned("'".repeat(longest + 1))
-    } else {
-        Cow::Borrowed("'")
-    };
-    let mut vars: Vec<Name> = i.type_params.iter().map(|q| q.name).collect();
-    let mut ren: Vec<(Name, Ty)> = Vec::with_capacity(j.type_params.len());
-    for q in &j.type_params {
-        let apart = TyParam {
-            name: format!("{}{suffix}", q.name).into(),
-            ..q.clone()
-        };
-        vars.push(apart.name);
-        ren.push((q.name, apart.arg()));
-    }
-    let head = |m: &super::Impl| -> Vec<Ty> {
-        std::iter::once(m.ty.clone())
-            .chain(m.args.iter().cloned())
-            .collect()
-    };
-    let jh: Vec<Ty> = head(j).iter().map(|t| t.subst_types(&ren)).collect();
-    unify_tys(&vars, &mut vec![], &head(i), &jh).is_some()
 }
 
 /// Types for type parameters.
@@ -3668,7 +3519,7 @@ impl Supertraits for TypesOnly {
 
 impl<'p> Impls<'p, '_> {
     /// The same implementations under a declaration's own type parameters.
-    fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
+    pub(super) fn under<'t>(&'t self, scope: &'t [TyParam]) -> Impls<'p, 't> {
         Impls {
             program: self.program,
             scope,
@@ -4575,6 +4426,13 @@ impl<'p> Impls<'p, '_> {
         u.subst(st, sigma, iota)
     }
 
+    /// The type at the types `sigma` for parameters in scope, normalized.
+    pub(super) fn at_types(&self, st: &mut Store, sigma: &[(Name, Ty)], t: &Ty) -> Ty {
+        let terms = self.binding_terms(st, sigma, &[], self.scope, &[], std::iter::once(t));
+        let t = self.subst_ty_ev(st, sigma, &terms, &[], self.scope, t);
+        self.norm_ty(st, &t)
+    }
+
     /// The types of the logical parameters of the associated type `n` of `t`
     /// at the receiver `recv` and the trait's arguments `args`, where `own`
     /// is the evidence that `recv` meets the trait there: a parameter's
@@ -5055,11 +4913,7 @@ impl<'p> Impls<'p, '_> {
                 indices: idx,
                 reqs,
             } => {
-                let abstract_ = match &t {
-                    Ty::Param { .. } => true,
-                    Ty::Assoc { args: ts, .. } => matches!(ts.first(), Some(Ty::Param { .. })),
-                    _ => false,
-                };
+                let abstract_ = t.is_abstract();
                 if name == DISCARD_IMPL {
                     // a type with a `drop` in the program has that one alone
                     // (`values.drop.discard`)
