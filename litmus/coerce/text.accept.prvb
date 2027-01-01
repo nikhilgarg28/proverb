@@ -1,0 +1,16 @@
+//~ question: Is a borrow of text a borrow of a newtype around text?
+//~ spec: coerce.value, layout.repr.transparent, types.static
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Path {
+    text: str,
+}
+
+fn path(s: &str) -> &Path {
+    s.coerce_ref()
+}
+
+fn main() {}

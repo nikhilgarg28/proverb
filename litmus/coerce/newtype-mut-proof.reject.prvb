@@ -1,0 +1,17 @@
+//~ question: May the number in a newtype with a proof be borrowed for writing?
+//~ spec: coerce.value, coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct NonZero {
+    n: u32,
+    h: @(n !== 0),
+}
+
+fn open(x: &mut NonZero) -> &mut u32 {
+    x.coerce_mut() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

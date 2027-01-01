@@ -235,6 +235,21 @@ fn main() -> u32 needs(Abort) {{
     }
 }
 
+// Distinct halves make the byte order visible to the observation harness.
+#[test]
+fn wide_results_have_target_byte_order() {
+    compare_with_c_portable(
+        "fn main() -> u128 { 18446744073709551618u128 }",
+        "returns 18446744073709551618",
+        true,
+    );
+    compare_with_c_portable(
+        "fn main() -> i128 { -18446744073709551618i128 }",
+        "returns -18446744073709551618",
+        true,
+    );
+}
+
 #[test]
 fn wide_integer_arithmetic_preserves_both_limbs() {
     compare_with_c_portable(
