@@ -74,6 +74,12 @@ const.eval	partly	Reference.Shared.JsonInput.lengthDecl	Evaluates the small usiz
 const.eval.order	outside the fragment
 const.eval.supplied	outside the fragment
 const.expr	partly	Reference.Shared.JsonInput.lengthDecl	Handles a decimal literal and a sum of two such literals. Other constant expressions are deferred.
+const.fn	outside the fragment
+const.fn.bounds	outside the fragment
+const.fn.call	outside the fragment
+const.fn.dependents	outside the fragment
+const.fn.order	outside the fragment
+const.fn.value	outside the fragment
 const.impl	outside the fragment
 const.impl.projected	outside the fragment
 const.item	partly	Reference.Shared.JsonInput.lengthDecl	Reads usize length declarations in a single file. Other constant types are deferred.
@@ -120,6 +126,7 @@ core.check.accessor.pass	outside the fragment
 core.check.alias	outside the fragment
 core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
 core.check.array-loan	outside the fragment
+core.check.array.made	outside the fragment
 core.check.array.variant	outside the fragment
 core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
 core.check.bound	outside the fragment
@@ -173,6 +180,7 @@ core.check.release	outside the fragment
 core.check.replace	partly	Reference.Shared.constructAt	Exchange of whole owned locals and fields. For partial stores, drop saved fields after packing.
 core.check.reserved	outside the fragment
 core.check.return	partly	Proverb.CoreSpec.Checks.ret	Certified for unit and supported result values.
+core.check.run	outside the fragment
 core.check.select	outside the fragment
 core.check.snapshot.inductive	outside the fragment
 core.check.snapshot.ptr	outside the fragment
@@ -180,6 +188,7 @@ core.check.spare	outside the fragment
 core.check.static	outside the fragment
 core.check.static-addr	outside the fragment
 core.check.static-mut	outside the fragment
+core.check.static.made	outside the fragment
 core.check.step	outside the fragment
 core.check.take	outside the fragment
 core.check.trait	outside the fragment
@@ -228,6 +237,7 @@ core.syntax.functions	partly	Proverb.CoreSpec.FnChecks	Function body certificate
 core.syntax.none	outside the fragment
 core.syntax.places	outside the fragment
 core.syntax.statements	outside the fragment
+core.syntax.static.made	outside the fragment
 core.syntax.steps	outside the fragment
 core.syntax.terms	outside the fragment
 core.syntax.types	outside the fragment
@@ -1076,6 +1086,7 @@ static.align	outside the fragment
 static.class	outside the fragment
 static.item	outside the fragment
 static.lazy	outside the fragment
+static.made	outside the fragment
 static.mut	outside the fragment
 static.mut.acquire	outside the fragment
 static.mut.cell	outside the fragment
@@ -1234,6 +1245,7 @@ types.arg.const.infer	outside the fragment
 types.arg.const.same	outside the fragment
 types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved lengths. Const parameters and representation are deferred.
 types.array.repeat	outside the fragment
+types.array.repeat.const	outside the fragment
 types.borrow.still	outside the fragment
 types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
 types.class.copy.param	outside the fragment
