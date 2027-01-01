@@ -14,8 +14,8 @@ fn redeem(ticket: Ticket) -> u32 {
 
 fn own<S>(s: S) -> S { s }
 
-fn both<S: Scope>(first: S, second: Option<S>, ticket: Ticket) -> Option<u32> {
-    using (own(first), second?) as (_, _) { //~ error[P0311]: would return with ticket unconsumed
+fn both<S: Scope<Inside = u32, Needs = (), NeedsMut = (), Holds = ()>>(first: S, second: Option<S>, ticket: Ticket) -> Option<u32> {
+    using (own(first), second?) as (_, _) { //~ error[P0311]: a linear value would be discarded here
         Some(redeem(ticket))
     }
 }

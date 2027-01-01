@@ -41,4 +41,4 @@ Keep requiring `let s = receive()?;` at every call site, or allow only the succe
 
 Ask Nikhil separately to accept owned calls and parenthesized struct literals, and to decide when each head is held. The [decision issue](../../issues/fallible-using-heads.md) recommends preserving early holds. A later head can then conflict with an earlier hold, as in a Rust tuple expression such as `(&mut a, f(&mut a)?)`.
 
-The reversible compiler trial on [PR 1195](https://github.com/nikhilgarg28/proverb/pull/1195) tests that recommendation while the decision stays open.
+The [compiler trial](https://github.com/nikhilgarg28/proverb/pull/1231) follows PR 1195 and tests that recommendation while the decision stays open. It ran on C, Cranelift and LLVM in dev and release without changing Core.
