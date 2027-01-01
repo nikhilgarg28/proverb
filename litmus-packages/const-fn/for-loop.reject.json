@@ -1,0 +1,19 @@
+{
+  "question": "May a `const fn` use `for`, which calls the methods of an iterator?",
+  "spec": [
+    "const.fn"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn sum() -> u32 {\n    let mut s = 0u32;\n    for i in 0..10u32 { s += i; }\n    s\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "trait"
+  }
+}

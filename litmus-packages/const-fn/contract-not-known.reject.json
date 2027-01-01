@@ -1,0 +1,19 @@
+{
+  "question": "Is what a function's contract says of its result known of the constant too?",
+  "spec": [
+    "const.fn.value"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "trusted \"an example property\" logic fn good(n: Nat) -> Prop;\ntrusted \"an example fact\" logic fn seven_is_good() -> @(good(7));\n\nconst fn chosen() -> (r: u32) gives(@(good(r))) { let h = seven_is_good(); 7 }\n\nconst C: u32 = chosen();\nfn c() -> (r: u32) gives(@(good(r))) { C }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "good"
+  }
+}

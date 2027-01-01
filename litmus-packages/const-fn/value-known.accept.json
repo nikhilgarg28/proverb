@@ -1,0 +1,17 @@
+{
+  "question": "Does a proof know the value that a function gave a constant?",
+  "spec": [
+    "const.fn.call",
+    "const.fn.value",
+    "const.fn.dependents"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn sum_to(n: u32) -> u32 {\n    let mut s = 0u32;\n    let mut i = 1u32;\n    while i <= n { s += i; i += 1; }\n    s\n}\n\nconst TOP: u32 = sum_to(10);\nfn top() -> (r: u32) gives(@(r === 55)) { TOP }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  }
+}
