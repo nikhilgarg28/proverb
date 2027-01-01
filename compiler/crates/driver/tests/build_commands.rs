@@ -18594,3 +18594,13 @@ fn freeing_a_lock_wakes_the_one_whose_condition_holds() {
         include_str!("../../elab/tests/lock-when-turns.prvb"),
     );
 }
+
+/// RFC 0231, with conditions on structs whose fields decide how their model
+/// is read: a `Vec`, and nodes that contain themselves.
+#[test]
+fn a_condition_reads_a_struct_with_a_vec_or_with_nodes() {
+    returns_42_everywhere(
+        "on_structs",
+        include_str!("../../elab/tests/lock-when-on-structs.prvb"),
+    );
+}
