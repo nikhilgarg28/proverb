@@ -7045,6 +7045,10 @@ foundation/mem/mod.prvb:
   10656:5 _size: @(..)
   10657:5 _range: @(..)
   10658:5 _checked: @(..)
+  10665:26 s: str, held by `&`
+  10665:39 b: [u8]
+  10668:9 _bytes: @(..)
+  10669:13 g: Goal
 foundation/ops/mod.prvb:
   9:20 p: @(..)
 foundation/typed/typed.prvb:
@@ -13512,6 +13516,8 @@ std/prim.prvb:
   14766:54 r: bool
   14772:38 self: u8, held by `&mut`
   14776:38 self: u8, held by `&mut`
+  14783:19 self: str, held by `&`
+  14783:29 b: [u8]
 std/ascii/api.prvb:
   21:24 b: Nat
   34:24 b: Nat
