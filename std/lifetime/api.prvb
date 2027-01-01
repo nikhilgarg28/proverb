@@ -748,15 +748,15 @@ fn project_ref<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Part<T> + Copy>(
     gives(@(<P as Part<T>>::shows(part, whole, out)))
 {
     let given: @(<P as Part<T>>::ok(part, whole)) = _;
-    let s = &*whole.deref();
+    let s = whole.deref();
     let link: @(s === whole) = _;
     let here: @(<P as Part<T>>::ok(part, s)) =
         subst(sym(link), |z: ModelOf<T>| <P as Part<T>>::ok(part, z), given);
-    let x = &*part.get(s);
+    let x = part.get(s);
     let shown: @(<P as Part<T>>::shows(part, s, x)) = _;
     let known: @(<P as Part<T>>::shows(part, whole, x)) =
         subst(link, |z: ModelOf<T>| <P as Part<T>>::shows(part, z, x), shown);
-    let view = &*x.lend();
+    let view = x.lend();
     let lent: @(view.value === x) = _;
     using *view as r {
         let entered: @(r === view.value) = _;
@@ -795,9 +795,9 @@ fn project_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + PartMut<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut *whole.deref_mut();
+        let s = whole.deref_mut();
         if part.check(s) {
-            let x = &mut *part.get_mut(s);
+            let x = part.get_mut(s);
             using *x.lend_mut() as r {
                 return Ok(RefMut { pointer: r.pointer, captured: r.captured })
             }
@@ -815,7 +815,7 @@ fn split_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Split<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut *whole.deref_mut();
+        let s = whole.deref_mut();
         if part.check(s) {
             let (x, y) = part.split(s);
             using *x.lend_mut() as a {
@@ -929,7 +929,7 @@ fn accepts<A: ?Discard + ?Send + IntoBytes, B: ?Discard + ?Send + TryFromBytes>(
     if align == 0 {
         return false;
     }
-    let b = &*a.view<[u8]>();
+    let b = a.view<[u8]>();
     if slice_address(b) % align != 0 {
         return false;
     }
@@ -969,10 +969,10 @@ impl<k: Lifetime, A: ?Discard + ?Send + IntoBytes> Ref<k, A> {
         if view_stride<A>() == 0 {
             return None;
         }
-        let s = &*self.deref();
+        let s = self.deref();
         if accepts<A, B>(s) {
-            let x = &*accepted<A, B>(s);
-            let view = &*x.lend();
+            let x = accepted<A, B>(s);
+            let view = x.lend();
             using *view as r {
                 let a = snap!(s);
                 let b = snap!(x);
@@ -1007,7 +1007,7 @@ impl<k: Lifetime, A: ?Discard + ?Send + IntoBytes + FromBytes> RefMut<k, A> {
         }
         let mut whole = self;
         {
-            let s = &mut *whole.deref_mut();
+            let s = whole.deref_mut();
             if accepts<A, B>(s) {
                 let back: @(
                     forall |y: Snap<B>| fits<A>(len(B::bytes(y))) ==> readable<A>(B::bytes(y))
@@ -1017,7 +1017,7 @@ impl<k: Lifetime, A: ?Discard + ?Send + IntoBytes + FromBytes> RefMut<k, A> {
                         let valid = A::any(bs, n);
                         reading<A>(bs, valid)
                     };
-                let x = &mut *accepted_mut<A, B>(s) # (_, back);
+                let x = accepted_mut<A, B>(s) # (_, back);
                 using *x.lend_mut() as r {
                     return Ok(RefMut { pointer: r.pointer, captured: r.captured })
                 }
@@ -1059,7 +1059,7 @@ impl<k: Lifetime, A: ?Send + IntoBytes> Ref<k, [A]> {
         needs(&Alive<k>, @(0 < layout_size<B>()))
         gives(@(cut_model<A, B>(self, front, mid, back)))
     {
-        let s = &*self.deref();
+        let s = self.deref();
         let addr = slice_address(s.view<[u8]>());
         let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
         let n = whole_groups(size_of<A>(), size_of<B>(), s.len() - i);
@@ -1070,12 +1070,12 @@ impl<k: Lifetime, A: ?Send + IntoBytes> Ref<k, [A]> {
         let bs = <[A] as IntoBytes>::bytes(snap!(source));
         let read: @(fits<[B]>(len(bs)) ==> readable<[B]>(bs)) =
             |n: @(fits<[B]>(len(bs)))| reading<[B]>(bs, <[B] as FromBytes>::any(bs, n));
-        let dest = &*accepted<[A], [B]>(source) # (read);
+        let dest = accepted<[A], [B]>(source) # (read);
         let a = snap!(source);
         let b = snap!(dest);
-        let l = &*left.lend();
-        let m = &*dest.lend();
-        let r = &*right.lend();
+        let l = left.lend();
+        let m = dest.lend();
+        let r = right.lend();
         using *l as x {
             using *m as y {
                 using *r as z {
@@ -1180,7 +1180,7 @@ impl<k: Lifetime, A: ?Send + IntoBytes + FromBytes> RefMut<k, [A]> {
         needs(&Alive<k>, @(0 < layout_size<B>()))
     {
         let mut whole = self;
-        let s = &mut *whole.deref_mut();
+        let s = whole.deref_mut();
         let addr = slice_address(s.view<[u8]>());
         let i = aligned_front(addr, size_of<A>(), align_of<B>(), s.len());
         let (left, rest) = s.split_at_mut(i);
@@ -1198,7 +1198,7 @@ impl<k: Lifetime, A: ?Send + IntoBytes + FromBytes> RefMut<k, [A]> {
                 let bs = <[B] as IntoBytes>::bytes(y);
                 reading<[A]>(bs, <[A] as FromBytes>::any(bs, n))
             };
-        let dest = &mut *accepted_mut<[A], [B]>(source) # (read, back);
+        let dest = accepted_mut<[A], [B]>(source) # (read, back);
         using *left.lend_mut() as x {
             using *dest.lend_mut() as y {
                 using *right.lend_mut() as z {

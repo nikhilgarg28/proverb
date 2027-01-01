@@ -6,10 +6,13 @@
 //! one, stand for the value there. This goes when they no longer do.
 
 use crate::check::Body;
+use crate::codes;
+use crate::items::{FnSig, Sigs};
 use crate::ty::{Kind, View};
 use crate::{Checked, Mode};
 use proverb_resolve::{Def, FileId, Resolved};
-use proverb_syntax::{Kind as K, Node, Span};
+use proverb_syntax::diag::{Edit, Help};
+use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
 /// A form whose meaning will change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,8 +25,6 @@ pub enum Form {
     Again,
     /// the place that a function returns by a borrow
     Result,
-    /// the place that a `match` takes apart without moving it
-    Subject,
     /// `x` in a closure's list, which copies the value that `x` borrows
     Captured,
     /// `x.*`
@@ -38,9 +39,21 @@ impl Form {
             Form::Call => "this call will be the borrow, and `*` its value",
             Form::Again => "this will borrow the borrow",
             Form::Result => "a place that a function returns by a borrow will be written with `&`",
-            Form::Subject => "this will take the value out of what is borrowed",
             Form::Captured => "this will copy the borrow, and no longer the value",
             Form::Postfix => "`.*` will be written before the value",
+        }
+    }
+}
+
+impl Form {
+    /// What the edits of its error do.
+    fn fix(self) -> &'static str {
+        match self {
+            Form::Name | Form::Call => "take the value",
+            Form::Again => "use the borrow itself, or borrow the value anew",
+            Form::Result => "borrow the place",
+            Form::Captured => "list the value",
+            Form::Postfix => "write it before the value",
         }
     }
 }
@@ -55,9 +68,6 @@ pub struct Reading {
     /// of one file never overlap: each is put in at a point or takes text
     /// away.
     pub edits: Vec<(Span, String)>,
-    /// Whether the edits are right only once a name is the borrow. No text
-    /// means the same before and after.
-    pub later: bool,
 }
 
 /// Every such place in the bodies that were checked, in the order of the
@@ -65,19 +75,28 @@ pub struct Reading {
 pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
     let mut out = Vec::new();
     for (i, f) in checked.sigs.fns.iter().enumerate() {
-        let Some(Some(body)) = checked.bodies.get(i) else {
-            continue;
-        };
-        let tree = &resolved.world.file(f.file).parsed.tree;
-        let Some(block) = tree.node(f.node).child(K::Block) else {
-            continue;
-        };
-        if f.logic {
-            continue;
+        if let Some(Some(body)) = checked.bodies.get(i) {
+            out.extend(of_body(resolved, &checked.sigs, f, body));
         }
+    }
+    out.sort_by_key(|r| (r.file.0, r.span.start, r.span.end));
+    out.dedup_by_key(|r| (r.file.0, r.span.start, r.span.end, r.form));
+    out
+}
+
+/// Those in the checked body of one function.
+pub(crate) fn of_body(
+    resolved: &Resolved,
+    sigs: &Sigs,
+    f: &FnSig,
+    body: &Body,
+) -> Vec<Reading> {
+    let mut out = Vec::new();
+    let tree = &resolved.world.file(f.file).parsed.tree;
+    if let Some(block) = tree.node(f.node).child(K::Block).filter(|_| !f.logic) {
         let mut finder = Finder {
             resolved,
-            checked,
+            sigs,
             body,
             file: f.file,
             returns: f.ret_mode,
@@ -86,9 +105,65 @@ pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
         };
         finder.walk(block, Use::Result);
     }
-    out.sort_by_key(|r| (r.file.0, r.span.start, r.span.end));
-    out.dedup_by_key(|r| (r.file.0, r.span.start, r.span.end, r.form));
+    out.sort_by_key(|r| (r.span.start, r.span.end));
+    out.dedup_by_key(|r| (r.span.start, r.span.end, r.form));
     out
+}
+
+/// An error for each of them, unless there is one at the place already.
+pub(crate) fn refuse(f: &FnSig, found: Vec<Reading>, diags: &mut Vec<(FileId, Diagnostic)>) {
+    for r in found {
+        let there = |(file, d): &(FileId, Diagnostic)| {
+            *file == r.file
+                && !d.is_warning()
+                && d.primary.span.start <= r.span.start
+                && r.span.end <= d.primary.span.end
+        };
+        if diags.iter().any(there) {
+            continue;
+        }
+        let (code, message, label) = match r.form {
+            Form::Name | Form::Call => (
+                codes::MISMATCH,
+                "a borrow is used where the value is needed".to_string(),
+                "this is the borrow, and `*` gives the value",
+            ),
+            Form::Again => (
+                codes::BORROW_AS_VALUE,
+                "a borrow of a borrow is not a value".to_string(),
+                "this is a borrow already",
+            ),
+            Form::Result => (
+                codes::MISMATCH,
+                format!("`{}` returns a borrow, and this is the value", f.name),
+                "the value, not a borrow of it",
+            ),
+            Form::Captured => (
+                codes::BORROW_AS_VALUE,
+                "a closure cannot keep a borrow by its name alone yet".to_string(),
+                "this is a borrow",
+            ),
+            Form::Postfix => (
+                codes::MISMATCH,
+                "`.*` is written `*` before the value".to_string(),
+                "a step behind the value",
+            ),
+        };
+        let mut d = Diagnostic::new(code, message, r.span, label);
+        if r.edits.is_empty() {
+            d = d.help("list `&*x` to borrow the value, or `*x` to copy it");
+        } else {
+            let edits = (r.edits.into_iter())
+                .map(|(span, replacement)| Edit { span, replacement })
+                .collect();
+            d.help.push(Help {
+                text: r.form.fix().to_string(),
+                edits,
+            });
+        }
+        diags.push((r.file, d));
+    }
+    diags.sort_by_key(|(_, d)| d.primary.span.start);
 }
 
 /// What an expression is used for.
@@ -111,7 +186,7 @@ enum Use {
 
 struct Finder<'a> {
     resolved: &'a Resolved,
-    checked: &'a Checked,
+    sigs: &'a Sigs,
     body: &'a Body,
     file: FileId,
     returns: Mode,
@@ -170,7 +245,6 @@ impl<'a> Finder<'a> {
             span: n.span(),
             form,
             edits,
-            later: false,
         });
     }
 
@@ -211,7 +285,7 @@ impl<'a> Finder<'a> {
             K::PathExpr => Some((Form::Name, self.name(n)?)),
             K::CallExpr | K::MethodCall => {
                 let call = self.body.calls.get(&n.index())?;
-                let mode = self.checked.sigs.fns[call.function.0 as usize].ret_mode;
+                let mode = self.sigs.fns[call.function.0 as usize].ret_mode;
                 (mode != Mode::Val).then_some((Form::Call, mode))
             }
             _ => None,
@@ -222,21 +296,10 @@ impl<'a> Finder<'a> {
     fn borrows(&self, n: Node<'_>) -> bool {
         let call = self.body.calls.get(&bare(n).index());
         call.is_some_and(|c| {
-            !self.checked.sigs.fns[c.function.0 as usize]
+            !self.sigs.fns[c.function.0 as usize]
                 .ret_places
                 .is_empty()
         })
-    }
-
-    /// Whether `n` is a place inside of what a borrow leads to.
-    fn behind_borrow(&self, n: Node<'_>) -> bool {
-        let n = bare(n);
-        match n.kind() {
-            K::FieldExpr | K::IndexExpr | K::DerefExpr => {
-                inner(n).is_some_and(|base| self.borrow(base).is_some() || self.behind_borrow(base))
-            }
-            _ => false,
-        }
     }
 
     /// Put `&` or `&mut` before a place.
@@ -249,21 +312,17 @@ impl<'a> Finder<'a> {
     /// A lambda that is given to logical code, or that is a proof.
     fn logical_closure(&self, n: Node<'_>) -> bool {
         let view = View {
-            global: &self.checked.sigs.interner,
+            global: &self.sigs.interner,
             local: &self.body.local,
         };
         (self.body.exprs.get(&n.index()))
             .is_some_and(|&ty| matches!(view.kind(ty), Kind::Arrow(..) | Kind::Proof))
     }
 
-    /// A place that is no borrow itself, where one is made or looked at.
+    /// A place that is no borrow itself, where the function returns one.
     fn place(&mut self, n: Node<'_>, used: Use) {
-        match used {
-            Use::Result if self.returns != Mode::Val => self.lend(n, Form::Result, self.returns),
-            Use::Subject(Some(mode)) if self.behind_borrow(n) => {
-                self.lend(n, Form::Subject, mode);
-            }
-            _ => {}
+        if used == Use::Result && self.returns != Mode::Val {
+            self.lend(n, Form::Result, self.returns);
         }
     }
 
@@ -382,6 +441,8 @@ impl<'a> Finder<'a> {
                         }
                         // a name for the place, which a `let` makes of `&p`
                         _ if names && mode.is_some() => self.walk(c, Use::Subject(mode)),
+                        // a name for the borrow
+                        _ if names && self.borrow(c).is_some() => self.walk(c, Use::Either),
                         _ if names => self.walk(c, Use::Value),
                         _ => self.subject(c, mode),
                     }
@@ -512,7 +573,12 @@ impl<'a> Finder<'a> {
         if self.borrow(e).is_none() {
             return self.walk(e, Use::Either);
         }
-        // elsewhere `x` is a copy of the value until it is the borrow
+        // a borrow of a borrow passes where one is wanted, and a pattern
+        // looks through it, as in Rust
+        let shared = n.child(K::Mut).is_none();
+        if used == Use::Subject(None) || shared && matches!(used, Use::Lent | Use::Result) {
+            return self.walk(e, Use::Either);
+        }
         let edit = if matches!(used, Use::Lent | Use::Result) {
             (Span::new(from, to), String::new())
         } else {
@@ -524,7 +590,7 @@ impl<'a> Finder<'a> {
 
     fn arguments(&mut self, call: Node<'_>, args: Node<'_>) {
         let called = self.body.calls.get(&call.index());
-        let called = called.map(|c| &self.checked.sigs.fns[c.function.0 as usize]);
+        let called = called.map(|c| &self.sigs.fns[c.function.0 as usize]);
         for (i, a) in args.children().filter(|c| !c.is_token()).enumerate() {
             let mode = called.and_then(|f| match f.receiver {
                 // `T::method(x, ..)` has the receiver among its arguments

@@ -3343,7 +3343,7 @@ fn reverse_range<T: ?Discard + ?Send + Model>(s: &mut [T], start: usize, end: us
         ),
     )
 {
-    let m = &mut *lend_range(s, start, end);
+    let m = lend_range(s, start, end);
     let was: List<Snap<T>> = snapshots<T>(snap!(m));
     let _ # (_size, _cells) = reverse_snapshots(m);
     let is: List<Snap<T>> = snapshots<T>(snap!(m));

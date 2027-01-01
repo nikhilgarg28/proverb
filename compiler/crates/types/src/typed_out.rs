@@ -4481,8 +4481,11 @@ impl<'a> Emit<'a> {
             {
                 Some(self.term(e)?)
             }
-            // the places that a call returns, which the pattern names
-            Some(e) if self.returned_borrows(e).is_some() => Some(self.expr(e)?),
+            // the places that a call returns, which the pattern names, and
+            // `let y = x;` of a borrow `x` (`refs.value`)
+            Some(e) if self.returned_borrows(e).is_some() || self.names_borrow(pattern) => {
+                Some(self.expr(e)?)
+            }
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -5782,6 +5785,14 @@ impl<'a> Emit<'a> {
             .calls
             .get(&n.index())
             .is_some_and(|c| self.sigs.fns[c.function.0 as usize].ret_mode != Mode::Val)
+    }
+
+    /// Whether a `let` with this pattern gives a borrow a name.
+    fn names_borrow(&self, pattern: Node<'_>) -> bool {
+        pattern.kind() == K::IdentPat
+            && (pattern.child(K::Ident))
+                .and_then(|name| self.body.locals.get(&name.index()))
+                .is_some_and(|l| l.mode != Mode::Val)
     }
 
     /// The strongest mode of the borrows that `n` is a tuple of, if it is a
