@@ -1,0 +1,12 @@
+//~ question: May a newtype around text be a parameter by value?
+//~ spec: types.static, layout.repr.transparent
+//~ rfc: 0111
+
+#[repr(transparent)]
+struct Path {
+    text: str,
+}
+
+fn take(p: Path) {} //~ error[P0263]: `Path` is unsized
+
+fn main() {}

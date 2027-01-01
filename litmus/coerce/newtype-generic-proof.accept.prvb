@@ -1,0 +1,19 @@
+//~ question: May a newtype have a proof about its parameter?
+//~ spec: coerce.match, layout.repr.transparent
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Below<const N: usize> {
+    n: usize,
+    h: @(n < N),
+}
+
+fn index(n: &usize) -> &Below<8>
+    needs(@(n < 8))
+{
+    n.coerce_ref()
+}
+
+fn main() {}

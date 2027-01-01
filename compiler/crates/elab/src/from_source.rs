@@ -398,8 +398,7 @@ fn checked_library(
     let logic = c::check::check_and_fill_library(st, &mut program, &search, threads, logic)
         .map_err(|e| {
             let detail = crate::diagnostics::rejection(&e, &origins, |file| {
-                let f = resolved.world.files.get(file as usize)?;
-                Some((&f.parsed.tree, &f.text))
+                resolved.world.files.get(file as usize)
             })
             .map(render)
             .unwrap_or_else(|_| e.to_string());

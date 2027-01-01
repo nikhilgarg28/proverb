@@ -3,7 +3,7 @@
   "paths": [
     "call_projections::Counter"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 56,
   "tys": [
@@ -41,7 +41,7 @@
     "foundation::perm::Fungible",
     "call_projections::Step::step"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 9,
   "tys": [],
@@ -86,7 +86,7 @@
     "foundation::perm::Fungible",
     "foundation::perm::impl#285a8ae27b77793343af1a7e9ecd58c5318def7ba5a54b8f1df506470c00b5b9"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 71,
   "tys": [
@@ -148,7 +148,7 @@
     "call_projections::Step::step",
     "call_projections::Step"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 26,
   "tys": [
@@ -234,7 +234,7 @@
     "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474::step",
     "call_projections::Counter"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 90,
   "tys": [
@@ -321,7 +321,7 @@
     "call_projections::Step::step",
     "call_projections::impl#4e5118faed43b6c4e2e47c3bbb6b6da09a991e612e12f5af1b555ef28855a474"
   ],
-  "file": 86,
+  "file": 87,
   "module": "call_projections",
   "node": 122,
   "tys": [

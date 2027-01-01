@@ -197,8 +197,10 @@ pub(crate) fn validate_interface(p: &Program) -> Result<()> {
         }
     }
     for (i, t) in p.types.iter().enumerate() {
+        // An enum with a tag of its own need not reach C. One that a
+        // signature names is checked there.
         if let Type::Enum(e) = t
-            && !p.enums[*e].linkage.is_internal()
+            && matches!(p.enums[*e].linkage, Linkage::Export(_))
             && !admitted(p, TypeId(i), &mut values)
         {
             return Err(format!(
