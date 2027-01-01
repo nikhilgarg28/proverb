@@ -193,7 +193,7 @@ From loosest to tightest. Operators on one line hold equally.
 ```
 prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+            | (`move` | captures generics?)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
@@ -348,6 +348,7 @@ fn capture(n: u32) {
             x + n
         },
     );
+    spawn([n]<t> || on<t>(n));
 }
 
 spec mod api {

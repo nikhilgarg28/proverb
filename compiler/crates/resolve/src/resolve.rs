@@ -4482,6 +4482,19 @@ impl<'w> R<'w> {
                                 self.captured(entry);
                             }
                         }
+                        // what the method calls its own (`fn.closure.generics`)
+                        Kind::Generics => {
+                            self.no_defaults(c, "each call says what it stands for");
+                            self.generics(c);
+                            // Without a bound, a name of a value of the logic.
+                            let unbound = c.children().filter(|p| p.child(Kind::Bounds).is_none());
+                            for name in unbound.filter_map(|p| p.child(Kind::Ident)) {
+                                let mut locals = self.locals[scope..].iter_mut();
+                                if let Some((_, l)) = locals.find(|(_, l)| l.decl == name.index()) {
+                                    l.type_namespace = false;
+                                }
+                            }
+                        }
                         Kind::Params => self.params(c, LocalKind::Param),
                         // what each call supplies (`fn.closure.needs`)
                         Kind::Needs => self.contract(c),

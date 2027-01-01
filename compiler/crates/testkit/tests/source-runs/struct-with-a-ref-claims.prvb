@@ -1,0 +1,57 @@
+//~ exit 42
+// A struct that holds a `Ref` states a fact about itself in a trait: the trait's
+// claim and the implementation's read the reference's model in the same way.
+use std::lifetime::{Alive, Lifetime, Ref};
+use std::logical::ModelOf;
+
+struct Pair<T: ?Discard> {
+    value: T,
+    count: u32,
+}
+
+trait Counted {
+    logic fn counted(s: ModelOf<Self>, n: ModelOf<u32>) -> Prop;
+
+    fn count(&self) -> (r: u32) gives(@(Self::counted(self, r)));
+}
+
+struct Near<o: Lifetime, T: ?Discard> {
+    from: Ref<o, T>,
+    count: u32,
+}
+
+impl<o: Lifetime, T: ?Discard> Counted for Near<o, T> {
+    logic fn counted(s: ModelOf<Self>, n: ModelOf<u32>) -> Prop {
+        n === s.count
+    }
+
+    fn count(&self) -> (r: u32) gives(@(r === self.count)) {
+        self.count
+    }
+}
+
+struct Far<o: Lifetime, T: ?Discard> {
+    from: Ref<o, Pair<T>>,
+    count: u32,
+}
+
+impl<o: Lifetime, T: ?Discard> Counted for Far<o, T> {
+    logic fn counted(s: ModelOf<Self>, n: ModelOf<u32>) -> Prop {
+        n === s.count
+    }
+
+    fn count(&self) -> (r: u32) gives(@(r === self.count)) {
+        self.count
+    }
+}
+
+fn main() -> u32 {
+    let pair = Pair { value: 7u64, count: 1 };
+    using pair.lend() as r {
+        let near = Near { from: r, count: 20 };
+        let far = Far { from: r, count: 22 };
+        let a = near.count();
+        let b = far.count();
+        return a.wrapping_add(b);
+    }
+}
