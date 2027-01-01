@@ -2349,10 +2349,55 @@ def repeatedShapeCases : List TraitCase :=
    test "uses the new snapshot" (first (second (claim "o.2'"))),
    test "uses the previous snapshot" (first (second (claim "o.2"))) "core.check.join"]
 
+/-- A listed field can change while its sibling stays moved. Exercise
+both ways of arriving at the same state (`core.check.join`). -/
+def openFieldCases : List TraitCase :=
+  let p := loc "p"
+  let b := loc "b"
+  let no : Operand KTm KTy := .const (.bool false)
+  let set (q : Place KTm KTy) (k : S) : S := .assign q (.use (.copy b)) k
+  let change (q : Place KTm KTy) (k : S) : S := .clear q (.assign q (.use no) k)
+  let claim (q : Place KTm KTy) : S := .ret (.copy q) [.term (refl boolTy (v "b"))]
+  let branch (yes no : S) : S := .case (.copy (loc "c")) "h" [("true", none, yes), ("false", none, no)]
+  [false, true].flatMap fun loopHead =>
+    let prefixName := if loopHead then "open field loop " else "open field join "
+    let arrive (fields : List String) (step : S → S) (after : S) : S :=
+      let listed : List (Listed KTm) := [{place := "p", fields, var := "pv"}]
+      if loopHead then
+        .loop "l" listed [] [] [] [] (branch (step (.continue "l" [])) after) (claim b)
+      else .join "j" listed [] after (branch (step (.jump "j" [])) (.jump "j" []))
+    let x := Place.field p "0"
+    let y := Place.field p "1"
+    let z := Place.field p "2"
+    let test (name : String) (step : S → S) (after : S) (expect := "ok") : TraitCase :=
+      { name := prefixName ++ name, sig := keepSig, expect
+        body := .var "p" (.tuple [.bool, .bool, .bool]) (.unpack p
+          (set y (set z (arrive ["1"] step after)))) }
+    let inner := Place.field x "1"
+    let ticket : Ty := .named "Ticket" [] [] []
+    let idField := Place.field p "id"
+    let reopen (k : S) : S := .pack p [] (.destruct p k)
+    [test "refill" (change y) (claim b),
+     { name := prefixName ++ "nested refill", sig := keepSig, expect := "ok"
+       body := .var "p" (.tuple [.tuple [.bool, .bool], .bool]) (.unpack p
+         (.unpack x (set inner (set y (arrive ["0", "1"] (change inner) (claim y)))))) },
+     test "sibling fact" (change y) (claim z),
+     test "changed sibling" (change z) (claim b) "core.check.join",
+     test "listed leaf gone" (.clear y ·) (claim b) "core.check.join",
+     test "different missing fields" (fun k => set x (.clear z k)) (claim b) "core.check.join",
+     test "old fact" (change y) (claim y) "core.check.join",
+     { name := prefixName ++ "listed leaf initially missing", sig := keepSig, expect := "core.check.join"
+       body := .var "p" (.tuple [.bool, .bool]) (.unpack p (set x
+         (arrive ["1"] (set y) (claim b)))) },
+     { name := prefixName ++ "different obligation", sig := keepSig, expect := "core.check.join"
+       structs := [{name := "Ticket", fields := [("id", .bool)], linear := true}]
+       body := .var "p" ticket (.unpack p (set idField (.pack p [] (.unpack p
+         (arrive ["id"] reopen (reopen (.clear idField (claim b)))))))) }]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := partialBreakCases ++ repeatedShapeCases ++ [
+def joinCases : List TraitCase := openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),

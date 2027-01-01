@@ -1128,7 +1128,42 @@ def agreeBut (L : List (String × LT)) :
       | some fs => fs.all fun e => agreeBut L depth (below e.1 ps) e.2
           (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))
       | none => false
+    | depth + 1, .opened fs ob, .opened gs ob' =>
+      !ps.isEmpty && ob == ob' && fs.length == gs.length &&
+        (fs.zip gs).all fun (f, g) =>
+          let paths := below f.1 ps
+          f.1 == g.1 && f.2.1 == g.2.1 &&
+            (!paths.contains [] || f.2.2.wholePair g.2.2) &&
+            agreeBut L depth paths f.2.1 f.2.2 g.2.2
     | _, _, _ => false
+
+/-- The new open-product step preserves agreement, given agreement of
+each recursively checked field. Field declarations are identical for
+the two openings here (the executable type comparison erases evidence). -/
+theorem agreeBut_opened (L : List (String × LT)) (depth : Nat)
+    (ps : List (List String)) (T : CTy Tm LT)
+    (fs gs : List (String × CTy Tm LT × Content Tm LT)) (ob ob' : Bool)
+    (types : ∀ e ∈ fs.zip gs, e.1.2.1 = e.2.2.1)
+    (ih : ∀ e ∈ fs.zip gs,
+      agreeBut K D O L depth (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2 = true →
+      AgreeBut K D L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2)
+    (different : ((Content.opened fs ob) == .opened gs ob') = false)
+    (h : agreeBut K D O L (depth + 1) ps T (.opened fs ob) (.opened gs ob') = true) :
+    AgreeBut K D L ps T (.opened fs ob) (.opened gs ob') := by
+  rw [agreeBut] at h
+  simp only [different, Bool.or_false, Bool.or_eq_true, List.contains_iff_mem] at h
+  rcases h with listed | h
+  · exact .listed listed
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨_, rfl⟩, len⟩, fields⟩ := h
+  apply AgreeBut.opened len
+  · intro e he
+    have hf := fields e he
+    refine ⟨?_, types e he, ?_⟩
+    · simpa using hf.1.1.1
+    · intro listed
+      simpa [listed] using hf.1.2
+  · exact fun e he => ih e he (fields e he).2
 
 /-- `ListedAgree`. -/
 def listedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Chk Unit := do

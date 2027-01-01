@@ -317,6 +317,12 @@ inductive AgreeBut (L : List (String × LT)) :
         (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
       AgreeBut L ps T (.whole t) (.whole u)
 
+  | opened {ps T} {fs gs : List (String × CTy Tm LT × Content Tm LT)} {ob} : fs.length = gs.length →
+      (∀ e ∈ fs.zip gs, e.1.1 = e.2.1 ∧ e.1.2.1 = e.2.2.1 ∧
+        ([] ∈ below e.1.1 ps → Content.wholePair e.1.2.2 e.2.2.2 = true)) →
+      (∀ e ∈ fs.zip gs, AgreeBut L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2) →
+      AgreeBut L ps T (.opened fs ob) (.opened gs ob)
+
 /-- Each listed local has the type and access it has in `base`, and every
 part of it that is not listed holds what it holds there. -/
 def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=

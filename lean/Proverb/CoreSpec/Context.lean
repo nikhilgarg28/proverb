@@ -803,6 +803,12 @@ def Content.hasAnyOpen (c : Content Tm LT) : Bool :=
   | _ => false
 termination_by sizeOf c
 
+/-- A listed field of an open product can change its value, but cannot
+become available or disappear at a join (`core.check.join`). -/
+def Content.wholePair : Content Tm LT → Content Tm LT → Bool
+  | .whole _, .whole _ => true
+  | _, _ => false
+
 /-- Two contents have one shape: the same fields opened, with the same
 obligation, moved-out in the same places and whole in the same
 places, whatever the whole contents are (`core.check.join`). -/
