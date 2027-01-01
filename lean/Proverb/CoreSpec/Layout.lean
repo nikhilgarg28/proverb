@@ -25,12 +25,13 @@ backends use against the model (issues/witness-table-dictionaries.md, W4).
 - A struct declared with an alignment (`layout.repr.align`) that its fields
   do not reach is aligned to it, and its size is rounded up to a multiple of
   it. One without bytes is not.
-- An enum is a `u32` tag at 0. When some variant has a payload, the
-  payloads share the space after the tag, starting at 4 rounded up to the
+- An enum stores its declared tag, or a `u32`, at 0. When some variant has a payload, the
+  payloads share the space after the tag, starting at its size rounded up to the
   largest payload alignment, and the size is rounded up to the enum's
   alignment.
 - An enum of two variants, one with nothing at run time and the other with
   one pointer, has no tag: it is that pointer, null for the first variant.
+  A pointer in a cell doesn't count.
   A pointer is never null (`types.ptr`), so `Option<Ptr<T>>` is a nullable
   C pointer (`trust.layout`).
 - No object is larger than `2^31 - 1` bytes.
@@ -74,10 +75,12 @@ def soleType (P : IProgram) (ts : List IType) : Option IType :=
   | [t] => some t
   | _ => none
 
-/-- Whether a value of the type is one pointer, alone or in structs. -/
+/-- Whether a value of the type is one pointer, alone or in structs. What lies
+in a cell doesn't count: it gives no spare values (`cell.bytes`), so the tag
+of an enum around it is a word of its own that nothing else writes. -/
 partial def isPointer (P : IProgram) : IType → Bool
   | .ptr _ | .foreignFn => true
-  | .struct n => (P.aligned.lookup n).all (· ≤ P.word / 8) && (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
+  | .struct n => !P.shared.contains n && (P.aligned.lookup n).all (· ≤ P.word / 8) && (soleType P (((P.structs.lookup n).getD []).map (·.2))).any (isPointer P)
   | _ => false
 
 /-- The variant of an enum that is stored as the null pointer. -/
@@ -127,7 +130,7 @@ partial def layout (P : IProgram) : IType → Except String Layout
                variants := payloads.map (·.fields) }
     if let (none, some null) := (P.tags.lookup n, nullVariant P (vs.map (·.2))) then
       return { scalar (P.word / 8) with variants := payloads.map (·.fields), null := some null }
-    -- an `extern enum` names the type of its tag (`layout.repr.tag`)
+    -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
     let tag ← layout P ((P.tags.lookup n).getD .u32)
     if unionSize == 0 then
       pure { tag with variants := payloads.map (·.fields) }

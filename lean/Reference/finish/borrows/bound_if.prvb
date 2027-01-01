@@ -1,0 +1,14 @@
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn a(xs: [u32; 3], c: bool) {
+    let mut xs = xs;
+    let mut i = 7usize;
+    if c {
+        i = 1;
+    } else {
+        i = 1;
+    }
+    set(&mut xs[i], 1);
+}

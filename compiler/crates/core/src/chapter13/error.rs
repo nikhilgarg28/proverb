@@ -65,6 +65,8 @@ pub enum Rule {
     CheckDropDef,
     #[serde(rename = "core.check.element")]
     CheckElement,
+    #[serde(rename = "core.check.array-loan")]
+    CheckArrayLoan,
     #[serde(rename = "core.check.end")]
     CheckEnd,
     #[serde(rename = "core.check.enter")]
@@ -167,8 +169,14 @@ pub enum Rule {
     LogicTransport,
     #[serde(rename = "foreign.object.foreign")]
     ForeignObject,
+    #[serde(rename = "cell.primitive")]
+    CellPrimitive,
     #[serde(rename = "perm.struct")]
     PermStruct,
+    #[serde(rename = "layout.repr.common")]
+    LayoutReprCommon,
+    #[serde(rename = "layout.repr.tag")]
+    LayoutReprTag,
     #[serde(rename = "types.class.phantom")]
     TypesClassPhantom,
     #[serde(rename = "types.tuple.dependent")]
@@ -199,6 +207,7 @@ impl Rule {
             Rule::CheckCopy => "core.check.copy",
             Rule::CheckDestruct => "core.check.destruct",
             Rule::CheckDropDef => "core.check.drop-def",
+            Rule::CheckArrayLoan => "core.check.array-loan",
             Rule::CheckElement => "core.check.element",
             Rule::CheckEnd => "core.check.end",
             Rule::CheckEnter => "core.check.enter",
@@ -258,7 +267,10 @@ impl Rule {
             Rule::MemBlockUninit => "mem.block.uninit",
             Rule::LogicTransport => "logic.transport",
             Rule::ForeignObject => "foreign.object.foreign",
+            Rule::CellPrimitive => "cell.primitive",
             Rule::PermStruct => "perm.struct",
+            Rule::LayoutReprCommon => "layout.repr.common",
+            Rule::LayoutReprTag => "layout.repr.tag",
             Rule::TypesClassPhantom => "types.class.phantom",
             Rule::TypesTupleDependent => "types.tuple.dependent",
         }

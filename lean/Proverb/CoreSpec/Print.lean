@@ -191,6 +191,7 @@ partial def place : Place KTm KTy → String
   | .stat x => "static " ++ x
   | .field p f => place p ++ "." ++ f
   | .elem p o t => place p ++ "[" ++ operand o ++ "; " ++ term t ++ "]"
+  | .fixed p n t => place p ++ "[; " ++ len n ++ "; " ++ term t ++ "]"
   | .range p lo hi t => place p ++ "[" ++ operand lo ++ ".." ++ operand hi ++ "; " ++ term t ++ "]"
   | .payload p v => place p ++ "@" ++ v
   | .anyPayload p => place p ++ "@any"
@@ -199,6 +200,7 @@ partial def operand : Operand KTm KTy → String
   | .move p => "move " ++ place p
   | .const c => const c
   | .param n => n
+  | .offsetOf record field => "offset_of!(" ++ ty record ++ ", " ++ field ++ ")"
   | .fnAddr g tys is _ => "fn " ++ g ++ generics (tys.map ty) (is.map term)
   | .staticAddr p => "&static " ++ place p
 end
@@ -375,13 +377,25 @@ def intrinsic : CoreSpec.Intrinsic → String
   | .mem op => match op with
       | .load => "load" | .take => "take" | .store => "store" | .copy => "copy"
       | .move => "move" | .writeBytes => "write_bytes" | .via => "via" | .viaMut => "via_mut" | .offset => "offset"
-      | .ptrCast => "ptr_cast" | .staticGet => "static_get"
+      | .ptrCast => "ptr_cast" | .ptrAddress => "ptr_address"
+      | .tagSet => "tag_set" | .tagClear => "tag_clear" | .tagBits => "tag_bits"
+      | .transmute => "transmute"
+      | .common => "common"
+      | .grantsAligned => "grants_aligned"
+      | .coerceCells => "coerce_cells" | .recast => "recast"
+      | .coerce => "coerce" | .coerceRef => "coerce_ref" | .coerceMut => "coerce_mut"
+      | .view => "view" | .viewMut => "view_mut"
+      | .zeroed => "zeroed"
+      | .staticGet => "static_get"
       | .reserveSystem => "reserve_system" | .returnSystem => "return_system"
-      | .enterInline => "enter_inline" | .leaveInline => "leave_inline"
+      | .enterInline => "enter_inline" | .leaveInline => "leave_inline" | .sliceBound => "slice_bound"
       | .inlineBytes => "inline_bytes" | .inlineBlock => "inline_block"
       | .staticMark => "static_mark" | .staticStorage => "static_storage" | .staticUnmark => "static_unmark"
       | .freshEmpty => "fresh_empty"
-      | .sizeOf => "size_of" | .alignOf => "align_of"
+      | .cellNew => "cell_new" | .cellInto => "cell_into" | .cellAt => "cell_at"
+      | .cellGet => "cell_get" | .cellGetMut => "cell_get_mut"
+      | .sizeOf => "size_of" | .alignOf => "align_of" | .viewStride => "view_stride"
+      | .sameType => "same_type"
   | .atomic op => "atomic " ++ match op with
       | .load => "load" | .store => "store" | .swap => "swap" | .compareExchange => "compare_exchange"
       | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor"

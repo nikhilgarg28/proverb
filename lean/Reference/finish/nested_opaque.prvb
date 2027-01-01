@@ -1,0 +1,22 @@
+enum E {
+    A(u32),
+}
+
+struct N {
+    x: u32,
+    e: E,
+}
+
+fn f(n: N, v: u32, c: bool, d: bool) {
+    let mut n = n;
+    if c {
+        if d {
+            n = N { x: v, e: E::A(1) };
+        } else {
+            n = N { x: v, e: E::A(1) };
+        }
+    } else {
+        n.x = v;
+    }
+    prove!(n.x === v);
+}

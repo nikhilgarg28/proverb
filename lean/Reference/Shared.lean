@@ -59,9 +59,19 @@ inductive Need where
   | lt (x y : String)
   deriving DecidableEq, Repr
 
+inductive ArrayIndex where
+  | localVar (name : String)
+  | literal (n : Nat)
+  deriving Repr, DecidableEq
+
+inductive ProofValue where
+  | localVar (x : String)
+  | literal (n : Nat)
+  deriving Repr, DecidableEq
+
 inductive Atom where
-  | proveField (x f : String) (n : Nat)
-  | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool)
+  | proveEq (x : String) (field : Option String) (rhs : ProofValue)
+  | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
   | integer (magnitude : Nat) (negative : Bool) (suffix : Option Ty)
   | annotated (value : Atom) (ty : Ty)
   | localVar (x : String) | field (x f : String)
@@ -70,6 +80,8 @@ inductive Atom where
   | applied (fn arg : String)
   | passing (fn : String) (modes : List Mode) (args : List Atom)
   | callValue (fn : String) (arg : Atom)
+  | indexed (x : String) (i : ArrayIndex)
+  | writeIndex (x : String) (n : Nat) (result : Atom)
   | element (x : String) (index : Nat)
   | record (name : String) (fields : List (String × Atom))
   | variant (ty tag : String) (args : List Atom)
@@ -228,6 +240,8 @@ structure JoinSummary (T L : Type) where
   unavailable : List String
   moved : List String
   listed : List (Listed T) := []
+  params : List (String × L) := []
+  args : List (LArg T L) := []
   facts : List (String × Origin T)
   entry : Flow T L
 
@@ -254,8 +268,12 @@ structure LogicLaws (K : Logic T L) : Prop where
 
 def Ty.word := Ty.int 64 false true
 
-def Need.prop (K : Logic T L) : Need → L
-  | .equal x n => (K.eqAt [(x,K.snap (Ty.int 32 false).core)] (K.var x) (K.const (.int n 32 false false))).getD K.falseProp
+def Need.prop (K : Logic T L) (params : Params) : Need → L
+  | .equal x n =>
+    let size := params.any fun (y,_,t) => y == x && t == Ty.word
+    let bits := if size then 64 else 32
+    (K.eqAt [(x,K.snap (Ty.int bits false size).core)] (K.var x)
+      (K.const (.int n bits false size))).getD K.falseProp
   | .bound x n => K.inBounds (K.indexModel 64 (K.var x)) (K.lenOf (.lit n))
   | .apart x y => K.ne (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
   | .lt x y => K.inBounds (K.indexModel 64 (K.var x)) (K.indexModel 64 (K.var y))
@@ -266,7 +284,7 @@ def Header.sig (K : Logic T L) (h : Header) : FnSig T L :=
     params.filterMap (fun (x,m,t) => if m = .mut then some (finalName x,K.snap t) else none)
   { params
     ret := .owned h.result.core
-    needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K⟩
+    needs := h.needs.zipIdx.map fun (a,n) => ⟨"$h" ++ toString n, a.prop K h.params⟩
     gives := h.finalEquals.filterMap fun (x,y) =>
       (K.eqAt contentTypes (K.var (finalName x)) (K.var y)).map fun A => ("$post." ++ x,A)
     dropDef := h.dropDef }
@@ -334,12 +352,29 @@ def World.cleanupAt (w : World) : Nat → String → Bool
 mutual
   def World.cleanup (w : World) : CTy T L → Bool
     | .named x [] [] [] => w.cleanupAt (w.records.length + w.enums.length) x
+    | .array t _ => w.cleanup t
     | .tuple ts _ => w.cleanupFields ts
     | _ => false
   def World.cleanupFields (w : World) : List (CTy T L) → Bool
     | [] => false
     | t::ts => w.cleanup t || w.cleanupFields ts
 end
+
+-- A linear declaration has no cleanup glue. It still cannot be discarded
+-- as a plain value by either the executable checker or a certificate.
+mutual
+  def World.containsLinear (w : World) : CTy T L → Bool
+    | .array t _ => w.containsLinear t
+    | .tuple ts _ => w.linearFields ts
+    | .named x [] [] [] => w.linearNames.contains x
+    | _ => false
+  def World.linearFields (w : World) : List (CTy T L) → Bool
+    | [] => false
+    | t::ts => w.containsLinear t || w.linearFields ts
+end
+
+def World.nonPlain (w : World) (ty : CTy T L) : Bool :=
+  w.cleanup ty || w.containsLinear ty
 
 def World.glueSigs (w : World) : List (String × Header) :=
   let declared := w.records.map (fun (x,_) => (x,Ty.record x)) ++
@@ -359,7 +394,7 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
   implements _ _ := False
   proves _ _ _ _ := False
   copy t := w.copies t = true
-  plain t := w.cleanup t = false
+  plain t := w.nonPlain t = false
   droppable t := w.cleanup t = true
   merged _ _ := none
   sides _ := none
@@ -381,6 +416,15 @@ def declarations (K : Logic T L) (w : World) : Decls T L where
 
 theorem fragmentValue (K : Logic T L) (w : World) (ty : CTy T L) :
     ¬ (declarations K w).lentOnly ty := id
+
+/-- No type of the fragment is a slice or text. -/
+theorem sizedCore (K : Logic T L) (w : World) (t : Ty) :
+    (declarations K w).unsized (t.core : CTy T L) = false := by
+  cases t <;> simp [declarations, Ty.core, CTy.unsized]
+
+theorem sizedHeader (K : Logic T L) (w : World) (h : Header) :
+    (declarations K w).sizedSignature (h.sig K) = true := by
+  simp [Decls.sizedSignature, Header.sig, sizedCore]
 
 theorem unmergedWrite [DecidableEq T] {K : Logic T L} {D : Decls T L} {s after : State T L}
     {p : RPlace T} {c : Content T L}

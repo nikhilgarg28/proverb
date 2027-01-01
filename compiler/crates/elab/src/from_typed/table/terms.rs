@@ -2,7 +2,9 @@
 
 use super::{Cx, Op};
 use crate::from_typed::search::{CtorValue, case_pattern, lams, prop_of, reduce_head, variants};
-use crate::from_typed::term::{Tm, args_of, beta_head, head_const, konst, rewrite_term};
+use crate::from_typed::term::{
+    Tm, args_of, beta_head, bool_value, head_const, konst, rewrite_term,
+};
 use proverb_core::chapter13 as c;
 use proverb_core::chapter13::snaps::{CHECK, Eliminator, eliminates};
 use proverb_core::chapter13::terms::{ShapeId, Terms, View, instantiate, is_tm, mk, shift};
@@ -109,6 +111,20 @@ pub(super) fn case(cx: Cx, st: &mut Store, t: Tm) -> Option<Tm> {
     reduce_head(cx.k, st, cx.l, t)
 }
 
+/// The number that `t`, an operation at numbers, is.
+pub(super) fn number(cx: Cx, st: &mut Store, t: Tm) -> Option<Tm> {
+    let mut n = cx.k.whnf(st, cx.l, &t)?;
+    // an integer's own number may still be an operation (`Int.land`)
+    let (head, args) = mk::spine(st, n);
+    if let (Some("Int.ofNat" | "Int.negSucc"), &[part]) = (mk::as_const(st, head), &args[..])
+        && !is_literal(st, n)
+    {
+        let part = cx.k.whnf(st, cx.l, &part)?;
+        n = mk::app(st, head, part);
+    }
+    (is_literal(st, n) || bool_value(st, n).is_some()).then_some(n)
+}
+
 /// `t`, by cases on the snapshot `on` or its model, as the kernel spells it:
 /// one way for the two.
 pub(super) fn spelled(cx: Cx, st: &mut Store, t: Tm, on: Tm) -> Option<Tm> {
@@ -178,6 +194,7 @@ impl Computes {
             "blt",
             "tdiv",
             "tmod",
+            "fdivNat",
             "subNatNat",
             "toNat",
             "land",

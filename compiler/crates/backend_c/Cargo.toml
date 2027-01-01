@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+proverb-source-print = { path = "../source_print" }
 proverb-target = { path = "../target_config" }
 proverb-codegen = { path = "../codegen" }
 proverb-erase = { path = "../erase" }

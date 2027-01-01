@@ -933,12 +933,16 @@ impl Kernel {
             return f;
         }
         let i = self.store.call(f, args);
+        self.fill_call(i, f, args);
+        i
+    }
+
+    fn fill_call(&mut self, i: Id, f: Id, args: &[Id]) {
         if !self.taken(i) {
             let of = |&id: &Id| self.needs(id);
             let needs = args.iter().map(of).fold(self.needs(f), Needs::and);
             self.fill_needs(i, needs);
         }
-        i
     }
     /// Fill the tables of `i`, a node whose head is `n` and whose parts the
     /// kernel has taken in.
@@ -1093,14 +1097,21 @@ impl Kernel {
                 return Ok(self.constant_at(name, levels));
             }
             View::App { r#fn, args } => {
-                let mut same = true;
-                let read = self.map_call(r#fn, args, |k, part| {
-                    let read = k.take_node(context, part, rewritten)?;
-                    same &= read == part;
-                    Ok(read)
-                })?;
-                debug_assert!(same == (read == id));
-                return Ok(read);
+                let f = child(r#fn)?;
+                let mut same = f == r#fn;
+                let mut args = self.store.args(args);
+                for arg in &mut args {
+                    let read = self.take_node(context, *arg, rewritten)?;
+                    same &= read == *arg;
+                    *arg = read;
+                }
+                // Check every part, but only intern another call if
+                // canonicalizing a numeral changed one of those parts.
+                if !same || f.kind() == tag::APP || args.is_empty() {
+                    return Ok(self.apps(f, &args));
+                }
+                self.fill_call(id, f, &args);
+                return Ok(id);
             }
             View::Lam { domain, body } => Node::Lam(child(domain)?, child(body)?),
             View::Pi { domain, body } => Node::Pi(child(domain)?, child(body)?),
@@ -2510,7 +2521,14 @@ impl Kernel {
                 }
             }
             ft = body;
-            list = self.values.push(list, a);
+            // A closed remainder cannot refer to any argument checked
+            // so far. Later parameters may still depend on one another.
+            if self.binders(body) == 0 {
+                put = i + 1;
+                list = Values::NONE;
+            } else {
+                list = self.values.push(list, a);
+            }
         }
         self.put_values(ft, &args[put..], list, 0)
     }
@@ -2551,6 +2569,21 @@ impl Kernel {
     /// over them in one.
     fn type_of_lam(&mut self, e: Id, check: bool) -> Result<Id> {
         let from = self.level(e);
+        // A constant function with a closed body needs no fresh
+        // variable, opening or closing. Keep nested lambdas on the
+        // iterative path so that the stack use does not grow.
+        if from == 0
+            && let Node::Lam(domain, body) = self.node(e)
+            && self.binders(domain) == 0
+            && self.binders(body) == 0
+            && !matches!(self.node(body), Node::Lam(..))
+        {
+            if check {
+                self.sort_of(domain)?;
+            }
+            let ty = self.type_of(body, check)?;
+            return Ok(self.intern(Node::Pi(domain, ty)));
+        }
         let (mut domains, mut variables, mut body) = (vec![], vec![], e);
         while let Node::Lam(domain, inner) = self.node(body) {
             let ty = self.instantiate(domain, &variables)?;
@@ -3907,7 +3940,14 @@ impl CheckedLogicEnv {
         {
             return Err("it was checked in another environment".into());
         }
-        let d = &certified.definition;
+        self.replay(&certified.definition)
+    }
+
+    /// Publish a definition after the caller has verified the identity
+    /// of its checked dependencies. Read both terms in this store and
+    /// preserve all checks on names, levels and reserved constructors.
+    pub(crate) fn replay(&mut self, d: &Arc<Definition>) -> Result<()> {
+        self.own();
         self.kernel.fresh(&d.name)?;
         let ty = self.kernel.input_shared(&d.r#type, d.level_params)?;
         let value = self.kernel.input_shared(&d.value, d.level_params)?;
@@ -5536,6 +5576,42 @@ mod context_tests {
         }
     }
     #[test]
+    fn a_constant_lambda_checks_its_unused_domain_and_its_body() {
+        let mut k = Kernel::default();
+        let nat = k.constant("Nat");
+        let five = k.input(&n("5")).unwrap();
+        let good = k.intern(Node::Lam(nat, five));
+        let expected = k.intern(Node::Pi(nat, nat));
+        assert_eq!(k.infer(good).unwrap(), expected);
+        let bad_domain = k.intern(Node::Lam(five, five));
+        assert!(k.infer(bad_domain).is_err());
+        let bad_call = k.app(good, nat);
+        let bad_body = k.intern(Node::Lam(nat, bad_call));
+        assert!(k.infer(bad_body).is_err());
+    }
+
+    #[test]
+    fn a_closed_suffix_can_introduce_fresh_dependencies() {
+        let mut k = Kernel::default();
+        // (ignored : Nat) → (A : Type) → A → A
+        let nat = k.constant("Nat");
+        let ty = k.sort(1).unwrap();
+        let b0 = k.intern(Node::Bound(0));
+        let b1 = k.intern(Node::Bound(1));
+        let tail = k.intern(Node::Pi(b0, b1));
+        let suffix = k.intern(Node::Pi(ty, tail));
+        let full = k.intern(Node::Pi(nat, suffix));
+        let f = k.local(0, full, None).unwrap();
+        let five = k.input(&n("5")).unwrap();
+        let partial = k.app(f, five);
+        assert_eq!(k.infer(partial).unwrap(), suffix);
+        let good = k.apps(f, &[five, nat, five]);
+        assert_eq!(k.infer(good).unwrap(), nat);
+        let bad = k.apps(f, &[five, nat, nat]);
+        assert!(k.infer(bad).is_err());
+    }
+
+    #[test]
     fn skipping_closed_subterms_still_rebases_dependent_binders() {
         let mut k = Kernel::default();
         let nat = k.input(&c("Nat")).unwrap();
@@ -6193,6 +6269,22 @@ mod take_tests {
                 .with_store(&mut right, |e| e.take_here(|_| Ok(invalid)))
                 .unwrap_err();
             assert!(err.contains("Unknown"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_stored_call_keeps_the_binders_of_all_its_arguments() {
+        let mut k = Kernel::default();
+        let add = k.store.constant("Nat.add", &[]);
+        let outer = k.store.bound(2);
+        let inner = k.store.bound(0);
+        for args in [[outer, inner], [inner, outer]] {
+            let app = k.store.call(add, &args);
+            for _ in 0..2 {
+                let error = k.take(&Context::default(), app).unwrap_err();
+                assert_eq!(error, "unbound logical variable");
+                assert_eq!(k.binders(app), 3);
+            }
         }
     }
 

@@ -1,0 +1,11 @@
+//~ question: May an enum with a payload have a `repr` of an integer type without `C`?
+//~ spec: layout.repr, layout.repr.tag
+//~ rfc: 0111
+
+#[repr(u8)] //~ error[P0296]: `Line` has a payload
+enum Shape {
+    Dot,
+    Line(u32),
+}
+
+fn main() {}

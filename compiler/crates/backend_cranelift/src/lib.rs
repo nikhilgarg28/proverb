@@ -564,8 +564,8 @@ fn write_static<'a>(
     layout::static_parts(p, s, &lookup, |offset, part| {
         let at = offset as usize;
         let (size, value) = match part {
-            layout::StaticPart::Tag(v) => {
-                write(at, &v.to_le_bytes());
+            layout::StaticPart::Tag { value: v, bytes: n } => {
+                write(at, &v.to_le_bytes()[..n]);
                 return Ok(());
             }
             layout::StaticPart::Address(id) => {
@@ -598,6 +598,7 @@ fn write_static<'a>(
             proverb_erase::Operand::Unit => 0,
             // A witness in a member table.
             proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
+            proverb_erase::Operand::OffsetOf(t, i) => u128::from(layout_of(*t)?.fields[*i]),
             proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
             proverb_erase::Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
             _ => return Err("unsupported native static initializer".into()),

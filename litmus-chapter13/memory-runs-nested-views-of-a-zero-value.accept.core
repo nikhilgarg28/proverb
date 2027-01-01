@@ -1,0 +1,30 @@
+#[plain]
+#[copy]
+struct Octets { a: u8, b: u8, c: u8, d: u8 }
+
+#[intrinsic(zeroed)]
+fn zeroed<T>() -> (result: val T);
+
+#[intrinsic(view)]
+fn view<T, U>(x: &T) -> (result: &U);
+
+#[intrinsic(view_mut)]
+fn view_mut<T, U>(x: &mut T) -> (result: &mut U);
+
+fn main() -> (result: val u8) {
+    var word: u32;
+    word := zeroed<u32>();
+    hold float = view_mut<u32, f32>(&mut word);
+    hold octets = view_mut<f32, Octets>(&mut float);
+    var old: u8;
+    old := replace(&mut octets.b, 42u8);
+    release octets;
+    release float;
+    hold b = view<u32, [u8]>(&word);
+    hold c = view<[u8], Octets>(&b);
+    var out: u8;
+    out := copy c.b;
+    release c;
+    release b;
+    return (copy out)
+}

@@ -1,0 +1,9 @@
+fn f(c: bool, k: usize) {
+    let mut i = 0usize;
+    if c {
+        i = k;
+    } else {
+        i = k;
+    }
+    prove!(i === k);
+}

@@ -1,0 +1,14 @@
+//~ question: Is any number up to the largest `char` accepted as a `char`?
+//~ spec: transmute.proof
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn letter(n: u32) -> char
+    needs(@(n < 0x110000))
+{
+    n.transmute() //~ error[P0312]: cannot prove
+}
+
+fn main() {}
+//~ if-run: at 0xD800, makes a `char` that is no Unicode scalar value
