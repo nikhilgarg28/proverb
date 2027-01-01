@@ -32,6 +32,7 @@ and its [chapter](../spec/248-proposed-rust-output.md) remain proposed.
 
 ## Evidence
 
+[Outside Rust clients, feature changes and panic boundaries](https://github.com/nikhilgarg28/proverb/tree/4b0d81c71ad896411ed6a6cd2d823beebdff6193/spikes/rust-output/cross) ·
 [External entries, shared types and hook counterexamples](https://github.com/nikhilgarg28/proverb/blob/118d534672ee58a4cb64ddf92572f84d82c6efac/spikes/rust-output/DIRECTION.md) ·
 [Self-printing and compiler gaps](https://github.com/nikhilgarg28/proverb/blob/118d534672ee58a4cb64ddf92572f84d82c6efac/spikes/rust-output/SELF.md) ·
 [Abort and assertion trials](https://github.com/nikhilgarg28/proverb/blob/118d534672ee58a4cb64ddf92572f84d82c6efac/spikes/rust-output/FAILURE.md) ·
