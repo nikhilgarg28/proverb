@@ -1,5 +1,5 @@
 {
-  "question": "Are two Rust values equal in a proof if they were made alike?",
+  "question": "Does a proof know that two Rust values are two?",
   "spec": [
     "rust.generic.values"
   ],
@@ -9,10 +9,6 @@
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub struct Book(u32);\nimpl Book {\n    pub fn new(n: u32) -> Self { Book(n) }\n    pub fn pages(&self) -> u32 { self.0 }\n}\n",
-    "app/src/main.prvb": "use rust::helpers::Book;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let a = Book::new(7);\n    let b = Book::new(7);\n    let _same: @(snap!(a) === snap!(b)) = _;\n    0\n}\n"
-  },
-  "error": {
-    "path": "app/src/main.prvb",
-    "contains": "_same"
+    "app/src/main.prvb": "use rust::helpers::Book;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let a = Book::new(7);\n    let b = Book::new(7);\n    let _two: @(snap!(a) !== snap!(b)) = _;\n    0\n}\n"
   }
 }

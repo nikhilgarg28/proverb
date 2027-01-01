@@ -13,7 +13,7 @@
   },
   "error": {
     "path": "app/src/main.prvb",
-    "contains": "Type"
+    "contains": "Make"
   },
   "unparsed": {
     "app/src/main.prvb": "RFC 0227 writes a lifetime as `'a`"

@@ -1,5 +1,5 @@
 {
-  "question": "Is an instance that only rustc can refuse an error of a build, at the call?",
+  "question": "Is an instance that only rustc can refuse an error at the call? `proverb build` finds it, and `proverb check` does not",
   "spec": [
     "rust.generic.instances"
   ],

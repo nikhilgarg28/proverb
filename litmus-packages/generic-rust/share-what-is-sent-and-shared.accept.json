@@ -1,0 +1,14 @@
+{
+  "question": "And if Rust states both `Send` and `Sync`?",
+  "spec": [
+    "rust.generic.bounds"
+  ],
+  "rfc": "0234",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.rust]\nhelpers = { path = \"rust\" }\n",
+    "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+    "app/rust/src/lib.rs": "pub trait Sink: Send + Sync { fn put(&self); }\npub trait Save { fn save<S: Sink>(&self, s: &S); }\n",
+    "app/src/main.prvb": "use rust::helpers::{Save, Sink};\nuse rust::prelude::{Rust, Type};\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nstruct Mine {}\n\nfn share<T: ?Discard>(t: &T) {}\n\nimpl Save for Mine {\n    fn save<S: Type + ?Discard + ?Send + Sink>(&self, s: &S) needs(&Rust, &S::Needs) { share(s) }\n}\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    0\n}\n"
+  }
+}
