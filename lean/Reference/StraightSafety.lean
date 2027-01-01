@@ -14,12 +14,22 @@ def DataTy (rs : Records) : Shared.Ty → Prop
   | _ => False
 
 /-- Fields refer only to earlier records. Drop leaves have a trivial
-destructor. Non-Copy containers can own any number of these leaves. -/
+destructor. Non-Copy containers can own any number of these leaves.
+
+The body checker assumes checked declarations. From Program.check we
+need unique names, finite well-scoped fields, no Copy cleanup and the
+core.check.merged reservation of both side names. Checked and Accepted
+handle binder and routine uniqueness. The runtime supplies the fixed
+core.check.drop-def signature. This slice excludes Merged itself, generics,
+indices, logical declarations, traits, instances, statics, foreign types,
+cells, atomic orders, Phantom and enums. Layout and pointer widths do
+not affect this ownership machine. Final and sibling logical names do
+not select runtime slots. -/
 def RecordsOk : Records → Prop
   | [] => True
   | (n,d)::rs => RecordsOk rs ∧ n ∉ rs.map Prod.fst ∧ d.copy = false ∧
     (d.drop = true → d.fields = []) ∧ (d.fields.map Prod.fst).Nodup ∧
-    ∀ f ∈ d.fields, DataTy rs f.2
+    ∀ f ∈ d.fields, otherSide f.1 = none ∧ DataTy rs f.2
 
 def Path : Place KTm KTy → Prop
   | .loc _ => True

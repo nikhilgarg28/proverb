@@ -45,7 +45,7 @@ theorem inhabited : Accepted records entry [take] ∧ BodyTypesInScope records [
   have glue : (world records [entry,take]).glueSigs.map Prod.fst =
       [Shared.glue "Box",Shared.glue "Guard"] := rfl
   rw [glue]
-  simp [world, records, RecordsOk, DataTy, entry, take, box, make, pass, takeBody,
+  simp [world, records, RecordsOk, otherSide, leftSide, rightSide, DataTy, entry, take, box, make, pass, takeBody,
     guardTy, boxTy, transfer, start, consume, child, done, dropGuard, Straight, Path, Value, Source,
     TypesInScope, ScopedType, Shared.glue]
   exact ⟨⟨15,rfl⟩,⟨15,rfl⟩⟩
@@ -229,4 +229,23 @@ theorem readRejected : ¬ Accepted records readEntry [take] := by
                                 · cases e; exact missing _ _ read
                                 · cases e
 
+-- Body checking alone assumes the declarations were already accepted.
+-- Otherwise a write of %left could mark the vacant %right initialized.
+namespace ReservedSides
+def b : Place Term SortOf := .loc "b"
+def entryH : Shared.Header := {params := []}
+def rs : Records := [("Pair",{fields := [("%left",.unit),("%right",.unit)]})]
+def body : Input.Src := .var "b" (.named "Pair" [] [] []) (.unpack b
+  (.assign (.field b "%left") (.use (.const .unit)) (.ret (.copy (.field b "%right")) [])))
+def code : Body := .var "b" (.named "Pair" [] [] []) (.unpack (.loc "b")
+  (.assign (.field (.loc "b") "%left") (.use (.const .unit)) (.ret (.copy (.field (.loc "b") "%right")) [])))
+def entry : Routine := ⟨"main",entryH,body,code⟩
+example : Input.body 10 body = .ok code := rfl
+
+theorem rejected : ¬ Accepted rs entry [] := by
+  intro h
+  have bad := h.1
+  simp [RecordsOk, rs, otherSide, leftSide, rightSide] at bad
+
+end ReservedSides
 end Reference.Straight.Tests
