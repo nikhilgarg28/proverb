@@ -27,7 +27,7 @@ impl<T: ?Discard + ?Send, const N: usize> [T; N] {
         let size: @(length(xs) === self.len()) = self.snapshot_size();
         let bound: @(n <= length(xs)) = _;
         let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(bound);
-        self[..]
+        &self[..]
     }
 
     fn as_mut_slice(&mut self) -> (s: &mut [T])
@@ -42,7 +42,7 @@ impl<T: ?Discard + ?Send, const N: usize> [T; N] {
         let size: @(length(xs) === self.len()) = self.snapshot_size();
         let bound: @(n <= length(xs)) = _;
         let exact: @(length(take_list(n, xs)) === n) = take_length(xs, model!(n))(bound);
-        self[..]
+        &mut self[..]
     }
 }
 
@@ -153,7 +153,7 @@ fn captured_len<k: Lifetime, T: ?Discard + ?Send + Model>(r: Ref<k, [T]>) -> (n:
     needs(&Alive<k>)
     gives(@(n === length(r)))
 {
-    let s = &r.deref();
+    let s = &*r.deref();
     let x: List<Snap<T>> = snapshots<T>(snap!(s));
     let size = project_length(x, |v: Snap<T>| T::model(v));
     let captured: List<ModelOf<T>> = <Ref<k, [T]> as Model>::model(snap!(r));
@@ -515,7 +515,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Iter<Refs<k, Ref<k, [T]>>, Ref<k, T>> {
 
 impl<k: Lifetime, T: ?Discard + ?Send> Generate for Views<k, Ref<k, [T]>> {
     fn generate(&mut self) -> Option<Ref<k, [T]>> needs(&Alive<k>, &mut ()) {
-        let s = &self.source.deref();
+        let s = &*self.source.deref();
         let n = s.len();
         let pos = self.consumed;
         if pos >= n {
@@ -551,7 +551,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Generate for Views<k, Ref<k, [T]>> {
 fn view_len<k: Lifetime, T: ?Discard + ?Send>(parent: &mut RefMut<k, [T]>) -> usize
     needs(&Alive<k>)
 {
-    let s = &mut parent.deref_mut();
+    let s = &mut *parent.deref_mut();
     s.len()
 }
 
@@ -726,12 +726,12 @@ impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> 
         match rest {
             None => None,
             Some(parent) => {
-                let s = &parent.deref();
+                let s = &*parent.deref();
                 let n = s.len();
                 if self.inclusive && n == 0 {
                     return None;
                 }
-                match separator(&s, &mut self.predicate, self.reverse) {
+                match separator(s, &mut self.predicate, self.reverse) {
                     None => Some(parent),
                     Some(i) => {
                         if i >= n {
@@ -860,8 +860,8 @@ impl<k: Lifetime, T: ?Send, F: ?Send + Predicate<T, Needs = (), NeedsMut = ()>> 
             None => None,
             Some(mut parent) => {
                 let (n, found) = {
-                    let s = &mut parent.deref_mut();
-                    (s.len(), separator(&s, &mut self.predicate, self.reverse))
+                    let s = &mut *parent.deref_mut();
+                    (s.len(), separator(s, &mut self.predicate, self.reverse))
                 };
                 if self.inclusive && n == 0 {
                     return None;
@@ -914,22 +914,22 @@ fn split_off<k: Lifetime, T: ?Discard + ?Send>(
 ) -> Option<Ref<k, [T]>>
     needs(&Alive<k>)
 {
-    match replace(&mut slot, None) {
+    match replace(slot, None) {
         None => None,
         Some(parent) => {
-            let s = &parent.deref();
+            let s = &*parent.deref();
             let n = s.len();
             if mid > n {
-                slot = Some(parent);
+                *slot = Some(parent);
                 return None;
             }
             let left = project_range(parent, 0, mid);
             let right = project_range(parent, mid, n);
             if prefix {
-                slot = right;
+                *slot = right;
                 return left;
             }
-            slot = left;
+            *slot = left;
             right
         },
     }
@@ -942,21 +942,21 @@ fn split_off_mut<k: Lifetime, T: ?Discard + ?Send>(
 ) -> Option<RefMut<k, [T]>>
     needs(&Alive<k>)
 {
-    match replace(&mut slot, None) {
+    match replace(slot, None) {
         None => None,
         Some(mut parent) => {
             if mid > view_len(&mut parent) {
-                slot = Some(parent);
+                *slot = Some(parent);
                 return None;
             }
             match split_at_ref_mut(parent, mid) {
                 None => None,
                 Some((left, right)) => {
                     if prefix {
-                        slot = Some(right);
+                        *slot = Some(right);
                         return Some(left);
                     }
-                    slot = Some(left);
+                    *slot = Some(left);
                     Some(right)
                 },
             }
@@ -969,7 +969,7 @@ fn split_off_first<k: Lifetime, T: ?Discard + ?Send>(slot: &mut Option<Ref<k, [T
 >
     needs(&Alive<k>)
 {
-    match split_off(&mut slot, 1, true) {
+    match split_off(slot, 1, true) {
         None => None,
         Some(head) => project_index(head, 0),
     }
@@ -980,7 +980,7 @@ fn split_off_first_mut<k: Lifetime, T: ?Discard + ?Send>(
 ) -> Option<RefMut<k, T>>
     needs(&Alive<k>)
 {
-    match split_off_mut(&mut slot, 1, true) {
+    match split_off_mut(slot, 1, true) {
         None => None,
         Some(head) => match split_first_ref_mut(head) {
             None => None,
@@ -994,16 +994,16 @@ fn split_off_last<k: Lifetime, T: ?Discard + ?Send>(slot: &mut Option<Ref<k, [T]
 >
     needs(&Alive<k>)
 {
-    match replace(&mut slot, None) {
+    match replace(slot, None) {
         None => None,
         Some(parent) => {
-            let s = &parent.deref();
+            let s = &*parent.deref();
             let n = s.len();
             if n == 0 {
-                slot = Some(parent);
+                *slot = Some(parent);
                 return None;
             }
-            slot = project_range(parent, 0, n - 1);
+            *slot = project_range(parent, 0, n - 1);
             project_index(parent, n - 1)
         },
     }
@@ -1014,18 +1014,18 @@ fn split_off_last_mut<k: Lifetime, T: ?Discard + ?Send>(
 ) -> Option<RefMut<k, T>>
     needs(&Alive<k>)
 {
-    match replace(&mut slot, None) {
+    match replace(slot, None) {
         None => None,
         Some(mut parent) => {
             let n = view_len(&mut parent);
             if n == 0 {
-                slot = Some(parent);
+                *slot = Some(parent);
                 return None;
             }
             match split_at_ref_mut(parent, n - 1) {
                 None => None,
                 Some((rest, last)) => {
-                    slot = Some(rest);
+                    *slot = Some(rest);
                     match split_first_ref_mut(last) {
                         None => None,
                         Some((x, _empty)) => Some(x),
@@ -1060,8 +1060,8 @@ impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs
         match replace(&mut self.source, None) {
             None => None,
             Some(parent) => {
-                let s = &parent.deref();
-                let end = run_end(&s, &mut self.predicate);
+                let s = &*parent.deref();
+                let end = run_end(s, &mut self.predicate);
                 if end == 0 {
                     return None;
                 }
@@ -1085,8 +1085,8 @@ impl<k: Lifetime, T: ?Discard + ?Send, F: ?Send + Adjacent<T>> Generate for Runs
             None => None,
             Some(mut parent) => {
                 let end = {
-                    let s = &mut parent.deref_mut();
-                    run_end(&s, &mut self.predicate)
+                    let s = &mut *parent.deref_mut();
+                    run_end(s, &mut self.predicate)
                 };
                 if end == 0 {
                     return None;
@@ -1116,7 +1116,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Iter<
         if width == 0 {
             return None;
         }
-        let s = &cursor.source.deref();
+        let s = &*cursor.source.deref();
         let n = s.len();
         let left = n % width;
         if cursor.reverse {

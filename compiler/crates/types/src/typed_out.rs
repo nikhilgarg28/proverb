@@ -137,7 +137,8 @@ fn unsupported<T>(node: Node<'_>, what: impl Into<String>) -> R<T> {
 /// Module and name identify visible items. Private declarations in
 /// sibling files may share a spelling. Mark each colliding private item
 /// by its source identity so declarations and references agree regardless
-/// of the order in which the files were read.
+/// of the order in which the files were read. So is each constant and static
+/// of a block, whose name another block may use again.
 pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let world = &resolved.world;
     let item = world.item(id);
@@ -145,12 +146,9 @@ pub fn item_path(resolved: &Resolved, sigs: &Sigs, id: ItemId) -> String {
     let mut path = module.path.join("::");
     path.push_str("::");
     path.push_str(&item.name);
-    if item.vis == proverb_resolve::Vis::File
-        && module
-            .names
-            .get(&item.name)
-            .is_some_and(|ids| ids.iter().any(|&other| other != id))
-    {
+    let names = || module.names.get(&item.name);
+    let clashes = || names().is_some_and(|ids| ids.iter().any(|&other| other != id));
+    if item.local || item.vis == proverb_resolve::Vis::File && clashes() {
         path.push('#');
         path.push_str(&sigs.identities.mark(item.file, item.node));
     }
@@ -597,6 +595,20 @@ pub fn emit_impl(
             None => e.ty(decl, imp.self_ty)?,
         },
     };
+    // Byte witnesses supply the receiver’s size and count predicate.
+    // Mirror the specialization of a direct query in unsized_measure.
+    let byte_tail = if let Some((Def::Item(interface), _)) = &imp.interface
+        && (resolved.world.is_lang(*interface, "bytes.from")
+            || resolved.world.is_lang(*interface, "bytes.into"))
+        && let Kind::Adt(id, _) = sigs.interner.global_kind(imp.self_ty)
+        && crate::unsized_kind(sigs, sigs.interner.global_kind(imp.self_ty))
+        && let t::Ty::Adt { args, .. } = e.tys[self_ty.0 as usize].clone()
+    {
+        let field = sigs.adts[&id].fields.last().expect("unsized tail");
+        Some(e.ty_with(decl, field.ty, &args)?)
+    } else {
+        None
+    };
     let mut assoc_tys = Vec::new();
     for (name, value) in &imp.inherited {
         assoc_tys.push((name.clone(), e.ty(decl, *value)?));
@@ -717,6 +729,7 @@ pub fn emit_impl(
     e.type_impls(decl)?;
     let locals = std::mem::take(&mut e.locals);
     let kind = t::DeclKind::Impl(t::ImplDecl {
+        byte_tail,
         type_params,
         indices,
         locals,
@@ -823,6 +836,9 @@ struct Emit<'a> {
     /// The call of `f(..) # (..)` being emitted, with what is written for
     /// each entry of its `needs`.
     givens: Option<(u32, Vec<Option<Node<'a>>>)>,
+    /// The step of a chain that is being written, by the chain's node and
+    /// the step's place in it, where that is not its last.
+    earlier_step: Option<(u32, usize)>,
     /// The `# (..)` names of a `let` around a loop, by the loop's node
     /// (`ops.loop.gives`).
     loop_binds: Option<(u32, Node<'a>)>,
@@ -1031,6 +1047,7 @@ impl<'a> Emit<'a> {
             logic: false,
             mentions_final: false,
             givens: None,
+            earlier_step: None,
             loop_binds: None,
             pointer_binds: None,
             loop_gives_nodes: Vec::new(),
@@ -1176,6 +1193,125 @@ impl<'a> Emit<'a> {
         }
         self.closed.insert(ty, found);
         Ok(found)
+    }
+
+    /// Select the byte writers of a fixed union in the scope of its
+    /// declaration. A missing implementation is ordinary here. A payload
+    /// can have just a few readable fields or a pointer word.
+    fn byte_writers(
+        &mut self,
+        at: Node<'_>,
+        payloads: &[Ty],
+        fields: &mut Vec<(t::TyId, Vec<t::FieldDecl>)>,
+    ) -> R<Vec<t::Callee>> {
+        let Some(item) = self.resolved.world.lang_item("bytes.into") else {
+            return Ok(vec![]);
+        };
+        let Some(fid) = self
+            .sigs
+            .traits
+            .get(&item)
+            .and_then(|tr| {
+                tr.methods
+                    .iter()
+                    .find(|f| self.sigs.fns[f.0 as usize].name == "bytes")
+            })
+            .copied()
+        else {
+            return Ok(vec![]);
+        };
+        let mut store = crate::ty::Types::resume(&self.sigs.interner, self.view.local.clone());
+        let mut writers = vec![];
+        use crate::ty::Store;
+        let mut records = vec![];
+        let mut seen = HashSet::new();
+        let mut pending = payloads.to_vec();
+        while let Some(ty) = pending.pop() {
+            if !seen.insert(ty) {
+                continue;
+            }
+            if let Some(evidence) = crate::founded::projection_evidence(
+                self.sigs,
+                &mut store,
+                self.owner,
+                self.assumed,
+                item,
+                &[ty],
+            ) {
+                writers.push((ty, evidence));
+                continue;
+            }
+            match store.kind(ty) {
+                Kind::Array(elem, _) => pending.push(elem),
+                Kind::Adt(item, args) => {
+                    let Some(adt) = self.sigs.adts.get(&item) else {
+                        continue;
+                    };
+                    if adt.fixed_repr.is_none() {
+                        continue;
+                    }
+                    let args = store.list(args).to_vec();
+                    let mut data = Vec::new();
+                    match adt.kind {
+                        crate::items::AdtKind::Enum => continue,
+                        crate::items::AdtKind::Union => {
+                            for variant in &adt.variants {
+                                let [field] = variant.payload.as_slice() else {
+                                    continue;
+                                };
+                                let member = store.subst(*field, &args);
+                                pending.push(member);
+                                data.push((&variant.name, member, true));
+                            }
+                        }
+                        crate::items::AdtKind::Struct => {
+                            if !adt.fields.iter().all(|f| {
+                                self.resolved
+                                    .world
+                                    .visibility_permits(f.vis, adt.file, self.file)
+                            }) {
+                                continue;
+                            }
+                            for field in adt.fields.iter().filter(|f| !f.logical) {
+                                let member = store.subst(field.ty, &args);
+                                pending.push(member);
+                                data.push((
+                                    &field.name,
+                                    member,
+                                    matches!(field.vis, proverb_resolve::Vis::Public),
+                                ));
+                            }
+                        }
+                    }
+                    records.push((ty, data));
+                }
+                _ => {}
+            }
+        }
+        self.read_more(at, store.into_local())?;
+        for (ty, data) in records {
+            let mut members = Vec::new();
+            for (name, member, public) in data {
+                members.push(t::FieldDecl {
+                    name: name.clone(),
+                    ty: self.ty(at, member)?,
+                    public,
+                });
+            }
+            fields.push((self.ty(at, ty)?, members));
+        }
+        let mut out = vec![];
+        for (ty, evidence) in writers {
+            out.push(t::Callee {
+                item: self.path(fn_path(self.resolved, self.sigs, fid)),
+                types: vec![self.ty(at, ty)?],
+                logical: vec![],
+                impls: vec![self.impl_ref(at, &evidence)?],
+                outputs: vec![],
+                agree: vec![],
+            });
+        }
+        Ok(out)
     }
 
     /// What meets the bounds of each bounded struct or enum instance
@@ -1671,9 +1807,9 @@ impl<'a> Emit<'a> {
         id
     }
 
-    /// An array's length, `n` in `Kind::Array(_, n)`.
-    fn length(&mut self, at: Node<'_>, n: Ty, args: Option<&[t::TyId]>) -> R<t::LenKey> {
-        let known = match (self.view.kind(n), args) {
+    /// A const argument for an array length or a declared alignment.
+    fn len_key(&self, n: Ty, args: Option<&[t::TyId]>) -> Option<t::LenKey> {
+        match (self.view.kind(n), args) {
             (Kind::Numeral(n), _) => Some(t::LenKey::Lit(n)),
             (Kind::Param(i), Some(args)) => {
                 args.get(i as usize)
@@ -1688,8 +1824,12 @@ impl<'a> Emit<'a> {
                 .filter(|g| g.counts)
                 .map(|_| t::LenKey::Param(param_name(self.generics, i as usize))),
             _ => None,
-        };
-        known.ok_or_else(|| Unsupported::new(at.index(), "this array length"))
+        }
+    }
+
+    fn length(&self, at: Node<'_>, n: Ty, args: Option<&[t::TyId]>) -> R<t::LenKey> {
+        self.len_key(n, args)
+            .ok_or_else(|| Unsupported::new(at.index(), "this array length"))
     }
 
     fn ty_in(&mut self, at: Node<'_>, ty: Ty, args: Option<&[t::TyId]>) -> R<t::TyId> {
@@ -3632,10 +3772,18 @@ impl<'a> Emit<'a> {
         })
     }
 
+    /// The call at `n`. Of a chain of steps, the one being written.
+    fn call_at(&self, n: Node<'_>) -> Option<&'a crate::BodyCall> {
+        let body = self.body;
+        match self.earlier_step {
+            Some((at, i)) if at == n.index() => body.chains.get(&at)?.get(i).map(|(c, _)| c),
+            _ => body.calls.get(&n.index()),
+        }
+    }
+
     /// The function a call calls, a logic function included.
     fn any_callee(&mut self, n: Node<'a>) -> R<(&'a FnSig, t::Callee)> {
-        let body = self.body;
-        let Some(call) = body.calls.get(&n.index()) else {
+        let Some(call) = self.call_at(n) else {
             return unsupported(n, "a call the compiler could not resolve to a function");
         };
         let sig = &self.sigs.fns[call.function.0 as usize];
@@ -3910,7 +4058,8 @@ impl<'a> Emit<'a> {
                 }
                 // the entry's type must be known before it is looked
                 // for: an opaque key of the callee in it is fixed by what
-                // the call passes or written (`fn.contract.determined`)
+                // the call passes, its result context or a written argument
+                // (`fn.contract.determined`)
                 let mut keys = Vec::new();
                 self.opaque_keys(sig, e.ty, &mut keys);
                 if !all_fixed && let Some(&key) = keys.iter().find(|key| !fixed.contains(key)) {
@@ -3923,12 +4072,7 @@ impl<'a> Emit<'a> {
                     });
                 }
                 // Projected types are resolved in the caller's context.
-                let ty = match self
-                    .body
-                    .calls
-                    .get(&n.index())
-                    .and_then(|c| c.contract.get(slot))
-                {
+                let ty = match self.call_at(n).and_then(|c| c.contract.get(slot)) {
                     Some(&ty) => self.ty(n, ty)?,
                     None => self.ty_in(n, e.ty, Some(types))?,
                 };
@@ -3950,7 +4094,7 @@ impl<'a> Emit<'a> {
     /// borrow of it.
     fn permission_local(&self, arg: Node<'a>) -> Option<t::LocalId> {
         let mut place = arg;
-        while matches!(place.kind(), K::RefExpr | K::ParenExpr) {
+        while matches!(self.plain(place), K::RefExpr | K::ParenExpr) {
             place = place.children().find(|c| !c.is_token())?;
         }
         let Some(Def::Local(local)) = self.def_of_path(place) else {
@@ -4106,7 +4250,8 @@ impl<'a> Emit<'a> {
             Some(Def::Item(id)) => self.resolved.world.item(id).kind == ItemKind::Const,
             Some(Def::Member) => {
                 let reader = crate::items::Reader::new(self.resolved);
-                crate::items::path_const(&reader, self.sigs, self.file, n, self.owner).is_some()
+                let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                cx.member(self.file, n).is_some()
             }
             _ => false,
         }
@@ -4199,6 +4344,8 @@ impl<'a> Emit<'a> {
                 | K::TraitItem
                 | K::ImplItem
                 | K::TypeItem
+                | K::ConstItem
+                | K::StaticItem
                 | K::PropItem
                 | K::PermItem
                 | K::UseItem => {}
@@ -4318,6 +4465,22 @@ impl<'a> Emit<'a> {
             // `let p = &e`: `e`'s place, which `p` binds in `&` mode
             // (`values.alias`, `ops.pat.modes`)
             Some(e) if e.kind() == K::RefExpr => Some(self.borrowed_place(e)?),
+            // A snapshot literal or a selection from a snapshot is a
+            // logical term. There is no temporary runtime record to move.
+            Some(e)
+                if (e.kind() == K::StructExpr
+                    && self.body.exprs.get(&e.index()).is_some_and(|&t| {
+                        matches!(self.view.kind(t), Kind::Std(Std::Snap, _))
+                    }))
+                    || (e.kind() == K::FieldExpr
+                        && crate::check::first_expr(e)
+                            .and_then(|b| self.body.exprs.get(&b.index()))
+                            .is_some_and(|&t| {
+                                matches!(self.view.kind(t), Kind::Std(Std::Snap, _))
+                            })) =>
+            {
+                Some(self.term(e)?)
+            }
             Some(e) => Some(self.value(e)?),
             None => None,
         };
@@ -4819,7 +4982,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(values), Kind::Array(elem, _)) => {
                 t::ExprKind::Array(each(self, values, &vec![elem; values.len()], scope)?)
             }
-            (ConstValue::Repeat(value), Kind::Array(elem, _)) => {
+            (ConstValue::Repeat(value, _), Kind::Array(elem, _)) => {
                 let t::Ty::Array { len, .. } = self.tys[id.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4920,7 +5083,7 @@ impl<'a> Emit<'a> {
                     .map(|v| self.constant_expr(at, v, elem, scope))
                     .collect::<R<_>>()?,
             ),
-            ConstValue::Repeat(value) => {
+            ConstValue::Repeat(value, _) => {
                 let t::Ty::Array { len, .. } = self.tys[ty.0 as usize].clone() else {
                     return Err(wrong());
                 };
@@ -4943,9 +5106,13 @@ impl<'a> Emit<'a> {
         };
         let target = self.view.list(target)[0];
         let reader = crate::items::Reader::new(self.resolved);
-        let of = (self.file, n);
-        match crate::constants::handle(&reader, self.sigs, self.view.local, self.owner, of, target)
-        {
+        let within = crate::constants::Within {
+            reader: &reader,
+            sigs: self.sigs,
+            local: self.view.local,
+            owner: self.owner.map(|id| self.sigs.impls[id.0 as usize].place()),
+        };
+        match within.handle(self.file, n, target) {
             Ok(Some(value)) => self.constant_expr(n, &value, ty, None),
             _ => unsupported(n, "a handle to this value"),
         }
@@ -4993,7 +5160,7 @@ impl<'a> Emit<'a> {
             (ConstValue::Array(vs), Kind::Array(elem, _)) => {
                 (vs.iter().collect(), vec![elem; vs.len()])
             }
-            (ConstValue::Repeat(v), Kind::Array(elem, _)) => (vec![v], vec![elem]),
+            (ConstValue::Repeat(v, _), Kind::Array(elem, _)) => (vec![v], vec![elem]),
             (ConstValue::Variant(i, vs), Kind::Adt(item, _)) => (
                 vs.iter().collect(),
                 self.sigs.adts[&item].variants[*i as usize].payload.clone(),
@@ -5361,9 +5528,13 @@ impl<'a> Emit<'a> {
             });
         }
         // parentheses change nothing of what stands in them
-        if n.kind() == K::ParenExpr
+        if self.plain(n) == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // nor of the place that an accessor yields
+            if self.yields.contains(&n.index()) {
+                self.yields.insert(inner.index());
+            }
             return self.value(inner);
         }
         if [&self.body.models, &self.body.to_int]
@@ -5378,6 +5549,11 @@ impl<'a> Emit<'a> {
             && self.yields.contains(&n.index())
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // `&x # (p)` yields `x`, and gives `p` beside it
+            if self.return_tails.contains(&inner.index()) {
+                self.yields.insert(inner.index());
+                return self.value(inner);
+            }
             return self.expr(inner);
         }
         if self.return_tails.contains(&n.index()) {
@@ -5397,8 +5573,11 @@ impl<'a> Emit<'a> {
         }
         let e = self.expr(n)?;
         // a proof is not moved or copied, nor a proposition: each is a term;
-        // nor is the place an accessor yields
+        // nor is the place an accessor yields. A logical index reads
+        // an element from a list or a snapshot, even at a return site.
+        // It has no runtime place from which to move a value.
         if self.yields.contains(&n.index())
+            || (self.logic && n.kind() == K::IndexExpr && matches!(e.role, t::Role::Term))
             || !self.place_expr(n)
             || matches!(e.role, t::Role::Proof | t::Role::Prop)
         {
@@ -5454,9 +5633,72 @@ impl<'a> Emit<'a> {
         let Some(base) = base else {
             return unsupported(n, "a step from nothing");
         };
-        let call = self.operator_member_call(n, &[base])?;
+        let chain = self.body.chains.get(&n.index());
+        let Some(chain) = chain else {
+            let call = self.operator_member_call(n, &[base])?;
+            let ty = self.expr_ty(n)?;
+            return Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))));
+        };
+        let mut from = None;
+        for (i, &(_, to)) in chain.iter().enumerate() {
+            self.earlier_step = Some((n.index(), i));
+            let made = self.any_callee(n);
+            self.earlier_step = None;
+            let (sig, callee) = made?;
+            let args = vec![self.step_from(n, base, from, sig)?];
+            self.earlier_step = Some((n.index(), i));
+            let needs = self.call_needs(n, sig, &callee.types);
+            self.earlier_step = None;
+            let needs = needs?;
+            let call = t::ExprKind::Call {
+                callee,
+                args,
+                needs,
+            };
+            let ty = self.ty(n, to)?;
+            let call = Box::new(self.node_expr(n, ty, call));
+            from = Some(self.node_expr(n, ty, t::ExprKind::Deref(call)));
+        }
+        let (sig, callee) = self.callee(n)?;
+        let args = vec![self.step_from(n, base, from, sig)?];
+        let needs = self.call_needs(n, sig, &callee.types)?;
+        let call = t::ExprKind::Call {
+            callee,
+            args,
+            needs,
+        };
         let ty = self.expr_ty(n)?;
         Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
+    }
+
+    /// The argument of a step of the chain at `n`: the place `from` that the
+    /// step before it yields, or `base` for the first.
+    fn step_from(
+        &mut self,
+        n: Node<'a>,
+        base: Node<'a>,
+        from: Option<t::Expr>,
+        sig: &FnSig,
+    ) -> R<t::Expr> {
+        let &[m] = Self::modes(sig).as_slice() else {
+            return unsupported(n, "a step with other arguments");
+        };
+        let Some(place) = from else {
+            return self.argument(base, m);
+        };
+        let (ty, mode) = (place.ty, mode(m));
+        let place = Box::new(place);
+        Ok(self.node_expr(n, ty, t::ExprKind::Borrow { mode, place }))
+    }
+
+    /// `n` without the parentheses around it, and without a `*` that makes
+    /// no step: `*x` for a borrowed `x` is the value there, which the name
+    /// stands for (`refs.value`).
+    fn plain(&self, n: Node<'_>) -> K {
+        match n.kind() {
+            K::DerefExpr if !self.body.calls.contains_key(&n.index()) => K::ParenExpr,
+            kind => kind,
+        }
     }
 
     /// Whether the expression names a place.
@@ -5464,7 +5706,7 @@ impl<'a> Emit<'a> {
         if self.body.handles.binary_search(&n.index()).is_ok() {
             return false;
         }
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => n
                 .child(K::Str)
                 .is_some_and(|tok| crate::check::text_literal(tok.text(self.text))),
@@ -5523,7 +5765,7 @@ impl<'a> Emit<'a> {
     /// yields its result by `&mut` (`fn.accessor`), or a field or index
     /// of one.
     fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
-        match n.kind() {
+        match self.plain(n) {
             K::CallExpr | K::MethodCall | K::DerefExpr | K::Dot | K::LBracket => self
                 .body
                 .calls
@@ -5678,7 +5920,7 @@ impl<'a> Emit<'a> {
     /// projection through the written tuple type to keep each component's
     /// own proof, including when the tuple is forwarded to another call.
     fn evidence_place(&self, n: Node<'_>) -> Option<t::Expr> {
-        let (ty, kind) = match n.kind() {
+        let (ty, kind) = match self.plain(n) {
             K::PathExpr => {
                 let Def::Local(l) = self.def_of_path(n)? else {
                     return None;
@@ -5793,8 +6035,26 @@ impl<'a> Emit<'a> {
         self.expr_inner(n)
     }
 
+    fn field_offset(&mut self, n: Node<'a>) -> R<t::ExprKind> {
+        let Some(t) = n.children().find(|c| crate::items::is_type_node(c.kind())) else {
+            return unsupported(n, "an offset without a type");
+        };
+        let Some(field) = n
+            .children()
+            .skip_while(|c| c.kind() != K::Comma)
+            .find(|c| matches!(c.kind(), K::Ident | K::Int))
+        else {
+            return unsupported(n, "an offset without a field");
+        };
+        let record = self.expr_ty(t)?;
+        Ok(t::ExprKind::Lit(t::Lit::Offset {
+            record,
+            field: field.text(self.text).to_string(),
+        }))
+    }
+
     fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let kind = match n.kind() {
+        let kind = match self.plain(n) {
             K::ParenExpr => {
                 let inner = n
                     .children()
@@ -5846,13 +6106,11 @@ impl<'a> Emit<'a> {
                     // `Type::NAME`: an implementation's constant
                     Some(Def::Member) => {
                         let reader = crate::items::Reader::new(self.resolved);
-                        let sigs = self.sigs;
-                        let named =
-                            crate::items::path_const(&reader, sigs, self.file, n, self.owner);
-                        let Some((imp, k)) = named else {
+                        let cx = crate::constants::ConstCx::of_body(&reader, self.sigs);
+                        let Some(constant) = cx.member(self.file, n) else {
                             return unsupported(n, "this name as a value");
                         };
-                        let value = crate::constants::associated_value(&reader, sigs, imp, k);
+                        let value = crate::constants::associated_value(cx, &constant);
                         self.constant_use(n, value)?
                     }
                     Some(Def::Variant(id, v)) => {
@@ -5901,6 +6159,7 @@ impl<'a> Emit<'a> {
                 self.branches_pass_on(n.index(), &kind);
                 kind
             }
+            K::OffsetExpr => self.field_offset(n)?,
             K::MatchesExpr => self.matches_form(n)?,
             K::FieldExpr => {
                 let (base, field) = self.field_step(n)?;
@@ -6272,7 +6531,7 @@ impl<'a> Emit<'a> {
         // logical arguments (`logic.transport`)
         let through = {
             let mut t = e;
-            while t.kind() == K::ParenExpr
+            while self.plain(t) == K::ParenExpr
                 && let Some(inner) = t.children().find(|c| !c.is_token())
             {
                 t = inner;
@@ -8160,7 +8419,7 @@ impl<'a> Emit<'a> {
     /// such operands.
     fn pure(&self, n: Node<'_>) -> bool {
         let base = || self.base(n).is_some_and(|base| self.pure(base));
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => true,
             K::PathExpr => self.place_expr(n),
             K::ParenExpr | K::FieldExpr => base(),
@@ -8928,7 +9187,24 @@ impl<'a> Emit<'a> {
             });
         }
         let moves = std::mem::replace(&mut self.moves, outer);
-        let scrutinee = self.scrutinee(scrut, moves)?;
+        // RFC 0239. A complete set of unguarded tags moves the token
+        // even though there is no payload binding to set `moves`.
+        let ends_token = self.body.exprs.get(&scrut.index()).is_some_and(|&ty| {
+            let Kind::Adt(id, _) = self.view.kind(ty) else {
+                return false;
+            };
+            self.sigs.adts.get(&id).is_some_and(|adt| {
+                adt.not_discard
+                    && !adt.variants.is_empty()
+                    && adt.variants.iter().all(|v| {
+                        v.payload.is_empty()
+                            && arms
+                                .iter()
+                                .any(|a| a.guard.is_none() && a.pat.names_variant(&v.name))
+                    })
+            })
+        });
+        let scrutinee = self.scrutinee(scrut, moves || ends_token)?;
         Ok(t::ExprKind::Match {
             scrutinee: Box::new(scrutinee),
             arms,
@@ -9370,8 +9646,41 @@ pub fn emit_adt(
             };
             e.type_impls(decl)?;
             let locals = std::mem::take(&mut e.locals);
-            let align = (adt.align.map(|n| e.length(decl, n, None))).transpose()?;
+            let align = adt
+                .align
+                .map(|n| {
+                    e.len_key(n, None)
+                        .ok_or_else(|| Unsupported::new(decl.index(), "this alignment expression"))
+                })
+                .transpose()?;
+            // coerce.match uses the declaration, even when substituting a
+            // type with no bytes for a parameter. A phantom, logical
+            // value or empty record is not an ignorable proof or unit.
+            let drops = implements_drop(sigs, adt.item);
+            let coerce_field = (|| {
+                if !adt.fixed_repr?.2 || adt.not_discard || drops || adt.logical {
+                    return None;
+                }
+                let mut field = None;
+                for (i, f) in adt.fields.iter().enumerate() {
+                    if f.proof
+                        || matches!(e.view.kind(f.ty), Kind::Tuple(xs) if e.view.list(xs).is_empty())
+                    {
+                        continue;
+                    }
+                    if f.logical
+                        || field.is_some()
+                        || !crate::repr_bytes(sigs, f.ty, &mut FastMap::default())
+                    {
+                        return None;
+                    }
+                    field = Some(i);
+                }
+                field
+            })();
             t::DeclKind::Struct(t::StructDecl {
+                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
+                coerce_field,
                 ambient: adt.ambient,
                 align,
                 c_abi: decl.child(K::Extern).is_some(),
@@ -9389,7 +9698,7 @@ pub fn emit_adt(
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,
-                drops: implements_drop(sigs, adt.item),
+                drops,
                 drop: drop_method(sigs, adt.item).map(|id| e.path(fn_path(resolved, sigs, id))),
                 derived_drop: adt.derives_drop,
                 phantom: adt.phantom,
@@ -9409,11 +9718,28 @@ pub fn emit_adt(
                 }
                 variants.push((v.name.clone(), fields));
             }
+            let mut byte_fields = vec![];
+            let byte_writers =
+                if adt.kind == crate::items::AdtKind::Union && adt.fixed_repr.is_some() {
+                    let mut payloads = Vec::new();
+                    for ty in adt.variants.iter().flat_map(|v| &v.payload) {
+                        if !payloads.contains(ty) {
+                            payloads.push(*ty);
+                        }
+                    }
+                    e.byte_writers(decl, &payloads, &mut byte_fields)?
+                } else {
+                    vec![]
+                };
             e.type_impls(decl)?;
             t::DeclKind::Enum(t::EnumDecl {
+                byte_writers,
+                byte_fields,
+                fixed_layout: adt.fixed_repr.is_some() || adt.foreign,
                 type_params,
                 variants,
                 tag: adt.tag.map(int_ty),
+                tag_values: adt.tag_values.clone(),
                 logical: adt.logical,
                 copy: adt.copy,
                 linear: adt.not_discard,

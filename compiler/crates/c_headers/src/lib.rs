@@ -131,6 +131,9 @@ pub struct Concern {
     blocks: Vec<u32>,
     /// Whether it has a declaration with the word `extern`.
     exports: bool,
+    /// Whether the compiler made the file for Rust crates. Only its functions
+    /// may return `&str` or `&[T]` (`rust.types.slices`).
+    pub lends: bool,
 }
 
 impl Concern {
@@ -183,7 +186,8 @@ pub fn probes(
     };
     for (index, source) in world.files.iter().enumerate() {
         let file = FileId(index as u32);
-        if world.beside_std(file) {
+        let generic = proverb_resolve::generic_for_rust(&source.path);
+        if world.beside_std(file) || generic {
             continue;
         }
         let tree = &source.parsed.tree;
@@ -210,6 +214,7 @@ pub fn probes(
                 items: &items,
                 values: &values,
                 file,
+                lends: concerns[index].lends,
                 uses: resolved.files[file.0 as usize]
                     .uses
                     .iter()
@@ -314,6 +319,8 @@ struct Writer<'a> {
     /// [`callback_values`]
     values: &'a CallbackValues,
     file: FileId,
+    /// [`Concern::lends`]
+    lends: bool,
     /// What each name of the file refers to, by its token.
     uses: HashMap<u32, proverb_resolve::Def>,
     text: String,
@@ -410,6 +417,15 @@ impl Writer<'_> {
             Kind::FnPtr(params, ret, true) => {
                 Some(function_pointer(&self.callback(generics, at, params, ret)?))
             }
+            // what Rust lends for one of its lifetimes (`rust.references`)
+            Kind::Adt(id, _)
+                if self.lends
+                    && ["ref", "ref_mut"]
+                        .iter()
+                        .any(|lang| self.resolved.world.is_lang(id, lang)) =>
+            {
+                Some("void *".into())
+            }
             _ => self.c_type(ty),
         }
     }
@@ -451,6 +467,7 @@ impl Writer<'_> {
         Some(match kind {
             Kind::Int(int) => c_integer(int)?.into(),
             Kind::Bool => "bool".into(),
+            Kind::Char => "uint32_t".into(),
             // C sees no logical argument: `db<id>` is its `struct db`
             Kind::Adt(id, _)
                 if sigs.adts.get(&id).is_some_and(|adt| {
@@ -459,10 +476,24 @@ impl Writer<'_> {
                         .all(|g| g.logical || g.kind == GenericKind::Logical)
                 }) =>
             {
-                format!("struct {}", self.imported_struct(id)?)
+                match self.imported_struct(id) {
+                    Some(name) => format!("struct {name}"),
+                    None => self.c_type(self.held_for_rust(id)?)?,
+                }
             }
             _ => return None,
         })
+    }
+
+    /// What a struct of the bridge to Rust holds in its cell: the bytes of a
+    /// Rust value, which give it its size (`rust.generic.values`).
+    fn held_for_rust(&self, id: ItemId) -> Option<Ty> {
+        let adt = self.sigs.adts.get(&id).filter(|_| self.lends)?;
+        let cell = adt.fields.first()?.ty;
+        match self.sigs.interner.global_kind(cell) {
+            Kind::Adt(_, args) => self.sigs.interner.global_list(args).first().copied(),
+            _ => None,
+        }
     }
 
     /// The C tag of a struct declared in an import block.
@@ -541,6 +572,27 @@ impl Writer<'_> {
             Part::One(ret, ty) => self.slots(&f.generics, ret, f.ret_mode, ty, at, &mut slots),
             Part::Several => false,
         };
+        // The header has a struct for it, as one for an exported function does.
+        if self.lends && slots.len() > params + 1 {
+            let interner = &self.sigs.interner;
+            let named = match interner.global_kind(f.ret) {
+                Kind::Str => Some("Str".to_string()),
+                Kind::Slice(e) if f.ret_mode == Mode::Shr => match interner.global_kind(e) {
+                    Kind::Int(int) => Some(format!("Slice_{}", format!("{int:?}").to_lowercase())),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(c) = named {
+                slots.truncate(params);
+                slots.push(Slot {
+                    c,
+                    span: at,
+                    written: String::new(),
+                    role: Role::Exact,
+                });
+            }
+        }
         // Only an exported function returns these, in a struct that its
         // generated header declares (`foreign.borrow.result`, `foreign.result`).
         let refused = if slots.len() > params + 1 {

@@ -1,0 +1,16 @@
+{
+  "question": "Can a static lock be made from a value that a function makes?",
+  "spec": [
+    "static.made",
+    "core.check.static.made"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::{Atomic, Mutex};\n\nstruct Log { lines: u64, last: u8 }\nimpl Log { const fn empty() -> Log { Log { lines: 0, last: 1 } } }\nstruct Shard { log: Mutex<Log>, hits: Atomic<u8>, name: Static<str> }\n\nstatic SHARD: Shard = Shard { log: Mutex::new(Log::empty()), hits: Atomic::new(0), name: \"first\" };\n\nfn add(n: u8) needs(&Globals, &mut Suspend) {\n    using SHARD.log.lock() as mut l { l.lines = l.lines.wrapping_add(1); l.last = n; }\n}\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  }
+}

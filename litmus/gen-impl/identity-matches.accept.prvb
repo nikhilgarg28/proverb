@@ -12,4 +12,4 @@ impl<a: AllocId> Tagged<a> for Owned<a> { fn tag(&self) -> u32 { self.v } }
 
 fn ask<a: AllocId, T: Tagged<a>>(t: &T, of: &Owned<a>) -> u32 { t.tag() }
 
-fn same<a: AllocId>(x: &Owned<a>) -> u32 { ask(&x, &x) }
+fn same<a: AllocId>(x: &Owned<a>) -> u32 { ask(x, x) }

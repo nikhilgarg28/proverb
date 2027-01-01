@@ -8,13 +8,25 @@ use std::proof::Goal;
 use foundation::corp;
 use foundation::corp::State;
 use foundation::logical;
-use foundation::logical::{every_is, len_cons, len_nil, len_take, project_length, read_at, skip};
+use foundation::logical::{
+    every_is,
+    len_cons,
+    len_nil,
+    len_take,
+    project_length,
+    read_at,
+    skip,
+    pred,
+};
 use foundation::typed::copyable;
-use foundation::mem::{FULL, Loc, is_pow2, layout_align_is_pow2};
+use foundation::mem::{USIZE_MAX, FULL, Loc, is_pow2, layout_align_is_pow2};
 use std::alloc::Raw;
 use std::heap;
+use std::heap::{live_values as values, values_cons, values_len};
 use std::heap::{
     cons_init,
+    slot_same,
+    slot_takes,
     Bytes,
     Grants,
     HeapStake,
@@ -478,6 +490,7 @@ struct Vec<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
+    bounded: @(n <= USIZE_MAX),
     rest: Spent<a, n>,
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === c),
     aligned: @(layout_align<T>() <= snap!(rest).align()),
@@ -509,6 +522,7 @@ struct Parts<T: ?Discard + ?Send> {
     // the block they were made from, and the allocator that takes it back
     n: Nat,
     sized: @(n === c * layout_size<T>()),
+    bounded: @(n <= USIZE_MAX),
     rest: Spent<a, n>,
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === c),
     aligned: @(layout_align<T>() <= snap!(rest).align()),
@@ -595,6 +609,7 @@ impl<T: ?Discard + ?Send> Parts<T> {
             run,
             n: 0,
             sized,
+            bounded: _,
             rest,
             carved,
             aligned,
@@ -618,17 +633,6 @@ logic fn issued_to(
     same: @(a === b),
 ) -> @(n > 0 ==> i === b) {
     prove!(_) by search
-}
-
-// The values the cells hold, in order.
-logic fn values<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>) -> List<Snap<T>> {
-    match l {
-        List::Nil => List::Nil,
-        List::Cons(s, more) => match s {
-            Slot::Init(v) => List::Cons(v, values(more)),
-            Slot::Uninit => values(more),
-        },
-    }
 }
 
 // One more cell: `after` are the values with it and `before` those without.
@@ -826,42 +830,6 @@ logic fn values_snoc<T: ?Discard + ?Send>(
     }
 }
 
-logic fn values_step<T: ?Discard + ?Send>(
-    s: Snap<Slot<T>>,
-    rest: List<Snap<Slot<T>>>,
-    h: @(matches!(s, Slot::Init(_))),
-) -> @(len(values(List::Cons(s, rest))) === len(values(rest)) + 1) {
-    match s {
-        Slot::Uninit => unreachable(_),
-        Slot::Init(x) => {
-            let slot: Snap<Slot<T>> = Slot::Init(x);
-            let step: @(values(List::Cons(slot, rest)) === List::Cons(x, values(rest))) = _;
-            let size = len_cons(x, values(rest));
-            _
-        },
-    }
-}
-
-// Filtering out empty slots cannot shorten an initialized prefix.
-logic fn values_len<T: ?Discard + ?Send>(l: List<Snap<Slot<T>>>, h: @(all_init(l))) -> @(
-    len(values(l)) === len(l)
-) {
-    match l {
-        List::Nil => {
-            let a = len_nil<Snap<T>>();
-            let b = len_nil<Snap<Slot<T>>>();
-            _
-        }
-        List::Cons(s, rest) => {
-            let ok = init_cons(s, rest, h);
-            let ih = values_len(rest, _);
-            let size = len_cons(s, rest);
-            let step = values_step(s, rest, _);
-            _
-        },
-    }
-}
-
 // Keep the list reasoning independent of the full Vec snapshot.
 logic fn same_values<T: ?Discard + ?Send>(
     xs: List<Snap<Slot<T>>>,
@@ -929,6 +897,7 @@ impl<T: ?Send + Copy> Parts<T> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -939,7 +908,7 @@ impl<T: ?Send + Copy> Parts<T> {
         let l: Nat = as_count(end);
         let counted: @(l === end) = count_eq(end);
         let spare: Nat = logical::to_nat(c - l);
-        let run = extend_run(ptr, run, len, end, &xs, at, old_counted, _, l, counted, room);
+        let run = extend_run(ptr, run, len, end, xs, at, old_counted, _, l, counted, room);
         let out = Parts {
             ptr,
             a,
@@ -956,6 +925,7 @@ impl<T: ?Send + Copy> Parts<T> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1143,7 +1113,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let added =
             pushed(Self::elems(before), Self::elems(ready), Self::elems(snap!(next)), v, _, _);
         let grown = grown_len(Self::elems(before), Self::elems(snap!(next)), v, added);
-        self = next;
+        *self = next;
         let shown = Self::counted(snap!(self));
         Ok(())
     }
@@ -1170,6 +1140,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1199,6 +1170,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1261,7 +1233,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         }
         let (x, next) = self.remove_last();
         let shrunk = grown_len(Self::elems(snap!(next)), Self::elems(me), snap!(x), _);
-        self = next;
+        *self = next;
         let shown = Self::counted(snap!(self));
         Some(x)
     }
@@ -1288,6 +1260,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1318,6 +1291,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1418,6 +1392,136 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             # (me.at, me.split, counted)
     }
 
+    fn coerce_inner<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
+        needs(
+            ok: @(coerces<T, U>()),
+            accepts: @(
+                forall |i: Nat|
+                    i < len(Self::elems(snap!(self)))
+                        ==> takes<T, U>(get(Self::elems(snap!(self)), i))
+            ),
+        )
+        gives(
+            @(len(Vec::elems(snap!(v))) === len(Self::elems(snap!(self)))),
+            @(
+                forall |i: Nat|
+                    i < len(Vec::elems(snap!(v)))
+                        ==> same_parts<T, U>(
+                            get(Self::elems(snap!(self)), i),
+                            get(Vec::elems(snap!(v)), i),
+                        )
+            ),
+        )
+    {
+        let vs = Self::elems(snap!(self));
+        let count = self.elems_len();
+        let Vec {
+            ptr,
+            a,
+            at,
+            len: used,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run,
+            n,
+            sized,
+            bounded,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            from,
+        } = self;
+        let initial = snap!(run);
+        let first: @(vs === LiveRun::elems(initial)) = _;
+        let old = unpack_run(run);
+        let xs = Grants::slots(snap!(old));
+        let amount: @(len(xs) === c) = old.counted();
+        let size: @(len(vs) === l) = _;
+        let room: @(l <= len(xs)) = _;
+        let live: @(all_init(logical::take(xs, l))) = _;
+        let free: @(every_is(skip(xs, l), snap!(Slot::Uninit))) = _;
+        let size: @(len(vs) === l) = _;
+        let old_slots: @(xs === LiveRun::slots(initial)) = _;
+        let before = logical::trans(first, listed(initial, xs, logical::sym(old_slots)));
+        let ready = cast_ready<T, U>(xs, vs, l, before, size, room, live, free, accepts);
+
+        let (q, cells) = heap::coerce_cells<T, U, a, c>(ptr, old) # (ok, at, ready);
+        let ys = Grants::slots(snap!(cells));
+        let width: @(len(ys) === len(xs)) = _;
+        let each: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))) = _;
+        let marks = cast_occupied<T, U>(xs, ys, vs, l, before, size, room, live, free, width, each);
+        let shape = occupy_shape<U>(ys, l, _, marks);
+        let filled: @(all_init(logical::take(ys, l))) = _;
+        let converted = pack_run(cells, l, filled, _);
+
+        let target = snap!(converted);
+        let new_slots: @(LiveRun::slots(target) === ys) = _;
+        let layout = coerces_layout<T, U>(ok);
+        let bytes = retyped_size(n, c, layout_size<T>(), layout_size<U>(), sized, _);
+        let enough =
+            retyped_align(
+                layout_align<U>(),
+                layout_align<T>(),
+                Spent::align(snap!(rest)),
+                _,
+                aligned,
+            );
+        let keep: @(snap!(rest).size() === layout_size<U>() && snap!(rest).count() === c) = _;
+        let v: Vec<U, A> = Vec {
+            ptr: q,
+            a,
+            at: _,
+            len: used,
+            cap,
+            fits,
+            l,
+            counted,
+            c,
+            capped,
+            spare,
+            split,
+            run: converted,
+            n,
+            sized: bytes,
+            bounded,
+            rest,
+            carved: keep,
+            aligned: enough,
+            ticket,
+            from,
+        };
+        let ws = Vec::elems(snap!(v));
+        let measured = v.elems_len();
+        let measured2: @(len(ws) === l) = _;
+        let last: @(ws === LiveRun::elems(target)) = _;
+        let after = logical::trans(last, listed(target, ys, new_slots));
+        let related =
+            cast_values<T, U>(
+                xs,
+                ys,
+                vs,
+                ws,
+                l,
+                before,
+                after,
+                size,
+                measured2,
+                room,
+                live,
+                filled,
+                width,
+                each,
+            );
+        v
+    }
+
     // Reuse an empty buffer without touching the allocator. Equal widths
     // preserve capacity, including the synthetic zero-sized allocation.
     fn retype_empty<U: ?Discard + ?Send>(self) -> (v: Vec<U, A>)
@@ -1442,6 +1546,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1475,6 +1580,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             carved,
             free,
             size,
+            bounded,
             enough,
             ticket,
             from,
@@ -1496,6 +1602,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         carved: @(snap!(prev).size() === layout_size<T>() && snap!(prev).count() === c),
         free: @(every_is(snap!(old).slots(), snap!(Slot::Uninit))),
         size: @(n === c * layout_size<U>()),
+        bounded: @(n <= USIZE_MAX),
         enough: @(layout_align<U>() <= snap!(prev).align()),
         ticket: Receipt<a, n>,
         from: @(
@@ -1535,6 +1642,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized: size,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1555,12 +1663,13 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         self.into_raw(id, named)
     }
 
-    // `into_parts`, which also says that the cells stay.
+    // `into_parts`, which also says that the cells and their counts stay.
     fn into_raw(self, id: Issuer, named: @(A::id() === id)) -> (p: Parts<T>)
         gives(
             @(Parts::elems(snap!(p)) === Self::elems(snap!(self))),
             @(Parts::is_from(snap!(p), id)),
             @(snap!(p).c === snap!(self).c),
+            @(snap!(p).cap === snap!(self).cap && snap!(p).len === snap!(self).len),
         )
     {
         let Vec {
@@ -1579,6 +1688,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1603,6 +1713,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1638,6 +1749,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1663,6 +1775,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded,
             rest,
             carved,
             aligned,
@@ -1688,6 +1801,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n: _n,
             sized,
+            bounded,
             rest,
             carved,
             ticket,
@@ -1808,7 +1922,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
         let MovedRun { len, l, counted, spare, split, room, run } =
             self.move_and_release(ptr, fresh, cap, at, capped, _);
         let sized = logical::sym(bytes_fit);
-        self = Vec {
+        *self = Vec {
             ptr,
             a,
             at,
@@ -1824,6 +1938,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Vec<T, A> {
             run,
             n,
             sized,
+            bounded: _,
             rest,
             carved,
             aligned,
@@ -2002,15 +2117,6 @@ logic fn split_set<X: ?Send + Logical + Copy>(
                     .check()
         },
     }
-}
-
-logic fn values_cons<T: ?Discard + ?Send>(
-    s: Snap<Slot<T>>,
-    x: Snap<T>,
-    rest: List<Snap<Slot<T>>>,
-    e: @(s === Slot::Init(x)),
-) -> @(values<T>(List::Cons(s, rest)) === List::Cons(x, values(rest))) {
-    _
 }
 
 logic fn update_known<T: ?Discard + ?Send>(
@@ -3029,7 +3135,7 @@ fn run_at<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
         {
             l
         },
-    >(ptr, &g, i)
+    >(ptr, g, i)
         # (base, index);
     let ok = may_read_live<T>(s, a, n, l, q.loc(), i, v, _, index, element);
     corp::borrow<
@@ -3186,7 +3292,7 @@ fn run_at_mut<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
         {
             l
         },
-    >(ptr, &g, i)
+    >(ptr, g, i)
         # (base, index);
     let ok =
         may_write_live<T>(
@@ -3591,13 +3697,17 @@ logic fn values_full<T: ?Discard + ?Send>(vs: List<Snap<T>>) -> @(values(full(vs
     match vs {
         List::Nil => {
             let none = full_nil<T>();
-            prove!(_) by |g: Goal| g.simplify(names!(full, values)).check()
+            let empty = heap::values_nil<T>();
+            prove!(_) by |g: Goal| g.substitute().check()
         }
         List::Cons(v, rest) => {
             let ih = values_full(rest);
             let step = full_cons(v, rest);
             let slot = filled_is<T>(v);
-            prove!(_) by |g: Goal| g.substitute().simplify(names!(values)).substitute().check()
+            let cons = values_cons<T>(filled<T>(v), v, full(rest), slot);
+            let head = logical::congr(step, |xs: List<Snap<Slot<T>>>| values(xs));
+            let tail = logical::congr(ih, |xs: List<Snap<T>>| List::Cons(v, xs));
+            logical::trans(head, logical::trans(cons, tail))
         },
     }
 }
@@ -3984,7 +4094,7 @@ fn run_slice_mut<T: ?Discard + ?Send, a: Loc, n: Nat, l: Nat>(
     let fit = length_fits(l, n, spare, split);
     let ok = row_allowed<T>(c, a, n, l, ptr.loc(), base, fit, inv, size);
     let ends = row_ends<T>(c, vs, l, size);
-    &mut range_slice_mut<
+    range_slice_mut<
         T,
         HeapStake,
         Heap,
@@ -4304,7 +4414,7 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
                     |n: Nat| n + xs.len(),
                 ),
             );
-        let longer = parts.append_copies(end, &xs, A::id()) # (total, room, from);
+        let longer = parts.append_copies(end, xs, A::id()) # (total, room, from);
         let long = snap!(longer);
         let appended: @(
             Parts::elems(long) === append(Parts::elems(bare), snapshots<T>(snap!(xs)))
@@ -4319,7 +4429,7 @@ impl<T: ?Send + Copy, A: ?Discard + ?Send + Allocator> Vec<T, A> {
                 logical::trans(whole, appended),
                 logical::congr(same, |l: List<Snap<T>>| append(l, snapshots<T>(snap!(xs)))),
             );
-        self = next;
+        *self = next;
         let shown = Self::counted(snap!(self));
         Ok(())
     }
@@ -4464,7 +4574,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<
         needs(&Self::Needs, &S::Token, bound: @(S::bound(Self::in_bounds(self, i))))
         gives(valid: @(Self::in_bounds(self, i)), @(r === Self::index_value(self, i, valid)))
     {
-        let s = &self.as_slice();
+        let s = &*self.as_slice();
         let at: @(snapshots<T>(snap!(s)) === Self::elems(snap!(self))) = _;
         let same: @(model!(s) === model!(self)) =
             Self::seen(snap!(self), snapshots<T>(snap!(s)), at);
@@ -4474,7 +4584,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> Index<usize> for Vec<
                 |l: List<ModelOf<T>>| S::bound(<[T] as Index<usize>>::in_bounds(l, i)),
                 bound,
             );
-        let r = &<[T] as Index<usize>>::index<S>(&s, i);
+        let r = &*<[T] as Index<usize>>::index<S>(s, i);
         let here: @(<[T] as Index<usize>>::in_bounds(s, i)) = _;
         let is: @(r === <[T] as Index<usize>>::index_value(s, i, here)) = _;
         let valid: @(<[T] as Index<usize>>::in_bounds(self, i)) =
@@ -4525,7 +4635,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for V
         )
     {
         let me = snap!(self);
-        let s = &mut self.as_mut_slice();
+        let s = &mut *self.as_mut_slice();
         let t = snap!(s);
         let at: @(Self::elems(me) === snapshots<T>(t)) = _;
         let same: @(model!(s) === <Self as Model>::model(me)) = Self::shown(me, t, at);
@@ -4535,7 +4645,7 @@ impl<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> IndexMut<usize> for V
                 |l: List<ModelOf<T>>| S::bound(<[T] as Index<usize>>::in_bounds(l, i)),
                 bound,
             );
-        let r = &mut <[T] as IndexMut<usize>>::index_mut<S>(&mut s, i);
+        let r = &mut *<[T] as IndexMut<usize>>::index_mut<S>(s, i);
         let here: @(
             <[T] as Index<usize>>::in_bounds(
                 project(snapshots<T>(t), |x: Snap<T>| <T as Model>::model(x)),
@@ -4630,5 +4740,681 @@ impl<T: ?Discard, A: ?Discard + Allocator> DerefMut for Vec<T, A> {
         )
     {
         self.as_mut_slice()
+    }
+}
+
+// Read the invariant of a buffer at a single position.
+logic fn occupancy<T: ?Discard + ?Send>(s: Snap<Slot<T>>, i: Nat, k: Nat) -> Prop {
+    (i < k ==> matches!(s, Slot::Init(_))) && (k <= i ==> s === Slot::Uninit)
+}
+
+logic fn occupied<T: ?Discard + ?Send>(xs: List<Snap<Slot<T>>>, k: Nat) -> Prop {
+    forall |i: Nat| forall |b: @(i < len(xs))| occupancy<T>(get(xs, i) # (b), i, k)
+}
+
+logic fn first_occupied<T: ?Discard + ?Send>(
+    x: Snap<Slot<T>>,
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(occupied<T>(List::Cons(x, xs), k)),
+) -> @(occupancy<T>(x, 0, k)) {
+    let n = logical::len_cons(x, xs);
+    let first: @(0 < len(List::Cons(x, xs))) = _;
+    let start = logical::skip_start(List::Cons(x, xs));
+    let a = logical::get_from_suffix(List::Cons(x, xs), 0, x, xs, first, start);
+    let law: @(unfold!(occupied<T>(List::Cons(x, xs), k))) = h;
+    logical::subst(a, |q: Snap<Slot<T>>| occupancy<T>(q, 0, k), law(0)(first))
+}
+
+logic fn tail_occupancy<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    i: Nat,
+    k: Nat,
+    h: @(occupancy<T>(s, i + 1, k)),
+) -> @(occupancy<T>(s, i, pred(k))) {
+    let known: @(unfold!(occupancy<T>(s, i + 1, k))) = h;
+    let step: @(k > 0 ==> pred(k) + 1 === k) = |p| logical::pred_pos(k, p);
+    let zero: @(k === 0 ==> pred(k) === 0) =
+        |_p| {
+            let z: @(pred(0) === 0) = _;
+            _
+        };
+    let eq: @(occupancy<T>(s, i, pred(k)) === unfold!(occupancy<T>(s, i, pred(k)))) = _;
+    let live: @(i + 1 < k ==> matches!(s, Slot::Init(_))) = _;
+    let free: @(k <= i + 1 ==> s === Slot::Uninit) = _;
+    let left: @(i < pred(k) ==> matches!(s, Slot::Init(_))) =
+        |_b| {
+            if decide!(k === 0) {
+                let e = zero(_);
+                unreachable(_)
+            } else {
+                let e = step(_);
+                live(_)
+            }
+        };
+    let right: @(pred(k) <= i ==> s === Slot::Uninit) =
+        |_b| {
+            if decide!(k === 0) {
+                free(_)
+            } else {
+                let e = step(_);
+                free(_)
+            }
+        };
+    let ok: @(unfold!(occupancy<T>(s, i, pred(k)))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn rest_occupied<T: ?Discard + ?Send>(
+    x: Snap<Slot<T>>,
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    h: @(occupied<T>(List::Cons(x, xs), k)),
+) -> @(occupied<T>(xs, pred(k))) {
+    let n = logical::len_cons(x, xs);
+    let law: @(unfold!(occupied<T>(List::Cons(x, xs), k))) = h;
+    let step: @(unfold!(occupied<T>(xs, pred(k)))) =
+        |i: Nat| |b: @(i < len(xs))| {
+            let bound: @(i + 1 < len(List::Cons(x, xs))) = _;
+            let eq = logical::get_next(x, xs, i, bound, b);
+            let known =
+                logical::subst(eq, |s: Snap<Slot<T>>| occupancy<T>(s, i + 1, k), law(i + 1)(bound));
+            tail_occupancy<T>(get(xs, i) # (b), i, k, known)
+        };
+    let eq: @(occupied<T>(xs, pred(k)) === unfold!(occupied<T>(xs, pred(k)))) = _;
+    prove!(_) by |g: Goal| g.substitute().check()
+}
+
+logic fn classified<T: ?Discard + ?Send>(
+    x: Snap<Slot<T>>,
+    k: Nat,
+    h: @(occupancy<T>(x, 0, k)),
+) -> @((0 < k ==> matches!(x, Slot::Init(_))) && (k <= 0 ==> x === Slot::Uninit)) {
+    let at: @(unfold!(occupancy<T>(x, 0, k))) = h;
+    _
+}
+
+logic fn occupy_cons<T: ?Discard + ?Send>(
+    x: Snap<Slot<T>>,
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    first: @(occupancy<T>(x, 0, k)),
+    rest: @(
+        all_init(logical::take(xs, pred(k))) && every_is(skip(xs, pred(k)), snap!(Slot::Uninit))
+    ),
+) -> @(
+    all_init(logical::take(List::Cons(x, xs), k))
+        && every_is(skip(List::Cons(x, xs), k), snap!(Slot::Uninit))
+) {
+    let bounds = classified<T>(x, k, first);
+    if decide!(k === 0) {
+        let e: @(x === Slot::Uninit) = _;
+        let z: @(pred(k) === 0) = _;
+        let none = logical::skip_start(xs);
+        let bare: @(every_is(skip(xs, pred(k)), snap!(Slot::Uninit))) = _;
+        let no_skip = logical::trans(logical::congr(z, |j: Nat| skip(xs, j)), none);
+        let spare =
+            logical::subst(
+                no_skip,
+                |ys: List<Snap<Slot<T>>>| every_is(ys, snap!(Slot::Uninit)),
+                bare,
+            );
+        let empty: @(every_is(xs, x)) =
+            logical::subst(logical::sym(e), |s: Snap<Slot<T>>| every_is(xs, s), spare);
+        let whole = logical::every_prepend(x, xs, empty);
+        let all = heap::empty_prefix<T>(List::Cons(x, xs), _);
+        prove!(_) by |g: Goal| g.substitute().check()
+    } else {
+        let selected = logical::take_cons_pos(x, xs, k, _);
+        let dropped = logical::skip_cons_pos(x, xs, k, _);
+        let more = heap::cons_init<T>(x, _, logical::take(xs, pred(k)), _);
+        prove!(_) by |g: Goal| g.substitute().check()
+    }
+}
+
+logic fn occupy_shape<T: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    k: Nat,
+    cap: @(k <= len(xs)),
+    h: @(occupied<T>(xs, k)),
+) -> @(all_init(logical::take(xs, k)) && every_is(skip(xs, k), snap!(Slot::Uninit))) {
+    match xs {
+        List::Nil => {
+            let empty = logical::len_nil<Snap<Slot<T>>>();
+            let z: @(k === 0) = _;
+            let done =
+                heap::empty_prefix<T>(
+                    List::Nil,
+                    logical::every_nil<Snap<Slot<T>>>(snap!(Slot::Uninit)),
+                );
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+        List::Cons(x, rest) => {
+            let h1: @(occupied<T>(List::Cons(x, rest), k)) = prove!(_)
+                by |g: Goal| g.substitute().check();
+            let n = logical::len_cons(x, rest);
+            let pos: @(1 <= k ==> pred(k) + 1 === k) = |p| logical::pred_pos(k, p);
+            let z: @(pred(0) === 0) = _;
+            let limit: @(pred(k) <= len(rest)) = if decide!(k === 0) {
+                _
+            } else {
+                let step = pos(_);
+                _
+            };
+            let more = occupy_shape<T>(rest, pred(k), limit, rest_occupied<T>(x, rest, k, h1));
+            let shown = occupy_cons<T>(x, rest, k, first_occupied<T>(x, rest, k, h1), more);
+            prove!(_) by |g: Goal| g.substitute().check()
+        },
+    }
+}
+
+// A position in the spare region names an empty cell.
+logic fn spare_after<X: Logical + Copy>(
+    x: X,
+    xs: List<X>,
+    k: Nat,
+    v: X,
+    h: @(every_is(skip(List::Cons(x, xs), k), v)),
+) -> @(every_is(skip(xs, pred(k)), v)) {
+    if decide!(k === 0) {
+        let z: @(pred(k) === 0) = _;
+        let start = logical::skip_start(List::Cons(x, xs));
+        let all: @(every_is(List::Cons(x, xs), v)) = prove!(_) by |g: Goal| g.substitute().check();
+        let known = logical::every_cons(x, xs, v, all);
+        let more = logical::skip_start(xs);
+        let same = logical::trans(logical::congr(z, |j: Nat| skip(xs, j)), more);
+        logical::subst(logical::sym(same), |q: List<X>| every_is(q, v), _)
+    } else {
+        let rest = logical::skip_cons_pos(x, xs, k, _);
+        logical::subst(rest, |ys: List<X>| every_is(ys, v), h)
+    }
+}
+
+logic fn spare_slot<X: Logical + Copy>(
+    xs: List<X>,
+    k: Nat,
+    v: X,
+    i: Nat,
+    h: @(every_is(skip(xs, k), v)),
+    spare: @(k <= i),
+    bound: @(i < len(xs)),
+) -> @(get(xs, i) === v) {
+    match xs {
+        List::Nil => {
+            let z = logical::len_nil<X>();
+            unreachable(_)
+        },
+        List::Cons(x, rest) => {
+            let known: @(every_is(skip(List::Cons(x, rest), k), v)) = prove!(_)
+                by |g: Goal| g.substitute().check();
+            if decide!(i === 0) {
+                let z: @(k === 0) = _;
+                let start = logical::skip_start(xs);
+                let all: @(every_is(List::Cons(x, rest), v)) = prove!(_)
+                    by |g: Goal| g.substitute().check();
+                let head = logical::every_cons(x, rest, v, all);
+                let id: @(i === 0) = _;
+                let shape: @(xs === List::Cons(x, rest)) = _;
+                let held: @(x === v) = _;
+                let here: @(skip(xs, i) === List::Cons(x, rest)) =
+                    logical::trans(
+                        logical::congr(id, |j: Nat| skip(xs, j)),
+                        logical::trans(start, shape),
+                    );
+                logical::trans(logical::get_from_suffix(xs, i, x, rest, bound, here), held)
+            } else {
+                let n = logical::len_cons(x, rest);
+                let p = logical::pred_pos(i, _);
+                let k1: @(pred(k) <= pred(i)) = if decide!(k === 0) {
+                    let z: @(pred(0) === 0) = _;
+                    _
+                } else {
+                    let less = logical::pred_pos(k, _);
+                    _
+                };
+                let tail = spare_after(x, rest, k, v, known);
+                let b: @(pred(i) < len(rest)) = _;
+                let found = spare_slot(rest, pred(k), v, pred(i), tail, k1, b);
+                let next = logical::get_next(x, rest, pred(i), _, b);
+                let item: @(get(List::Cons(x, rest), pred(i) + 1) === v) =
+                    logical::trans(next, found);
+                let at: @(pred(i) + 1 === i) = p;
+                let eq: @(List::Cons(x, rest) === xs) = _;
+                let moved: @(pred(i) + 1 < len(xs) ==> get(xs, pred(i) + 1) === v) =
+                    logical::subst(
+                        eq,
+                        |l: List<X>| pred(i) + 1 < len(l) ==> get(l, pred(i) + 1) === v,
+                        |_q| item,
+                    );
+                let read = moved(_);
+                let result: @(i < len(xs) ==> get(xs, i) === v) =
+                    logical::subst(at, |j: Nat| j < len(xs) ==> get(xs, j) === v, |_q| read);
+                result(bound)
+            }
+        },
+    }
+}
+
+// Turn the caller's per-element requirement into the per-slot premise.
+// The spare region is permitted even if U has a proof field.
+logic fn cast_ready<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    vs: List<Snap<T>>,
+    k: Nat,
+    view: @(vs === values(logical::take(xs, k))),
+    count: @(len(vs) === k),
+    fits: @(k <= len(xs)),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+    accepts: @(forall |i: Nat| i < len(vs) ==> takes<T, U>(get(vs, i))),
+) -> @(forall |i: Nat| i < len(xs) ==> slot_takes<T, U>(get(xs, i))) {
+    |i: Nat| |b: @(i < len(xs))| {
+        if decide!(i < k) {
+            let bound: @(i < len(vs)) = _;
+            let at = selected<T>(xs, k, vs, i, bound, b, count, fits, live, view);
+            let ok = heap::slot_takes_init<T, U>(get(vs, i) # (bound), accepts(i)(bound));
+            logical::subst(logical::sym(at), |s: Snap<Slot<T>>| slot_takes<T, U>(s), ok)
+        } else {
+            let at = spare_slot(xs, k, snap!(Slot::Uninit), i, spare, _, b);
+            logical::subst(
+                logical::sym(at),
+                |s: Snap<Slot<T>>| slot_takes<T, U>(s),
+                heap::slot_takes_empty<T, U>(),
+            )
+        }
+    }
+}
+
+// Project the old slot's contents before transporting the relation.
+logic fn matching_cell<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    s: Snap<Slot<T>>,
+    r: Snap<Slot<U>>,
+    x: Snap<T>,
+    at: @(s === Slot::Init(x)),
+    same: @(slot_same<T, U>(s, r)),
+) -> @(
+    matches!(r, Slot::Init(_))
+        && (forall |y: Snap<U>| r === Slot::Init(y) ==> same_parts<T, U>(x, y))
+) {
+    heap::slot_same_init<T, U>(
+        x,
+        r,
+        logical::subst(at, |t: Snap<Slot<T>>| slot_same<T, U>(t, r), same),
+    )
+}
+
+logic fn cast_occupied<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Snap<Slot<U>>>,
+    vs: List<Snap<T>>,
+    k: Nat,
+    view: @(vs === values(logical::take(xs, k))),
+    count: @(len(vs) === k),
+    fits: @(k <= len(xs)),
+    live: @(all_init(logical::take(xs, k))),
+    spare: @(every_is(skip(xs, k), snap!(Slot::Uninit))),
+    width: @(len(ys) === len(xs)),
+    each: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))),
+) -> @(occupied<U>(ys, k)) {
+    let marks: @(unfold!(occupied<U>(ys, k))) =
+        |i: Nat| |b: @(i < len(ys))| {
+            let bx: @(i < len(xs)) = _;
+            let s = get(xs, i) # (bx);
+            let r = get(ys, i) # (b);
+            let same: @(slot_same<T, U>(s, r)) = each(i)(b);
+            let full: @(i < k ==> matches!(r, Slot::Init(_))) =
+                |_bound| {
+                    let bound: @(i < len(vs)) = _;
+                    let at = selected<T>(xs, k, vs, i, bound, bx, count, fits, live, view);
+                    let result = matching_cell<T, U>(s, r, get(vs, i) # (bound), at, same);
+                    _
+                };
+            let empty: @(k <= i ==> r === Slot::Uninit) =
+                |bound| {
+                    let at = spare_slot(xs, k, snap!(Slot::Uninit), i, spare, bound, bx);
+                    heap::slot_same_empty<T, U>(
+                        r,
+                        logical::subst(at, |t: Snap<Slot<T>>| slot_same<T, U>(t, r), same),
+                    )
+                };
+            let known: @(unfold!(occupancy<U>(r, i, k))) = _;
+            let eq: @(occupancy<U>(r, i, k) === unfold!(occupancy<U>(r, i, k))) = _;
+            let out: @(occupancy<U>(r, i, k)) = prove!(_) by |g: Goal| g.substitute().check();
+            out
+        };
+    let eq: @(occupied<U>(ys, k) === unfold!(occupied<U>(ys, k))) = _;
+    folded(eq, marks)
+}
+
+logic fn cast_values<T: ?Discard + ?Send, U: ?Discard + ?Send>(
+    xs: List<Snap<Slot<T>>>,
+    ys: List<Snap<Slot<U>>>,
+    vs: List<Snap<T>>,
+    ws: List<Snap<U>>,
+    k: Nat,
+    before: @(vs === values(logical::take(xs, k))),
+    after: @(ws === values(logical::take(ys, k))),
+    count: @(len(vs) === k),
+    size: @(len(ws) === k),
+    fits: @(k <= len(xs)),
+    live: @(all_init(logical::take(xs, k))),
+    now: @(all_init(logical::take(ys, k))),
+    width: @(len(ys) === len(xs)),
+    each: @(forall |i: Nat| i < len(ys) ==> slot_same<T, U>(get(xs, i), get(ys, i))),
+) -> @(forall |i: Nat| i < len(ws) ==> same_parts<T, U>(get(vs, i), get(ws, i))) {
+    |i: Nat| |b: @(i < len(ws))| {
+        let old: @(i < len(vs)) = _;
+        let x = get(vs, i) # (old);
+        let y = get(ws, i) # (b);
+        let bx: @(i < len(xs)) = _;
+        let by1: @(i < len(ys)) = _;
+        let at = selected<T>(xs, k, vs, i, old, bx, count, fits, live, before);
+        let out = selected<U>(ys, k, ws, i, b, by1, size, _, now, after);
+        let r = get(ys, i) # (by1);
+        let known = matching_cell<T, U>(get(xs, i) # (bx), r, x, at, each(i)(by1));
+        let law: @(forall |v: Snap<U>| r === Slot::Init(v) ==> same_parts<T, U>(x, v)) = _;
+        law(y)(out)
+    }
+}
+
+logic fn listed<T: ?Discard + ?Send, a: Loc, n: Nat, k: Nat>(
+    r: Snap<LiveRun<T, a, n, k>>,
+    xs: List<Snap<Slot<T>>>,
+    eq: @(LiveRun::slots(r) === xs),
+) -> @(LiveRun::elems(r) === values(logical::take(xs, k))) {
+    let contents: @(LiveRun::elems(r) === values(logical::take(LiveRun::slots(r), k))) = _;
+    let same = logical::congr(eq, |s: List<Snap<Slot<T>>>| values(logical::take(s, k)));
+    logical::trans(contents, same)
+}
+
+logic fn portion<U: ?Send + TryFromBytes>(
+    n: Nat,
+    limit: @(n <= USIZE_MAX),
+    positive: @(0 < layout_size<U>()),
+    cut: @(n % layout_size<U>() === 0),
+) -> @(fits<[U]>(n)) {
+    let parts: @(n === n / layout_size<U>() * layout_size<U>() + n % layout_size<U>()) = _;
+    let lower = foundation::logical::mul_le(1, layout_size<U>(), n / layout_size<U>(), _);
+    let same = foundation::logical::mul_comm(layout_size<U>(), n / layout_size<U>());
+    _
+}
+
+logic fn cut_size(used: Nat, dest: Nat, size: Nat, width: @(dest === size)) -> @(
+    used / dest === used / size
+) {
+    logical::congr(width, |n: Nat| used / n)
+}
+
+logic fn product_size(
+    count: Nat,
+    width: Nat,
+    c: Nat,
+    size: Nat,
+    amount: @(c === count),
+    measured: @(width === size),
+) -> @(count * width === c * size) {
+    logical::trans(
+        logical::congr(measured, |n: Nat| count * n),
+        logical::congr(logical::sym(amount), |n: Nat| n * size),
+    )
+}
+
+logic fn usable_area(
+    c: Nat,
+    width: Nat,
+    n: Nat,
+    size: Nat,
+    cap: Nat,
+    live: Nat,
+    sized: @(n === c * size),
+    width_is: @(width === size),
+    capped: @(c === cap),
+    bound: @(n <= USIZE_MAX),
+    room: @(live <= cap),
+) -> @(cap * width <= USIZE_MAX && live * width <= USIZE_MAX) {
+    let below = logical::mul_le(live, cap, width, room);
+    let eq: @(cap * width === n) = prove!(_) by search;
+    _
+}
+
+logic fn recast_fit(
+    l: Nat,
+    c: Nat,
+    p: Nat,
+    q: Nat,
+    len: Nat,
+    cap: Nat,
+    size: @(c * p <= USIZE_MAX),
+    room: @(l <= c),
+    positive: @(0 < q),
+    real: @(len === l * p),
+    space: @(cap === c * p),
+    full: @(len % q === 0),
+    all: @(cap % q === 0),
+) -> @(
+    len <= cap && len <= USIZE_MAX && len / q <= cap / q && l * p === (len / q) * q
+        && c * p === (cap / q) * q
+) {
+    let lower = logical::mul_le(l, c, p, room);
+    let first: @(len === (len / q) * q + len % q) = _;
+    let second: @(cap === (cap / q) * q + cap % q) = _;
+    if decide!(cap / q < len / q) {
+        let less = logical::mul_le(cap / q + 1, len / q, q, _);
+        let next = logical::succ_mul(cap / q, q);
+        unreachable(_)
+    } else {
+        _
+    }
+}
+
+impl<T: ?Send + IntoBytes, A: ?Discard + ?Send + Allocator> Vec<T, A> {
+    fn recast<U: ?Send + TryFromBytes>(self) -> (r: Result<Vec<U, A>, Self>)
+        needs(
+            @(0 < layout_size<T>() && 0 < layout_size<U>()),
+            @(layout_align<T>() === layout_align<U>()),
+            divisible: @(len(sequence<T>(Self::elems(snap!(self)))) % layout_size<U>() === 0),
+            accepts: @(
+                fits<[U]>(len(sequence<T>(Self::elems(snap!(self)))))
+                    ==> <[U] as TryFromBytes>::valid(sequence<T>(Self::elems(snap!(self))))
+            ),
+        )
+        gives(
+            @(
+                match snap!(r) {
+                    Ok(v) => reads_sequence<U>(
+                        sequence<T>(Self::elems(snap!(self))),
+                        Vec::elems(v),
+                    ),
+                    Err(original) => original === snap!(self),
+                }
+            ),
+        )
+    {
+        let vs = Self::elems(snap!(self));
+        let bs = sequence<T>(vs);
+        let bytes = foundation::mem::sequence_size<T>(vs);
+        let count = self.elems_len();
+        let source = size_of<T>();
+        let dest = size_of<U>();
+        let area =
+            usable_area(
+                self.c,
+                source,
+                self.n,
+                layout_size<T>(),
+                self.cap,
+                self.len,
+                self.sized,
+                _,
+                self.capped,
+                self.bounded,
+                self.fits,
+            );
+        let old_cap = self.cap;
+        let old_len = self.len;
+        let cap_bytes = old_cap * source;
+        if cap_bytes % dest != 0 {
+            return Err(self);
+        }
+        let used_bytes = old_len * source;
+        let new_cap = cap_bytes / dest;
+        let new_len = used_bytes / dest;
+        // A `Vec` with a `drop` can't be taken apart here (`values.open.owned`).
+        let raw = self.into_raw(A::id(), _);
+        let held: @(vs === Parts::elems(snap!(raw))) = _;
+        let shown = raw.elems_len();
+        let whole_size: @(len(vs) === snap!(raw).l) =
+            logical::trans(logical::congr(held, |x: List<Snap<T>>| len(x)), shown);
+        let from: @(Parts::is_from(snap!(raw), A::id())) = _;
+        let from = carried(Parts::from_is(snap!(raw), A::id()), from);
+        let Parts {
+            ptr,
+            a,
+            at,
+            len: _used,
+            cap: _cap,
+            fits: room,
+            l,
+            counted,
+            c,
+            capped,
+            spare: _spare,
+            split,
+            run,
+            n: block,
+            sized,
+            bounded,
+            rest,
+            carved,
+            aligned,
+            ticket,
+            level,
+        } = raw;
+        let initial = snap!(run);
+        let first: @(vs === LiveRun::elems(initial)) = _;
+        let old = unpack_run(run);
+        let xs = Grants::slots(snap!(old));
+        let amount: @(len(xs) === c) = old.counted();
+        let size: @(len(vs) === l) = _;
+        let old_slots: @(xs === LiveRun::slots(initial)) = _;
+        let before = logical::trans(first, listed(initial, xs, logical::sym(old_slots)));
+        let full = heap::prefix_filled<T>(xs, l, _, _, _, _);
+        let values = heap::values<T>(xs, l, full);
+        let list = heap::values_are<T>(xs, l, full);
+        let same = logical::trans(list, logical::sym(before));
+        let written =
+            logical::trans(
+                foundation::mem::sequence_bytes<T>(values),
+                logical::congr(same, |elements: List<Snap<T>>| sequence<T>(elements)),
+            );
+        let source_width: @(source === layout_size<T>()) = _;
+        let dest_width: @(dest === layout_size<U>()) = _;
+        let same_len: @(l === old_len) = _;
+        let same_cap: @(c === old_cap) = _;
+        let live: @(used_bytes === l * layout_size<T>()) =
+            product_size(old_len, source, l, layout_size<T>(), same_len, source_width);
+        let total: @(cap_bytes === c * layout_size<T>()) =
+            product_size(old_cap, source, c, layout_size<T>(), same_cap, source_width);
+        let fits_block: @(c * layout_size<T>() <= USIZE_MAX) = _;
+        let exact = logical::congr(size, |n: Nat| n * layout_size<T>());
+        let input: @(len(bs) === used_bytes) =
+            logical::trans(bytes, logical::trans(exact, logical::sym(live)));
+        let cut: @(used_bytes % layout_size<U>() === 0) =
+            logical::subst(input, |a: Nat| a % layout_size<U>() === 0, divisible);
+        let whole: @(cap_bytes % layout_size<U>() === 0) =
+            logical::subst(dest_width, |a: Nat| cap_bytes % a === 0, _);
+        let bounds =
+            recast_fit(
+                l,
+                c,
+                layout_size<T>(),
+                layout_size<U>(),
+                used_bytes,
+                cap_bytes,
+                fits_block,
+                _,
+                _,
+                live,
+                total,
+                cut,
+                whole,
+            );
+        let m: Nat = logical::to_nat(new_cap);
+        let j: Nat = logical::to_nat(new_len);
+        let cap_cut: @(m === cap_bytes / layout_size<U>()) =
+            cut_size(cap_bytes, dest, layout_size<U>(), dest_width);
+        let live_cut: @(j === used_bytes / layout_size<U>()) =
+            cut_size(used_bytes, dest, layout_size<U>(), dest_width);
+        let recut =
+            logical::subst(
+                logical::sym(cap_cut),
+                |k: Nat| c * layout_size<T>() === k * layout_size<U>(),
+                _,
+            );
+        let prefix =
+            logical::subst(
+                logical::sym(live_cut),
+                |k: Nat| l * layout_size<T>() === k * layout_size<U>(),
+                _,
+            );
+        let fit = portion<U>(len(bs), _, _, divisible);
+        let valid = accepts(fit);
+        let good =
+            logical::subst(
+                logical::sym(written),
+                |b: List<Snap<u8>>| <[U] as TryFromBytes>::valid(b),
+                valid,
+            );
+        let (q, cells, next) = heap::recast<T, U, a, block, c>(ptr, old, rest, l, m, j)
+            # (at, carved, _, recut, prefix, _, full, good);
+        let ys = Grants::slots(snap!(cells));
+        let filled: @(heap::filled_prefix(ys, j)) = _;
+        let facts = heap::prefix_facts(ys, j, filled);
+        let result = heap::values<U>(ys, j, filled);
+        let after = heap::values_are<U>(ys, j, filled);
+        let read: @(<[U] as TryFromBytes>::reads(<[T] as IntoBytes>::bytes(values), result)) = _;
+        let relation =
+            foundation::mem::sequence_read<U>(<[T] as IntoBytes>::bytes(values), result, read);
+        let kept =
+            logical::subst(
+                written,
+                |b: List<Snap<u8>>| reads_sequence<U>(b, snapshots(result)),
+                relation,
+            );
+        let agreed: @(reads_sequence<U>(bs, snapshots(result))) = _;
+        let converted = pack_run(cells, j, _, _);
+        let target = snap!(converted);
+        let new_slots: @(LiveRun::slots(target) === ys) = _;
+        let equal = logical::trans(after, logical::sym(listed(target, ys, new_slots)));
+        let spare: Nat = logical::to_nat(m - j);
+        let v: Vec<U, A> = Vec {
+            ptr: q,
+            a,
+            at: _,
+            len: new_len,
+            cap: new_cap,
+            fits: _,
+            l: j,
+            counted: _,
+            c: m,
+            capped: _,
+            spare,
+            split: _,
+            run: converted,
+            n: block,
+            sized: _,
+            bounded,
+            rest: next,
+            carved: _,
+            aligned: _,
+            ticket,
+            from: _,
+        };
+        let last: @(Vec::elems(snap!(v)) === LiveRun::elems(target)) = _;
+        let done = logical::trans(equal, logical::sym(last));
+        let connection: @(snapshots(result) === Vec::elems(snap!(v))) = _;
+        let output: @(reads_sequence<U>(bs, Vec::elems(snap!(v)))) =
+            logical::subst(connection, |items: List<Snap<U>>| reads_sequence<U>(bs, items), agreed);
+        Ok(v)
     }
 }

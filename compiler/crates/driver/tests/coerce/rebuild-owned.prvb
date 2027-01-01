@@ -1,0 +1,49 @@
+use foundation::mem::reinterpret;
+use foundation::mem::Coerce;
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+#[derive(!Discard)]
+#[repr(C)]
+struct Local<T: ?Discard> {
+    p: T,
+    n: u32,
+}
+
+#[derive(!Discard)]
+#[repr(C)]
+struct Wire<T: ?Discard> {
+    p: T,
+    n: u32,
+}
+
+fn send<T: ?Discard>(x: Local<T>) -> (y: Wire<T>)
+    gives(@(snap!(x).p === snap!(y).p), @(snap!(x).n === snap!(y).n))
+{
+    x.coerce()
+}
+
+#[derive(!Discard)]
+#[repr(C)]
+struct With<T: ?Discard> {
+    p: T,
+    n: u32,
+    h: Nat,
+}
+
+fn forget<T: ?Discard>(x: With<T>) -> (y: Wire<T>) gives(@(snap!(x).p === snap!(y).p)) {
+    let y: Snap<Wire<T>> = Wire { p: snap!(x).p, n: snap!(x).n };
+    reinterpret<With<T>, Wire<T>>(x, y)
+}
+
+fn main() -> u32 needs(Heap, Abort) {
+    let b: Box<u32, Malloc> = Box::new(42u32).or_abort();
+    let Wire { p, n: _n } = send(Local { p: b, n: 9 });
+    let Wire { p: q, n: m } = forget(With { p, n: 7, h: 123 });
+    let v = q.into_inner();
+    if m != 7 {
+        return 1;
+    }
+    v
+}

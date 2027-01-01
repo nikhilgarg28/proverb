@@ -11,7 +11,7 @@ fn stash<k: Lifetime>(seen: u32) -> Stash<k> needs(a: Alive<k>) { Stash { seen, 
 fn unstash<k: Lifetime>(s: Stash<k>) -> u32 gives(Alive<k>) { let Stash { seen, a } = s; seen # (a) }
 
 fn ok(n: &u32) -> u32 {
-    using<k> n.lend() as r {
+    using<k> *n.lend() as r {
         let s = stash<k>(r.get());
         unstash<k>(s)
     }

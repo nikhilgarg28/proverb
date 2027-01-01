@@ -47,7 +47,7 @@ impl<R: ?Discard + Charter> Reader<R> {
     #[attr(Erase)] pub fn inspect<key: Asset<R>, e: R>(held: &Share<R, key, e>)
         -> @(R::valid(R::empty())) needs(@(e === R::empty()))
     {
-        Share::validate(&held)
+        Share::validate(held)
     }
 }
 

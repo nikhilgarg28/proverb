@@ -3,7 +3,7 @@
 //~ rfc: 0007
 
 fn settle<T>(again: bool, x: &T) -> u32 {
-    if again { settle(false, &x) } else { 0 }
+    if again { settle(false, x) } else { 0 }
 }
 
 fn main() -> u32 {

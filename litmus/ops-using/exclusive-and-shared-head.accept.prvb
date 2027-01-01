@@ -5,8 +5,8 @@
 use std::lifetime::LendMut;
 
 fn copy(to: &mut u32, from: &u32) {
-    using (to.lend_mut(), from.lend()) as (mut a, b) {
-        a.deref_mut() = b.get();
+    using (*to.lend_mut(), *from.lend()) as (mut a, b) {
+        *a.deref_mut() = b.get();
     }
 }
 

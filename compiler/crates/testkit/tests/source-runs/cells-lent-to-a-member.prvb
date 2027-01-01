@@ -40,7 +40,7 @@ trait Visit {
 
     fn twice<T: Tick>(&self, t: &T) -> u32 {
         t.tick();
-        bump(&t)
+        bump(t)
     }
 }
 
@@ -48,20 +48,20 @@ struct Plain {}
 
 impl Visit for Plain {
     fn go<T: Tick>(&self, t: &T) -> u32 {
-        bump(&t)
+        bump(t)
     }
 }
 
 fn through<X: Visit>(v: &X, a: &Atomic<u32>, b: &Atomic<u32>) -> u32 {
-    X::go(&v, (&a, &b))
+    X::go(v, (&*a, &*b))
 }
 
 fn through_default<X: Visit>(v: &X, a: &Atomic<u32>, b: &Atomic<u32>) -> u32 {
-    X::twice(&v, (&a, &b))
+    X::twice(v, (&*a, &*b))
 }
 
 fn through_whole<X: Visit>(v: &X, t: &(Atomic<u32>, Atomic<u32>)) -> u32 {
-    X::go(&v, &t)
+    X::go(v, t)
 }
 
 trait Look<T: ?Send> {
@@ -70,7 +70,7 @@ trait Look<T: ?Send> {
 
 impl Look<(Atomic<u32>, Atomic<u32>)> for Plain {
     fn look(&self, t: &(Atomic<u32>, Atomic<u32>)) -> u32 {
-        bump(&t)
+        bump(t)
     }
 }
 
@@ -79,7 +79,7 @@ fn through_trait<X: Look<(Atomic<u32>, Atomic<u32>)>>(
     a: &Atomic<u32>,
     b: &Atomic<u32>,
 ) -> u32 {
-    X::look(&v, (&a, &b))
+    X::look(v, (&*a, &*b))
 }
 
 fn main() -> u32 {

@@ -2,5 +2,5 @@
 //~ spec: gen.std.equality
 //~ rfc: 0005
 
-fn array(a: &[u32; 2], b: &[u32; 2]) -> bool { a == b }
-fn slice(a: &[u32], b: &[u32]) -> bool { a == b }
+fn array(a: &[u32; 2], b: &[u32; 2]) -> bool { *a == *b }
+fn slice(a: &[u32], b: &[u32]) -> bool { *a == *b }

@@ -47,14 +47,14 @@ trait InspectAt<key: Asset<Piece>> {
 
     #[attr(Erase)] fn relay<e: Piece>(share: &Share<Piece, key, e>)
         -> @(Piece::valid(Piece::empty())) needs(@(e === Piece::empty())) {
-        <Self as InspectAt<key>>::observe(&share)
+        <Self as InspectAt<key>>::observe(share)
     }
 }
 
 impl<asset: Asset<Piece>> InspectAt<asset> for bool {
     #[attr(Erase)] fn observe<e: Piece>(share: &Share<Piece, asset, e>)
         -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
-        let found = Share::validate(&share);
+        let found = Share::validate(share);
         prove!(_) by |g: Goal| g.search(names!())
     }
 }
@@ -62,7 +62,7 @@ impl<asset: Asset<Piece>> InspectAt<asset> for bool {
 impl<asset: Asset<Piece>> InspectAt<asset> for u32 {
     #[attr(Erase)] fn observe<e: Piece>(share: &Share<Piece, asset, e>)
         -> @(Piece::valid(Piece::empty())) needs(h: @(e === Piece::empty())) {
-        let found = Share::validate(&share);
+        let found = Share::validate(share);
         prove!(_) by |g: Goal| g.search(names!())
     }
 }

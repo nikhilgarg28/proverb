@@ -1,0 +1,22 @@
+//~ question: Is the result of `try_view` used after the function that made it returns?
+//~ spec: transmute.view.try, life.rules
+//~ rfc: 0111
+
+use std::lifetime::{Alive, Lifetime, Ref};
+
+fn header<k: Lifetime>(b: Ref<k, [u8]>) -> Option<Ref<k, u32>>
+    needs(&Alive<k>)
+{
+    b.try_view<u32>()
+}
+
+fn read<k: Lifetime>(b: Ref<k, [u8]>) -> u32
+    needs(&Alive<k>)
+{
+    match header(b) {
+        Some(n) => n.get(),
+        None => 0,
+    }
+}
+
+fn main() {}

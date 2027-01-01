@@ -248,13 +248,37 @@ jobs:
       - name: The model's tests
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: python3 run-tests.py --skip test-core-spec-kernel
+      - name: Compare layouts on four targets with Lean and Clang
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build Proverb.CoreSpec.Layout)
+          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
+          cd compiler
+          PROVERB_LAYOUT_ORACLES=1 cargo test -p proverb-codegen --test layout_abi
+      - name: Compare byte readers with the Lean model
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          (cd lean && lake build Proverb.Machine.ByteScalars)
+          export LEAN_PATH="$PWD/lean/.lake/build/lib/lean"
+          cd compiler
+          PROVERB_BYTE_ORACLE=1 cargo test -p proverb-driver --test byte_readers
+      - name: Check big-endian numbers and records on s390x
+        working-directory: ${{ steps.validation.outputs.root }}/compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user gcc-s390x-linux-gnu libc6-dev-s390x-cross
+          cargo test -p proverb-driver --test byte_order -- --ignored
       - name: Exported programs are up to date
         working-directory: ${{ steps.validation.outputs.root }}/lean
         run: |
           lake build export
           rm -rf ../litmus-chapter13
           ./.lake/build/bin/export chapter13 ../litmus-chapter13
-          test -z "$(git status --porcelain -- ../litmus-chapter13)"
+          changes=$(git status --porcelain -- ../litmus-chapter13)
+          if [[ -n "$changes" ]]; then
+            printf '%s\n' "$changes"
+            exit 1
+          fi
       # The other jobs' programs too, so that they start from this cache.
       - name: Build the rest of the model for the cache
         if: github.ref == 'refs/heads/main' && steps.validation.outputs.lean-hit != 'true'
@@ -297,6 +321,7 @@ jobs:
           if [ -f lean/shared-agreement.py ]; then
             cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
             python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
+            python3 lean/owned-runs.py --ci
             for suite in eighth construction places; do
               python3 lean/shared-verdict.py --fixtures --only "/$suite/" --expect "lean/Reference/finish/$suite/verdicts.tsv"
             done
@@ -317,6 +342,14 @@ jobs:
           (cd lean && lake build export core-run)
           cd compiler
           cargo xtask diff-run --fuzz 200
+      - name: Nested views against both interpreters, with GCC and Clang sanitizers
+        working-directory: ${{ steps.validation.outputs.root }}
+        run: |
+          out=$(mktemp -d)
+          (cd lean && .lake/build/bin/export views 0 64 "$out")
+          cd compiler
+          CC=gcc cargo xtask diff-run --corpus "$out"
+          CC=clang cargo xtask diff-run --corpus "$out"
 
   model-types:
     needs: scope

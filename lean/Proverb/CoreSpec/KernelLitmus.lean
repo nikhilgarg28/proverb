@@ -2496,10 +2496,252 @@ def keepCases : List TraitCase := [
   { name := "a variable defined as a value of another type", sig := keepSig,
     body := keepBody (some (c "Nat.zero")) (.copy (loc "b")), expect := "core.check.join" }] ++ partCases
 
+/-- Breaks may leave a common partial shape. The checker must infer it
+from the actual breaks and keep the missing field unavailable. -/
+def partialBreakCases : List TraitCase :=
+  let o := loc "o"
+  let first := Place.field o "0"
+  let stop : S := .break "l" []
+  let spend := fun (k : S) => Stmt.assign (loc "r")
+    (.call { callee := .fn "sink" } [.val (.move first)] [] [] []) k
+  let split := fun (other : S) => Stmt.case (.copy (loc "c")) "h"
+    [("true", none, spend stop), ("false", none, other)]
+  let sibling : S := .ret (.copy (.field o "1")) []
+  let test := fun (name : String) (body rest : S) (expect : String)
+      (listed : List (Listed KTm)) => ({
+    name := "partial break " ++ name
+    fns := [("pair_get", pairGetSig), ("sink", sinkSig)]
+    bodies := [("pair_get", pairGetBody)]
+    sig := spendSig (.tuple [opt, .bool])
+    body := .var "r" .bool (.loop "l" [] [] [] listed [] (.unpack o body) rest)
+    expect } : TraitCase)
+  [test "keeps a sibling" (spend stop) sibling "ok" [],
+   -- Source labels are still proposed (RFC 0097). Exercise an outer
+   -- break directly in Core, both from the inner loop and after it.
+   test "targets the outer loop"
+     (.loop "inner" [] [] [] [] []
+       (.case (.copy (loc "c")) "h"
+         [("true", none, spend stop), ("false", none, .break "inner" [])])
+       (spend stop)) sibling "ok" [],
+   test "has the same shape on both paths" (split (spend stop)) sibling "ok" [],
+   test "lists a missing field" (spend stop) sibling "core.check.join"
+     [{place := "o", fields := ["0"], var := "claimed"}],
+   test "disagrees without a drop" (split (.assign (loc "r") (.use (.const (.bool true))) stop))
+     sibling "core.check.join" [],
+   { name := "partial break leaves a linear field on one path"
+     structs := [{name := "Ticket", fields := [("id", u8)], linear := true}]
+     fns := [("pair_get", pairGetSig), ("sink", sinkSig (.named "Ticket" [] [] []))]
+     bodies := [("pair_get", pairGetBody)]
+     sig := spendSig (.tuple [.named "Ticket" [] [] [], .bool])
+     body := .var "r" .bool (.loop "l" [] [] [] [] []
+       (.unpack o (split (.assign (loc "r") (.use (.const (.bool true))) stop))) sibling)
+     expect := "core.check.join" },
+   test "uses a missing field after exit" (spend stop)
+     (.var "z" .bool (.assign (loc "z")
+       (.call {callee := .fn "sink"} [.val (.move first)] [] [] []) sibling)) "core.check.move" []]
+
+/-- Each merge loses a different component of o. The survivor o.2
+is overwritten and gets a new snapshot even if the previous label has gone out of scope. -/
+def repeatedShapeCases : List TraitCase :=
+  let o := loc "o"
+  let last := Place.field o "2"
+  let ret : S := .ret (.copy last) []
+  let spend (field label : String) : S :=
+    .var "r" .bool (.assign (loc "r")
+      (.call {callee := .fn "sink"} [.val (.move (.field o field))] [] [] [])
+      (.endE "r" (.clear last (.assign last (.use (.const (.bool true))) (.jump label [])))))
+  let second (k : S) : S := .join "again" [] [] k (spend "1" "again")
+  let first (k : S) : S := .join "first" [] [] k (spend "0" "first")
+  let claim (name : String) : S :=
+    .var "v" .bool (.join "claim" [{place := "v", var := "snapshot", value := some (v name)}] []
+      (.ret (.copy (loc "v")) []) (.assign (loc "v") (.use (.copy last)) (.jump "claim" [])))
+  let test (name : String) (body : S) (expect := "ok") : TraitCase :=
+    { name := "repeated shape " ++ name
+      fns := [("pair_get", pairGetSig), ("sink", sinkSig)]
+      bodies := [("pair_get", pairGetBody)]
+      sig := spendSig (.tuple [opt, opt, .bool])
+      body := .unpack o body
+      expect }
+  [test "in sequence" (first (second ret)),
+   test "in a nested join" (first (.join "outer" [] [] ret (second (.jump "outer" [])))),
+   test "in a loop body" (.loop "l" [] [] [] [] [] (first (second ret)) (first (second ret))),
+   test "uses the new snapshot" (first (second (claim "o.2'"))),
+   test "uses the previous snapshot" (first (second (claim "o.2"))) "core.check.join"]
+
+/-- A listed field can change while its sibling stays moved. Exercise
+both ways of arriving at the same state (`core.check.join`). -/
+def openFieldCases : List TraitCase :=
+  let p := loc "p"
+  let b := loc "b"
+  let no : Operand KTm KTy := .const (.bool false)
+  let set (q : Place KTm KTy) (k : S) : S := .assign q (.use (.copy b)) k
+  let change (q : Place KTm KTy) (k : S) : S := .clear q (.assign q (.use no) k)
+  let claim (q : Place KTm KTy) : S := .ret (.copy q) [.term (refl boolTy (v "b"))]
+  let branch (yes no : S) : S := .case (.copy (loc "c")) "h" [("true", none, yes), ("false", none, no)]
+  [false, true].flatMap fun loopHead =>
+    let prefixName := if loopHead then "open field loop " else "open field join "
+    let arrive (fields : List String) (step : S → S) (after : S) : S :=
+      let listed : List (Listed KTm) := [{place := "p", fields, var := "pv"}]
+      if loopHead then
+        .loop "l" listed [] [] [] [] (branch (step (.continue "l" [])) after) (claim b)
+      else .join "j" listed [] after (branch (step (.jump "j" [])) (.jump "j" []))
+    let x := Place.field p "0"
+    let y := Place.field p "1"
+    let z := Place.field p "2"
+    let test (name : String) (step : S → S) (after : S) (expect := "ok") : TraitCase :=
+      { name := prefixName ++ name, sig := keepSig, expect
+        body := .var "p" (.tuple [.bool, .bool, .bool]) (.unpack p
+          (set y (set z (arrive ["1"] step after)))) }
+    let inner := Place.field x "1"
+    let ticket : Ty := .named "Ticket" [] [] []
+    let idField := Place.field p "id"
+    let reopen (k : S) : S := .pack p [] (.destruct p k)
+    [test "refill" (change y) (claim b),
+     { name := prefixName ++ "nested refill", sig := keepSig, expect := "ok"
+       body := .var "p" (.tuple [.tuple [.bool, .bool], .bool]) (.unpack p
+         (.unpack x (set inner (set y (arrive ["0", "1"] (change inner) (claim y)))))) },
+     test "sibling fact" (change y) (claim z),
+     test "changed sibling" (change z) (claim b) "core.check.join",
+     test "listed leaf gone" (.clear y ·) (claim b) "core.check.join",
+     test "different missing fields" (fun k => set x (.clear z k)) (claim b) "core.check.join",
+     test "old fact" (change y) (claim y) "core.check.join",
+     { name := prefixName ++ "listed leaf initially missing", sig := keepSig, expect := "core.check.join"
+       body := .var "p" (.tuple [.bool, .bool]) (.unpack p (set x
+         (arrive ["1"] (set y) (claim b)))) },
+     { name := prefixName ++ "different obligation", sig := keepSig, expect := "core.check.join"
+       structs := [{name := "Ticket", fields := [("id", .bool)], linear := true}]
+       body := .var "p" ticket (.unpack p (set idField (.pack p [] (.unpack p
+         (arrive ["id"] reopen (reopen (.clear idField (claim b)))))))) }]
+
+/-- Both arms consume the permission. Refill it at the resulting
+sibling and pack, so a bare declaration with a free n cannot work. -/
+def refillPermission : TraitCase :=
+  let key (n : KTm) : Ty := .named "Permit" [] [n] []
+  let record : Ty := .named "Record" [] [] []
+  let p := Place.field (loc "r") "p"
+  let arm : S := .clear p (.jump "j" [])
+  let body : S := .assign p (.struct (key (.field (v "r") "n")) [("_seal", .const .unit)] [])
+    (.pack (loc "r") [] (.ret (.move (loc "r")) []))
+  { name := "partial type refill permission", expect := "ok"
+    structs := [{name := "Permit", indices := [("k", .ty boolTy)], plain := true,
+                 phantom := true, sealed := some "perm", fields := [("_seal", .tuple [])]},
+                {name := "Record", plain := true, fields := [("n", .bool), ("p", key (v "n"))]}]
+    sig := {params := [("c", .val, .bool), ("r", .val, record)], module := some "perm", ret := .owned record}
+    body := .unpack (loc "r") (.join "j" [] [] body
+      (.case (.copy (loc "c")) "h" [("true", none, arm), ("false", none, arm)])) }
+
+/-- On the true arm, h proves m = true. On the false arm the field
+holds true and its proof is reflexivity. Neither the field nor its
+proof may be identified with the true arm's at the join. -/
+def partialTypeCases (rev : Bool) : List TraitCase :=
+  let fixed := c (if rev then "Bool.false" else "Bool.true")
+  let T : Ty := .named "Record" [] [] []
+  let field (x : String) := Place.field (loc "r") x
+  let prop (t : KTm) := eq boolTy t fixed
+  let family (data : Bool) (t : KTm) := if data then KTm.pi (prop t) boolTy else prop t
+  let done : S := .ret (.const (.bool true)) []
+  let useAt (t : KTm) : S :=
+    .join "sink" [] [("arg", .ty (prop t))] done (.jump "sink" [.term (v "r.p")])
+  let test (name : String) (index : String) (data : Bool) (body : S) (expect : String) : TraitCase :=
+    { name := "partial type " ++ name, expect
+      structs := [{name := "Record", plain := true, proofs := if data then [] else ["p"]
+                   fields := [("a", .bool), ("n", .bool),
+                     ("p", .logical (.ty (family data (v index))) .plain)]}]
+      sig := {params := [("m", .val, .bool)], ret := .owned .bool}
+      body := .var "r" T (.unpack (loc "r") body) }
+  let branch (rev : Bool) (yes no : S) : S :=
+    .case (.copy (loc "m")) "h"
+      [("true", none, if rev then no else yes), ("false", none, if rev then yes else no)]
+  let jump : S := .jump "j" []
+  let init (index : String) (data useM : Bool) (rest : S) : S :=
+    let t := if useM then v "m" else fixed
+    let value (x : String) : Operand KTm KTy :=
+      if useM && index == x then .copy (loc "m") else .const (.bool (!rev))
+    let p := if data then KTm.lam (prop t) fixed
+             else if useM then v "h" else refl boolTy t
+    .assign (field "a") (.use (value "a")) <|
+    .assign (field "n") (.use (value "n")) <|
+    .assign (field "p") (.term p) <| .clear (field "a") rest
+  let split (index : String) (data rev : Bool) (body : S) :=
+    .join "j" [] [] body (branch rev (init index data true jump) (init index data false jump))
+  let stale := .clear (field "n") (.assign (field "n") (.use (.const (.bool false))) jump)
+  let readP : S := .bind "value" (field "p") done
+  let stop : S := .break "l" []
+  let loopClaim (body : S) : S := .loop "l" [] [] [] [] [] body (useAt (v "m"))
+  let two := loopClaim (branch rev (init "n" false true stop) (init "n" false false stop))
+  let single := loopClaim (branch false (init "n" false true stop) done)
+  -- The listed variable d.n computes to the fixed Boolean. Reuse
+  -- exactly d.p on both paths, once at d.n and once at the literal.
+  -- The type at the fresh r.n forces a fresh proof binder r.p.
+  let proof := refl boolTy fixed
+  let setP (k : S) : S := .assign (field "p") (.term (v "d.p")) k
+  let leave : S := .clear (field "a") jump
+  let rewriteN : S := .clear (field "p") (.clear (field "n")
+    (.assign (field "n") (.use (.const (.bool (!rev)))) (setP leave)))
+  let dependent : S := .var "base" .bool
+    (.join "baseJoin" [{place := "base", var := "d.n", value := some fixed}] []
+      (.letE "d.p" (.ty (prop (v "d.n"))) proof
+        (.assign (field "a") (.use (.const (.bool true)))
+          (.assign (field "n") (.use (.copy (loc "base")))
+            (setP (.join "j" [] [] (useAt (v "r.n")) (branch rev leave rewriteN))))))
+      (.assign (loc "base") (.use (.const (.bool (!rev)))) (.jump "baseJoin" [])))
+  if rev then [test "retained proof reversed" "n" false dependent "ok",
+               test "break claim reversed" "n" false two "core.check.join",
+               test "claim branch fact reversed" "n" false (split "n" false true (useAt (v "m"))) "core.check.join"] else
+  [test "retained proof" "n" false dependent "ok",
+   test "break claim" "n" false two "core.check.join",
+   test "break single" "n" false single "core.check.join",
+   test "claim branch fact" "n" false (split "n" false false (useAt (v "m"))) "core.check.join",
+   test "fresh sibling" "n" false (split "n" false false (useAt (v "r.n"))) "ok",
+   test "stale proof w" "n" false (init "n" false false
+     (.join "j" [] [] (.bind "r.p" (field "p") (useAt fixed)) (branch false stale jump))) "ok",
+   test "same moved sibling x" "a" false (init "a" false false
+     (.join "j" [] [] readP (branch false stale jump))) "ok",
+   test "different moved siblings y" "a" false (split "a" false false done) "ok",
+   test "ignore logical data" "a" true (split "a" true false done) "ok",
+   test "read logical data" "a" true (split "a" true false readP) "core.check.bind"]
+
+/-- RFC 0240. Compare against the original, including a second join
+whose base is already open. A branch-local name cannot become a fact. -/
+def retainedCases : List TraitCase :=
+  let p := loc "p"
+  let a := Place.field p "0"
+  let b := Place.field p "1"
+  let n := Place.field p "2"
+  let init (k : S) : S := .var "p" (.tuple [.bool,.bool,.bool]) (.unpack p
+    (.assign a (.use (.const (.bool true))) (.assign b (.use (.const (.bool true)))
+      (.assign n (.use (.copy (loc "b"))) k))))
+  let claim : S := .ret (.copy n) [.term (refl boolTy (v "b"))]
+  let branch (x y : S) : S := .case (.copy (loc "c")) "h" [("true",none,x),("false",none,y)]
+  let jump : S := .clear a (.jump "j" [])
+  let change (k : S) : S := .clear n (.assign n (.use (.const (.bool false))) k)
+  let test (name : String) (body : S) (expect := "ok") : TraitCase :=
+    { name := "retained " ++ name, sig := keepSig, body := init body, expect }
+  let split (x y : S) := Stmt.join "j" [] [] claim (branch x y)
+  let stop : S := .clear a (.break "l" [])
+  let loopAt (k : S) : S := .loop "l" [] [] [] [] [] k claim
+  let shadow : S := .letE "p.2" (.ty boolTy) star
+    (.join "j" [] [] (.ret (.copy n) [.term (refl boolTy (v "p.2"))]) (change jump))
+  [test "both arms" (split jump jump),
+   test "write first" (split (change jump) jump) "core.check.join",
+   test "write last" (split jump (change jump)) "core.check.join",
+   test "same new term" (split (change jump) (change jump)) "core.check.join",
+   test "single break" (loopAt stop),
+   test "two breaks" (loopAt (branch stop stop)),
+   test "written break" (loopAt (branch stop (change stop))) "core.check.join",
+   test "second join" (.join "j" [] [] (.join "j" [] [] claim (.clear b (.jump "j" []))) jump),
+   -- The inner continuation jumps to the outer j. Only the last jump
+   -- below is in scope of the inner j.
+   test "outer jump" (.join "j" [] [] claim
+     (.clear a (.join "j" [] [] (.clear b (.jump "j" [])) (.jump "j" [])))),
+   test "shadow untouched" (.letE "p.2" (.ty boolTy) star (split jump jump)),
+   test "shadow" shadow "core.check.join"]
+
 /-- A place that is not plain may differ at a join only by being moved-out
 on every path, or partly moved in one shape on every path
 (`values.open.join`, `core.check.join`). -/
-def joinCases : List TraitCase := [
+def joinCases : List TraitCase := retainedCases ++ openFieldCases ++ partialBreakCases ++ repeatedShapeCases ++
+  [refillPermission] ++ partialTypeCases false ++ partialTypeCases true ++ [
   { name := "a local partly moved the same way on every path into a join",
     fns := [("pair_get", pairGetSig), ("sink", sinkSig)], bodies := [("pair_get", pairGetBody)],
     sig := spendSig (.tuple [opt, .bool]),
@@ -2565,6 +2807,18 @@ def staticCases : List TraitCase := [
     body := .hold "h" false (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "ok" },
   { name := "a string literal's static held by &mut", statics := [hello], sig := callerSig,
     body := .hold "h" true (.stat "%str0") [] (.release "h" [] (retBool true)), expect := "core.check.static" },
+  { name := "a wrapper around text passed by value",
+    structs := [{ name := "Path", fields := [("text", .str)] }]
+    sig := { callerSig with params := [("p", .val, .named "Path" [] [] [])] }
+    body := retBool true, expect := "core.ctx.unsized" },
+  { name := "a wrapper around a slice as a local",
+    structs := [{ name := "Bytes", fields := [("xs", .slice (.int 8 false false))] }]
+    sig := callerSig, body := .var "xs" (.named "Bytes" [] [] []) (retBool true)
+    expect := "core.ctx.unsized" },
+  { name := "a wrapper around text passed by borrow",
+    structs := [{ name := "Path", fields := [("text", .str)] }]
+    sig := { callerSig with params := [("p", .shr, .named "Path" [] [] [])] }
+    body := retBool true, expect := "ok" },
   { name := "a string constant as an operand", sig := callerSig,
     body := .ret (.const (.str "hello")) [], expect := "core.ctx.unsized" }]
 
@@ -5238,7 +5492,9 @@ def foreignEnumCases : List TraitCase :=
   let object : Sig := { ret := .owned .bool, cAbi := true }
   let case_ (name : String) (sig : Sig) (kind := kind) (event := event) (expect := "core.check.foreign")
       (ends : S := retBool true) : TraitCase :=
-    { name, sig := freshMainSig, body := retBool true, structs := [table], enums := [kind, event],
+    let numbered (d : EnumDecl) : EnumDecl :=
+      { d with tagValues := if d.tag.isSome then List.range d.variants.length else [] }
+    { name, sig := freshMainSig, body := retBool true, structs := [table], enums := [numbered kind, numbered event],
       fns := [("pair_get", pairGetSig), ("external", sig)],
       bodies := [("pair_get", pairGetBody), ("external", ends)], expect }
   let same (name : String) (t : String) (kind := kind) (event := event) (expect := "core.check.foreign") : TraitCase :=
@@ -5257,17 +5513,17 @@ def foreignEnumCases : List TraitCase :=
     same "an enum that cannot be copied" "Kind" { kind with copy := false },
     same "a payload that cannot cross" "Event" (event := { event with variants := [("Held", [named "Table"])] }),
     same "a payload of 128 bits" "Event" (event := { event with variants := [("Wide", [int 128])] }),
-    case_ "a tag of 128 bits" object { kind with tag := some (int 128) },
-    case_ "a tag that is no integer" object { kind with tag := some .bool },
-    case_ "more variants than tags" object
+    case_ "a tag of 128 bits" object (expect := "layout.repr.tag") { kind with tag := some (int 128) },
+    case_ "a tag that is no integer" object (expect := "layout.repr.tag") { kind with tag := some .bool },
+    case_ "more variants than tags" object (expect := "layout.repr.tag")
       { kind with variants := (List.range 257).map fun i => (s!"V{i}", []) },
     case_ "as many variants as tags" object
       { kind with variants := (List.range 256).map fun i => (s!"V{i}", []) } (expect := "ok"),
-    case_ "more variants than a signed tag counts" object
+    case_ "a signed tag with more than half of its patterns" object (expect := "ok")
       { kind with tag := some (int 8 true), variants := (List.range 129).map fun i => (s!"V{i}", []) },
-    case_ "a tag without a variant" object { kind with variants := [] },
-    case_ "a tag of an enum with a type parameter" object { kind with typeParams := [{ name := "T" }] },
-    case_ "a tag of a union" object { kind with union := true, variants := [("Only", [.bool])] },
+    case_ "a tag without a variant" object (expect := "layout.repr.tag") { kind with variants := [] },
+    case_ "a tag of a generic enum" object (expect := "ok") { kind with typeParams := [{ name := "T" }] },
+    case_ "a tag of a union" object (expect := "layout.repr.tag") { kind with union := true, variants := [("Only", [.bool])] },
     { case_ "a value with a tag of its own, built and matched" object (expect := "ok") with
       body := .var "e" (named "Event")
         (.assign (loc "e") (.variant (named "Event") "Moved" [.const (.int 7 32 false false), .const (.bool true)] [])
@@ -5576,8 +5832,39 @@ def classicalSplit (P : KTm) : KTm :=
      side "Bool.false" "Or.inr" "refute", side "Bool.true" "Or.inl" "sound",
      value, refl boolTy value]
 
+/-- Apply the signed-byte theorem to an i8. The result specifies both
+the unsigned code and the integer decoded from that code. -/
+def signedByteCase (label : String) (z : Int) (u : Nat) (expect : String) : Case :=
+  let good := refl boolTy (c "Bool.true")
+  let x := intNum z
+  let proof := apps (c "Int.signed_bytes") [.nat 128, x,
+    apps (c "Nat.ble.sound") [.nat 1, .nat 128, good],
+    apps (c "Int.ble.sound") [intNum (-128), x, good],
+    apps (c "Int.blt.sound") [x, intNum 128, good]]
+  let fact := andProp (natLe (.nat (u + 1)) (.nat 256))
+    (eq (c "Int") (apps (c "Int.ofBits") [.nat 128, .nat u]) x)
+  ⟨s!"signed bytes, {label}", nowSig, factBody fact proof, expect⟩
+
+/-- Check the converse at the sign boundary and outside the code space. -/
+def bytesSignedCase (label : String) (r : Nat) (expect : String) : Case :=
+  let range := apps (c "Nat.ble.sound") [.nat (r+1), .nat 256, refl boolTy (c "Bool.true")]
+  let proof := apps (c "Int.bytes_signed") [.nat 128, .nat r, range]
+  let word := apps (c "Int.ofBits") [.nat 128, .nat r]
+  let fact := eq (c "Nat") (apps (c "Int.toBits") [.nat 256, word]) (.nat r)
+  ⟨s!"signed decode, {label}", nowSig, factBody fact proof, expect⟩
+
 /-- Arithmetic of the prelude on numerals, which the kernel computes. -/
 def arithCases : List Case := [
+  bytesSignedCase "below sign bit" 127 "ok",
+  bytesSignedCase "sign bit" 128 "ok",
+  bytesSignedCase "all bits" 255 "ok",
+  bytesSignedCase "out of range" 256 "core.syntax.terms",
+  signedByteCase "minimum" (-128) 128 "ok",
+  signedByteCase "minus one" (-1) 255 "ok",
+  signedByteCase "zero" 0 0 "ok",
+  signedByteCase "maximum" 127 127 "ok",
+  signedByteCase "wrong code" (-1) 254 "core.syntax.terms",
+  signedByteCase "below minimum" (-129) 127 "core.syntax.terms",
   ⟨"a let keeps its value", nowSig, letBody 5, "ok"⟩,
   ⟨"a let's value is not another", nowSig, letBody 6, "core.syntax.terms"⟩,
   ⟨"Int division rounds toward zero", nowSig, factBody (intFact "Int.tdiv" (-7) 3 (-2)).1 (intFact "Int.tdiv" (-7) 3 (-2)).2, "ok"⟩,
@@ -5779,7 +6066,104 @@ def layoutCases : List TraitCase :=
   let alignFits := natLe align (.app (c "Nat.succ") max)
   -- one byte more than the largest value
   let over := apps (c "Layout.make") [max, .nat 0, .nat (2 ^ 63)]
-  [case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
+  let valid (l : KTm) := apps (c "Layout.in_range") [max, l]
+  let good := refl (c "Bool") (c "Bool.true")
+  let empty := apps (c "Layout.zero") [max]
+  let array := apps (c "Layout.array") [max, over, .nat 0]
+  let placed := apps (c "Layout.placed") [.nat 1, .nat 0, c "Bool.false"]
+  let record := apps (c "Layout.whole") [max, apps (c "Layout.field") [max, placed, over]]
+  let tagged := apps (c "Layout.tagged") [max, apps (c "Layout.variant") [max, placed, over]]
+  let low (n : Nat) := apps (c "PSigma.fst" [1, 0]) [c "Nat", c (fitsName 8 false), .app (c "Bytes.octet") (.nat n)]
+  let product (n : Nat) := apps (c "Nat.mul") [.nat n, size]
+  let law (n : Nat) := apps (c "Layout.array_size") [max, A, .nat n]
+  let extent (n m : Nat) :=
+    let l := apps (c "Layout.array") [max, A, .nat n]
+    KTm.pi (valid l) (apps (c "And") [valid A, eqN (apps (c "Layout.size") [max, l]) (product m)])
+  let slice (l : KTm) := apps (c "Layout.slice") [max, l, apps (c "Layout.make") [max, .nat 3, .nat 2]]
+  let extend (p l : KTm) := apps (c "Layout.field") [max, p, l]
+  let first := extend placed A
+  let byte := apps (c "Layout.scalar") [max, .nat 0]
+  let fields := extend first byte
+  let whole := apps (c "Layout.whole") [max, fields]
+  let bytes (l : KTm) := apps (c "Layout.size") [max, l]
+  let offset := bytes (apps (c "Layout.offset") [max, placed, A, whole])
+  let previous (h : KTm) := apps (c "Layout.before") [max, first, byte, whole,
+      apps (c "Layout.whole_bound") [max, fields, h]]
+  let field (h : KTm) := apps (c "Layout.field_bound") [max, placed, A, whole, previous h]
+  let contains (w : KTm) := apps (c "And") [valid A, natLe (apps (c "Nat.add") [offset, w]) (bytes whole)]
+  -- A repeated record shares its layout with an array. Its second
+  -- offset still places the first field before placing the second.
+  let zero := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let one := extend zero A
+  let two := extend one A
+  let repeated (n : Nat) := apps (c "Layout.array") [max, A, .nat n]
+  let second (n : Nat) :=
+    let off := bytes (apps (c "Layout.offset") [max, one, A, repeated n])
+    KTm.pi (valid (repeated n)) (apps (c "And")
+      [valid A, natLe (apps (c "Nat.add") [off, size]) (bytes (repeated n))])
+  let twice (n : Nat) :=
+    let start := apps (c "Layout.uniform_start") [size]
+    let step (p : KTm) (i : Nat) (prev : KTm) :=
+      apps (c "Layout.uniform_next") [max, p, A, .nat i, .nat n, .bound 0, prev]
+    let done := step one 1 (step zero 0 start)
+    let bound := apps (c "Layout.uniform_bound") [max, two, A, .nat 2, .nat n, .bound 0, done,
+      apps (c "Nat.ble.sound") [.nat 2, .nat n, good]]
+    KTm.lam (valid (repeated n)) (apps (c "Layout.field_bound") [max, one, A, repeated n, bound])
+  let offTwo := bytes (apps (c "Layout.offset") [max, two, A, repeated 3])
+  let third (fits : KTm) :=
+    let start := apps (c "Layout.uniform_start") [size]
+    let step (p : KTm) (i : Nat) (prev : KTm) :=
+      apps (c "Layout.uniform_next") [max, p, A, .nat i, .nat 3, fits, prev]
+    apps (c "Layout.uniform_offset") [max, two, A, .nat 2, .nat 3, fits,
+      step one 1 (step zero 0 start), apps (c "Nat.ble.sound") [.nat 2, .nat 3, good]]
+  let same (n : Nat) :=
+    apps (c "Layout.same_array") [max, A, byte, .nat n]
+  let sizeOfBytes (n : Nat) := bytes (apps (c "Layout.array") [max, byte, .nat n])
+  let sameExtent (n m : Nat) :=
+    KTm.pi (eqN size (bytes byte)) <|
+      KTm.pi (eqN align (apps (c "Layout.align") [max, byte]))
+        (eqN (bytes (repeated n)) (sizeOfBytes m))
+  [case "array size, equal representations" (sameExtent 3 3) (same 3) "ok",
+   case "array size, zero count" (sameExtent 0 0) (same 0) "ok",
+   case "array size, common overflow" (sameExtent (2 ^ 63) (2 ^ 63)) (same (2 ^ 63)) "ok",
+   case "array size, different counts" (sameExtent 3 2) (same 3) "core.check.join",
+   case "field bounds, second repeated field" (second 2) (twice 2) "ok",
+   case "field bounds, repeated field beyond end" (second 1) (twice 1) "core.check.join",
+   case "uniform field offset, two strides"
+     (.pi (valid (repeated 3)) (eqN offTwo (product 2)))
+     (.lam (valid (repeated 3)) (third (.bound 0))) "ok",
+   case "uniform field offset, requires the whole range"
+     (eqN offTwo (product 2)) (third good) "core.check.join",
+   case "field bounds, generic middle field"
+     (.pi (valid whole) (contains size)) (.lam (valid whole) (field (.bound 0))) "ok",
+   case "field bounds, larger width"
+     (.pi (valid whole) (contains (.app (c "Nat.succ") size)))
+     (.lam (valid whole) (field (.bound 0))) "core.check.join",
+   case "field bounds, requires whole range"
+     (contains size) (field good) "core.check.join",
+   case "field bounds, fixed prefix"
+     (.pi (valid whole) (apps (c "And") [valid byte, natLe (.nat 1) (bytes whole)]))
+     (.lam (valid whole) (apps (c "Layout.before") [max, placed, A, whole, previous (.bound 0)])) "ok",
+   case "slice layout, inherits the element premise"
+     (.pi (valid A) (valid (slice A))) (.lam (valid A) (.bound 0)) "ok",
+   case "slice layout, no unconditional premise" (valid (slice A)) good "core.check.join",
+   case "slice layout, oversized element" (valid (slice over)) good "core.check.join",
+   case "slice layout, descriptor extent" (eqN (apps (c "Layout.size") [max, slice over]) (.nat 16))
+     (refl (c "Nat") (.nat 16)) "ok",
+   case "array size, empty" (extent 0 0) (law 0) "ok",
+   case "array size, nonempty" (extent 3 3) (law 3) "ok",
+   case "array size, other count" (extent 3 4) (law 3) "core.check.join",
+   case "low byte, the upper limit" (eqN (low 255) (.nat 255)) (refl (c "Nat") (.nat 255)) "ok",
+   case "low byte, the next digit" (eqN (low 257) (.nat 1)) (refl (c "Nat") (.nat 1)) "ok",
+   case "low byte, the whole number" (eqN (low 257) (.nat 257)) (refl (c "Nat") (.nat 257)) "core.check.join",
+   case "layout fits, the empty type" (valid empty) good "ok",
+   case "layout fits, the largest value" (valid (apps (c "Layout.make") [max, .nat 0, max])) good "ok",
+   case "layout fits, a parameter needs a premise" (valid A) good "core.check.join",
+   case "layout fits, overflow differs from empty" (valid over) good "core.check.join",
+   case "layout fits, an empty array still has an element type" (valid array) good "core.check.join",
+   case "layout fits, an oversized field inside a small record" (valid record) good "core.check.join",
+   case "layout fits, an oversized payload of a variant" (valid tagged) good "core.check.join",
+   case "the alignment is a power of two" (eqN align (.app (c "pow2") (apps (c "Layout.log") [max, A]))) (refl (c "Nat") align) "ok",
    case "the size fits the target" sizeFits (apps (c "And.left") [sizeFits, alignFits, fits]) "ok",
    case "the alignment fits the target" alignFits (apps (c "And.right") [sizeFits, alignFits, fits]) "ok",
    case "a type parameter's size is not known" (eqN size (.nat 0)) (refl (c "Nat") size) "core.check.join",
@@ -6444,7 +6828,15 @@ def seqCases : List TraitCase :=
                gives := [("pf", .ty (eq (c "Nat") (intModel 64 false "result") (.nat want)))] }
       body := lenBody (.stat "%text") (refl (c "Nat") (.nat want))
       expect }
-  [textLength 6 "ok", textLength 2 "core.check.join",
+  let loan (name : String) (width : Nat) (ex : Bool) (expect : String) : TraitCase :=
+    let h := eq (c "Nat") (listLen E8 sList) (.nat 2)
+    case name
+      { params := [("s", .shr, .slice u8)], ret := .owned .bool, needs := [{ name := "h", ty := .ty h }] }
+      (.hold "a" ex (.fixed (loc "s") (.lit width) (v "h")) [] (.release "a" [] (retBool true))) expect
+  [loan "a slice lent at its exact width" 2 false "ok",
+   loan "a slice lent with evidence for a different width" 1 false "core.check.array-loan",
+   loan "an array loan cannot upgrade a shared slice" 2 true "core.check.hold",
+   textLength 6 "ok", textLength 2 "core.check.join",
    case "a slice's len is its list's length" (lenSig (listLen E8 sList))
      (lenBody (loc "s") (refl (c "Nat") (listLen E8 sList))) "ok",
    case "a slice's len said to be zero" (lenSig (.nat 0))
@@ -6818,7 +7210,16 @@ def unionCases : List TraitCase :=
       needs := [{ name := "h", ty := slotIs (.var "T") (v "s") "Full" }], ret := .owned (.param "T") }
   let case_ (name : String) (decl : EnumDecl) (sig : Sig) (body : S) (expect : String) : TraitCase :=
     { name, enums := [decl], fns := [("pair_get", pairGetSig), ("drop", dropPrimSig)], sig, body, expect }
-  [ case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
+  let observation (payload : KTm) : EnumDecl :=
+    let source := KTm.shapeTy (.named "Slot" (.ofList [payload]))
+    let bytes := listTy (intTy 8 false)
+    let body := KTm.lam bytes (.lam source (.lam (c "Nat") (.lam (c "Nat") (.bound 3))))
+    { slotDecl true with fixedLayout := true, storage := some body }
+  [ case_ "a shared observation at the declared snapshot" (observation (.var "T")) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") "g" read) "ok",
+    case_ "a shared observation specialized at another snapshot" (observation boolTy) (readSig "Full")
+      (.select (loc "s") "Full" (v "h") "g" read) "layout.repr.common",
+    case_ "a union's variant fixed by select, its payload read" (slotDecl true) (readSig "Full")
       (.select (loc "s") "Full" (v "h") "g" read) "ok",
     case_ "what a union in place holds, known from the select" (slotDecl true)
       { readSig "Full" with gives := [("k", .ty (eq (.shapeTy (slotShape boolTy)) (v "s")
@@ -6852,12 +7253,10 @@ def unionCases : List TraitCase :=
         (.assign (loc "u") (.call { callee := .fn "drop", types := [slot (.param "T")] } [.val (.move (loc "s"))] [] [] [])
           (.ret (.const .unit) [])))) "core.ctx.drop" ]
 
-/-- The accepted programs that erasure cannot lower yet: a struct whose field
-is an associated type of its parameter, and types that lead to themselves at ever larger arguments. -/
+/-- The accepted programs that erasure cannot lower yet: types that lead to
+themselves at ever larger arguments. -/
 def onlyChecked : List String :=
-  ["classes, a field of an associated type with Send",
-   "classes, a struct's bound met by an implementation for types with Discard",
-   "classes, a type that names itself at ever larger types, with Send",
+  ["classes, a type that names itself at ever larger types, with Send",
    "classes, an associated type whose look-up goes on without end, for a parameter marked ?Send"]
 
 /-- Each case as a program of its own: its function is `main`, after the

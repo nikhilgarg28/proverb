@@ -1,0 +1,14 @@
+[package]
+name = "proverb-rust-bridge"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Asks rustc what a Proverb program uses of its Rust crates, and prints both sides of the bridge"
+
+# Apart from the compiler's own workspace: it needs rustc's own libraries
+# (`rustup component add rustc-dev llvm-tools`) and `RUSTC_BOOTSTRAP=1`.
+[workspace]
+
+[package.metadata.rust-analyzer]
+rustc_private = true

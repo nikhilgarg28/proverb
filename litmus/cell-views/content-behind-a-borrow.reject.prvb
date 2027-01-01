@@ -1,0 +1,11 @@
+//~ question: Can an atomic be viewed as a plain number behind `&`, whose value could then change?
+//~ spec: cell.bytes, reprchange.image
+
+use foundation::mem::view_as;
+use std::sync::Atomic;
+
+fn number(a: &Atomic<u32>, y: Snap<u32>) -> &u32 {
+    view_as(&a, y) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

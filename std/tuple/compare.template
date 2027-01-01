@@ -125,28 +125,28 @@ fn compare_{n}<{bounds}>({params}) -> (r: Ordering)
     match first {
         less: Ordering::Less => {
             let decided = prefix_less<{prefix_type}, ModelOf<A{last}>>(
-                {prefix_a}, {prefix_b}, a{last}, b{last},
+                {prefix_a}, {prefix_b}, *a{last}, *b{last},
                 {prefix_same},
-                <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                <ModelOf<A{last}> as PartialEquiv>::equiv(*a{last}, *b{last}),
                 first, h, less
             );
             return Ordering::Less # (decided);
         },
         tie: Ordering::Equal => {
-            let second # k = a{last}.cmp(&b{last});
+            let second # k = a{last}.cmp(b{last});
             let decided = last_decides<{prefix_type}, ModelOf<A{last}>>(
-                {prefix_a}, {prefix_b}, a{last}, b{last},
+                {prefix_a}, {prefix_b}, *a{last}, *b{last},
                 {prefix_same},
-                <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                <ModelOf<A{last}> as PartialEquiv>::equiv(*a{last}, *b{last}),
                 first, second, h, tie, k
             );
             return second # (decided);
         },
         greater: Ordering::Greater => {
             let decided = prefix_greater<{prefix_type}, ModelOf<A{last}>>(
-                {prefix_a}, {prefix_b}, a{last}, b{last},
+                {prefix_a}, {prefix_b}, *a{last}, *b{last},
                 {prefix_same},
-                <ModelOf<A{last}> as PartialEquiv>::equiv(a{last}, b{last}),
+                <ModelOf<A{last}> as PartialEquiv>::equiv(*a{last}, *b{last}),
                 first, h, greater
             );
             return Ordering::Greater # (decided);

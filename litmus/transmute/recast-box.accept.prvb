@@ -1,0 +1,18 @@
+//~ question: Can a box be read in place through another type and then returned to its allocator?
+//~ spec: mem.recast
+
+use std::alloc::Malloc;
+use std::boxed::Box;
+use std::perm::{Heap, Abort};
+
+fn main() -> u32 needs(Heap, Abort) {
+    let n: Box<u32, Malloc> = Box::new(41u32).or_abort();
+    let mut i: Box<i32, Malloc> = n.recast();
+    if i.get() == 41 {
+        i.get_mut() = 42;
+    }
+    let raw: Box<u32, Malloc> = i.recast();
+    raw.into_inner()
+}
+
+//~ run: main() => 42

@@ -1235,7 +1235,7 @@ impl<A: ?Send, I: ?Send + Iterator<Item = A>> Iter<Peekable<I, A>, A> {
     fn next_if(&mut self, f: |&A| -> bool) -> Option<A> needs(&I::Needs, &mut I::NeedsMut) {
         self.fill_cache();
         let accept = match &self.source.value {
-            Some(x) => f(&x),
+            Some(x) => f(x),
             None => true,
         };
         if accept {
@@ -1252,7 +1252,7 @@ impl<A: ?Send, I: ?Send + Iterator<Item = A>> Iter<Peekable<I, A>, A> {
     {
         self.fill_cache();
         let accept = match &self.source.value {
-            Some(x) => x.eq(&expected),
+            Some(x) => x.eq(expected),
             None => true,
         };
         if accept {
@@ -1282,8 +1282,8 @@ impl<A: ?Send, I: ?Send + Iterator<Item = A>> Iter<Peekable<I, A>, A> {
 }
 
 fn copy_cached<A: ?Send + Copy>(slot: &Option<A>) -> Option<A> {
-    match &slot {
-        Some(x) => Some(x),
+    match &*slot {
+        Some(x) => Some(*x),
         None => None,
     }
 }
@@ -1450,7 +1450,7 @@ impl<k: Lifetime, T: ?Send + Clone, I: ?Send + Iterator<Item = Ref<k, T>>> Itera
         match self.source.next() {
             None => None,
             Some(x) => {
-                let v = &x.deref();
+                let v = &*x.deref();
                 Some(v.clone())
             },
         }
@@ -1788,7 +1788,7 @@ impl<k: Lifetime, T: ?Send + Clone, I: ?Send + Iterator<Item = Ref<k, T>> + Back
         match self.source.next_back() {
             None => None,
             Some(x) => {
-                let v = &x.deref();
+                let v = &*x.deref();
                 Some(v.clone())
             },
         }

@@ -8,7 +8,7 @@ fn read(p: &Flags) -> (r: u32)
                             else { if b { r === 2 } else { r === 1 } },
         Flags::Empty => r === 0,
     })) {
-    match &p { //~ error[P0312]: no fact in scope proves what this needs
+    match &*p { //~ error[P0312]: no fact in scope proves what this needs
         Flags::Both(false, false) => 1,
         Flags::Both(false, true) => 2,
         Flags::Both(true, false) => 3,

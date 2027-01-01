@@ -1,0 +1,11 @@
+enum Plain {
+    U(u32),
+    V,
+}
+
+fn f(x: &Plain) {
+    match x {
+        Plain::U(n) => {},
+        Plain::V => {},
+    }
+}

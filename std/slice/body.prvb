@@ -21,8 +21,46 @@ use std::logical::{
     index_cases,
 };
 
+#[attr(Lang { item: "slice.as_array" })]
+fn lend_array<T: ?Discard + ?Send, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s));
+
+#[attr(Lang { item: "slice.as_mut_array" })]
+fn lend_mut_array<T: ?Discard + ?Send, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]));
+
+fn as_array<T: ?Discard + ?Send, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s))
+{
+    lend_array<T, N>(&s)
+}
+
+fn as_mut_array<T: ?Discard + ?Send, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]))
+{
+    lend_mut_array<T, N>(&mut s)
+}
+
 // Borrowed, initialized elements. Contracts are indexed in spec/slice.md.
 impl<T: ?Discard + ?Send> [T] {
+    fn as_array<const N: usize>(&self) -> (a: &[T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self))
+    {
+        as_array<T, N>(&self)
+    }
+
+    fn as_mut_array<const N: usize>(&mut self) -> (a: &mut [T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self), @(final!(self) === final!(a)[..]))
+    {
+        as_mut_array<T, N>(&mut self)
+    }
+
     fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()))
     {
@@ -37,7 +75,7 @@ impl<T: ?Discard + ?Send> [T] {
         needs(h: @(0 < self.len()))
         gives(@(snap!(e) === read_at(snapshots<T>(snap!(self)), 0, h)), @(e === self[0]))
     {
-        self[0]
+        &self[0]
     }
 
     fn split_first(&self) -> (e: &T, rest: &[T])
@@ -124,7 +162,7 @@ impl<T: ?Discard + ?Send> [T] {
                     );
                 there(b)
             };
-        self[i]
+        &self[i]
     }
 
     fn split_last(&self) -> (e: &T, rest: &[T])
@@ -255,7 +293,7 @@ impl<T: ?Discard + ?Send> [T] {
             @(final!(self) === self.update(0, final!(e))),
         )
     {
-        self[0]
+        &mut self[0]
     }
 
     fn last_mut(&mut self) -> (e: &mut T)
@@ -318,7 +356,7 @@ impl<T: ?Discard + ?Send> [T] {
                     );
                 there(b)
             };
-        self[i] # (_, _, |x: Snap<T>| modify_last(xs, model!(i), x, at), _)
+        &mut self[i] # (_, _, |x: Snap<T>| modify_last(xs, model!(i), x, at), _)
     }
 
     fn split_at_mut(&mut self, mid: usize) -> (a: &mut [T], b: &mut [T])
@@ -651,12 +689,12 @@ fn swap_snapshots<T: ?Discard + ?Send + Model>(s: &mut [T], i: usize, j: usize)
         let equal: @(j === i) = _;
         return () # (_, restore_equal(xs, model!(i), model!(j), hi, hj, equal));
     }
-    let (a, b) = &mut get_two_mut(&mut s, i, j);
+    let (a, b) = &mut get_two_mut(s, i, j);
     let fa: @(snap!(a) === read_at(xs, i, hi)) = _;
     let fb: @(snap!(b) === read_at(xs, j, hj)) = _;
-    let tmp = a;
-    a = b;
-    b = tmp;
+    let tmp = *a;
+    *a = *b;
+    *b = tmp;
     let e =
         both_written(
             xs,
@@ -787,7 +825,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
         let old: List<Snap<T>> = snapshots<T>(snap!(self));
         let vx = read_at(old, i, hi);
         let vy = read_at(old, j, hj);
-        swap_snapshots(&mut self, i, j);
+        swap_snapshots(self, i, j);
         let mid = modify(old, i, |_q: Snap<T>| vy);
         let mj: @(j < length(mid)) = lift_bound(old, model!(i), vy, model!(j), hj);
         let last: @(j < length(modify(mid, j, |_q: Snap<T>| vx))) =
@@ -880,7 +918,7 @@ fn position<T: ?Send + PartialEq>(s: &[T], key: &T) -> (i: usize)
     let mut missed: @(forall |j: Nat| j < i ==> j < s.len() ==> !(s[j] == key)) =
         |_j, _h, _b| unreachable(_);
     while i < s.len() {
-        let same = s[i] == key;
+        let same = s[i] == *key;
         if same {
             return i;
         } else {
@@ -913,7 +951,7 @@ impl<T: ?Send + PartialEq> [T] {
     fn contains(&self, key: &T) -> (found: bool)
         gives(@(!found <==> forall |j: Nat| j < self.len() ==> !(self[j] == key)))
     {
-        let i # (_fits, hit, missed) = position(&self, &key);
+        let i # (_fits, hit, missed) = position(self, key);
         if i < self.len() {
             let live: @(i < self.len()) = _;
             let yes: @(self[i] == key) = hit(live);
@@ -1002,7 +1040,7 @@ impl<T: ?Send + PartialEq> [T] {
             return false;
         }
         let fits: @(p.len() <= self.len()) = _;
-        let i # (_most, _room, same, stop) = match_len_at(&self, &p, 0);
+        let i # (_most, _room, same, stop) = match_len_at(self, p, 0);
         if i == p.len() {
             let whole: @(i === p.len()) = _;
             let all: @(forall |j: Nat| j < p.len() ==> j < self.len() ==> self[j] == p[j]) =
@@ -1062,7 +1100,7 @@ impl<T: ?Send + PartialEq> [T] {
         let fits: @(p.len() <= self.len()) = _;
         let start = self.len() - p.len();
         let place: @(start + p.len() === self.len()) = _;
-        let i # (_most, _room, same, stop) = match_len_at(&self, &p, start);
+        let i # (_most, _room, same, stop) = match_len_at(self, p, start);
         if i == p.len() {
             let whole: @(i === p.len()) = _;
             let all: @(
@@ -1124,7 +1162,7 @@ impl<T: ?Send + PartialEq> [T] {
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
         let whole = congr(take_whole(xs), |l: List<Snap<T>>| drop_list(p.len(), l));
         let _size = view_length(xs, p.len(), length(xs), _, _);
-        self[p.len()..]
+        &self[p.len()..]
     }
 
     fn strip_suffix(&self, p: &[T]) -> (rest: &[T])
@@ -1162,7 +1200,7 @@ impl<T: ?Send + PartialEq> [T] {
                 size,
                 same,
             );
-        self[..end]
+        &self[..end]
     }
 
     fn trim_prefix(&self, p: &[T]) -> (rest: &[T])
@@ -1198,8 +1236,8 @@ impl<T: ?Send + PartialEq> [T] {
             ),
         )
     {
-        if self.starts_with(&p) {
-            return self.strip_prefix(&p);
+        if self.starts_with(p) {
+            return self.strip_prefix(p);
         }
         self
     }
@@ -1232,8 +1270,8 @@ impl<T: ?Send + PartialEq> [T] {
             @(rest.len() <= self.len() ==> rest === self[..rest.len()]),
         )
     {
-        if self.ends_with(&p) {
-            return self.strip_suffix(&p);
+        if self.ends_with(p) {
+            return self.strip_suffix(p);
         }
         let end = self.len();
         let xs: List<Snap<T>> = snapshots<T>(snap!(self));
@@ -1250,7 +1288,7 @@ impl<T: ?Send + PartialEq> [T] {
                 size,
                 same,
             );
-        self[..end]
+        &self[..end]
     }
 }
 
@@ -1933,7 +1971,7 @@ fn index_bound<T: ?Send + Model>(s: &[T], i: usize)
     needs(@(i < s.len()))
     gives(@(<[T] as Index<usize>>::in_bounds(s, i)))
 {
-    <[T] as SliceBounds<T>>::establish(&s, i);
+    <[T] as SliceBounds<T>>::establish(s, i);
 }
 
 // Array indexing
@@ -2530,9 +2568,9 @@ fn swap_ends<T: ?Discard + ?Send + Model>(a: &mut [T], b: &mut [T])
         {
             let p = &mut a[i];
             let q = &mut b[r];
-            let t = p;
-            p = q;
-            q = t;
+            let t = *p;
+            *p = *q;
+            *q = t;
         }
         let a_wrote: @(
             modify(xs, i, |_t: Snap<T>| read_at(ys, r, r_in)) === snapshots<T>(snap!(a))
@@ -3003,8 +3041,8 @@ fn reverse_snapshots<T: ?Discard + ?Send + Model>(s: &mut [T])
     let n = s.len();
     let half = n / 2;
     let mid = n - half;
-    let (a, b) = &mut opposite_halves(&mut s, mid);
-    swap_ends(&mut a, &mut b);
+    let (a, b) = &mut opposite_halves(s, mid);
+    swap_ends(a, b);
 }
 
 logic fn equal_read<T: ?Send + Logical + Copy>(
@@ -3053,7 +3091,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
         )
     {
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
-        let _ # (same, mirror) = reverse_snapshots(&mut self);
+        let _ # (same, mirror) = reverse_snapshots(self);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(now) === length(orig)) = _;
         let cells: @(
@@ -3254,7 +3292,7 @@ fn lend_range<T: ?Discard + ?Send + Model>(s: &mut [T], start: usize, end: usize
     let w = end - start;
     let orig: List<Snap<T>> = snapshots<T>(snap!(s));
     let _view = view_length(orig, model!(start), model!(end), _, _);
-    s[start..end]
+    &mut s[start..end]
         # (
             _,
             _,
@@ -3305,9 +3343,9 @@ fn reverse_range<T: ?Discard + ?Send + Model>(s: &mut [T], start: usize, end: us
         ),
     )
 {
-    let m = &mut lend_range(&mut s, start, end);
+    let m = &mut *lend_range(s, start, end);
     let was: List<Snap<T>> = snapshots<T>(snap!(m));
-    let _ # (_size, _cells) = reverse_snapshots(&mut m);
+    let _ # (_size, _cells) = reverse_snapshots(m);
     let is: List<Snap<T>> = snapshots<T>(snap!(m));
     let _all: @(turned(was, is)) = has_turned(was, is, _);
 }
@@ -3611,9 +3649,9 @@ impl<T: ?Discard + ?Send + Model> [T] {
             {
                 let ax = &mut self[i];
                 let bx = &mut b[i];
-                let tmp = ax;
-                ax = bx;
-                bx = tmp;
+                let tmp = *ax;
+                *ax = *bx;
+                *bx = tmp;
             }
             a_size = _;
             let a_next: @(
@@ -3841,10 +3879,10 @@ fn rotate_parts<T: ?Discard + ?Send + Model>(s: &mut [T], left: usize, right: us
 {
     let n = s.len();
     let a: List<Snap<T>> = snapshots<T>(snap!(s));
-    let _ # (_b, first, tail) = reverse_range(&mut s, 0, left);
+    let _ # (_b, first, tail) = reverse_range(s, 0, left);
     let b: List<Snap<T>> = snapshots<T>(snap!(s));
     let bsize: @(length(b) === length(a)) = _;
-    let _ # (_c, last, head) = reverse_range(&mut s, left, n);
+    let _ # (_c, last, head) = reverse_range(s, left, n);
     let c: List<Snap<T>> = snapshots<T>(snap!(s));
     let csize: @(length(c) === length(b)) = _;
     let _ # (_d, all, _models) = s.reverse();
@@ -4019,7 +4057,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
     {
         let right = self.len() - left;
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
-        let _ # (_same, turned, _right) = rotate_parts(&mut self, left, right);
+        let _ # (_same, turned, _right) = rotate_parts(self, left, right);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(now) === length(orig)) = _;
         let cells: @(
@@ -4078,7 +4116,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
     {
         let left = self.len() - right;
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
-        let _ # (_same, _left, turned) = rotate_parts(&mut self, left, right);
+        let _ # (_same, _left, turned) = rotate_parts(self, left, right);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let size: @(length(now) === length(orig)) = _;
         let cells: @(
@@ -4728,7 +4766,7 @@ impl<T: ?Send + Copy + Model> [T] {
         let count = stop - from;
         let orig: List<Snap<T>> = snapshots<T>(snap!(self));
         let end = dst + count;
-        let _ # (size, frame, block) = copy_cells(&mut self, from, count, dst);
+        let _ # (size, frame, block) = copy_cells(self, from, count, dst);
         let now: List<Snap<T>> = snapshots<T>(snap!(self));
         let same: @(length(now) === length(orig)) = _;
         let ends =
@@ -5019,7 +5057,7 @@ logic fn no_earlier_pair(p: Prop, j: Nat, k: Nat, h: @(j < 1), l: @(k < j)) -> @
 fn ordered<T: ?Discard + ?Send + Model + Ord>(x: &T, y: &T) -> (r: bool)
     gives(@(r <==> <ModelOf<T> as TotalOrder>::le(x, y)))
 {
-    match x.cmp(&y) {
+    match x.cmp(y) {
         Ordering::Less => true,
         Ordering::Equal => true,
         Ordering::Greater => false,
@@ -5206,7 +5244,7 @@ fn upper<T: ?Discard + ?Send + Ord + Model>(s: &[T], key: &T) -> (i: usize)
         |k, _ge, b| exclude_interval(!<ModelOf<T> as TotalOrder>::le(s[k], key), k, s.len(), b, _);
     while lo < hi {
         let m = middle(lo, hi);
-        let le = ordered(&s[m], &key);
+        let le = ordered(&s[m], key);
         if le {
             let hit: @(<ModelOf<T> as TotalOrder>::le(s[m], key)) = _;
             let left: @(
@@ -5271,7 +5309,7 @@ fn found_at<T: ?Discard + ?Send + Model + Ord>(x: &T, key: &T) -> (r: bool)
     needs(@(<ModelOf<T> as TotalOrder>::le(x, key)))
     gives(@(r ==> x == key), @(!r ==> !<ModelOf<T> as TotalOrder>::le(key, x)))
 {
-    match x.cmp(&key) {
+    match x.cmp(key) {
         Ordering::Less => false,
         Ordering::Equal => true,
         Ordering::Greater => false,
@@ -5324,7 +5362,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
             ),
         )
     {
-        let cut = upper(&self, &key);
+        let cut = upper(self, key);
         let left: @(
             forall |k: Nat|
                 k < cut ==> k < self.len() ==> <ModelOf<T> as TotalOrder>::le(self[k], key)
@@ -5343,7 +5381,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
             let h: @(p < cut) = _;
             let b: @(p < self.len()) = _;
             let _before: @(<ModelOf<T> as TotalOrder>::le(self[p], key)) = left(model!(p), h, b);
-            let equal = found_at(&self[p], &key);
+            let equal = found_at(&self[p], key);
             if equal {
                 let _lo: @(
                     forall |k: Nat|
@@ -5481,7 +5519,7 @@ impl<T: ?Send + Copy> [T] {
         if 0 < lo {
             let i = lo - 1;
             let value = extract.apply(self[i]);
-            if value == key {
+            if value == *key {
                 return Ok(i);
             }
         }
@@ -6049,7 +6087,7 @@ fn inverted<T: ?Discard + ?Send + Model + Ord>(x: &T, y: &T) -> (r: bool)
         @(!r ==> <ModelOf<T> as TotalOrder>::le(x, y)),
     )
 {
-    match x.cmp(&y) {
+    match x.cmp(y) {
         Ordering::Greater => true,
         Ordering::Less => false,
         Ordering::Equal => false,
@@ -6325,7 +6363,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
                     done,
                 );
             while j > 0 {
-                let next = insert_step<T, original, i>(&mut self, j);
+                let next = insert_step<T, original, i>(self, j);
                 perm = _;
                 stable = _;
                 size = _;
@@ -6424,8 +6462,8 @@ impl<
     F: ?Send + Mapper<T, Output = K, Needs = (), NeedsMut = ()>,
 > SliceOrder<T> for ByKey<T, K, F> {
     fn compare(&mut self, x: &T, y: &T) -> Ordering {
-        let a = self.extract.apply(x);
-        let b = self.extract.apply(y);
+        let a = self.extract.apply(*x);
+        let b = self.extract.apply(*y);
         a.cmp(&b)
     }
 }
@@ -6465,7 +6503,7 @@ impl<T: ?Discard + ?Send + Model + Ord> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        sort::unstable(&mut self)
+        sort::unstable(self)
     }
 }
 
@@ -6476,7 +6514,7 @@ impl<T: ?Discard + ?Send + Model> [T] {
             @(permutation(snapshots<T>(snap!(self)), snapshots<T>(snap!(final!(self))))),
         )
     {
-        sort::unstable_by(&mut self, &mut compare)
+        sort::unstable_by(self, &mut compare)
     }
 }
 

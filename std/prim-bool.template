@@ -95,15 +95,15 @@ impl Ord for bool {
             ),
         )
     {
-        let _dir = Self::order_le(self, other);
-        let _rev = Self::order_le(other, self);
-        if self {
-            if other {
+        let _dir = Self::order_le(*self, *other);
+        let _rev = Self::order_le(*other, *self);
+        if *self {
+            if *other {
                 Ordering::Equal
             } else {
                 Ordering::Greater
             }
-        } else if other {
+        } else if *other {
             Ordering::Less
         } else {
             Ordering::Equal
