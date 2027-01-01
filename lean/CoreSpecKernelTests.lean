@@ -751,7 +751,23 @@ def main (args : List String) : IO UInt32 := do
           | .error _ => false) do
       IO.println s!"FAIL {name}"
       bad := bad + 1
-  for (name, R) in (CellLitmus.programs base).drop (CellLitmus.cases.length + CellLitmus.runs.length) do
+  for ((n, ds, sig, body, want)) in CellLitmus.sharedCases do
+    let R := CellLitmus.sharedProgram base ds sig body
+    let got := match R.check with
+      | .ok _ => "ok"
+      | .error e => e.rule
+    if got != want then
+      IO.println s!"FAIL shared statics, {n}: {got}, not {want}"
+      bad := bad + 1
+    if want == "ok" then
+      let gives (r : Run.Outcome) : Bool := r matches .returned [.int 10]
+      unless gives (Run.run R "main") &&
+          ([Erase.link R, Erase.link R .alwaysShare].all fun
+            | .ok ir => gives (IRRun.run ir)
+            | .error _ => false) do
+        IO.println s!"FAIL shared statics, {n}: another result"
+        bad := bad + 1
+  for (name, R) in (CellLitmus.programs base).drop (CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.sharedCases.length) do
     unless R.check matches .error { rule := "core.check.prim", .. } do
       IO.println s!"FAIL {name}"
       bad := bad + 1
@@ -898,7 +914,7 @@ def main (args : List String) : IO UInt32 := do
       ("a Phantom struct erases", match Erase.rty (tokP true) tok with
         | .ok .erased => true | _ => false),
       ("a struct not declared Phantom keeps its type", match Erase.rty (tokP false) tok with
-        | .ok (.named "Tok0" []) => true | _ => false),
+        | .ok (.named "Tok0" [] []) => true | _ => false),
       ("a Phantom struct in a tuple erases", match Erase.rty (tokP true) (.tuple [tok, .bool]) with
         | .ok (.tuple [.erased, .bool]) => true | _ => false)] do
     unless ok do bad := bad + 1
@@ -1307,7 +1323,7 @@ def main (args : List String) : IO UInt32 := do
   for (name, ok) in casesChecks do
     unless ok do bad := bad + 1
     IO.println s!"{if ok then "ok " else "FAIL"} {name}"
-  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + (ReinterpretLitmus.cases P).length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length + CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.shapes.length
+  let total := filledCases.length + fillCases.length + cases.length + arithCases.length + elemCases.length + traitCases.length + layoutCases.length + dropContractCases.length + (exactCases P).length + (unknownCases P).length + (logicFormCases P).length + sizeCases.length + lengthCases.length + machineCases.length + alignCases.length + openAlignCases.length + extCases.length + orderCases.length + staticCases.length + primCases.length + joinCases.length + keepCases.length + dropCases.length + foreignCases.length + foreignObjectCases.length + foreignEnumCases.length + scopeCases.length + signatureNameCases.length + fieldNameCases.length + exclusiveScopeCases.length + keyedScopeCases.length + clearCases.length + consumeCases.length + copyCases.length + permStructCases.length + classCases.length + transportCases.length + erasedPhantomCases.length + bindCases.length + returnedResultCases.length + depTupleCases.length + dropDefCases.length + listCases.length + propCases.length + arrayLengthCases.length + boundCases.length + seqCases.length + replaceCases.length + unionCases.length + ConstParamLitmus.cases.length + ConstParamLitmus.narrowCases.length + ConstParamLitmus.oddCases.length + MemBlockLitmus.cases.length + StaticMutLitmus.cases.length + (ReinterpretLitmus.cases P).length + StaticLitmus.cases.length + AtomicLitmus.cases.length + AtomicLitmus.notBuilt.length + 21 + placeProofCases.length + CellLitmus.cases.length + CellLitmus.runs.length + CellLitmus.shapes.length + CellLitmus.sharedCases.length
   IO.println s!"\n{total - bad} of {total} programs behave as specified"
   let verdict {ε : Type} [ToString ε] (e : Except ε Unit) : String := match e with
     | .ok _ => "accept"

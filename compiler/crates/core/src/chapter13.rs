@@ -652,7 +652,8 @@ pub enum Datum {
     Const {
         c: Const,
     },
-    /// A tuple's components or a struct's fields, in the type's order.
+    /// A tuple's components or a struct's fields, in the type's order. In a
+    /// shared static, also the one content of a cell.
     Fields {
         xs: Vec<Datum>,
     },
@@ -1954,6 +1955,12 @@ pub enum MemOp {
     /// `static_get<T>(h: static T) -> &T` (`types.static.read`): the place
     /// that `h` is the address of. No permission is needed to read it.
     StaticGet,
+    /// `X() -> &T`, with what it needs (`static.shared`): the place of the
+    /// shared static `x`. Its contract says nothing, so two calls are not
+    /// known to give places with one value.
+    SharedStatic {
+        x: Name,
+    },
     /// A cell's content (`cell.primitive`): a value put into one, taken out
     /// again, and the address of the one that a place lent with `&` holds.
     /// The first two change no byte. What may be done at the address is for
@@ -2720,6 +2727,11 @@ pub struct StaticDecl {
     pub init: Datum,
     #[serde(default)]
     pub mutable: bool,
+    /// `static X: T = c` where `T` holds a cell (`static.shared`): its value
+    /// may change while it is lent with `&`. Only the function that gives its
+    /// place names it ([`MemOp::SharedStatic`]), and no proof knows its value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 impl Program {

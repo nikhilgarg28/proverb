@@ -1,0 +1,15 @@
+{
+  "question": "May a constant of a block without parameters call a function?",
+  "spec": [
+    "const.fn.call"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "const fn double(n: usize) -> usize needs(@(n < 1000)) { n * 2 }\nstruct Page { bytes: [u8; 64] }\nimpl Page { const PAIR: usize = double(64); }\ntrait Cipher { const BLOCK: usize; }\nimpl Cipher for Page { const BLOCK: usize = double(8); }\nfn pair() -> (r: usize) gives(@(r === 128)) { Page::PAIR }\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  }
+}
