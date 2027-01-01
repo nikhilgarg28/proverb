@@ -1,0 +1,17 @@
+//~ exit 42
+use std::perm::{Abort, Heap};
+// A dev build makes a table of the members of a trait for generic code. A member
+// that no code calls has an entry there, which ends the program. Its type is that
+// of the member, which takes a lent tuple part by part.
+type Both = (Abort, Heap);
+trait Show {
+    fn plain(&self) -> u32;
+    fn with(&self) -> u32 needs(&Both);
+}
+struct One { n: u32 }
+impl Show for One {
+    fn plain(&self) -> u32 { self.n }
+    fn with(&self) -> u32 needs(&Both) { self.n }
+}
+fn of<S: Show>(s: &S) -> u32 { s.plain() }
+fn main() -> u32 { let one = One { n: 42 }; of(&one) }
