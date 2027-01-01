@@ -936,11 +936,25 @@ fn callback(
     let refs = &resolved.files[method.file.0 as usize].uses;
     // An entry or a clause of the method's contract, as the implementation
     // states it.
+    // `Self` in `Self::answer`, where `answer` says what the closure answers.
+    let asks = |at: u32| {
+        let tree = &def.parsed.tree;
+        let after = |n: u32| (at + n < declaration.end_index()).then(|| tree.node(at + n));
+        tree.node(at).kind() == K::SelfUpper
+            && after(1).is_some_and(|n| n.kind() == K::ColonColon)
+            && after(3).is_some_and(|n| {
+                answer.is_some_and(|a| n.kind() == K::Ident && n.text(def_src) == a.name)
+            })
+    };
     let restated = |part: Node<'_>| {
         let imports = parameters::paths(resolved, file_id, method.file, part)?;
         Some(Tokens::capture_with(part, def_src, |at| {
             if let Some(path) = imports.get(&at) {
                 return Some(quote!([path]));
+            }
+            // The caller's file need not import the trait.
+            if asks(at) {
+                return Some(quote!("<Self as" [interface] [generics] ">"));
             }
             let Def::Local(l) = refs.within(at..at + 1).first()?.def else {
                 return None;

@@ -17043,6 +17043,34 @@ fn closures_are_also_read_as_logic() {
     );
 }
 
+/// The caller imports neither the trait nor the names in its signatures.
+#[test]
+fn a_closure_answers_a_trait_of_another_module() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"elsewhere\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod asks;\nuse asks::told;\n\
+         fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }\n\
+         fn main() -> u32 {\n\
+         let (n, most) = (5u32, 7u32);\n\
+         if told([most] |v| v < most && v < 9, &n) { small(n) + 37 } else { 0 }\n}\n",
+    );
+    w.write(
+        "src/asks.prvb",
+        "use std::logical::ModelOf;\n\
+         pub trait Condition<T: ?Discard> {\n\
+         open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+         fn holds(&self, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> Self::answer(self, v)));\n}\n\
+         pub fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> C::answer(c, v))) { c.holds(&v) }\n",
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
 /// What the logic has no reading for is named at that part of the closure
 /// (`fn.closure.function`), and the caller knows only what the closure says.
 #[test]
