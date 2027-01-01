@@ -139,6 +139,13 @@ enum Form<'e> {
 }
 
 impl Condition<'_> {
+    fn first_node(&self) -> t::NodeId {
+        match &self.form {
+            Form::Matches(e) | Form::Test(e, ..) => e.node,
+            Form::Not(first) | Form::Pair { first, .. } => first.first_node(),
+        }
+    }
+
     /// The proposition that it came to `value`.
     fn outcome(&self, st: &mut Store, value: bool) -> Option<c::Tm> {
         let p = self.states?;
@@ -782,7 +789,8 @@ impl<'b> Body<'b> {
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
         let carried = cond.outcome(self.st, on).map(Carried::Came);
-        let (rest, entries) = self.with_drops(&j, &base.scope, |fx| {
+        let site = DropSite::Test(cond.first_node());
+        let (rest, entries) = self.with_drops(site, &j, &base.scope, |fx| {
             let mut entries = vec![];
             let mut enter = |fx: &mut Self, first: bool, p: Option<c::Tm>| {
                 let proof = p.and_then(|p| cond.by_one(fx.st, first, p));
@@ -857,8 +865,10 @@ impl<'b> Body<'b> {
         let exits = [exit(true), exit(false)];
         let scope = self.seg.flow.scope.clone();
         let [(_, goes_on), (_, leaves)] = &sides;
-        let ((tree, left), went_on) = self.with_drops(goes_on, &scope, |fx| {
-            let ((tree, went_on), left) = fx.with_drops(leaves, &scope, |fx| {
+        let site = DropSite::Pattern(scrutinee.node, true);
+        let ((tree, left), went_on) = self.with_drops(site, goes_on, &scope, |fx| {
+            let site = DropSite::Pattern(scrutinee.node, false);
+            let ((tree, went_on), left) = fx.with_drops(site, leaves, &scope, |fx| {
                 let mut arrivals = vec![];
                 let tree = fx.path(|fx| {
                     let (place, by_value) = fx.matched(scrutinee)?;
@@ -1086,7 +1096,8 @@ impl<'b> Body<'b> {
     ) -> R<(Option<c::Tm>, Decided<T>)> {
         let j = self.fresh("j");
         let scope = self.seg.flow.scope.clone();
-        let ((proof, tests), entries) = self.with_drops(&j, &scope, |fx| {
+        let site = DropSite::Gather(cond.first_node());
+        let ((proof, tests), entries) = self.with_drops(site, &j, &scope, |fx| {
             let mut entries = vec![];
             let tests = fx.aside(|fx| {
                 fx.test(cond, on, carried.is_some(), &mut |fx, p| {
@@ -1179,7 +1190,8 @@ impl<'b> Body<'b> {
             }
             fx.leave_arm(depth, Exit::Jump(j.clone()))
         };
-        let ((decided, single), arrivals) = self.with_drops(&j, &scope, |fx| {
+        let site = DropSite::If(then.node);
+        let ((decided, single), arrivals) = self.with_drops(site, &j, &scope, |fx| {
             let mut decided = fx.decide(&asked, &mut |fx, _| branch(fx, !on, scope.len()))?;
             let mut arrivals: Vec<Flow> = decided.outs.drain(..).flatten().collect();
             let end = &decided.tests.end;
