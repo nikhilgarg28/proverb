@@ -1,0 +1,19 @@
+{
+  "question": "May a run claim values for cells of a type too large to have a layout?",
+  "spec": [
+    "corp.convert",
+    "corp.convert.values"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use foundation::corp::{Corp, Holding, convert_at};\nuse foundation::logical::{List, Nat};\nuse foundation::mem::Loc;\nuse foundation::option::Option;\nuse foundation::perm::Charter;\n\n#[repr(C)]\nstruct Big { a: [u8; 9223372036854775807], b: u32 }\n\n// In a proof `Big` has the size of `()`, and no value has `1 === 2`.\n#[attr(Erase)]\nfn absurd<S: ?Send + Charter, K: ?Send + Corp<Stake = S>, x: S>(\n    h: Holding<S, K, x>,\n    a: Loc,\n    v: Snap<()>,\n) -> (y: S, h2: Holding<S, K, y>) {\n    let (new, done, y, yt, h2) = convert_at<(), Big, S, K, x>(\n        h,\n        a,\n        List::Cons(Option::Some(v), List::Nil),\n        |l: Snap<()>| |r: Snap<Big>| 1 === 2,\n        |new: List<Option<Snap<Big>>>| x,\n    );\n    (y, h2)\n}\n"
+  },
+  "error": {
+    "code": "P0312",
+    "path": "app/main.prvb",
+    "contains": "convert_at<(), Big"
+  }
+}

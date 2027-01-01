@@ -530,6 +530,7 @@ when it is out of date.
 | [A strategy may `match` on what a proposition says, a `Term`, with an arm for the forms that are not listed](strategy-may-match-on-terms.md) | 2026-12-23 06:35Z | `logic.strategy.term`, `ops.match.exhaustive` (RFC 0101, S4) | — |
 | [A strategy that finds nothing returns `None`, and the compiler explains the failure by the goal that was left](strategy-returns-an-option.md) | 2026-12-23 06:57Z | `logic.prove.strategy`, `logic.strategy.run` (RFC 0101, S7) | — |
 | [A step has the name of a Lean tactic only where it does the same thing; the others are `simplify`, `learn`, `substitute`, `swap`, `open`, `search`, `check`, `and`, `linear`, `compute` and `or_else`](strategy-steps-have-imperative-names.md) | 2026-12-23 07:30Z | `logic.strategy.steps` (RFC 0101, S10) | — |
+| [`Box` and `Vec` change the struct type of their contents in place with a map, over one trusted function for every Corp](struct-contents-change-in-place-for-any-corp.md) | 2027-01-01 18:56Z, 19:03Z | `reprchange.inner`, `corp.convert` (proposed) | — |
 | [Struct fields kept at joins (`v.f === t`); scrutinee rebuilt through arm facts](struct-fields-kept-at-joins.md) | 2026-12-16 06:08Z, 06:09Z | ch14 | D106 |
 | [Syntactic (Paterson-style) impl termination; no size-change; no built-in exceptions](syntactic-impl-termination.md) | 2026-12-09 22:29Z | ch44 | D38 |
 | [Term store passed as its own `&mut Store`; the kernel keeps only logic; lowering never sees a kernel](term-store-passed-explicitly.md) | 2026-12-12 05:28Z | compiler | D58 |

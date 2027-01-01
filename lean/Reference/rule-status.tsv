@@ -664,6 +664,7 @@ mach.type	outside the fragment
 mach.type.arg	outside the fragment
 mach.type.records	outside the fragment
 mach.value	outside the fragment
+mach.value.fits	outside the fragment
 mach.value.size	outside the fragment
 mem.abandon	outside the fragment
 mem.addr	outside the fragment

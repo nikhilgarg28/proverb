@@ -13,8 +13,9 @@ r[corp.convert]
 claim of any `Corp` covers. It is erased and trusted, and reads and writes no
 byte. Its caller gives the claim at the stake `x`, the place `a` of the first
 cell, the list `old` of what the cells hold as `T`, a relation `post`, and a
-function `after` from the new list to a stake. `T` and `U` have equal size
-and equal alignment, which the caller proves also where no cell is full. The
+function `after` from the new list to a stake. `T` and `U` both fit the target's
+size limit (`layout_fits`) and have equal size and equal alignment. The caller
+proves all three, also where no cell is full. The
 call gives a list `new` and the claim at the stake `after(new)`. `new` has the
 length of `old`. An empty cell stays empty, and a full cell that held `v` holds
 a `w` with `post(v)(w)`.
@@ -29,7 +30,8 @@ For every `new` that `post` allows, the caller proves
   `x` and `rest`: going through the cells in order, the block of each full one
   is `K`'s, a take of `v` as `T` does not fault, and then a store of `w` as `U`
   does not fault. The books accept the memory after the last step with the join
-  of `after(new)` and `rest`. Between the steps they need not.
+  of `after(new)` and `rest`. Between the steps they need not. The steps change
+  the records of the cells, and the bytes of the memory stay what they were.
 
 Whether a value is copyable follows from `T` and `U`, and the caller cannot
 say otherwise. The steps are only how the condition is stated: nothing is taken
@@ -39,10 +41,14 @@ the list.
 r[corp.convert.values]
 For each `v` that `old` holds, the caller proves that some `w` has both
 `reinterprets<T, U>(v, w)` and `post(v)(w)`, and that no other value has
-`post(v)`. The proof may assume `layout_fits` of both types. It proves nothing
-for an empty cell. A conversion that `reinterprets` refuses is refused here: a
+`post(v)`. It proves nothing for an empty cell. A conversion that `reinterprets` refuses is refused here: a
 part of `v` that may not be lost is a part of `w`, and nothing is made that `v`
 did not hold.
+
+r[mach.value.fits]
+`size_of<T>()` and `align_of<T>()` also give `layout_fits<T>()`. A program that
+is built with a call of either at a type over the size limit is refused, also
+where the result is not used.
 
 ## `Heap`
 

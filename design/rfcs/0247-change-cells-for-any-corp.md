@@ -71,10 +71,11 @@ pub trusted ".." fn convert_at<
     y: S, yt: @(y === after(new)), h: Holding<S, K, y>,
 )
     needs(
+        @(layout_fits<T>()), @(layout_fits<U>()),
         @(layout_size<T>() === layout_size<U>()),
         @(layout_align<T>() === layout_align<U>()),
         // the values: each has an image that `post` picks out
-        @(forall |v: Snap<T>| among(old, v) ==> layout_fits<T>() ==> layout_fits<U>()
+        @(forall |v: Snap<T>| among(old, v)
             ==> request<U>(|w| reinterprets<T, U>(v, w), post(v))),
         // the books: whatever the images are
         @(forall |new: List<Option<Snap<U>>>|
@@ -83,9 +84,23 @@ pub trusted ".." fn convert_at<
 ```
 
 `request(accepts, post)` is foundation's own: some `b` has `accepts(b)` and
-`post(b)`, and nothing else has `post`. The two `layout_fits` conditions are
-the ones of `reinterpret`'s internal form, since a type over the size limit has
-no layout to speak of. `among(old, v)` says that `v` is in some cell.
+`post(b)`, and nothing else has `post`. It is private today and becomes public.
+`among(old, v)` says that `v` is in some cell.
+
+Both types have to fit the target's size limit, and that is a condition and
+not an assumption of the others. Proofs see a type over the limit with the
+layout of a type without bytes, so `()` and a struct of 2^63 bytes have equal
+size there. `reinterpret` may assume that its types fit, because it is built
+code, and a program in which a value of such a type is built is refused. This
+function is erased, and nothing would refuse the program. With the assumption
+in place of the condition, the call could be made with a `post` that nothing
+has, and would prove false.
+
+For a type without parameters `_` proves that it fits. Generic code gets the
+fact from `size_of<T>()` and `align_of<T>()`, which gain
+`gives(@(layout_fits<T>()))`. Both are run-time functions, so the compiler lays
+out `T` where it builds the call, and refuses a type over the limit. The result
+is a constant, and an unused one costs nothing.
 
 `related` and `relabels` are ordinary logic functions, whose bodies are part of
 what is trusted:
@@ -105,26 +120,38 @@ logic fn steps<K, T, U>(m: Mem, a: Loc, old, new) -> Prop {
     match (old, new) {
         (Cons(Some(v), xs), Cons(Some(w), ys)) => {
             let e = with_rec(m, a, None);
-            let m2 = stored(e, a, w, copyable<U>());
+            let m2 = stored(e, a, w, copyable<U>());    // the records only
             (m.tags)(a.addr().blk) === typeid<K>() && take(m, a, v, copyable<T>(), e)
                 && store(e, a, w, copyable<U>(), m2) && steps<K, T, U>(m2, a.elem<T>(1), xs, ys)
         }
         (Cons(None, xs), Cons(None, ys)) => steps<K, T, U>(m, a.elem<T>(1), xs, ys),
-        _ => true,
+        (Nil, Nil) => true,
+        _ => false,
+    }
+}
+
+// The memory after the run.
+logic fn changed<T, U>(m: Mem, a: Loc, old, new) -> Mem {
+    match (old, new) {
+        (Cons(Some(_), xs), Cons(Some(w), ys)) =>
+            changed<T, U>(stored(with_rec(m, a, None), a, w, copyable<U>()), a.elem<T>(1), xs, ys),
+        (Cons(None, xs), Cons(None, ys)) => changed<T, U>(m, a.elem<T>(1), xs, ys),
+        _ => m,
     }
 }
 
 logic fn relabels<K, T, U>(x, a, old, new, y) -> Prop {
-    (forall |i, v| at(old, i) === Some(v) ==> may<K>(x, a.elem<T>(i), layout_size<T>(), Access::Write))
-        && (forall |i, w| at(new, i) === Some(w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>()))
+    (forall |i, v| holds(old, i, v) ==> may<K>(x, a.elem<T>(i), layout_size<T>(), Access::Write))
+        && (forall |i, w| holds(new, i, w) ==> keeps<K>(y, a.elem<T>(i), copyable<U>()))
         && (forall |m, rest| K::books(view(m, K), join(x, rest))
             ==> steps<K, T, U>(m, a, old, new)
                 && K::books(view(changed(m, a, old, new), K), join(y, rest)))
 }
 ```
 
-`changed` is the memory that `steps` ends with. The matches on two lists are
-shorthand for nested ones. The copy flags are fixed by the types: with a free
+`holds(xs, i, v)` says that cell `i` of `xs` is full and has `v`. `stored`
+changes records and no byte, so the condition is about the memory as it really
+is after the call. The matches on two lists are shorthand for nested ones. The copy flags are fixed by the types: with a free
 flag a caller could store a value that may not be lost as if it were copyable,
 and then nobody would have to own it.
 
@@ -151,6 +178,7 @@ in the way of the other:
 logic fn relabels_one<K, T, U>(.., h: @(corp::replaces<K, T, U>(x, a, v, w, copyable<T>(), copyable<U>(), y)))
     -> @(relabels<K, T, U>(x, a, [Some(v)], [Some(w)], y));
 logic fn relabels_then<K, T, U>(..,
+    even: @(len(xs) === len(us)),
     first: @(relabels<K, T, U>(x, a, xs, us, y)),
     more: @(relabels<K, T, U>(y, a.elem<T>(len(xs)), ys, vs, z)),
     room: @(..),    // `x` already allows a write to each full cell of `ys`
@@ -175,7 +203,7 @@ pub fn reinterpret_cells<T, U, a: Loc, n: Nat>(p: Ptr<T>, g: Grants<T, a, n, FUL
     needs(@(p.loc() === a),
           @(layout_size<T>() === layout_size<U>()), @(layout_align<T>() === layout_align<U>()),
           @(forall |i: Nat| forall |v: Snap<T>|
-              at(snap!(g).slots(), i) === Some(Slot::Init(v)) ==> reinterprets<T, U>(v, map(v))))
+              i < len(snap!(g).slots()) ==> get(snap!(g).slots(), i) === Slot::Init(v) ==> reinterprets<T, U>(v, map(v))))
     gives(@(q.loc() === a), @(snap!(g2).slots() === map_slots(snap!(g).slots(), map)));
 ```
 
@@ -237,13 +265,20 @@ them today (`replace_cell_ok`). Nothing was tried in Lean.
 | Rule | Examples |
 |---|---|
 | `corp.convert` | `litmus-packages/change-stored-types/own-corp.accept.json`, `litmus-packages/change-stored-types/own-corp-books.reject.json` |
-| `corp.convert.values` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/wrong-map.reject.json`, `litmus-packages/change-stored-types/loses-a-box.reject.json` |
+| `corp.convert.values` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/keeps-a-box.accept.json`, `litmus-packages/change-stored-types/wrong-map.reject.json`, `litmus-packages/change-stored-types/over-the-limit.reject.json`, `litmus-packages/change-stored-types/loses-a-box.reject.json` |
+| `mach.value.fits` | `litmus-packages/change-stored-types/keeps-a-box.accept.json`, `litmus-packages/change-stored-types/size-of-over-the-limit.reject.json` |
 | `heap.convert` | `litmus-packages/change-stored-types/own-container.accept.json`, `litmus-packages/change-stored-types/shared-cells.reject.json` |
 | `reprchange.inner` | `litmus-packages/change-stored-types/map.accept.json`, `litmus-packages/change-stored-types/empty-vec-size.reject.json`, `litmus-packages/change-stored-types/other-alignment.reject.json` |
 
-Three rules keep their examples and get new words on acceptance. `corp.trait`
-lists the ways in which a claim at a `Corp`'s asset may change, and gains a
-conversion. `coerce.inner` says that its methods rest on a function of
+The examples are written by hand, and run only once the functions exist.
+
+Three rules keep their examples and get new words on acceptance. In
+`corp.trait`, the sentence "At a Corp's asset, a claim is created only by a
+birth, given up only by a retire, and otherwise split, joined, or changed by an
+access the books allow or by an exchange that keeps the books for every rest"
+gets "by an access the books allow, by a conversion (`corp.convert`) or by an
+exchange that keeps the books for every rest". This adds a way for a claim to
+change, and takes none away. `coerce.inner` says that its methods rest on a function of
 `std::heap`, and will name `convert_at` below it. `reprchange.owner` describes
 owner conversion in general, and refers to chapter 247 for the cases where the
 number of elements stays.
@@ -259,7 +294,7 @@ number of elements stays.
 | Modules, compilation and caching | std grows by the new proofs and loses the `Heap`-only function's. The build measures the load time. |
 | C interoperability | None. |
 | Diagnostics | P0312 at the map or the books, as for `view_as`. |
-| Trust model and Lean model | `convert_at` takes the place of `mem.coerce_cells` in `trusted.transmute`. Its Lean proof is an induction over the run whose step is a take, `reinterprets` and a store. The model's store writes the encoding of the new value, and here the old bytes stay, which may differ in padding. So the proof needs that a `Corp`'s books do not depend on bytes. In source they cannot, since a `View` has none. The Lean model's `Corp` gets that as a law. The books are promised only at the end of a run, so the induction is over memories, and the invariant is restored once. |
+| Trust model and Lean model | `convert_at` takes the place of `mem.coerce_cells` in `trusted.transmute`. Its Lean proof is an induction over the run whose step is a take, `reinterprets` and a store. The model's store writes the encoding of the new value, and here the old bytes stay, which may differ in padding. A `View` shows a block's bytes, so a `Corp`'s books may depend on them. The step is therefore stated with the bytes as they are, in source and in Lean, and is not derived from the model's store. That the new record agrees with the old bytes is what `reinterprets` says. The books are promised only at the end of a run, so the induction is over memories, and the invariant is restored once. |
 
 Cells whose content may change behind a shared reference (RFC 0217) are
 refused by `reinterprets` already, unless they pass whole.
