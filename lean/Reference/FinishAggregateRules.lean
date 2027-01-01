@@ -70,6 +70,10 @@ theorem cleanup (x : String) (n : Nat) :
     complete (sourceRules K) ⟨.scopeExit n,w,s⟩ ["locals to end"] := by
   constructor <;> constructor <;> rfl
 
+theorem returnLoans :
+    complete (sourceRules K) ⟨.returnLoans,w,s⟩ ["borrowed parameters restored"] := by
+  constructor <;> rfl
+
 theorem ownedPattern (x : String) (pat : LetPlacePattern)
     (found : s.flow.lookup x = some ⟨ty,.owned,c⟩) :
     complete (sourceRules K) ⟨.letPlace x pat,w,s⟩ ["ignored parts"] ∧
@@ -162,6 +166,10 @@ theorem partialRead (x : String) (found : s.flow.lookup x = some ⟨ty,m,.opened
   simp only [complete,RuleSite.claims,List.filter_cons,allRules,Bool.true_and,
     valuesOpenJoin,valuesModesBare,valuesMoved,valuesOpenClose,valuesLocal,moved,found,
     Option.any_some,partialValue,Bool.and_false,Bool.false_and,Bool.false_eq_true,↓reduceIte]
+  constructor <;> rfl
+
+theorem holds (edges : At (Flow T L)) :
+    complete (sourceRules K) ⟨.holdEdges edges,w,s⟩ ["holds at exit"] := by
   constructor <;> rfl
 
 theorem join (site : JoinState.Site) (edges : At (Flow T L))
