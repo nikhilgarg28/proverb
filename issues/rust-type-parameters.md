@@ -79,3 +79,25 @@ something else on each side, and each needed a rule, a copy or a type of its own
 - A Rust `HashMap` in a field of a Proverb struct, swapped by Proverb's `std::mem::swap`, moved with the struct, changed through a returned `&'a mut u32`, and dropped once.
 
 Not tried: types with lifetimes, threads, sizes found by the compilers, and generic code of the program around it.
+
+### 2027-01-01 00:57Z, Nikhil on the same bytes, and more trials
+
+"This is good - please do any spikes or investigations to see how far we can push. I'm happy to change any parts of the rfc so far if that allows us to cover larger subset of crossings while staying sounds".
+
+[The trials](../spikes/rust-generics/README.md) change the design above in four ways:
+
+- **A Rust value in Proverb lies in a cell** (RFC 0217). As plain bytes it allowed a false proof, since Rust may change a value behind `&`. Nikhil agreed on 2026-12-10 that proofs know nothing of a Rust value, in the review of the first
+  interop RFC (PR 105).
+- **The compilers needn't take turns for a type that Rust picks.** Rust hands over a table of its methods.
+- **A closure or value may be kept or used on other threads**, if it has `Send`, and is `Closed` where Rust asks for `'static`. So `rust.callbacks` can allow what it refuses today, which is 360 functions in the 15 crates.
+- **A program type with a lifetime** may be possible for traits whose methods all take a value. For others, as `Default`, Rust may keep the function after the borrow has ended.
+
+### 2027-01-01 01:01Z, Nikhil: "Another option is to generate bridge via dyn?"
+
+*Recommended:* `dyn` where Rust picks the type, and for `dyn Trait` itself. An instance with the type's own bytes where the program picks it. One `dyn` type for all program types is slower, has no form for functions without a value
+such as `T::default`, and makes `Any` unsound.
+
+### Estimate
+
+A count of the reasons in a list of 824 functions that were left out: 360 take a closure, 250 have a type parameter, 33 return what borrows the text they were given, and 181 have other reasons. If all of the first three groups cross, that is about 94%
+of the functions of the 15 crates, up from 80.5%. It counts reasons, and no such function was run. The first interop RFC had 95.7% for 93 crates, by a model that sorted signatures.
