@@ -523,9 +523,10 @@ pub struct RustCall {
     /// The types of the program in the arguments, each once.
     pub own: Vec<RustType>,
     /// What these implement of Rust's traits, as far as the bounds ask for it:
-    /// the position in `own`, and the trait. After the addresses for `own`, the
-    /// function takes those of pointers to each function of these traits.
-    pub implemented: Vec<(usize, String)>,
+    /// the position in `own`, and the trait with its type arguments. After the
+    /// addresses for `own`, the function takes those of pointers to each
+    /// function of these traits.
+    pub implemented: Vec<(usize, String, Vec<RustArgument>)>,
     /// How many addresses the C function takes.
     pub parameters: usize,
 }

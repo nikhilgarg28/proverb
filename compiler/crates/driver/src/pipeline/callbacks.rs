@@ -159,7 +159,14 @@ fn input_type(
     scope: &[Generic],
     site: Site<'_>,
 ) -> Option<Tokens> {
-    indexed_type(view, ty, scope, site, &mut |_, _| None)
+    indexed_type(view, ty, &named(scope), site, &mut |_, _| None)
+}
+
+/// How a type says its type parameters.
+type Spelled<'a> = dyn Fn(usize) -> Option<Tokens> + 'a;
+
+fn named(scope: &[Generic]) -> impl Fn(usize) -> Option<Tokens> {
+    |i| Some(Tokens::ident(&scope.get(i)?.name))
 }
 
 // A scoped index has no source spelling outside its introducing block.
@@ -168,14 +175,14 @@ fn input_type(
 fn indexed_type(
     view: &View<'_>,
     ty: proverb_types::Ty,
-    scope: &[Generic],
+    scope: &Spelled<'_>,
     site: Site<'_>,
     index: &mut impl FnMut(u32, proverb_resolve::ItemId) -> Option<Tokens>,
 ) -> Option<Tokens> {
     let kind = view.kind(ty);
     let (mut out, list, end) = match kind {
         Kind::ScopedIndex(key, id) => return index(key, id),
-        Kind::Param(i) => return Some(Tokens::ident(&scope.get(i as usize)?.name)),
+        Kind::Param(i) => return scope(i as usize),
         // an array's length or a const argument
         Kind::Numeral(n) => return Some(Tokens::index(n.try_into().ok()?)),
         Kind::Adt(id, l) => {
@@ -299,7 +306,7 @@ impl Indices<'_> {
         at: Node<'_>,
         place: Place,
     ) -> Option<Tokens> {
-        indexed_type(view, ty, scope, site, &mut |key, id| {
+        indexed_type(view, ty, &named(scope), site, &mut |key, id| {
             let index = self.named.entry(key).or_insert_with(|| {
                 let name = format!("{}Index{}", self.prefix, key.wrapping_sub(self.owner.node));
                 Index {
@@ -615,10 +622,9 @@ fn callback(
     let mut associated = Tokens::default();
     // Substitute every trait parameter, including independent state and
     // input types. The associated output can occur inside a return type.
-    let signature_type = |t| match view.kind(t) {
-        Kind::Param(i) if i > 0 => types.get(i as usize - 1).map(|t| quote!([t])),
-        _ => input_type(&view, t, scope.params, site),
-    };
+    // `Self` is the first
+    let given = |i: usize| types.get(i.checked_sub(1)?).map(|t| quote!([t]));
+    let signature_type = |t| indexed_type(&view, t, &given, site, &mut |_, _| None);
     let inferred = enclosing.exprs.get(&expr.index()).copied();
     let mut result_type = |t, actual: Option<proverb_types::Ty>| {
         if let Kind::Associated(owner, member, _, _) = view.kind(t)

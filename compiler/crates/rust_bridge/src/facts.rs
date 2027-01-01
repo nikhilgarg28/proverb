@@ -84,6 +84,17 @@ pub struct TypeParam {
 }
 
 impl TypeParam {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            send: false,
+            copy: false,
+            closed: false,
+            unpin: false,
+            traits: vec![],
+        }
+    }
+
     pub fn proverb(&self) -> String {
         let mut bounds = vec![];
         if self.copy {
@@ -129,6 +140,40 @@ pub struct Trait {
     pub members: Vec<Member>,
 }
 
+/// `FnMut(&T, u32) -> bool` as a trait with one method, which a closure of the
+/// program implements (`rust.generic.kept`).
+pub struct Call {
+    /// `Fn`, `FnMut` or `FnOnce`.
+    pub kind: &'static str,
+    /// The type parameters that the closure's types mention.
+    pub params: Vec<String>,
+    /// How many of them occur in what it is given. Each of the others is an
+    /// associated type, which the closure decides.
+    pub given: usize,
+    /// The types of its parameters in Rust, with a lifetime for each borrow.
+    pub inputs: Vec<String>,
+    pub lives: usize,
+    pub output: String,
+    pub function: Function,
+}
+
+/// What a closure is given and returns, as a function has it.
+type Shape<'tcx> = (DefId, Ty<'tcx>, Ty<'tcx>);
+
+/// The associated type for the type parameter `i` that only the result has.
+pub fn output(i: usize) -> String {
+    match i {
+        0 => "Output".into(),
+        _ => format!("Output{}", i + 1),
+    }
+}
+
+fn applied_call(name: &str, types: &[String], given: usize) -> String {
+    let decided = (types[given..].iter().enumerate()).map(|(i, t)| format!("{} = {t}", output(i)));
+    let all: Vec<_> = types[..given].iter().cloned().chain(decided).collect();
+    crate::form::applied(name, &all)
+}
+
 /// A member that has no default.
 pub struct Member {
     /// The function that calls it, where `Self0` stands for `Self`.
@@ -168,6 +213,8 @@ pub struct Facts {
     pub bounds: Vec<String>,
     /// Those of them that a program can implement.
     pub members: BTreeMap<String, Trait>,
+    /// Those that stand for the types of closures.
+    pub calls: BTreeMap<String, Call>,
     /// What they are implemented for, as rustc says: the trait, type parameters
     /// and the type.
     pub implement: Vec<(String, Vec<String>, Vec<TypeParam>, String)>,
@@ -256,6 +303,11 @@ pub struct Reader<'tcx> {
     bounding: RefCell<BTreeMap<String, ty::TraitRef<'tcx>>>,
     /// Whether a program can implement these, and if not why.
     tried: HashMap<String, Answer<()>>,
+    /// The closure types that bounds ask for, with the trait for each and its
+    /// name in Rust.
+    called: HashMap<Shape<'tcx>, (String, String)>,
+    /// The traits for closures, by what is the same for all type arguments.
+    shapes: HashMap<Shape<'tcx>, String>,
     /// What holds of the type parameters of the type that is read.
     env: ty::ParamEnv<'tcx>,
     /// The same, as both languages write it.
@@ -290,6 +342,8 @@ impl<'tcx> Reader<'tcx> {
             declared: HashMap::new(),
             bounding: RefCell::default(),
             tried: HashMap::new(),
+            called: HashMap::new(),
+            shapes: HashMap::new(),
             env: ty::ParamEnv::empty(),
             on: vec![],
             everything: used_show || std::env::var_os("PROVERB_BRIDGE_SURVEY").is_some(),
@@ -721,6 +775,10 @@ impl<'tcx> Reader<'tcx> {
             .map(|c| c.0.skip_norm_wip())
             .filter(|c| !self.implied(*c, [t]))
             .collect();
+        if let Err(why) = self.closures(&clauses) {
+            self.env = before;
+            return Err(why);
+        }
         let params = args.iter().filter_map(|x| x.as_type());
         let found = params
             .filter_map(|x| match x.kind() {
@@ -1050,7 +1108,7 @@ impl<'tcx> Reader<'tcx> {
                 return Err(no(format!("the parameter `{}`", p.name)));
             }
         }
-        if !gives(&function.ret) {
+        if !gives(&function.ret, false) {
             return Err(no("a result that Rust can't take yet".into()));
         }
         for (_, one) in &picked {
@@ -1206,14 +1264,7 @@ impl<'tcx> Reader<'tcx> {
     ) -> Answer<TypeParam> {
         let tcx = self.tcx;
         let lang = tcx.lang_items();
-        let mut out = TypeParam {
-            name: name.into(),
-            send: false,
-            copy: false,
-            closed: false,
-            unpin: false,
-            traits: vec![],
-        };
+        let mut out = TypeParam::new(name);
         for c in clauses {
             match c.kind().skip_binder() {
                 ty::ClauseKind::Trait(of)
@@ -1225,6 +1276,17 @@ impl<'tcx> Reader<'tcx> {
                 {
                     let id = of.def_id();
                     let plain = of.self_ty() == me;
+                    // `F: Fn(T)` asks nothing of `T`
+                    if !plain && tcx.is_fn_trait(id) {
+                        continue;
+                    }
+                    if plain && traits && tcx.is_fn_trait(id) {
+                        let shape = self.shape(clauses, c);
+                        let known = shape.and_then(|shape| self.called.get(&shape));
+                        out.traits
+                            .push(known.ok_or("a closure of an unknown type")?.clone());
+                        continue;
+                    }
                     // true of every type, as what a trait asks of its `Self`
                     let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
                     if infcx
@@ -1278,6 +1340,9 @@ impl<'tcx> Reader<'tcx> {
                         return Err(format!("the bound `{name}: {}`", tcx.item_name(id)));
                     }
                 }
+                // the result of a closure, which `shape` reads
+                ty::ClauseKind::Projection(p)
+                    if traits && Some(p.def_id()) == lang.fn_once_output() => {}
                 ty::ClauseKind::Projection(p)
                     if p.projection_term.args.types().any(|t| t == me) =>
                 {
@@ -2299,6 +2364,20 @@ impl<'tcx> Reader<'tcx> {
                 ));
             }
         }
+        // the parameters that are closures, by their places in `types`
+        let mut kept_closures: Vec<(usize, Ty<'tcx>)> = vec![];
+        // one for which Rust has all types is lent for the call
+        let simple = (tcx.generics_of(id).own_params.iter()).all(|p| {
+            !matches!(p.kind, ty::GenericParamDefKind::Type { .. })
+                || clauses.iter().any(|c| {
+                    let of = c.as_trait_clause().map(|c| c.skip_binder());
+                    of.is_some_and(|of| {
+                        tcx.is_fn_trait(of.def_id()) && of.self_ty().is_param(p.index)
+                    })
+                })
+        }) && !(around.types().flat_map(|t| t.walk()))
+            .filter_map(|x| x.as_type())
+            .any(|x| matches!(x.kind(), ty::Param(p) if p.index >= OWN));
         // what it asks of the type parameters of its type
         let on_types = |reader: &Self, args| -> Answer<Vec<TypeParam>> {
             let clauses = tcx.clauses_of(id).instantiate(tcx, args);
@@ -2357,8 +2436,11 @@ impl<'tcx> Reader<'tcx> {
                         }
                         _ => false,
                     });
-                if keeps {
-                    return Err("a closure that Rust may keep or give to another thread".into());
+                if keeps || !simple {
+                    // its bounds are read once all type arguments are known
+                    kept_closures.push((types.len(), me));
+                    types.push(TypeParam::new(named(p).as_str()));
+                    continue;
                 }
                 callbacks.insert(p.index, call);
                 continue;
@@ -2455,7 +2537,10 @@ impl<'tcx> Reader<'tcx> {
             };
             // `Self: Iterator<Item = &'a T>` says what `T` is
             let decided = clauses.iter().find_map(|c| match c.kind().skip_binder() {
-                ty::ClauseKind::Projection(of) => {
+                // but the program's closure says what it returns
+                ty::ClauseKind::Projection(of)
+                    if Some(of.def_id()) != tcx.lang_items().fn_once_output() =>
+                {
                     let term = of.term.as_type()?;
                     let inside = |t: Ty<'tcx>| t.walk().any(|x| x.as_type() == Some(me));
                     if !inside(term) || of.projection_term.args.types().any(inside) {
@@ -2517,12 +2602,27 @@ impl<'tcx> Reader<'tcx> {
         .any(|x| matches!(x.kind(), ty::Param(p) if p.index >= OWN));
         let others = !types.is_empty() || generic || !choices.is_empty();
         if !callbacks.is_empty() && others {
-            return Err("a closure for a generic function".into());
+            return Err("a closure that is kept beside one that is lent".into());
         }
         if choices.len() > 1 {
             return Err("more than one type parameter".into());
         }
+        let closures = |reader: &mut Self, args, types: &[TypeParam]| {
+            let clauses = tcx.clauses_of(id).instantiate(tcx, args);
+            let clauses: Vec<_> = (clauses.into_iter())
+                .map(|c| c.0.skip_norm_wip())
+                .filter(|c| !reader.implied(*c, shown))
+                .collect();
+            let known = reader.closures(&clauses);
+            let mut types = types.to_vec();
+            for (at, me) in &kept_closures {
+                known.clone()?;
+                types[*at] = reader.bounds(&clauses, *me, &types[*at].name, true)?;
+            }
+            Ok::<_, String>(types)
+        };
         let Some((p, fit)) = choices.pop() else {
+            let types = closures(self, whole, &types)?;
             let on_types = on_types(self, whole)?;
             return Ok(vec![
                 self.instance(id, whole, name, on, callbacks, types, on_types)?,
@@ -2567,8 +2667,9 @@ impl<'tcx> Reader<'tcx> {
                 }
             }));
             self.keys = before.clone();
-            let made = on_types(self, args).and_then(|on_types| {
-                self.instance(id, args, &name, on, HashMap::new(), types.clone(), on_types)
+            let made = closures(self, args, &types).and_then(|types| {
+                let on_types = on_types(self, args)?;
+                self.instance(id, args, &name, on, HashMap::new(), types, on_types)
             });
             match made {
                 Ok(one) => {
@@ -3162,6 +3263,235 @@ impl<'tcx> Reader<'tcx> {
         Ok(found.map(|(m, xs)| (m, xs, ret)))
     }
 
+    /// What the closure of a bound is given and returns, without lifetimes.
+    fn shape(&self, clauses: &[ty::Clause<'tcx>], bound: &ty::Clause<'tcx>) -> Option<Shape<'tcx>> {
+        let tcx = self.tcx;
+        let of = bound.as_trait_clause()?;
+        let of = tcx.instantiate_bound_regions_with_erased(of);
+        let me = of.self_ty();
+        let ret = clauses.iter().find_map(|c| {
+            let p = c.as_projection_clause()?;
+            if Some(p.item_def_id()) != tcx.lang_items().fn_once_output() {
+                return None;
+            }
+            let p = tcx.instantiate_bound_regions_with_erased(p);
+            (p.projection_term.args.type_at(0) == me).then(|| p.term.expect_type())
+        });
+        let inputs = tcx.erase_and_anonymize_regions(of.trait_ref.args.type_at(1));
+        let ret = tcx.erase_and_anonymize_regions(ret.unwrap_or(tcx.types.unit));
+        Some((of.def_id(), inputs, ret))
+    }
+
+    /// Makes the traits for the closures that these bounds ask for.
+    fn closures(&mut self, clauses: &[ty::Clause<'tcx>]) -> Answer<()> {
+        for c in clauses {
+            let of = c.as_trait_clause();
+            if !of.is_some_and(|of| self.tcx.is_fn_trait(of.def_id())) {
+                continue;
+            }
+            let shape = (self.shape(clauses, c)).ok_or("a closure of an unknown type")?;
+            if !self.called.contains_key(&shape) {
+                let known = self.call(shape)?;
+                self.called.insert(shape, known);
+            }
+        }
+        Ok(())
+    }
+
+    /// The trait for a closure type, with its arguments, and the type in Rust.
+    fn call(&mut self, (of, inputs, ret): Shape<'tcx>) -> Answer<(String, String)> {
+        let tcx = self.tcx;
+        // `T` of any function is `T0_` of the trait
+        let mut given: Vec<Ty<'tcx>> = vec![];
+        let own = |i: usize| {
+            let name = Symbol::intern(&format!("T{i}_"));
+            Ty::new_param(tcx, OWN + 950 + i as u32, name)
+        };
+        let plain = |t: Ty<'tcx>, given: &mut Vec<Ty<'tcx>>| {
+            t.fold_with(&mut ty::BottomUpFolder {
+                tcx,
+                ty_op: |t| {
+                    if !matches!(t.kind(), ty::Param(_)) {
+                        return t;
+                    }
+                    let at = given.iter().position(|x| *x == t).unwrap_or_else(|| {
+                        given.push(t);
+                        given.len() - 1
+                    });
+                    own(at)
+                },
+                lt_op: |r| r,
+                ct_op: |c| c,
+            })
+        };
+        let ins = plain(inputs, &mut given);
+        let inside = given.len();
+        let out = plain(ret, &mut given);
+        let shape = (of, ins, out);
+        let own: Vec<_> = (0..given.len()).map(own).collect();
+        let name = match self.shapes.get(&shape) {
+            Some(name) => name.clone(),
+            None => {
+                let mut call = self.new_call(shape, &own, inside)?;
+                let mut name = format!("rust_{}", call.kind);
+                let parts = call.function.args.iter().skip(1);
+                let parts = parts.filter_map(|a| match a {
+                    Arg::Plain(p) => Some(p.form.proverb()),
+                    Arg::Call(_) => None,
+                });
+                let ret = Some(call.function.ret.proverb()).filter(|r| r != "()");
+                for part in parts.chain(ret) {
+                    let part = part.replace(|c: char| !c.is_alphanumeric(), " ");
+                    name += "_";
+                    name += &part.split_whitespace().collect::<Vec<_>>().join("_");
+                }
+                while self.facts.calls.contains_key(&name) || self.taken.contains_key(&name) {
+                    name += "_";
+                }
+                let mut me = TypeParam::new("Self0");
+                let of = applied_call(&name, &call.params, inside);
+                me.traits.push((of, String::new()));
+                call.function.on.insert(0, me);
+                self.facts.calls.insert(name.clone(), call);
+                self.shapes.insert(shape, name.clone());
+                name
+            }
+        };
+        let mut shown = vec![];
+        for t in given {
+            shown.push(self.form(t)?.proverb());
+        }
+        let ty::Tuple(xs) = inputs.kind() else {
+            return Err("a closure of an unknown type".into());
+        };
+        let xs: Vec<_> = (xs.iter()).map(|x| crate::named!(x.to_string())).collect();
+        let rust = crate::named!(format!("{}({}) -> {ret}", tcx.item_name(of), xs.join(", ")));
+        Ok((applied_call(&name, &shown, inside), rust))
+    }
+
+    fn new_call(
+        &mut self,
+        (of, inputs, ret): Shape<'tcx>,
+        params: &[Ty<'tcx>],
+        inside: usize,
+    ) -> Answer<Call> {
+        let tcx = self.tcx;
+        let lang = tcx.lang_items();
+        let (kind, mode) = match () {
+            () if lang.fn_trait() == Some(of) => ("Fn", "&"),
+            () if lang.fn_mut_trait() == Some(of) => ("FnMut", "&mut"),
+            () if lang.fn_once_trait() == Some(of) => ("FnOnce", ""),
+            () => return Err("an `async` closure".into()),
+        };
+        let ty::Tuple(xs) = inputs.kind() else {
+            return Err("a closure of an unknown type".into());
+        };
+        let whole = |of: &str, rust: String, mode: &str| match mode {
+            "" => Form::Whole {
+                proverb: of.into(),
+                rust,
+                keys: vec![],
+            },
+            _ => Form::WholeRef {
+                proverb: of.into(),
+                rust,
+                keys: vec![],
+                key: None,
+                exclusive: mode == "&mut",
+            },
+        };
+        let mut args = vec![Arg::Plain(Param {
+            name: "self".into(),
+            mode,
+            form: whole("Self0", "Self0".into(), mode),
+        })];
+        for (i, t) in xs.iter().enumerate() {
+            let no = || format!("a closure that is given `{t}`");
+            let form = match t.kind() {
+                // the value itself is lent, which both languages write alike
+                ty::Ref(_, x, m) if !x.is_str() && !matches!(x.kind(), ty::Slice(_)) => {
+                    let of = self.form(*x).map_err(|_| no())?;
+                    let same = matches!(
+                        of,
+                        Form::Scalar(..)
+                            | Form::Char
+                            | Form::Float(_)
+                            | Form::Own { .. }
+                            | Form::Whole { .. }
+                    );
+                    if !same || !of.keys().is_empty() {
+                        return Err(no());
+                    }
+                    let mode = if m.is_mut() { "&mut" } else { "&" };
+                    whole(&of.proverb(), self.rust(*x), mode)
+                }
+                _ => self.form(t).map_err(|_| no())?,
+            };
+            let ok = match &form {
+                Form::WholeRef { .. } | Form::Whole { .. } | Form::Own { .. } => true,
+                Form::Text { exclusive, .. } => !exclusive,
+                Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
+                _ => false,
+            };
+            if !ok || !form.keys().is_empty() {
+                return Err(no());
+            }
+            args.push(Arg::Plain(Param {
+                name: format!("a{i}"),
+                mode: match t.kind() {
+                    ty::Ref(_, _, m) if m.is_mut() => "&mut",
+                    ty::Ref(..) => "&",
+                    _ => "",
+                },
+                form,
+            }));
+        }
+        let given = self.form(ret)?;
+        // `AsyncFd<T>` asks something of `T`
+        let mut clauses = vec![];
+        for t in (inputs.walk().chain(ret.walk())).filter_map(|x| x.as_type()) {
+            if let ty::Adt(def, args) = t.kind() {
+                let asked = tcx.clauses_of(def.did()).instantiate(tcx, *args);
+                clauses.extend(asked.into_iter().map(|c| c.0.skip_norm_wip()));
+            }
+        }
+        self.closures(&clauses)?;
+        let types = (params.iter().enumerate())
+            .map(|(i, t)| self.bounds(&clauses, *t, &format!("T{i}_"), true))
+            .collect::<Answer<Vec<_>>>()?;
+        let borrows = ret.walk().any(|x| x.as_region().is_some());
+        if borrows || !gives(&given, true) {
+            return Err(format!("a closure that returns `{ret}`"));
+        }
+        let (named, lives) = self.for_each_lifetime(inputs);
+        let ty::Tuple(named) = named.kind() else {
+            unreachable!("it was one")
+        };
+        let inputs = named.iter().map(|x| crate::named!(x.to_string()));
+        Ok(Call {
+            kind,
+            params: (0..params.len()).map(|i| format!("T{i}_")).collect(),
+            given: inside,
+            inputs: inputs.collect(),
+            lives: lives.len(),
+            output: crate::named!(ret.to_string()),
+            function: Function {
+                name: "call".into(),
+                rust: String::new(),
+                args,
+                ret: given,
+                method: true,
+                check: String::new(),
+                needs: None,
+                waits: false,
+                again: false,
+                enters: false,
+                types: vec![],
+                on: types,
+            },
+        })
+    }
+
     /// What Rust gives a callback.
     fn given(&mut self, inputs: &[Ty<'tcx>]) -> Answer<Vec<Param>> {
         let mut out = Vec::new();
@@ -3248,8 +3578,10 @@ fn opaque<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>) -> Option<(DefId, GenericArgs<'t
     Some((def_id, a.args))
 }
 
-/// Whether the program can give Rust a value of this form as a result.
-fn gives(form: &Form) -> bool {
+/// Whether the program can give Rust a value of this form as a result. Only
+/// `Self` may be generic for a member of a trait, where Rust may choose types.
+fn gives(form: &Form, generic: bool) -> bool {
+    let gives = |x: &Form| gives(x, generic);
     match form {
         Form::Option(x) => gives(x),
         Form::Result(x, y) => gives(x) && gives(y),
@@ -3257,7 +3589,7 @@ fn gives(form: &Form) -> bool {
         Form::Mirror { variants, .. } => {
             (variants.iter().flat_map(|v| &v.fields)).all(|(_, f)| gives(f))
         }
-        Form::Whole { proverb, .. } => proverb == "Self0",
+        Form::Whole { proverb, .. } => generic || proverb == "Self0",
         Form::Unit | Form::Scalar(..) | Form::Char | Form::Float(_) | Form::Wide(_) => true,
         Form::Own { .. } => true,
         _ => false,

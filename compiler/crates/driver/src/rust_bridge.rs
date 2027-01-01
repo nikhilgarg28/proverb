@@ -80,6 +80,8 @@ struct Trait {
     picked: Vec<String>,
     /// For each member its header, and its body behind `\u{2}` up to `\u{3}`.
     members: String,
+    /// It stands for the type of a closure, and `members` is the body.
+    call: Option<Call>,
 }
 
 /// A dynamic library, and the C functions in it that Proverb code calls.
@@ -436,6 +438,8 @@ impl Bridge {
         let native = folder.join("native.txt");
         let output = self
             .cargo("proverb-rust-shim")
+            // only in this crate (`CALLS`)
+            .env("RUSTC_BOOTSTRAP", "proverb_rust_shim")
             .arg("--crate-type")
             .arg(match self.in_memory {
                 true => "staticlib,cdylib",
@@ -529,6 +533,29 @@ impl Bridge {
                         path,
                         picked: picked.map(String::from).collect(),
                         members: next(),
+                        call: None,
+                    };
+                    traits.insert(name, of);
+                }
+                "call" => {
+                    let (name, path, used) = (next(), next(), next());
+                    let (params, lifetimes, inputs, output) = (next(), next(), next(), next());
+                    let params = params.split(',').filter(|one| !one.is_empty());
+                    let call = Call {
+                        kind: path.clone(),
+                        params: params.map(String::from).collect(),
+                        lifetimes,
+                        inputs,
+                        output,
+                    };
+                    let (by, count) = used.rsplit_once(':').unwrap_or_default();
+                    let uses = vec![(by.to_string(), count.parse().unwrap_or(0))];
+                    rust.traits.insert(name.clone(), uses);
+                    let of = Trait {
+                        path,
+                        picked: vec![],
+                        members: next(),
+                        call: Some(call),
                     };
                     traits.insert(name, of);
                 }
@@ -618,9 +645,9 @@ impl Bridge {
         }
         // a Rust type may ask for these of its arguments
         for call in program.rust_calls.values() {
-            own.implements(call);
+            own.implements(generic, call);
         }
-        let text = format!("{MADE}{}{types}", own.text(generic, false));
+        let text = format!("{CALLS}{MADE}{}{types}", own.text(generic, false));
         let source = self.folder.join("sizes/src/lib.rs");
         let answer = self.folder.join("sizes.txt");
         let bridge = stamp(&self::program()?);
@@ -720,6 +747,64 @@ impl Made {
     }
 }
 
+/// The type of a closure of Rust (`rust.generic.kept`).
+#[derive(Debug, Clone)]
+struct Call {
+    /// `Fn`, `FnMut` or `FnOnce`.
+    kind: String,
+    params: Vec<String>,
+    /// `<'f1>`, or nothing.
+    lifetimes: String,
+    /// A tuple.
+    inputs: String,
+    output: String,
+}
+
+impl Call {
+    /// How Rust calls `Own{n}`, at these type arguments of the trait.
+    fn implementation(&self, n: usize, arguments: &[String], body: &str, runs: bool) -> String {
+        let Self {
+            lifetimes,
+            inputs,
+            output,
+            ..
+        } = self;
+        let body = if runs { body } else { "loop {}" };
+        let named: String = (self.params.iter().zip(arguments))
+            .map(|(name, of)| format!("type {name} = {of};\n"))
+            .collect();
+        // what can be called often can be called once
+        let all = [
+            (
+                "FnOnce",
+                "call_once",
+                "mut self",
+                "FnMut::call_mut(&mut self, all)",
+            ),
+            ("FnMut", "call_mut", "&mut self", "Fn::call(&*self, all)"),
+            ("Fn", "call", "&self", ""),
+        ];
+        let mut out = format!("const _: () = {{\n{named}");
+        for (kind, name, this, by_next) in all {
+            let of = match kind {
+                "FnOnce" => format!("type Output = {output}; "),
+                _ => String::new(),
+            };
+            let last = *kind == *self.kind;
+            let body = if last { body } else { by_next };
+            writeln!(
+                out,
+                "impl{lifetimes} {kind}<{inputs}> for Own{n} {{ {of}extern \"rust-call\" fn {name}({this}, all: {inputs}) -> {output} {{ {body} }} }}"
+            )
+            .unwrap();
+            if last {
+                break;
+            }
+        }
+        out + "};\n"
+    }
+}
+
 /// How often the sizes may change. Each round after the first adds what the
 /// one before found out, so a program would need types of that depth.
 const ROUNDS: usize = 64;
@@ -731,6 +816,10 @@ use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 ";
+
+/// The library implements the traits of closures for the program's types.
+/// The version of rustc is fixed, so what is unstable doesn't change.
+const CALLS: &str = "#![feature(fn_traits, unboxed_closures)]\n";
 
 fn refused(source: &Path, output: &std::process::Output) -> Failure {
     let mut failure = Failure::new(
@@ -756,18 +845,29 @@ struct Own {
     /// By name: the number, the declaration.
     found: BTreeMap<String, (usize, String)>,
     /// The traits of Rust that each has, as far as they are asked for.
-    implemented: BTreeSet<(usize, String)>,
+    implemented: Vec<(usize, String, Vec<String>)>,
     /// Those whose bytes may be copied.
     copies: BTreeSet<usize>,
 }
 
 impl Own {
     /// What the types of the program implement of Rust's traits.
-    fn implements(&mut self, call: &RustCall) {
-        for (at, name) in &call.implemented {
+    /// The positions in `implemented` of what the types of a call implement.
+    fn implements(&mut self, generic: &Generic, call: &RustCall) -> Vec<usize> {
+        let mut out = vec![];
+        for (at, name, arguments) in &call.implemented {
             let n = self.number(&call.own[*at]);
-            self.implemented.insert((n, name.clone()));
+            let arguments = (arguments.iter())
+                .map(|a| self.write(generic, std::slice::from_ref(a), &call.own))
+                .collect();
+            let one = (n, name.clone(), arguments);
+            let known = self.implemented.iter().position(|x| *x == one);
+            out.push(known.unwrap_or_else(|| {
+                self.implemented.push(one);
+                self.implemented.len() - 1
+            }));
         }
+        out
     }
 
     fn new(program: &Program) -> Result<Self> {
@@ -775,7 +875,7 @@ impl Own {
         Ok(Self {
             layouts: layouts.map_err(|e| Failure::new(902, e, ""))?,
             found: BTreeMap::new(),
-            implemented: BTreeSet::new(),
+            implemented: vec![],
             copies: BTreeSet::new(),
         })
     }
@@ -852,12 +952,26 @@ impl Drop for Own{n} {{
         all.sort();
         let mut out: String = all.into_iter().map(|(_, text)| &**text).collect();
         let mut clones = BTreeSet::new();
-        for (n, name) in &self.implemented {
+        for (i, (n, name, arguments)) in self.implemented.iter().enumerate() {
             let Some(of) = generic.traits.get(name) else {
                 continue;
             };
             if of.path == "std::clone::Clone" {
                 clones.insert(*n);
+            }
+            for (function, _) in generic.rust.traits[name].iter().filter(|_| runs) {
+                let function = last(function);
+                writeln!(
+                    out,
+                    "static USES{i}_{function}: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());"
+                )
+                .unwrap();
+            }
+            let uses = format!("USES{i}");
+            if let Some(call) = &of.call {
+                let text = call.implementation(*n, arguments, &of.members, runs);
+                out += &text.replace("USES@", &uses);
+                continue;
             }
             let mut members = String::new();
             for member in of.members.split('\u{3}') {
@@ -867,16 +981,8 @@ impl Drop for Own{n} {{
                 let body = if runs { body } else { "loop {}" };
                 writeln!(members, "    {} {{ {body} }}", header.trim()).unwrap();
             }
-            let members = members.replace("USES@", &format!("USES{n}"));
+            let members = members.replace("USES@", &uses);
             writeln!(out, "impl {} for Own{n} {{\n{members}}}", of.path).unwrap();
-            for (function, _) in generic.rust.traits[name].iter().filter(|_| runs) {
-                let function = last(function);
-                writeln!(
-                    out,
-                    "static USES{n}_{function}: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());"
-                )
-                .unwrap();
-            }
         }
         for n in self.copies.difference(&clones) {
             writeln!(
@@ -941,10 +1047,10 @@ impl Generic {
         // for each type that Rust chooses, what Proverb calls with it
         let mut tables: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for call in calls {
-            own.implements(call);
+            let implemented = own.implements(self, call);
             let arguments = own.write(self, &call.arguments, &call.own);
-            let uses: Vec<_> = (call.implemented.iter())
-                .flat_map(|(at, name)| self.rust.traits[name].iter().map(move |f| (*at, &f.0)))
+            let uses: Vec<_> = (call.implemented.iter().zip(implemented))
+                .flat_map(|((_, name, _), i)| self.rust.traits[name].iter().map(move |f| (i, &f.0)))
                 .collect();
             let first = call.parameters - call.own.len() - uses.len();
             let all: Vec<_> = (0..call.parameters)
@@ -965,8 +1071,8 @@ impl Generic {
             let uses: String = uses
                 .iter()
                 .enumerate()
-                .map(|(i, (at, f))| {
-                    let (n, p) = (own.number(&call.own[*at]), first + call.own.len() + i);
+                .map(|(i, (n, f))| {
+                    let p = first + call.own.len() + i;
                     let f = last(f);
                     format!("    USES{n}_{f}.store(*p{p}.cast::<*mut u8>(), Relaxed);\n")
                 })
@@ -1003,7 +1109,7 @@ pub unsafe extern \"C\" fn {}({}) {{ unsafe {{
             )
             .unwrap();
         }
-        let chosen = (own.implemented.iter()).filter_map(|(_, name)| self.traits.get(name));
+        let chosen = (own.implemented.iter()).filter_map(|(_, name, _)| self.traits.get(name));
         for of in chosen.flat_map(|of| &of.picked) {
             tables.entry(of).or_default();
         }

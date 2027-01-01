@@ -1,5 +1,7 @@
 //! The two sides of the bridge: `shim.rs` in Rust, and a Proverb package.
-use crate::facts::{Arg, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam};
+use crate::facts::{
+    Arg, Call, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam, output,
+};
 use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -38,6 +40,9 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
     };
     for (name, of) in &facts.members {
         out.implementable(name, of);
+    }
+    for (name, of) in &facts.calls {
+        out.callable(name, of);
     }
     // before the functions, whose structs hold them
     out.slices(facts);
@@ -525,8 +530,13 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
         });
         let lent = (words.iter().copied()).filter(|w| w.starts_with("Slice_"));
         let bounds = facts.bounds.iter().map(String::as_str);
-        let all =
-            (handles.chain(mirrors).chain(lent).chain(bounds)).chain(["Rust", "Str", "Bytes"]);
+        let calls = facts.calls.keys().map(String::as_str);
+        let all = (handles
+            .chain(mirrors)
+            .chain(lent)
+            .chain(bounds)
+            .chain(calls))
+        .chain(["Rust", "Str", "Bytes"]);
         let made = (words.iter().copied())
             .filter(|w| w.starts_with("make_") || w.starts_with("Pick_") || *w == "raw");
         let all = all.chain(made);
@@ -797,6 +807,58 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
         self.picked.extend(all);
     }
 
+    /// The trait for closures of one type (`rust.generic.kept`): its
+    /// declaration, and how Rust calls a value that has it.
+    fn callable(&mut self, name: &str, of: &Call) {
+        let f = &of.function;
+        let params = (f.args.iter().skip(1)).filter_map(|a| match a {
+            Arg::Plain(p) => Some(format!(", {}", parameter(p, false).0)),
+            Arg::Call(_) => None,
+        });
+        let Some(Arg::Plain(me)) = f.args.first() else {
+            unreachable!("it has `self`")
+        };
+        let ret = match &f.ret {
+            Form::Unit => String::new(),
+            ret => format!(" -> {}", ret.proverb()),
+        };
+        let (given, decided) = f.on[1..].split_at(of.given);
+        let types: Vec<_> = given.iter().map(TypeParam::proverb).collect();
+        let (mut ret, mut outputs) = (ret, String::new());
+        for (i, t) in decided.iter().enumerate() {
+            let name = output(i);
+            ret = in_place(&ret, &t.name, &format!("Self::{name}"));
+            let bounds = t.proverb().replacen(&t.name, &name, 1);
+            let _ = writeln!(outputs, "    type {bounds};");
+        }
+        let _ = writeln!(
+            self.api,
+            "\n/// A closure that Rust has as `{}({}) -> {}`.\npub trait {}: ?Send {{\n{outputs}    fn call({}{}){ret} needs(&Rust);\n}}",
+            of.kind,
+            of.inputs.join(", "),
+            of.output,
+            applied(name, &types),
+            parameter(me, true).0,
+            params.collect::<String>()
+        );
+        let by = format!("use{}_call", self.count);
+        let count = self.used(name, f, &by, &[]);
+        let names: String = (1..=of.inputs.len()).map(|i| format!("a{i}, ")).collect();
+        let inputs: String = of.inputs.iter().map(|x| format!("{x}, ")).collect();
+        let lives: Vec<_> = (1..=of.lives).map(|i| format!("'f{i}")).collect();
+        let body = self.used_by_rust(f, &by, &[]);
+        let _ = writeln!(
+            self.table,
+            "call\t{PACKAGE}::{name}\t{}\t{PACKAGE}::generic::{by}:{count}\t{}\t{}\t({inputs})\t{}\t{}",
+            of.kind,
+            of.params.join(","),
+            applied("", &lives),
+            of.output,
+            format_args!("let ({names}) = all; {body}")
+        );
+        self.count += 1;
+    }
+
     /// The function of Proverb that Rust calls for a member of an
     /// implementation, and how many values it takes. Only plain values and
     /// types that both sides know cross.
@@ -853,7 +915,7 @@ pub unsafe fn generic_forget<T>(_: *mut u8, _: *mut u8) {}
             "// Rust calls it for an implementation of `{of}`.
 fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
 ",
-            f.on[0].proverb(),
+            (f.on.iter().map(TypeParam::proverb).collect::<Vec<_>>()).join(", "),
             params.join(", ")
         );
         for (p, one) in picked {
@@ -1543,6 +1605,7 @@ const PACKAGE: &str = "rust";
 const MADE: &str = "// Printed by the Proverb compiler from what rustc says. Do not edit.\n";
 
 const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
+#![feature(fn_traits, unboxed_closures)]
 #![allow(dead_code, unused_unsafe, unused_variables, unreachable_code, unreachable_patterns, unused_parens, unused_braces, non_camel_case_types, clippy::all)]
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};

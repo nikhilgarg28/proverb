@@ -208,7 +208,7 @@ fn a_change_in_a_rust_body_reaches_the_program() {
 #[ignore = "needs rustc-dev"]
 fn a_name_that_cannot_be_used_says_why() {
     let f = Fixture::new(
-        "pub fn kept(f: impl Fn() + Send + 'static) { std::thread::spawn(f); }
+        "pub fn kept(f: impl Fn(&u32) -> &u32 + Send + 'static) {}
          struct Hidden;
          pub struct Many<const N: usize>(pub [u8; N], Hidden);",
         "use rust::helpers::Hidden;",
@@ -358,7 +358,7 @@ fn a_person_can_ask_what_crosses() {
     let book = [
         "pub fn new() -> Book needs(&Rust)",
         "pub fn pages(&self) -> u32 needs(&Rust)",
-        "Book::each: ",
+        "pub fn each<F: ?Discard + Closed + rust_Fn>(&self, f: F) needs(&Rust)",
     ];
     let said = shows("helpers::Book", &book);
     assert!(!said.contains("two"), "{said}");
@@ -381,9 +381,9 @@ fn a_person_can_ask_what_crosses() {
         &["bridge", "show", "other"],
         "no Rust crate `other` is listed",
     );
-    // `new`, `pages`, `deeper`, `more`, `two` and `one`, but not `each`
+    // with `each`, which starts a thread with a closure
     let (output, said) = f.proverb(&["bridge", "status"]);
-    let status = "helpers 0.0.0: 6 of 7 functions cross";
+    let status = "helpers 0.0.0: 7 of 7 functions cross";
     assert!(output.status.success() && said.contains(status), "{said}");
     let nothing = "names nothing after `rust::`";
     let (_, said) = f.proverb(&["bridge", "generate"]);
@@ -1130,6 +1130,153 @@ impl Watch for P { fn seen(&self, n: u32) -> u32 needs(&rust::Rust, &mut Suspend
         "",
     );
     f.fails(&["check"], "seen");
+}
+
+/// Closures that Rust keeps, gives to another thread, or has as a type of their
+/// own (`rust.generic.kept`).
+const JOBS: &str = "use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static LEFT: AtomicU32 = AtomicU32::new(0);
+pub struct Token(u32);
+impl Token { pub fn new(n: u32) -> Self { LEFT.fetch_add(1, SeqCst); Token(n) } pub fn n(&self) -> u32 { self.0 } }
+impl Drop for Token { fn drop(&mut self) { LEFT.fetch_sub(1, SeqCst); } }
+pub fn left() -> u32 { LEFT.load(SeqCst) }
+pub fn twice(f: impl Fn(u32) -> u32 + 'static) -> u32 { f(f(1)) }
+pub fn there(f: impl FnOnce(u32) -> u32 + Send + 'static) -> u32 { std::thread::spawn(move || f(7)).join().unwrap() }
+pub fn never(f: impl FnOnce(u32) -> u32 + 'static) { drop(f) }
+fn any<F: FnOnce(u32) -> u32>(f: F) -> u32 { f(2) }
+pub fn once<F: Fn(u32) -> u32 + 'static>(f: F) -> u32 { any(&f) + any(f) }
+pub struct Kept<F> { f: F, calls: u32 }
+impl<F: FnMut(&str) -> usize> Kept<F> {
+    pub fn new(f: F) -> Self { Kept { f, calls: 0 } }
+    pub fn tell(&mut self, t: &str) -> usize { self.calls += 1; (self.f)(t) }
+    pub fn calls(&self) -> u32 { self.calls }
+}
+pub struct Jobs { all: Vec<Box<dyn FnMut(u32) -> u32 + Send>> }
+impl Jobs {
+    pub fn new() -> Self { Jobs { all: vec![] } }
+    pub fn add(&mut self, f: impl FnMut(u32) -> u32 + Send + 'static) { self.all.push(Box::new(f)) }
+    pub fn run(&mut self, x: u32) -> u32 { self.all.iter_mut().map(|f| f(x)).sum() }
+}
+pub fn apply<T, R>(x: T, f: impl FnOnce(T) -> R) -> R { f(x) }
+pub fn maybe<T, R>(x: T, f: impl FnOnce(T) -> Option<R>) -> Option<R> { f(x) }
+pub fn look<T>(x: &T, mut f: impl FnMut(&T) -> bool) -> bool { f(x) && f(x) }
+pub fn change<T>(mut x: T, mut f: impl FnMut(&mut T)) -> T { f(&mut x); f(&mut x); x }
+pub fn weigh<F: Fn(usize) -> X, X: Into<u64>>(f: F) -> u64 { f(1).into() + f(2).into() }
+pub struct Seen<T: Clone>(pub T);
+impl<T: Clone> Seen<T> { pub fn new(x: T) -> Self { Seen(x) } pub fn with<R>(&self, f: impl FnOnce(&Seen<T>) -> R) -> R { f(self) } }
+pub trait Sink { fn put(&mut self, text: &str) -> usize; }
+pub trait Shape { fn show<W: Sink>(&self, to: &mut W) -> usize; }
+struct Count(usize);
+impl Sink for Count { fn put(&mut self, text: &str) -> usize { self.0 += text.len(); self.0 } }
+struct Forward<F>([u64; 4], F);
+impl<F: FnMut(&str) -> usize> Sink for Forward<F> { fn put(&mut self, text: &str) -> usize { (self.1)(text) + self.0[3] as usize } }
+pub fn count<S: Shape>(s: &S) -> usize { s.show(&mut Count(5)) }
+pub fn forward<S: Shape>(s: &S, f: impl FnMut(&str) -> usize) -> usize { s.show(&mut Forward([1, 2, 3, 1000], f)) }
+pub fn back<T>(f: impl Fn(&T) -> &T) -> u32 { 0 }";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_keeps_closures_of_the_program() {
+    let f = Fixture::new(
+        JOBS,
+        "use rust::helpers::{apply, change, count, forward, left, look, maybe, never, once, there, twice, weigh, Jobs, Kept, Seen, Shape, Sink, Token};
+use rust::{rust_FnMut_u32_u32, rust_FnOnce_T0_T1, rust_FnOnce_u32_u32};
+struct Point { x: u32, t: Token }
+impl Drop for Point { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
+impl rust_FnMut_u32_u32 for Point {
+    fn call(&mut self, x: u32) -> u32 needs(&rust::Rust) { self.x = self.x.wrapping_add(x); self.x.wrapping_add(self.t.n()) }
+}
+struct Once { t: Token }
+impl Drop for Once { type Needs = rust::Rust; type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _t = self.t; } }
+impl rust_FnOnce_u32_u32 for Once { fn call(self, x: u32) -> u32 needs(&rust::Rust) { self.t.n().wrapping_add(x) } }
+struct Both { n: u32 }
+impl rust_FnOnce_T0_T1<u32> for Both { type Output = u32; fn call(self, x: u32) -> u32 needs(&rust::Rust) { x.wrapping_add(self.n) } }
+impl rust_FnOnce_T0_T1<u64> for Both { type Output = bool; fn call(self, x: u64) -> bool needs(&rust::Rust) { x == 9 } }
+struct Inner { a: u32 }
+impl Shape for Inner { fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) { to.put(\"abc\") } }
+struct Outer { a: u32 }
+impl Shape for Outer {
+    // a sink of another type is used while this one is
+    fn show<W: Sink + ?Discard + ?Send>(&self, to: &mut W) -> usize needs(&rust::Rust) {
+        let a = to.put(\"abc\");
+        let s = Inner { a: 1 };
+        let b = forward(&s, [] |t| -> usize { t.len() });
+        if a != 8 || b != 1003 { return 0; }
+        to.put(\"d\")
+    }
+}
+fn all() -> u32 needs(&rust::Rust) {
+    let k = 3u32;
+    if twice([k] |x: u32| -> u32 { x.wrapping_mul(k) }) != 9 { return 1; }
+    if there([k] |x: u32| -> u32 { x.wrapping_mul(k) }) != 21 { return 2; }
+    if once([k] |x: u32| -> u32 { x.wrapping_mul(k) }) != 12 { return 3; }
+    let n = 0usize;
+    let mut kept = Kept::new([mut n] |t| -> usize { n = n.wrapping_add(t.len()); n });
+    if kept.tell(\"hello\") != 5 { return 4; }
+    if kept.tell(\"you\") != 8 { return 5; }
+    if kept.calls() != 2 { return 6; }
+    // each of these has a value of its own, which is dropped with it
+    let mut jobs = Jobs::new();
+    jobs.add(Point { x: 0, t: Token::new(4) });
+    let m = 10u32;
+    jobs.add([mut m] |x: u32| -> u32 { m = m.wrapping_add(x); m });
+    if jobs.run(1) != 16 { return 7; }
+    if jobs.run(1) != 18 { return 8; }
+    never(Once { t: Token::new(5) });
+    if left() != 1 { return 9; }
+    if there(Once { t: Token::new(6) }) != 13 { return 10; }
+    if left() != 1 { return 11; }
+    // the closure decides what these return
+    let p = apply(8u32, [] |x| { Point { x: x, t: Token::new(x) } });
+    if apply(p, [k] |p: Point| -> u32 { p.x.wrapping_add(k) }) != 11 { return 12; }
+    if left() != 1 { return 13; }
+    match maybe(5u64, [] |x| { Some(Point { x: 5, t: Token::new(5) }) }) {
+        Some(p) => { if !look(&p, [] |p| -> bool { p.x == 5 }) { return 14; } }
+        None => { return 15; }
+    }
+    let p = Point { x: 1, t: Token::new(1) };
+    if change(p, [] |p| { p.x = p.x.wrapping_add(4); }).x != 9 { return 16; }
+    if left() != 1 { return 17; }
+    if Seen::new(7u32).with([] |x| -> u64 { 9 }) != 9 { return 18; }
+    if weigh([] |i| { u32::truncate(i) }) != 3 { return 19; }
+    if apply(1u32, Both { n: 3 }) != 4 || !apply(9u64, Both { n: 3 }) { return 20; }
+    let s = Outer { a: 1 };
+    if count(&s) != 9 { return 21; }
+    0
+}",
+        "    check(all() == 0);
+    check(left() == 0);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "llvm"]);
+    f.succeeds(&["run", "--backend", "c"]);
+
+    let refused = |names: &str, body: &str, why: &str| {
+        let text =
+            format!("use rust::helpers::{{{names}}};\nfn go() needs(&rust::Rust) {{ {body} }}");
+        f.main(&text, "");
+        f.fails(&["check"], why);
+    };
+    // what Rust keeps may not borrow
+    refused(
+        "never",
+        "let k = 3u32; never([&k] |x: u32| -> u32 { x.wrapping_mul(k) });",
+        "cannot keep a closure with a borrowed capture",
+    );
+    refused(
+        "never",
+        "let k = 3u32; using<a> k.lend() as h { never([h] |x: u32| -> u32 { x }); }",
+        "Closed",
+    );
+    // a closure that asks for more than Rust has
+    refused(
+        "twice",
+        "let _ = twice([] |x: u32| -> u32 needs(&mut Suspend) { x });",
+        "Suspend",
+    );
+    refused("back", "", "a closure that returns");
 }
 
 /// A type whose parameter has a default has one implementation, and one with a

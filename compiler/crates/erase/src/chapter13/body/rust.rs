@@ -104,9 +104,9 @@ pub(crate) fn lower_call(cx: &Cx<'_>, inst: &Instance, sig: &c::FnSig) -> Result
     for t in &own {
         passed.push(fx.rust_drop(&runtime_type_of(&inst.types, cx, t)?, t)?);
     }
-    for (_, name, t, e) in implemented(cx, &inst.evidence, &own)? {
-        for (function, _) in uses(cx, &name) {
-            passed.push(fx.rust_use(function, &t, &e)?);
+    for one in implemented(cx, &inst.evidence, &own)? {
+        for (function, _) in uses(cx, &one.name) {
+            passed.push(fx.rust_use(function, &one.types, &one.evidence)?);
         }
     }
     let key = key(&inst.name, arguments, chosen);
@@ -139,15 +139,23 @@ fn uses<'p>(cx: &Cx<'p>, name: &str) -> &'p [(String, usize)] {
     known.map_or(&[], |all| all)
 }
 
+/// That a type of the program implements one of Rust's traits.
+struct Implemented {
+    /// Its position in `own`.
+    at: usize,
+    /// The trait.
+    name: String,
+    /// The type, the type arguments of the trait, and its associated types.
+    types: Vec<Ty>,
+    /// What follows the type, for Rust.
+    arguments: Vec<RustArgument>,
+    evidence: c::Ev,
+}
+
 /// What the types in `own` implement of Rust's traits, as the evidence says it
-/// for the bounds of a call: the type's position, the trait, and the type with
-/// its own evidence.
-fn implemented(
-    cx: &Cx<'_>,
-    evidence: &[c::Ev],
-    own: &[RTy],
-) -> Result<Vec<(usize, String, Ty, c::Ev)>> {
-    let mut found: Vec<(usize, String, Ty, c::Ev)> = vec![];
+/// for the bounds of a call.
+fn implemented(cx: &Cx<'_>, evidence: &[c::Ev], own: &[RTy]) -> Result<Vec<Implemented>> {
+    let mut found: Vec<Implemented> = vec![];
     let mut left: Vec<&c::Ev> = evidence.iter().rev().collect();
     while let Some(e) = left.pop() {
         let c::Ev::Impl { reqs, .. } = e else {
@@ -167,8 +175,28 @@ fn implemented(
         let Some(at) = own.iter().position(|o| *o == rt) else {
             continue;
         };
-        if !(found.iter()).any(|(i, known, ..)| *i == at && *known == name) {
-            found.push((at, name, t, e.clone()));
+        let mut types = vec![t];
+        let mut decided: Vec<_> = of.assoc_tys.iter().collect();
+        decided.sort_by_key(|(name, _)| name.to_string());
+        for t in of.args.iter().chain(decided.into_iter().map(|(_, t)| t)) {
+            types.push(cx.close_ev(t, &s, &evs, &of.type_params, &[]));
+        }
+        let given = (types[1..].iter().map(|t| cx.rty(t))).collect::<Result<Vec<_>>>()?;
+        let mut all = own.to_vec();
+        let arguments = self::arguments(cx, &given, &mut all);
+        if all.len() != own.len() {
+            return Err(unsupported("a closure of a type that only its trait names"));
+        }
+        let same =
+            |one: &Implemented| one.at == at && one.name == name && one.arguments == arguments;
+        if !found.iter().any(same) {
+            found.push(Implemented {
+                at,
+                name,
+                types,
+                arguments,
+                evidence: e.clone(),
+            });
         }
     }
     Ok(found)
@@ -280,10 +308,10 @@ impl Fx<'_, '_> {
     }
 
     /// The address of a function by which Rust uses what the evidence `e` says
-    /// of the program's type `t`, as one of bytes.
-    fn rust_use(&mut self, name: &str, t: &Ty, e: &c::Ev) -> Result<LocalId> {
-        let (types, evidence) = ([t.clone()], [e.clone()]);
-        let (arguments, chosen) = self.cx.instance_at(&types, &evidence)?;
+    /// of the program's type, the first of `types`, as one of bytes.
+    fn rust_use(&mut self, name: &str, types: &[Ty], e: &c::Ev) -> Result<LocalId> {
+        let evidence = [e.clone()];
+        let (arguments, chosen) = self.cx.instance_at(types, &evidence)?;
         let key = InstanceKey::RustUses {
             name: name.into(),
             arguments,
@@ -336,9 +364,9 @@ pub(crate) fn lower_import(cx: &Cx<'_>, inst: &Instance) -> Result<Lowered> {
     let mut own = vec![];
     let shown = self::arguments(cx, arguments, &mut own);
     let implemented: Vec<_> = (implemented(cx, &inst.evidence, &own)?.into_iter())
-        .map(|(at, name, ..)| (at, name))
+        .map(|one| (one.at, one.name, one.arguments))
         .collect();
-    let functions = implemented.iter().map(|(_, name)| uses(cx, name).len());
+    let functions = (implemented.iter()).map(|(_, name, _)| uses(cx, name).len());
     let count = 1 + own.len() + functions.sum::<usize>() + values(cx, inst)?;
     let params = (0..count)
         .map(|i| by_value(fx.new_local(&format!("p{i}"), shared::byte_ptr())))
