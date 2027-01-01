@@ -1,9 +1,10 @@
 # More Rust functions cross
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** RFC 0232, accepted 2027-01-01
 - **Blocks:** building these forms in the bridge
-- **Rules:** `rust.types.wide`, `rust.types.arrays`, `rust.never`, `rust.instances.into`, `rust.instances.simple`, `rust.instances.full`, `rust.instances.items`, `rust.instances.named`, `rust.instances.clash`, `rust.instances.two`, `rust.rights.stated`
+- **Rules:** `rust.types.wide`, `rust.types.arrays`, `rust.never`
 
 ## Question
 
@@ -39,3 +40,9 @@ The bounds of the 248 functions were looked at, and about 120 can be helped. The
 Another fresh agent reviewed the rewritten text. It found that a byte could take a plain name from the type of `Into<X>`, that forms could clash, that the rule for `!` left out
 functions that cross today, and that a stated permission could cover code of a third crate also through the type a method belongs to. So the list now only grows at its end, names with the type are
 always there, and `rust.rights.stated` counts only for types that the author can know. A trial version of the bridge counted 101 functions that would cross of the 248.
+
+### 2027-01-01 00:03Z, Nikhil accepts, with another idea for type parameters
+
+[Nikhil said yes](../design/decisions/rfc-0232-accepted.md) to all four. For type parameters they proposed
+[a generic function with a `RustType` bound](rust-type-parameters.md) in the same message. So RFC 0232 has the first three, and type parameters get an RFC of their own.
+The draft of their rules by names such as `pick_Counter` is in [commit 8a49f2376c](https://github.com/nikhilgarg28/proverb/commit/8a49f2376c).
