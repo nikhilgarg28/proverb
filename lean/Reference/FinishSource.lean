@@ -1102,6 +1102,11 @@ private def sourceEnum (K : Logic T L) (rules : SourceRules T L) (w : World)
     let site := p ++ "." ++ variant
     let binderList ← enumBinders ⟨.enumArm pick.ty (!pat.names.isEmpty) binds,w,s⟩ rules site pat
     let entry := armState K s.flow pick.after pick.ty pick.value tag variant binderList (Ty.coreFields fields)
+    -- Keep the Core binder list in variant order. Register ignored parts
+    -- before the named locals, reversed for newest-first scope cleanup.
+    let old := pick.after.locals.length
+    let (named,ignored) := (entry.locals.drop old).partition fun e => pat.names.contains e.1
+    let entry := {entry with locals := entry.locals.take old ++ ignored.reverse ++ named}
     let (plan,out) ← arm {s with flow := entry, transfers := []}
     plans := plans ++ [(variant,binderList,plan)]
     if out.live then

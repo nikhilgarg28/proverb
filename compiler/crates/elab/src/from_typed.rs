@@ -15320,7 +15320,9 @@ impl<'a> Body<'a> {
             v: v.clone(),
             arms,
         });
-        for (x, t) in &payload {
+        // Register payload storage oldest-last. Named bindings are added
+        // later, so they end first, then ignored parts in declaration order.
+        for (x, t) in payload.iter().rev() {
             self.owned.insert(x.to_string(), t.clone());
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
@@ -23844,7 +23846,9 @@ impl<'a> Body<'a> {
                             self.owned.insert(x.clone(), u);
                         }
                     }
-                    for x in &binds {
+                    // Scope cleanup runs backwards. Leave the case binder
+                    // list in layout order and reverse only its registration.
+                    for x in binds.iter().rev() {
                         flow.scope.push(x.clone());
                         flow.whole.insert(x.clone());
                     }
