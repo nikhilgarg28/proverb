@@ -1,0 +1,16 @@
+{
+ "question": "Is a union of unknown variant refused where it would be dropped, when one variant holds a value that must be used up?",
+ "spec": [
+  "ops.union",
+  "values.drop.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom, !Discard)]\nstruct Debt { _seal: () }\n\n#[derive(Phantom, !Discard)]\nunion Place {\n    Here(Debt),\n    Away,\n}\n\nfn lose(_p: Place) {}\n"
+ },
+ "error": {
+  "path": "app/main.prvb",
+  "contains": "linear"
+ }
+}

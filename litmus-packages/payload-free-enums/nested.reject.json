@@ -1,0 +1,17 @@
+{
+  "question": "Does matching a pair leave its linear enum field owed?",
+  "spec": [
+    "values.match.move"
+  ],
+  "rfc": "0239",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nenum U { A, B }\n\nfn f(p: (U, bool)) { match p { (U::A, _) => {}, (U::B, _) => {}, } }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "code": "P0311",
+    "contains": "cannot be discarded"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "question": "Is a reference followed at an assignment?",
+  "spec": [
+    "ops.deref.coerce"
+  ],
+  "rfc": "0229",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\n\npub struct Point { pub x: u32, pub y: u32 }\n\nfn f(p: &Point, b: &Box<Point, Malloc>) -> u32 {\n    let mut cur: &Point = p;\n    cur = b;\n    cur.x\n}\n"
+  }
+}

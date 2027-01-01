@@ -1,0 +1,19 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn three(x: &u32) needs(@(x === 3)) {}
+
+fn put(x: &mut u32, v: u32) gives(@(final!(x) === v)) {
+    x = v;
+}
+
+fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
+
+fn f(n: N) {
+    let mut n = n;
+    put(&mut n.x, 3);
+    keep(&mut n.x);
+    three(&n.x);
+}

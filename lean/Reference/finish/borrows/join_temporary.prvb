@@ -1,0 +1,10 @@
+fn g(c: bool, v: u32) {
+    let mut x = 1u32;
+    if c {
+        let a = v;
+        x = a;
+    } else {
+        x = v;
+    }
+    prove!(x === v);
+}
