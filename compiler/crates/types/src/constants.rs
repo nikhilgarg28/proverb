@@ -518,8 +518,10 @@ enum Shape<'r> {
     Pointer,
     /// a pointer to a function
     Function,
-    /// a logical type, a proof or `!`, whose values take no bytes
+    /// a logical type or a proof, whose values take no bytes
     Empty,
+    /// `!`, which has no values
+    Never,
     /// another type of the language, by its name
     Named(&'static str),
     Other,

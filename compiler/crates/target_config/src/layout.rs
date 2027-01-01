@@ -80,12 +80,14 @@ impl Spare {
 }
 
 /// Parts being placed one after another, or one over another: the bytes used
-/// so far, the exponent of the largest alignment, the spare values of the part
-/// with the most, and whether one has no values.
+/// so far, the exponent of the largest alignment, one more than that of the
+/// first part with bytes (0 without one), the spare values of the part with the
+/// most, and whether one has no values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts {
     pub bytes: u128,
     pub log: u32,
+    pub lead: u32,
     pub spare: Option<Spare>,
     pub never: bool,
 }
@@ -157,6 +159,7 @@ impl Parts {
     pub const NONE: Self = Self {
         bytes: 0,
         log: 0,
+        lead: 0,
         spare: None,
         never: false,
     };
@@ -176,6 +179,10 @@ impl Parts {
         Self {
             bytes: at + l.size(),
             log: self.log.max(l.log),
+            lead: match self.lead {
+                0 if l.count > 0 => l.log + 1,
+                lead => lead,
+            },
             spare: match spares(spare) > spares(self.spare) {
                 true => spare,
                 false => self.spare,
@@ -189,6 +196,7 @@ impl Parts {
         Self {
             bytes: self.bytes.max(l.size()),
             log: self.log.max(l.log),
+            lead: 0,
             spare: None,
             never: false,
         }
@@ -370,9 +378,8 @@ impl Rule {
         let log = (placed.iter().map(|(p, _)| p.log))
             .fold(bytes.ilog2(), u32::max);
         let end = placed.iter().map(|(p, _)| p.bytes).max().unwrap_or(0);
-        let first = (0..variants.len())
-            .filter_map(|i| fields(i).iter().find(|l| l.count > 0 || l.log > 0))
-            .map(|l| l.log)
+        let first = (placed.iter())
+            .filter_map(|(p, _)| p.lead.checked_sub(1))
             .min();
         let wide = first
             .filter(|&log| log <= 4 && self.scalars.int(8 << log) == 1 << log)
