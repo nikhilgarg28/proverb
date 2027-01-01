@@ -1066,6 +1066,56 @@ fn logic_fns_in_a_cycle_end_by_their_measures() {
     assert_source_returns_42(include_str!("source-runs/logic-fns-in-a-cycle.prvb"));
 }
 
+/// The places an accessor yields together are one place, a tuple, wherever
+/// a place may stand (`values.place`, `fn.accessor.one`).
+#[test]
+fn places_yielded_together_are_lent_named_and_assigned_as_one() {
+    assert_source_returns_42(include_str!("source-runs/yielded-places-lent.prvb"));
+}
+
+/// Lending them together holds each as lending it by itself does.
+#[test]
+fn places_yielded_together_are_held_while_they_are_lent() {
+    const PAIR: &str = "struct Pair { a: u32, b: u32 }
+impl Pair {
+    fn both(&self) -> (&u32, &u32) { (self.a, self.b) }
+    fn both_mut(&mut self) -> (&mut u32, &mut u32) { (self.a, self.b) }
+}
+fn set(t: &mut (u32, u32)) { t.0 = 9; }
+fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
+    for (body, code) in [
+        ("let t = &p.both(); p.a = 1; t.0", "P0307"),
+        ("let t = &mut p.both_mut(); p.a = 1; t.0", "P0307"),
+        ("let t = &mut p.both_mut(); copy(&mut t, &t); t.0", "P0307"),
+        ("let t = &p.both(); set(&mut t); t.0", "P0210"),
+        ("let t = &p.both_mut(); t.0 = 1; t.0", "P0210"),
+        // right, but not supported (issues/second-name-for-yielded-places.md)
+        ("let t = &mut p.both_mut(); let u = &mut t; u.0", "P0300"),
+        (
+            "let t = &mut p.both_mut(); if t.1 == 2 { t.0 = 5; } t.0",
+            "P0300",
+        ),
+        (
+            "let t = &mut p.both_mut(); while t.1 == 2 { set(&mut t); } t.0",
+            "P0300",
+        ),
+        (
+            "match &mut p.both_mut() { (x, y) => { x = 5; } } p.a",
+            "P0300",
+        ),
+    ] {
+        let source =
+            format!("{PAIR} fn f() -> u32 {{ let mut p = Pair {{ a: 1, b: 2 }}; {body} }}");
+        assert_eq!(first_code(&source), code, "{body}");
+    }
+    // nor is such a pair moved out through its name
+    let moved = "struct N { n: u32 }
+struct Pair { a: N, b: N }
+impl Pair { fn both(&self) -> (&N, &N) { (self.a, self.b) } }
+fn f(p: Pair) -> u32 { let t = &p.both(); let v = t; v.0.n }";
+    assert_eq!(first_code(moved), "P0308");
+}
+
 #[test]
 fn proof_fields_quantify() {
     assert_source_returns_42(include_str!("source-runs/quantified-proof-fields.prvb"));
@@ -2183,4 +2233,9 @@ fn a_large_local_read_after_a_question_mark_returns_42() {
 #[test]
 fn large_locals_dropped_at_exits_return_42() {
     assert_source_returns_42(include_str!("source-runs/stack-slots-drop.prvb"));
+}
+
+#[test]
+fn an_addition_that_saturates_stops_at_the_end_of_its_type() {
+    assert_source_returns_42(include_str!("source-runs/saturating-add.prvb"));
 }

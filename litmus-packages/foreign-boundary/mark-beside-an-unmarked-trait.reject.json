@@ -12,6 +12,6 @@
   },
   "error": {
     "path": "app/src/lib.prvb",
-    "contains": "`Self` of `Rows` is not marked `?Send`"
+    "contains": "`T` is marked `?Send`, but `Rows` takes only types with `Send`"
   }
 }
