@@ -13,3 +13,13 @@ fn scoped<T: Display + Sync>(t: &T) { std::thread::scope(|s| { s.spawn(|| t.to_s
 fn make<T: Default + Display>() -> String { T::default().to_string() }
 fn register<T: Default + Display>() { *HOOK.lock().unwrap() = Some(make::<T>); }
 // what the bridge declares: exactly the lifetimes and the order that Proverb is told
+// What a bridge function would declare. rustc 1.101 accepts these:
+fn a1<'a, 'k>(t: &'a View<'k>) -> Box<dyn Display + 'a> { erase(t) }
+fn a2<'a, 'k: 'a>(t: View<'k>) -> Box<dyn Display + 'a> { hide(t) } // the order is told to Proverb
+fn a3<'k>(t: &View<'k>) { scoped(t) }
+fn a4<'k>(_: &'k u32) { register::<View<'k>>() } // the open case: a function without a value, kept for later
+// and refuses each of these:
+// fn r1<'a, 'k>(t: View<'k>) -> Box<dyn Display + 'a> { hide(t) }
+// fn r2<'k>(t: View<'k>) { keep(t) }
+// fn r3<'k>(t: View<'k>) { spawn(t) }
+fn main() {}
