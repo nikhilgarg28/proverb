@@ -1236,6 +1236,11 @@ type-numeric/tuple-accessor.reject.prvb:7 P0307: reported
 type-numeric/tuple-arity.reject.prvb:6 P0206: reported
 type-numeric/unsigned-negation.reject.prvb:5 P0206: reported
 type-numeric/zero-counts.reject.prvb:5 P0312: reported
+types-array/repeat-none-linear-dropped.reject.prvb:5 P0311: stopped: P0225 on line 6
+types-array/repeat-variable-that-is-none.reject.prvb:9 P0225: reported
+types-array/repeat-variant-with-a-permission.reject.prvb:11 P0225: reported
+types-array/repeat-variant-with-a-value.reject.prvb:8 P0225: reported
+types-array/repeated-element-other-value.reject.prvb:7 P0312: reported
 types-class/class-after-colon.reject.prvb:4 P0017: reported
 types-class/copy-generic-argument.reject.prvb:8 P0310: reported
 types-class/copy-generic-associated.reject.prvb:8 P0310: reported

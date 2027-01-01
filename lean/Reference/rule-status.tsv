@@ -113,6 +113,7 @@ core.check.accessor.pass	outside the fragment
 core.check.alias	outside the fragment
 core.check.apart	partly	Proverb.CoreSpec.ApartFrom.proved	Certified for two mutable array elements.
 core.check.array-loan	outside the fragment
+core.check.array.variant	outside the fragment
 core.check.assign	partly	Proverb.CoreSpec.Checks.assign	Certified for initialized bindings and the fragment's temporary variables.
 core.check.bound	outside the fragment
 core.check.call	partly	Proverb.CoreSpec.RValOk.call	Certified for the supported signatures and arguments.
@@ -558,6 +559,7 @@ logic.hole.store	partly	Reference.Shared.fill	Offers a term and requires it to t
 logic.if	outside the fragment
 logic.index.list	outside the fragment
 logic.index.list.known	outside the fragment
+logic.index.list.repeated	outside the fragment
 logic.kept	outside the fragment
 logic.kept.deed	outside the fragment
 logic.kept.loop	outside the fragment
@@ -1158,6 +1160,7 @@ types.arg.const.hidden	outside the fragment
 types.arg.const.infer	outside the fragment
 types.arg.const.same	outside the fragment
 types.array	partly	Reference.Shared.typesArray	Fixed arrays with resolved lengths. Const parameters and representation are deferred.
+types.array.repeat	outside the fragment
 types.borrow.still	outside the fragment
 types.class.copy	partly	Reference.Shared.typesClassCopy	Record fields and Drop incompatibility. Generic and permission clauses are deferred.
 types.class.copy.param	outside the fragment

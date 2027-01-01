@@ -20,6 +20,13 @@ only the current rules; the history lives here.
 - A constant in such a bound may not depend on the size of an enum around the struct (`const.eval.order`, `core.check.const.order`).
 - The layout of an enum such as `Option<NonZero<T>>` is not known while `T` isn't (`mach.value`).
 
+### An array of one variant, for types that are not `Copy` (RFC 0222, accepted)
+
+- `[None; N]` and `[Slot::Uninit; N]` are accepted for every element type and every length (`types.array.repeat`), also in a
+  static. The core has a form of array value for a repeated variant without fields (`core.check.array.variant`).
+- Proof search knows that each element of `[v; N]` is `v`, at an index and a length that are not known
+  (`logic.index.list.repeated`).
+
 ## 2026-12-30
 
 ### A name in logic is its model (RFC 0218, accepted)
