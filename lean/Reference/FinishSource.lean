@@ -1498,6 +1498,10 @@ private def enumBinders (ruleInput : SourceInput T L) (rules : SourceRules T L)
 private def sourceEnum [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : World)
     (h : Header) (p root : String) (s : Context T L) (arms : List (EnumPattern × Source T L))
     (next : Source T L) : Build (Plan T L × Context T L) := do
+  -- Selecting the scrutinee as a value would try to move a borrowed
+  -- enum before the reader has determined how the pattern binds it.
+  if (s.flow.lookup root).any (fun l => l.access != .owned) then
+    return ← .blocked (src p "values.match.move") "match pattern on borrowed place"
   let pick ← select K rules w s p (.localVar root)
   let .named name [] [] [] := pick.ty | return ← .blocked (src p "values.open.enum") "enum root type"
   let some decl := w.enums.lookup name | return ← .blocked (src p "values.open.enum") "enum declaration"

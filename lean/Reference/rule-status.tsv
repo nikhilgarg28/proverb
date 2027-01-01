@@ -1310,7 +1310,7 @@ values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initi
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded owned enum variants and one-arm irrefutable struct and tuple matches. Borrowed scrutinees are a named gap. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
