@@ -8,3 +8,4 @@ error[P0299]: a `const fn` cannot call `one`
   |          ------ declared as a `const fn`
   |                                       ^^^ this function is not marked `const`
 help: call a `const fn` here or remove `const` from the calling function
+

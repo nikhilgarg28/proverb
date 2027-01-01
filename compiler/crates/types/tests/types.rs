@@ -3346,7 +3346,10 @@ fn const_fn_supplied_operations_and_implicit_calls() {
             "const fn fill() -> [u32; 4] { let mut t = [0u32; 4]; let mut i = 0usize; while i < 4 { t[i] = 1; i += 1; } t }",
             true,
         ),
-        ("const fn bytes() -> usize { size_of::<u32>() }", true),
+        (
+            "use std::mem::size_of; const fn bytes() -> usize { size_of<u32>() }",
+            true,
+        ),
         ("const fn bad(b: bool) needs(&Abort) { assert!(b); }", false),
         (
             "trait Sized2 { fn size(&self) -> u32; } struct Box2 { n: u32 } impl Sized2 for Box2 { fn size(&self) -> u32 { self.n } } const fn size_of_box(b: &Box2) -> u32 { b.size() }",

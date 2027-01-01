@@ -5,3 +5,4 @@ error[P0340]: dropping this value may run code in a `const fn`
 1 | const fn lose<T>(_value: T) -> u32 { 1 }
   |                  ^^^^^^ here
 help: Return the value, borrow it instead of taking it by value, or remove `const`.
+
