@@ -2237,7 +2237,7 @@ fn only_one_requirement_is_pending() {
         impl A for u8 {} impl X for W<u8> {} impl<T:A> Y for W<T> {}";
     let resolved = proverb_resolve::resolve(proverb_resolve::PackageSource::from_example(source));
     let reader = Reader::new(&resolved);
-    let mut sigs = crate::items::collect(&resolved, 1);
+    let mut sigs = crate::items::collect(&resolved, 1, proverb_target::Target::host());
     let i = sigs
         .impls
         .unrecorded()
