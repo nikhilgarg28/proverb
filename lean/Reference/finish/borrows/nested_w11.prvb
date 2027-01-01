@@ -1,0 +1,21 @@
+enum E {
+    A,
+    B,
+}
+
+fn f(e: E, c: bool, v: u32) {
+    let mut x = 1u32;
+    match e {
+        E::A => {
+            if c {
+                x = v;
+            } else {
+                x = v;
+            }
+        }
+        E::B => {
+            x = v;
+        },
+    }
+    prove!(x === v);
+}

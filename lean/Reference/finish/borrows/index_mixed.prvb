@@ -1,0 +1,7 @@
+fn t3(a: &u32, b: &mut u32, c: &u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize, j: usize, k: usize)
+    needs(@(i < 3), @(j < 3), @(k < 3), @(i !== j), @(j !== k))
+{
+    t3(&xs[i], &mut xs[j], &xs[k]);
+}

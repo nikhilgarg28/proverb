@@ -191,6 +191,10 @@ equality between a bounded value and a numeral holds exactly when the
 value's mathematical value is that numeral, and proof search uses this
 fact (`logic.hole`). The numeral gives the type no operator.
 
+Two bounded values of one type, or two values of `Snap<char>`, are equal
+when their mathematical values are. Proof search uses this for a goal
+`a === b` whose sides are such values, after its other steps.
+
 r[types.target.proofs]
 For target pointer width `W`, the snapshot of `usize` has mathematical
 range `0 <= n < 2^W`, and that of `isize` has range

@@ -27,6 +27,11 @@ impl Plan {
         }
     }
 
+    /// Whether the statement is emitted as it stands.
+    pub fn keeps(&self, id: StmtId) -> bool {
+        matches!(self.edits.get(id.0), None | Some(Edit::Keep))
+    }
+
     /// A temporary whose only assignment and only read both disappeared.
     pub fn unused(&self, i: usize) -> bool {
         self.unused.get(i).copied().unwrap_or(false)
@@ -108,10 +113,8 @@ impl Plan {
         // storage that is only borrowed or indexed. Reuse the counts.
         reads.fill(0);
         for i in 0..f.statements.len() {
-            plan.statement(f, StmtId(i)).for_each_operand(|o| {
-                if let Operand::Read(q) = o
-                    && let Some(x) = q.as_local()
-                {
+            reads_of(plan.statement(f, StmtId(i)), |q| {
+                if let Some(x) = q.as_local() {
                     reads[x.0] += 1;
                 }
             });
@@ -202,6 +205,23 @@ impl Plan {
     }
 }
 
+/// Visit each place that `s` reads by value. An argument that is moved into a
+/// call is one, although it is no operand.
+fn reads_of(s: &Stmt, mut visit: impl FnMut(&Place)) {
+    s.for_each_operand(|o| {
+        if let Operand::Read(q) = o {
+            visit(q);
+        }
+    });
+    if let Stmt::Assign(_, Value::Call(_, args) | Value::CallPtr(_, args)) = s {
+        for a in args {
+            if let Arg::Moved(q) = a {
+                visit(q);
+            }
+        }
+    }
+}
+
 // A count of zero permits removing a dead copy, one permits forwarding.
 // Keep parameters and any local used as a place or by address. Only
 // untagged aggregate locals are candidates, never pointers or indices.
@@ -220,10 +240,8 @@ fn observations(f: &Function) -> Vec<usize> {
                 reads[x.0] += 2;
             }
         }
-        s.for_each_operand(|o| {
-            if let Operand::Read(q) = o
-                && let Root::Local(x) = q.root
-            {
+        reads_of(s, |q| {
+            if let Root::Local(x) = q.root {
                 reads[x.0] += if q.path.is_empty() { 1 } else { 2 };
             }
         });

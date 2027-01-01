@@ -1,0 +1,15 @@
+//~ question: Does search replace an integer's snapshot by an equal one inside a goal?
+//~ spec: logic.hole.fact, types.logical.snapshot.int
+//~ rfc: 0225
+
+use std::logical::Snap;
+
+logic fn small(n: Snap<u32>) -> Prop {
+    n === 5
+}
+
+fn back(a: u32, b: u32)
+    needs(@(a === b), @(small(snap!(a))))
+{
+    prove!(small(snap!(b))); //~ error[P0312]: cannot prove
+}

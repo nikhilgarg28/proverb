@@ -1,0 +1,12 @@
+{
+ "question": "Can a union say whether a permission is there, and take no bytes?",
+ "spec": [
+  "types.class.phantom",
+  "types.union"
+ ],
+ "rfc": "0230",
+ "entry": "app",
+ "files": {
+  "app/main.prvb": "#[derive(Phantom)]\nstruct Token { _seal: () }\n\n// The token lies here, or is away.\n#[derive(Phantom)]\nunion Place<D: Phantom> {\n    Here(D),\n    Away,\n}\n\nfn take<D: Phantom>(p: Place<D>) -> D\n    needs(@(matches!(p, Place::Here(_))))\n{\n    match p {\n        Place::Here(d) => d,\n        Place::Away => unreachable(_),\n    }\n}\n\nstruct Word { value: u32, lies: Place<Token> }\n\nfn main() -> u32 {\n    let p: Place<Token> = Place::Here(Token { _seal: () });\n    let _token = take(p);\n    if size_of<Word>() == 4 { 4 } else { 0 }\n}\n"
+ }
+}

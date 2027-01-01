@@ -154,7 +154,7 @@ impl<'p> Foreign<'p> {
                     return fail(&d.name, "the declaration is not that of a foreign object");
                 }
                 let here = self.within(&d.type_params);
-                ok(&d.name, here.all_sized(d.fields.iter().map(|f| &f.1)))
+                ok(&d.name, here.all_sized(d.parts()))
             }
             Table::Enum => {
                 let d = &p.enums[i];

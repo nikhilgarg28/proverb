@@ -83,13 +83,25 @@ fn programs(root: &Path, only: Option<&str>) -> Result<bool, String> {
         .collect();
     // A program that does not check has nothing to compare. Other tests say
     // which ones do.
-    let recorded = proverb_resolve::in_parallel(chosen.len(), 0, |i| {
+    let check = |i: usize| {
         let text = fs::read_to_string(root.join(chosen[i])).ok()?;
         let (mut st, program) = proverb_testkit::checked::finished(&text, target, &library).ok()?;
         Some(
             c::check::judgements_over(&mut st, &program, kernel)
                 .map_err(|e| format!("{}: checks once, but not again: {e}", chosen[i])),
         )
+    };
+    // Terms are read recursively, so each program needs the stack that the
+    // compiler has.
+    let recorded = proverb_resolve::in_parallel(chosen.len(), 0, |i| {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn_scoped(s, || check(i))
+                .expect("a thread")
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
+        })
     });
     let mut out = Output::default();
     let std = logic.declarations();

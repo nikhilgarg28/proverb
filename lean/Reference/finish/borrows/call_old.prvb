@@ -1,0 +1,13 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn keep(x: &mut u32) gives(@(final!(x) === x)) {}
+
+fn f(n: N) {
+    let mut n = n;
+    n.x = 3;
+    keep(&mut n.x);
+    prove!(n.x === 3);
+}

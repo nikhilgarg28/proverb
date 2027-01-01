@@ -174,7 +174,7 @@ fn code_generation_does_not_depend_on_the_thread_count() {
         let mut st = core::new_store();
         let text = fs::read_to_string(&path).unwrap();
         let fixture: core::Fixture =
-            core::terms::with_store(&mut st, || serde_json::from_str(&text)).unwrap();
+            core::terms::with_store(&mut st, || core::terms::from_json(&text)).unwrap();
         let program = fixture.whole(&mut st, &prelude);
         let checked = Checked13::new(&mut st, &program)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
