@@ -44,13 +44,13 @@ use std::perm::{Asset, Share};
 #[attr(Erase)] fn validate_loan<R: ?Discard + Charter, key: Asset<R>, e: R>(
     share: &mut Share<R, key, e>, other: &Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    Share::validate(&share)
+    Share::validate(share)
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter, key: Asset<R>, e: R>(
     share: &mut Share<R, key, e>, other: &Share<R, key, e>
 ) -> @(R::valid(R::empty())) needs(@(e === R::empty())) {
-    validate_loan(&mut share, &share)
+    validate_loan(share, share)
 }
 
 fn main() -> u32 { //~ error[P0200]: this call passes the same share to overlapping arguments

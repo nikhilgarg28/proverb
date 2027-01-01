@@ -13,8 +13,8 @@ impl Step for Add {
     type State = u32;
 
     fn step(state: &mut u32, by: u32) -> u32 {
-        state = state.wrapping_add(by);
-        state
+        *state = state.wrapping_add(by);
+        *state
     }
 }
 
@@ -32,11 +32,11 @@ impl<F: Step, G: Step> Step for Both<F, G> {
 }
 
 fn twice<F: Step>(state: &mut F::State) -> u32 {
-    F::step(&mut state, 1u32).wrapping_add(F::step(&mut state, 2u32))
+    F::step(state, 1u32).wrapping_add(F::step(state, 2u32))
 }
 
 fn both<F: Step, G: Step>(a: &mut F::State, b: &mut G::State) -> u32 {
-    twice<Both<F, G>>((&mut a, &mut b))
+    twice<Both<F, G>>((&mut *a, &mut *b))
 }
 
 fn main() -> u32 {

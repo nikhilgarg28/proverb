@@ -6,9 +6,9 @@
         fn main() -> u32 {
             let mut x = 5u32;
             {
-                using x.lend_mut() as mut r {
-                    let view = &mut r.deref_mut();
-                    let read = x; view = read; //~ error[P0307]: `x` is used while `r`, an alias of `x`, lasts
+                using *x.lend_mut() as mut r {
+                    let view = &mut *r.deref_mut();
+                    let read = x; *view = read; //~ error[P0307]: `x` is used while `r`, an alias of `x`, lasts
                 }
             }
             x

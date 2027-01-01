@@ -730,7 +730,7 @@
                             "borrow": {
                               "mode": "shr",
                               "place": {
-                                "node": 237,
+                                "node": 235,
                                 "ty": 0,
                                 "role": "runtime",
                                 "kind": {
@@ -745,7 +745,7 @@
                   }
                 },
                 {
-                  "node": 242,
+                  "node": 240,
                   "ty": 1,
                   "role": "runtime",
                   "kind": {
@@ -770,14 +770,14 @@
                       },
                       "args": [
                         {
-                          "node": 248,
+                          "node": 246,
                           "ty": 0,
                           "role": "runtime",
                           "kind": {
                             "borrow": {
                               "mode": "shr",
                               "place": {
-                                "node": 250,
+                                "node": 246,
                                 "ty": 0,
                                 "role": "runtime",
                                 "kind": {
@@ -811,7 +811,7 @@
   ],
   "file": 87,
   "module": "generics",
-  "node": 255,
+  "node": 251,
   "tys": [
     {
       "int": "u32"
@@ -854,17 +854,17 @@
           "name": "w",
           "ty": 2,
           "mutable": false,
-          "node": 271
+          "node": 267
         }
       ],
       "body": {
-        "node": 266,
+        "node": 262,
         "ty": 0,
         "stmts": [
           {
             "let": {
               "pat": {
-                "node": 270,
+                "node": 266,
                 "ty": 2,
                 "kind": {
                   "bind": {
@@ -875,7 +875,7 @@
                 }
               },
               "init": {
-                "node": 273,
+                "node": 269,
                 "ty": 2,
                 "role": "runtime",
                 "kind": {
@@ -884,7 +884,7 @@
                       [
                         "v",
                         {
-                          "node": 281,
+                          "node": 277,
                           "ty": 1,
                           "role": "runtime",
                           "kind": {
@@ -893,7 +893,7 @@
                                 [
                                   "n",
                                   {
-                                    "node": 289,
+                                    "node": 285,
                                     "ty": 0,
                                     "role": "runtime",
                                     "kind": {
@@ -919,7 +919,7 @@
           }
         ],
         "tail": {
-          "node": 295,
+          "node": 291,
           "ty": 0,
           "role": "runtime",
           "kind": {
@@ -952,14 +952,14 @@
               },
               "args": [
                 {
-                  "node": 301,
+                  "node": 297,
                   "ty": 2,
                   "role": "runtime",
                   "kind": {
                     "borrow": {
                       "mode": "shr",
                       "place": {
-                        "node": 303,
+                        "node": 299,
                         "ty": 2,
                         "role": "runtime",
                         "kind": {

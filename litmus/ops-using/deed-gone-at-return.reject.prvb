@@ -32,7 +32,7 @@ fn end<k: Nat>(go: bool) -> bool needs(p: Pass<k>) { let Pass { _seal } = p; go 
 fn issue<k: Nat>() gives(Pass<k>) { let p: Pass<k> = Pass { _seal: () }; () # (p) }
 
 fn bad(g: &Gate, stop: bool) -> u32 {
-    using<k> g as x {
+    using<k> *g as x {
         if end<k>(stop) { return 0u32; } //~ error[P0316]: the exit at this return has no permission
         issue<k>();
         x

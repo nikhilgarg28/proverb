@@ -3,5 +3,5 @@
 
 fn need_same<T: Eq>(a: &T, b: &T) needs(@(model!(a) === model!(b))) {}
 fn f<T: Eq>(a: &T, b: &T) needs(@(a == b)) {
-    need_same(&a, &b) //~ error[P0312]: cannot prove the condition
+    need_same(a, b) //~ error[P0312]: cannot prove the condition
 }

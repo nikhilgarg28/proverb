@@ -9,16 +9,16 @@ enum Batch<T: ?Discard> { Item(Admission<T>) }
 fn inspect(t: &Ticket) -> u32 { t.seat }
 
 fn view(b: &Batch<Ticket>, expected: u32) -> u32 {
-    match &b {
-        Batch::Item(Admission::Single(t)) if inspect(&t) == expected => t.seat,
-        Batch::Item(Admission::Single(next)) => inspect(&next),
+    match &*b {
+        Batch::Item(Admission::Single(t)) if inspect(t) == expected => t.seat,
+        Batch::Item(Admission::Single(next)) => inspect(next),
         Batch::Item(Admission::Other(t)) => t.seat,
     }
 }
 
 trait ReadSeat { fn read(&self) -> u32; }
 impl ReadSeat for Ticket { fn read(&self) -> u32 { self.seat } }
-impl ReadSeat for u32 { fn read(&self) -> u32 { self } }
+impl ReadSeat for u32 { fn read(&self) -> u32 { *self } }
 
 struct Wide { padding: u64, seat: u32 }
 impl ReadSeat for Wide { fn read(&self) -> u32 { self.seat } }
@@ -26,7 +26,7 @@ struct Pass {}
 impl ReadSeat for Pass { fn read(&self) -> u32 { 3 } }
 
 fn read_batch<T: ?Discard + ReadSeat>(b: &Batch<T>) -> u32 {
-    match &b {
+    match &*b {
         Batch::Item(Admission::Single(t)) => t.read(),
         Batch::Item(Admission::Other(t)) => t.read(),
     }

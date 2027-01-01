@@ -215,6 +215,43 @@ struct Wraps {
     param: usize,
 }
 
+/// A type that a declaration writes over its type parameters `params`, at
+/// `types` with the evidence `es` of their bounds: a projection on a
+/// parameter takes what meets its bound there, as Core reads it
+/// (`core.check.evidence`). One reached through a supertrait stays as
+/// written.
+fn at_evidence(
+    params: &[c::TyParam],
+    types: &[(c::Name, c::Ty)],
+    es: &[c::Ev],
+    ty: &c::Ty,
+) -> c::Ty {
+    let evs = c::kernel::evidence_for(params, es);
+    if evs.is_empty() {
+        return ty.subst_types(types);
+    }
+    let declarations = c::Program::default();
+    let read = c::kernel::Impls::new(&declarations, params);
+    let cx = &mut c::kernel::TypesOnly;
+    let ty = read.annotate_ev(cx, &mut |_, t| t.clone(), params, &evs, ty);
+    let ty = ty.map_ev(cx, &mut |_, e| match e {
+        c::Ev::Bound {
+            recv: c::Ty::Param { name },
+            k,
+            via,
+        } if via.is_empty() => (evs.iter().find(|(n, _)| n == name))
+            .and_then(|(_, es)| es.get(*k))
+            .unwrap_or(e)
+            .clone(),
+        e => e.clone(),
+    });
+    ty.subst_types(types)
+}
+
+/// The type parameters of an implementation and the associated types it
+/// defines over them.
+pub(crate) type AssocValues = (Vec<c::TyParam>, Vec<(c::Name, c::Ty)>);
+
 /// What elaborating one declaration may know of the others: built once
 /// from their headers before any body is elaborated, and frozen.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -484,6 +521,10 @@ pub struct Env {
     /// Each trait's associated types declared `Copy`, by the trait's Core
     /// name (`gen.assoc.copy`): a value of one is copied, not moved.
     pub copy_assocs: LayeredMap<String, Vec<String>>,
+    /// The run-time associated types that each implementation gives, by
+    /// its path, with its type parameters: what a projection whose evidence
+    /// names it stands for ([`Env::given`]).
+    pub assoc_values: LayeredMap<String, AssocValues>,
     /// The associated types each trait declares `Logical`, by the trait's
     /// path.
     #[serde(default)]
@@ -737,6 +778,7 @@ impl Env {
         self.indexed_assocs.freeze();
         self.refused_supers.freeze();
         self.copy_assocs.freeze();
+        self.assoc_values.freeze();
         self.logical_assocs.freeze();
         self.bound.freeze();
         self.snap_shapes.freeze();
@@ -1666,6 +1708,7 @@ impl Env {
             indexed_assocs: LayeredMap::new(),
             refused_supers: LayeredMap::new(),
             copy_assocs: LayeredMap::new(),
+            assoc_values: LayeredMap::new(),
             logical_assocs: LayeredMap::new(),
             snap_shapes: LayeredMap::new(),
             snaps: LayeredVec::new(),
@@ -2218,6 +2261,20 @@ impl Env {
                     }
                 }
                 _ => {}
+            }
+        }
+        // what each implementation gives for its run-time associated types
+        for &(d, i, _) in &implementations {
+            if i.assoc_tys.is_empty() {
+                continue;
+            }
+            let tys = Types::new(&env, d);
+            let values = (i.assoc_tys.iter())
+                .map(|(n, t)| Ok((c::Name::new(n), tys.ty(st, d.node, *t)?)))
+                .collect::<R<Vec<_>>>();
+            if let (Ok(params), Ok(values)) = (tys.ty_params(st, d.node, &i.type_params), values) {
+                let path = d.path_of(d.path).to_string();
+                env.assoc_values.insert(path, (params, values));
             }
         }
         // the types that a struct's own model names, once all is known that a
@@ -2778,19 +2835,57 @@ impl Env {
         }
     }
 
+    /// `ty` with a projection that an implementation gives replaced by
+    /// what it gives there (`core.check.evidence`). Any other type, and a
+    /// projection with logical parameters, stays as written.
+    fn given(&self, ty: &c::Ty) -> c::Ty {
+        let c::Ty::Assoc {
+            name,
+            indices,
+            evidence,
+            ..
+        } = ty
+        else {
+            return ty.clone();
+        };
+        let [
+            c::Ev::Impl {
+                name: by,
+                types,
+                reqs,
+                ..
+            },
+        ] = evidence.0.as_slice()
+        else {
+            return ty.clone();
+        };
+        let found = indices
+            .is_empty()
+            .then(|| self.assoc_values.get(by.as_str()));
+        let Some((params, values)) = found.flatten() else {
+            return ty.clone();
+        };
+        let Some((_, value)) = values.iter().find(|(n, _)| n == name) else {
+            return ty.clone();
+        };
+        let sigma: Vec<(c::Name, c::Ty)> = (params.iter().map(|q| q.name))
+            .zip(types.iter().cloned())
+            .collect();
+        self.given(&at_evidence(params, &sigma, reqs, value))
+    }
+
     /// Core's classes over the declarations as Core has them, under the
-    /// type parameters `scope`. An associated type is the type a bound
-    /// there fixes it to, and else is `Copy` where its trait declares it so.
-    /// What an implementation gives is not looked up
-    /// (`issues/classes-of-projected-types.md`).
+    /// type parameters `scope`. An associated type is the type that a bound
+    /// there fixes it to or that an implementation gives, and else is `Copy`
+    /// where its trait declares it so.
     fn classes<R>(&self, scope: &[c::TyParam], ask: impl FnOnce(&c::kernel::Classes) -> R) -> R {
         ask(&c::kernel::Classes {
             structs: &self.adts.0,
             enums: &self.adts.1,
             traits: &self.copy_assocs,
             scope,
-            norm: &|t: &c::Ty| at_binding(scope, t).clone(),
-            part: &|_, types, _, t| t.subst_types(types),
+            norm: &|t: &c::Ty| self.given(at_binding(scope, t)),
+            part: &|params, types, es, t| at_evidence(params, types, es, t),
         })
     }
 
@@ -15215,7 +15310,7 @@ impl<'a> Body<'a> {
                 name,
                 args,
                 indices,
-                ..
+                evidence,
             } => {
                 let Some(d) = declared(&self.tys.env.adts.0, name) else {
                     return unsupported(self.at, "dropping a value of this type");
@@ -15233,9 +15328,13 @@ impl<'a> Body<'a> {
                     .zip(indices.iter().cloned())
                     .collect();
                 let st = &mut *self.st;
+                let env = self.tys.env;
                 Ok(d.fields
                     .iter()
-                    .map(|(f, u)| (f.clone(), u.subst(st, &sigma, &at)))
+                    .map(|(f, u)| {
+                        let u = at_evidence(&d.type_params, &sigma, &evidence.0, u);
+                        (f.clone(), env.given(&u).subst(st, &[], &at))
+                    })
                     .collect())
             }
             _ => unsupported(self.at, "dropping a value of this type"),
