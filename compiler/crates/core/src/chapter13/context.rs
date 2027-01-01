@@ -75,6 +75,7 @@ pub enum RProj {
     Field(String),
     Elem(Tm),
     Range(Tm, Tm),
+    Fixed(super::Len, Tm),
     Payload(String),
     /// `p@any` (`core.any.open`).
     Any,
@@ -130,7 +131,7 @@ impl RPlace {
     /// unless proved apart).
     pub fn may_lead(&self, b: &RPlace) -> bool {
         fn indexed(j: &RProj) -> bool {
-            matches!(j, RProj::Elem(_) | RProj::Range(..))
+            matches!(j, RProj::Elem(_) | RProj::Range(..) | RProj::Fixed(..))
         }
         if self.root != b.root {
             return false;

@@ -343,7 +343,7 @@ macro "callProof " n:num : tactic => `(tactic| (
          · exact ArgsOk.nil)
       | (oneElement $n; oneElement $n; exact ArgsOk.nil)
       | (repeat' first | exact ArgsOk.nil | borrowArg $n)
-    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · rfl)
+    · repeat' first | exact LArgsOk.nil | (apply LArgsOk.term; · exact Or.inr rfl)
     · first
       | exact ApartAll.cons ApartFrom.nil ApartAll.nil
       | exact ApartAll.nil
@@ -828,7 +828,7 @@ partial def proveBody (next : Nat) : TacticM Unit := do
 
 open Lean Elab Tactic in
 elab "coreSteps" : tactic => do
-  evalTactic (← `(tactic| refine ⟨(fun h => nomatch h), ?_⟩))
+  evalTactic (← `(tactic| refine ⟨⟨sizedHeader _ _ _, (fun h => nomatch h)⟩, ?_⟩))
   proveBody 0
 
 end Reference.Shared

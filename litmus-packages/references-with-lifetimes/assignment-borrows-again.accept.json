@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn f() -> u32 {\n    let mut n = 1u32;\n    let r = &mut n;\n    let x: &mut u32 = r;\n    *x = 41;\n    *r = 42;\n    n\n}\n\n// f() => 42\n"
+    "app/main.prvb": "fn f() -> u32 {\n    let mut n = 1u32;\n    let r = &mut n;\n    let x: &mut u32 = *r;\n    *x = 41;\n    *r = 42;\n    n\n}\n\n// f() => 42\n"
   }
 }

@@ -1,0 +1,12 @@
+{
+  "question": "Can a padded slice be borrowed with the same ordered field types?",
+  "spec": [
+    "reprchange.derived"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::Coerce;\n\n#[repr(C)]\nstruct Local { kind: u8, id: u32 }\n#[repr(C)]\nstruct Wire { kind: u8, id: u32 }\n\nfn headers(xs: &[Local]) -> &[Wire] {\n    xs.coerce_ref()\n}\n\nfn main() {}\n"
+  }
+}

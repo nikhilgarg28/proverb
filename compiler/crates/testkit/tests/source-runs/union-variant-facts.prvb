@@ -16,11 +16,11 @@ impl Reg {
 }
 
 fn put(r: &mut Reg, v: u64) gives(@(final!(r) === Reg::Set(v))) {
-    r = Reg::Set(v);
+    *r = Reg::Set(v);
 }
 
 fn increment(r: &mut Reg) needs(@(r === Reg::Set(4))) {
-    match r { Reg::Set(v) => { v = 5; }, Reg::Unset => unreachable(_) }
+    match r { Reg::Set(v) => { *v = 5; }, Reg::Unset => unreachable(_) }
 }
 
 fn read_twice(r: Reg) -> u64 needs(@(r === Reg::Set(4))) {

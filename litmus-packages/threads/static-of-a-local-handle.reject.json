@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use std::rc::Rc;\nuse std::sync::Mutex;\n\nstatic NAME: Mutex<Option<Rc<u32>>> = None;\n"
+    "app/main.prvb": "use std::rc::Rc;\nuse std::sync::Mutex;\n\nstatic NAME: Mutex<Option<Rc<u32>>> = Mutex::new(None);\n"
   },
   "error": {
     "path": "app/main.prvb",

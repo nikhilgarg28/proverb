@@ -21,7 +21,7 @@ impl Owned for Table {
 }
 
 // at a type parameter it is that parameter's associated type
-fn claim<S: Owned>(k: &<S as Store>::Key) gives(@(S::owns(k))) { let _h = S::all(k); }
+fn claim<S: Owned>(k: &<S as Store>::Key) gives(@(S::owns(k))) { let _h = S::all(*k); }
 
 // at a type it is the one its implementation gives
 fn at_table(k: u32) gives(@(<Table as Owned>::owns(k))) { claim<Table>(&k); }

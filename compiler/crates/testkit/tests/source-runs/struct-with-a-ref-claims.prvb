@@ -47,7 +47,7 @@ impl<o: Lifetime, T: ?Discard> Counted for Far<o, T> {
 
 fn main() -> u32 {
     let pair = Pair { value: 7u64, count: 1 };
-    using pair.lend() as r {
+    using *pair.lend() as r {
         let near = Near { from: r, count: 20 };
         let far = Far { from: r, count: 22 };
         let a = near.count();

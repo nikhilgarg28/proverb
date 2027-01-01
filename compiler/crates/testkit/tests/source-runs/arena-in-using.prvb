@@ -78,7 +78,7 @@ fn fill<A: ?Discard + Allocator>(count: u32) -> u32 needs(&Heap, &Abort, alloc: 
 fn on_page<b: Loc, f: AllocId>(page: &mut Page<b, f>) -> bool
     needs(&Heap, &Abort, @(is_pow2(4096)))
 {
-    using <_k> page as p {
+    using <_k> *page as p {
         let raw =
             Raw<b, 1048576>::adopt<
                 4096,

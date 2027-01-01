@@ -5,6 +5,6 @@
 struct Pair { a: u32, b: u32 }
 fn split(p: &mut Pair) -> (&mut u32, &mut u32) { (p.a, p.b) }
 fn forward(p: &mut Pair) -> (&mut u32, &mut u32) {
-    let (a, b) = &mut split(&mut p);
+    let (a, b) = &mut split(p);
     (a, b)
 }

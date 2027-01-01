@@ -7,6 +7,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "fn same(a: &u32, b: &u32) -> bool { a == b }\n\nfn f() -> bool {\n    let x = 42u32;\n    let y = 42u32;\n    same(&x, &y)\n}\n\n// f() => true\n"
+    "app/main.prvb": "fn same(a: &u32, b: &u32) -> bool { *a == *b }\n\nfn f() -> bool {\n    let x = 42u32;\n    let y = 42u32;\n    same(&x, &y)\n}\n\n// f() => true\n"
   }
 }

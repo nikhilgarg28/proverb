@@ -10,7 +10,7 @@ fn redeem(t: Ticket) -> u32 {
 
 fn choose(t: Ticket, take: bool, visited: &mut bool) -> u32 {
     match t { //~ error[P0311]: a linear value would be discarded here
-        Ticket::Seat(n) if { visited = true; take && n == 42 } => n,
+        Ticket::Seat(n) if { *visited = true; take && n == 42 } => n,
         _ => 0,
     }
 }

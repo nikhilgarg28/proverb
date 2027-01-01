@@ -1007,6 +1007,7 @@ impl Drop for {me} {{
     /// implementation, and how many values it takes. Only plain values and
     /// types that both sides know cross.
     fn used(&mut self, of: &str, f: &Function, by: &str, picked: &[(String, String)]) -> usize {
+        let mut made = String::new();
         let (mut params, mut given) = (vec![], vec![]);
         for (i, a) in f.args.iter().enumerate() {
             let Arg::Plain(p) = a else {
@@ -1030,11 +1031,17 @@ impl Drop for {me} {{
                     for (w, x) in wires.iter().zip(&names) {
                         params.push(format!("{x}: {}", w.proverb()));
                     }
-                    let by = match form {
-                        Form::Text { .. } => "&",
-                        _ => "",
-                    };
-                    given.push(format!("{by}{}", form.lift(Lang::Proverb, &names)));
+                    let value = form.lift(Lang::Proverb, &names);
+                    given.push(match form {
+                        Form::Text { .. } => format!("&{value}"),
+                        Form::Copied(x) if matches!(**x, Form::Text { .. }) => format!("&{value}"),
+                        // only a place can be lent
+                        Form::Copied(_) => {
+                            let _ = write!(made, "let p{i} = {value}; ");
+                            format!("&p{i}")
+                        }
+                        _ => value,
+                    });
                 }
             }
         }
@@ -1057,7 +1064,7 @@ impl Drop for {me} {{
         };
         let mut text = format!(
             "// Rust calls it for an implementation of `{of}`.
-fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
+fn {by}<{}>({}){ret} needs(&Rust) {{ {made}{body} }}
 ",
             (f.on.iter().map(TypeParam::proverb).collect::<Vec<_>>()).join(", "),
             params.join(", ")
@@ -1710,6 +1717,7 @@ fn parameter(p: &Param, is_self: bool) -> (String, String) {
     let name = &p.name;
     let (of, key, exclusive) = match &p.form {
         Form::Text { of, key, .. } => (slice(*of), key, false),
+        Form::Copied(x) if matches!(**x, Form::Text { .. }) => ("str".into(), &None, false),
         Form::Lent {
             name,
             keys,

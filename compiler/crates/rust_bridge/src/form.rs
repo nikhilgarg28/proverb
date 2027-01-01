@@ -71,6 +71,11 @@ pub enum Form {
     },
 }
 
+/// A type without its arguments, as a value of it is written.
+fn path(name: &str) -> &str {
+    name.split('<').next().unwrap()
+}
+
 /// The size and alignment of a Rust type, as rustc lays it out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Room {
@@ -477,7 +482,7 @@ impl Form {
                     } else {
                         String::new()
                     };
-                    let of = if lang == Rust { rust } else { name };
+                    let of = if lang == Rust { rust } else { path(name) };
                     arms.push(format!(
                         "{} => {}",
                         v.build(lang, of, *is_enum, &names),
@@ -625,7 +630,7 @@ impl Form {
                 is_enum,
                 ..
             } => {
-                let of = if lang == Rust { rust } else { name };
+                let of = if lang == Rust { rust } else { path(name) };
                 let mut rest = if *is_enum { &w[1..] } else { w };
                 let mut out = Vec::new();
                 for (i, v) in variants.iter().enumerate() {

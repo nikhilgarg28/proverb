@@ -5,7 +5,7 @@ struct Pair { a: u32, b: u32 }
 
 fn two(p: &mut Pair) -> (a: &u32, b: &u32) {
     let x = &mut p.a;
-    x = 4;
+    *x = 4;
     (x, p.a) //~ error[P0307]: `p.a` is used only through `x` while `x` lasts
 }
 //~ if-run: `b` is known at the value `p.a` had before the write through `x`

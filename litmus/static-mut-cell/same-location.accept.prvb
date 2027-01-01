@@ -14,7 +14,7 @@ fn main() -> u32 needs(Globals, Abort) {
     COUNT.release(cell);
     let Some(cell) = COUNT.acquire() else { abort() };
     let _second: @(StaticCell::loc(snap!(cell)) === snap!(COUNT).loc()) = _;
-    let n = cell.get();
+    let n = *cell.get();
     COUNT.release(cell);
     n
 }
