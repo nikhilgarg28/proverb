@@ -1,0 +1,12 @@
+//~ question: Does a logical type keep bare self in a logic method?
+//~ spec: logic.fn.signature
+//~ rfc: 0246
+
+#[derive(Logical)]
+struct View { v: Nat }
+
+impl View {
+    logic fn read(self) -> Nat { self.v }
+}
+
+fn main() {}
