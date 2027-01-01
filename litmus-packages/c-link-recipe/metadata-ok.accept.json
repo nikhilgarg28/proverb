@@ -1,0 +1,17 @@
+{
+  "question": "Does the inventory identify whether the finished archive contains Rust?",
+  "spec": [
+    "cpack.metadata"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern \"C\" fn probe() -> u32 { internal() }\n",
+    "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
+    "app/request.txt": "Publish archive lib/libprobe.a without a Rust dependency. The path, roots, target and digest match. Check the Rust declaration.\n",
+    "app/candidate.txt": "Record that the archive contains no Rust bridge.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "Does the check include the bridge built from the selected sources?",
+  "spec": [
+    "cpack.final"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"consumer\"\nversion = \"0.1.0\"\n\n[native.left]\nlink = \"left\"\nkind = \"static\"\nsearch = [\"left/lib\"]\n\n[dependencies.rust]\nleaf = { path = \"leaf\" }\n",
+    "app/src/lib.prvb": "use rust::leaf::value;\nimport c \"pair.h\" {\n    trusted \"returns 11\" fn left() -> u32;\n}\npub extern \"C\" fn probe() -> u32 { value(left()) }\n",
+    "app/src/pair.h": "#include <stdint.h>\nuint32_t left(void);\nuint32_t right(void);\n",
+    "app/request.txt": "Build one bridge for leaf. Select left/lib/libleft.a with a matching inventory. Judge just the provider check.\n",
+    "app/leaf/Cargo.toml": "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nproverb = \"0.1\"\n",
+    "app/leaf/src/lib.rs": "#[proverb::needs(why = \"returns its argument\")]\npub fn value(n: u32) -> u32 { n }\n",
+    "app/plan.txt": "left/link.json records absent.\n"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}

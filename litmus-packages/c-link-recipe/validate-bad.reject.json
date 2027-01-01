@@ -1,0 +1,20 @@
+{
+  "question": "The final recipe lacks probe, which only the test caller omits. Does the link check catch it?",
+  "spec": [
+    "cpack.validate"
+  ],
+  "rfc": "0253",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n",
+    "app/src/lib.prvb": "pub fn internal() -> u32 { 42 }\npub extern \"C\" fn probe() -> u32 { internal() }\n",
+    "app/candidate.txt": "Test only the caller with no reference to probe and release the archive.\n"
+  },
+  "error": {
+    "path": "app/candidate.txt",
+    "contains": "probe"
+  },
+  "unparsed": {
+    "app/src/lib.prvb": "The explicit C qualifier in RFC 0248 awaits parser support."
+  }
+}
