@@ -34,7 +34,7 @@ fn read(e: Event) -> u32 {
 }
 
 trait Show { fn show(&self) -> u32; }
-impl Show for u32 { fn show(&self) -> u32 { self } }
+impl Show for u32 { fn show(&self) -> u32 { *self } }
 type Boxed = Any<|S: Show| -> Box<S, Malloc>>;
 struct Holder { m: Boxed }
 impl Stored for Holder {}
@@ -68,7 +68,7 @@ fn first(values: &[Boxed]) -> u32 {
 fn main() -> u32 needs(Heap, Abort) {
     let mut messages: Vec<Boxed, Malloc> = Vec::new();
     messages.push(boxed()).or_abort();
-    let seen = first(&messages.as_slice());
+    let seen = first(messages.as_slice());
     let mut last = 0u32;
     loop {
         if messages.len() == 0 {

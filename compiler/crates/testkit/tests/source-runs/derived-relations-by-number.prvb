@@ -62,7 +62,7 @@ fn on_known_variants(x: u8, y: u8, b: bool)
 fn turned(a: &Shape, b: &Shape) needs(@(a == b)) gives(@(b == a)) {}
 
 fn is_dot(a: &Shape) -> (r: bool) gives(@(r <==> a == Shape::Dot)) {
-    match &a {
+    match &*a {
         Shape::Dot => true,
         _ => false,
     }

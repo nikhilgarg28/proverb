@@ -7,7 +7,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "[package]\nname = \"app\"\n",
-    "app/src/lib.prvb": "pub fn bad(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (xs.lend(), ys.lend()) as (a, b, c) { a.len() }\n}\n"
+    "app/src/lib.prvb": "pub fn bad(xs: &Vec<u32>, ys: &Vec<u32>) -> usize {\n    using (*xs.lend(), *ys.lend()) as (a, b, c) { a.len() }\n}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",

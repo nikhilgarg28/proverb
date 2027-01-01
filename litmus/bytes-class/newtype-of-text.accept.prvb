@@ -1,0 +1,25 @@
+//~ question: Which bytes are a newtype around text?
+//~ spec: bytes.value, bytes.class
+//~ rfc: 0111
+
+//~ run: ok([195, 169]) => true
+//~ run: ok([195, 40]) => false
+use foundation::logical::{List, Snap};
+use foundation::mem::{fits, IntoBytes, TryFromBytes};
+use std::logical::len;
+
+#[repr(transparent)]
+#[derive(TryFromBytes)]
+struct Path {
+    text: str,
+}
+
+logic fn path(b: List<Snap<u8>>, n: @(fits<Path>(len(b))), t: @(<str as TryFromBytes>::valid(b))) -> @(Path::valid(b)) {
+    Path::valid_parts(b, n, t)
+}
+
+fn ok(b: [u8; 2]) -> bool {
+    Path::check(&b.view<[u8]>())
+}
+
+fn main() {}

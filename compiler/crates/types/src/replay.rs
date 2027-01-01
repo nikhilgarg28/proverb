@@ -1576,7 +1576,10 @@ pub(crate) struct CheckedBody {
     pats: Vec<(u32, Ty)>,
     scopes: Vec<(u32, ScopeEntry)>,
     locals: Vec<(u32, BodyLocal)>,
+    /// The steps of a chain stand in order, at one node.
     calls: Vec<EncodedCall>,
+    /// The types between the steps of each chain.
+    chains: Vec<(u32, Vec<Ty>)>,
     implementations: Vec<crate::ImplId>,
     call_input_indices: Vec<(u32, Vec<usize>)>,
     passed_names: Vec<crate::check::PassedName>,
@@ -1779,8 +1782,18 @@ pub(crate) fn encode_body(
             ))
         })
         .collect::<Option<_>>()?;
+    let chains = sorted(&body.chains)
+        .into_iter()
+        .map(|(&index, steps)| Some((node(index)?, steps.iter().map(|&(_, t)| ty(t)).collect())))
+        .collect::<Option<_>>()?;
     let calls: Vec<EncodedCall> = sorted(&body.calls)
         .into_iter()
+        .flat_map(|(index, last)| {
+            let earlier = body.chains.get(index).into_iter().flatten();
+            (earlier.map(|(call, _)| call))
+                .chain([last])
+                .map(move |call| (index, call))
+        })
         .map(|(&index, call)| {
             if !call.callback_inputs.is_empty() {
                 return None;
@@ -1937,6 +1950,7 @@ pub(crate) fn encode_body(
         scopes,
         locals,
         calls,
+        chains,
         implementations,
         call_input_indices,
         passed_names,
@@ -1983,6 +1997,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        chains,
         call_input_indices,
         passed_names,
         builtins,
@@ -2118,7 +2133,7 @@ pub(crate) fn decode_body(
             ))
         })
         .collect::<Option<_>>()?;
-    let calls: FastMap<u32, BodyCall> = calls
+    let calls: Vec<(u32, BodyCall)> = calls
         .into_iter()
         .map(
             |(index, function, arguments, impls, contract, output_names, agreements)| {
@@ -2195,7 +2210,15 @@ pub(crate) fn decode_body(
             (span.end <= decl.span().end).then_some((span, name, ty))
         })
         .collect::<Option<_>>()?;
-    let callees = calls.iter().map(|(&node, c)| (node, c.function)).collect();
+    let callees = calls.iter().map(|(node, c)| (*node, c.function)).collect();
+    let between = chains
+        .into_iter()
+        .map(|(index, types)| {
+            let types = types.into_iter().map(&mut ty).collect::<Option<_>>()?;
+            Some((node(index)?, types))
+        })
+        .collect::<Option<_>>()?;
+    let (calls, chains) = crate::check::separate_chains(calls, between);
     let body = Some(Body {
         local: into.into_local(),
         exprs,
@@ -2204,6 +2227,7 @@ pub(crate) fn decode_body(
         scopes,
         locals,
         calls,
+        chains,
         implementations,
         call_input_indices,
         passed_names,

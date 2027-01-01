@@ -417,15 +417,18 @@ fn a_reference_argument_determines_a_key_but_does_not_grant_permission() {
 }
 
 #[test]
-fn an_expected_result_cannot_choose_the_lifetime_in_needs() {
+fn the_result_type_but_not_a_permission_in_scope_can_determine_the_lifetime() {
     let source = r#"
         use std::lifetime::{Alive, Lifetime, Ref};
         fn keep<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { keep<k>() }
         fn caller<k: Lifetime>() -> Ref<k, u32> needs(&Alive<k>) { keep() }
     "#;
-    rejected(source, "explicit argument for k");
-    rejected(source, "P0201");
+    accepted(source);
     accepted(&source.replace("{ keep() }", "{ keep<k>() }"));
+    let unconstrained =
+        include_str!("../../../../litmus/fn-contract/result-index-not-from-scope.reject.prvb");
+    rejected(unconstrained, "explicit argument for k");
+    rejected(unconstrained, "P0201");
 }
 
 #[test]

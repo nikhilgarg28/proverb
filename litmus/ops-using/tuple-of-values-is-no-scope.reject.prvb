@@ -5,7 +5,7 @@
 use std::lifetime::Scope;
 
 fn enter_any<S: Scope>(s: &S) {
-    using s as _x {
+    using *s as _x {
     }
 }
 

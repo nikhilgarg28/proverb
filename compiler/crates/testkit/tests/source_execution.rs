@@ -1147,6 +1147,11 @@ fn proof_fields_quantify() {
 }
 
 #[test]
+fn an_owner_moves_out_of_a_wrapper_by_coerce() {
+    assert_source_returns_42(include_str!("source-runs/coerce-out-of-a-wrapper.prvb"));
+}
+
+#[test]
 fn recursion_on_run_time_values_ends_by_their_measure() {
     assert_source_returns_42(include_str!("source-runs/measure-of-lists-and-trees.prvb"));
 }
@@ -2002,6 +2007,13 @@ fn parts_of_a_value_behind_a_step_are_places() {
 #[test]
 fn generic_code_follows_a_step_by_its_bounds() {
     assert_source_returns_42(include_str!("source-runs/step-generic.prvb"));
+}
+
+/// `ops.deref.auto`: a dot and an index go through several types, and the
+/// nearest member is taken.
+#[test]
+fn a_dot_and_an_index_follow_any_number_of_types() {
+    assert_source_returns_42(include_str!("source-runs/step-chain.prvb"));
 }
 
 #[test]

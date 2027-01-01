@@ -75,6 +75,7 @@ pub enum RProj {
     Field(String),
     Elem(Tm),
     Range(Tm, Tm),
+    Fixed(super::Len, Tm),
     Payload(String),
     /// `p@any` (`core.any.open`).
     Any,
@@ -130,7 +131,7 @@ impl RPlace {
     /// unless proved apart).
     pub fn may_lead(&self, b: &RPlace) -> bool {
         fn indexed(j: &RProj) -> bool {
-            matches!(j, RProj::Elem(_) | RProj::Range(..))
+            matches!(j, RProj::Elem(_) | RProj::Range(..) | RProj::Fixed(..))
         }
         if self.root != b.root {
             return false;
@@ -235,11 +236,16 @@ impl Content {
     }
 
     /// The whole components of a content, each with its path of field
-    /// names from the place and its type, the content of a place of type
+    /// names from the place, type and term, given the root type
     /// `ty` (`core.check.join`).
-    pub fn whole_paths(&self, ty: &Ty, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, Ty)>) {
+    pub fn whole_paths(
+        &self,
+        ty: &Ty,
+        path: &mut Vec<String>,
+        out: &mut Vec<(Vec<String>, Ty, Tm)>,
+    ) {
         match self {
-            Content::Whole(_) => out.push((path.clone(), ty.clone())),
+            Content::Whole(t) => out.push((path.clone(), ty.clone(), *t)),
             Content::Opened(fs, _) => {
                 for (f, t, c) in fs {
                     path.push(f.clone());

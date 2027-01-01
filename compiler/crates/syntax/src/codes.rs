@@ -26,6 +26,8 @@ pub const BINDING_PLACE: Code = Code(22);
 pub const SIGNATURE_GATE: Code = Code(23);
 /// A `repr` that does not fit its declaration (`layout.repr.align`).
 pub const REPR: Code = Code(296);
+/// A misplaced or repeated `#[check]` (`bytes.class.derive`).
+pub const BYTE_DERIVE: Code = Code(341);
 
 /// Every code this crate reports.
 pub const ALL: &[Code] = &[
@@ -52,4 +54,5 @@ pub const ALL: &[Code] = &[
     BINDING_PLACE,
     SIGNATURE_GATE,
     REPR,
+    BYTE_DERIVE,
 ];

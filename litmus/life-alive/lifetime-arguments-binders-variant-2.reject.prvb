@@ -33,7 +33,7 @@ fn borrow_alive_twice<k: Key>(r: Shared<k, u32>) -> Shared<k, u32>
 fn read_through_std<k: Key>(r: Shared<k, u32>) -> u32
 { r.get() } //~ error[P0224]: no available permission matches the required type and passing mode
 fn from_a_place(n: u32) -> u32 {
-    using n.lend() as reference {
+    using *n.lend() as reference {
         let other = reference;
         other.get()
     }

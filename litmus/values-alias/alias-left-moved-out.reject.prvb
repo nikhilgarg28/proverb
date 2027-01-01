@@ -6,6 +6,6 @@ struct Holder { name: Name, id: u32 }
 
 fn f(holder: &mut Holder) -> Name {
     let r = &mut holder.name;
-    let old = r;                // moves the name out through the alias
+    let old = *r;                // moves the name out through the alias
     return old;                 //~ error[P0309]: the place is moved-out at this exit
 }

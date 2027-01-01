@@ -3,7 +3,7 @@ use crate::facts::{
     Arg, Call, Callback, Facts, Function, Handle, Method, Param, Trait, TypeParam, output,
 };
 use crate::form::{Element, Form, Lang, Room, Wire, applied, fresh, helper, lent, slice, viewed};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write;
 
 #[derive(Default)]
@@ -104,23 +104,37 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
             let _ = writeln!(out.api, "impl {name} {{\n{methods}}}");
         }
     }
-    for name in &facts.bounds {
+    for (name, many, belongs) in &facts.bounds {
         if facts.members.contains_key(name) {
             continue;
         }
         let _ = writeln!(
             out.api,
-            "\n/// A trait of Rust, which rustc says who has.\npub trait {name}: ?Send {{}}"
+            "\n/// A trait of Rust, which rustc says who has.\npub trait {}: ?Send {{{}}}",
+            applied(
+                name,
+                &(0..*many)
+                    .map(|i| format!("T{i}_: ?Discard + ?Send"))
+                    .collect::<Vec<_>>()
+            ),
+            belongs
+                .iter()
+                .map(|x| format!(" type {x}: ?Discard + ?Send; "))
+                .collect::<String>(),
         );
     }
-    for (name, keys, types, of) in &facts.implement {
+    for (name, keys, types, of, belongs) in &facts.implement {
         let keys = keys.iter().map(|k| format!("{k}: Lifetime"));
         let all: Vec<_> = keys.chain(types.iter().map(TypeParam::proverb)).collect();
         let types = applied("", &all);
         let bodies = (out.bodies.get(name)).map(|b| in_place(b, "Self0", of));
         let _ = match bodies.filter(|b| !b.is_empty()) {
             Some(bodies) => writeln!(out.api, "impl{types} {name} for {of} {{\n{bodies}}}"),
-            None => writeln!(out.api, "impl{types} {name} for {of} {{}}"),
+            None => {
+                let belongs = belongs.iter().map(|(x, t)| format!(" type {x} = {t}; "));
+                let belongs: String = belongs.collect();
+                writeln!(out.api, "impl{types} {name} for {of} {{{belongs}}}")
+            }
         };
     }
     for name in out.picked.clone() {
@@ -213,6 +227,41 @@ pub fn print(facts: &Facts) -> (String, BTreeMap<String, String>) {
     (out.rust, files)
 }
 
+const FUNCTION: &str = "extern \"C\" fn ";
+
+/// Puts `end` behind the name of each C function. Two Proverb libraries in one
+/// C program each have functions of their own, which the linker would take for
+/// the same ones.
+pub fn only_here(shim: &str, files: &mut BTreeMap<String, String>, end: &str) -> String {
+    let names: HashSet<&str> = (shim.split(FUNCTION).skip(1))
+        .filter_map(|rest| Some(rest.split_once('(')?.0))
+        .collect();
+    for (path, text) in files {
+        // Elsewhere a function of a Rust crate may have such a name.
+        let declared = ["src/raw.prvb", "src/shim.h"].contains(&path.as_str());
+        *text = ended(text, &names, end, |before| {
+            before.ends_with("raw::") || declared && before.ends_with([' ', '*'])
+        });
+    }
+    ended(shim, &names, end, |before| before.ends_with(FUNCTION))
+}
+
+fn ended(text: &str, names: &HashSet<&str>, end: &str, is: impl Fn(&str) -> bool) -> String {
+    let word = |c: char| c == '_' || c.is_ascii_alphanumeric();
+    let (mut out, mut at) = (String::with_capacity(text.len()), 0);
+    while let Some(start) = text[at..].find(word).map(|i| at + i) {
+        let stop = text[start..].find(|c| !word(c));
+        let stop = stop.map_or(text.len(), |i| start + i);
+        out += &text[at..stop];
+        if names.contains(&text[start..stop]) && is(&text[..start]) {
+            out.push('_');
+            out += end;
+        }
+        at = stop;
+    }
+    out + &text[at..]
+}
+
 /// Whether a type is this type parameter, or belongs to it.
 fn belongs(shown: &str, param: &str) -> bool {
     shown.split("::").next() == Some(param)
@@ -284,6 +333,7 @@ fn uses(text: &str) -> String {
         ("ffi", &["c_void"]),
         ("lifetime", &["Alive", "Lifetime", "Ref", "RefMut"]),
         ("marker", &["Closed"]),
+        ("logical", &["ModelOf"]),
         ("mem", &["Ptr"]),
         ("perm", &["Abort", "Globals", "Heap"]),
         ("thread", &["Deadlock", "Spawn", "Suspend"]),
@@ -419,6 +469,51 @@ impl{declared} Drop for {me} {{
         if !methods.is_empty() {
             let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
         }
+        self.iterates(h, &declared, &me);
+    }
+
+    /// An iterator of Rust is one in Proverb, so a `for` loop takes it. What it
+    /// gives is known only to Rust, so `step` says nothing.
+    fn iterates(&mut self, h: &Handle, declared: &str, me: &str) {
+        let Some(next) = h.functions.iter().find(|f| f.next) else {
+            return;
+        };
+        let Form::Option(item) = &next.ret else {
+            unreachable!("`next` gives an `Option`")
+        };
+        let item = item.proverb();
+        let alive: String = h.keys.iter().map(|k| format!("Alive<{k}>, ")).collect();
+        let needs = match alive.is_empty() {
+            true => "Rust".into(),
+            false => format!("({alive}Rust)"),
+        };
+        let _ = write!(
+            self.api,
+            "
+impl{declared} std::iter::Iterator for {me} {{
+    type Item = {item};
+    type Needs = {needs};
+    type NeedsMut = ();
+    logic fn step(b: ModelOf<Self>, item: ModelOf<Option<{item}>>, a: ModelOf<Self>) -> Prop {{ true }}
+    logic fn within(o: ModelOf<Self>, n: ModelOf<Self>) -> Prop {{ true }}
+    logic fn within_start(o: ModelOf<Self>) -> @(unfold!(Self::within(o, o))) {{ _ }}
+    logic fn within_step(
+        o: ModelOf<Self>,
+        b: ModelOf<Self>,
+        item: ModelOf<Option<{item}>>,
+        a: ModelOf<Self>,
+        w: @(unfold!(Self::within(o, b))),
+        s: @(unfold!(Self::step(b, item, a))),
+    ) -> @(unfold!(Self::within(o, a))) {{ _ }}
+    fn next(&mut self) -> (item: Option<{item}>)
+        needs(&{needs}, &mut ())
+        gives(@(unfold!(Self::step(self, item, final!(self)))))
+    {{
+        self.next()
+    }}
+}}
+"
+        );
     }
 
     /// A Rust type with type parameters. Only rustc knows how large its
@@ -510,6 +605,9 @@ impl{declared} Drop for {me} {{
             let declared = applied("", &all(on));
             let _ = writeln!(self.api, "\nimpl{declared} {me} {{\n{methods}}}");
         }
+        let on = h.functions.iter().find(|f| f.next).map(|f| &f.on);
+        let on = on.filter(|on| !on.is_empty()).unwrap_or(&h.types);
+        self.iterates(h, &applied("", &all(on)), &me);
     }
 
     /// The module for generic code, and what it needs on Rust's side.
@@ -566,7 +664,7 @@ pub unsafe fn generic_lose<T, M: Mode>(_: *mut u8, x: *mut u8) { unsafe { drop(M
             _ => None,
         });
         let lent = (words.iter().copied()).filter(|w| w.starts_with("Slice_"));
-        let bounds = facts.bounds.iter().map(String::as_str);
+        let bounds = facts.bounds.iter().map(|(name, ..)| name.as_str());
         let calls = facts.calls.keys().map(String::as_str);
         let all = (handles
             .chain(mirrors)
@@ -1007,6 +1105,7 @@ impl Drop for {me} {{
     /// implementation, and how many values it takes. Only plain values and
     /// types that both sides know cross.
     fn used(&mut self, of: &str, f: &Function, by: &str, picked: &[(String, String)]) -> usize {
+        let mut made = String::new();
         let (mut params, mut given) = (vec![], vec![]);
         for (i, a) in f.args.iter().enumerate() {
             let Arg::Plain(p) = a else {
@@ -1030,11 +1129,17 @@ impl Drop for {me} {{
                     for (w, x) in wires.iter().zip(&names) {
                         params.push(format!("{x}: {}", w.proverb()));
                     }
-                    let by = match form {
-                        Form::Text { .. } => "&",
-                        _ => "",
-                    };
-                    given.push(format!("{by}{}", form.lift(Lang::Proverb, &names)));
+                    let value = form.lift(Lang::Proverb, &names);
+                    given.push(match form {
+                        Form::Text { .. } => format!("&{value}"),
+                        Form::Copied(x) if matches!(**x, Form::Text { .. }) => format!("&{value}"),
+                        // only a place can be lent
+                        Form::Copied(_) => {
+                            let _ = write!(made, "let p{i} = {value}; ");
+                            format!("&p{i}")
+                        }
+                        _ => value,
+                    });
                 }
             }
         }
@@ -1057,7 +1162,7 @@ impl Drop for {me} {{
         };
         let mut text = format!(
             "// Rust calls it for an implementation of `{of}`.
-fn {by}<{}>({}){ret} needs(&Rust) {{ {body} }}
+fn {by}<{}>({}){ret} needs(&Rust) {{ {made}{body} }}
 ",
             (f.on.iter().map(TypeParam::proverb).collect::<Vec<_>>()).join(", "),
             params.join(", ")
@@ -1710,6 +1815,7 @@ fn parameter(p: &Param, is_self: bool) -> (String, String) {
     let name = &p.name;
     let (of, key, exclusive) = match &p.form {
         Form::Text { of, key, .. } => (slice(*of), key, false),
+        Form::Copied(x) if matches!(**x, Form::Text { .. }) => ("str".into(), &None, false),
         Form::Lent {
             name,
             keys,
@@ -1796,6 +1902,9 @@ const RUST: &str = "//! Printed by the Proverb compiler. Do not edit.
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};
 
+#[cfg(not(panic = \"abort\"))]
+compile_error!(\"a panic of Rust has to end a Proverb program, so RUSTFLAGS can't set `panic`\");
+
 /// A value and its bytes are the same. What is padding in it stays unknown.
 fn to_bytes<T, B>(x: T) -> B {
     const { assert!(size_of::<T>() == size_of::<B>()) }
@@ -1805,6 +1914,8 @@ unsafe fn from_bytes<T, B>(x: B) -> T {
     const { assert!(size_of::<T>() == size_of::<B>()) }
     unsafe { std::mem::transmute_copy(&ManuallyDrop::new(x)) }
 }
+/// Makes a value of Rust from another, as `BigUint::from(12u32)` does.
+fn from_value<P, T: Into<P>>(value: T) -> P { value.into() }
 /// Stands where there is no value. Nobody looks at it.
 fn absent<B>() -> B { unsafe { MaybeUninit::zeroed().assume_init() } }
 

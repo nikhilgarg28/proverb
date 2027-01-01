@@ -3,8 +3,8 @@
 
 #[derive(Copy)] enum Reading { Sample(u32), Empty }
 fn view(x: &Reading) -> u32 {
-    match &x {
-        h: Reading::Sample(n) => { prove(x === Reading::Sample(0)) by h; n }, //~ error[P0200]: the term does not have the expected logical type
+    match &*x {
+        h: Reading::Sample(n) => { prove(x === Reading::Sample(0)) by h; *n }, //~ error[P0200]: the term does not have the expected logical type
         Reading::Empty => 0,
     }
 }

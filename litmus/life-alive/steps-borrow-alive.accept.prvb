@@ -9,7 +9,7 @@
 
         fn main() -> u32 {
             let x = 42u32;
-            using<k> x.lend() as r {
+            using<k> *x.lend() as r {
                 forward<k>();
                 r.get()
             }

@@ -5,7 +5,7 @@
 use std::mem::MemBlock;
 
 fn lend<const N: usize>(page: &mut MemBlock<N, 16>) {
-    using<_a> &mut page as _p {
+    using<_a> &mut *page as _p {
         let _some: @(N > 0) = _;
     }
 }

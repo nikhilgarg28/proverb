@@ -246,6 +246,7 @@ mutual
       let .scalar (.int n) ← operand i | throw (.fault ⟨s,.badProjection⟩)
       return {s with path := s.path ++ [toString n]}
     | .range .. => gap "range"
+    | .fixed .. => gap "fixed-length view"
     | .stat .. => gap "static"
     | .anyPayload .. => gap "anyPayload"
 
@@ -259,6 +260,7 @@ mutual
       access s (some .moveBorrowed)
       change s (readAt s (some .moved))
     | .param .. => gap "const parameter"
+    | .offsetOf .. => gap "field offset"
     | .fnAddr .. => gap "function address"
     | .staticAddr .. => gap "static address"
 end

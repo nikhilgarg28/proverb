@@ -1,0 +1,21 @@
+#[repr(u8)]
+enum Repeat { A = 1, B = 0, C }
+
+#[repr(i8)]
+enum Overflow { A = 127, B }
+
+#[repr(transparent)]
+struct Pair<T, U> { x: T, y: U }
+
+#[repr(C)]
+struct Even { n: u32, h: @(n % 2 === 0) }
+
+struct Row { count: u32 }
+
+fn first() -> usize { offset_of!(Even, h) }
+fn second() -> usize { offset_of!(Row, count) }
+
+#[repr(transparent)]
+struct Path { text: str }
+
+fn take(path: Path) {}

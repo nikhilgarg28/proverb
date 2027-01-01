@@ -25,6 +25,91 @@ use crate::{IntegerValue, Result};
 use shared::shared_sig;
 pub(crate) use shared::{Constraints, byte_ptr, thunk_abi};
 
+// Recognize a checked body by its entire runtime shape, never its name.
+// Keep the erased arguments and gives out of this test. They have already
+// been checked in the defining library (CoreSpec.MoveForwarder.inner).
+fn forwarded_move<'p>(sig: &c::FnSig, body: &'p c::Stmt) -> Option<&'p str> {
+    // A logical binding is erased even when it records a snapshot of
+    // the moved argument. Never skip a runtime assignment or loan.
+    fn strip(mut stmt: &c::Stmt) -> &c::Stmt {
+        while let c::Stmt::LetE { rest, .. } = stmt {
+            stmt = rest;
+        }
+        stmt
+    }
+    if sig.c_abi || sig.drop_def || sig.erased || sig.intrinsic.is_some() {
+        return None;
+    }
+    let [a, b] = sig.type_params.as_slice() else {
+        return None;
+    };
+    let [(param, (CMode::Val, Ty::Param { name: src }))] = sig.params.as_slice() else {
+        return None;
+    };
+    let FnResult::Owned {
+        ty: Ty::Param { name: dst },
+    } = &sig.ret
+    else {
+        return None;
+    };
+    let c::Stmt::Var {
+        x: tmp,
+        ty: Ty::Param { name: t },
+        rest,
+    } = strip(body)
+    else {
+        return None;
+    };
+    let c::Stmt::Assign {
+        p: c::Place::Loc { x: lhs },
+        r: c::RVal::Call { f, args, apart, .. },
+        rest,
+    } = strip(rest)
+    else {
+        return None;
+    };
+    let c::Stmt::Ret {
+        o: c::Operand::Move {
+            p: c::Place::Loc { x: rhs },
+        },
+        ..
+    } = strip(rest)
+    else {
+        return None;
+    };
+    let [
+        CArg::Val {
+            o: c::Operand::Move {
+                p: c::Place::Loc { x },
+            },
+        },
+    ] = args.as_slice()
+    else {
+        return None;
+    };
+    let Callee::Fn { g } = &f.callee else {
+        return None;
+    };
+    let [Ty::Param { name: u }, Ty::Param { name: v }] = f.types.as_slice() else {
+        return None;
+    };
+    (src == &a.name
+        && dst == &b.name
+        && t == dst
+        && tmp == lhs
+        && tmp == rhs
+        && tmp != param
+        && x == param
+        && u == src
+        && v == dst
+        // The result selector of move_image is a logical argument.
+        // Both it and the original selector-free move have one operand.
+        && f.indices.len() <= 1
+        && f.evidence.is_empty()
+        && apart.is_empty())
+    .then_some(g)
+}
+
 /// A local data relocation. A table slot indexes only this body's table
 /// requests. No program-wide static ID appears in a lowered function.
 #[derive(Clone, PartialEq, Eq)]
@@ -457,6 +542,27 @@ impl<'p> Fx<'_, 'p> {
                 let ix = self.index(index)?;
                 PlaceL::Whole(path.then(Proj::Element(ix)), elem)
             }
+            c::Place::Fixed { p, width, .. } => {
+                let PlaceL::Whole(path, Ty::Slice { elem }) = self.place(p)? else {
+                    return Err(unsupported("an array loan without a slice"));
+                };
+                let t = self.close(&Ty::Array {
+                    elem: elem.clone(),
+                    len: width.clone(),
+                });
+                if shared::mentions_param(&t) {
+                    PlaceL::Dyn(self.slice_storage(path, *elem)?.0, t)
+                } else {
+                    let rt = self.rty(&t)?;
+                    if rt.is_runtime() {
+                        let (addr, _) = self.slice_storage(path, *elem)?;
+                        let ptr = self.typed_pointer(addr, rt);
+                        PlaceL::Whole(Place::local(ptr).deref(), t)
+                    } else {
+                        PlaceL::Erased(t)
+                    }
+                }
+            }
             c::Place::Range { p, lo, hi, .. } => {
                 let PlaceL::Whole(path, t) = self.place(p)? else {
                     return Err(unsupported("a range of a place that is not whole"));
@@ -555,6 +661,14 @@ impl<'p> Fx<'_, 'p> {
                         Ok(Index::Local(tmp))
                     }
                 }
+            }
+            c::Operand::OffsetOf { .. } => {
+                let value = self
+                    .operand(o)?
+                    .ok_or_else(|| unsupported("an offset without a value"))?;
+                let tmp = self.temp(self.cx.usize_rty());
+                self.emit(Stmt::Assign(Place::local(tmp), Value::Use(value)));
+                Ok(Index::Local(tmp))
             }
             c::Operand::Param { n } => Ok(Index::Literal(self.const_value(n)?)),
             _ => Err(unsupported("an index that is not an integer")),
@@ -656,6 +770,28 @@ impl<'p> Fx<'_, 'p> {
             c::Operand::Param { n } => {
                 self.type_id(self.cx.usize_rty());
                 Some(self.cx.usize_const(self.const_value(n)?))
+            }
+            c::Operand::OffsetOf { record, field } => {
+                let t = self.close(record);
+                let fs = self.cx.struct_fields(&t)?;
+                let i = fs
+                    .iter()
+                    .position(|(name, _)| name == field)
+                    .ok_or_else(|| unsupported("no such record field"))?;
+                self.type_id(self.cx.usize_rty());
+                if self.is_dyn(&t) {
+                    Some(self.dynamic_offset(&t, i)?)
+                } else {
+                    let rts = fs
+                        .iter()
+                        .map(|(_, f)| self.rty(f))
+                        .collect::<Result<Vec<_>>>()?;
+                    if !rts[i].is_runtime() {
+                        return Err(unsupported("an erased field has no offset"));
+                    }
+                    let id = self.type_id(self.rty(&t)?);
+                    Some(Operand::OffsetOf(id, runtime_position(&rts, i)))
+                }
             }
             c::Operand::FnAddr {
                 g, types, evidence, ..
@@ -1043,6 +1179,36 @@ impl<'p> Fx<'_, 'p> {
             if self.read_sig(g).is_some_and(|s| s.intrinsic == Some(c::Intrinsic::Abort)))
     }
 
+    // Live erasure tracks the signatures a call reads. Inspect only a
+    // body in the immutable checked prefix, so no client edit can change
+    // what was inlined without changing that prefix as well.
+    fn forwards_move(&self, g: &str) -> bool {
+        let Some((i, Some(slot))) = self.cx.functions.positions(g) else {
+            return false;
+        };
+        let lib = self.cx.prebuilt;
+        if i >= lib.fns || slot >= lib.bodies {
+            return false;
+        }
+        let p = self.cx.p;
+        let sig = &p.fns[i].1;
+        if sig.type_params.len() != 2 || sig.params.len() != 1 {
+            return false;
+        }
+        let body = p.bodies.read(slot);
+        let Some(inner) = forwarded_move(sig, &body) else {
+            return false;
+        };
+        self.cx.fn_id(inner).is_some_and(|j| {
+            j < lib.fns
+                && !p.fns[j].1.erased
+                && p.fns[j].1.intrinsic
+                    == Some(c::Intrinsic::Mem {
+                        op: c::MemOp::Coerce,
+                    })
+        })
+    }
+
     /// The call's value, or nothing for a call of an erased function.
     fn call(&mut self, f: &c::Target, args: &[CArg]) -> Result<Option<Value>> {
         // An erased member has no table slot. Its declaration settles
@@ -1062,6 +1228,11 @@ impl<'p> Fx<'_, 'p> {
         let Some(f) = self.resolve(f)? else {
             return Ok(None);
         };
+        // A library call that only moves its argument is the copy itself,
+        // with no shared body to call.
+        if f.types.len() == 2 && args.len() == 1 && self.forwards_move(&f.g) {
+            return self.representation(&f.types, args, None).map(Some);
+        }
         if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self
@@ -1078,17 +1249,53 @@ impl<'p> Fx<'_, 'p> {
         if sig.intrinsic == Some(c::Intrinsic::Drop) {
             return self.drop_call(&types, args, &sig.ret).map(Some);
         }
+        if matches!(
+            sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::Common | c::MemOp::Transmute | c::MemOp::Coerce | c::MemOp::Zeroed,
+            })
+        ) {
+            return self.representation(&types, args, None).map(Some);
+        }
+        if sig.intrinsic
+            == Some(c::Intrinsic::Mem {
+                op: c::MemOp::SameType,
+            })
+        {
+            let [a, b] = types.as_slice() else {
+                return Err(unsupported("a type comparison needs two types"));
+            };
+            // Compare the very keys used by the logic. Comparing the
+            // IR types loses nominal identity, and comparing unmodified
+            // Core types would also compare implementation evidence.
+            let key = |ty: &Ty| {
+                if !c::typeid::typed_by(&|_| false, ty) {
+                    return Err(unsupported("a type without a closed key"));
+                }
+                c::typeid::type_id_of(&|x| c::tree::var(x), ty)
+                    .ok_or_else(|| unsupported("a type without a key"))
+            };
+            return Ok(Some(Value::Use(Operand::Bool(key(a)? == key(b)?))));
+        }
         // `size_of<T>()`, `align_of<T>()` (`mach.value`): constants of `T`'s
         // layout; a type with no runtime part has size 0 and alignment 1.
         if let Some(c::Intrinsic::Mem {
-            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf),
+            op: op @ (c::MemOp::SizeOf | c::MemOp::AlignOf | c::MemOp::ViewStride),
         }) = sig.intrinsic
         {
             let [t] = types.as_slice() else {
                 return Err(unsupported("a layout query without its type"));
             };
-            let rt = self.rty(t)?;
-            let size = op == c::MemOp::SizeOf;
+            let elem = if op == c::MemOp::SizeOf {
+                None
+            } else {
+                shared::view_element(t)
+            };
+            if op == c::MemOp::ViewStride && elem.is_none() {
+                return Ok(Some(Value::Use(self.cx.usize_const(1))));
+            }
+            let size = op != c::MemOp::AlignOf;
+            let rt = self.rty(elem.as_ref().unwrap_or(t))?;
             if !rt.is_runtime() {
                 return Ok(Some(Value::Use(self.cx.usize_const(if size {
                     0
@@ -1786,7 +1993,7 @@ impl<'p> Fx<'_, 'p> {
             return self.atomic_step(op, ins, ret, args);
         }
         if let c::Intrinsic::Mem {
-            op: c::MemOp::LeaveInline,
+            op: c::MemOp::LeaveInline | c::MemOp::SliceBound,
         } = i
         {
             return Ok(Value::Use(Operand::Unit));
@@ -1847,6 +2054,17 @@ impl<'p> Fx<'_, 'p> {
             } else {
                 Value::EmptyPtr
             });
+        }
+        if matches!(
+            i,
+            c::Intrinsic::Mem {
+                op: c::MemOp::PtrAddress
+            }
+        ) && let [Arg::Shared(place)] = args.as_slice()
+        {
+            let ptr = Place::local(self.temp(shared::byte_ptr()));
+            self.emit(Stmt::Assign(ptr.clone(), Value::SliceData(place.clone())));
+            return Ok(Value::PointerAddress(Operand::Read(ptr)));
         }
         let operands = args
             .into_iter()
@@ -1945,6 +2163,18 @@ impl<'p> Fx<'_, 'p> {
             }
             if op == c::MemOp::FreshEmpty {
                 return self.bare_block(ret, Value::EmptyPtr);
+            }
+            if matches!(
+                op,
+                c::MemOp::TagSet | c::MemOp::TagClear | c::MemOp::TagBits
+            ) {
+                return self.tag_static(op, ins, ret, &operands);
+            }
+            if op == c::MemOp::PtrAddress {
+                let [p] = operands.as_slice() else {
+                    return Err(unsupported("invalid pointer address"));
+                };
+                return Ok(Value::PointerAddress(p.clone()));
             }
             if op == c::MemOp::PtrCast {
                 let ([p], FnResult::Owned { ty }) = (operands.as_slice(), ret) else {
@@ -2229,6 +2459,11 @@ impl<'p> Fx<'_, 'p> {
             }
             c::RVal::Array { elems, .. } => Some(Value::Array(self.operands(elems)?)),
             c::RVal::Repeated { o, .. } => match self.operand(o)? {
+                // The operand was evaluated before this assignment.
+                // Runtime repetition requires a first element to copy.
+                Some(_) if matches!(&*self.rty(t)?, RTyKind::Array(_, 0)) => {
+                    Some(Value::Array(vec![]))
+                }
                 Some(o) => Some(Value::ArrayRepeat(o)),
                 None => return Err(unsupported("an array of logical values")),
             },
@@ -2556,20 +2791,26 @@ impl<'p> Fx<'_, 'p> {
                     return Ok(None);
                 }
                 c::Stmt::Join { j, body, rest, .. } => {
-                    let label = self.label(j);
+                    // `j` names this join in `rest` alone. In `body`, and
+                    // after the statement, it names an outer one again.
+                    let label = self.new_label();
                     let saved = self.names.clone();
                     let after = self.nested(0, body)?;
                     self.names = saved;
+                    let outer = self.bind_label(j, label);
                     let first = self.nested(1, rest)?;
+                    self.restore_label(j, outer);
                     let looped = self.emit(Stmt::Loop(label, first));
                     out.push(looped);
                     out.push(after);
                     return Ok(None);
                 }
                 c::Stmt::Loop { l, body, rest, .. } => {
-                    let label = self.label(l);
+                    let label = self.new_label();
                     let saved = self.names.clone();
+                    let outer = self.bind_label(l, label);
                     let inner = self.nested(0, body)?;
+                    self.restore_label(l, outer);
                     self.names = saved;
                     let looped = self.emit(Stmt::Loop(label, inner));
                     out.push(looped);
@@ -2620,12 +2861,23 @@ impl<'p> Fx<'_, 'p> {
         }
     }
 
-    fn label(&mut self, name: &str) -> usize {
+    fn new_label(&mut self) -> usize {
         let id = self.next_label;
         self.next_label += 1;
-        self.labels
-            .insert(name.to_string(), (id, self.opened_marks.len()));
         id
+    }
+
+    /// Makes `name` mean `id`, and returns what it meant before.
+    fn bind_label(&mut self, name: &str, id: usize) -> Option<(usize, usize)> {
+        self.labels
+            .insert(name.to_string(), (id, self.opened_marks.len()))
+    }
+
+    fn restore_label(&mut self, name: &str, outer: Option<(usize, usize)>) {
+        match outer {
+            Some(outer) => self.labels.insert(name.to_string(), outer),
+            None => self.labels.remove(name),
+        };
     }
 
     fn find_label(&self, name: &str) -> Result<(usize, usize)> {
@@ -2684,6 +2936,40 @@ impl<'p> Fx<'_, 'p> {
                 "a call of a function the program does not declare",
             ));
         };
+        if let Some(c::Intrinsic::Mem {
+            op: c::MemOp::SharedStatic { x: name },
+        }) = f.sig.intrinsic
+            && let FnResult::Places { components } = &f.sig.ret
+            && let [(_, of)] = components.as_slice()
+        {
+            // the place of a shared static, known here (`static.shared`)
+            let bind = match self.cx.static_ids.contains_key(name.as_str()) {
+                true => Bind::Place(self.data_place(Data::Static(name.to_string())), of.clone()),
+                false => Bind::Erased(of.clone()),
+            };
+            self.names.insert(x.to_string(), bind);
+            return Ok(());
+        }
+        if matches!(
+            f.sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::CoerceRef | c::MemOp::CoerceMut
+            })
+        ) {
+            self.hold_coerce(x, &f.types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
+        if matches!(
+            f.sig.intrinsic,
+            Some(c::Intrinsic::Mem {
+                op: c::MemOp::View | c::MemOp::ViewMut
+            })
+        ) {
+            self.hold_view(x, &f.types, args)?;
+            self.flush(start, out);
+            return Ok(());
+        }
         if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self.hold_shared_fn(x, (&f.g, &sig), &f.types, &f.evs, args, out);
@@ -4412,4 +4698,75 @@ fn block_pointer(ret: &FnResult) -> Result<&Ty> {
         .iter()
         .find(|t| matches!(t, Ty::Ptr { .. }))
         .ok_or_else(|| unsupported("a block without its pointer"))
+}
+
+#[test]
+fn only_an_exact_runtime_forwarder_can_be_folded() {
+    use serde_json::json;
+    let a = json!({"param":{"name":"A"}});
+    let b = json!({"param":{"name":"B"}});
+    let sig: c::FnSig = serde_json::from_value(json!({
+        "typeParams":[{"name":"A","bounds":[]},{"name":"B","bounds":[]}],
+        "generic":[], "params":[["x",["val",a]]], "needs":[], "gives":[],
+        "ret":{"owned":{"ty":b}}, "result":"r", "erased":false, "cAbi":false, "dropDef":false
+    }))
+    .unwrap();
+    let mv = |x: &str| json!({"move":{"p":{"loc":{"x":x}}}});
+    let make = |first: &serde_json::Value, input: &str, output: &str| -> c::Stmt {
+        let call = json!({"call":{
+            "f":{"callee":{"fn":{"g":"arbitrary"}},"types":[first,b],"indices":[]},
+            "args":[{"val":{"o":mv(input)}}],"largs":[],"binds":[],"apart":[]
+        }});
+        let ret = json!({"ret":{"o":mv(output),"gives":[]}});
+        let assign = json!({"assign":{"p":{"loc":{"x":"tmp"}},"r":call,"rest":ret}});
+        serde_json::from_value(json!({"var":{"x":"tmp","ty":b,"rest":assign}})).unwrap()
+    };
+    let body = make(&a, "x", "tmp");
+    assert_eq!(forwarded_move(&sig, &body), Some("arbitrary"));
+    let mut store = c::new_store();
+    let post = c::terms::mk::var(&mut store, "post");
+    let with_indices = |indices| {
+        let mut selected = body.clone();
+        let c::Stmt::Var { rest, .. } = &mut selected else {
+            unreachable!()
+        };
+        let c::Stmt::Assign {
+            r: c::RVal::Call { f, .. },
+            ..
+        } = rest.as_mut()
+        else {
+            unreachable!()
+        };
+        f.indices = indices;
+        selected
+    };
+    assert_eq!(
+        forwarded_move(&sig, &with_indices(vec![post].into())),
+        Some("arbitrary")
+    );
+    assert_eq!(
+        forwarded_move(&sig, &with_indices(vec![post, post].into())),
+        None
+    );
+    let binding = c::Stmt::LetE {
+        x: "snapshot".into(),
+        ty: c::LogicalTy::Ty {
+            r#type: c::terms::mk::c(&mut store, "Nat", &[]),
+        },
+        value: c::terms::mk::nat(&mut store, 0),
+        rest: Box::new(body.clone()),
+    };
+    assert_eq!(forwarded_move(&sig, &binding), Some("arbitrary"));
+    for changed in [
+        make(&b, "x", "tmp"),
+        make(&a, "other", "tmp"),
+        make(&a, "x", "x"),
+        c::Stmt::Var {
+            x: "extra".into(),
+            ty: Ty::Bool,
+            rest: Box::new(body),
+        },
+    ] {
+        assert_eq!(forwarded_move(&sig, &changed), None);
+    }
 }

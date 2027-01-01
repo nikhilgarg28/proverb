@@ -4,7 +4,7 @@
 
 fn example() -> u32 {
     let n = 42u32;
-    using n.lend() as r {
+    using *n.lend() as r {
         let value = r.get();
         prove!(value === n);
         value
