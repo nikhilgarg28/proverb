@@ -47,7 +47,7 @@ def LetPlacePattern.boundTypes (w : World) (pat : LetPlacePattern) (ty : Ty) : N
 def atomType (w : World) (env : Names) : Atom → Option Ty
   | .writeIndex _ _ result => atomType w env result
   | .integer .. | .annotated .. => none
-  | .unit | .proofHole | .prove .. | .proveEq .. => some .unit
+  | .unit | .proofInput .. | .prove .. | .proveEq .. => some .unit
   | .negativeUnsigned _ bits => some (.int bits false)
   | .applied f _ | .callValue f _ | .passing f .. => (w.functions.lookup f).map Header.result
   | .num _ n s size => some (.int n s size)
@@ -242,6 +242,8 @@ def Atom.rename (name : String → String) : Atom → Atom
   | .applied f x => .applied f (name x)
   | .passing f ms xs proofs => .passing f ms (renameArgs name xs) {proofs with needs := proofs.needs.rename name}
   | .prove (.above x n) h => .prove (.above (name x) n) (h.map name)
+  | .proofInput h => .proofInput (h.map name)
+  | .prove (.equalU32 x n) h => .prove (.equalU32 (name x) n) (h.map name)
   | .prove (.equal x n) h => .prove (.equal (name x) n) (h.map name)
   | .prove (.same x y) h => .prove (.same (name x) (name y)) (h.map name)
   | .callValue f a => .callValue f (a.rename name)
@@ -285,7 +287,12 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .bind x a k m =>
     let proofName := fun y => if (env.lookup y).isSome then "$proof." ++ p ++ "." ++ y else y
     let (value,bs) := (use a).bindOutputs proofName
-    .bind (fresh x) value (k (bs ++ (x,fresh x)::env)) m
+    -- A mutable proof has no runtime local. Distinguish assignments to its
+    -- resolved binder from ordinary copies, including after shadowing.
+    let binder := match value with
+      | .prove .. => if m then "$keptVar." ++ p else fresh x
+      | _ => fresh x
+    .bind binder value (k (bs ++ (x,binder)::env)) m
   | .letPlace pat root k =>
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
     let names := pat.bindings.map fun (_,x) => (x,binder x)
@@ -295,7 +302,12 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
     let names := pat.bindings.map fun (_,x) => (x,binder x)
     .matchPlace (pat.rename binder) (name root) (arm (names ++ env)) (k env)
   | .pending x t m k => .pending (fresh x) t m (k ((x,fresh x)::env))
-  | .assign x a k fields => .assign (name x) (use a) (k env) fields
+  | .assign x a k fields =>
+    let rhs := match use a with
+      | .localVar y => if (name x).startsWith "$keptVar." && fields.isEmpty then
+          Atom.proofInput (some y) else .localVar y
+      | other => other
+    .assign (name x) rhs (k env) fields
   | .statement a k => .statement (use a) (k env)
   | .call f x k => .call f (name x) (k env)
   | .elements f x i j k => .elements f (name x) (name i) (name j) (k env)
@@ -377,6 +389,9 @@ def typesPrimitive : Rule TypeInput Ty where
           | .int bits false _ => decide (n < 2^bits)
           | _ => false
         | .same x y => (input.locals.lookup x).any fun t => scalar t && input.locals.lookup y == some t
+        -- types.logical.model: both unsigned models are Nat. The suffix
+        -- still fixes the range of the literal, even beside a usize.
+        | .equalU32 x n => (word x || input.locals.lookup x == some (.int 32 false)) && decide (n < 2^32)
         | .equal x n => decide (input.locals.lookup x = some (.int 32 false) ∧ n < 2^32) ||
           (word x && decide (n < 2^64))
         | .bound x _ => word x
@@ -646,7 +661,7 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeArgs w env p (h.params.map (·.2.2)) xs
     let args := ms.zip (xs.map (atomType w env))
     typeAnswer p ⟨.call f args,w,[],true⟩ "call result type" ["argument modes and types"]
-  | .proofHole => return .unit
+  | .proofInput _ => return .unit
   | .prove q _ =>
     checkNeed p q w env
     return .unit
@@ -657,7 +672,6 @@ def typeAtom (w : World) (env : Names) (p : String) (a : Atom) : Build Ty := do
     typeCheck p {here with node := .expect actual (some ty)} ["type agreement"]
     match rhs with
     | .u32Literal n =>
-      typeCheck p {here with node := .expect actual (some (.int 32 false))} ["type agreement"]
       typeCheck p {here with node := .atom (.num n 32 false)} ["literal fits"]
     | .literal n =>
       let atom := if ty == Ty.word then Atom.num n 64 false true else .num n 32 false
@@ -1230,7 +1244,7 @@ def sameLeaf : Atom → Atom → Bool
   | .localVar x, .localVar y => x == y
   | .nested x fs, .nested y gs => x == y && fs == gs
   | .field x f, .field y g | .applied x f, .applied y g => x == y && f == g
-  | .proofHole, .proofHole => true
+  | .proofInput a, .proofInput b => a == b
   | .prove q a, .prove r b => q == r && a == b
   | .proveEq x f i, .proveEq y g j => x == y && f == g && i == j
   | .indexed x i, .indexed y j => x == y && i == j

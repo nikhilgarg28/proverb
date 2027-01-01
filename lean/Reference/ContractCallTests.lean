@@ -82,13 +82,25 @@ private def checkKept : Except String Unit := do
   let run := fun (body : Tree) => resolved header
     (.bind "x" (.num 5 32 false) (.bind "h" (.prove (.positive "x") none) body true) true)
   let refresh := fun (n : Int) (k : Tree) =>
-    Tree.assign "x" (.num n 32 false) (.assign "h" .proofHole k)
+    Tree.assign "x" (.num n 32 false) (.assign "h" (.proofInput none) k)
   let stale := fun (k : Tree) => Tree.assign "x" (.num 3 32 false) k
   let written := Tree.assign "h" (.prove (.positive "x") none) finish
   unless (run (stale written)).isNone do throw "written proof refresh"
   let wrong := Tree.assign "h" (.prove (.above "x" 2) none) finish
   let some (.reject "logic.kept") := run (stale wrong)
     | throw "different assigned proposition"
+  let replace := fun value => Tree.bind "y" (.num 4 32 false)
+    (.bind "g" (.prove (.positive "y") none)
+      (.assign "y" value (.assign "g" (.localVar "h")
+        (.statement (.prove (.positive "y") (some "g")) (.ret (.localVar "y"))))) true) true
+  unless (resolved {keepHeader with gives := []} (replace (.localVar "x"))).isNone do
+    throw "proof assignment did not use the named hypothesis"
+  let some (.reject "logic.prove") := resolved {keepHeader with gives := []} (replace (.num 3 32 false))
+    | throw "assignment replaced the written proof with a computed one"
+  let eq := fun n => Tree.bind "x" (.num 1 64 false true)
+    (.bind "h" (.prove (.equalU32 "x" n) none) (.ret (.num 0 32 false)))
+  unless (resolved header (eq 1)).isNone do throw "equal unsigned models"
+  let some (.reject _) := resolved header (eq (2^32)) | throw "overflowing u32 suffix"
   let branch := fun rhs => Tree.branch "c" (refresh 4 .done) rhs finish
   unless (run (branch (refresh 3 .done))).isNone do throw "distinct proof arguments at join"
   let some (.reject "logic.prove") := run (branch (stale .done))

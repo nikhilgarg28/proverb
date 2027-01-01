@@ -57,6 +57,7 @@ inductive Need where
   | above (x : String) (n : Nat)
   | same (x y : String)
   | equal (x : String) (n : Nat)
+  | equalU32 (x : String) (n : Nat)
   | bound (x : String) (n : Nat)
   | apart (x y : String)
   | lt (x y : String)
@@ -76,7 +77,7 @@ inductive ProofValue where
   deriving Repr, DecidableEq
 
 inductive Atom where
-  | proofHole
+  | proofInput (name : Option String)
   | prove (goal : Need) (byName : Option String)
   | proveEq (x : String) (field : Option String) (rhs : ProofValue)
   | unit | bool (v : Bool) | num (n : Int) (w : Nat) (signed : Bool) (size : Bool := false)
@@ -295,7 +296,7 @@ def Need.prop (K : Logic T L) (params : Params) : Need → L
       | _ => (32,false)
     K.inBounds (K.indexModel bits (K.const (.int n bits false size))) (K.indexModel bits (K.var x))
   | .same x y => (K.eqAt (params.map fun (n,_,t) => (n,K.snap t.core)) (K.var x) (K.var y)).getD K.falseProp
-  | .equal x n =>
+  | .equal x n | .equalU32 x n =>
     let size := params.any fun (y,_,t) => y == x && t == Ty.word
     let bits := if size then 64 else 32
     (K.eqAt [(x,K.snap (Ty.int bits false size).core)] (K.var x)

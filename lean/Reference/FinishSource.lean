@@ -1462,7 +1462,7 @@ def loopBody (p : String) (body : Source T L) (base : Context T L) :
 private def proofGoal (K : Logic T L) (rules : SourceRules T L) (w : World)
     (s : Context T L) (p : String) (q : Need) : Build L := do
     let vars ← match q with
-      | .above x _ | .equal x _ => pure [x]
+      | .above x _ | .equal x _ | .equalU32 x _ => pure [x]
       | .same x y => pure [x,y]
       | _ => Build.blocked (src p "logic.prove") "proof form"
     let mut inst : Inst T L := {}
@@ -1735,7 +1735,7 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
     let t := {s with flow := s.flow.addLogic [(x,goal)]}
     let (rest,u) ← k (t.setBinding x ⟨m,.onEveryPath,some (q,x)⟩)
     return (.prove s.flow goal rest (byName.map s.proofName) (some x),u)
-  | .assign x .proofHole k [] => refreshProof K rules w s p x none none k
+  | .assign x (.proofInput h) k [] => refreshProof K rules w s p x none h k
   | .assign x (.prove q byName) k [] => refreshProof K rules w s p x (some q) byName k
   | .bind x (.applied f arg) k m =>
     Build.stage (scalarCallType w p f true) fun ty =>

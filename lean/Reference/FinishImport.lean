@@ -139,7 +139,13 @@ def comparison (f : File) (cs : Lengths) (parameters : Params) (n : Nat) : Excep
     unless f.kind y == "Lit" do throw "expected literal threshold"
     return .above x (← literalNat (f.text (← child f y "Int")))
   if f.has b "EqEqEq" && f.kind y == "PathExpr" then return .same x (← simplePath f y)
-  if f.has b "EqEqEq" then return .equal x (← literalNat (f.text (← child f y "Int")))
+  if f.has b "EqEqEq" then
+    let .integer n false suffix ← integer (f.text (← child f y "Int")) false
+      | throw "expected integer equality"
+    match suffix with
+    | none => return .equal x n
+    | some (.int 32 false false) => return .equalU32 x n
+    | _ => throw "unsupported equality suffix"
   if f.has b "NeEq" then return .apart x (← simplePath f y)
   unless f.has b "Lt" do throw "non-bound requirement"
   if f.kind y == "PathExpr" then
@@ -450,7 +456,7 @@ where
           let rhs ← node f e 1
           if fields.isEmpty && f.kind rhs == "ProveExpr" then
             return .assign x (← proofExpr f cs rhs) (← next ())
-          if fields.isEmpty && f.kind rhs == "Hole" then return .assign x .proofHole (← next ())
+          if fields.isEmpty && f.kind rhs == "Hole" then return .assign x (.proofInput none) (← next ())
           return .assign x (← atom f rhs) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
