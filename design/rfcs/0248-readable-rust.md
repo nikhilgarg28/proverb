@@ -6,7 +6,7 @@
 
 ## Summary
 
-**Nothing safe Rust outside the generated crates does can break what Proverb proved about them. Only a caller using `unsafe` can bypass that boundary.**
+**Safe Rust outside the generated crates cannot break what Proverb proved about them. Only a caller using `unsafe` can bypass that boundary.**
 
 `bytes/src/lib.prvb`
 
@@ -122,7 +122,7 @@ entries C-only and report the reason.
 | A logical thread identity even without `Current` | `editor_lines<t: ThreadId>(e: &Editor<t>)` |
 | A C caller's extra promises that Rust types cannot enforce | A retained `extern "C" fn()` with restricted effects, a loan with no expressible lifetime, or `Foreign<Db>` of unknown origin |
 | An additional thread or process promise | A thread-bound handle without a thread check, or a callback into a library that may unload |
-| A duty that must eventually be discharged | A returned ticket that must clear a registration |
+| Any `!Discard` value passed to the caller | A returned ticket, even inside a box |
 
 The host still provides RFC 0115's normal process and thread conditions,
 such as keeping a library loaded while its code runs. A Rust caller
@@ -151,12 +151,14 @@ pub unsafe fn at(bytes: &[u8], i: usize) -> u8 { bytes[i] }
 let last = unsafe { bytes::at(b"ab", 1) };
 ```
 
-Every generated call records the fact proved there, including calls in
-the library. The coordinator proposes `#[doc(hidden)] pub fn` for plain
-calls that pass the full safe interface check. Hiding documentation
-leaves a function callable by anyone. For erased rights, ghost arguments
-or construction duties, require a precise unsafe contract and checked
-calls or refuse the crossing.
+Every call to that entry records the fact proved there, including calls
+in the library. For erased rights, ghost arguments or restricted
+constructors, require a precise unsafe contract and checked calls or
+refuse the crossing.
+
+The coordinator proposes `#[doc(hidden)] pub fn` for plain calls that pass
+the full safe interface check. Anyone can still call them. Types needed
+only by hidden signatures get hidden paths and private fields.
 
 ### What the guarantee covers
 
@@ -164,9 +166,10 @@ calls or refuse the crossing.
 |---|---|---|
 | Build, update or match an invalid value | Keep fields and constructors private. Wrap exposed variants | `Entry { len: 99, ..old }` |
 | Copy, clone, forget or leak | Exclude `!Discard` and operations that duplicate a unique right | `mem::forget(ticket)` |
-| Exchange two valid values tied to different objects | Withhold replaceable views, even of opaque types | `swap(a.key_mut(), b.key_mut())`, `replace`, `take` |
+| Exchange valid values tied to different objects | Withhold replaceable views, even of opaque types | `swap(a.key_mut(), b.key_mut())`, `replace`, `take`, `Pin::set` |
+| Change an exact type or abandon a computation | Block incompatible coercions and maintain invariants at suspension | A saved type ID or a forgotten pending future |
 | Combine individually safe calls | Check all reachable results and later uses, even through hidden types | `open(); close(); close();` |
-| Cross threads | Restrict inferred `Send` and `Sync` on values and views | `thread::spawn(move \|\| handle.read())` |
+| Cross threads | Restrict inferred `Send` and `Sync` on values, views and captured fields | A closure captures just a thread-bound handle's number |
 | Supply an impl or callback | Seal and check every impl, including blanket impls. Exclude re-entry into partial state | A lying iterator or a closure calling `read()` during `update` |
 | Catch a panic in tests or with `--all-features` | Stop unwinding at the call. Protect state before hooks or destructors can observe it | `catch_unwind` around `replace` |
 | Change a dependency's assumptions | Bind each call to the checked configuration or refuse | A feature reduces the proved bound from eight to four |
@@ -194,7 +197,8 @@ Separately published libraries share them when Cargo resolves the same
 package (name, version and source) and compatible build. Equal versions
 at different paths do not suffice. Check configuration after feature
 unification. Bind generated calls to the facts their proofs used, even
-in a different workspace. Refuse if that cannot be enforced.
+in a different workspace. If the selected library lacks a required
+hidden entry, ask for it to be regenerated. Refuse incompatible builds.
 
 Rust dependencies use ordinary imports and the versions locked in
 `Proverb.lock`. There is no bridge in the output. Under RFC 0249, `std = true` in
@@ -257,8 +261,8 @@ The helper installs a panic hook. The test assertion marks its own failure
 on the current thread. The hook consumes that mark and lets the harness
 fail this test. Other panics reaching the hook abort the process.
 Callbacks, production code and tests with cleanup still due use the
-aborting assertion. Resuming an unwind bypasses the hook. Another hook can replace it. Tests written by
-a consumer do not install it.
+aborting assertion. Resuming an unwind bypasses the hook. Another hook
+can replace it. Tests written by a consumer do not install it.
 
 Cargo runs tests of one test binary together. An abort stops that binary.
 Proverb's own harness keeps `test.isolation`. Use `cargo nextest run`
@@ -300,8 +304,8 @@ mod c_api {
 
 The helper resets floating-point controls on entry and restores them
 on return, including on callbacks. The adapter calls the safe function
-where one exists. C-only entries
-have no public Rust path. For a slice, use `&[]` for zero length even
+where one exists. C-only entries have no safe Rust path.
+For a slice, use `&[]` for zero length even
 with a null pointer. Otherwise the unsafe conversion cites the C caller's
 loan, range and validity promises. A Rust panic reaching `extern "C"`
 aborts. No exception may enter from C++. Feature unification and
@@ -475,6 +479,8 @@ loses ordinary discovery.
 [Cargo features](https://doc.rust-lang.org/cargo/reference/resolver.html#feature-resolver-version-2),
 [panic hooks](https://doc.rust-lang.org/std/panic/fn.set_hook.html),
 [unwinding across C](https://doc.rust-lang.org/reference/items/functions.html#unwinding),
+[automatic traits](https://doc.rust-lang.org/reference/special-types-and-traits.html#auto-traits),
+[forgetting values](https://doc.rust-lang.org/std/mem/fn.forget.html),
 [process abort](https://doc.rust-lang.org/std/process/fn.abort.html),
 [panic handlers](https://doc.rust-lang.org/reference/panic.html#the-panic_handler-attribute),
 [Cargo discovery](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery)

@@ -5,7 +5,7 @@
 ## The guarantee
 
 r[rustout.safe]
-Nothing safe Rust outside the generated crates does can break a property Proverb proved about them. Only a caller that uses `unsafe` can bypass this boundary.
+Safe Rust outside the generated crates cannot break any property Proverb proved about them. Bypassing this boundary requires the caller to use `unsafe`.
 
 For example, a safe sequence `open(); close(); close();` must never
 invalidate a fact used by a later call. Include hidden names, inferred
@@ -216,9 +216,11 @@ let last = unsafe { bytes::at(b"ab", 1) };
 ```
 
 A binary or integration test of `bytes` needs the same call as another
-package's library. Only already accessible Proverb items qualify. Keep
-the obligation through inlining, function pointers and dispatch.
-A safe closure or exported macro cannot launder the call.
+package's library. Only already accessible Proverb items qualify. Use
+a local `// SAFETY:` comment for each call, including ones in the
+defining crate. Preserve the obligation through inlining, function
+pointers, closures, macros and trait dispatch. If a separately generated
+library lacks the entry, require regeneration with that interface.
 
 r[rustout.hidden]
 A non-external `pub` item needed across crates may use `#[doc(hidden)] pub` without `unsafe` only if it passes every check for arbitrary safe Rust callers.
@@ -317,6 +319,9 @@ valid. For example, hide both length and storage if length must fit.
 Check pattern matching, record updates, variant constructors, conversions,
 derives and mutable views. Wrap an enum if exposing its variants would
 allow forgery. Check even a type whose name the caller cannot write.
+If a proof relies on an exact type or lifetime, block implicit coercions
+that change it. For example, a stored type identifier must still match
+after conversion. Use an invariant type parameter or refuse.
 
 r[rustout.moves]
 A safe interface must remain valid after every ownership operation its Rust types allow.
@@ -324,15 +329,19 @@ A safe interface must remain valid after every ownership operation its Rust type
 For example, two private, valid keys might fit different locks. Returning
 `&mut Key` permits `mem::swap`, `replace` and sometimes `take`. If the
 proof relates each key to a particular lock, offer no such view.
-Check moves, copies, clones, drops and leaks, including through generic
-containers. A private field alone cannot keep a whole value in place.
+Even a pinned key can be replaced by `Pin::set`. A shared `&Cell<Key>`
+allows a swap. Check moves, copies, clones, drops and leaks, including
+through generic containers. Every suspended future must tolerate being
+dropped or forgotten at that point.
 
 r[rustout.threads]
 Allow Rust to infer `Send` or `Sync` only where Proverb allows the corresponding transfer or shared access.
 
 For example, a thread-local handle represented by an integer needs a
 private marker such as `PhantomData<*mut ()>` to block both traits.
-Check derived views and closures too. Refuse incompatible representations.
+Check derived views and the fields actually captured by closures.
+A closure capturing only the integer can lose the marker. Refuse
+incompatible representations.
 
 r[rustout.generic]
 A safe generic entry must work for every implementation, callback and type its Rust bounds admit.
@@ -364,13 +373,18 @@ resolution again there for the checked guarantee.
 r[rustout.agreement]
 No generated call may rely on a fact that a different build of its callee can invalidate.
 
-For example, a caller checked with a capacity of eight cannot use a
-callee built for four. Freeze the checked configuration or make the
-caller check the callee's exported contract identity at compile time.
-Include proof-relevant code, types, impls, target, features and transitive
-assumptions. Check the actual feature union, including test builds.
-A lockfile alone cannot enforce this. Refuse when compatibility cannot
-be enforced in the consuming build.
+For example, another client can enable a feature that changes a bound
+from eight to four in the same library version. Guard the caller's
+assumption in the consuming build.
+
+```rust
+const _: () = assert!(cursors::CAPACITY == 8, "changed contract");
+```
+
+Freeze or check every fact used by the proof, including changes to
+code, types, impls, target, features and transitive assumptions. Check
+the actual feature union, including test builds. A lockfile alone cannot
+enforce this. Refuse when the consuming build cannot enforce agreement.
 
 r[rustout.import]
 Call each resolved Rust item directly through its Rust path without linking a bridge.
@@ -515,6 +529,8 @@ r[rustout.reentry]
 At every point where outside code can run, every fact it can observe or change must already be protected.
 
 A panic hook, a destructor or a concurrent reader may run before abort.
+Check observers even under `panic = "abort"`. With unwinding, allow
+for both running and skipping destructors up to the call boundary.
 For example, a zero held only through an exclusive loan can be inaccessible.
 A public getter into a temporarily zeroed global would break the proof
 even with the barrier. Restore the invariant before the call, exclude
