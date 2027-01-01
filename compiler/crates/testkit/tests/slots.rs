@@ -39,8 +39,8 @@ fn main() -> ([Slot<u32>; 100], [Slot<Guard>; 100], [Slot<Ticket>; 100], usize) 
     .unwrap();
     let id = ir.functions.iter().position(|f| f.name == main).unwrap();
     let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
-    let call = proverb_backend_c::c_function(id);
-    let harness = format!("\nint main(void) {{ return {call}().f3 != 300; }}\n");
+    let call = proverb_backend_c::c_function(&ir, id);
+    let harness = format!("\nint main(void) {{ return {call}().pv_field3_n_3 != 300; }}\n");
     assert_eq!(run_c(&(c + &harness), false, true).unwrap(), "");
 }
 
@@ -251,17 +251,18 @@ fn main() -> u32 {
     let c = proverb_backend_c::emit(&ir, &test_options()).unwrap();
     // Instrument the test callback in the C harness. Guard can then
     // remain Discard without requiring Globals in its destructor.
-    let name = format!(" {}(", proverb_backend_c::c_function(observer));
-    let arg = ir.functions[observer].params[0].local.0;
+    let name = format!(" {}(", proverb_backend_c::c_function(&ir, observer));
     let mut out = String::from("static unsigned drops, count;\n");
     for line in c.lines() {
         out.push_str(line);
         out.push('\n');
         if line.starts_with("static inline ") && line.contains(&name) && line.ends_with('{') {
-            out.push_str(&format!("++count; drops = drops * 10 + pv_l{arg};\n"));
+            let (head, _) = line.split_once(" PV_UNUSED").unwrap();
+            let (_, arg) = head.rsplit_once(' ').unwrap();
+            out.push_str(&format!("++count; drops = drops * 10 + {arg};\n"));
         }
     }
-    let call = proverb_backend_c::c_function(id);
+    let call = proverb_backend_c::c_function(&ir, id);
     out.push_str(&format!(
         "int main(void) {{ return {call}() != 42 || count != 7 || drops != 1234567; }}\n"
     ));
