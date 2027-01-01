@@ -437,6 +437,11 @@ fn take(_r: R) {}
 fn both(s: S, c: bool) { if c { take(s.a); } else { take(s.b); } }
 fn nested(x: Outer, c: bool) -> u32 { if c { take(x.s.a); } x.s.b.n }
 fn take_s(_s: S) {}
+fn successive(x: Outer, c: bool, d: bool) -> u32 {
+    if c { take(x.s.a); }
+    if d { take(x.s.b); }
+    x.n
+}
 fn subtree(x: Outer, c: bool) -> u32 { if c { take(x.s.a); } else { take_s(x.s); } x.n }",
         None,
     );

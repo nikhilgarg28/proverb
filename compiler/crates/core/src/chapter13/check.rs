@@ -3252,7 +3252,15 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         shaped: &[(String, Content)],
     ) -> Chk<State> {
         let k = self.k;
-        let leaf_name = |x: &str, p: &[String]| format!("{x}.{}", p.join("."));
+        // Match State.leafName. Labels can leave scope while the
+        // logical variables of earlier joins are still live.
+        let leaf_name = |x: &str, p: &[String]| {
+            let mut name = format!("{x}.{}", p.join("."));
+            while base.has_name(&name) {
+                name.push('\'');
+            }
+            name
+        };
         let shaped: Vec<(String, Content)> = shaped
             .iter()
             .map(|e| {
