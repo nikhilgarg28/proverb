@@ -1,6 +1,6 @@
 # RFC 0234: Generic Rust functions and types are generic in Proverb
 
-- **Status:** draft
+- **Status:** proposed
 - **Issue:** issues/rust-type-parameters.md
 - **Supersedes:** none
 
@@ -26,7 +26,7 @@ Nikhil had the idea of this RFC, and on 2027-01-01 decided that generic types ar
 ```proverb-loose
 use rust::prelude::{Rust, Type};
 use rust::rand::{Rng, StdRng};
-use rust::rust_std::HashMap;
+use rust::rust_std::collections::HashMap;
 
 // Generic code of the program can use it as well.
 fn roll<R: Type + ?Discard + Rng>(r: &mut R) -> u32 needs(&Rust, &R::Needs) { rust::dice::pick(&mut r) }
@@ -76,60 +76,21 @@ compiler knows each type that a generic function is called with. `proverb check`
   110 of 236 have at least one type that works. Another 47 have two open parameters, which the trial didn't try. `random_range` of `rand` is one of them. Its argument is a `Range<u32>`, so it needs
   generic types too. The other 79 don't cross with this RFC alone. Many take a closure, or a sum or collection that only `rayon` defines.
 
-## Proposed rules
+## Rules
 
-These go into a chapter of their own when the RFC is accepted.
-
-`rust.generic`: A Rust function or method with type parameters is generic in Proverb, with the same parameters in the same order. Each has the bound `Type + ?Discard` and the bounds that Rust
-states, also those on other types, as `StandardUniform: Distribution<T>`. A parameter with `?Sized` in Rust can also be `str`, behind `&`. Two kinds of parameters aren't generic. One bounded by `Fn`, `FnMut` or `FnOnce` follows
-`rust.callbacks`. One that is bounded by `AsRef`, `Into`, `ToString` or `ToOwned` and that `&str` can fill keeps the forms of `rust.instances`. The other names that `rust.instances` makes, as `get_usize`, go away.
-An `impl Trait` in a parameter is a type parameter after the named ones.
-
-`rust.generic.types`: Only the compiler implements `rust::prelude::Type`. These types have it. A *value* is a number, a `bool`, a `char`, a `String`, a type that is copied (`rust.types.copied`), or an `Option`, `Result`, tuple or array of values. A
-handle has `Type` if it has no lifetime parameter and its type arguments have `Type`. No other type has it: none that the program declares, and no `Option`, `Result` or tuple with a handle inside. An argument is never `&X` or `&mut X`.
-
-`rust.generic.type`: A generic Rust type is a generic handle type of the same name, with the same parameters. A method is there for the arguments for which Rust has it. Where no
-value determines an argument, as in `HashMap::new()`, the program writes its type. A parameter with a default in Rust is left out, and has that default. An instance in a signature whose arguments lack `Type`, as
-`Vec<Match<'h>>`, stays a handle of its own, as `rust.instances` says, with the methods that don't need `Type`. A generic handle that isn't `Send` even where its arguments are, as `Rc<T>`, has the parameter `t` of
-`rust.threads.stay` after its own, and `Current<t>` in its `Needs`. An instance that lacks `Send` for another reason isn't allowed.
- Rust's ranges, as `Range<u32>`, have a function `new`, since they have none in Rust.
-
-`rust.generic.borrows`: Where `T` is a value, a `&T` that Rust takes is one to a copy made for the call, and a `&mut T` is one to a copy that is moved back after it. If the lifetime of either occurs elsewhere in the signature, so that
-Rust could keep it, `T` has the bound `rust::prelude::Handle`, which the handles with `Type` have. A `&'a T` that Rust returns is `<T as Type>::Lent<a>`: a copy for a number, `bool`, `char` or copied type, text for a `String`, the same for each part of an `Option`, `Result`, tuple or array, and `Ref<a, T>` for a handle.
-A `&'a mut T` that Rust returns is `rust::prelude::RefMut<a, T>`, a type of its own, which never gives a place or a `&mut T`. Its `get(&self)` lends what is there for the borrow of `self` only, and gives a
-copy of a value with a `String` inside. Its `set(&mut self, v: T)` drops the old value. Both need `&Alive<a>`, `&Rust` and `&T::Needs`. A callback that Rust gives a `&mut T` gets a `RefMut` too. A slice of `T` crosses as `rust.types.slices` says, and `T` then has the bound `rust::prelude::Element`, which
-integers of at most 64 bits, `f32`, `f64`, `bool` and `char` have.
-
-`rust.generic.lifetimes`: `rust.references.checked` holds for each generic function, with its type parameters, and not only for the instances. So rustc knows nothing of `T` there but its bounds, and that it is `'static`, which
-`rust.generic.types` ensures.
-
-`rust.generic.bounds`: Each Rust trait in a bound is a trait in Proverb, without contracts and laws, and is never the same as one of Proverb's `std`. It is implemented for a type exactly if rustc says that Rust implements it. For a generic
-type this has the bounds of Rust's own implementation. Where Rust has an implementation for every type with some other trait, as `Into` from `From`, Proverb has one for each concrete type, and generic code states the bound that it uses. A bound by a trait with a member
-that has no form in Proverb is stated without that member. Except as `rust.callbacks` says, only the compiler implements these traits.
-
-`rust.generic.needs`: `Type` has an associated type `Needs: Fungible + ?Discard`, which is what using and dropping a value of the type needs besides `&Rust`: `Current<t>` for a handle that stays on its thread
-(`rust.threads.stay`), and `()` otherwise. For a type with arguments it is that of all of them. A generic Rust function needs `&T::Needs` for each parameter `T`, and a method also for those of its type. A bound `Send` of Rust is
-one of Proverb. A generic function that returns a future or states `Suspend` has the bound `Send` on each parameter, which the bridge's check tells rustc as `Send + Sync`. It is left out if rustc can't show that the future is
-then `Send`.
-
-`rust.generic.instances`: The program's Rust code has one instance for each choice of type arguments that the program uses, in packages it depends on too, in every build mode. `proverb check` of a program has rustc check them.
-If rustc refuses one, that is an error at a call that uses it, and it names the function and the types. A type that a program gets by taking an `Any` apart is no argument.
-
-`rust.generic.stated`: A function or method with a type parameter, its own or its type's, needs `&Rust`, whatever it states with `#[proverb::needs(..)]`, and `&mut Suspend` if it states `Suspend`. For other functions a list also covers
-the code that is reached through a `dyn` value or a pointer to a function. If a type parameter of some function can supply that code, the list has `Rust`.
-
-These rules of RFC 0228 change accordingly:
-
-| Rule | Change |
+| Rule | Examples |
 |---|---|
-| `rust.instances` | Holds only for instances whose arguments lack `Type`, and for the parameters that aren't generic |
-| `rust.names`, `rust.rights` | `prelude` is no crate, and `Rust` is in it |
-| `rust.references.copied` | A `&mut T` to a value crosses for a type parameter |
-| `rust.references.mut` | A returned `&mut T` is a `RefMut` for a type parameter |
-| `rust.rights.stated` | As `rust.generic.stated` says |
-| `rust.async` | A generic function is left out if its future isn't `Send` |
-| `rust.threads.stay` | The place of `t` in a generic handle |
-| `rust.unsupported` | A function may have several type parameters that nothing decides |
+| `rust.generic` | `litmus-packages/generic-rust/own-generic-function.accept.json`, `litmus-packages/generic-rust/bound-not-met.reject.json` |
+| `rust.generic.types` | `litmus-packages/generic-rust/rust-type-as-argument.accept.json`, `litmus-packages/generic-rust/type-of-the-program.reject.json` |
+| `rust.generic.type` | `litmus-packages/generic-rust/map-of-numbers.accept.json`, `litmus-packages/generic-rust/argument-not-known.reject.json` |
+| `rust.generic.borrows` | `litmus-packages/generic-rust/set-through-entry.accept.json`, `litmus-packages/generic-rust/set-while-lent.reject.json` |
+| `rust.generic.lifetimes` | `litmus-packages/generic-rust/lent-from-argument.accept.json`, `litmus-packages/generic-rust/kept-argument.reject.json` |
+| `rust.generic.bounds` | `litmus-packages/generic-rust/two-equalities.accept.json`, `litmus-packages/generic-rust/no-promise-of-equality.reject.json` |
+| `rust.generic.needs` | `litmus-packages/generic-rust/two-types.accept.json`, `litmus-packages/generic-rust/waits-with-a-type-of-one-thread.reject.json` |
+| `rust.generic.instances` | `litmus-packages/generic-rust/nested-instances.accept.json`, `litmus-packages/generic-rust/refused-by-rustc.reject.json` |
+| `rust.generic.stated` | `litmus-packages/generic-rust/without-type-parameter.accept.json`, `litmus-packages/generic-rust/stated-with-type-parameter.reject.json` |
+
+[Chapter 234](../../spec/234-proposed-generic-rust.md) has the rules, and ends with the changes to those of RFC 0228.
 
 ## Interactions
 

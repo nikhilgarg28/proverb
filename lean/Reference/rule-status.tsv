@@ -976,6 +976,15 @@ rust.bridge	outside the fragment
 rust.callbacks	outside the fragment
 rust.claims	outside the fragment
 rust.drop	outside the fragment
+rust.generic	outside the fragment
+rust.generic.borrows	outside the fragment
+rust.generic.bounds	outside the fragment
+rust.generic.instances	outside the fragment
+rust.generic.lifetimes	outside the fragment
+rust.generic.needs	outside the fragment
+rust.generic.stated	outside the fragment
+rust.generic.type	outside the fragment
+rust.generic.types	outside the fragment
 rust.instances	outside the fragment
 rust.names	outside the fragment
 rust.never	outside the fragment
