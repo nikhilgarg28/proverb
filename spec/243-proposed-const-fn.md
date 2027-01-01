@@ -114,11 +114,12 @@ r[types.array.repeat.const]
 `types.array.repeat`, revised: `[const { e }; N]` is accepted for every `N`. `e` is a constant
 expression and names no variable. Its type need not be `Copy`.
 
-If `e` calls a function, it names no type or const parameter, and no type argument that is inferred in it has one. In a function that is erased it calls none.
+If `e` calls a function, it names no type or const parameter, and no type argument that is inferred in it has one. In logical code and in an erased function it calls none.
 The value holds no address but that of a plain static or of a function. In the initializer of a static, the limits on the type of that static apply too.
 The compiler runs `e` once, also where the array stands in a function and where `N` is 0 or not known. So the limits and errors of
 `const.fn.bounds` are those of `e` alone. The array has `N` copies of the bytes, but it is as if `e` had been run for each element: each
-cell in it is a new one. An element is only known to have its type.
+cell in it is a new one. In a function, and in a static that is made, an element is only known to have its type. A constant or a plain static has the value
+that `const.fn.value` says.
 
 If `e` calls no function, it may name parameters, and its operations are proved for all of their values, as in a constant of a generic `impl` (`const.impl`).
 Each element is known to have its value, at every index.
@@ -135,10 +136,13 @@ atomic step. Of a trait it calls only members that are erased. It calls no funct
 The core checks this at the function, with the signatures of what it calls.
 
 r[core.check.const.run]
-If a function with the mark has a `run f` in its body (`core.check.array.made`), `f` doesn't reach that function: not through the calls in
-bodies, and not through each `run` in them. An erased function has no `run` in its body.
+If a function has a `run f` in its body (`core.check.array.made`), `f` doesn't reach that function: not through the calls in
+bodies and in the proofs in them, and not through each `run`. Which type arguments a call has makes no difference.
 
-The core checks this for the whole program, and has to look only at functions with the mark that have a `run`, and at what these reach.
+`run f` is the value of a statement and not a term, so no logical code contains it. An erased function, the function of a constant
+(`core.syntax.const.item`) and the content of a plain static have none either. A constant gets what its blocks gave as written data.
+
+The core checks this for the whole program, and has to look only at functions that have a `run` and at what these reach.
 
 r[core.syntax.static.made]
 The content of a made static in the core (`core.syntax.decls`) is one of these:

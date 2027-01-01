@@ -131,7 +131,8 @@ const fn f() -> W {
 ```
 
 If the compiler stored `{ n: 0 }` for the block, `f` would return just that. So a `const fn` names no static that is made, which the core checks
-at the function. And a block isn't reached by what it runs, which the core checks for the program.
+at the function. And a block isn't reached by what it runs, which the core checks for the program. That check asks about functions and not about their type arguments, so it also
+refuses a `new::<A>` whose block calls `new::<B>`.
 
 It also checks that the data has the shape of the type: numbers in range, variants that exist, addresses of things that
 exist, and proof fields where the compiler could supply a proof. It doesn't run the function. So one thing is trusted:
