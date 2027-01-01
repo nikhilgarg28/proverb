@@ -70,6 +70,12 @@ new layout, flag, or assumption about borrowing is proposed.
 Requiring exact agreement rejects ordinary conditional moves. Tracking
 the difference at run time would require a flag and postpone cleanup.
 
+## Prior art
+
+The whole-local exception in [chapter 3](../../spec/03-values-and-places.md)
+already ends a value on the incoming path that still owns it. This
+proposal applies that exception to a smaller place within a product.
+
 ## Unresolved questions
 
 The [decision issue](../../issues/field-joins.md) asks for approval of the

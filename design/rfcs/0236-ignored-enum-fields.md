@@ -68,6 +68,12 @@ distinguish two legal sequences of independent drops.
 Registering all fields as locals reverses ignored fields. Dropping ignored
 parts immediately can release a resource before a named part that uses it.
 
+## Prior art
+
+[Chapter 3](../../spec/03-values-and-places.md) already orders locals
+newest first and fields in declaration order. This proposal combines
+those rules when one pattern introduces both kinds of cleanup.
+
 ## Unresolved questions
 
 The [decision issue](../../issues/ignored-enum-fields.md) asks for approval
