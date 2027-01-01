@@ -27,3 +27,8 @@ RFC 0228 already for a method of `Pool<Timer>`, where `Timer` is from another cr
 ### 2027-01-01 00:03Z, Nikhil's idea
 
 "Also for type params, one idea is to expose it as generic fn in proverb but would trait RustType or something and compiler can figure out what types should be rust types"
+
+### 2027-01-01, a trial in the compiler
+
+Option 1 can be built. The lowered program already lists each instance of a generic import, and a program ran with one C function for each, on all three backends.
+Details and a draft are in [RFC 0234](../design/rfcs/0234-generic-rust-functions.md). It also proposes generic types, which Nikhil was asked about.
