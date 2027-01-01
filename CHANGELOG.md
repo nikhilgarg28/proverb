@@ -5,6 +5,26 @@ only the current rules; the history lives here.
 
 ## 2027-01-01
 
+### Logic methods on the runtime type come first (RFC 0246, accepted)
+
+A plain or final dot receiver can now supply a snapshot when the selected
+method requires one. Previously it always supplied the model and could
+skip a trait method for the model's method. Ordinary arguments still
+require explicit snapshots. Logic methods now spell out the receiver
+unless `Self` is known to be logical. Inside a method taking
+`self: ModelOf<Self>`, dot syntax searches the model alone. Qualify a
+sibling call as `Self::other(self)`.
+
+### Functions in constants, with `const fn` (RFC 0243, accepted)
+
+- Constants and statics may call functions marked `const fn`, as in
+  `static NEXT: Atomic<u64> = Atomic::new(0);`, and `[const { e }; N]` makes
+  each element by itself (`const.fn`, `static.made`, `types.array.repeat.const`).
+- The core accepts such a run only if the function stands on its own
+  (`core.check.run`). That it returned what the compiler says is trusted
+  (`trusted.evaluator`). Other constants stay literals that the core checks.
+- It isn't built yet.
+
 ### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
 
 - A by-value match that names every variant in unguarded patterns consumes

@@ -1,0 +1,16 @@
+{
+  "question": "May a call be repeated without `const { .. }`?",
+  "spec": [
+    "types.array.repeat.const"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::sync::Mutex;\n\nstatic SLOTS: [Mutex<u64>; 64] = [Mutex::new(0); 64];\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "Copy"
+  }
+}

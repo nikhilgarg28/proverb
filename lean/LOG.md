@@ -1884,6 +1884,8 @@ instrument the executable Core checker's internal checks.
 checks `Reference/rule-revisions.tsv` and names the linked Lean definitions
 when their English changes. After reviewing the rule and model together,
 record the new revision with `python3 lean/rule_inventory.py --refresh RULE`.
+`Reference/rule-unbuilt.tsv` lists decided rules whose build has yet to do
+so. A changed rule in it keeps its old revision until then.
 
 Run mutation checks separately from the fast verdict loop. The command
 forces each declared check to pass in turn and edits comparison boundaries

@@ -1,0 +1,14 @@
+//~ question: Can an explicit capture distinguish two traits by their receiver forms?
+//~ spec: logic.method.lookup
+//~ rfc: 0246
+
+use std::logical::ModelOf;
+
+trait Summary { logic fn read(self: ModelOf<Self>) -> Prop; }
+trait Detail { logic fn read(self: Snap<Self>) -> Nat; }
+
+fn check<T: Summary + Detail>(x: &T)
+    needs(@(model!(x).read()), @(snap!(x).read() === 1))
+{}
+
+fn main() {}
