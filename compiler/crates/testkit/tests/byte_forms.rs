@@ -569,6 +569,7 @@ fn readable_c_omits_redundant_loop_and_function_tails() {
     };
     let c = proverb_backend_c::emit(&p, &Default::default()).unwrap();
     assert!(c.contains("if (state == UINT32_C(2))"), "{c}");
+    clang_accepts(&c);
     assert!(!c.contains("continue;"), "{c}");
     assert!(!c.contains("core function reached its end"), "{c}");
     for optimized in [false, true] {
@@ -659,4 +660,29 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
     for optimized in [false, true] {
         assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 4");
     }
+}
+
+/// Clang rejects what GCC lets pass, such as `if ((a == b))`. It is the C
+/// compiler of a Mac, and it is checked here wherever it is installed.
+fn clang_accepts(c: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut clang = Command::new("clang");
+    clang
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror"])
+        .args(["-Wno-unused-function", "-fsyntax-only", "-xc", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match clang.spawn() {
+        Ok(child) => child,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => panic!("clang: {e}"),
+    };
+    child.stdin.take().unwrap().write_all(c.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
