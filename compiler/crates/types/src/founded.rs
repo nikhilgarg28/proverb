@@ -583,6 +583,49 @@ pub(crate) fn check(reader: &Reader<'_>, sigs: &Sigs) -> Founded {
     }
 }
 
+/// Locate the written premise only on the error path. Two parameters
+/// can request the same trait, so match both declaration identities.
+fn parameter_bound_span(
+    reader: &Reader<'_>,
+    imp: &ImplSig,
+    param: &Generic,
+    interface: ItemId,
+) -> Option<Span> {
+    let file = imp.file;
+    let matches = |node: proverb_syntax::Node<'_>| {
+        node.child(K::PathType)
+            .and_then(crate::items::last_segment)
+            .and_then(|t| reader.def(file, t.index()))
+            == Some(Def::Item(interface))
+    };
+    for &id in &param.bound_nodes {
+        let node = reader.node(file, id);
+        if matches(node) {
+            return Some(Span::new(
+                reader.node(file, param.decl).span().start,
+                node.span().end,
+            ));
+        }
+    }
+    for pred in reader
+        .node(file, imp.node)
+        .child(K::WhereClause)?
+        .children()
+    {
+        if pred.kind() == K::WherePred
+            && matches!(crate::items::where_receiver(reader, file, pred),
+                Some(Def::Local(local)) if local.decl == param.decl)
+            && let Some(bounds) = pred.child(K::Bounds)
+            && let Some(node) = bounds
+                .children()
+                .find(|n| n.kind() == K::Bound && matches(*n))
+        {
+            return Some(Span::new(pred.span().start, node.span().end));
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bound(
     reader: &Reader<'_>,
@@ -621,6 +664,23 @@ fn bound(
     }
     match below(store, &imp.generics, &goal, head) {
         Ok(()) => None,
+        Err(_) if matches!(store.kind(imp.self_ty), Kind::Param(_)) => {
+            let span = match store.kind(b.receiver) {
+                Kind::Param(i) => imp
+                    .generics
+                    .get(i as usize)
+                    .and_then(|p| parameter_bound_span(reader, imp, p, b.interface)),
+                _ => None,
+            };
+            Some(Diagnostic::new(
+                codes::UNFOUNDED_QUERY,
+                format!("this blanket implementation can require bounds only on `{shown_head}`, the implemented parameter"),
+                span.unwrap_or(at),
+                format!("the bound `{shown}` is on a different type"),
+            )
+            .note("the implemented parameter has no smaller parts to search")
+            .help(format!("remove `{shown}` or move it to code that needs it")))
+        }
         Err(why) => {
             let message = match why {
                 NotBelow::MoreOften(p) => {

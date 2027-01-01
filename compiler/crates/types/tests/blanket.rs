@@ -44,3 +44,24 @@ fn separate_cycles_terminate() {
     );
     assert!(text.contains("P0236"), "{text}");
 }
+
+#[test]
+fn blanket_bounds_point_to_the_other_parameter() {
+    for (name, location, bound) in [
+        ("other-parameter", ":3:12", "X: A"),
+        ("swap", ":3:32", "U: From<T>"),
+    ] {
+        let text = report(name);
+        assert!(
+            text.contains("error[P0236]")
+                && text.contains("bounds only on `T`, the implemented parameter"),
+            "{text}"
+        );
+        assert!(
+            text.contains(location)
+                && text.contains(&format!("the bound `{bound}` is on a different type")),
+            "{text}"
+        );
+        assert!(!text.contains("more often"), "{text}");
+    }
+}
