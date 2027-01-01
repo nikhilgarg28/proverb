@@ -12630,8 +12630,7 @@ fn chapter13_batch_growth_checks_test_only_generics_before_filtering() {
     }
 }
 
-/// Counterpart to lean/ReplayTests.lean. The caller, imports and original
-/// method never change. Only the available implementations do.
+/// A cached fallback to the model depends on the absence of a method on Meter.
 #[test]
 fn chapter13_live_logic_method_lookup_rechecks_model_fallback() {
     let w = Workspace::new();
@@ -12698,6 +12697,8 @@ fn chapter13_live_logic_method_lookup_rechecks_model_fallback() {
     assert!(child.wait().unwrap().success());
 }
 
+/// Counterpart to lean/ReplayTests.lean. The caller, imports and original
+/// method never change. Only the available implementations do.
 #[test]
 fn chapter13_live_method_lookup_rechecks_absence_and_candidate_sets() {
     for jitter in [false, true].into_iter().filter(|j| !j || cfg!(jit)) {
