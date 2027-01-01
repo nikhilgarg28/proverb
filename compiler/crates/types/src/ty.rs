@@ -340,6 +340,7 @@ impl Kind {
     // implementation's receiver.
     pub(crate) fn method_key(self) -> Self {
         match self {
+            Self::Param(_) => Self::Param(0),
             Self::Array(..) => Self::Array(Ty(0), Ty(0)),
             Self::Slice(_) => Self::Slice(Ty(0)),
             Self::Tuple(_) => Self::Tuple(List::ANY),

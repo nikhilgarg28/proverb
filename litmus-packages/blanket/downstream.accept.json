@@ -9,6 +9,6 @@
     "base/Proverb.toml": "manifest-version = 1\n[package]\nname = \"base\"\nversion = \"0.1.0\"\n",
     "base/src/lib.prvb": "pub trait Convert<X> {}\nimpl<T> Convert<T> for T {}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbase = { path = \"../base\", public = true }\n",
-    "app/src/lib.prvb": "pub struct Local {}\nimpl base::Convert<u8> for Local {}\n"
+    "app/src/lib.prvb": "use base::Convert;\npub struct Local {}\nimpl Convert<u8> for Local {}\n"
   }
 }

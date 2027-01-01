@@ -6284,6 +6284,7 @@ impl Sigs {
             | Kind::Never
             | Kind::Tuple(_)
             | Kind::Std(..) => true,
+            Kind::Param(_) => imp.interface.is_some() && !imp.derived,
             Kind::Array(..) | Kind::Slice(_) => imp.interface.is_none(),
             Kind::Adt(..) => true,
             _ => false,
@@ -6474,6 +6475,20 @@ fn implementation(
         let last = last_segment(i)?;
         Some((reader.def(file, last.index())?, last.text(text).to_string()))
     });
+    // Do not let an illegal blanket displace structural evidence while
+    // the other declarations (including std itself) are being checked.
+    if let Some((Def::Item(id), name)) = &interface
+        && matches!(lower.interner.kind(self_ty), Kind::Param(_))
+        && ["typed", "model", "scope", "scope_mut", "drop", "fungible"]
+            .iter()
+            .any(|k| reader.is_lang(*id, k))
+    {
+        lower.diags.push((file,Diagnostic::new(codes::BLANKET_IMPL,
+            format!("a blanket implementation of `{name}` would replace compiler-supplied implementations"),
+            crate::founded::header(reader,file,n.index()),"this implementation covers a type parameter")
+            .help("implement the trait for a specific declared type")));
+        return;
+    }
     let mut interface_indices = Vec::new();
     let mut const_trait_arguments = Box::default();
     let interface_args: Option<Vec<Ty>> = match (iface, interface.as_ref()) {
@@ -6504,7 +6519,7 @@ fn implementation(
                     .collect();
             }
             lower.trait_defaults(*id, &declared, &mut args, self_ty);
-            if args.len() != parameters.len() || parameters.contains(&GenericKind::Const) {
+            if args.len() != parameters.len() {
                 None
             } else {
                 Some(

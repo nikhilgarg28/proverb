@@ -9,7 +9,7 @@
     "base/Proverb.toml": "manifest-version = 1\n[package]\nname = \"base\"\nversion = \"0.1.0\"\n",
     "base/src/lib.prvb": "pub struct Wrap<T> { pub x: T }\npub trait A<X> {}\npub trait B<X> {}\nimpl<T: A<Wrap<X>>, X> B<X> for T {}\n",
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nbase = { path = \"../base\", public = true }\n",
-    "app/src/lib.prvb": "pub struct Cell<T> { x: T }\nimpl<T> base::A<base::Wrap<T>> for Cell<T> where Cell<T>: base::B<T> {}\n"
+    "app/src/lib.prvb": "use base::A;\nuse base::B;\nuse base::Wrap;\npub struct Cell<T> { x: T }\nimpl<T> A<Wrap<T>> for Cell<T> where Cell<T>: B<T> {}\n"
   },
   "error": {
     "path": "app/src/lib.prvb",
