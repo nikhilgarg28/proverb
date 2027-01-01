@@ -32,6 +32,7 @@ fn program() -> Program {
             variants: vec![Variant {
                 name: "Some".into(),
                 fields: vec![TypeId(0)],
+                never: false,
             }],
             untagged: false,
             tag: None,
@@ -121,7 +122,9 @@ fn diagnoses_type_tables_and_layout_cycles() {
     );
     rejected(|p| p.functions[0].result = TypeId(99), "unknown type");
     rejected(|p| p.functions[0].locals[0].ty = TypeId(99), "unknown type");
-    for of in [Operand::SizeOf, Operand::AlignOf, Operand::IsPointer] {
+    for of in [Operand::SizeOf, Operand::AlignOf, |t| {
+        Operand::SpareOf(t, Spare::At)
+    }] {
         rejected(
             |p| p.functions[0].statements[0] = Stmt::Return(of(TypeId(99))),
             "unknown type",

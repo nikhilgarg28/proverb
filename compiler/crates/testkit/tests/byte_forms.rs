@@ -436,10 +436,12 @@ fn readable_c_keeps_nested_loop_targets() {
                 Variant {
                     name: "Again".into(),
                     fields: vec![],
+                    never: false,
                 },
                 Variant {
                     name: "Done".into(),
                     fields: vec![],
+                    never: false,
                 },
             ],
             tag: None,
@@ -608,6 +610,7 @@ fn nested_matches_that_all_return_compile_without_a_warning() {
     let variant = |name: &str| Variant {
         name: name.into(),
         fields: vec![],
+        never: false,
     };
     let p = Program {
         types: vec![

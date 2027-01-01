@@ -165,3 +165,71 @@ Written with the RFC, at the owner's request. Nothing is built.
 
 Milestone 0. Reading the variant in shared code takes 18 to 19 ns with everything around the call, and 3.4 to 3.6 ns in
 specialized code. The lists of tests and of assumptions grew, and this plan with them.
+
+### 2027-01-01, notes for milestone 1
+
+From reading the code at a3fb428d62. No compiler code is written, and nothing below was tried.
+
+**rustc's choice of values.** Chapter 212 leaves open which spare value stands for which variant, so following rustc changes no
+rule. `Niche::reserve` in `compiler/rustc_abi/src/lib.rs` decides it, and is the same in 1.101.0 as in the newer revision
+that RFC 0212 links to, except for how it retypes a `bool`. Let `start..=end` be the values in use, which may wrap around, and `count` the
+number of variants to store:
+
+- If `count` is 1 and the range isn't exactly `0..=1`: take `start - 1` or `end + 1`, the one nearer to 0 as a signed
+  number, and `start - 1` if they are equally near.
+- Else if `start > end`: after `end`.
+- Else if `start <= MAX - end`: before `start` if `count <= start`, else after `end`.
+- Else: after `end`, unless `end + count` wraps around to one of `1..=end`. Then before `start`.
+
+The first value taken stands for the first other present variant, and the next ones follow in the order of declaration. By this rule
+`None` of an `Option<bool>` is 2 and of an `Option<char>` is `0xFFFF_FFFF`. A count of spare values is not
+enough to compute this: a layout has to carry `start` and `end`. Proofs need only the offset, the width and the count.
+The test should compare the bytes with rustc's, not only the sizes.
+
+**A possible shape for the Lean prelude and the kernel.** `layoutTerm` writes the layout of a generic type as a term over its
+parameters' layouts, and replacing a parameter has to give the term of the type there. So the rule has to be a definition that
+computes, and not an opaque constant.
+
+- The pointer flag in `Layout` and in `Layout.Parts` becomes offset, width, count and "has no values".
+- After a tag, the fields are placed one by one from the tag's end. `(u8, u32)` takes 8 bytes after a tag of 1, and 12 if it is
+  placed as a struct. So the definition for an enum needs each variant as a function that places its fields from a
+  given start, and not the variant's layout.
+- `Parts` also needs the alignment of the first field, for the growth of the tag. The growth depends on the target's
+  integers: on i686 a `u64` is aligned to 4 and a `u128` to 16, so one largest size is not enough.
+- `Layout.placed` is also built in `elab/src/from_typed/search.rs`, for the proofs about offsets.
+
+**Traps**
+
+- The IR doesn't say that a variant can't exist. Erasure has to record it, also in the records of types that shared code gets.
+- Whether a variant is absent is judged from its parts as placed, before the size limit turns it into an empty layout. One
+  that is over the limit stays present.
+- A function pointer and the pointer in a slice get a spare value too. Today only `Ptr`, `extern fn` and `Static` of a sized type do.
+- A part in a cell gives none (`cell.bytes`). `Program::sole_pointer` and the Lean `isPointer` test for this. I saw no such test in
+  `core/src/chapter13/layout.rs`, so check what the kernel says of an `Option` around a cell that holds a pointer.
+- Chapter 212 doesn't say plainly whether the tag of an enum with a `repr` has spare values. Settle this before building it.
+- `lean_erase.rs` compares the IR of Lean and Rust, so the code in `body/shared.rs` needs the same steps in `Erase.lean`.
+- PR 1329 changes many of the same files, among them `layout.rs`, `shared.rs`, `Erase.lean`, `Kernel.lean` and all three backends.
+- Since PR 1325, the build updates `rule-unbuilt.tsv` and `rule-status.tsv` (see `AGENTS.md`).
+
+**Until milestone 4** fields stand in the order of declaration, so types with several fields can differ from Rust's. Some tuples differ after
+it too, since rustc keeps a tuple's last part last.
+
+### 2027-01-01, milestone 1
+
+Built on all three backends and in the Lean model. The rule is one function in `compiler/crates/target_config/src/layout.rs`
+and one in `lean/Proverb/SpareValues.lean`. The kernel, `native_layout.rs` and the model's `Layout.lean` call them. Shared code
+calls a function `$layout.enum` of the program, which both erasers write out step by step.
+
+- The variant that a number stands for is rustc's choice, checked byte by byte.
+- **Open: does the tag of an enum with a `repr` have spare values?** Rust gives it some. Chapter 212 says that such an enum
+  stores the tag that it names, and doesn't say whether that tag has any. This build gives it none, which can change later without breaking a proof about
+  the enum itself. An `Option` around it is larger than in Rust until then.
+- Among fields with equally many spare values the first is taken. rustc takes the last one in some cases, where the first has bytes on
+  both sides of its number. This belongs to the order of fields, in milestone 4.
+- Two mistakes that the comparisons found: a declared tag of type `u32` was not seen as one, and the record of an associated
+  type still had its old form in a trait's table.
+- `PartsContract.lean` names the layout of a slice's handle. After a change to a layout's term, run `PartsContractMain.lean --write`.
+  Otherwise `coerce` finds no proof and says P0312 with no other hint.
+- The layout of a generic enum is computed on each use in shared code. `perf/runtime/option-match/run.py` gives 176 to 204 ns per
+  call in a development build, against 18 to 19 ns before, and 11,526 bytes of code against 3,362. A release build takes 3.1 to 3.2 ns,
+  against 3.4 to 3.6, and 1,346 bytes against 1,542. Milestone 2 passes the layout in, and should follow at once.

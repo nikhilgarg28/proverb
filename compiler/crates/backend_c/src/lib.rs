@@ -9,7 +9,11 @@ pub use foreign::{header, header_prepared, namespace_types};
 use modules::Split;
 pub use modules::{Source, Sources};
 pub use names::function as c_function;
-use proverb_codegen::{Reference, references};
+use proverb_codegen::{
+    Reference,
+    native_layout::{Layout, Tag},
+    references,
+};
 use proverb_erase::*;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -89,6 +93,7 @@ fn declaration(
     p: &Program,
     ty: TypeId,
     header: Option<&Header>,
+    layouts: &[Layout],
     state: &mut [u8],
     out: &mut String,
 ) -> Result<()> {
@@ -107,7 +112,7 @@ fn declaration(
         Type::Struct(id) => {
             let d = &p.structs[id];
             for f in &d.fields {
-                declaration(p, f.ty, header, state, out)?;
+                declaration(p, f.ty, header, layouts, state, out)?;
             }
             let name = names::aggregate(p, false, id);
             writeln!(out, "struct {name} {{").unwrap();
@@ -133,7 +138,7 @@ fn declaration(
             let d = &p.enums[id];
             for v in &d.variants {
                 for t in &v.fields {
-                    declaration(p, *t, header, state, out)?;
+                    declaration(p, *t, header, layouts, state, out)?;
                 }
             }
             if let Some(header) = header {
@@ -142,11 +147,15 @@ fn declaration(
                 return Ok(());
             }
             let name = names::aggregate(p, true, id);
+            if let Some(tag) = number(p, id, &layouts[ty.0]) {
+                numbered(p, ty, id, layouts, tag, out);
+                state[ty.0] = 2;
+                return Ok(());
+            }
             writeln!(out, "struct {name} {{").unwrap();
-            // a union stores no tag (`types.union`), nor does an enum
-            // stored as a nullable pointer
-            if !d.untagged && p.nullable(id).is_none() {
-                writeln!(out, "  uint{}_t tag;", p.tag_bits(id)).unwrap();
+            // a union stores no tag (`types.union`)
+            if let Some(bits) = p.tag_bits(id) {
+                writeln!(out, "  uint{bits}_t tag;").unwrap();
             }
             if d.variants
                 .iter()
@@ -174,21 +183,15 @@ fn declaration(
                 out.push_str("  } payload;\n");
             }
             out.push_str("};\n");
-            if !d.untagged {
+            if let Some(bits) = p.tag_bits(id) {
                 for i in 0..d.variants.len() {
-                    let tag = names::tag(p, id, i);
-                    writeln!(
-                        out,
-                        "#define {tag} UINT{}_C({})",
-                        p.tag_bits(id),
-                        p.tag_value(id, i)
-                    )
-                    .unwrap();
+                    let (tag, n) = (names::tag(p, id, i), p.tag_value(id, i));
+                    writeln!(out, "#define {tag} UINT{bits}_C({n})").unwrap();
                 }
             }
         }
         Type::Array(t, n) => {
-            declaration(p, t, header, state, out)?;
+            declaration(p, t, header, layouts, state, out)?;
             writeln!(
                 out,
                 "struct pv_a{} {{ {} data[{n}]; }};",
@@ -220,6 +223,70 @@ fn declaration(
     }
     state[ty.0] = 2;
     Ok(())
+}
+
+/// The number that says which variant an enum is, if C isn't told how it lies
+/// in memory: neither a union nor one with a declared tag.
+fn number<'l>(p: &Program, id: usize, l: &'l Layout) -> Option<&'l Tag> {
+    l.tag.as_ref().filter(|_| p.enums[id].tag.is_none())
+}
+
+/// An enum of Proverb's own layout: a union of the number, as `pv_tag`, and of
+/// the variants, each with all that it stores. The padding is written out, since
+/// fields can lie before and after the number of another variant.
+fn numbered(p: &Program, ty: TypeId, id: usize, layouts: &[Layout], tag: &Tag, out: &mut String) {
+    let d = &p.enums[id];
+    writeln!(
+        out,
+        "struct {} {{\n  union {{",
+        names::aggregate(p, true, id)
+    )
+    .unwrap();
+    let mut member = |name: &str, mut parts: Vec<(u32, u32, String)>| {
+        if parts.is_empty() {
+            return;
+        }
+        parts.sort_by_key(|part| part.0);
+        out.push_str("    struct {");
+        let mut end = 0;
+        for (i, (at, size, part)) in parts.iter().enumerate() {
+            if *at > end {
+                write!(out, " unsigned char pv_p{i}[{}];", at - end).unwrap();
+            }
+            write!(out, " {part};").unwrap();
+            end = at + size;
+        }
+        writeln!(out, " }} {name};").unwrap();
+    };
+    let number = |bytes: u32| {
+        let n = (tag.at, tag.read(), format!("uint{}_t pv_n", 8 * tag.read()));
+        let high =
+            (tag.high().filter(|_| bytes == 16)).map(|at| (at, 8, "uint64_t pv_high".into()));
+        std::iter::once(n).chain(high)
+    };
+    if tag.bytes > 0 {
+        member("pv_tag", number(tag.read()).collect());
+    }
+    for (i, v) in d.variants.iter().enumerate() {
+        let mut parts = vec![];
+        if tag.writes(i).next().is_some() {
+            parts.extend(number(tag.bytes));
+        }
+        for (j, t) in v.fields.iter().enumerate() {
+            if !p.zero_sized(*t) {
+                let (at, size) = (layouts[ty.0].variants[i][j], layouts[t.0].size);
+                parts.push((at, size, format!("{} f{j}", c_type(p, *t))));
+            }
+        }
+        member(&names::variant(p, id, i), parts);
+    }
+    out.push_str("  } payload;\n};\n");
+    for i in 0..d.variants.len() {
+        if let Some(n) = tag.value(i).filter(|_| tag.bytes > 0) {
+            let (name, bits) = (names::tag(p, id, i), 8 * tag.read());
+            writeln!(out, "#define {name} UINT{bits}_C({n})").unwrap();
+        }
+    }
 }
 
 enum ParamNames<'a> {
@@ -530,11 +597,12 @@ fn generate(
         )
         .unwrap();
     }
+    let layouts = proverb_codegen::native_layout::layouts(p)?;
     let mut state = vec![0; p.types.len()];
     for i in 0..p.types.len() {
-        declaration(p, TypeId(i), None, &mut state, &mut out)?;
+        declaration(p, TypeId(i), None, &layouts, &mut state, &mut out)?;
     }
-    layout_assertions(p, &mut out)?;
+    layout_assertions(p, &layouts, &mut out);
     foreign::enum_aliases(p, &mut out);
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
@@ -633,12 +701,13 @@ fn generate(
                 Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
                     emit::layout_word(p, o, t)
                 }
-                Operand::IsPointer(t) => p.is_pointer(t).to_string(),
+                Operand::SpareOf(t, part) => emit::spare_word(&layouts, t, part),
                 _ => unreachable!("verified static initializer"),
             })
         };
         let init = initializer(
             p,
+            &layouts,
             s.ty,
             &mut s.init.iter(),
             &mut s.variants.iter(),
@@ -670,7 +739,7 @@ fn generate(
         }
         let prefix = split.as_ref().map_or("static inline ", |s| s.prefix(id));
         if f.body.is_some() {
-            Ok(emit::function(p, id, prefix, &readers, &stores))
+            Ok(emit::function(p, &layouts, id, prefix, &readers, &stores))
         } else if let Some(address) = f.through() {
             if has_wide_integer && signature_uses_wide_integer(p, f) {
                 return Err(format!(
@@ -753,6 +822,7 @@ fn generate(
 /// the parts that an initializer does not name to zero.
 fn initializer(
     p: &Program,
+    layouts: &[Layout],
     t: TypeId,
     scalars: &mut std::slice::Iter<'_, Operand>,
     variants: &mut std::slice::Iter<'_, usize>,
@@ -763,7 +833,7 @@ fn initializer(
             let mut parts = vec![];
             let mut whole = true;
             for i in 0..n {
-                match initializer(p, t, scalars, variants, constant)? {
+                match initializer(p, layouts, t, scalars, variants, constant)? {
                     Some(value) if whole => parts.push(value),
                     Some(value) => parts.push(format!("[{i}] = {value}")),
                     None => whole = false,
@@ -779,7 +849,7 @@ fn initializer(
             let mut parts = vec![];
             for (i, f) in p.structs[id].fields.iter().enumerate() {
                 // A part without bytes still has its scalars.
-                let value = initializer(p, f.ty, scalars, variants, constant)?;
+                let value = initializer(p, layouts, f.ty, scalars, variants, constant)?;
                 if let Some(value) = value.filter(|_| !p.zero_sized(f.ty)) {
                     parts.push(format!(".{} = {value}", field_name(p, id, i)));
                 }
@@ -789,11 +859,13 @@ fn initializer(
         Type::Enum(id) => {
             let v = *variants.next().expect("a verified static initializer");
             let mut parts = vec![];
-            if !p.enums[id].untagged && p.nullable(id).is_none() {
+            if let Some(tag) = number(p, id, &layouts[t.0]) {
+                parts = stored(p, id, v, tag);
+            } else if p.enums[id].tag.is_some() {
                 parts.push(format!(".tag = {}", names::tag(p, id, v)));
             }
             for (i, t) in p.enums[id].variants[v].fields.iter().enumerate() {
-                let value = initializer(p, *t, scalars, variants, constant)?;
+                let value = initializer(p, layouts, *t, scalars, variants, constant)?;
                 if let Some(value) = value.filter(|_| !p.zero_sized(*t)) {
                     let member = names::variant(p, id, v);
                     parts.push(format!(".payload.{member}.f{i} = {value}"));
@@ -813,6 +885,18 @@ fn initializer(
         }
     };
     Ok((!parts.is_empty()).then(|| format!("{{ {} }}", parts.join(", "))))
+}
+
+/// What an initializer writes for the number of variant `v`.
+fn stored(p: &Program, id: usize, v: usize, tag: &Tag) -> Vec<String> {
+    let member = names::variant(p, id, v);
+    let writes = tag.writes(v).zip([".pv_n", ".pv_high"]);
+    writes
+        .map(|((_, bytes, n), part)| match part {
+            ".pv_n" => format!(".payload.{member}{part} = {}", names::tag(p, id, v)),
+            _ => format!(".payload.{member}{part} = UINT{}_C({n})", 8 * bytes),
+        })
+        .collect()
 }
 
 /// The part of the C value `out` of type `ty` at the end of a path of
@@ -1622,8 +1706,7 @@ pub(crate) fn target_assertions(p: &Program, assert: &str, out: &mut String) {
 /// (`proverb_codegen::native_layout`), and proofs know every type's size by
 /// it (`mach.value.size`). A proof leaves no trace here, so every type of the
 /// program is checked to agree, where the C is compiled.
-fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
-    let layouts = proverb_codegen::native_layout::layouts(p)?;
+fn layout_assertions(p: &Program, layouts: &[Layout], out: &mut String) {
     for (i, l) in layouts.iter().enumerate() {
         if !p.zero_sized(TypeId(i)) {
             let t = c_type(p, TypeId(i));
@@ -1635,7 +1718,6 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
             .unwrap();
         }
     }
-    Ok(())
 }
 
 /// The slot stack (W5 of issues/witness-table-dictionaries.md): one region

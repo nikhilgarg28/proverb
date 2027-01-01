@@ -600,7 +600,7 @@ fn write_static<'a>(
             proverb_erase::Operand::SizeOf(t) => u128::from(layout_of(*t)?.size),
             proverb_erase::Operand::OffsetOf(t, i) => u128::from(layout_of(*t)?.fields[*i]),
             proverb_erase::Operand::AlignOf(t) => u128::from(layout_of(*t)?.align),
-            proverb_erase::Operand::IsPointer(t) => u128::from(p.is_pointer(*t)),
+            proverb_erase::Operand::SpareOf(t, part) => layout_of(*t)?.spare(*part).into(),
             _ => return Err("unsupported native static initializer".into()),
         };
         let word = bits.to_le_bytes();

@@ -269,6 +269,23 @@ fn call(w: u32, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
     apps(c(name, &[]), max.chain(args))
 }
 
+/// The spare values of a type, of which a size depends on the number alone.
+fn niche(spare: Option<numbers::Spare>, never: bool) -> Tm {
+    let (at, bytes, count) = match spare {
+        None if !never => return c("Layout.nothing", &[]),
+        None => (0, 0, 0),
+        Some(s) => (s.at, s.bytes.into(), s.count()),
+    };
+    apps(
+        c("Layout.niche", &[]),
+        [nat(at), nat(bytes), nat(count), flag(never)],
+    )
+}
+
+fn flag(b: bool) -> Tm {
+    c(if b { "Bool.true" } else { "Bool.false" }, &[])
+}
+
 /// The prelude's `Layout` definitions for a target.
 #[derive(Clone, Copy)]
 struct Rule<'a> {
@@ -325,22 +342,33 @@ impl Rule<'_> {
 
     fn term(self, l: Layout) -> Tm {
         match l {
-            Layout::Known(l) if l.count == 0 && l.log == 0 => self.call("Layout.zero", []),
-            Layout::Known(l) if l.pointer => self.call("Layout.pointer", [nat(l.log.into())]),
-            Layout::Known(l) => self.call("Layout.make", [nat(l.log.into()), nat(l.count)]),
+            Layout::Known(l) if l == numbers::Layout::ZERO => self.call("Layout.zero", []),
+            Layout::Known(l) if l == numbers::Layout::NEVER => self.call("Layout.never", []),
+            Layout::Known(l) if l == self.numbers.pointer() => {
+                self.call("Layout.pointer", [nat(l.log.into())])
+            }
+            Layout::Known(l) => {
+                let made = self.call("Layout.make", [nat(l.log.into()), nat(l.count)]);
+                match l.spare {
+                    None if !l.never => made,
+                    spare => self.call("Layout.spared", [niche(spare, l.never), made]),
+                }
+            }
             Layout::Open(t) => t,
         }
     }
 
     fn parts(self, p: Parts) -> Tm {
         match p {
-            Parts::Known(p) => {
-                let pointer = c(if p.pointer { "Bool.true" } else { "Bool.false" }, &[]);
-                apps(
-                    c("Layout.placed", &[]),
-                    [nat(p.bytes), nat(p.log.into()), pointer],
-                )
-            }
+            Parts::Known(p) => apps(
+                c("Layout.placed", &[]),
+                [
+                    nat(p.bytes),
+                    nat(p.log.into()),
+                    nat(p.lead.into()),
+                    niche(p.spare, p.never),
+                ],
+            ),
             Parts::Open(t) => t,
         }
     }
@@ -370,11 +398,8 @@ impl Rule<'_> {
     /// enum around one has a tag, also where the content is a pointer.
     fn in_cell(self, l: Layout) -> Layout {
         match l {
-            Layout::Known(l) => Layout::Known(numbers::Layout {
-                pointer: false,
-                ..l
-            }),
-            Layout::Open(l) => Layout::Open(self.call("Layout.marked", [c("Bool.false", &[]), l])),
+            Layout::Known(l) => Layout::Known(l.bare()),
+            Layout::Open(l) => Layout::Open(self.call("Layout.bare", [l])),
         }
     }
 
@@ -387,9 +412,9 @@ impl Rule<'_> {
             return Layout::Open(self.call("Layout.array", [self.term(l), n]));
         }
         let n = match (&l, n) {
-            (Layout::Known(l), _) if l.count == 0 => return Layout::ZERO,
+            (Layout::Known(l), _) if *l == numbers::Layout::ZERO => return Layout::ZERO,
             (Layout::Known(l), Len::Lit { n }) => {
-                return self.sized(self.numbers.array(*l, *n), *n == 0);
+                return self.sized(self.numbers.array(*l, *n), *n == 0 || l.count == 0);
             }
             (_, Len::Lit { n }) => nat(u128::from(*n)),
             (_, Len::Param { name }) => var(name),
@@ -418,26 +443,84 @@ impl Rule<'_> {
         }
     }
 
-    fn tagged(self, p: Parts) -> Layout {
-        match p {
-            Parts::Known(p) => self.sized(self.numbers.tagged(p), false),
-            p => Layout::Open(self.call("Layout.tagged", [self.parts(p)])),
+    /// An enum whose variants have these fields (`layout.enum`).
+    fn r#enum(self, variants: Vec<Vec<Layout>>) -> Layout {
+        let known: Option<Vec<Vec<numbers::Layout>>> = (variants.iter())
+            .map(|fields| {
+                let known = |l: &Layout| match l {
+                    Layout::Known(l) => Some(*l),
+                    Layout::Open(_) => None,
+                };
+                fields.iter().map(known).collect()
+            })
+            .collect();
+        if let Some(variants) = known.filter(|_| !self.written) {
+            let e = self.numbers.r#enum(&variants);
+            let over = |l: numbers::Layout, bytes: u128| l.count == 0 && bytes > 0;
+            let variant_over = variants.iter().any(|fields| {
+                let parts =
+                    (fields.iter().copied()).fold(numbers::Parts::NONE, numbers::Parts::field);
+                over(self.numbers.whole(parts), parts.bytes)
+            });
+            let bytes = match e.tag {
+                numbers::Tag::None { .. } => 0,
+                _ => 1,
+            };
+            if !variant_over && !over(e.layout, bytes) {
+                return Layout::Known(e.layout);
+            }
+            // a variant may be over the largest size where the enum isn't
+            if self.exceeded.is_some() {
+                return self.oversized();
+            }
         }
+        let max = || nat(max_size(self.numbers.pointer_bits));
+        let none = |bytes: Tm| {
+            apps(
+                c("Layout.placed", &[]),
+                [bytes, nat(0), nat(0), c("Layout.nothing", &[])],
+            )
+        };
+        let variants: Vec<Vec<Tm>> = (variants.into_iter())
+            .map(|fields| fields.into_iter().map(|l| self.term(l)).collect())
+            .collect();
+        let place = |start: Tm, fields: &[Tm]| {
+            (fields.iter().cloned()).fold(none(start), |p, l| self.call("Layout.field", [p, l]))
+        };
+        let parts: Vec<Tm> = variants.iter().map(|v| place(nat(0), v)).collect();
+        let at = |i: usize| nat(i as u128);
+        let scan = (parts.iter().cloned().enumerate())
+            .fold(self.call("Layout.scanned", []), |scan, (i, p)| {
+                self.call("Layout.scan", [scan, p, at(i)])
+            });
+        let beside = (parts.iter().cloned().enumerate())
+            .fold(c("Layout.alone", &[]), |beside, (i, p)| {
+                self.call("Layout.beside", [scan.clone(), beside, p, at(i)])
+            });
+        // up to 256 variants have a tag of one byte, whichever can have values
+        let (tag, start) = match variants.len() {
+            ..=256 => (nat(0), nat(1)),
+            _ => {
+                let tag = self.call("Layout.tag_log", [scan.clone()]);
+                (tag.clone(), apps(c("pow2", &[]), [tag]))
+            }
+        };
+        let after = parts.into_iter().zip(&variants).fold(
+            apps(c("Layout.tag", &[]), [tag.clone()]),
+            |after, (p, v)| self.call("Layout.after", [after, p, place(start.clone(), v)]),
+        );
+        let whole = |bits: u32| flag(self.numbers.scalars.int(bits) == bits / 8);
+        Layout::Open(apps(
+            c("Layout.enum", &[]),
+            [max(), whole(64), whole(128), scan, beside, after, tag],
+        ))
     }
 
-    fn either(self, a: Layout, b: Layout) -> Layout {
-        match (a, b) {
-            (Layout::Known(a), Layout::Known(b)) => self.sized(self.numbers.either(a, b), false),
-            (a, b) => Layout::Open(self.call("Layout.either", [self.term(a), self.term(b)])),
-        }
-    }
-
-    /// Preserve an open field layout verbatim for a newtype. The pointer
-    /// marker belongs to the single field only. Multiple identical fields
+    /// Preserve an open field layout verbatim for a newtype. Multiple identical fields
     /// use the array rule, including its check on the total size.
     fn record(self, mut fields: Vec<Layout>) -> Layout {
         if fields.iter().any(|l| matches!(l, Layout::Open(_))) {
-            fields.retain(|l| !matches!(l, Layout::Known(l) if l.count == 0));
+            fields.retain(|l| !matches!(l, Layout::Known(l) if *l == numbers::Layout::ZERO));
             if let [Layout::Open(first), rest @ ..] = &fields[..]
                 && rest
                     .iter()
@@ -550,9 +633,9 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             Ty::Param { .. } | Ty::Assoc { .. } => return None,
             _ => known(rule.numbers.pointer()),
         },
-        // `fn.pointer.extern`: an `Option` of either is a nullable pointer
-        Ty::Ptr { .. } | Ty::ExternFn { .. } => known(rule.numbers.pointer()),
-        Ty::FnPtr { .. } => known(rule.numbers.word()),
+        // none of these is null, so an `Option` of one is a nullable pointer
+        // (`fn.pointer.extern`)
+        Ty::Ptr { .. } | Ty::ExternFn { .. } | Ty::FnPtr { .. } => known(rule.numbers.pointer()),
         Ty::Slice { elem } => {
             let descriptor = known(rule.numbers.slice());
             // Descriptor placement never inspects the borrowed storage.
@@ -570,7 +653,8 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             }
         }
         Ty::Str => known(rule.numbers.slice()),
-        Ty::Never | Ty::Logical { .. } => Layout::ZERO,
+        Ty::Never => known(numbers::Layout::NEVER),
+        Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {
             let l = of(w, depth, *elem)?;
@@ -627,32 +711,28 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
             }
             let types = types(&e.type_params);
             let at = (&e.type_params[..], &types[..], &evidence.0[..]);
-            let mut variants = e
-                .variants
-                .iter()
-                .map(|(_, ts)| fields(w, depth, ts, Some(at)).map(|ls| rule.r#struct(ls)))
+            let variants = (e.variants.iter())
+                .map(|(_, ts)| fields(w, depth, ts, Some(at)))
                 .collect::<Option<Vec<_>>>()?;
-            // a struct of C: the tag, then the union of the payloads
-            // (`layout.repr.tag`)
+            if !e.union && e.tag.is_none() {
+                return Some(rule.r#enum(variants));
+            }
             let start = if w.written {
                 Parts::Open(rule.parts(Parts::NONE))
             } else {
                 Parts::NONE
             };
-            if let Some(tag) = &e.tag {
-                let tag = of(w, depth, tag.clone())?;
-                let payloads = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
-                return Some(rule.r#struct([tag, rule.whole(payloads)]));
-            }
-            if !e.union && variants.len() == 2 {
-                let b = variants.pop().expect("two variants");
-                let a = variants.pop().expect("two variants");
-                return Some(rule.either(a, b));
-            }
-            let parts = variants.into_iter().fold(start, |p, l| rule.variant(p, l));
-            match e.union {
-                true => rule.whole(parts),
-                false => rule.tagged(parts),
+            let payloads =
+                (variants.into_iter()).fold(start, |p, ls| rule.variant(p, rule.r#struct(ls)));
+            let union = rule.whole(payloads);
+            match &e.tag {
+                // a struct of C: the tag, then the union of the payloads
+                // (`layout.repr.tag`)
+                Some(tag) if !e.union => {
+                    let tag = of(w, depth, tag.clone())?;
+                    rule.r#struct([tag, union])
+                }
+                _ => union,
             }
         }
         // the payload and the member tables of its bounds: of a size no

@@ -298,6 +298,7 @@ fn a_static_variant_contains_an_array() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "Pair".into(),
             fields: vec![TypeId(1)],
         }],
@@ -601,6 +602,7 @@ fn copying_payload_free_variants_and_repeating_empty_arrays_costs_every_node() {
         tag: None,
         tag_values: vec![],
         variants: vec![Variant {
+            never: false,
             name: "A".into(),
             fields: vec![],
         }],

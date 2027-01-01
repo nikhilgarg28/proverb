@@ -536,11 +536,14 @@ impl Verify<'_> {
                 }
                 self.ty(self.p.usize_type())
             }
-            Operand::IsPointer(t) => {
+            Operand::SpareOf(t, _) => {
                 if t.0 >= self.p.types.len() {
                     return Err(format!("unknown type {}", t.0));
                 }
-                self.ty(Type::Bool)
+                self.ty(Type::Integer {
+                    bits: 64,
+                    signed: false,
+                })
             }
         }
     }

@@ -1515,6 +1515,44 @@ impl<'p> Cx<'p> {
         }
     }
 
+    /// Whether a part with a type of these has no values, as the layout of a
+    /// type around it asks (`layout.enum.absent`, `layout_term` of the core).
+    pub(crate) fn any_never(&self, ts: &[Ty]) -> Result<bool> {
+        for t in ts {
+            if self.never(t)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a type has no values: it is `!`, or has a part that has none.
+    pub(crate) fn never(&self, t: &Ty) -> Result<bool> {
+        Ok(match t {
+            Ty::Never => true,
+            Ty::Tuple { elems, .. } => self.any_never(elems)?,
+            Ty::Array { elem, len } => !matches!(len, Len::Lit { n: 0 }) && self.never(elem)?,
+            Ty::Named { name, .. } => {
+                if declared(&self.p.structs, name).is_some() {
+                    let fields = self.struct_fields(t)?;
+                    fields
+                        .iter()
+                        .try_fold(false, |n, f| Ok(n || self.never(&f.1)?))?
+                } else if declared(&self.p.enums, name)
+                    .is_some_and(|d| !d.phantom && !d.union && d.tag.is_none())
+                {
+                    let variants = self.enum_variants(t)?;
+                    variants
+                        .iter()
+                        .try_fold(true, |n, v| Ok(n && self.any_never(&v.1)?))?
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        })
+    }
+
     /// The variants of an enum type, each with its payload as closed types.
     pub(crate) fn enum_variants(&self, t: &Ty) -> Result<Vec<(String, Vec<Ty>)>> {
         let Ty::Named {

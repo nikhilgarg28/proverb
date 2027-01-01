@@ -36,7 +36,7 @@ impl Given {
 
     /// The field of the trait's member tables that leads to them.
     pub(super) fn field(self, cx: &Cx<'_>, r#trait: &str) -> Result<usize> {
-        let records = 4 * trait_decl(cx, r#trait)?.assocs.len();
+        let records = body::RECORD * trait_decl(cx, r#trait)?.assocs.len();
         Ok(runtime_members(cx, r#trait)?.len() + records + self as usize)
     }
 }
@@ -339,21 +339,21 @@ impl Recipe {
     fn record(&mut self, cx: &Cx<'_>, t: &Ty) -> Result<()> {
         let rt = cx.rty(t)?;
         let drop = record_drop(cx, t, &rt)?;
-        let mut pointer = Operand::Bool(false);
+        let mut spare = crate::Spare::ALL.map(|_| body::u64_const(0));
         if rt.is_runtime() {
             let id = TypeId(self.types.len());
             self.types.push(rt);
             self.item
                 .init
                 .extend([Operand::SizeOf(id), Operand::AlignOf(id)]);
-            pointer = Operand::IsPointer(id);
+            spare = crate::Spare::ALL.map(|part| Operand::SpareOf(id, part));
         } else {
             self.item
                 .init
                 .extend([cx.usize_const(0), cx.usize_const(1)]);
         }
         self.address(drop);
-        self.item.init.push(pointer);
+        self.item.init.extend(spare);
         Ok(())
     }
 }
@@ -489,8 +489,10 @@ pub(super) fn table(
     let mut out = Recipe::new(format!("{label} table for {at}"), RTy::table(family));
     let entries = runtime_members(cx, family)?.len();
     let assocs = &trait_decl(cx, family)?.assocs;
-    // Four words for the record of each associated type.
-    out.item.init.reserve_exact(entries + 4 * assocs.len() + 2);
+    // The words of the record of each associated type.
+    out.item
+        .init
+        .reserve_exact(entries + body::RECORD * assocs.len() + 2);
     if entries > 0 {
         let members = Members {
             bound: bound.clone(),

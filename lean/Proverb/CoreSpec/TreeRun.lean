@@ -15,7 +15,7 @@ scalar, or a struct, an enum or an array of values. Every local of a call
 is a cell holding one value, and a pointer is the name of a cell and a
 path into its value. So what a pointer may reach is decided by the shape
 of values alone, and nothing here depends on a layout except
-the constants `sizeOf`, `offsetOf`, `alignOf` and `isPointer`. The local storage charge
+the constants `sizeOf`, `offsetOf`, `alignOf` and `spareOf`. The local storage charge
 is independent of the target layout.
 
 It runs only code erased for its exact types
@@ -330,7 +330,7 @@ def constant (P : IProgram) : IOperand → M (Val × IType)
     let some off := (← lay P t).fields[i]? | stuck "no such record field"
     pure (.int off, usize P)
   | .alignOf t => do pure (.int (← lay P t).align, usize P)
-  | .isPointer t => pure (.bool (isPointer P t), .bool)
+  | .spareOf t i => do pure (.int ((← lay P t).spares[i]?.getD 0), .int 64 false)
 
 /-- An operand's value, and its type. A read copies: it costs the weight
 of what it copies. -/
@@ -698,7 +698,7 @@ partial def reachable (P : IProgram) (follow : Bool) (r : Reach) : List Work →
       | .op (.function n) => if follow then [.call n] else []
       | .op (.foreignFn _) | .op (.u32 _) | .op (.integer ..) | .op (.bool _) | .op (.char _)
       | .op .unit | .op (.sizeOf _) | .op (.alignOf _) | .op (.offsetOf ..)
-      | .op (.isPointer _) | .indirect => []
+      | .op (.spareOf ..) | .indirect => []
     let next := match w with
       | .call n => { r with functions := r.functions.insert n }
       | .storage n => { r with statics := r.statics.insert n }

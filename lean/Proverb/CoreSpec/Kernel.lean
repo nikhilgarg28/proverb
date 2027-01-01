@@ -1,6 +1,7 @@
 import Proverb.CoreSpec.Exec
 import Proverb.CoreSpec.PartsContract
 import Proverb.CoreSpec.TypeKey
+import Proverb.SpareValues
 import Proverb.RuntimeModel
 import Proverb.EnumModel
 
@@ -3386,11 +3387,30 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
   let scalar (size align : Nat) : KTm :=
     apps (c "Layout.make") [max, .nat (Nat.log2 align), .nat (size / align)]
   let word := scalar (P.usize / 8) (P.usize / 8)
-  let noParts : KTm := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let spared (bytes count : Nat) (l : KTm) : KTm :=
+    apps (c "Layout.spared") [max, apps (c "Layout.niche") [.nat 0, .nat bytes, .nat count, c "Bool.false"], l]
+  let pointer : KTm := apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
+  let partsFrom (bytes : KTm) : KTm := apps (c "Layout.placed") [bytes, .nat 0, .nat 0, c "Layout.nothing"]
+  let noParts : KTm := partsFrom (.nat 0)
   let whole (parts : KTm) : KTm := apps (c "Layout.whole") [max, parts]
   -- a struct's fields in order; a logical one takes no bytes
-  let struct (ts : List KTm) : KTm :=
-    whole (ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) noParts)
+  let place (start : KTm) (ts : List KTm) : KTm :=
+    ts.foldl (fun p t => apps (c "Layout.field") [max, p, t]) (partsFrom start)
+  let struct (ts : List KTm) : KTm := whole (place (.nat 0) ts)
+  -- an enum whose variants have fields of these layouts (`layout.enum`)
+  let enum (variants : List (List KTm)) : KTm :=
+    let parts := variants.map (place (.nat 0))
+    let scan := (parts.zipIdx).foldl (fun st (p, i) => apps (c "Layout.scan") [max, st, p, .nat i])
+      (.app (c "Layout.scanned") max)
+    let beside := (parts.zipIdx).foldl (fun b (p, i) => apps (c "Layout.beside") [max, scan, b, p, .nat i])
+      (c "Layout.alone")
+    -- up to 256 variants have a tag of one byte, whichever can have values
+    let tag : KTm := if variants.length ≤ 256 then .nat 0 else apps (c "Layout.tag_log") [max, scan]
+    let start : KTm := if variants.length ≤ 256 then .nat 1 else .app (c "pow2") tag
+    let after := (parts.zip variants).foldl (fun a (p, v) => apps (c "Layout.after") [max, a, p, place start v])
+      (.app (c "Layout.tag") tag)
+    let whole (w : Nat) : KTm := if P.scalarAlign.int w == w / 8 then c "Bool.true" else c "Bool.false"
+    apps (c "Layout.enum") [max, whole 64, whole 128, scan, beside, after, tag]
   let runtime (ts : List Ty) := ts.filter fun t => !(t matches .logical ..)
   let rec go (depth : Nat) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3404,23 +3424,23 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
     | .assoc .. | .const _ => unknown
     | .int w _ size => if w == 0 || size then word else scalar (w / 8) (P.scalarAlign.int w)
     | .float w => scalar (w / 8) (P.scalarAlign.float w)
-    | .bool => scalar 1 1
-    | .char => scalar 4 4
-    | .static (.slice _) | .static .str => struct [word, word]
+    | .bool => spared 1 254 (scalar 1 1)
+    | .char => spared 4 (2 ^ 32 - 0x110000) (scalar 4 4)
+    | .static (.slice _) | .static .str => struct [pointer, word]
     -- a type parameter may stand for text or a slice, whose handle has a
     -- length
     | .static (.param _) | .static (.assoc ..) => unknown
-    | .ptr _ | .externFn .. | .static _ => apps (c "Layout.pointer") [max, .nat (Nat.log2 (P.usize / 8))]
-    | .fnPtr .. => word
-    | .slice t => apps (c "Layout.slice") [max, go (depth - 1) t, struct [word, word]]
-    | .str => struct [word, word]
-    | .never | .logical .. => zero
+    | .ptr _ | .externFn .. | .static _ | .fnPtr .. => pointer
+    | .slice t => apps (c "Layout.slice") [max, go (depth - 1) t, struct [pointer, word]]
+    | .str => struct [pointer, word]
+    | .never => .app (c "Layout.never") max
+    | .logical .. => zero
     | .array t n => apps (c "Layout.array") [max, go (depth - 1) t, lenTm n]
     | .tuple ts _ => struct (all ts)
     | .named n args _ es =>
       match P.structs.find? (·.name == n), P.enums.find? (·.name == n) with
       | some d, _ =>
-        -- One field preserves its pointer marker. Two or more identical
+        -- One field preserves its spare values. Two or more identical
         -- fields have an array's stride, size limit and empty layout.
         -- A trait binding must keep the same shape after substitution.
         let declared := runtime (d.parts)
@@ -3432,8 +3452,8 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
             else struct parts
           | [] => zero
         -- what lies in a cell gives no spare values (`cell.bytes`), so an
-        -- enum around it has a tag also where that is a pointer
-        let fields := if d.cell.isSome then apps (c "Layout.marked") [max, c "Bool.false", fields] else fields
+        -- enum around it has a tag
+        let fields := if d.cell.isSome then apps (c "Layout.bare") [max, fields] else fields
         match d.align with
         | some n => match P.partTyAt d.typeParams args es (.const n) with
           | .const n => apps (c "Layout.aligned") [max, lenTm n, fields]
@@ -3442,15 +3462,12 @@ partial def layoutTerm (P : Program) (T : Ty) : KTm :=
       | none, some d =>
         -- a Phantom enum has no tag (`erase.phantom`)
         if isPhantomF P 64 T then zero else
-        let variants := d.variants.map fun v => struct (all (v.2.map fun t => P.partTyAt d.typeParams args es t))
-        let parts := variants.foldl (fun p t => apps (c "Layout.variant") [max, p, t]) noParts
-        if d.union then whole parts else
+        let variants := d.variants.map fun v => all (v.2.map fun t => P.partTyAt d.typeParams args es t)
+        let union := whole <| variants.foldl (fun p ts => apps (c "Layout.variant") [max, p, struct ts]) noParts
+        if d.union then union else
         -- a struct of C: the tag, then the union of the payloads
         -- (`layout.repr.tag`)
-        if let some tag := d.tag then struct [go (depth - 1) tag, whole parts] else
-        match variants with
-        | [a, b] => apps (c "Layout.either") [max, a, b]
-        | _ => apps (c "Layout.tagged") [max, parts]
+        if let some tag := d.tag then struct [go (depth - 1) tag, union] else enum variants
       | none, none => unknown
     | .any bs _ body =>
       if bs.any fun (bounds, _) => bounds.any fun (_, args, _) => !args.isEmpty then unknown else
@@ -3978,7 +3995,7 @@ def offsetTerm (P : Program) (T : Ty) (field : String) : Option KTm := do
   let .named n args _ es := normTy P T | none
   let d ← P.structs.find? (·.name == n)
   let max : KTm := .nat P.maxSize
-  let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, c "Bool.false"]
+  let mut p := apps (c "Layout.placed") [.nat 0, .nat 0, .nat 0, c "Layout.nothing"]
   for (f, t) in d.fields do
     if t matches .logical .. then continue
     let l := layoutTerm P (P.partTyAt d.typeParams args es t)
@@ -5952,71 +5969,53 @@ def alignUp (n a : Nat) : Nat := (n + a - 1) / a * a
 
 mutual
 
-/-- Fields in order, each at the next multiple of its alignment. -/
-partial def bytesTuple (P : Program) (Ts : List Ty) : Except String (Nat × Nat) := do
-  let mut size := 0
-  let mut align := 1
-  for T in Ts do
-    let (s, a) ← bytesOf P T
-    size := alignUp size a + s
-    align := max align a
-  pure (alignUp size align, align)
+/-- How a struct of fields of these types is laid out. -/
+partial def tupleOf (P : Program) (Ts : List Ty) : Except String SpareValues.Layout :=
+  return SpareValues.product (← Ts.mapM (layoutOf P))
 
-/-- The byte size and alignment of a value of a sized type. -/
-partial def bytesOf (P : Program) : Ty → Except String (Nat × Nat)
-  | .int w _ size => pure (w / 8, if size then w / 8 else P.scalarAlign.int w)
-  | .bool => pure (1, 1)
-  | .char => pure (4, 4)
-  | .float w => pure (w / 8, P.scalarAlign.float w)
-  | .static (.slice _) | .static .str => pure (2 * (P.usize / 8), P.usize / 8)
-  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure (P.usize / 8, P.usize / 8)
-  | .array T (Len.lit n) => do
-    let (s, a) ← bytesOf P T
-    pure (n * s, if n * s == 0 then 1 else a)
-  | .tuple Ts .. => bytesTuple P Ts
-  | .never | .logical .. => pure (0, 1)
+/-- How an enum of these variants without a declared tag is laid out (`layout.enum`). -/
+partial def enumOf (P : Program) (vs : List (String × List Ty)) : Except String SpareValues.Enum :=
+  return SpareValues.enum P.scalarAlign.int (← vs.mapM fun v => v.2.mapM (layoutOf P))
+
+/-- How a value of a sized type is laid out. -/
+partial def layoutOf (P : Program) : Ty → Except String SpareValues.Layout
+  | .int w _ size => pure (.scalar (w / 8) (if size then w / 8 else P.scalarAlign.int w))
+  | .bool => pure SpareValues.bool
+  | .char => pure SpareValues.char
+  | .float w => pure (.scalar (w / 8) (P.scalarAlign.float w))
+  | .static (.slice _) | .static .str => pure (SpareValues.slice (P.usize / 8))
+  | .ptr _ | .static _ | .fnPtr .. | .externFn .. => pure (SpareValues.pointer (P.usize / 8))
+  | .array T (Len.lit n) => return SpareValues.array (← layoutOf P T) n
+  | .tuple Ts .. => tupleOf P Ts
+  | .never => pure SpareValues.never
+  | .logical .. => pure {}
   | T@(.named n _ _ _) => do
     if let some vs := variantsOf P T then
-      let ls ← vs.mapM fun v => bytesTuple P v.2
       let declared := (P.enums.find? (·.name == n)).bind (·.tag)
-      -- one pointer or nothing: the pointer, null for nothing
-      if let ([a, b], [x, y]) := (vs, ls) then
-        if declared.isNone && !(P.enums.any fun d => d.name == n && d.union) then
-          if (y.1 == 0 && (← isPointer P a.2)) || (x.1 == 0 && (← isPointer P b.2)) then
-            return (P.usize / 8, P.usize / 8)
-      let size := ls.foldl (fun k l => max k l.1) 0
-      let align := ls.foldl (fun k l => max k l.2) 1
-      if P.enums.any (fun d => d.name == n && d.union) then
-        return (alignUp size align, align)
+      let union := P.enums.any fun d => d.name == n && d.union
+      if !union && declared.isNone then return (← enumOf P vs).layout
+      let payloads := SpareValues.over (← vs.mapM fun v => tupleOf P v.2)
       -- an enum with a declared tag names the type of its tag (`layout.repr.tag`)
-      let (tag, tagAlign) ← declared.elim (pure (4, 4)) (bytesOf P)
-      if size == 0 then return (tag, tagAlign)
-      let start := alignUp tag align
-      let al := max tagAlign align
-      return (alignUp (start + size) al, al)
-    match storedOf P T with
+      match declared with
+      | some tag => if union then pure payloads else return SpareValues.product [← layoutOf P tag, payloads]
+      | none => pure payloads
+    else match storedOf P T with
     | some fs =>
-      let (size, align) ← bytesTuple P (fs.map (·.2))
-      let align := if size == 0 then align else max align ((P.declaredAlign T).getD 1)
-      return (alignUp size align, align)
+      let l ← tupleOf P (fs.map (·.2))
+      let l := if (cellOf P T).isSome then l.bare else l
+      pure (l.aligned ((P.declaredAlign T).getD 1))
     | none => throw (s!"no layout for {n}")
   | _ => throw ("no byte layout for an unsized, abstract or parameter type")
 
-/-- Whether one of the types is a pointer, alone or in structs that are
-aligned to no more, and the others have no bytes. -/
-partial def isPointer (P : Program) (Ts : List Ty) : Except String Bool := do
-  let sized ← Ts.filterM fun T => return (← bytesOf P T).1 != 0
-  match sized with
-  | [.static (.slice _)] | [.static .str] => pure false
-  | [.ptr _] | [.static _] => pure true
-  | [.tuple Ts ..] => isPointer P Ts
-  | [T] => match storedOf P T with
-    -- what lies in a cell gives no spare values (`cell.bytes`)
-    | some fs => return (cellOf P T).isNone && (P.declaredAlign T).all (· ≤ P.usize / 8) && (← isPointer P (fs.map (·.2)))
-    | none => pure false
-  | _ => pure false
-
 end
+
+/-- The byte size and alignment of a struct of fields of these types. -/
+def bytesTuple (P : Program) (Ts : List Ty) : Except String (Nat × Nat) :=
+  return (fun l => (l.size, l.align)) (← tupleOf P Ts)
+
+/-- The byte size and alignment of a value of a sized type. -/
+def bytesOf (P : Program) (T : Ty) : Except String (Nat × Nat) :=
+  return (fun l => (l.size, l.align)) (← layoutOf P T)
 
 end Storage
 

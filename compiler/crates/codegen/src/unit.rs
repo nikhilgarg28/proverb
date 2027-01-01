@@ -273,7 +273,7 @@ enum ImageWord {
     Size(u32),
     Align(u32),
     Offset(u32),
-    IsPointer(bool),
+    Spare(u64),
     Literal(Operand),
 }
 
@@ -312,7 +312,7 @@ impl ImageData {
                     Operand::SizeOf(t) => ImageWord::Size(layout(*t).size),
                     Operand::OffsetOf(t, i) => ImageWord::Offset(layout(*t).fields[*i]),
                     Operand::AlignOf(t) => ImageWord::Align(layout(*t).align),
-                    Operand::IsPointer(t) => ImageWord::IsPointer(self.program().is_pointer(*t)),
+                    Operand::SpareOf(t, part) => ImageWord::Spare(layout(*t).spare(*part)),
                     other => ImageWord::Literal(other.clone()),
                 })
                 .collect(),
@@ -807,7 +807,7 @@ fn eligible_data(
     eligible_type(data.ty, p, layouts)?;
     for word in &data.init {
         match word {
-            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::IsPointer(t) => {
+            Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::SpareOf(t, _) => {
                 eligible_type(*t, p, layouts)?
             }
             Operand::Function(f) if p.functions[*f].linkage.is_internal() => {}
@@ -844,7 +844,7 @@ fn eligible_body(
             Operand::SizeOf(t)
             | Operand::AlignOf(t)
             | Operand::OffsetOf(t, _)
-            | Operand::IsPointer(t) => eligible_type(*t, p, layouts)?,
+            | Operand::SpareOf(t, _) => eligible_type(*t, p, layouts)?,
             Operand::Function(id) => p.functions[*id].linkage.is_internal().then_some(())?,
             // C calls it by a symbol of the whole program
             Operand::ForeignFn(_) => return None,
@@ -1001,7 +1001,7 @@ fn implicit(o: &Operand) -> Option<Implicit> {
         | Operand::U32(_)
         | Operand::Char(_)
         | Operand::Bool(_)
-        | Operand::IsPointer(_)
+        | Operand::SpareOf(..)
         | Operand::Unit => None,
     }
 }

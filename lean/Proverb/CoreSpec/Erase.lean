@@ -91,9 +91,8 @@ inductive RTy where
   entries run their functions at (`Given`). -/
   | table (trait : String)
   /-- A type record, a type argument's witness in the shared ABI: its size,
-  its alignment, its drop `fn(*u8 record, *u8 value)`, whether it is one
-  pointer (`IOperand.isPointer`) and the records of `n` type arguments
-  (issues/witness-table-dictionaries.md, R1). -/
+  its alignment, its drop `fn(*u8 record, *u8 value)`, what `IOperand.spareOf`
+  says of it and the records of `n` type arguments (issues/witness-table-dictionaries.md, R1). -/
   | record (n : Nat)
   /-- What foreign code gets for a result of an enum such as `Option`
   (`foreign.result`): a tag of one byte, then the payloads. -/
@@ -432,9 +431,11 @@ inductive IOperand where
   /-- The address of a static, as a byte pointer: only in the value of
   another static, or of itself. -/
   | address (name : String)
-  /-- Whether a value of a concrete type is one pointer and nothing else
-  (`CoreSpec.Layout.isPointer`), a `bool`. -/
-  | isPointer (t : IType)
+  /-- What is known of the spare values of a type (`layout.spare`,
+  `CoreSpec.Layout.spares`), a `u64`: in order the offset of a number, how many
+  bytes it has, the first and the last that a value has there, and 1 for a type
+  without values. -/
+  | spareOf (t : IType) (part : Nat)
   deriving Inhabited
 
 /-- What a static holds when the program starts. Bytes it does not name are
@@ -588,6 +589,9 @@ structure IProgram where
   (`layout.repr.tag`), by the name of the enum. -/
   tags : List (String × IType) := []
   tagValues : List (String × List Nat) := []
+  /-- The variants of an enum that have a field of a type without values
+  (`layout.enum.absent`), by the name of the enum. -/
+  never : List (String × List Nat) := []
   /-- The structs declared with an alignment (`layout.repr.align`), by name:
   a power of two, in bytes. -/
   aligned : List (String × Nat) := []
@@ -650,6 +654,8 @@ inductive Kind where
   `fn(record: *u8, value: *u8)`: its drop glue on the value; with no types,
   the entry of every type with no cleanup, which does nothing. -/
   | recordDrop
+  /-- What computes the layout of an enum of a type that only a run knows. -/
+  | enumLayout
   /-- The shared glue of the constructor of the struct, enum or tuple type
   `types[0]`, its arguments type parameters: the drop entry of the records a
   shared body makes for its dynamic types (`lowerSharedGlue`). -/
@@ -704,6 +710,9 @@ def Given.staticName (b : Kernel.Bound) (of : String) : Given → String
 
 /-- The name of the drop entry of the records of types with no cleanup. -/
 def recordDropNone : String := "$drop.none"
+
+/-- The name of the function that computes the layout of an enum. -/
+def enumLayoutName : String := "$layout.enum"
 
 /-- The prefix of the name of a constructor's shared glue. -/
 def sharedGlueName : String := "$drop.shared"
@@ -789,14 +798,23 @@ structure Instance where
   (`chosen`). -/
   evidence : List Kernel.Ev := []
 
-/-- An enum that is one pointer and has no tag at some type arguments. -/
-structure Nullable where
-  /-- Whether it is, at this body's. -/
-  holds : IOperand
-  /-- If so, the variant stored as the null pointer, and the other. -/
-  null : IOperand
-  other : IOperand
+/-- How a dynamic enum says which variant it is. -/
+inductive DynTag where
+  /-- A type that isn't an enum, or a union. -/
+  | none
+  /-- By a declared tag at offset 0, of so many bits and these values. -/
+  | declared (bits : Nat) (values : List Nat)
+  /-- As the words of this local say (`enumLayout`). `starts` are those of the
+  variants' headers. -/
+  | computed (table : Nat) (offset bytes : IOperand) (starts : List Nat)
   deriving Inhabited
+
+/-- Of a type without spare values that has values. -/
+def noSpares : List IOperand := List.replicate 5 (.integer 64 false 0)
+
+/-- How many words a record has in front of the records of type arguments: the
+size, the alignment, the drop entry and what `IOperand.spareOf` says. -/
+def recordWords : Nat := 8
 
 /-- The layout of a dynamic type, as operands computed on entry. -/
 structure DynLayout where
@@ -806,10 +824,9 @@ structure DynLayout where
   fields : List (Option IOperand) := []
   /-- The offsets of each variant's payload fields, for an enum. -/
   variants : List (List (Option IOperand)) := []
-  /-- When and how an enum has no tag (`CoreSpec.Layout.nullVariant`). -/
-  nullable : Option Nullable := none
-  tagBits : Nat := 32
-  tagValues : List Nat := []
+  /-- What an enum around one knows of an enum (`spares`). -/
+  spares : List IOperand := noSpares
+  tag : DynTag := .none
   deriving Inhabited
 
 /-- The state of a shared body (`body/shared.rs`). -/
@@ -832,9 +849,8 @@ structure Shared where
   prologue : Array IStmt := #[]
   /-- The layouts computed so far, by `tyKey`. -/
   layouts : List (String × DynLayout) := []
-  /-- Whether each dynamic type asked about so far is one pointer, by
-  `tyKey`: a `bool`, or none for one that never is. -/
-  pointers : List (String × Option IOperand) := []
+  /-- The spare values of the dynamic types asked about so far, by `tyKey`. -/
+  spares : List (String × List IOperand) := []
   /-- The runtime result of a body whose result is concrete. -/
   result : RTy
 
@@ -1005,6 +1021,21 @@ def enumVariants (t : Kernel.Ty) : Except String (List (String × List Kernel.Ty
         (v, ts.map fun t => normTy P (P.substTyEv s [] evs d.typeParams t)))
     | none => .error (unsupported "a variant of a value that is not an enum")
   | _ => .error (unsupported "a variant of a value that is not an enum")
+
+/-- Whether a type has no values: it is `!`, or has a part that has none
+(`layout.enum.absent`). -/
+partial def hasNever (t : Kernel.Ty) : Except String Bool :=
+  match t with
+  | .never => pure true
+  | .tuple elems .. => elems.anyM hasNever
+  | .array elem len => if len matches .lit 0 then pure false else hasNever elem
+  | .named n .. =>
+    if P.structs.any (·.name == n) then do
+      (← structFields P t).anyM fun f => hasNever f.2
+    else if P.enums.any (fun d => d.name == n && !d.phantom && !d.union && d.tag.isNone) then do
+      (← enumVariants P t).allM fun v => v.2.anyM hasNever
+    else pure false
+  | _ => pure false
 
 /-- Foreign code gets a struct for a value of `t`: an enum such as `Option`
 (`Kernel.isTagged`) that is not itself one pointer that may be null
@@ -1621,6 +1652,8 @@ structure Reg where
   /-- The types of the declared tags among `enums`. -/
   tags : List (String × IType) := []
   tagValues : List (String × List Nat) := []
+  /-- The variants among `enums` with a field of a type without values. -/
+  never : List (String × List Nat) := []
   /-- The declared alignments among `structs`. -/
   aligned : List (String × Nat) := []
   /-- Those among `structs` whose bytes change behind a `&`: each `StaticMut`
@@ -1743,6 +1776,10 @@ partial def itype : RTy → RM (Option IType)
           for ft in payload do
             if let some t ← itype (← liftM (rty P ft)) then fields := fields ++ [t]
           variants := variants ++ [(v, fields)]
+        let never ← liftM (((do
+          let gone ← vs.zipIdx.filterM fun (v, _) => v.2.anyM (hasNever P)
+          pure (gone.map (·.2))) : Except String (List Nat)))
+        if !never.isEmpty then modify fun r => { r with never := r.never ++ [(name, never)] }
         modify fun r => { r with enums := r.enums.map fun e =>
           if e.1 == name then (name, variants) else e }
       pure (some (.enum name))
@@ -1775,7 +1812,8 @@ partial def itype : RTy → RM (Option IType)
       for a in (← liftM (traitDecl P I)).assocs do
         let word := wordIType (← get).word
         fields := fields ++ [(s!"{a}.size", word), (s!"{a}.align", word), (s!"{a}.drop", drop),
-          (s!"{a}.pointer", .bool)]
+          (s!"{a}.at", .int 64 false), (s!"{a}.bytes", .int 64 false), (s!"{a}.first", .int 64 false),
+          (s!"{a}.last", .int 64 false), (s!"{a}.never", .int 64 false)]
       setStruct name (fields ++ [("implementation", .ptr (.int 8 false)), ("receiver", .ptr (.int 8 false))])
     pure (some (.struct name))
   | .const _ => throw (unsupported "a const argument where a type is needed")
@@ -1785,7 +1823,8 @@ partial def itype : RTy → RM (Option IType)
       modify fun r => { r with structs := r.structs ++ [(name, [])] }
       let drop ← needed (← itype (.fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])))
       let word := wordIType (← get).word
-      let mut fields := [("size", word), ("align", word), ("drop", drop), ("pointer", .bool)]
+      let mut fields := [("size", word), ("align", word), ("drop", drop)] ++
+        ["at", "bytes", "first", "last", "never"].map (·, .int 64 false)
       if n > 0 then fields := fields ++ [("args", ← needed (← itype (.array bytePtr n)))]
       setStruct name fields
     pure (some (.struct name))
@@ -1840,17 +1879,6 @@ def selectE (c yes no : IOperand) (rt : RTy) : FxM IOperand := do
   entry (.ite c (.assign ⟨t, []⟩ (.use yes)) (.assign ⟨t, []⟩ (.use no)))
   pure (.read ⟨t, []⟩)
 
-/-- `a` where `size` is `n`, and false elsewhere. -/
-def whenSize (size n a : IOperand) : FxM IOperand := do
-  let is ← temp .bool
-  entry (.assign ⟨is, []⟩ (.prim .eq .checked size n))
-  selectE (.read ⟨is, []⟩) a (.bool false) .bool
-
-/-- `a` or `b`. -/
-def eitherE : Option IOperand → Option IOperand → FxM (Option IOperand)
-  | some a, some b => do pure (some (← selectE a (.bool true) b .bool))
-  | a, b => pure (a.or b)
-
 /-- The IR type of a runtime type, kept for the program's type table. -/
 def typeOf (rt : RTy) : FxM IType := do
   modify fun fx => { fx with used := fx.used.push rt }
@@ -1864,7 +1892,7 @@ def layoutOf (t : Kernel.Ty) : FxM (Option DynLayout) := do
 
 /-- The member table of the bound `I` of the type parameter `p`, and the
 position in it of the entries of its associated type `name`: its size, its
-alignment, the drop entry of its record and whether it is one pointer. -/
+alignment, the drop entry of its record and its spare values. -/
 def assocEntry (p I name : String) (args : List Kernel.Ty) : FxM (Nat × Nat) := do
   let some table := (← sh).tables.lookup (p, I, args)
     | throw (EraseError.of (unsupported "an associated type through a bound not declared"))
@@ -1872,7 +1900,7 @@ def assocEntry (p I name : String) (args : List Kernel.Ty) : FxM (Nat × Nat) :=
   let d ← liftM (traitDecl P I)
   let some i := d.assocs.findIdx? (· == name)
     | throw (EraseError.of (unsupported "an associated type its trait does not declare"))
-  pure (table, members.length + 4 * i)
+  pure (table, members.length + recordWords * i)
 
 /-- The value at `p`, of runtime type `rt`, read into a temporary on entry. -/
 def entryRead (p : IPlace) (rt : RTy) : FxM IOperand := do
@@ -1891,74 +1919,168 @@ def entryRecord (r : IOperand) : FxM Nat := do
 def hasForm (t : Kernel.Ty) : FxM Bool := do
   if ← isDyn t then pure true else pure (← rtyM P t).isRuntime
 
+/-- `v`, a pointer to a `pointee`, as a byte pointer in a temporary set on
+entry. -/
+def entryByteCast (v : IValue) (pointee : RTy) : FxM IOperand := do
+  let p ← temp (.ptr pointee)
+  entry (.assign ⟨p, []⟩ v)
+  let it ← typeOf P bytePtr
+  let b ← temp bytePtr
+  entry (.assign ⟨b, []⟩ (.pointerCast (.read ⟨p, []⟩) it))
+  pure (.read ⟨b, []⟩)
+
+def u64C (n : Nat) : IOperand := .integer 64 false n
+
+/-- The callee that computes the layouts of enums. -/
+def enumLayoutCallee : FxM String := do
+  let fx ← get
+  if !(fx.callees.any (·.key == enumLayoutName)) then
+    let inst : Instance := { name := enumLayoutName, types := [], key := enumLayoutName, kind := .enumLayout }
+    set { fx with callees := fx.callees.push inst }
+  pure enumLayoutName
+
+/-- A `usize` as a `u64`, or the other way, on entry. -/
+def entryConvert (o : IOperand) (bits : Nat) : FxM IOperand := do
+  let to : RTy := .int bits false
+  let v ← if (← get).word == 64 then pure (IValue.use o) else pure (IValue.convert .checked o (← typeOf P to))
+  let t ← temp to
+  entry (.assign ⟨t, []⟩ v)
+  pure (.read ⟨t, []⟩)
+
+/-- What `IOperand.spareOf` says of a runtime type. -/
+def sparesOf (rt : RTy) : FxM (List IOperand) := do
+  let it ← typeOf P rt
+  pure ((List.range 5).map (.spareOf it))
+
+/-- The words of a part of the table that `enumLayout` gets: the size, the
+alignment, and what `IOperand.spareOf` says. -/
+def partWords : Nat := 7
+
+/-- The words in front of the fields of a variant: how many there are, its size,
+its alignment, where it starts, and from `numberWord` on its number, in 16 bytes,
+with the number of bytes to store. -/
+def headerWords : Nat := 7
+def numberWord : Nat := 4
+def numberBytesWord : Nat := 6
+
+/-- Each word of the result. The first are a part, which is the enum. -/
+def atWord : Nat := 7
+/-- How many bytes the number has, or 0. -/
+def bytesWord : Nat := 8
+/-- The ones of a number of that many bytes, and at most 64. -/
+def maskWord : Nat := 9
+/-- The number `firstWord` is of the variant `fromWord`, and the `countWord`
+numbers from there on are of the variants in order. Any other is of the variant
+`heldWord`. -/
+def firstWord : Nat := 10
+def fromWord : Nat := 11
+def countWord : Nat := 12
+def heldWord : Nat := 13
+def resultWords : Nat := 14
+
 mutual
 
-/-- Whether a value of the type is one pointer and nothing else
-(`CoreSpec.Layout.isPointer`). -/
-partial def pointer (t : Kernel.Ty) : FxM (Option IOperand) := do
+/-- What `IOperand.spareOf` says of a type. -/
+partial def spares (t : Kernel.Ty) : FxM (List IOperand) := do
   if !(← isDyn t) then
     let rt ← rtyM P t
-    if !rt.isRuntime then return none
-    return some (.isPointer (← typeOf P rt))
-  if let some f := (← sh).pointers.lookup (tyKey t) then return f
-  let f ← match t with
+    if !rt.isRuntime then return noSpares
+    return ← sparesOf P rt
+  if let some s := (← sh).spares.lookup (tyKey t) then return s
+  let s ← match t with
     | .param n => do
       let some r := (← sh).records.lookup n
         | throw (EraseError.of (unsupported "a type parameter of another function"))
       let rp ← entryRecord P (.read ⟨r, []⟩)
-      some <$> entryRead ⟨rp, [.deref, .field 3]⟩ .bool
+      [3, 4, 5, 6, 7].mapM fun i => entryRead ⟨rp, [.deref, .field i]⟩ (.int 64 false)
     | .assoc I name (.param p :: args) _ _ => do
       let (table, off) ← assocEntry P p I name args
-      some <$> entryRead ⟨table, [.deref, .field (off + 3)]⟩ .bool
+      [3, 4, 5, 6, 7].mapM fun i => entryRead ⟨table, [.deref, .field (off + i)]⟩ (.int 64 false)
     | .assoc .. => throw (EraseError.of (unsupported "an associated type of a generic type"))
-    | .static (.slice _) => pure none
-    | .ptr _ | .static _ => pure (some (.bool true))
-    | .tuple elems .. => solePointer elems (Prod.fst <$> witness t)
+    -- the address comes first
+    | .ptr _ | .static _ | .fnPtr .. | .externFn .. => sparesOf P bytePtr
+    | .array elem (.lit (_ + 1)) => spares elem
+    | .tuple elems .. => productSpares elems
     | .named n _ _ _ =>
-      -- what lies in a cell gives no spare values (`cell.bytes`)
-      if P.structs.any (fun d => d.name == n && d.cell.isNone) && (P.declaredAlign t).all (· ≤ (← get).word / 8) then do
-        let fs ← liftM (structFields P t)
-        solePointer (fs.map (·.2)) (Prod.fst <$> witness t)
-      else pure none
-    | _ => pure none
-  modifySh fun s => { s with pointers := s.pointers ++ [(tyKey t, f)] }
-  pure f
+      match P.structs.find? (·.name == n) with
+      | some d => do
+        let all ← productSpares ((← liftM (structFields P t)).map (·.2))
+        -- what lies in a cell gives no spare values (`cell.bytes`)
+        pure (if d.cell.isSome then noSpares.take 4 ++ all.drop 4 else all)
+      | none => (·.spares) <$> layout t
+    | _ => pure noSpares
+  modifySh fun sh => { sh with spares := sh.spares ++ [(tyKey t, s)] }
+  pure s
 
-/-- Whether fields of these types, of this size together, are one pointer
-and nothing else: one of them is, and the others have no bytes. -/
-partial def solePointer (ts : List Kernel.Ty) (size : FxM IOperand) : FxM (Option IOperand) := do
-  let ts ← ts.filterM (hasForm P)
-  let mut any := none
-  for t in ts do
-    any ← eitherE any (← pointer t)
-  let some one := any | return none
-  if ts.length ≤ 1 then return some one
-  let size ← size
-  let word ← typeOf P bytePtr
-  some <$> whenSize size (.sizeOf word) one
+/-- The same for a struct or a tuple of these fields. -/
+partial def productSpares (ts : List Kernel.Ty) : FxM (List IOperand) := do
+  match ← ts.filterM (hasForm P) with
+  | [] => pure noSpares
+  | [t] => spares t
+  | some_ => (·.spares) <$> computed [some_]
 
-/-- When an enum with these payloads, of these sizes, has no tag: one
-payload has no bytes and the other is one pointer. -/
-partial def nullable : List (List Kernel.Ty × IOperand) → FxM (Option Nullable)
-  | [a, b] => do
-    let emptyBeside (empty other : List Kernel.Ty × IOperand) : FxM (Option IOperand) := do
-      let some p ← solePointer other.1 (pure other.2) | return none
-      if ← empty.1.anyM (hasForm P) then some <$> whenSize empty.2 (← wordC 0) p
-      else return some p
-    let first ← emptyBeside a b
-    let second ← emptyBeside b a
-    let u32t : RTy := .int 32 false
-    let (null, other) ← match first, second with
-      | none, none => return none
-      | some _, none => pure (IOperand.u32 0, IOperand.u32 1)
-      | none, some _ => pure (IOperand.u32 1, IOperand.u32 0)
-      | some f, some _ => do
-        let null ← selectE f (.u32 0) (.u32 1) u32t
-        let other ← selectE f (.u32 1) (.u32 0) u32t
-        pure (null, other)
-    let some holds ← eitherE first second | return none
-    return some { holds, null, other }
-  | _ => pure none
+/-- The layout of an enum with these variants, by the one function that
+computes them (`enumLayout`). -/
+partial def computed (variants : List (List Kernel.Ty)) : FxM DynLayout := do
+  let mut words := List.replicate resultWords (u64C 0)
+  let mut starts := []
+  let mut places : List (List (Option Nat)) := []
+  for ts in variants do
+    let h := words.length
+    starts := starts ++ [h]
+    let mut parts := []
+    let mut fields := []
+    for t in ts do
+      if !(← hasForm P t) then
+        fields := fields ++ [none]
+        continue
+      fields := fields ++ [some (h + headerWords + parts.length)]
+      let (size, align) ← witness t
+      let size ← entryConvert P size 64
+      let align ← entryConvert P align 64
+      parts := parts ++ [size, align] ++ (← spares t)
+    words := words ++ [u64C (parts.length / partWords), u64C 0, u64C 1, u64C 0, u64C 0, u64C 0, u64C 0] ++ parts
+    places := places ++ [fields]
+  let rt : RTy := .array (.int 64 false) words.length
+  let table ← temp rt
+  entry (.assign ⟨table, []⟩ (.array words))
+  let address ← entryByteCast P (.address ⟨table, []⟩) rt
+  let callee ← enumLayoutCallee
+  let unit ← temp (.tuple [])
+  entry (.assign ⟨unit, []⟩ (.call callee [.value (u64C variants.length), .value address]))
+  let word (i : Nat) : IOperand := .read ⟨table, [.element (.literal i)]⟩
+  let narrow (i : Nat) : FxM IOperand := do entryConvert P (word i) (← get).word
+  let variants ← places.mapM fun fields => fields.mapM fun
+    | some i => some <$> narrow i
+    | none => pure none
+  let size ← narrow 0
+  let align ← narrow 1
+  let offset ← narrow atWord
+  let bytes ← narrow bytesWord
+  pure { size, align, variants, spares := [2, 3, 4, 5, 6].map word, tag := .computed table offset bytes starts }
+
+/-- The layout of a union (`types.union`), or of an enum with a declared tag of
+these bits and values: a struct of C of the tag and a union. -/
+partial def cUnion (types : List (List Kernel.Ty)) (tag : Option (Nat × List Nat)) : FxM DynLayout := do
+  let mut payloads := []
+  for ts in types do
+    payloads := payloads ++ [← tupleLayout ts]
+  let mut size ← wordC 0
+  let mut align ← wordC 1
+  for p in payloads do
+    size ← maxE size p.size
+    align ← maxE align p.align
+  let some (bits, values) := tag | do
+    -- A union stores no tag: its payloads start at 0.
+    return { size := ← alignUp size align, align, variants := payloads.map (·.fields) }
+  let start ← alignUp (← wordC (bits / 8)) align
+  let whole ← maxE (← wordC (P.scalarAlign.int bits)) align
+  let stop ← addE start size
+  let filled ← alignUp stop whole
+  let variants ← payloads.mapM fun p => p.fields.mapM fun
+    | some off => some <$> addE off start
+    | none => pure none
+  pure { size := filled, align := whole, variants, tag := .declared bits values }
 
 /-- The size and alignment of a type: constants for a concrete one. -/
 partial def witness (t : Kernel.Ty) : FxM (IOperand × IOperand) := do
@@ -2027,57 +2149,12 @@ partial def layout (t : Kernel.Ty) : FxM DynLayout := do
           pure { l with size := ← alignUp l.size align, align }
       else if P.enums.any (·.name == n) then do
         let types := (← liftM (enumVariants P t)).map (·.2)
-        let mut payloads := []
-        for ts in types do
-          payloads := payloads ++ [← tupleLayout ts]
-        let mut unionSize ← wordC 0
-        let mut unionAlign ← wordC 1
-        for p in payloads do
-          unionSize ← maxE unionSize p.size
-          unionAlign ← maxE unionAlign p.align
-        if P.enums.any (fun d => d.name == n && d.union) then
-          -- A union stores no tag (`types.union`): its payloads start at 0.
-          let size ← alignUp unionSize unionAlign
-          let l : DynLayout := { size, align := unionAlign, variants := payloads.map (·.fields) }
-          modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
-          return l
-        let decl := P.enums.find? (·.name == n)
-        let tagValues := decl.map (·.tagValues) |>.getD []
-        let tagBits := match decl.bind (·.tag) with
-          | some (.int w ..) => w
-          | _ => 32
-        let tagSize ← wordC (tagBits / 8)
-        let tagAlign ← wordC (P.scalarAlign.int tagBits)
-        let start ← alignUp tagSize unionAlign
-        let align ← maxE tagAlign unionAlign
-        let stop ← addE start unionSize
-        let filled ← alignUp stop align
-        -- With no payload bytes the enum is its tag.
-        let empty ← temp .bool
-        entry (.assign ⟨empty, []⟩ (.prim .eq .checked unionSize (← wordC 0)))
-        let size ← temp (← wordR)
-        let al ← temp (← wordR)
-        entry (.ite (.read ⟨empty, []⟩)
-          (.block [.assign ⟨size, []⟩ (.use tagSize), .assign ⟨al, []⟩ (.use tagAlign)])
-          (.block [.assign ⟨size, []⟩ (.use filled), .assign ⟨al, []⟩ (.use align)]))
-        let nullable ← if tagValues.isEmpty then nullable (types.zip (payloads.map (·.size))) else pure none
-        let (size, align, start) ← match nullable with
-          | none => pure (IOperand.read ⟨size, []⟩, IOperand.read ⟨al, []⟩, start)
-          | some n => do
-            let it ← typeOf P bytePtr
-            let size ← selectE n.holds (.sizeOf it) (.read ⟨size, []⟩) (← wordR)
-            let align ← selectE n.holds (.alignOf it) (.read ⟨al, []⟩) (← wordR)
-            let start ← selectE n.holds (← wordC 0) start (← wordR)
-            pure (size, align, start)
-        let mut variants := []
-        for p in payloads do
-          let mut offs := []
-          for f in p.fields do
-            offs := offs ++ [← match f with
-              | some off => do pure (some (← addE off start))
-              | none => pure none]
-          variants := variants ++ [offs]
-        pure { size, align, variants, nullable, tagBits, tagValues }
+        match P.enums.find? (·.name == n) with
+        | some d =>
+          match d.tag with
+          | some (.int w ..) => cUnion types (some (w, d.tagValues))
+          | _ => if d.union then cUnion types none else computed types
+        | none => computed types
       else throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
     | _ => throw (EraseError.of (unsupported "a value of this generic type in a shared body"))
   modifySh fun s => { s with layouts := s.layouts ++ [(tyKey t, l)] }
@@ -2135,16 +2212,6 @@ def recordDropNoneCallee : FxM String := do
     let inst : Instance := { name := recordDropNone, types := [], key := recordDropNone, kind := .recordDrop }
     set { fx with callees := fx.callees.push inst }
   pure recordDropNone
-
-/-- `v`, a pointer to a `pointee`, as a byte pointer in a temporary set on
-entry. -/
-def entryByteCast (v : IValue) (pointee : RTy) : FxM IOperand := do
-  let p ← temp (.ptr pointee)
-  entry (.assign ⟨p, []⟩ v)
-  let it ← typeOf P bytePtr
-  let b ← temp bytePtr
-  entry (.assign ⟨b, []⟩ (.pointerCast (.read ⟨p, []⟩) it))
-  pure (.read ⟨b, []⟩)
 
 /-- The type of a record's drop entry: `fn(record: *u8, value: *u8)`. -/
 def recordDropAbi : RTy := .fnPtr [(.value, bytePtr), (.value, bytePtr)] (.tuple [])
@@ -2265,14 +2332,15 @@ partial def record (t : Kernel.Ty) : FxM IOperand := do
           let e := broughtEv P p ((es.lookup p.name).getD []) b
           recs := recs ++ [← entryTable P (boundAt P b (declParams P t) s es (← getThe Fx).scope) u e]
       let drop ← recordDropDyn P t
-      let one := (← pointer P t).getD (.bool false)
+      let spare ← spares P t
       let n := recs.length
       let rec ← temp (.record n)
       entry (.assign ⟨rec, [.field 0]⟩ (.use size))
       entry (.assign ⟨rec, [.field 1]⟩ (.use align))
       entry (.assign ⟨rec, [.field 2]⟩ (.use drop))
-      entry (.assign ⟨rec, [.field 3]⟩ (.use one))
-      if n > 0 then entry (.assign ⟨rec, [.field 4]⟩ (.array recs))
+      for (o, i) in spare.zipIdx do
+        entry (.assign ⟨rec, [.field (3 + i)]⟩ (.use o))
+      if n > 0 then entry (.assign ⟨rec, [.field recordWords]⟩ (.array recs))
       entryByteCast P (.address ⟨rec, []⟩) (.record n)
   modifySh fun s => { s with built := s.built ++ [(tyKey t, o)] }
   pure o
@@ -2396,38 +2464,87 @@ def dynPayloadField (l : Nat) (t : Kernel.Ty) (v j : Nat) : LM PlaceL := do
   | some off => dynPart P l off ft
 
 def DynLayout.tagValue (ly : DynLayout) (v : Nat) : IOperand :=
-  let bits := ly.tagValues[v]?.getD v
-  if ly.tagBits == 32 then .u32 bits else .integer ly.tagBits false bits
+  match ly.tag with
+  | .declared bits values =>
+    let n := values[v]?.getD 0
+    if bits == 32 then .u32 n else .integer bits false n
+  | _ => u64C v
 
-/-- The variant of the dynamic enum whose address is in `l`, read into a
-temporary: its tag or, where it has none, whether it is the null pointer. -/
+/-- The type and the place of a primitive operation's result. -/
+def primL (op : IOp) (mode : IOverflow) (a b : IOperand) (rt : RTy) : LM (IOperand × IStmt) := do
+  let t ← liftM (temp rt)
+  pure (.read ⟨t, []⟩, .assign ⟨t, []⟩ (.prim op mode a b))
+
+/-- The address of a place, as a byte pointer. -/
+def byteAddressOf (p : IPlace) (rt : RTy) : LM IOperand := do
+  let a ← liftM (temp (.ptr rt))
+  emit (.assign ⟨a, []⟩ (.address p))
+  let it ← liftM (typeOf P bytePtr)
+  let b ← liftM (temp bytePtr)
+  emit (.assign ⟨b, []⟩ (.pointerCast (.read ⟨a, []⟩) it))
+  pure (.read ⟨b, []⟩)
+
+/-- Where the last `bytes` bytes of 16 at this address start. -/
+def lastBytes (address bytes : IOperand) : LM IOperand := do
+  let skipped ← liftM (temp (← liftM wordR))
+  emit (.assign ⟨skipped, []⟩ (.prim .sub .wrapping (← liftM (wordC 16)) bytes))
+  let to ← liftM (temp bytePtr)
+  emit (.assign ⟨to, []⟩ (.offset address (.read ⟨skipped, []⟩)))
+  pure (.read ⟨to, []⟩)
+
+/-- Which variant the dynamic enum whose address is in `l` is, read into a
+temporary: its declared tag, or the position of the variant. -/
 def dynTag (l : Nat) (ly : DynLayout) : LM Nat := do
-  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int ly.tagBits false)
-  let v ← liftM (temp (.int ly.tagBits false))
-  let set := fun o => IStmt.assign ⟨v, []⟩ (.use o)
-  let tag := set (.read ⟨tagPtr, [.deref]⟩)
-  match ly.nullable with
-  | none => emit tag
-  | some n => do
-    let pointer ← offsetL l (← liftM (wordC 0)) bytePtr
-    let isNull ← liftM (temp .bool)
-    emit (.ite n.holds
-      (.block [.assign ⟨isNull, []⟩ (.isNull (.read ⟨pointer, [.deref]⟩)),
-        .ite (.read ⟨isNull, []⟩) (set n.null) (set n.other)])
-      tag)
-  pure v
+  match ly.tag with
+  | .none => throwE (unsupported "a case of a value without a tag")
+  | .declared bits _ => do
+    let tag ← offsetL l (← liftM (wordC 0)) (.int bits false)
+    let v ← liftM (temp (.int bits false))
+    emit (.assign ⟨v, []⟩ (.use (.read ⟨tag, [.deref]⟩)))
+    pure v
+  | .computed table offset bytes _ => do
+    let u64t : RTy := .int 64 false
+    let word (i : Nat) : IOperand := .read ⟨table, [.element (.literal i)]⟩
+    let n ← liftM (temp (.array u64t 2))
+    emit (.assign ⟨n, []⟩ (.array [u64C 0, u64C 0]))
+    let to ← byteAddressOf P ⟨n, []⟩ (.array u64t 2)
+    let from_ ← offsetL l offset (.int 8 false)
+    let to ← if P.bigEndian then lastBytes to bytes else pure to
+    emit (.copyBytes to (.read ⟨from_, []⟩) bytes)
+    -- the lowest 8 bytes of the 16
+    let low : IOperand := .read ⟨n, [.element (.literal (if P.bigEndian then 1 else 0))]⟩
+    let (d, st) ← primL .sub .wrapping low (word firstWord) u64t
+    emit st
+    let (d, st) ← primL .and .checked d (word maskWord) u64t
+    emit st
+    let (is, st) ← primL .lt .checked d (word countWord) .bool
+    emit st
+    let v ← liftM (temp u64t)
+    let (sum, st) ← primL .add .wrapping d (word fromWord) u64t
+    emit (.ite is (.block [st, .assign ⟨v, []⟩ (.use sum)]) (.assign ⟨v, []⟩ (.use (word heldWord))))
+    pure v
 
-/-- Say that the dynamic enum whose address is in `l` holds variant `v`,
-whose payload is written after: by its tag or, where it has none, by the
-null pointer, which the payload of the other variant replaces. -/
+/-- Say that the dynamic enum whose address is in `l` is variant `v`, whose
+payload is written after. -/
 def writeTag (l : Nat) (ly : DynLayout) (v : Nat) : LM Unit := do
-  let tagPtr ← offsetL l (← liftM (wordC 0)) (.int ly.tagBits false)
-  let tag := IStmt.assign ⟨tagPtr, [.deref]⟩ (.use (ly.tagValue v))
-  match ly.nullable with
-  | none => emit tag
-  | some n => do
-    let pointer ← offsetL l (← liftM (wordC 0)) bytePtr
-    emit (.ite n.holds (.assign ⟨pointer, [.deref]⟩ .nullPtr) tag)
+  match ly.tag with
+  | .none => pure ()
+  | .declared bits _ => do
+    let tag ← offsetL l (← liftM (wordC 0)) (.int bits false)
+    emit (.assign ⟨tag, [.deref]⟩ (.use (ly.tagValue v)))
+  | .computed table offset _ starts => do
+    let word (i : Nat) : IPlace := ⟨table, [.element (.literal (starts[v]! + i))]⟩
+    let from_ ← byteAddressOf P (word numberWord) (.int 64 false)
+    let to ← offsetL l offset (.int 8 false)
+    let mut bytes : IOperand := .read (word numberBytesWord)
+    if (← getThe Fx).word != 64 then
+      let usize ← liftM wordR
+      let it ← liftM (typeOf P usize)
+      let t ← liftM (temp usize)
+      emit (.assign ⟨t, []⟩ (.convert .checked bytes it))
+      bytes := .read ⟨t, []⟩
+    let from_ ← if P.bigEndian then lastBytes from_ bytes else pure from_
+    emit (.copyBytes (.read ⟨to, []⟩) from_ bytes)
 
 /-- The arms of a case on `tag`, which are exhaustive (`core.check.case`):
 the last is the `else` of a test of each other's tag. -/
@@ -3871,7 +3988,7 @@ def glueDyn (x : Nat) (t : Kernel.Ty) : LM IStmt := do
       let fs ← liftE (structFields P t)
       return .block (← dropParts P x (fs.map (·.2)) ly.fields)
     let vs ← liftE (enumVariants P t)
-    let (tag, pre) ← liftM ((dynTag x ly).run #[])
+    let (tag, pre) ← liftM ((dynTag P x ly).run #[])
     let mut arms := []
     for ((_, ts), vi) in vs.zipIdx do
       arms := arms ++ [(vi, IStmt.block (← dropParts P x ts ly.variants[vi]!))]
@@ -3894,7 +4011,7 @@ def atOpening {α : Type} (compute : FxM α) : LM α := do
   let base : Shared := fx.shared.getD {
     params := [], records := [], tables := [], out := none, mark := 0, result := .tuple [] }
   let records := fx.opened.map (fun (n, w) => (n, w.record)) ++ base.records
-  modifyThe Fx fun f => { f with shared := some { base with records, prologue := #[], layouts := [], pointers := [], built := [] } }
+  modifyThe Fx fun f => { f with shared := some { base with records, prologue := #[], layouts := [], spares := [], built := [] } }
   let value ← liftM compute
   let localCode := (← liftM sh).prologue
   modifyThe Fx fun f => { f with shared := fx.shared }
@@ -3931,12 +4048,12 @@ partial def callRecord (t : Kernel.Ty) : LM IOperand := do
       emit (.assign ⟨x, []⟩ (.pointerCast table (← liftM (typeOf P bytePtr))))
       recs := recs ++ [.read ⟨x, []⟩]
   let drop ← liftM (recordDropDyn P t)
-  let one := (← atOpening (pointer P t)).getD (.bool false)
+  let spare ← atOpening (spares P t)
   let rt := RTy.record recs.length
   let rec ← liftM (temp rt)
-  for (value, i) in [size, align, drop, one].zipIdx do
+  for (value, i) in ([size, align, drop] ++ spare).zipIdx do
     emit (.assign ⟨rec, [.field i]⟩ (.use value))
-  if !recs.isEmpty then emit (.assign ⟨rec, [.field 4]⟩ (.array recs))
+  if !recs.isEmpty then emit (.assign ⟨rec, [.field recordWords]⟩ (.array recs))
   byteAddress P (← addressOf ⟨rec, []⟩ rt)
 
 /-- The arguments of a call of `sig`'s shared body at `types`: their
@@ -4421,12 +4538,8 @@ def assignDyn (l : Nat) (t : Kernel.Ty) : RVal KTm KTy → LM Unit
     let vs ← liftE (enumVariants P t)
     let some vi := vs.findIdx? (·.1 == v)
       | throwE (unsupported "a variant its enum does not declare")
-    -- a union stores no tag (`types.union`)
-    let union := match t with
-      | .named n _ _ _ => P.enums.any fun d => d.name == n && d.union
-      | _ => false
     let ly ← liftM (layout P t)
-    unless union do writeTag l ly vi
+    writeTag P l ly vi
     -- the operands are the run-time components' (`core.syntax.rvalues`)
     for ((ft, j), o) in (vs[vi]!.2.zipIdx.filter fun e => !e.1.isLogical).zip fields do
       if let some off := ly.variants[vi]![j]! then writePart P l off ft o
@@ -5077,7 +5190,7 @@ partial def caseDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Option (Li
     LM Unit := do
   let vs ← liftE (enumVariants P t)
   let ly ← liftM (layout P t)
-  let tag ← dynTag l ly
+  let tag ← dynTag P l ly
   let saved ← names
   let mut lowered := []
   for ((v, xs, body), i) in arms.zipIdx do
@@ -5105,7 +5218,7 @@ partial def casePlaceDyn (l : Nat) (t : Kernel.Ty) (arms : List (String × Stmt 
     LM Unit := do
   let vs ← liftE (enumVariants P t)
   let ly ← liftM (layout P t)
-  let tag ← dynTag l ly
+  let tag ← dynTag P l ly
   let saved ← names
   let mut lowered := []
   for ((v, body), i) in arms.zipIdx do
@@ -5419,7 +5532,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
     entry (.assign ⟨rp, []⟩ (.pointerCast (.read ⟨record, []⟩) it))
     for (p, i) in names.zipIdx do
       let r ← newLocal s!"{p}.record" bytePtr
-      entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field 4, .element (.literal i)]⟩)))
+      entry (.assign ⟨r, []⟩ (.use (.read ⟨rp, [.deref, .field recordWords, .element (.literal i)]⟩)))
       modifySh fun s => { s with records := s.records ++ [(p, r)] }
       loadWitness P p r
     -- The member tables of the declared bounds, after the records.
@@ -5427,7 +5540,7 @@ def lowerSharedGlue (word : Nat) (inst : Instance) : Except EraseError Lowered :
       let tp : RTy := .ptr (.table b.trait)
       let tid ← typeOf P tp
       let l ← newLocal s!"{p}.{b.trait}" tp
-      let ent ← entryRead ⟨rp, [.deref, .field 4, .element (.literal (n + j))]⟩ bytePtr
+      let ent ← entryRead ⟨rp, [.deref, .field recordWords, .element (.literal (n + j))]⟩ bytePtr
       entry (.assign ⟨l, []⟩ (.pointerCast ent tid))
       modifySh fun s => { s with tables := s.tables ++ [((p, b.trait, b.args), l)] }
     let (work, pre) ← (glueDyn P x t).run #[]
@@ -5627,7 +5740,7 @@ def givenTo (I m g : String) : Except String Given := do
 
 /-- The field of the member tables of `I` that leads to those arguments. -/
 def Given.field (I : String) (need : Given) : Except String Nat := do
-  let records := 4 * (← traitDecl P I).assocs.length
+  let records := recordWords * (← traitDecl P I).assocs.length
   pure ((← runtimeMembers P I).length + records + (if need == .receiver then 1 else 0))
 
 /-- The shared body that implements the member `m` of `I` at a receiver of
@@ -5816,6 +5929,361 @@ def lowerRecordDrop (word : Nat) (inst : Instance) : Except EraseError Lowered :
   let ((ps, body), fx) ← (go.run #[]).run { types := [], word }
   pure (finish fx inst.key false ps (.tuple []) (some (.block body.toList)))
 
+/-! ### The layout of an enum whose types only a run knows
+
+One function of the program (`body/enum_layout.rs`), by the rule of
+`Proverb.SpareValues`. It gets the number of variants and a table of `u64` words:
+room for the result, then for each variant its header and `partWords` words for
+each field. It writes the result, the header and, in the first word of a field,
+its offset. -/
+namespace EnumLayout
+
+/-- An expression of `u64`, or of `bool` for a comparison. -/
+inductive E where
+  | var (x : Nat)
+  | num (n : Nat)
+  | op (op : IOp) (a b : E)
+  /-- the word at this position of the table -/
+  | word (at_ : E)
+  deriving Inhabited
+
+structure State where
+  table : Nat
+  labels : Nat := 0
+  /-- The statements of the block being made. -/
+  out : Array IStmt := #[]
+
+abbrev CM := StateT State FxM
+
+def put (st : IStmt) : CM Unit := modify fun s => { s with out := s.out.push st }
+def fresh (rt : RTy := .int 64 false) : CM Nat := liftM (temp rt)
+
+instance : Coe Nat E := ⟨.var⟩
+def add (a b : E) : E := .op .add a b
+def sub (a b : E) : E := .op .sub a b
+def mul (a b : E) : E := .op .mul a b
+def and (a b : E) : E := .op .and a b
+def eq (a b : E) : E := .op .eq a b
+def lt (a b : E) : E := .op .lt a b
+def le (a b : E) : E := .op .le a b
+def at_ (base i : Nat) : E := .word (add (.var base) (.num i))
+/-- `n` rounded up to a multiple of `a`, a power of two. -/
+def up (n a : E) : E := and (sub (add n a) (.num 1)) (sub (.num 0) a)
+
+mutual
+partial def eval : E → CM IOperand
+  | .var x => pure (.read ⟨x, []⟩)
+  | .num n => pure (u64C n)
+  | .op op a b => do
+    let a ← eval a
+    let b ← eval b
+    let compares := op matches .eq | .lt | .le
+    let to ← fresh (if compares then .bool else .int 64 false)
+    put (.assign ⟨to, []⟩ (.prim op (if compares || op == .and then .checked else .wrapping) a b))
+    pure (.read ⟨to, []⟩)
+  | .word i => do
+    let p ← address i
+    let to ← fresh
+    put (.assign ⟨to, []⟩ (.use (.read ⟨p, [.deref]⟩)))
+    pure (.read ⟨to, []⟩)
+
+partial def address (i : E) : CM Nat := do
+  let mut bytes ← eval (mul i (.num 8))
+  if (← getThe Fx).word != 64 then
+    let usize ← liftM (m := FxM) wordR
+    let it ← liftM (m := FxM) (typeOf P usize)
+    let to ← fresh usize
+    put (.assign ⟨to, []⟩ (.convert .wrapping bytes it))
+    bytes := .read ⟨to, []⟩
+  let to ← fresh (.ptr (.int 64 false))
+  put (.assign ⟨to, []⟩ (.offset (.read ⟨(← get).table, []⟩) bytes))
+  pure to
+end
+
+def set (x : Nat) (e : E) : CM Unit := do
+  let v ← eval P e
+  put (.assign ⟨x, []⟩ (.use v))
+def new (e : E) : CM Nat := do
+  let x ← fresh
+  set P x e
+  pure x
+def store (i e : E) : CM Unit := do
+  let v ← eval P e
+  let p ← address P i
+  put (.assign ⟨p, [.deref]⟩ (.use v))
+def block (body : CM Unit) : CM IStmt := do
+  let outer := (← get).out
+  modify fun s => { s with out := #[] }
+  body
+  let all := (← get).out
+  modify fun s => { s with out := outer }
+  pure (.block all.toList)
+def either (c : E) (yes no : CM Unit) : CM Unit := do
+  let c ← eval P c
+  let yes ← block yes
+  let no ← block no
+  put (.ite c yes no)
+def when' (c : E) (yes : CM Unit) : CM Unit := either P c yes (pure ())
+
+/-- `body` for each number below `n`. -/
+def each (n : E) (body : Nat → CM Unit) : CM Unit := do
+  let label := (← get).labels
+  modify fun s => { s with labels := s.labels + 1 }
+  let i ← new P (.num 0)
+  let body ← block do
+    when' P (eq i n) (put (.brk label))
+    body i
+    set P i (add i (.num 1))
+  put (.loop label body)
+
+/-- `body` for each variant, with its position and that of its header. -/
+def variants (n : Nat) (body : Nat → Nat → CM Unit) : CM Unit := do
+  let h ← new P (.num resultWords)
+  each P n fun v => do
+    body v h
+    set P h (add (add h (.num headerWords)) (mul (at_ h 0) (.num partWords)))
+
+/-- Place the fields of a variant from `stop` on, which becomes their end.
+`body` gets the position and the offset of each field. -/
+def place (h stop : Nat) (body : Nat → Nat → CM Unit) : CM Unit :=
+  each P (at_ h 0) fun i => do
+    let f ← new P (add (add h (.num headerWords)) (mul i (.num partWords)))
+    let here ← new P (up stop (at_ f 1))
+    set P stop (add here (at_ f 0))
+    body f here
+
+def raise (x : Nat) (e : E) : CM Unit := do
+  let e ← new P e
+  when' P (lt x e) (set P x e)
+
+/-- The ones of a number of this many bytes, and at most 64. -/
+def mask (bytes : E) : CM Nat := do
+  let bytes ← new P bytes
+  let to ← new P (.num (2 ^ 64 - 1))
+  when' P (lt bytes (.num 8)) do
+    set P to (sub (.op .shl (.num 1) (mul bytes (.num 8))) (.num 1))
+  pure to
+
+/-- The spare values of a type in variables. -/
+structure Spares where
+  start : Nat
+  bytes : Nat
+  first : Nat
+  last : Nat
+
+/-- How many values are spare. For a number of 16 bytes it is what is left over
+by 2^64. -/
+def count (s : Spares) : CM Nat := do
+  let m ← mask P s.bytes
+  new P (and (sub (sub s.first s.last) (.num 1)) m)
+
+/-- Whether `a` has more spare values than `b`, as 1 or 0. -/
+def more (a b : Spares) : CM Nat := do
+  let x ← count P a
+  let y ← count P b
+  let more ← new P (.num 0)
+  when' P (lt y x) (set P more (.num 1))
+  -- a number of 16 bytes has more than any other
+  when' P (eq a.bytes (.num 16)) (when' P (lt b.bytes (.num 16)) (set P more (.num 1)))
+  when' P (eq b.bytes (.num 16)) (when' P (lt a.bytes (.num 16)) (set P more (.num 0)))
+  pure more
+
+def newSpares (start bytes first last : E) : CM Spares := do
+  pure { start := ← new P start, bytes := ← new P bytes, first := ← new P first, last := ← new P last }
+def copy (to src : Spares) : CM Unit := do
+  set P to.start src.start
+  set P to.bytes src.bytes
+  set P to.first src.first
+  set P to.last src.last
+
+/-- How far a number is from 0, as a signed one. -/
+def far (x m : Nat) : CM Nat := do
+  let far ← new P x
+  let back ← new P (add (sub m x) (.num 1))
+  when' P (lt back far) (set P far back)
+  pure far
+
+/-- The first of `n` spare numbers in a row, and what is left (`Spare.take`). -/
+def take (s : Spares) (n : Nat) : CM (Nat × Spares) := do
+  let m ← mask P s.bytes
+  let before ← new P (and (sub s.first n) m)
+  let after ← new P (and (add s.last (.num 1)) m)
+  let stop ← new P (and (add s.last n) m)
+  let front ← new P (.num 0)
+  when' P (le s.first s.last) do
+    either P (le s.first (sub m s.last))
+      (when' P (le n s.first) (set P front (.num 1)))
+      (when' P (le (.num 1) stop) (when' P (le stop s.last) (set P front (.num 1))))
+  when' P (eq n (.num 1)) do
+    -- all but the numbers 0 and 1
+    let other ← new P (.num 1)
+    when' P (eq s.first (.num 0)) (when' P (eq s.last (.num 1)) (set P other (.num 0)))
+    when' P (eq other (.num 1)) do
+      let x ← far P before m
+      let y ← far P after m
+      set P front (.num 0)
+      when' P (le x y) (set P front (.num 1))
+  let number ← new P after
+  let left ← newSpares P s.start s.bytes s.first stop
+  when' P (eq front (.num 1)) do
+    set P number before
+    set P left.first before
+    set P left.last s.last
+  pure (number, left)
+
+/-- The whole function (`SpareValues.enum`). `integers` are the sizes of the
+integers that are aligned to them. -/
+def layout (n : Nat) (integers : List Nat) : CM Unit := do
+  let zero : E := .num 0
+  let one : E := .num 1
+  -- the largest variant, the last of several
+  let held ← new P zero
+  let size ← new P zero
+  let spare ← newSpares P zero zero zero zero
+  let align ← new P one
+  -- the smallest alignment of a variant's first field with bytes
+  let lead ← new P (.num (2 ^ 64 - 1))
+  -- the first and the last variant that can have values
+  let low ← new P zero
+  let high ← new P zero
+  let never ← new P one
+  -- the first two and the last two that are there
+  let there ← new P zero
+  let first1 ← new P zero
+  let first2 ← new P zero
+  let last1 ← new P zero
+  let last2 ← new P zero
+  variants P n fun v h => do
+    let stop ← new P zero
+    let most ← newSpares P zero zero zero zero
+    let al ← new P one
+    let first ← new P zero
+    let lacks ← new P zero
+    place P h stop fun f here => do
+      let of ← newSpares P (add here (at_ f 2)) (at_ f 3) (at_ f 4) (at_ f 5)
+      let more ← more P of most
+      when' P (eq more one) (copy P most of)
+      raise P al (at_ f 1)
+      raise P lacks (at_ f 6)
+      when' P (eq first zero) (when' P (lt zero (at_ f 0)) (set P first (at_ f 1)))
+    let whole ← new P (up stop al)
+    store P (add h one) whole
+    store P (add h (.num 2)) al
+    when' P (le size whole) do
+      set P held v
+      set P size whole
+      copy P spare most
+    raise P align al
+    when' P (lt zero first) (when' P (lt first lead) (set P lead first))
+    let is ← new P one
+    either P (eq lacks zero)
+      (do
+        when' P (eq never one) (set P low v)
+        set P high v
+        set P never zero)
+      (when' P (eq stop zero) (set P is zero))
+    when' P (eq is one) do
+      when' P (eq there zero) (set P first1 v)
+      when' P (eq there one) (set P first2 v)
+      set P last2 last1
+      set P last1 v
+      set P there (add there one)
+
+  -- where no variant starts at its own place
+  let start ← new P zero
+  let inside ← new P zero
+  let bytes ← new P zero
+  let first ← new P zero
+  let src ← new P zero
+  let number ← new P zero
+  let here ← new P zero
+  let only ← new P first1
+  when' P (lt one there) do
+    -- with a number of its own
+    set P start one
+    when' P (le (.num 256) high) (set P start (.num 2))
+    when' P (le (.num 65536) high) (set P start (.num 4))
+    let stop ← new P zero
+    variants P n fun _ h => do
+      let all ← new P start
+      place P h all fun _ _ => pure ()
+      raise P stop all
+    let al ← new P align
+    raise P al start
+    let wide ← new P start
+    for bytes in integers do
+      when' P (eq lead (.num bytes)) (raise P wide lead)
+    let own ← newSpares P zero wide low high
+    let whole ← new P (up stop al)
+
+    -- or in the spare values of the largest variant
+    let of ← new P first1
+    when' P (eq of held) (set P of first2)
+    let to ← new P last1
+    when' P (eq to held) (set P to last2)
+    let others ← new P (add (sub to of) one)
+    let within ← new P (up size align)
+    let free ← count P spare
+    when' P (le others free) do
+      set P inside one
+      variants P n fun v h => do
+        let moved ← new P zero
+        either P (eq v held) (pure ()) do
+          when' P (lt spare.start (at_ h 1)) do
+            set P moved (up (add spare.start spare.bytes) (at_ h 2))
+            when' P (lt within (add moved (at_ h 1))) (set P inside zero)
+        store P (add h (.num 3)) moved
+      let (taken, left) ← take P spare others
+      let more ← more P left own
+      when' P (lt whole within) (set P inside zero)
+      when' P (eq whole within) (when' P (eq more zero) (set P inside zero))
+      when' P (eq inside one) do
+        set P here spare.start
+        set P bytes spare.bytes
+        set P first taken
+        set P src of
+        set P number others
+        set P only held
+        set P size within
+        copy P spare left
+    when' P (eq inside zero) do
+      set P bytes wide
+      set P number n
+      set P only n
+      set P size whole
+      set P align al
+      copy P spare own
+
+  variants P n fun v h => do
+    when' P (eq inside zero) (store P (add h (.num 3)) start)
+    let stop ← new P (at_ h 3)
+    place P h stop fun f here => store P f here
+    let x ← new P (sub (add first v) src)
+    let sign ← new P (sub zero (.op .shr x (.num 63)))
+    for (half, i) in (if P.bigEndian then [sign, x] else [x, sign]).zipIdx do
+      store P (add h (.num (numberWord + i))) half
+    let stored ← new P bytes
+    when' P (eq v only) (set P stored zero)
+    store P (add h (.num numberBytesWord)) stored
+  let ones ← mask P bytes
+  for (x, i) in [size, align, spare.start, spare.bytes, spare.first, spare.last, never,
+      here, bytes, ones, first, src, number, only].zipIdx do
+    store P (.num i) x
+
+end EnumLayout
+
+/-- The function that computes the layouts of enums. -/
+def lowerEnumLayout (word : Nat) (inst : Instance) : Except EraseError Lowered := do
+  let go : FxM (Nat × Nat × EnumLayout.State) := do
+    let n ← newLocal "variants" (.int 64 false)
+    let table ← newLocal "table" bytePtr
+    let integers := [2, 4, 8, 16].filter fun n => P.scalarAlign.int (8 * n) == n
+    let (_, code) ← (EnumLayout.layout P n integers).run { table }
+    pure (n, table, code)
+  let ((n, table, code), fx) ← go.run { types := [], word }
+  let body := code.out.toList ++ [.ret .unit]
+  pure (finish fx inst.key false [(n, .value), (table, .value)] (.tuple []) (some (.block body)))
+
 /-- Lower one instance: the work item. `policy` says whether a generic
 function at its type arguments is an adapter to its shared body. -/
 def lower (inst : Instance) (policy : Specialization) (forced : List String) (word : Nat) :
@@ -5828,6 +6296,7 @@ def lower (inst : Instance) (policy : Specialization) (forced : List String) (wo
   | .entry I m => lowerEntry P shares word inst I m
   | .glue => lowerGlue P shares word inst
   | .recordDrop => lowerRecordDrop P word inst
+  | .enumLayout => lowerEnumLayout P word inst
   | .sharedGlue => lowerSharedGlue P word inst
   | .cResult => lowerCResult P word inst
   | .foreignCall => lowerForeignCall P word inst
@@ -5953,12 +6422,12 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   for (name, k, t, evs, entries, blocks) in tables do
     let conv : RM (IType × IInit × List (String × List String)) := do
       let .members b := k | do
-        -- `{ size, align, drop, pointer }` (`RTy.record 0`).
+        -- `RTy.record 0`
         let ty ← needed (← itype P (.record 0))
-        let (size, align, pointer) := match ← itype P (← liftM (rty P t)) with
-          | some it => (IOperand.sizeOf it, IOperand.alignOf it, IOperand.isPointer it)
-          | none => (usizeC word 0, usizeC word 1, .bool false)
-        pure (ty, .parts ([size, align, .function entries[0]!, pointer].map .value), [])
+        let (size, align, spare) := match ← itype P (← liftM (rty P t)) with
+          | some it => (IOperand.sizeOf it, IOperand.alignOf it, (List.range 5).map (IOperand.spareOf it))
+          | none => (usizeC word 0, usizeC word 1, noSpares)
+        pure (ty, .parts (([size, align, .function entries[0]!] ++ spare).map .value), [])
       let I := b.trait
       let ty ← needed (← itype P (.table I))
       let assocs := (← liftM (traitDecl P I)).assocs
@@ -5967,8 +6436,8 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
       for (a, drop) in assocs.zip (entries.drop members) do
         let aty := normTy P (.assoc I a (t :: b.args) [] evs)
         match ← itype P (← liftM (rty P aty)) with
-        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop, .isPointer it]
-        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop, .bool false]
+        | some it => init := init ++ [.sizeOf it, .alignOf it, .function drop] ++ (List.range 5).map (IOperand.spareOf it)
+        | none => init := init ++ [usizeC word 0, usizeC word 1, .function drop] ++ noSpares
       -- What no entry needs leads back to the table itself.
       let of ← liftM (shownAt P t evs)
       for g in [Given.implementation, .receiver] do
@@ -5983,7 +6452,7 @@ def link (P : Kernel.Program) (policy : Specialization := .alwaysSpecialize) :
   let byName {α : Type} (xs : List (String × α)) := xs.toArray.qsort (·.1 < ·.1) |>.toList
   pure { word, scalarAlign := P.scalarAlign, bigEndian := P.bigEndian, statics, structs := byName reg.structs, enums := byName reg.enums
          untagged := reg.untagged.toArray.qsort (· < ·) |>.toList, aligned := byName reg.aligned
-         tags := byName reg.tags, tagValues := byName reg.tagValues
+         tags := byName reg.tags, tagValues := byName reg.tagValues, never := byName reg.never
          shared := reg.shared.toArray.qsort (· < ·) |>.toList
          functions := functions.toArray.qsort (·.name < ·.name) |>.toList }
 
@@ -6035,7 +6504,7 @@ def IOperand.json : IOperand → Json
   | .alignOf t => tagged "alignOf" t.json
   | .offsetOf t i => tagged "offsetOf" (arr [t.json, toJson i])
   | .address x => tagged "address" (toJson x)
-  | .isPointer t => tagged "isPointer" t.json
+  | .spareOf t i => tagged "spareOf" (arr [t.json, toJson (["at", "bytes", "first", "last", "never"][i]?)])
 
 /-- The scalars of an initializer and the variants it picks, each in order:
 its type says which part each one is. -/
@@ -6126,6 +6595,7 @@ def IProgram.json (p : IProgram) : Json :=
     ("untagged", arr (p.untagged.map toJson)),
     ("tagValues", toJson p.tagValues),
     ("tags", arr (p.tags.map fun (n, t) => arr [toJson n, t.json])),
+    ("never", toJson p.never),
     ("aligned", arr (p.aligned.map fun (n, a) => arr [toJson n, toJson a])),
     ("shared", arr (p.shared.map toJson)),
     ("functions", arr (p.functions.map fun f => Json.mkObj [
