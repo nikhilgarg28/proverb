@@ -1,7 +1,8 @@
 {
   "question": "Is a struct of strings, enums and arrays Literal?",
   "spec": [
-    "macro.use.options"
+    "macro.use.options",
+    "mod.prelude"
   ],
   "rfc": "0016",
   "entry": "app",

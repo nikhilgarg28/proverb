@@ -696,6 +696,8 @@ examples are package cases under `litmus-packages/macros/`, paper source.
 | `macro.collision` | `litmus-packages/macros/collides-with-written.reject.json`, `litmus-packages/macros/function-name-conflict.reject.json`, `litmus-packages/macros/generated-names-distinct.accept.json`, `litmus-packages/macros/members-collide.reject.json`, `litmus-packages/macros/two-macros-one-name.reject.json` |
 | `macro.model.derived` | `litmus-packages/macros/derived-model-by-hand.reject.json`, `litmus-packages/macros/derived-model-not-required.reject.json`, `litmus-packages/macros/derived-model-required.accept.json`, `litmus-packages/macros/derived-model-written.reject.json` |
 | `gen.derive` | `litmus-packages/macros/derive-by-macro.accept.json`, `litmus-packages/macros/derive-list.accept.json`, `litmus-packages/macros/no-way-to-derive.reject.json` |
+| `gen.impl.no-blanket` | `litmus-packages/macro-boundaries/universal.accept.json`, `litmus-packages/macro-boundaries/universal.reject.json` |
+| `mod.prelude` | `litmus-packages/macros/literal-struct.accept.json`, `litmus-packages/macros/derived-model-by-hand.reject.json` |
 | `gen.derive.impl` | `litmus-packages/macros/derive-impl-retired.reject.json` |
 
 The existing rules this RFC would revise (`gen.derive`, `gen.derive.impl`,
