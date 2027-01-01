@@ -2684,6 +2684,20 @@ impl<'p> Fx<'_, 'p> {
                 "a call of a function the program does not declare",
             ));
         };
+        if let Some(c::Intrinsic::Mem {
+            op: c::MemOp::SharedStatic { x: name },
+        }) = f.sig.intrinsic
+            && let FnResult::Places { components } = &f.sig.ret
+            && let [(_, of)] = components.as_slice()
+        {
+            // the place of a shared static, known here (`static.shared`)
+            let bind = match self.cx.static_ids.contains_key(name.as_str()) {
+                true => Bind::Place(self.data_place(Data::Static(name.to_string())), of.clone()),
+                false => Bind::Erased(of.clone()),
+            };
+            self.names.insert(x.to_string(), bind);
+            return Ok(());
+        }
         if self.cx.shares(&f.g, &f.sig, &f.types, &f.evs) {
             let sig = shared_sig(self.cx, Some(f.sig))?;
             return self.hold_shared_fn(x, (&f.g, &sig), &f.types, &f.evs, args, out);
