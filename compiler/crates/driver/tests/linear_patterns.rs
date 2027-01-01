@@ -906,3 +906,82 @@ d3(Pair { a: g(65i32), b: g(66i32) }, false);
         "(Aa(B(A(B",
     );
 }
+
+#[test]
+fn nested_unnamed_alternatives_drop_at_each_arm_exit() {
+    assert_drop_trace(
+        r#"enum T { A(G), B(G, G), C(G, G, G), Z(G) }
+fn nested(x: T, y: T) {
+    match x {
+        T::A(_) | T::B(_, _) | T::C(_, _, _) => {
+            match y {
+                T::A(_) | T::B(_, _) | T::C(_, _, _) => pc(45i32),
+                T::Z(v) => eat(v),
+            }
+            pc(46i32);
+        }
+        T::Z(v) => eat(v),
+    }
+    pc(124i32);
+}
+fn main() -> u32 {
+    nested(T::A(g(65i32)), T::B(g(66i32), g(67i32)));
+    nested(T::B(g(65i32), g(66i32)), T::C(g(67i32), g(68i32), g(69i32)));
+    nested(T::C(g(65i32), g(66i32), g(67i32)), T::A(g(68i32)));
+    0
+}"#,
+        "-BC.A|-CDE.AB|-D.ABC|",
+    );
+}
+
+#[test]
+fn nested_unnamed_alternatives_share_the_body_in_core() {
+    let size = |n: usize, consumes: bool| {
+        let w = workspace::Workspace::new();
+        let mut variants = vec![];
+        let mut patterns = vec![];
+        for i in 0..n {
+            let fields = i % 3 + 1;
+            variants.push(format!("V{i}({})", vec!["G"; fields].join(", ")));
+            patterns.push(format!("T::V{i}({})", vec!["_"; fields].join(", ")));
+        }
+        // A move in the other arm forces the shared arm to take ownership.
+        let (last, other) = if consumes {
+            ("Z(G)", "T::Z(v) => { eat(v); }")
+        } else {
+            ("Z", "T::Z => {}")
+        };
+        let pat = patterns.join(" | ");
+        let mut body = "r = r ^ 1u32;".to_owned();
+        for i in 0..4 {
+            body = format!("match e{i} {{ {pat} => {{ {body} }} {other} }}");
+        }
+        w.write(
+            "main.prvb",
+            format!(
+                "struct G {{ n: u32 }}
+impl Drop for G {{ type Needs = (); type NeedsMut = (); type Gives = ();
+ fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{ }} }}
+fn eat(x: G) {{}}
+enum T {{ {}, {last} }}
+fn f(e0: T, e1: T, e2: T, e3: T) -> u32 {{ let mut r = 0u32; {body} r }}",
+                variants.join(", ")
+            ),
+        );
+        let out = w.run(&["elab", "--core", "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout.len()
+    };
+    for consumes in [false, true] {
+        let four = size(4, consumes);
+        let eight = size(8, consumes);
+        assert!(
+            four > 0 && eight < 3 * four,
+            "consumes={consumes}, 4 alternatives: {four}, 8 alternatives: {eight}"
+        );
+    }
+}

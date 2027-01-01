@@ -10435,6 +10435,12 @@ fn bool_case(o: c::Operand, h: String, yes: Closed, no: Closed) -> (c::Stmt, Vec
     )
 }
 
+fn payload_alternatives(pat: &t::Pat) -> bool {
+    matches!(&pat.kind, t::PatKind::Or(parts) if parts.iter().any(
+        |p| matches!(&p.kind, t::PatKind::Variant { fields, .. } if !fields.is_empty())
+    ))
+}
+
 /// Whether one arm binds a part by value, or leaves it in place with `_`,
 /// where another arm tests a variant at or inside it (`Item(Ready(t))`
 /// and `Item(rest)`, `V(t)` and `_`), as paths of components.
@@ -22912,6 +22918,8 @@ enum ArmExit {
     /// The body is a join point the path jumps to, its bindings declared
     /// before the match.
     Join(String, Vec<String>),
+    /// A shared arm without bindings owns the intact enum until scope exit.
+    Whole(String, String),
 }
 
 impl<'a> Body<'a> {
@@ -23060,11 +23068,18 @@ impl<'a> Body<'a> {
         // match where one arm binds a part another arm tests inside, whose
         // test must not move that part. A Copy value is simply copied at
         // each binding.
+        // Test in place so a winning alternative can transfer one intact
+        // enum to its shared body, independent of the payload layout.
+        let share = || {
+            arms.iter()
+                .any(|a| payload_alternatives(&a.pat) && pat_locals(&a.pat).is_empty())
+        };
         let mut commit = None;
         if by_value
-            && delayed
+            && (delayed || share())
             && field_path(&place, &mut vec![]).is_some_and(|x| self.owned.contains_key(x))
             && let ty @ c::Ty::Named { .. } = self.ty(scrutinee)?
+            && (delayed || (!self.linear(&ty) && !self.plain(&ty)))
             && !self.copy(&ty)
             && !self.kept_whole(&place, &ty)
             && (!self.retains_payload(&ty) || arms.iter().any(|a| self.pattern_moves(&a.pat)))
@@ -23089,7 +23104,7 @@ impl<'a> Body<'a> {
         // Where some arm moves the value, an arm that tests inside it
         // moves it too, binding names or not; an arm that is only `_` or
         // a name leaves it whole (`values.match.move`).
-        let moves = arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
+        let moves = !delayed || arms.iter().any(|a| !pat_locals(&a.pat).is_empty());
         let refs: Vec<ArmRef> = arms
             .iter()
             .zip(states)
@@ -23430,19 +23445,28 @@ impl<'a> Body<'a> {
             // Each arm with path holds has its own lexical roots. The
             // body must live inside those holds even for an or-pattern.
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
-            // A shared jump cannot carry different layouts, or a whole
-            // unnamed payload. Keep those bodies inside each case instead.
+            // A nameless arm can drop the whole enum in declaration order.
+            // Linear enums must still be opened, and unlike ignored fields
+            // beside named bindings have no common layout for the jump.
             let local_cleanup = if let Some(pat) = a.pat
                 && leaves[i] > 1
                 && !copied
                 && !borrowed
-                && let t::PatKind::Or(parts) = &pat.kind
-                && parts.iter().any(
-                    |p| matches!(&p.kind, t::PatKind::Variant { fields, .. } if !fields.is_empty()),
-                ) {
+                && payload_alternatives(pat)
+            {
                 let ty = self.body_ty(pat.node, pat.ty)?;
+                let unnamed = pat_locals(pat).is_empty();
+                if unnamed && a.commit.is_some() && !self.linear(&ty) && !self.plain(&ty) {
+                    let x = self.fresh("ignored");
+                    self.owned.insert(x.clone(), ty.clone());
+                    self.seg.flow.scope.push(x.clone());
+                    shared.push((x.clone(), ty));
+                    exits.push(ArmExit::Whole(self.fresh("j"), x));
+                    continue;
+                }
+                // Tests that leave the enum in place need no cleanup slot.
                 !self.plain(&ty)
-                    && (pat_locals(pat).is_empty() || self.ignored_types(pat, false)?.is_none())
+                    && (self.linear(&ty) && unnamed || self.ignored_types(pat, false)?.is_none())
             } else {
                 false
             };
@@ -23484,7 +23508,9 @@ impl<'a> Body<'a> {
             // Each arm's join point: its body, then the end.
             let mut rest = tree;
             for (i, exit) in exits.iter().enumerate().rev() {
-                let ArmExit::Join(j, _) = exit else { continue };
+                let (ArmExit::Join(j, _) | ArmExit::Whole(j, _)) = exit else {
+                    continue;
+                };
                 let entries: Vec<Flow> = arrivals
                     .iter()
                     .filter(|(a, _)| a == j)
@@ -25243,7 +25269,7 @@ impl<'a> Body<'a> {
         if arm_scope {
             self.level += 1;
         }
-        let shared = matches!(exits[row.arm], ArmExit::Join(..));
+        let shared = !matches!(exits[row.arm], ArmExit::Inline);
         // A failed guard must leave the opened package available to
         // the next arm. Move the payload only once the guard succeeds.
         let mut before = row.clone();
@@ -25272,8 +25298,18 @@ impl<'a> Body<'a> {
             // as a logical parameter, just like a named let.
             let fact = fx.arm_fact(arm)?;
             if let Some((p, name, args)) = &arm.commit {
-                let declare = matches!(exits[row.arm], ArmExit::Inline);
-                fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
+                if let ArmExit::Whole(_, x) = &exits[row.arm] {
+                    fx.moved(arm.node, p)?;
+                    fx.write(
+                        c::Place::Loc { x: x.clone() },
+                        c::RVal::Use {
+                            o: c::Operand::Move { p: p.clone() },
+                        },
+                    );
+                } else {
+                    let declare = matches!(exits[row.arm], ArmExit::Inline);
+                    fx.commit_arm(arm.node, p.clone(), name, args, &row.binds, declare)?;
+                }
             }
             match &exits[row.arm] {
                 ArmExit::Inline => {
@@ -25294,7 +25330,7 @@ impl<'a> Body<'a> {
                         fx.arm_code(&arm.code, depth, outer.min(depth), end, dest, arrivals)?;
                     }
                 }
-                ArmExit::Join(j, slots) => {
+                ArmExit::Join(j, _) | ArmExit::Whole(j, _) => {
                     if !fx.ended() {
                         let proof = fact.map(|x| c::LArg::Term {
                             t: c::terms::mk::var(fx.st, &x),
@@ -25302,7 +25338,9 @@ impl<'a> Body<'a> {
                         if arm_scope {
                             fx.leave_scope(fx.level)?;
                         }
-                        if !slots.is_empty() {
+                        if let ArmExit::Join(_, slots) = &exits[row.arm]
+                            && !slots.is_empty()
+                        {
                             let mut slots = slots.iter();
                             for x in fx.ends_from(depth) {
                                 let open = fx.seg.flow.open.get(&x).cloned();
