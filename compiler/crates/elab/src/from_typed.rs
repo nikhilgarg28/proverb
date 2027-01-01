@@ -10991,6 +10991,9 @@ impl Types<'_> {
 /// (`values.open.move`). A local in neither is moved-out or unavailable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Flow {
+    /// Outer variants still possible after a test on an owned local.
+    /// Absence means no restriction. Core must prove each excluded case.
+    variants: BTreeMap<String, BTreeSet<String>>,
     /// Immutable bindings declared without a value. True means assigned
     /// on at least one incoming path, even if moved out since then.
     once: BTreeMap<String, bool>,
@@ -11687,7 +11690,20 @@ fn agree(scope: &[String], arrivals: &[Flow]) -> Flow {
     for flow in arrivals {
         written.extend(&flow.written);
     }
+    let mut variants = BTreeMap::new();
+    for x in scope {
+        if !arrivals.is_empty() && arrivals.iter().all(|a| a.variants.contains_key(x)) {
+            variants.insert(
+                x.clone(),
+                arrivals
+                    .iter()
+                    .flat_map(|a| a.variants[x].iter().cloned())
+                    .collect(),
+            );
+        }
+    }
     Flow {
+        variants,
         once,
         scope: scope.to_vec(),
         whole,
@@ -12472,6 +12488,7 @@ impl<'a> Body<'a> {
         let params = || sig.params.iter().map(|(x, _)| x.clone());
         let drop_self = if drop_def { params().next() } else { None };
         let flow = Flow {
+            variants: BTreeMap::new(),
             once: BTreeMap::new(),
             whole: params().collect(),
             scope: params().collect(),
@@ -13746,6 +13763,7 @@ impl<'a> Body<'a> {
         let Some(x) = root(p).map(str::to_string) else {
             return;
         };
+        self.seg.flow.variants.remove(&x);
         self.changed(&Source::Place(x.clone()));
         // A place written while its local is whole is never one a sibling's
         // type mentions: Core refuses that write.
@@ -14239,10 +14257,33 @@ impl<'a> Body<'a> {
         Ok(flow)
     }
 
+    // An opaque witness may be plain after specialization. A variant
+    // with no fields cannot carry that witness, regardless of its type.
+    fn empty_remainder(&self, x: &str, flow: &Flow) -> bool {
+        let Some(c::Ty::Named { name, .. }) = self.owned.get(x) else {
+            return false;
+        };
+        let Some(vs) = flow.variants.get(x) else {
+            return false;
+        };
+        declared(&self.tys.env.adts.1, name).is_some_and(|e| {
+            !e.linear
+                && e.variants
+                    .iter()
+                    .all(|(v, ts)| !vs.contains(v) || ts.is_empty())
+        })
+    }
+
     /// Drop `x` if it is an owned local, whole, of a type that is not plain
     /// (`elab.table`: a place going out of scope).
     fn drop_local(&mut self, x: &str) -> R<()> {
         if self.linear_left(x, &[]) {
+            if self.empty_remainder(x, &self.seg.flow)
+                && let c::Ty::Named { name, args, .. } = self.owned[x].clone()
+            {
+                self.seg.flow.whole.remove(x);
+                return self.consume_enum(c::Place::Loc { x: x.to_string() }, &name, &args);
+            }
             return Err(self.unconsumed_linear());
         }
         if let Some(fs) = self.seg.flow.open.remove(x) {
@@ -15412,12 +15453,23 @@ impl<'a> Body<'a> {
         let mut arms = Vec::new();
         let mut children = Vec::new();
         let mut arrivals = Vec::new();
+        let possible = match &p {
+            c::Place::Loc { x } if !e.linear => base.variants.get(x),
+            _ => None,
+        };
         for (v, tys) in &e.variants {
             let xs: Vec<(String, c::Ty)> = tys
                 .iter()
                 .map(|t| (self.fresh("x"), t.subst_types(sigma)))
                 .collect();
             let (s, a) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
+                if possible.is_some_and(|vs| !vs.contains(v)) {
+                    let id = fx.next_id;
+                    fx.next_id += 1;
+                    let t = fx.id(&c::TmTree::Hole { id });
+                    fx.end_with(c::Stmt::Absurd { t }, vec![]);
+                    return Ok(());
+                }
                 for (x, t) in &xs {
                     fx.owned.insert(x.clone(), t.clone());
                     fx.seg.flow.scope.push(x.clone());
@@ -15595,7 +15647,9 @@ impl<'a> Body<'a> {
         scope
             .iter()
             .filter(|x| {
-                self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
+                (self.owned.get(*x).is_some_and(|ty| !self.plain(ty))
+                    || self.opaque_linear.contains_key(*x)
+                        && arrivals.iter().any(|a| self.empty_remainder(x, a)))
                     && arrivals.iter().any(|a| a.whole.contains(*x))
                     && arrivals
                         .iter()
@@ -15620,6 +15674,10 @@ impl<'a> Body<'a> {
             if !self.seg.flow.whole.contains(x) {
                 continue;
             }
+            if self.linear_left(x, &[]) {
+                self.drop_local(x)?;
+                continue;
+            }
             let ty = self.owned[x].clone();
             let t = self.temp(ty);
             self.write(
@@ -15630,6 +15688,9 @@ impl<'a> Body<'a> {
                     },
                 },
             );
+            if let Some(vs) = self.seg.flow.variants.remove(x) {
+                self.seg.flow.variants.insert(t.clone(), vs);
+            }
             self.seg.flow.whole.remove(x);
             self.end(&t)?;
         }
@@ -22355,6 +22416,9 @@ enum ChainEnd<'e> {
         dest: Dest,
         end: String,
         els: String,
+        // On replay keep the individual tag proofs through cleanup when
+        // the shared failure join would forget a disjunction of variants.
+        inline_fallback: Option<Option<&'e t::Expr>>,
         depth: usize,
         /// `if h: let ..`: `h` proves the links in `then`.
         name: Option<t::LocalId>,
@@ -23046,8 +23110,10 @@ impl<'a> Body<'a> {
         let je = self.fresh("j");
         let base = self.seg.flow.clone();
         let depth = base.scope.len();
+        let mut separate = false;
         let (rest, ends) = self.with_drops(&end, &base.scope, |fx| {
             let ce = ChainEnd::If {
+                inline_fallback: separate.then_some(els),
                 then,
                 dest: dest.clone(),
                 end: end.clone(),
@@ -23065,6 +23131,10 @@ impl<'a> Body<'a> {
                     .collect();
                 Ok(((chain, arrivals), entries))
             })?;
+            // A common failure edge knows neither individual tag when
+            // several variants failed. If cleanup replays this tree,
+            // finish each such edge while it still knows its own tag.
+            separate = entries.len() > 1 && entries.iter().any(|e| !e.variants.is_empty());
             let rest = if entries.is_empty() {
                 chain
             } else {
@@ -23241,9 +23311,23 @@ impl<'a> Body<'a> {
             return Ok(());
         }
         match ce {
-            ChainEnd::If { els, depth, .. } => {
+            ChainEnd::If {
+                els,
+                depth,
+                end,
+                dest,
+                inline_fallback,
+                ..
+            } => {
                 self.leave_scope(self.level)?;
                 self.end_to(*depth)?;
+                if let Some(fallback) = inline_fallback {
+                    match fallback {
+                        Some(e) => self.expr_into(e, dest.clone())?,
+                        None => self.unit_into(dest.clone()),
+                    }
+                    return self.leave_to(*depth, *depth, end, arrivals);
+                }
                 self.drop_doomed(els)?;
                 self.end_to(*depth)?;
                 arrivals.push((els.clone(), self.seg.flow.clone()));
@@ -23970,6 +24054,14 @@ impl<'a> Body<'a> {
                         for (x, u) in binds.iter().zip(self.payload_tys(&ty, v, n)?) {
                             self.owned.insert(x.clone(), u);
                         }
+                    }
+                    if !moving
+                        && !is_bool
+                        && let c::Place::Loc { x } = &col.place
+                        && self.owned.contains_key(x)
+                        && !self.linear(&ty)
+                    {
+                        flow.variants.insert(x.clone(), BTreeSet::from([v.clone()]));
                     }
                     for x in &binds {
                         flow.scope.push(x.clone());
