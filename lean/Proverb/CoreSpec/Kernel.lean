@@ -1619,6 +1619,17 @@ that bound: how its own declarations see `Self` (`core.check.evidence`). -/
 def Impl.selfEv (i : Impl) : Ev :=
   .impl i.name (i.typeParams.map (·.arg)) (i.indices.map (.var ·.1)) (boundsEv i.typeParams)
 
+/-- A trait's interface at these arguments. One of them that proofs can't
+describe, as a function's model type, is put in place of its parameter: it
+is then nowhere in the type unless some law speaks about it, and a type that
+holds it is refused. -/
+def applyInterface (interface : KTm) (args : List KTm) : KTm :=
+  if args.any KTm.anyUnrepresented then args.foldl put interface else apps interface args
+where
+  put (f a : KTm) : KTm := match f with
+    | .lam _ body => body.mapFree (fun j d => if j == 0 then a.lift d 0 else .bound (j - 1 + d)) 0
+    | f => .app f a
+
 /-- The type of a witness of the trait `t` (`core.check.trait`): its
 interface applied to the receiver's model type `self`, then the model
 types of the trait's arguments `args` and of its associated types
@@ -1630,7 +1641,7 @@ implementation's index that the receiver's or the arguments' indices fix:
 an implementation's evidence gives it (`evDict`). -/
 def TraitDecl.dictTy (t : TraitDecl) (self : KTm) (args assocs : List KTm)
     (dicts : List KTm := []) : KTm :=
-  apps t.interface (self :: args ++ assocs ++ dicts)
+  applyInterface t.interface (self :: args ++ assocs ++ dicts)
 
 /-- The supertraits whose dictionaries `t`'s interface takes, at the receiver
 `T` and the trait's arguments `args`. -/
@@ -2037,14 +2048,6 @@ def boundKey (P : Program) (a I : String) (args : List Ty) : String :=
 def Shape.asType : Shape → KTm
   | .scalar A | .proof A => A
   | s => .shapeTy s
-
-/-- The model type of a type argument: its model, else its snapshot type,
-else a stand-in, for a type that proofs can't describe, such as a function.
-No proposition speaks about a value of it. -/
-def modelOrStandIn (model : Option KTm) (shape : Option Shape) : KTm :=
-  match model with
-  | some m => m
-  | none => (shape.map Shape.asType).getD (.const "Nat" [])
 
 /-- The declaration with each field's mention of a field before it made
 the bound variable of that field (`Shape`), before any argument is put in
@@ -2629,7 +2632,7 @@ def Program.interfaceAt (P : Program) (t : TraitDecl) (self : KTm) (args assocs 
   let params := (("Self" :: t.params).zip (self :: args)).filter (fun (n,_) => t.markedParams.contains n)
   let associated := (t.assocs.zip assocs).filter (fun (n,_) => t.markedAssocs.contains n)
   let levels := (params ++ associated).map (fun (_,x) => P.typeLevel x)
-  apps (t.interface.atLevels levels) (self :: args ++ assocs ++ dicts)
+  applyInterface (t.interface.atLevels levels) (self :: args ++ assocs ++ dicts)
 
 /-- Instantiate a signature's universes before inserting the caller's terms. -/
 private def substLogical (P : Program) (params : List TyParam) (σ : List (String × KTm))
@@ -2699,7 +2702,7 @@ partial def bindingTerms (P : Program) (σ : List (String × Ty)) (ι : List (St
     | .logical A f => A.anyVar p || f.mentions "" (·.anyVar p) (·.anyVar p)
     | _ => false
   let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+  let model (T : Ty) : KTm := modelWith P (shapeWithin P fuel) (modelWithin P fuel) T
   let ofType (v : String) (T : Ty) : List (String × (Unit → KTm)) :=
     (v, fun _ => image T) :: (modelName v, fun _ => model T) ::
       (modelFnName v, fun _ => modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T) ::
@@ -2825,7 +2828,7 @@ partial def normForm (P : Program) (seen : List Ty) : Form KTm KTy → Form KTm 
         let types := (typeParams.map (·.name)).zip ts
         let evs := evidenceFor typeParams es
         let image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-        let model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+        let model (T : Ty) : KTm := modelWith P (shapeWithin P fuel) (modelWithin P fuel) T
         let read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
         let σ := typeTerms P image model read types typeParams evs ++
           (types.filter (!·.2.isConst)).map fun (a, T) => (modelName a, model T)
@@ -3429,7 +3432,7 @@ where
   value (Γ : Around) (A t : KTm) : KTm := apps (c "ExactType.Value") [Γ.type, Γ.close A, Γ.close t]
   number (n : KTm) : KTm := value {} (c "Nat") n
   image (T : Ty) : KTm := imageWith P (shapeWithin P fuel) T
-  model (T : Ty) : KTm := modelOrStandIn (modelWithin P fuel T) (shapeWithin P fuel T)
+  model (T : Ty) : KTm := modelWith P (shapeWithin P fuel) (modelWithin P fuel) T
   read (T : Ty) : KTm := modelFnWith P (shapeWithin P fuel) (modelWithin P fuel) [] fuel T
   go (Γ : Around) (T : Ty) : KTm :=
     let T := normTy P T
@@ -3902,9 +3905,11 @@ def image (P : Program) (T : Ty) : KTm := imageWith P (shapeOfTy P fuel) T
 
 /-- The model type of a type argument, as a term; a type whose
 declaration names no model, or that holds one, is seen by its snapshot
-type, and one that has neither by a stand-in. -/
+type. One that has neither, as a function has, gives a term that the kernel
+refuses: no type may stand in for it, since a law about the other type would
+count for this one. -/
 def modelImage (P : Program) (T : Ty) : KTm :=
-  modelOrStandIn (modelOfTy P fuel T) (shapeOfTy P fuel T)
+  modelWith P (shapeOfTy P fuel) (modelOfTy P fuel) T
 
 def modelFnF (P : Program) := modelFnWith P (shapeOfTy P fuel) (modelOfTy P fuel) []
 
@@ -4004,14 +4009,16 @@ ones first, since a bound may name one, in a type or an index; then those of
 every type parameter and its bounds' associated types; and then the bounds'
 dictionaries, whose types may name any of them. A bound's interface is at its
 associated types: the variables of each, or, where the bound binds it
-(`N = U`), `U`'s model type. -/
-def scopeContext (P : Program) : List (String × KTy) :=
+(`N = U`), `U`'s model type. `ps` are the parameters whose variables are
+asked for, all of them in scope: what their bounds say is read where the
+whole scope is known, so a bound may name the other parameters. -/
+def scopeContextOf (P : Program) (ps : List TyParam) : List (String × KTy) :=
   let vars := P.levelVars
   let sortOf (x : String) : ProofKernel.Univ :=
     if vars.contains x then .param (vars.idxOf x) else 1
   let context (x : String) := typeVarContext P.maxSize x (sortOf x) (sortOf (modelName x))
-  let consts := (P.scope.filter (·.const)).flatMap (constVarContext P ·.name)
-  let scope := (P.scope.filter (!·.const)).map fun a => (a, boundSlots P a)
+  let consts := (ps.filter (·.const)).flatMap (constVarContext P ·.name)
+  let scope := (ps.filter (!·.const)).map fun a => (a, boundSlots P a)
   let indexTys (a : TyParam) (t : TraitDecl) (b : Bound) (N : String) : List Ty :=
     P.assocIndexTys t N (.param a.name) b.args
       (P.broughtEv a (boundsEv [a]) (Bound.isAt b.trait b.args))
@@ -4048,6 +4055,9 @@ def scopeContext (P : Program) : List (String × KTy) :=
           .ty (P.interfaceAt t (.var (modelName a.name)) (b.args.map (modelImage P)) models supers))]
       | none => []
   consts ++ types ++ dicts
+
+/-- The logical variables of the whole scope (`scopeContextOf`). -/
+def scopeContext (P : Program) : List (String × KTy) := scopeContextOf P P.scope
 
 /-! ## Lowering to the kernel -/
 
@@ -4210,6 +4220,55 @@ private def TypeDecls.snapLevels (D : TypeDecls) (L : List (String × KTy)) (bou
     | some a => us.set j (D.levelIn L bound a)
     | none => us) (List.replicate d.levels.length 1)
 
+/-- The bound variable `k` is nowhere in `t`, but for the places where
+`idle J j` says that the `j`-th parameter of the inductive type `J` stands. -/
+private partial def absent (idle : String → Nat → Bool) (k : Nat) (t : KTerm) : Bool :=
+  let rec spine : KTerm → List KTerm → KTerm × List KTerm
+    | .app f a, args => spine f (a :: args)
+    | f, args => (f, args)
+  match t with
+  | .bound i => i != k
+  | .app .. => match spine t [] with
+    | (.constant J _, args) => args.zipIdx.all fun (a, j) => a == .bound k && idle J j || absent idle k a
+    | (f, args) => (f :: args).all (absent idle k)
+  | .lam A b | .pi A b => absent idle k A && absent idle (k + 1) b
+  | .letE A v b => absent idle k A && absent idle k v && absent idle (k + 1) b
+  | .sort _ | .constant .. | .nat _ => true
+
+/-- The declaration of the inductive type `I` says nothing about its `i`-th
+parameter: it is nowhere in the types of `I` and of its constructors, but as
+such a parameter of an inductive type. `I` is then the same type whatever
+stands there. A trait's interface is one for a receiver that no law of the
+trait speaks about. `seen` holds the parameters on the way. -/
+partial def idleParam (D : TypeDecls) (seen : List (String × Nat)) (I : String) (i : Nat) : Bool :=
+  seen.contains (I, i) || match D.inductives.find? (·.name == I) with
+  | none => false
+  | some d =>
+    let rec silent : Nat → KTerm → Bool
+      | 0, .pi _ b => absent (idleParam D ((I, i) :: seen)) 0 b
+      | n + 1, .pi _ b => silent n b
+      | _, _ => false
+    i < d.params && (d.type :: d.ctors.map (·.type)).all (silent i)
+
+/-- The inductive type whose parameters are the first arguments of the
+constant `n`: `n` is the type, one of its constructors or its recursor. -/
+def TypeDecls.paramsOf (D : TypeDecls) (n : String) : Option String :=
+  (D.inductives.find? fun d => n == d.name || n == d.name ++ ".rec" || d.ctors.any (·.name == n)).map (·.name)
+
+/-- An application whose arguments that proofs can't describe, as a
+function's model type, are `Nat` where the declaration of an inductive type
+says nothing about them (`idleParam`), since any type may stand there. -/
+def fillIdle (D : TypeDecls) (t : KTm) : KTm :=
+  let rec spine : KTm → List KTm → KTm × List KTm
+    | .app f a, args => spine f (a :: args)
+    | f, args => (f, args)
+  match spine t [] with
+  | (f@(.const n _), args) => match D.paramsOf n with
+    | some I => apps f (args.zipIdx.map fun (a, i) =>
+        if a matches .unrepresented _ && idleParam D [] I i then c "Nat" else a)
+    | none => t
+  | _ => t
+
 mutual
 partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List String) (bound : List (Option Shape)) :
     KTm → Except String KTerm
@@ -4217,6 +4276,10 @@ partial def lower (D : TypeDecls) (L : List (String × KTy)) (names : List Strin
   | .bound i => pure (.bound i)
   | .sort u => pure (.sort u)
   | .const n us => pure (.constant n us)
+  | .app f a@(.unrepresented _) =>
+    match fillIdle D (.app f a) with
+    | .app _ (.unrepresented what) => throw s!"{what} is not represented in the kernel logic"
+    | t => lower D L names bound t
   | .app f a => return .app (← lower D L names bound f) (← lower D L names bound a)
   | .lam d b => return .lam (← lower D L names bound d) (← lower D L names (bound ++ [binderInfo d]) b)
   | .pi d b => return .pi (← lower D L names bound d) (← lower D L names (bound ++ [binderInfo d]) b)
@@ -5126,7 +5189,15 @@ def logic (P : Program) : Logic KTm KTy where
   mentionsFinal A := A.anyVar isFinal
   occurs x A := A.anyVar (· == x)
   occursTm x t := t.anyVar (· == x)
-  typeVarContext v bounds := scopeContext { P with scope := [{ name := v, bounds }] }
+  -- in the scope of the body that opens it: a bound may name the function's
+  -- type parameters and the types opened with it
+  typeVarContext v bounds :=
+    let p : TyParam := { name := v, bounds }
+    -- in its own place: the scope's order numbers its level variables
+    let scope := if P.scope.any (·.name == v)
+      then P.scope.map fun q => if q.name == v then p else q
+      else P.scope ++ [p]
+    scopeContextOf { P with scope } [p]
   conv L _ A B := accepted (convertible P L A B) = true
   same L a b := accepted (sameIn P L a b) = true
   convTy L _ T U := convTyIn P L T U
@@ -6269,9 +6340,13 @@ def oracle (P : Program) : Oracle KTm KTy where
     | .ty _ => accepted (convertible P L e.2 A)
     | _ => false).map fun e => .var e.1
 
-/-- `FnChecks` for a function of the program, decided. -/
-def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit :=
+/-- `FnChecks` for a function of the program, decided. The types that the
+body opens are in scope in all of it, so each has a name of its own
+(`core.any.open`): two of one name would share their bounds. -/
+def checkFn (P : Program) (sig : FnSig KTm KTy) (body : Stmt KTm KTy) : Chk Unit := do
   let P := { P with scope := sig.typeParams ++ body.openedScope (logic P) }
+  unless (P.scope.map (·.name)).Nodup do
+    throw (err "core.any.open" "two types that a body opens have one name").here
   CoreSpec.checkFn (logic P) (decls P) (oracle P) sig body
 
 /-- The erased functions with bodies call each other with no cycle
@@ -6498,20 +6573,30 @@ def goalBelow (vars : List String) (goal head : List Ty) : Bool :=
     sizedBelow vars true [X] [H] || (sizedBelow vars false [X] [H] && sizedBelow vars true goal head)
   | _, _ => false
 
-partial def namesAssoc : Ty → Bool
-  | .assoc .. => true
-  | .ptr T | .static T | .slice T | .array T _ => namesAssoc T
-  | .tuple Ts .. | .named _ Ts _ _ => Ts.any namesAssoc
-  | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).any namesAssoc
-  | _ => false
-
-/-- The goals (receiver first) of the projections a type names, outermost. -/
+/-- The goals (receiver first) of the projections a type names, outermost,
+wherever in it they stand. One whose receiver a trait value type hides, such
+as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
+known for it. -/
 partial def assocGoals : Ty → List (List Ty)
-  | .assoc _ _ Ts _ _ => [Ts]
+  | .assoc _ _ Ts _ _ => if Ts.head?.any hidden then Ts.tail.flatMap assocGoals else [Ts]
   | .ptr T | .static T | .slice T | .array T _ => assocGoals T
   | .tuple Ts .. | .named _ Ts _ _ => Ts.flatMap assocGoals
   | .fnPtr _ Ts R | .externFn _ Ts R => (R :: Ts).flatMap assocGoals
-  | _ => []
+  | .any bs _ body =>
+    (bs.flatMap fun b => b.1.flatMap fun e => (e.2.1 ++ e.2.2.map Prod.snd).flatMap assocGoals) ++ assocGoals body
+  | .logical _ f => inForm f
+  | .int .. | .bool | .char | .float _ | .str | .never | .param _ | .const _ => []
+where
+  hidden : Ty → Bool
+    | .param a => (anyBinderDepth? a).isSome
+    | .assoc _ _ Ts _ _ => Ts.head?.any hidden
+    | _ => false
+  inForm : Form KTm KTy → List (List Ty)
+    | .plain => []
+    | .snap T | .model T | .self T => assocGoals T
+    | .parts fs => fs.flatMap inForm
+
+def namesAssoc (T : Ty) : Bool := !(assocGoals T).isEmpty
 
 /-- The type parameters of an implementation that only a binding fixes, `X`
 in `a: Source<Item = X>`: found in rounds, from those its type and arguments

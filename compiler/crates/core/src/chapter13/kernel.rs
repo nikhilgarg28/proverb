@@ -197,6 +197,21 @@ impl Inst {
 /// The type parameters a trait's member signatures are written over:
 /// `Self`, bounded by the trait at its own parameters, then those
 /// parameters (`Kernel.TraitDecl.lead`).
+/// A trait's interface at these arguments (`applyInterface`). One of them
+/// that proofs can't describe, as a function's model type, is put in place of
+/// its parameter: it is then nowhere in the type unless some law speaks about
+/// it, and a type that holds it is refused.
+pub(super) fn apply_interface(st: &mut Store, interface: Tm, args: Vec<Tm>) -> Tm {
+    if !(args.iter()).any(|a| super::terms::any_unrepresented(st, *a)) {
+        return apps(st, interface, args);
+    }
+    args.into_iter()
+        .fold(interface, |f, a| match st.tm_view(f) {
+            View::Lam { body, .. } => super::terms::instantiate(st, body, a),
+            _ => mk::app(st, f, a),
+        })
+}
+
 /// The type of a witness of the trait `t` (`TraitDecl.dictTy`): its
 /// interface applied to the receiver's model type, then the model types
 /// of the trait's arguments and of its associated types, then the
@@ -210,11 +225,8 @@ pub fn dict_ty(
     assocs: Vec<Tm>,
     dicts: Vec<Tm>,
 ) -> Tm {
-    apps(
-        st,
-        t.interface,
-        std::iter::once(me).chain(args).chain(assocs).chain(dicts),
-    )
+    let all = std::iter::once(me).chain(args).chain(assocs).chain(dicts);
+    apply_interface(st, t.interface, all.collect())
 }
 
 /// The supertraits whose dictionaries `t`'s interface takes, at the
@@ -5624,14 +5636,16 @@ impl<'p> Kernel<'p> {
 
     /// The logical variables a type parameter of that name with those
     /// bounds brings into `L` (`core.check.trait`): what `open` adds for
-    /// each type it binds (`core.any.kernel`).
+    /// each type it binds (`core.any.kernel`). They are read in the scope of
+    /// the body that opens it: a bound may name the function's type
+    /// parameters and the types opened with it.
     pub fn type_var_context(
         &self,
         st: &mut Store,
         v: &str,
         bounds: Vec<Bound>,
     ) -> Vec<(String, LogicalTy)> {
-        self.scoped(vec![TyParam {
+        let opened = TyParam {
             any_level: false,
             name: Name::new(v),
             r#const: false,
@@ -5641,9 +5655,16 @@ impl<'p> Kernel<'p> {
             copy: false,
             phantom: false,
             maybe_foreign: false,
-        }])
-        .find_scope_context(st)
-        .0
+        };
+        // in its own place: the scope's order numbers its level variables
+        let mut scope = self.scope.to_vec();
+        match scope.iter_mut().find(|p| p.name == opened.name) {
+            Some(p) => *p = opened.clone(),
+            None => scope.push(opened.clone()),
+        }
+        self.scoped(scope)
+            .find_scope_context(st, std::slice::from_ref(&opened))
+            .0
     }
 
     /// Whether the static `name` is a `static mut`, whose storage the program
@@ -7414,7 +7435,9 @@ impl<'p> Kernel<'p> {
 
     /// The model type of a type argument, as a term; a type whose
     /// declaration names no model, or that holds one, is seen by its
-    /// snapshot type.
+    /// snapshot type. One that has neither, as a function has, gives a term
+    /// that the kernel refuses: no type may stand in for it, since a law
+    /// about the other type would count for this one (`Kernel.modelImage`).
     pub(crate) fn model_image(&self, st: &mut Store, t: &Ty) -> Tm {
         self.model_image_within(st, &Within::TOP, t)
     }
@@ -7422,10 +7445,7 @@ impl<'p> Kernel<'p> {
     fn model_image_within(&self, st: &mut Store, at: &Within<'_>, t: &Ty) -> Tm {
         match self.model_within(st, at, t) {
             Some(m) => m,
-            None => match self.shape_within(st, at, t) {
-                Some(s) => s.as_type(st),
-                None => c(st, "Nat", &[]),
-            },
+            None => self.image_within(st, at, t),
         }
     }
 
@@ -7901,7 +7921,7 @@ impl<'p> Kernel<'p> {
         {
             return (Rc::clone(&kept.variables), kept.level_params);
         }
-        let (entries, level_params) = self.find_scope_context(st);
+        let (entries, level_params) = self.find_scope_context(st, &self.scope);
         let variables: Rc<[_]> = entries.into();
         *self.context.borrow_mut() = Some(ScopeContext {
             lineage: st.lineage(),
@@ -8065,7 +8085,13 @@ impl<'p> Kernel<'p> {
         super::levels::instantiate(st, t.interface, &us)
     }
 
-    fn find_scope_context(&self, st: &mut Store) -> (Vec<(String, LogicalTy)>, u32) {
+    /// The variables of `params`, which are all in scope. What their bounds
+    /// say is read where the whole scope is known (`scopeContextOf`).
+    fn find_scope_context(
+        &self,
+        st: &mut Store,
+        params: &[TyParam],
+    ) -> (Vec<(String, LogicalTy)>, u32) {
         let vars = self.level_vars(st);
         let levels = |st: &mut Store, x: &str| {
             let Some(i) = vars.iter().position(|v| v == x) else {
@@ -8077,11 +8103,11 @@ impl<'p> Kernel<'p> {
             })
         };
         let mut out = vec![];
-        for a in self.scope.iter().filter(|a| a.r#const) {
+        for a in params.iter().filter(|a| a.r#const) {
             out.extend(const_var_context(st, self.usize(), &a.name));
         }
         let mut dicts = vec![];
-        for a in self.scope.iter().filter(|a| !a.r#const) {
+        for a in params.iter().filter(|a| !a.r#const) {
             let us = levels(st, &a.name);
             out.extend(type_var_context(st, self.usize(), &a.name, us));
             let me = Ty::Param { name: a.name };
@@ -8169,7 +8195,7 @@ impl<'p> Kernel<'p> {
             } else {
                 t.interface
             };
-            let ty = apps(st, interface, models.into_iter().chain(supers));
+            let ty = apply_interface(st, interface, models.into_iter().chain(supers).collect());
             out.push((name, LogicalTy::Ty { r#type: ty }));
         }
         (out, 2 * vars.len() as u32)

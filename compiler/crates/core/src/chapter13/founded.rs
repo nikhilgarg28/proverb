@@ -10,7 +10,7 @@ use super::kernel::logical_names;
 use super::lookup::declared;
 use super::naming::{Row, Table};
 
-use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam};
+use crate::chapter13::{EnumDecl, Impl, Name, Program, StructDecl, Ty, TyParam, any_binder_depth};
 use crate::intern::FxSet;
 use proverb_store::terms::Store;
 
@@ -46,6 +46,7 @@ impl<'a> Measure<'a> {
 
     fn add(&mut self, terms: Terms<'a>, t: &'a Ty) {
         if let Ty::Logical { ty, .. } = t {
+            self.associated |= names_assoc(t);
             let before = self.params.len();
             let params = terms.params.iter().filter(|q| !q.r#const);
             let params = params.map(|q| q.name.as_str());
@@ -63,6 +64,7 @@ impl<'a> Measure<'a> {
         match t {
             Ty::Param { name } => self.params.push(name),
             Ty::Assoc { .. } => self.associated = true,
+            Ty::Any { .. } => self.associated |= names_assoc(t),
             Ty::Ptr { target: t }
             | Ty::Static { target: t }
             | Ty::Slice { elem: t }
@@ -130,10 +132,16 @@ impl<'a> Goal<'a> {
     }
 }
 
-/// The goals, receiver first, of the projections a type names, outermost.
+/// The goals, receiver first, of the projections a type names, outermost,
+/// wherever in it they stand. One whose receiver a trait value type hides, such
+/// as `S::Item` in `Any<|S: Src| -> ..>`, is none: no implementation is ever
+/// known for it (`Kernel.assocGoals`).
 fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
     match t {
-        Ty::Assoc { args, .. } => out.push(args),
+        Ty::Assoc { args, .. } => match &**args {
+            [r, rest @ ..] if hidden(r) => rest.iter().for_each(|t| assoc_goals(t, out)),
+            _ => out.push(args),
+        },
         Ty::Ptr { target: t }
         | Ty::Static { target: t }
         | Ty::Slice { elem: t }
@@ -145,7 +153,31 @@ fn assoc_goals<'t>(t: &'t Ty, out: &mut Vec<&'t [Ty]>) {
             assoc_goals(ret, out);
             params.iter().for_each(|t| assoc_goals(t, out))
         }
-        _ => {}
+        Ty::Any { binders, body, .. } => {
+            let bounds = binders.iter().flat_map(|b| &b.0);
+            bounds
+                .flat_map(|e| e.types())
+                .for_each(|t| assoc_goals(t, out));
+            assoc_goals(body, out);
+        }
+        Ty::Logical { form, .. } => form.each(&mut |t| assoc_goals(t, out)),
+        Ty::Int { .. }
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Float { .. }
+        | Ty::Str
+        | Ty::Never
+        | Ty::Param { .. }
+        | Ty::Const { .. } => {}
+    }
+}
+
+/// The type is one that a trait value type hides, or an associated type of one.
+fn hidden(t: &Ty) -> bool {
+    match t {
+        Ty::Param { name } => any_binder_depth(name).is_some(),
+        Ty::Assoc { args, .. } => args.first().is_some_and(hidden),
+        _ => false,
     }
 }
 

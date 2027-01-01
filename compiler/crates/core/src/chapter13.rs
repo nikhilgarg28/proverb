@@ -448,6 +448,15 @@ impl Form {
         }
     }
 
+    /// Calls `f` with each type in it.
+    pub fn each<'t>(&'t self, f: &mut dyn FnMut(&'t Ty)) {
+        match self {
+            Form::Plain => {}
+            Form::Snap { ty } | Form::Model { ty } | Form::Itself { ty } => f(ty),
+            Form::Parts { forms } => forms.iter().for_each(|g| g.each(f)),
+        }
+    }
+
     /// Whether `p` holds of some type in it.
     pub fn any(&self, p: &mut dyn FnMut(&Ty) -> bool) -> bool {
         match self {
@@ -3062,6 +3071,7 @@ pub mod form;
 pub mod founded;
 mod functions;
 pub use functions::Functions;
+mod idle;
 pub mod ids;
 pub mod kernel;
 pub mod layout;

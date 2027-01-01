@@ -5,6 +5,21 @@ only the current rules; the history lives here.
 
 ## 2026-12-31
 
+### A type whose model isn't known no longer passes for `Nat`
+
+- The core took `Nat` for a model type it didn't have: of an associated type of an associated type, of a tuple that holds a
+  function, of a type nested more than 64 deep, and in the bounds of an opened trait value's types, which it read without the
+  function's type parameters in scope. A core program written by hand could so use a law about one type for all numbers and
+  prove `0 === 1`. No such program is known in Proverb source.
+- `core.any.open` says where those bounds are read, and that a body's opened types have different names. `core.check.trait`
+  says that nothing stands in for a model type that the core doesn't have.
+
+### No associated type in an implementation's head, wherever it stands
+
+- The type checker already refused `impl Named for Any<|S: Flag| -> (Ptr<S>, <u8 as Tr>::Out)>`. The core missed an associated type inside a trait value type
+  or inside a type of the logic such as `Snap<..>`. With a second implementation for the type written out, one type had two implementations, and a core
+  program written by hand proved `1 === 2`. An associated type of the type that the trait value hides, `S::Out`, may still stand there.
+
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)
 
 - The core's interface of a trait may take the model function of each type that its laws name, and the trait's const parameters
