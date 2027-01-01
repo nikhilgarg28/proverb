@@ -118,6 +118,37 @@ fn try_blocks() {
     );
 }
 
+/// The inputs of an `asm` block stay on its line where they fit, and the
+/// block breaks as any other.
+#[test]
+fn asm_blocks() {
+    golden(
+        "fn f(a:u64,b:u64)->u64{asm aarch64{};asm x86_64[rax=a,rcx = b+1,]{mul(rcx);let mut spill:u64;rdx.get()}}",
+        r"fn f(a: u64, b: u64) -> u64 {
+    asm aarch64 {};
+    asm x86_64 [rax = a, rcx = b + 1] {
+        mul(rcx);
+        let mut spill: u64;
+        rdx.get()
+    }
+}
+",
+    );
+    golden(
+        "fn f(){asm x86_64[rax=first_operand_of_the_product,rcx=second_operand_of_the_product,rdx=carry_from_before]{nop();}}",
+        r"fn f() {
+    asm x86_64 [
+        rax = first_operand_of_the_product,
+        rcx = second_operand_of_the_product,
+        rdx = carry_from_before,
+    ] {
+        nop();
+    }
+}
+",
+    );
+}
+
 /// The formatter does not touch a file that still has a `rewrite`, whose
 /// proof came after `by` or `using`, and says so first (RFC 0120).
 #[test]
@@ -311,11 +342,12 @@ fn signature_reserves_the_return_type() {
 #[test]
 fn capture_headers_and_parenthesized_array_pipe_expressions() {
     golden(
-        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;let c=[& x,& mut y,mut z,&Alive<k>]| q | q;}",
+        "fn test(){let a=[x] | y | z;let b=([x]) | y | z;let c=[& x,& mut y,mut z,&Alive<k>]| q | q;let d=[x] <t,u :Id> | | x;}",
         "fn test() {
     let a = [x] |y| z;
     let b = ([x]) | y | z;
     let c = [&x, &mut y, mut z, &Alive<k>] |q| q;
+    let d = [x]<t, u: Id> || x;
 }
 ",
     );
@@ -333,6 +365,19 @@ fn f(t:fn(u32)->u32   needs( &Abort ),u:u32)->(fn()  gives(Heap)) needs(&Abort){
 fn f(t: fn(u32) -> u32 needs(&Abort), u: u32) -> (fn() gives(Heap)) needs(&Abort) {
     t(u) # (_);
     g
+}
+",
+    );
+}
+
+#[test]
+fn a_prefix_star_stands_close() {
+    golden(
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) { * n = * n * * * b; g(& * n, &mut * n, (* b).x); h([& * n] |x| x); }",
+        "fn f(n: &mut u32, b: &Box<u32, Malloc>) {
+    *n = *n * **b;
+    g(&*n, &mut *n, (*b).x);
+    h([&*n] |x| x);
 }
 ",
     );

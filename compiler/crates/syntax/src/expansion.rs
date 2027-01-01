@@ -53,10 +53,13 @@ impl Tokens {
         self.tokens.is_empty()
     }
 
-    /// Whether one of the tokens is the identifier `name`.
+    /// Whether one of the tokens is the identifier `name`, and not that of a
+    /// field or a method.
     pub fn mentions(&self, name: &str) -> bool {
-        (self.tokens.iter()).any(|t| {
-            t.kind == Kind::Ident && self.spellings[t.start as usize..t.end as usize] == *name
+        (self.tokens.iter().enumerate()).any(|(i, t)| {
+            t.kind == Kind::Ident
+                && self.spellings[t.start as usize..t.end as usize] == *name
+                && (i == 0 || self.tokens[i - 1].kind != Kind::Dot)
         })
     }
 
@@ -699,7 +702,7 @@ pub fn closure_parameter(
     };
     let shared = Tokens::invented(format!("$Shared{pos}"), ty, text);
     let excl = Tokens::invented(format!("$Excl{pos}"), ty, text);
-    let places = crate::quote!("&" [shared] ", &mut" [excl]);
+    let places = crate::quote!([shared] "," [excl]);
     let generic = format!("$Closure{pos}");
     let generic = Tokens::invented(generic, ty, text);
     // The parameter takes any closure, one that has to stay on its thread

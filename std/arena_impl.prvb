@@ -2417,8 +2417,8 @@ fn free_pages<c: HeapStake, B: ?Discard + ?Send + Allocator>(
                     rest,
                     popped(root, c, l, last, fewer, x, is, popped_is, mine),
                 );
-            free_page(page, x, from, _, one, &mut pages, named);
-            free_pages(left, root, from, _, _, others, &mut pages, named)
+            free_page(page, x, from, _, one, pages, named);
+            free_pages(left, root, from, _, _, others, pages, named)
         },
         None => {
             let same = no_later(root, c, l, is, _);
@@ -3143,12 +3143,12 @@ impl Body {
         let len = next_len(self.end, size);
         let al = next_align(align, power);
         if let Some((_a, _n, raw, h)) = pages.alloc(len, al) {
-            return self.onto(raw, len, al, &mut pages, named);
+            return self.onto(raw, len, al, pages, named);
         }
         // There may still be room for this one loan.
         if size < len {
             if let Some((_a, _n, raw, h)) = pages.alloc(size, al) {
-                return self.onto(raw, size, al, &mut pages, named);
+                return self.onto(raw, size, al, pages, named);
             }
         }
         (false, self)
@@ -3204,8 +3204,7 @@ impl Body {
         let was: @(whole(g.rest, g.l) === both(bytes_of(root), before)) = _;
         let old_top: Snap<Option<Page>> = snap!(top);
         let old_left: List<Snap<Page>> = Parts::elems(snap!(left));
-        let (ok_list, gone, left) =
-            shelve(top, left, from, first_by, rest_by, kept, &mut pages, named);
+        let (ok_list, gone, left) = shelve(top, left, from, first_by, rest_by, kept, pages, named);
         let rest_by: @(sourced(Parts::elems(snap!(left)), from)) = _;
         let kept: @(Parts::is_from(snap!(left), from)) = _;
         if !ok_list {
@@ -3438,7 +3437,7 @@ impl Body {
         let same: @(m === l) = _;
         let apart = same_pages(whole(g.rest, g.l), keep, l, m, apart, same);
         let listed = sourced_same(l, m, from, rest_by, same);
-        let (list, claim) = free_pages(list, keep, from, apart, listed, every, &mut pages, named);
+        let (list, claim) = free_pages(list, keep, from, apart, listed, every, pages, named);
         let last: List<Snap<Page>> = Vec::elems(snap!(list));
         let none_left: @(last === List::Nil) = _;
         let left = list.into_parts(from, named);
@@ -3508,7 +3507,7 @@ impl Body {
         let origin: @(self.says.root.from === same_from) = _;
         let made_with: Home = self.says.root;
         let begins: @(made_with.page === x) = _;
-        let bare = self.clear(&mut pages, named);
+        let bare = self.clear(pages, named);
         let still = bare.says_is();
         let onward: @(bare.from === same_from) = _;
         let same_home: @(bare.says.root === made_with) = _;
@@ -3582,7 +3581,7 @@ impl Body {
                         gone,
                     );
                 let (one, claim) = part_with(every, bytes_of(y), c, parts);
-                free_page(page, y, from, _, one, &mut pages, named);
+                free_page(page, y, from, _, one, pages, named);
                 claim
             },
         }
@@ -4036,7 +4035,7 @@ impl Body {
                 return (next, Some(Lease { a, n, raw, h }));
             }
         }
-        let (ok, next) = self.turn(size, align, &mut pages, named);
+        let (ok, next) = self.turn(size, align, pages, named);
         let first: @(next.says.root === root) = _;
         let kept: @(next.loans === own) = _;
         let ledger: @(next.loans === loans) = logical::trans(kept, logical::sym(mine));
@@ -4461,7 +4460,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Arena<k, B> {
         needs(&B::Needs, &mut B::NeedsMut, none: @(snap!(self).live() === 0))
         gives(@(Self::live(snap!(final!(self))) === 0))
     {
-        self = self.cleared(none);
+        *self = self.cleared(none);
     }
 
     fn cleared(self, none: @(snap!(self).live() === 0)) -> (next: Self)
@@ -4795,7 +4794,7 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
         let al: Nat = as_nat(align);
         let sizes: @(s === size && al === align) = _;
         let (next, r) = self.alloc_from(size, align, s, al, loans);
-        self = next;
+        *self = next;
         match r {
             Some(Lease { a, n, raw, h }) => Some((a, n, raw, _)),
             None => None,
@@ -4810,6 +4809,6 @@ impl<k: ArenaKey, B: ?Discard + ?Send + Allocator> Allocator for Arena<k, B> {
         )
     {
         let mine: @(Self::id() === Issuer::Ledger(k.loans)) = Self::id_is();
-        self = self.settle_from(raw);
+        *self = self.settle_from(raw);
     }
 }

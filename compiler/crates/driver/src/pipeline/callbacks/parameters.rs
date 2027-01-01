@@ -1,10 +1,12 @@
 //! Closure-typed parameters: whether a function only calls its closure or
 //! passes it on, and the interface that its parameter then declares.
-use super::{Edit, K, Node, Round, Tokens, item_path};
+use super::{Edit, K, Node, Round, Tokens, item_path, quote};
+use proverb_resolve::names::{BUILTIN, PLANNED, Standing};
 use proverb_resolve::{Def, FileId, Resolved};
 use proverb_syntax::{Tree, expansion::closure_parameter};
 use proverb_types::{
-    Body, BodyCall, FnSig, Selected, closure_inputs, implied_places, takes_closure,
+    Body, BodyCall, FnSig, Selected, closure_inputs, closure_interface, implied_places,
+    takes_closure,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -68,13 +70,10 @@ pub(super) fn fits(checked: &Selected, call: &BodyCall, pos: usize, literal: Nod
     let callee = &sigs.fns[call.function.0 as usize];
     let formal = callee.params[pos].ty;
     let bound = callee.bounds.iter().find(|b| b.receiver == formal);
-    let methods = bound.and_then(|b| Some(&sigs.traits.get(&b.interface)?.methods));
-    methods.is_some_and(|methods| match methods.as_slice() {
-        [method] => {
-            let method = &sigs.fns[method.0 as usize];
-            closure_inputs(sigs, callee, pos, method).len() == arity(literal)
-        }
-        _ => false,
+    let interface = bound.and_then(|b| closure_interface(sigs, b.interface));
+    interface.is_some_and(|interface| {
+        let method = &sigs.fns[interface.method.0 as usize];
+        closure_inputs(sigs, callee, pos, method).len() == arity(literal)
     })
 }
 
@@ -94,7 +93,15 @@ pub(super) fn paths(
     let file = r.world.file(from);
     let uses = &r.files[from.0 as usize].uses;
     for u in uses.within(root.index()..root.end_index()) {
-        let Def::Item(id) = u.def else { continue };
+        let spelled = match u.def {
+            Def::Item(id) => item_path(r, site, id),
+            // a type or a trait of std that has no declaration there
+            Def::Builtin(_) | Def::Planned(_) => match ruled(u.def) {
+                Some(path) => Some(path),
+                None => continue,
+            },
+            _ => continue,
+        };
         let name = file.parsed.tree.node(u.at);
         if file.text.as_str()[..name.span().start as usize]
             .trim_end()
@@ -102,9 +109,21 @@ pub(super) fn paths(
         {
             continue;
         }
-        names.insert(u.at, item_path(r, site, id)?);
+        names.insert(u.at, spelled?);
     }
     Some(names)
+}
+
+/// The path of a type or trait of `std` that is there by rule, unless every
+/// module has its name.
+fn ruled(def: Def) -> Option<Tokens> {
+    let (name, module, standing) = match def {
+        Def::Builtin(i) => BUILTIN[i as usize],
+        Def::Planned(i) => PLANNED[i as usize],
+        _ => return None,
+    };
+    let named = module != "prim" && !matches!(standing, Standing::Function);
+    named.then(|| quote!("std::" [Tokens::ident(module)] "::" [Tokens::ident(name)]))
 }
 
 pub(super) fn declared(r: &Resolved, f: &FnSig, pos: usize) -> bool {

@@ -10,8 +10,5 @@
     "app/rust/Cargo.toml": "[package]\nname = \"helpers\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
     "app/rust/src/lib.rs": "pub fn call<F: Fn() -> u32>(f: F) -> u32 { f() + f() }\n",
     "app/src/main.prvb": "use rust::helpers::call;\nuse std::perm::{Abort, Globals, Heap};\nuse std::thread::{Deadlock, Spawn};\n\nfn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {\n    let n = 4u32;\n    if call([&n] || *n) == 8 { 0 } else { 1 }\n}\n"
-  },
-  "unparsed": {
-    "app/src/main.prvb": "RFC 0227 and 0229 write `&'a T` as a type, and `*r` before the value"
   }
 }
