@@ -23013,7 +23013,7 @@ impl<'a> Body<'a> {
         {
             return None;
         }
-        Some((place.clone(), name.clone(), args.clone()))
+        Some((place.clone(), *name, args.clone()))
     }
 
     /// `if` with `let` links: the links on their own paths, each failure
