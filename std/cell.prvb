@@ -70,7 +70,9 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     // The content, for whoever has the claim to themselves.
     pub fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i));
+}
 
+impl<T: ?Discard> PrimitiveCell<T> {
     // The value of a lock, for `Mutex::get_mut`. Whoever has the claim to a
     // lock's word with `&mut` knows that nobody holds the lock, since everyone
     // who does keeps the claim borrowed.

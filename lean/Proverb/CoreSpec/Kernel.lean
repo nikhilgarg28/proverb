@@ -5547,15 +5547,6 @@ def isLentOnly (P : Program) (T : Ty) : Bool :=
   -- without either there is no such type
   (P.structs.any (·.merged) || P.traits.any (!·.lentAssocs.isEmpty)) && lentOnlyN P (normTy P T)
 
-/-- `Decls.misgiven`. -/
-def isMisgiven (P : Program) (T : Ty) : Bool :=
-  match normTy P T with
-  | .named nm Ts _ _ =>
-    let params := ((P.structs.find? (·.name == nm)).map (·.typeParams)).orElse fun _ =>
-      (P.enums.find? (·.name == nm)).map (·.typeParams)
-    ((params.getD []).zip Ts).any fun (q, T) => q.phantom && !isPhantom P T
-  | _ => false
-
 /-- How many nodes an associated type in the table may have, how many of
 them a declaration may reach, and how many are looked up one from the other.
 A declaration that names itself with arguments that grow would go on without
@@ -6270,7 +6261,6 @@ def decls (P : Program) : Decls KTm KTy where
   merged := mergedOf P
   sides := sidesOf P
   lentOnly T := isLentOnly P T = true
-  misgiven T := isMisgiven P T = true
   classes q T := hasClasses P q T = true
   exact L T := hasExact P L T = true
   norm := normTy P
@@ -6387,7 +6377,6 @@ def oracle (P : Program) : Oracle KTm KTy where
   phantom := isPhantom P
   unsized := isUnsized P
   lentOnly := isLentOnly P
-  misgiven := isMisgiven P
   classes := hasClasses P
   exact := hasExact P
   norm := normTy P

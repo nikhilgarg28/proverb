@@ -3643,11 +3643,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     "a type that is only lent has no values"
                 );
                 need!(
-                    !k.misgiven(self.st, ty),
-                    Rule::TypesClassPhantom,
-                    "a type argument bounded Phantom has a runtime representation"
-                );
-                need!(
                     fs.iter()
                         .filter(|e| !e.1.is_logical())
                         .map(|e| &e.0)
@@ -3750,11 +3745,6 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     *ty != Ty::Bool,
                     Rule::SyntaxStatements,
                     "a bool is a constant"
-                );
-                need!(
-                    !k.misgiven(self.st, ty),
-                    Rule::TypesClassPhantom,
-                    "a type argument bounded Phantom has a runtime representation"
                 );
                 let Some(us) = self.payload_of(ty, v) else {
                     fail!(Rule::SyntaxStatements, "no variant {v}")
