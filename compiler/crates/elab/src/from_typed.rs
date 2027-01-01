@@ -22985,6 +22985,37 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// A failing if-let or let-else pattern is a wildcard arm. Test the
+    /// owned enum in place and commit only the successful arm, as for
+    /// an explicit match with a wildcard (ops.match.if-let).
+    fn conditional_commit(
+        &mut self,
+        place: &c::Place,
+        pat: &t::Pat,
+    ) -> Option<(c::Place, c::Name, c::List<c::Ty>)> {
+        let c::Place::Loc { x } = place else {
+            return None;
+        };
+        // A temporary has no source place to preserve on failure. Keep
+        // its ordinary by-value case, including dependent payload proofs.
+        if is_temp(x) {
+            return None;
+        }
+        let ty = self.owned.get(x)?.clone();
+        let c::Ty::Named { name, args, .. } = &ty else {
+            return None;
+        };
+        declared(&self.tys.env.adts.1, name)?;
+        if self.copy(&ty)
+            || self.kept_whole(place, &ty)
+            || pat_locals(pat).is_empty()
+            || (self.retains_payload(&ty) && !self.pattern_moves(pat))
+        {
+            return None;
+        }
+        Some((place.clone(), name.clone(), args.clone()))
+    }
+
     /// `if` with `let` links: the links on their own paths, each failure
     /// jumping to one join point that runs the `else`, and the join point
     /// after both branches.
@@ -23113,9 +23144,15 @@ impl<'a> Body<'a> {
                     return Ok(());
                 }
                 self.matched_types(&place, [pat])?;
+                let commit = if by_value && matches!(ce, ChainEnd::If { .. }) {
+                    self.conditional_commit(&place, pat)
+                } else {
+                    None
+                };
+                let by_value = by_value && commit.is_none();
                 let arms = [
                     ArmRef {
-                        commit: None,
+                        commit,
                         node: pat.node,
                         pat: Some(pat),
                         guard: None,
@@ -23346,8 +23383,14 @@ impl<'a> Body<'a> {
         let depth = self.seg.flow.scope.len();
         let jk = self.fresh("j");
         let matched = self.matched_value(pat, 0, &place);
+        let commit = if by_value && els.is_some() {
+            self.conditional_commit(&place, pat)
+        } else {
+            None
+        };
+        let by_value = by_value && commit.is_none();
         let mut arms = vec![ArmRef {
-            commit: None,
+            commit,
             node: pat.node,
             pat: Some(pat),
             guard: None,

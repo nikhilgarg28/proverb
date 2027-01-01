@@ -154,3 +154,62 @@ fn f(e: E) -> E {{
         );
     }
 }
+
+#[test]
+fn conditional_failure_keeps_the_unmatched_enum() {
+    for (declaration, pattern, use_payload, finish) in [
+        (
+            "#[derive(!Discard)] enum E { A(u32), B }",
+            "E::A(n)",
+            "n",
+            "match m { E::A(n) => n, E::B => 0 }",
+        ),
+        (
+            "#[derive(!Discard)] enum E { A(Ticket), B(u32) }",
+            "E::A(t)",
+            "{ eat(t); 1 }",
+            "match m { E::A(t) => { eat(t); 1 }, E::B(n) => n }",
+        ),
+    ] {
+        for (fallback, expected) in [("end(m)", None), ("0", Some("P0311"))] {
+            let prefix = format!(
+                "{declaration}
+fn end(m: E) -> u32 {{ {finish} }}"
+            );
+            for body in [
+                format!("match m {{ {pattern} => {use_payload}, _ => {fallback} }}"),
+                format!("if let {pattern} = m {{ {use_payload} }} else {{ {fallback} }}"),
+                format!("let {pattern} = m else {{ return {fallback}; }}; {use_payload}"),
+            ] {
+                check(
+                    &format!("{prefix}\nfn f(m: E) -> u32 {{ {body} }}"),
+                    expected,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn conditional_failure_keeps_drop_payloads() {
+    for body in [
+        "if let E::A(t) = m { t.n } else { g(m) }",
+        "let E::A(t) = m else { return g(m); }; t.n",
+    ] {
+        check(
+            &format!(
+                "struct R {{ n: u32 }}
+impl Drop for R {{
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}}
+}}
+enum E {{ A(R), B(R), C }}
+fn g(m: E) -> u32 {{ 0 }}
+fn f(m: E) -> u32 {{ {body} }}"
+            ),
+            None,
+        );
+    }
+}
