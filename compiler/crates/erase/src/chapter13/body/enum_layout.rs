@@ -417,8 +417,14 @@ impl Code<'_, '_, '_> {
             c.place(h, end, |c, f, at| c.put(Var(f), Var(at)));
             let number = c.new(sub(add(Var(first), Var(v)), Var(from)));
             let sign = op(Op::Shr, Var(number), Num(63));
-            c.put(add(Var(h), Num(NUMBER as u64)), Var(number));
-            c.put(add(Var(h), Num(NUMBER as u64 + 1)), sub(Num(0), sign));
+            let sign = c.new(sub(Num(0), sign));
+            let halves = match c.fx.big_endian() {
+                true => [sign, number],
+                false => [number, sign],
+            };
+            for (i, x) in halves.into_iter().enumerate() {
+                c.put(add(Var(h), Num((NUMBER + i) as u64)), Var(x));
+            }
             let stored = c.new(Var(bytes));
             c.when(eq(Var(v), Var(only)), |c| c.set(stored, Num(0)));
             c.put(add(Var(h), Num(NUMBER_BYTES as u64)), Var(stored));

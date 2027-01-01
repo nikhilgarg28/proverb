@@ -1,6 +1,9 @@
 use crate::Result;
 use proverb_erase::{Operand, Program, Spare, Static, Type, TypeId};
-use proverb_target::layout::{self as rule, Rule};
+use proverb_target::{
+    Endian,
+    layout::{self as rule, Rule},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -18,8 +21,10 @@ pub struct Layout {
 /// A number in an enum that says which variant it is (`layout.enum`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tag {
-    /// Its offset.
+    /// The offset of its lowest bytes, as many as `read` says.
     pub at: u32,
+    /// The offset of the other 8 bytes of a number of 16.
+    high: u32,
     /// How many bytes it has: 1, 2, 4, 8 or 16. None where at most one variant
     /// can be there.
     pub bytes: u32,
@@ -31,13 +36,18 @@ pub struct Tag {
 }
 
 impl Tag {
-    /// How many bytes of the number are enough to tell the variants apart. Each
+    /// How many of its lowest bytes are enough to tell the variants apart. Each
     /// number of 16 bytes is near to 0 as a signed one.
     pub fn read(&self) -> u32 {
         self.bytes.min(8)
     }
 
-    /// The first bytes, as many as `read` says, of the number of a variant.
+    /// Where the other bytes are.
+    pub fn high(&self) -> Option<u32> {
+        (self.bytes == 16).then_some(self.high)
+    }
+
+    /// The lowest bytes, as many as `read` says, of the number of a variant.
     pub fn value(&self, variant: usize) -> Option<u64> {
         self.values[variant].map(|n| n as u64)
     }
@@ -46,8 +56,9 @@ impl Tag {
     /// offset in the enum and its size.
     pub fn writes(&self, variant: usize) -> impl Iterator<Item = (u32, u32, u64)> + use<> {
         let (at, bytes, number) = (self.at, self.bytes, self.values[variant]);
+        let other = self.high;
         let parts = number.into_iter().flat_map(move |n| {
-            let high = (bytes == 16).then_some((at + 8, 8, (n >> 64) as u64));
+            let high = (bytes == 16).then_some((other, 8, (n >> 64) as u64));
             [Some((at, bytes.min(8), n as u64)), high]
         });
         parts.flatten().filter(|(_, bytes, _)| *bytes > 0)
@@ -269,8 +280,8 @@ fn scalars(
             // holds them: null is an address too.
             if let Some(tag) = tag.as_ref().filter(|tag| tag.held.is_none()) {
                 part(at + tag.at, tag.read(), false);
-                if tag.bytes > 8 {
-                    part(at + tag.at + 8, 8, false);
+                if let Some(high) = tag.high() {
+                    part(at + high, 8, false);
                 }
             }
             for (v, offsets) in p.enums[e].variants.iter().zip(variants) {
@@ -453,7 +464,12 @@ fn over(bytes: bool, l: rule::Layout) -> Result<rule::Layout> {
 }
 
 /// The number of an enum with these variants.
-fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant]) -> Tag {
+fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant], order: Endian) -> Tag {
+    // in a number of 16 bytes
+    let halves = |at, bytes| match (bytes, order) {
+        (16, Endian::Big) => (at + 8, at),
+        _ => (at, at + 8),
+    };
     let values = |number: &dyn Fn(usize) -> Option<u128>| {
         let all = variants.iter().enumerate();
         // no value is of a variant with a field that has none
@@ -462,12 +478,14 @@ fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant]) -> Tag {
     match tag {
         rule::Tag::None { held } => Tag {
             at: 0,
+            high: 8,
             bytes: 0,
             held,
             values: values(&|_| None),
         },
         rule::Tag::Stored { bytes } => Tag {
-            at: 0,
+            at: halves(0, bytes).0,
+            high: halves(0, bytes).1,
             bytes,
             held: None,
             values: values(&|v| Some(v as u128)),
@@ -480,7 +498,8 @@ fn tag(tag: rule::Tag, variants: &[proverb_erase::Variant]) -> Tag {
             first,
         } => Tag {
             // inside a variant whose size is checked
-            at: at as u32,
+            at: halves(at as u32, bytes).0,
+            high: halves(at as u32, bytes).1,
             bytes,
             held: Some(held),
             values: values(&|v| {
@@ -585,6 +604,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                     variants: variants.iter().map(at).collect(),
                     tag: Some(Tag {
                         at: 0,
+                        high: 8,
                         bytes: bits / 8,
                         held: None,
                         values: (0..variants.len())
@@ -600,7 +620,7 @@ pub(crate) fn layout_for(t: TypeId, p: &Program, out: &mut impl LayoutCache) -> 
                     all.push(fields.into_iter().chain(never).collect::<Vec<_>>());
                 }
                 let made = rule.r#enum(&all);
-                let tag = tag(made.tag, &d.variants);
+                let tag = tag(made.tag, &d.variants, p.target.unwrap_or_default().endian);
                 let mut at = vec![];
                 for (v, offsets) in d.variants.iter().zip(made.fields) {
                     let offsets = offsets.into_iter().take(v.fields.len());

@@ -267,7 +267,7 @@ fn numbered(
     };
     let number = |bytes: u32| {
         let n = (tag.at, tag.read(), format!("uint{}_t pv_n", 8 * tag.read()));
-        let high = (bytes == 16).then(|| (tag.at + 8, 8, "uint64_t pv_high".into()));
+        let high = (tag.high().filter(|_| bytes == 16)).map(|at| (at, 8, "uint64_t pv_high".into()));
         std::iter::once(n).chain(high)
     };
     if tag.bytes > 0 {

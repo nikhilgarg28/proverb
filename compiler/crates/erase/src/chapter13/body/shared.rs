@@ -3111,7 +3111,7 @@ impl Fx<'_, '_> {
         let word = |i: usize| {
             Operand::Read(Place::local(table).element(Index::Literal(i as u64)))
         };
-        // its first 8 bytes are the lowest of the number (`mach.value.int`)
+        let big = self.big_endian();
         let pair = RTy::array(u64t, 2);
         let n = self.temp(pair);
         let zero = Value::Array(vec![u64_const(0), u64_const(0)]);
@@ -3120,13 +3120,18 @@ impl Fx<'_, '_> {
         let to = self.byte_address(to);
         let from = self.offset(l, at.clone(), RTy::int(8, false));
         let from = Operand::Read(Place::local(from));
+        let to = match big {
+            true => self.last_bytes(to, bytes.clone()),
+            false => to,
+        };
         self.emit(Stmt::CopyBytes(to, from, bytes.clone()));
         let prim = |fx: &mut Self, op, mode, a, b, rt| {
             let t = fx.temp(rt);
             let id = fx.emit(Stmt::Assign(Place::local(t), Value::Prim(op, mode, a, b)));
             (Operand::Read(Place::local(t)), id)
         };
-        let n = Operand::Read(Place::local(n).element(Index::Literal(0)));
+        // the lowest 8 bytes of the 16
+        let n = Operand::Read(Place::local(n).element(Index::Literal(big.into())));
         let wraps = Overflow::Wrapping;
         let (n, _) = prim(self, Op::Sub, wraps, n, word(r::FIRST), u64t);
         let (n, _) = prim(self, Op::BitAnd, Overflow::Checked, n, word(r::MASK), u64t);
@@ -3142,6 +3147,22 @@ impl Fx<'_, '_> {
             Stmt::Assign(Place::local(v), Value::Use(word(r::HELD))),
         );
         v
+    }
+
+    pub(super) fn big_endian(&self) -> bool {
+        self.cx.target.endian == proverb_target::Endian::Big
+    }
+
+    /// Where the last `bytes` bytes of 16 at this address start.
+    fn last_bytes(&mut self, address: Operand, bytes: Operand) -> Operand {
+        let skipped = self.temp(self.cx.usize_rty());
+        let sixteen = self.cx.usize_const(16);
+        let v = Value::Prim(Op::Sub, Overflow::Wrapping, sixteen, bytes);
+        self.emit(Stmt::Assign(Place::local(skipped), v));
+        let to = self.temp(byte_ptr());
+        let v = Value::Offset(address, Operand::Read(Place::local(skipped)));
+        self.emit(Stmt::Assign(Place::local(to), v));
+        Operand::Read(Place::local(to))
     }
 
     /// Say that the dynamic enum whose address is in `l` is variant `v`, whose
@@ -3174,6 +3195,10 @@ impl Fx<'_, '_> {
                     self.emit(Stmt::Assign(Place::local(t), v));
                     bytes = Operand::Read(Place::local(t));
                 }
+                let from = match self.big_endian() {
+                    true => self.last_bytes(from, bytes.clone()),
+                    false => from,
+                };
                 let to = Operand::Read(Place::local(to));
                 self.emit(Stmt::CopyBytes(to, from, bytes));
             }
