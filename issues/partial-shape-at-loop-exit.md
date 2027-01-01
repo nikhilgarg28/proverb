@@ -1,7 +1,8 @@
 # May a loop exit keep a common partial shape for a non-plain owner?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) on loop exits
 - **Blocks:** agreement on the shape after a single partial break
 - **Rules:** `values.open.join`, `core.check.loop`, `core.check.join`
 
@@ -43,3 +44,8 @@ Neither option changes the [decision on differing plain shapes](../design/decisi
 
 [Review](https://github.com/nikhilgarg28/proverb/pull/1147#issuecomment-8246848641)
 confirmed the rejection on main. This PR keeps that verdict.
+
+### 2027-01-01, PR #1252
+
+[Nikhil’s decision](https://github.com/nikhilgarg28/proverb/pull/1252#issuecomment-8275509740) chooses option 2. A break merges fields as an if does.
+The wording and its application to `try` await review in RFC 0237.
