@@ -833,10 +833,10 @@ fn main() -> u32 {
     let bodies: Vec<_> = c
         .lines()
         .filter(|line| {
-            line.starts_with("static inline ") && line.contains(" pv_f") && line.ends_with(") {")
+            line.starts_with("static inline ") && line.contains(" pv_fn") && line.ends_with(") {")
         })
         .filter(|line| {
-            line.split_once(" pv_f")
+            line.split_once(" pv_fn")
                 .is_some_and(|(_, s)| s.starts_with(|c: char| c.is_ascii_digit()))
         })
         .collect();

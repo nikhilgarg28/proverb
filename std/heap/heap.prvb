@@ -1245,7 +1245,8 @@ pub fn coerce_cells<T: ?Discard + ?Send, U: ?Discard + ?Send, a: Loc, n: Nat>(
         @(len(snap!(g2).slots()) === len(snap!(g).slots())),
         @(
             forall |i: Nat|
-                i < len(snap!(g2).slots()) ==> slot_same<T, U>(get(snap!(g).slots(), i), get(snap!(g2).slots(), i))
+                i < len(snap!(g2).slots())
+                    ==> slot_same<T, U>(get(snap!(g).slots(), i), get(snap!(g2).slots(), i))
         ),
     );
 
@@ -1351,7 +1352,11 @@ pub fn recast<A: ?Send + IntoBytes, B: ?Send + TryFromBytes, a: Loc, z: Nat, n: 
         @(k * layout_size<A>() === j * layout_size<B>()),
         @(layout_align<B>() <= snap!(rest).align()),
         full: @(filled_prefix(snap!(g).slots(), k)),
-        @(<[B] as TryFromBytes>::valid(<[A] as IntoBytes>::bytes(values<A>(snap!(g).slots(), k, full)))),
+        @(
+            <[B] as TryFromBytes>::valid(
+                <[A] as IntoBytes>::bytes(values<A>(snap!(g).slots(), k, full)),
+            )
+        ),
     )
     gives(
         @(q.loc() === a),
@@ -1363,7 +1368,10 @@ pub fn recast<A: ?Send + IntoBytes, B: ?Send + TryFromBytes, a: Loc, z: Nat, n: 
             )
         ),
         @(snap!(next).size() === layout_size<B>() && snap!(next).count() === m),
-        @(snap!(next).align() === snap!(rest).align() && snap!(next).block_align() === snap!(rest).block_align()),
+        @(
+            snap!(next).align() === snap!(rest).align()
+                && snap!(next).block_align() === snap!(rest).block_align()
+        ),
     );
 
 pub logic fn values_cons<T: ?Discard + ?Send>(
@@ -1395,7 +1403,10 @@ pub fn recast_cell<T: ?Send + IntoBytes, U: ?Send + TryFromBytes, a: Loc, z: Nat
         @(q.loc() === a),
         @(snap!(d).slot() === Slot::Init(y)),
         @(snap!(next).size() === layout_size<U>() && snap!(next).count() === 1),
-        @(snap!(next).align() === snap!(rest).align() && snap!(next).block_align() === snap!(rest).block_align()),
+        @(
+            snap!(next).align() === snap!(rest).align()
+                && snap!(next).block_align() === snap!(rest).block_align()
+        ),
         @(U::reads(T::bytes(x), y)),
     );
 

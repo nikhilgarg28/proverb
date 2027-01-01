@@ -84,7 +84,7 @@ int main(void) {
     uint32_t word, expected = UINT32_MAX;
     uint16_t zero = 0;
     memcpy(&expected, &zero, sizeof zero);
-    uint32_t got = pv_f0(&word, (uint16_t *)&word);
+    uint32_t got = pv_fn0_write_half(&word, (uint16_t *)&word);
     if (got != expected || word != expected) return 1;
     return direct_read(&word, (uint16_t *)&word) != expected;
 }

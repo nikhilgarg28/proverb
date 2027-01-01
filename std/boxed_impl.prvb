@@ -178,7 +178,10 @@ struct Box<T: ?Discard + ?Send, A: ?Discard + ?Send + Allocator> {
     carved: @(snap!(rest).size() === layout_size<T>() && snap!(rest).count() === 1),
     aligned: @(layout_align<T>() <= snap!(rest).align()),
     ticket: Receipt<a, n>,
-    from: @((n > 0 ==> snap!(ticket).issuer() === A::id()) && snap!(ticket).align() === snap!(rest).block_align()),
+    from: @(
+        (n > 0 ==> snap!(ticket).issuer() === A::id())
+            && snap!(ticket).align() === snap!(rest).block_align()
+    ),
 }
 
 // The fields of a `Box` without its `drop`, for code where `T` can be dropped:
