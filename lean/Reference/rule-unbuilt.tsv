@@ -63,8 +63,11 @@ life.rules	0227	The build comes in steps, and none has finished this rule.
 life.shared-model	0227	The build comes in steps, and none has finished this rule.
 life.split	0227	The build comes in steps, and none has finished this rule.
 life.types	0227	The build comes in steps, and none has finished this rule.
-logic.capture	0227	The build comes in steps, and none has finished this rule.
+logic.capture	0246	Receiver capture. RFC 0227 also remains unbuilt for this rule.
+logic.capture.written	0246	Distinguish dot receivers from ordinary arguments.
 logic.final.pending	0227	The build comes in steps, and none has finished this rule.
+logic.fn.signature	0246	Require written receivers unless Self is logical.
+logic.method.lookup	0246	Select the receiver before falling back to its model.
 logic.unfold.defaults	0229	The build comes in steps, and none has finished this rule.
 logic.version	0227	The build comes in steps, and none has finished this rule.
 mod.check	0243	
