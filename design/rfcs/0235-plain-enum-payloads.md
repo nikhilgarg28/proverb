@@ -1,6 +1,7 @@
 # RFC 0235: Copying a plain payload from a linear enum
 
-- **Status:** draft
+- **Status:** accepted
+- **Decision:** [owner decision, 2026-12-31](https://github.com/nikhilgarg28/proverb/pull/1239#issuecomment-8273149380)
 - **Issue:** issues/plain-enum-payloads.md
 - **Supersedes:** none
 

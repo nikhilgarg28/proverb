@@ -1,7 +1,8 @@
 # When does copying an enum payload consume the enum?
 
 - **Kind:** decision
-- **Status:** open
+- **Status:** closed
+- **Closed by:** [owner decision, 2026-12-31](https://github.com/nikhilgarg28/proverb/pull/1239#issuecomment-8273149380)
 - **Blocks:** the wording of `values.match.move` in RFC 0235
 - **Rules:** `values.match.move`
 
