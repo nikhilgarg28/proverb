@@ -577,7 +577,8 @@ logic-hole/denied-and.reject.prvb:6 P0312: reported
 logic-hole/denied-comparison.reject.prvb:6 P0312: reported
 logic-hole/denied-negation.reject.prvb:7 P0312: reported
 logic-hole/denied-premise.reject.prvb:6 P0312: reported
-logic-hole/equal-snapshots-converse-integer.reject.prvb:8 P0312: reported
+logic-hole/equal-integers-inside-a-struct.reject.prvb:13 P0312: reported
+logic-hole/equal-integers-under-a-function.reject.prvb:14 P0312: reported
 logic-hole/equal-snapshots-converse.reject.prvb:23 P0312: reported
 logic-hole/explicit-prove-typed-variant-6.reject.prvb:6 P0312: reported
 logic-hole/hole-does-not-instantiate.reject.prvb:9 P0312: reported
@@ -1263,8 +1264,8 @@ types-class/literal-generic-argument.reject.prvb:8 P0262: reported
 types-class/literal-pointer-field.reject.prvb:6 P0260: reported
 types-class/literal-with-drop.reject.prvb:6 P0260: reported
 types-class/not-discard-dropped.reject.prvb:7 P0311: reported
-types-class/structural-bound-float.reject.prvb:10 P0225: stopped: P0100 on line 5
-types-class/structural-written-model.reject.prvb:6 P0261: stopped: P0100 on line 5
+types-class/structural-bound-float.reject.prvb:10 P0225: reported
+types-class/structural-written-model.reject.prvb:6 P0261: stopped: P0271 on line 5
 types-class/use-handle-after-remove.reject.prvb:7 P0310: stopped: P0100 on line 4
 types-finite/direct.reject.prvb:5 P0248: reported
 types-finite/through-argument.reject.prvb:7 P0248: reported

@@ -311,9 +311,26 @@ pub fn rejection<'a>(
         && let Some((tree, text)) = file(f.file)
     {
         let error = crate::from_typed::rejected_argument(f.file);
+        // The kernel identifies the declaration, not a particular
+        // argument. A body with a single call has an unambiguous site.
+        let decl = tree.node(f.decl.0);
+        // In a template the actual argument may be a splice from
+        // elsewhere. Keep the method and the request as its two sites.
+        let quoted = std::iter::successors(decl.parent(), |n| n.parent())
+            .any(|n| n.kind() == Kind::TemplateExpr);
+        let site = decl
+            .child(Kind::Block)
+            .filter(|_| !quoted)
+            .and_then(|body| {
+                let mut calls = body
+                    .subtree()
+                    .filter(|n| matches!(n.kind(), Kind::CallExpr | Kind::MethodCall));
+                let call = calls.next()?;
+                calls.next().is_none().then_some(call)
+            });
         return Ok((
             f.file,
-            source_error(&error, tree.node(f.decl.0), tree, text),
+            source_error(&error, site.unwrap_or(decl), tree, text),
         ));
     }
     if e.rule == Rule::SyntaxDecls
