@@ -1,0 +1,9 @@
+use std::partial::{Slot, slot_image};
+use foundation::mem::reinterpret;
+
+fn empty(s: Slot<u32>, v: Snap<u32>) -> u32
+    needs(@(snap!(s) === Slot::Uninit))
+{
+    let _images = slot_image<u32>();
+    reinterpret(s, v)
+}

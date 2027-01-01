@@ -1,0 +1,179 @@
+//~ exit 42
+use foundation::mem::{
+    array_images, layout_align, layout_fits, layout_size, map_array, map_array_at,
+    reinterpret, reinterprets, view_mut_from,
+};
+use foundation::logical::{subst, sym};
+use std::partial::{Slot, slot_image};
+use std::perm::Globals;
+use std::logical::{snapshots, modified_at};
+use std::proof::Goal;
+
+logic fn full_image<T: ?Discard + ?Send>(
+    s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)),
+) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+// PR 1178 supplies the generic layout facts. Until then callers give them.
+fn finish_all<T: ?Discard + ?Send, const N: usize>(
+    s: [Slot<T>; N], v: Snap<[T; N]>,
+) -> (r: [T; N])
+    needs(
+        @(layout_size<Slot<T>>() === layout_size<T>()),
+        @(layout_align<Slot<T>>() === layout_align<T>()),
+        @(layout_fits<Slot<T>>() ==> layout_fits<T>()),
+        full: @(forall |i: Nat| i < N ==> snap!(s)[i] === Slot::Init(v[i])),
+    )
+    gives(@(snap!(r) === v))
+{
+    // The pair of proofs is one conjunction in Core.
+    let _images = slot_image<T>();
+    let filled: @(forall |x: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(x), x)) = _;
+    let each: @(forall |i: Nat| i < N ==> i < N ==> reinterprets<Slot<T>, T>(snap!(s)[i], v[i])) =
+        |i, a, _b| full_image<T>(snap!(s)[i], v[i], full(i, a), filled);
+    reinterpret(s, v)
+}
+
+fn open_all<T: ?Discard + ?Send, const N: usize>(a: [T; N]) -> (r: [Slot<T>; N])
+    needs(
+        @(layout_size<Slot<T>>() === layout_size<T>()),
+        @(layout_align<Slot<T>>() === layout_align<T>()),
+        @(layout_fits<Slot<T>>() ==> layout_fits<T>()),
+        @(layout_fits<T>() ==> layout_fits<Slot<T>>()),
+    )
+    gives(@(forall |i: Nat| i < N ==> snap!(r)[i] === Slot::Init(snap!(a)[i])))
+{
+    let v = snap!(a);
+    let wrap: Snap<T> -> Snap<Slot<T>> = |x: Snap<T>| Slot::Init(x);
+    let _images = slot_image<T>();
+    array_images<T, Slot<T>, N>(v, wrap) # (_);
+    let s: [Slot<T>; N] = reinterpret(a, map_array<T, Slot<T>, N>(v, wrap));
+    let eq: @(snap!(s) === map_array<T, Slot<T>, N>(v, wrap)) = _;
+    let full: @(forall |i: Nat| i < N ==> snap!(s)[i] === Slot::Init(v[i])) =
+        |i: Nat| |h: @(i < N)| subst(
+            sym(eq), |q: Snap<[Slot<T>; N]>| q[i] === Slot::Init(v[i]),
+            map_array_at<T, Slot<T>, N>(v, wrap, i, h),
+        );
+    s
+}
+
+fn round_trip<T: ?Discard + ?Send, const N: usize>(a: [T; N]) -> [T; N]
+    needs(
+        @(layout_size<Slot<T>>() === layout_size<T>()),
+        @(layout_align<Slot<T>>() === layout_align<T>()),
+        @(layout_fits<Slot<T>>() ==> layout_fits<T>()),
+        @(layout_fits<T>() ==> layout_fits<Slot<T>>()),
+    )
+{
+    let v = snap!(a);
+    let s = open_all<T, N>(a);
+    finish_all<T, N>(s, v)
+}
+
+fn lend<T: ?Discard + ?Send>(s: &mut Slot<T>, v: Snap<T>) -> (out: &mut T)
+    needs(
+        @(snap!(s) === Slot::Init(v)),
+        @(layout_align<Slot<T>>() === layout_align<T>()),
+    )
+    gives(@(snap!(out) === v), @(snap!(final!(s)) === Slot::Init(snap!(final!(out)))))
+{
+    let _images = slot_image<T>();
+    let w: Snap<T> -> Snap<Slot<T>> = |y: Snap<T>| Slot::Init(y);
+    let one: @(forall |y: Snap<T>| forall |z: Snap<T>| w(y) === w(z) ==> y === z) = _;
+    view_mut_from<Slot<T>, T>(&mut s, v, w) # (_, _, one, _, _)
+}
+
+// Drain one element using the snapshot after a write, as in PR 1168.
+fn exchange<T: ?Discard + ?Send>(a: &mut [T], value: T) -> (old: T)
+    needs(@(a.len() === 1))
+    gives(
+        @(final!(a).len() === 1),
+        @(snap!(old) === snap!(a[0])),
+        @(forall |j: Nat| j < 1 ==> snap!(final!(a))[j] === snap!(value)),
+    )
+{
+    let was = snapshots<T>(snap!(a));
+    let v = snap!(value);
+    let old = {
+        let p = &mut a[0];
+        let old = p;
+        p = value;
+        old
+    };
+    let _here: @(forall |j: Nat| j < 1 ==> snap!(a[j]) === v) = |j, _h| {
+        let _at = modified_at(was, 0, v, j, _, _);
+        prove!(_) by |g: Goal| g.search(names!())
+    };
+    old
+}
+
+fn single<T: ?Discard + ?Send>(x: T) -> T
+    needs(
+        @(layout_size<Slot<T>>() === layout_size<T>()),
+        @(layout_align<Slot<T>>() === layout_align<T>()),
+        @(layout_fits<Slot<T>>() ==> layout_fits<T>()),
+        @(layout_fits<T>() ==> layout_fits<Slot<T>>()),
+    )
+{
+    let a = round_trip<T, 1>([x]);
+    let v = snap!(a);
+    let mut g # (full) = open_all<T, 1>(a);
+    let hit: @(snap!(g)[0] === Slot::Init(v[0])) = full(0, _);
+    let old = exchange<Slot<T>>(&mut g[..], Slot::Uninit);
+    std::partial::forget_empty(g);
+    let ok: @(snap!(old) === Slot::Init(v[0])) = _;
+    let _images = slot_image<T>();
+    let _image = full_image<T>(snap!(old), v[0], ok, _);
+    reinterpret(old, v[0])
+}
+
+static mut DROPS: u32 = 0;
+
+struct Guard { n: u32 }
+impl Drop for Guard {
+    type Needs = Globals;
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {
+        if let Some(mut c) = DROPS.acquire() {
+            *c.get_mut() = c.get().wrapping_add(1);
+            DROPS.release(c);
+        }
+    }
+}
+
+#[derive(!Discard)]
+struct Ticket { n: u32 }
+
+fn main() -> u32 needs(Globals) {
+    let five = 5u32;
+    let mut slot = Slot::Init(five);
+    *lend<u32>(&mut slot, snap!(five)) = 42;
+    let x = slot.take();
+    let numbers = round_trip<u32, 3>([5u32, 6u32, x]);
+    let unit = ();
+    let mut z = Slot::Init(unit);
+    *lend<()>(&mut z, snap!(unit)) = ();
+    z.take();
+    let units = round_trip<(), 3>([(), (), ()]);
+    let zero = round_trip<(), 0>([(); 0]);
+    {
+        let _a = single<Guard>(Guard { n: 1 });
+        let b = single<Guard>(Guard { n: 2 });
+        let before = snap!(b);
+        let mut guard = Slot::Init(b);
+        let _n = lend<Guard>(&mut guard, before).n;
+        let _b = guard.take();
+    }
+    let y = single<Ticket>(Ticket { n: 42 });
+    let v = snap!(y);
+    let mut t = Slot::Init(y);
+    let n = lend<Ticket>(&mut t, v).n;
+    let Ticket { n: _used } = t.take();
+    let Some(c) = DROPS.acquire() else { return 0; };
+    let count = *c.get();
+    DROPS.release(c);
+    if count == 2 && numbers[2] == n && units.len() == 3 && zero.len() == 0 { n } else { 0 }
+}

@@ -1,0 +1,13 @@
+use std::partial::{Slot, slot_image};
+use foundation::mem::view_mut_from;
+
+fn reverse(x: &mut u32) -> &mut Slot<u32> {
+    let _images = slot_image<u32>();
+    let start = snap!(x);
+    let write: Snap<Slot<u32>> -> Snap<u32> = |s: Snap<Slot<u32>>| match s {
+        Slot::Init(y) => y,
+        Slot::Uninit => start,
+    };
+    let wrap: Snap<u32> -> Snap<Slot<u32>> = |v: Snap<u32>| Slot::Init(v);
+    view_mut_from<u32, Slot<u32>>(&mut x, wrap(start), write)
+}
