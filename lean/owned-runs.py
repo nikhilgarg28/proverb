@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -82,21 +83,33 @@ def batch(rows, profile, driver):
     return errors
 
 
-def prepare(cargo, lake):
+CI_CASES = (6, 8, 10, 12, 14, 17, 18, 28)
+CI_FIXTURES = ("enum_drop", "field_reinitialize", "let_record_keeps_drop", "partial_same")
+
+
+def prepare(cargo, lake, work, ci):
     """Regenerate the corpora and select inputs accepted by the shared checker."""
     generator = runpy.run_path(str(HERE / "shared-agreement.py"))
-    directory = WORK / "cases"
+    directory = work / "cases"
     directory.mkdir(parents=True, exist_ok=True)
-    for i, src in enumerate(generator["generate"](generator["SEED"], 2000)):
-        (directory / f"case_{i:05d}.prvb").write_text(src)
+    count = max(CI_CASES) + 1 if ci else 2000
+    for i, src in enumerate(generator["generate"](generator["SEED"], count)):
+        if not ci or i in CI_CASES:
+            (directory / f"case_{i:05d}.prvb").write_text(src)
+    if ci:
+        for name in CI_FIXTURES:
+            path = HERE / "Reference" / "finish" / "owned" / f"{name}.prvb"
+            (directory / path.name).write_text(path.read_text())
     subprocess.run([lake, "build", "Reference.FinishGenerated", "Reference.OwnedMutations",
                     "Proverb.CoreSpec.Shares", "Proverb.CoreSpec.Exact"], cwd=HERE, check=True)
     subprocess.run([lake, "env", "lean", "--run", "OwnedTests.lean"], cwd=HERE, check=True)
     for corpus, flags in [("fixtures", ["--fixtures"]), ("generated", ["--directory", directory]),
                           ("directed", ["--directory", HERE / "owned"])]:
-        trees = WORK / f"{corpus}.json"
-        verdicts = WORK / f"{corpus}-core.json"
-        runs = WORK / f"{corpus}-run.json"
+        if ci and corpus == "fixtures":
+            continue
+        trees = work / f"{corpus}.json"
+        verdicts = work / f"{corpus}-core.json"
+        runs = work / f"{corpus}-run.json"
         subprocess.run([cargo, "xtask", "shared-input", trees, *flags],
                        cwd=ROOT / "compiler", check=True)
         subprocess.run([lake, "env", "lean", "--run", "FinishVerdictMain.lean", "core", trees, verdicts],
@@ -114,13 +127,27 @@ def main():
     parser.add_argument("--cargo", default="cargo")
     parser.add_argument("--lake", default="lake")
     parser.add_argument("--reuse", action="store_true", help="reuse previous corpus outputs")
+    parser.add_argument("--ci", action="store_true", help="require the fixed sample and directed cases")
     args = parser.parse_args()
+    if args.ci:
+        if args.start or args.limit is not None or args.reuse:
+            parser.error("--ci always regenerates and runs the entire sample")
+        WORK.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=WORK) as tmp:
+            compare(args, Path(tmp))
+    else:
+        compare(args, WORK)
+
+
+def compare(args, work):
     if not args.reuse:
-        prepare(args.cargo, args.lake)
+        prepare(args.cargo, args.lake, work, args.ci)
     driver = [args.cargo, "run", "--quiet", "-p", "proverb-driver", "--"]
     rows = []
     for corpus in ["fixtures", "generated", "directed"]:
-        data = json.loads((WORK / f"{corpus}-run.json").read_text())
+        if args.ci and corpus == "fixtures":
+            continue
+        data = json.loads((work / f"{corpus}-run.json").read_text())
         print(corpus, Counter(r.get("gap", "complete") for r in data), flush=True)
         for row in data:
             if "mutation" in row:
@@ -128,8 +155,10 @@ def main():
             if row.get("gap", "").startswith(("FAULT", "MISMATCH", "Run:")):
                 raise RuntimeError(row)
             if "runs" in row:
-                root = ROOT if corpus == "fixtures" else HERE / "owned" if corpus == "directed" else WORK / "cases"
+                root = ROOT if corpus == "fixtures" else HERE / "owned" if corpus == "directed" else work / "cases"
                 rows.append((row["name"], *instrument((root / row["name"]).read_text(), row["runs"])))
+    if args.ci and len(rows) != len(CI_CASES) + len(CI_FIXTURES) + 3:
+        raise RuntimeError("a required owned execution was rejected or hit a coverage gap")
     rows = rows[args.start:]
     if args.limit:
         rows = rows[:args.limit]

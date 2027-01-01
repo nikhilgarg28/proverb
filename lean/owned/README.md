@@ -24,3 +24,12 @@ Angle brackets delimit the observation, excluding cleanup of exported
 values in the caller. Any difference in dev or release fails the comparison.
 The three source files here run unmodified first. OwnedMutations changes
 their emitted Core separately and records both execution and checker results.
+
+CI runs `python3 lean/owned-runs.py --ci` after shared agreement. It requires
+all three directed programs, four fixed owned fixtures and eight programs
+from seed 1004 to complete in both C profiles. A rejected or unsupported
+sample fails the run. The full comparison remains available without `--ci`.
+
+The Core checker accepts the swap of two valid drops. Its rules check
+ownership, but do not prescribe the order of independent drops. The
+mutation test therefore checks that the event trace reverses.
