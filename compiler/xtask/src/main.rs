@@ -247,9 +247,9 @@ fn usage() -> bool {
          \x20 shared-lower <case-list.json> <output.json>\n\
          \x20 shared-library <output.json>\n\
          \x20 shared-check <case-list.json> <output.json> [--jobs <n>]\n\
-         \x20 move-references [--write] [--say] <path>...\n\
+         \x20 move-references [--write] [--say] <path>... | --std\n\
          \x20     find what will change its meaning once a borrowed name is the borrow;\n\
-         \x20     --write rewrites each program that stays the same\n\
+         \x20     --write rewrites each program that stays the same, or with --std the library\n\
          \x20 lean-compare <stage> [--only <text>] [--verbose]\n\
          \x20                           a stage against its Lean reference (resolve, types, instances, ..);\n\
          \x20                           types: for both pointer widths, or --pointer-bits 32 or 64\n\

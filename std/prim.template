@@ -390,8 +390,8 @@ impl {T} {
 // never calls these.
 impl PartialOrd for {T} {
     fn partial_cmp(&self, other: &Self) -> (r: Option<Ordering>) {
-        if self < other { Some(Ordering::Less) }
-        else if self == other { Some(Ordering::Equal) }
+        if *self < *other { Some(Ordering::Less) }
+        else if *self == *other { Some(Ordering::Equal) }
         else { Some(Ordering::Greater) }
     }
 }
@@ -404,10 +404,10 @@ impl Ord for {T} {
             Ordering::Greater => <{M} as TotalOrder>::le(other,self) && !<{M} as TotalOrder>::le(self,other) && !(self == other),
         }))
     {
-        let _dir = {M}::order_le(self, other);
-        let _rev = {M}::order_le(other, self);
-        if self < other { Ordering::Less }
-        else if self == other { Ordering::Equal }
+        let _dir = {M}::order_le(*self, *other);
+        let _rev = {M}::order_le(*other, *self);
+        if *self < *other { Ordering::Less }
+        else if *self == *other { Ordering::Equal }
         else { Ordering::Greater }
     }
 }
@@ -438,7 +438,7 @@ impl AddAssign<{T}> for {T} {
     {
         let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
         let op = prove!(<{T} as Add<{T}>>::add_ok(self, rhs) === unfold!(<{T} as Add<{T}>>::add_ok(self, rhs)));
-        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -459,7 +459,7 @@ impl SubAssign<{T}> for {T} {
     {
         let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
         let op = prove!(<{T} as Sub<{T}>>::sub_ok(self, rhs) === unfold!(<{T} as Sub<{T}>>::sub_ok(self, rhs)));
-        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -480,7 +480,7 @@ impl MulAssign<{T}> for {T} {
     {
         let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
         let op = prove!(<{T} as Mul<{T}>>::mul_ok(self, rhs) === unfold!(<{T} as Mul<{T}>>::mul_ok(self, rhs)));
-        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -501,7 +501,7 @@ impl DivAssign<{T}> for {T} {
     {
         let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
         let op = prove!(<{T} as Div<{T}>>::div_ok(self, rhs) === unfold!(<{T} as Div<{T}>>::div_ok(self, rhs)));
-        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -522,7 +522,7 @@ impl RemAssign<{T}> for {T} {
     {
         let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
         let op = prove!(<{T} as Rem<{T}>>::rem_ok(self, rhs) === unfold!(<{T} as Rem<{T}>>::rem_ok(self, rhs)));
-        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -543,7 +543,7 @@ impl ShlAssign<u32> for {T} {
     {
         let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
         let op = prove!(<{T} as Shl<u32>>::shl_ok(self, rhs) === unfold!(<{T} as Shl<u32>>::shl_ok(self, rhs)));
-        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -564,7 +564,7 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        self = self >> rhs;
+        *self = *self >> rhs;
     }
 }
 
@@ -585,7 +585,7 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        self = self & rhs;
+        *self = *self & rhs;
     }
 }
 
@@ -606,7 +606,7 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        self = self | rhs;
+        *self = *self | rhs;
     }
 }
 
@@ -627,7 +627,7 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        self = self ^ rhs;
+        *self = *self ^ rhs;
     }
 }
 
@@ -664,7 +664,7 @@ impl AddAssign<{T}> for {T} {
     {
         let ok = prove!(Self::add_assign_ok(self, rhs) === unfold!(Self::add_assign_ok(self, rhs)));
         let op = prove!(<{T} as Add<{T}>>::add_ok(self, rhs) === unfold!(<{T} as Add<{T}>>::add_ok(self, rhs)));
-        self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.add<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -685,7 +685,7 @@ impl SubAssign<{T}> for {T} {
     {
         let ok = prove!(Self::sub_assign_ok(self, rhs) === unfold!(Self::sub_assign_ok(self, rhs)));
         let op = prove!(<{T} as Sub<{T}>>::sub_ok(self, rhs) === unfold!(<{T} as Sub<{T}>>::sub_ok(self, rhs)));
-        self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.sub<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -706,7 +706,7 @@ impl MulAssign<{T}> for {T} {
     {
         let ok = prove!(Self::mul_assign_ok(self, rhs) === unfold!(Self::mul_assign_ok(self, rhs)));
         let op = prove!(<{T} as Mul<{T}>>::mul_ok(self, rhs) === unfold!(<{T} as Mul<{T}>>::mul_ok(self, rhs)));
-        self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.mul<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -727,7 +727,7 @@ impl DivAssign<{T}> for {T} {
     {
         let ok = prove!(Self::div_assign_ok(self, rhs) === unfold!(Self::div_assign_ok(self, rhs)));
         let op = prove!(<{T} as Div<{T}>>::div_ok(self, rhs) === unfold!(<{T} as Div<{T}>>::div_ok(self, rhs)));
-        self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.div<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -748,7 +748,7 @@ impl RemAssign<{T}> for {T} {
     {
         let ok = prove!(Self::rem_assign_ok(self, rhs) === unfold!(Self::rem_assign_ok(self, rhs)));
         let op = prove!(<{T} as Rem<{T}>>::rem_ok(self, rhs) === unfold!(<{T} as Rem<{T}>>::rem_ok(self, rhs)));
-        self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.rem<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -769,7 +769,7 @@ impl ShlAssign<u32> for {T} {
     {
         let ok = prove!(Self::shl_assign_ok(self, rhs) === unfold!(Self::shl_assign_ok(self, rhs)));
         let op = prove!(<{T} as Shl<u32>>::shl_ok(self, rhs) === unfold!(<{T} as Shl<u32>>::shl_ok(self, rhs)));
-        self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
+        *self = self.shl<A>(rhs) # {bound: A::weaken(bound, _)};
     }
 }
 
@@ -790,7 +790,7 @@ impl ShrAssign<u32> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::shr_assign_ok(self, rhs))))
         gives(@(Self::shr_assign_ok(self, rhs)), @(widen(final!(self)) === self >> rhs))
     {
-        self = self >> rhs;
+        *self = *self >> rhs;
     }
 }
 
@@ -811,7 +811,7 @@ impl BitAndAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitand_assign_ok(self, rhs))))
         gives(@(Self::bitand_assign_ok(self, rhs)), @(widen(final!(self)) === self & rhs))
     {
-        self = self & rhs;
+        *self = *self & rhs;
     }
 }
 
@@ -832,7 +832,7 @@ impl BitOrAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitor_assign_ok(self, rhs))))
         gives(@(Self::bitor_assign_ok(self, rhs)), @(widen(final!(self)) === self | rhs))
     {
-        self = self | rhs;
+        *self = *self | rhs;
     }
 }
 
@@ -853,7 +853,7 @@ impl BitXorAssign<{T}> for {T} {
         needs(&A::Token, bound: @(A::bound(Self::bitxor_assign_ok(self, rhs))))
         gives(@(Self::bitxor_assign_ok(self, rhs)), @(widen(final!(self)) === self ^ rhs))
     {
-        self = self ^ rhs;
+        *self = *self ^ rhs;
     }
 }
 
@@ -1089,7 +1089,7 @@ impl {T} {
             Err(_) => above(unsigned_value(text, 10), {MAX}),
         }))
     {
-        {T}::from_ascii_radix(&text, 10)
+        {T}::from_ascii_radix(text, 10)
     }
 
     // The same in another base. The digits above 9 are letters of either
@@ -1101,7 +1101,7 @@ impl {T} {
             Err(_) => above(unsigned_value(text, radix), {MAX}),
         }))
     {
-        num::read_unsigned<{T}, {WIDE}>(&text, radix)
+        num::read_unsigned<{T}, {WIDE}>(text, radix)
     }
 }
 
@@ -1125,7 +1125,7 @@ impl {T} {
             Err(_) => outside(signed_value(text, 10), {MIN}, {MAX}),
         }))
     {
-        {T}::from_ascii_radix(&text, 10)
+        {T}::from_ascii_radix(text, 10)
     }
 
     // The same in another base. The digits above 9 are letters of either
@@ -1137,7 +1137,7 @@ impl {T} {
             Err(_) => outside(signed_value(text, radix), {MIN}, {MAX}),
         }))
     {
-        num::read_signed<{T}, {WIDE}>(&text, radix)
+        num::read_signed<{T}, {WIDE}>(text, radix)
     }
 }
 
@@ -1182,6 +1182,6 @@ impl ReadAscii for {T} {
     fn read_ascii(text: &[u8], radix: u32) -> Result<Self, IntErrorKind>
         needs(@(2 <= radix && radix <= 36))
     {
-        {T}::from_ascii_radix(&text, radix)
+        {T}::from_ascii_radix(text, radix)
     }
 }

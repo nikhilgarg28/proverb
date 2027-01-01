@@ -501,7 +501,7 @@ fn load_at<T: Atom + Copy + Typed, O: LoadOrder, a: Loc>(
         load(
             p,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -510,7 +510,7 @@ fn load_at<T: Atom + Copy + Typed, O: LoadOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             idle(),
         );
     let e: @(x === none()) = came;
@@ -535,7 +535,7 @@ fn store_at<T: Atom + Copy + Typed, O: StoreOrder, a: Loc>(
             p,
             v,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -544,7 +544,7 @@ fn store_at<T: Atom + Copy + Typed, O: StoreOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             none(),
@@ -583,7 +583,7 @@ fn swap_at<T: Atom + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             v,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -592,7 +592,7 @@ fn swap_at<T: Atom + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle(),
@@ -675,7 +675,7 @@ fn exchange_at<T: Atom + Copy + Typed, O: StepOrder, F: LoadOrder, a: Loc>(
             v,
             order,
             failed,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -684,7 +684,7 @@ fn exchange_at<T: Atom + Copy + Typed, O: StepOrder, F: LoadOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle(),
@@ -810,7 +810,7 @@ fn add_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -819,7 +819,7 @@ fn add_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -854,7 +854,7 @@ fn sub_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -863,7 +863,7 @@ fn sub_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -893,7 +893,7 @@ fn and_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -902,7 +902,7 @@ fn and_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -932,7 +932,7 @@ fn or_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -941,7 +941,7 @@ fn or_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -971,7 +971,7 @@ fn xor_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -980,7 +980,7 @@ fn xor_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -1011,7 +1011,7 @@ fn min_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -1020,7 +1020,7 @@ fn min_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -1055,7 +1055,7 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
             p,
             n,
             order,
-            &holding_of<
+            holding_of<
                 HeapStake,
                 Heap,
                 Loc,
@@ -1064,7 +1064,7 @@ fn max_at<T: Atom + Counter + Copy + Typed, O: StepOrder, a: Loc>(
                     shared_cell<T>(a)
                 },
                 a,
-            >(&c),
+            >(c),
             hand,
             none(),
             idle_n(),
@@ -1099,7 +1099,7 @@ fn sleep_at<a: Loc>(p: Ptr<u32>, old: u32, c: &Claim<Heap, Loc, Shared<u32>, a>)
     sleep(
         p,
         old,
-        &holding_of<
+        holding_of<
             HeapStake,
             Heap,
             Loc,
@@ -1108,6 +1108,6 @@ fn sleep_at<a: Loc>(p: Ptr<u32>, old: u32, c: &Claim<Heap, Loc, Shared<u32>, a>)
                 shared_cell<u32>(a)
             },
             a,
-        >(&c),
+        >(c),
     )
 }
