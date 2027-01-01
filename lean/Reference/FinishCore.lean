@@ -22,15 +22,15 @@ theorem checkSplit {site arms k} {j : JoinSummary T L}
     (rest : Checks K D h (("$join" ++ site,{listed := j.listed, params := j.params, base := S, unavailable := j.unavailable, moved := j.moved})::J) S arms) :
     Checks K D h J S (split site j arms k) := .join entry body rest
 
-private def shapedTypes (K : Logic T L) (shaped : List (String × Content T L)) :
+private def shapedTypes (K : Logic T L) (base : State T L) (shaped : List (String × Content T L)) :
     List (String × L) :=
   shaped.flatMap fun (x,c) =>
-    (c.wholePaths .bool []).map fun (fields,ty) => (x ++ "." ++ ".".intercalate fields,K.snap ty)
+    (c.wholePaths .bool []).map fun (fields,ty) => (base.leafName x fields,K.snap ty)
 
 -- Lowering may introduce extra logical names, including the result
 -- of a discarded call. Enter the source shape in the actual Core context.
 private def shapedEntry (K : Logic T L) (D : Decls T L) (s : Flow T L) (j : JoinSummary T L) : Flow T L :=
-  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K j.shaped ++ j.params}
+  {j.entry with logic := s.logic ++ listedTypes K D s j.listed ++ shapedTypes K s j.shaped ++ j.params}
 
 theorem checkSplitShaped {site arms k} {j : JoinSummary T L}
     (entry : Enters K D S j.listed j.params j.unavailable j.moved j.shaped (shapedEntry K D S j))
@@ -421,8 +421,8 @@ macro "enterProof" : tactic => `(tactic| (
   all_goals rfl))
 
 private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after entry : Flow T L}
-    (fresh : (ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
-    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
+    (fresh : (ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst).Nodup)
+    (names : ∀ v ∈ ls.map Listed.var ++ (shapedTypes K S shaped).map Prod.fst ++ ps.map Prod.fst, S.fresh v)
     (typed : Forall₂ (fun (xv : Listed T) (vA : String × L) =>
       vA.1 = xv.var ∧ ∃ rp ty c, PlaceOk K D S xv.at rp ty c ∧
         match xv.value with
@@ -436,14 +436,14 @@ private theorem enterOwnedAt {ls xs ms shaped} {ps : List (String × L)} {after 
       e.1 ∉ xs ∧ (S.lookup e.1).isSome)
     (leaves : Forall₂ (fun (tT : T × CTy T L) (vA : String × L) =>
       tT.1 = K.var vA.1 ∧ vA.2 = K.snap tT.2)
-      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K shaped))
+      (shaped.flatMap fun e => e.2.wholeLeaves .bool) (shapedTypes K S shaped))
     (entered : entry =
       {locals := after.locals.map (fun e =>
         match shaped.lookup e.1 with
         | some c => (e.1, {e.2 with content := c})
         | none => if e.1 ∈ xs then (e.1, {e.2 with content := .moved}) else e)
        holds := S.holds
-       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K shaped ++ ps
+       logic := S.logic ++ listedTypes K D S ls ++ shapedTypes K S shaped ++ ps
        known := after.known.filter fun e =>
         match e.1.root with | .loc x => x ∉ shaped.map Prod.fst | .stat _ => true
        payloads := after.payloads.filter fun e =>

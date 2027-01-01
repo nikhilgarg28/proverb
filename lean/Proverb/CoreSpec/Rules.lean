@@ -352,7 +352,8 @@ def Mergeable (S : State Tm LT) (x : String) : Prop :=
 /-- `entered` is the state at the start of a join point's body or after a
 loop: each listed place written with a fresh variable, the unavailable locals
 moved-out, each shaped local in its shape with its whole components at
-fresh variables, and `L` what was known at the statement with the
+fresh variables (including with respect to every earlier shape still in
+scope), and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))

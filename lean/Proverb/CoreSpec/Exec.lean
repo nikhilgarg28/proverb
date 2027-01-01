@@ -1215,10 +1215,9 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
-  let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
-  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
+  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (base.leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
-    (e.2.wholePaths .bool []).map fun pT => (leafName e.1 pT.1, K.snap pT.2)
+    (e.2.wholePaths .bool []).map fun pT => (base.leafName e.1 pT.1, K.snap pT.2)
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
       (base.lookup e.1).isSome)
     (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")
