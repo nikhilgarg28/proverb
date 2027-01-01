@@ -25,7 +25,7 @@ struct OneThread {  }
 struct Stay { v: bool, _one: OneThread }
 
 #[plain]
-struct Hold<T> { v: T }
+struct Hold<T: ?Discard + ?Send> { v: T }
 
 #[plain]
 struct Behind<T> { p: Ptr<T> }
