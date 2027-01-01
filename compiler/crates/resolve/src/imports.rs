@@ -400,6 +400,12 @@ impl ImportNote {
             Some(i) => trait_id(world, i.binding.def),
             None => None,
         };
+        // the methods of a Rust trait are on the types that have it, so a call
+        // doesn't say that it needs the import
+        let from_rust = |id| crate::made_for_rust(&world.file(world.item(id).file).path);
+        if trait_id.is_some_and(from_rust) {
+            return None;
+        }
         let at = leaf.span();
         Some(Self {
             file: leaf.file,

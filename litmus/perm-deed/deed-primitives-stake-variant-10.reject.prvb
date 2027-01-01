@@ -45,7 +45,7 @@ use std::perm::{Asset, Charter, Share as Permission};
 
 #[attr(Erase)] fn inspected<R: ?Discard + Charter>(at: Asset<R>, value: R, borrowed: &Permission<R, at, value>)
     -> @(R::valid(value)) {
-    Permission::validate(&borrowed)
+    Permission::validate(borrowed)
 }
 
 fn main() -> u32 { 42 }

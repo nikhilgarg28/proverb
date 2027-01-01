@@ -36,17 +36,17 @@ impl<T, W: Weigh> Lead for Bag<T, W> {
     }
 
     fn lead(&self) -> (r: &T) gives(@(unfold!(Self::shows(snap!(self), snap!(r))))) {
-        self.held
+        &self.held
     }
 }
 
 fn first<D: Lead<Target = u32>>(d: &D) -> u32 {
-    d.lead()
+    *d.lead()
 }
 
 /// The bound on `W` stands for the implementation's own.
 fn held<W: Weigh>(b: &Bag<u32, W>) -> u32 {
-    first(&b)
+    first(b)
 }
 
 fn main() -> u32 {

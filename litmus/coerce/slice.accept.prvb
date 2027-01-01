@@ -1,0 +1,22 @@
+//~ question: Is a slice of values a slice of newtypes around them, and back?
+//~ spec: coerce.match, coerce.value
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Meters {
+    value: f64,
+}
+
+fn meters(xs: &[f64]) -> (ms: &[Meters])
+    gives(@(ms.len() === xs.len()))
+{
+    xs.coerce_ref()
+}
+
+fn numbers(ms: &mut [Meters]) -> &mut [f64] {
+    ms.coerce_mut()
+}
+
+fn main() {}

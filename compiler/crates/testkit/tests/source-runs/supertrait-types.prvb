@@ -48,19 +48,19 @@ impl<T: Store> Owned for Wrap<T> {
 logic fn kept<S: Owned>(k: ModelOf<<S as Store>::Key>, h: @(S::owns(k))) -> @(S::owns(k)) { S::all(k) }
 
 // run-time functions whose only bound is a trait below `Store`
-fn pass<S: Owned>(k: &<S as Store>::Key) needs(h: @(S::owns(k))) gives(@(S::owns(k))) { kept<S>(k, h); }
+fn pass<S: Owned>(k: &<S as Store>::Key) needs(h: @(S::owns(k))) gives(@(S::owns(k))) { kept<S>(*k, h); }
 fn through<S: Best>(k: &<S as Store>::Key) needs(h: @(S::owns(k)), e: @(S::best() === k)) gives(@(S::owns(S::best()))) {
-    pass<S>(&k);
-    S::is_best(k, e, h);
+    pass<S>(k);
+    S::is_best(*k, e, h);
 }
 
 // a bound that fixes the supertrait's type
 fn fixed<S: Store<Key = u32> + Owned>(k: u32) needs(h: @(S::owns(k))) gives(@(S::owns(k))) { kept<S>(k, h); }
 
 fn wrapped<T: Store>(k: &<T as Store>::Key) gives(@(<Wrap<T> as Owned>::owns(k))) {
-    let h = <Wrap<T> as Owned>::all(k);
-    kept<Wrap<T>>(k, h);
-    pass<Wrap<T>>(&k);
+    let h = <Wrap<T> as Owned>::all(*k);
+    kept<Wrap<T>>(*k, h);
+    pass<Wrap<T>>(k);
 }
 
 fn main() -> u32 {

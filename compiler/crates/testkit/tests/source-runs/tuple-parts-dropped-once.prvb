@@ -21,7 +21,7 @@ impl Drop for Tracked {
 
     fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
         if let Some(mut cell) = DROPS.acquire() {
-            cell.get_mut() = cell.get().wrapping_add(1);
+            *cell.get_mut() = cell.get().wrapping_add(1);
             DROPS.release(cell);
         }
     }

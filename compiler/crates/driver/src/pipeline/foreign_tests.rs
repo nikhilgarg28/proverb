@@ -913,6 +913,7 @@ fn publication_is_validated_by_the_backend_not_the_core_checker() {
         variants: vec![],
         untagged: false,
         tag: None,
+        tag_values: vec![],
     });
     assert_backend_rejects_publication(&p);
     let mut p = base.clone();

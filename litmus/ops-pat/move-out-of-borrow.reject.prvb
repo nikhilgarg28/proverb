@@ -6,6 +6,6 @@
 #[derive(!Discard)] struct Pair { a: u32, b: Ticket }
 
 fn eat(t: Ticket) { let Ticket { id } = t; }
-fn take(p: &Pair) -> u32 { match p { Pair { a, b } => { eat(b); a } } } //~ error[P0308]: a value cannot be moved through a shared borrow
+fn take(p: &Pair) -> u32 { match p { Pair { a, b } => { eat(*b); *a } } } //~ error[P0308]: a value cannot be moved through a shared borrow
 
 fn main() {}

@@ -1,0 +1,21 @@
+#[intrinsic(transmute)]
+fn read<T, U>(x: &T) -> (result: val U);
+
+#[intrinsic(transmute)]
+fn take<T, U>(x: T) -> (result: val U);
+
+fn convert<T, U>(x: T) -> (result: val U) {
+    var y: U;
+    y := take<T, U>(move x);
+    return (move y)
+}
+
+fn main() -> (result: val u32) {
+    var b: [u8; 4];
+    b := array<u8>[52u8, 18u8, 192u8, 127u8];
+    var f: f32;
+    f := read<[u8; 4], f32>(&b);
+    var n: u32;
+    n := convert<f32, u32>(copy f);
+    return (copy n)
+}

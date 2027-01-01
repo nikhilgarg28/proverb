@@ -12,7 +12,7 @@ fn keep<T: ?Discard>(p: Parcel<T>) -> Parcel<T> {
 }
 
 fn observe_twice(p: &Parcel<u32>) -> u32 {
-    let tag = match p { Parcel::Empty => 0, Parcel::Item(n) => n };
+    let tag = match p { Parcel::Empty => 0, Parcel::Item(n) => *n };
     match p {
         Parcel::Item(_) if tag == 1 => 42,
         _ => 0
@@ -20,7 +20,7 @@ fn observe_twice(p: &Parcel<u32>) -> u32 {
 }
 
 fn next(calls: &mut u32) -> Parcel<u32> {
-    if calls == 0 { calls = 1; } else { calls = 2; }
+    if *calls == 0 { *calls = 1; } else { *calls = 2; }
     Parcel::Empty
 }
 

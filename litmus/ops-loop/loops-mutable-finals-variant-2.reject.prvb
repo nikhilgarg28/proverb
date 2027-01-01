@@ -5,18 +5,18 @@ logic fn key(n: Nat) -> Nat { n }
 
 fn write(n: &mut u32) -> (old: u32)
     gives(@(key(final!(n)) === key(42)), @(key(old) === key(n))) {
-    let old = n;
-    n = 42;
+    let old = *n;
+    *n = 42;
     old
 }
 
 fn set(n: &mut u32, mut repeat: bool) -> (r: u32)
     needs(@(key(n) === key(7)))
     gives(@(key(final!(n)) === key(42)), @(key(r) === key(n))) {
-    let old = n;
+    let old = *n;
     loop {
-        prove(key(n) === key(7)); if repeat { let _ = write(&mut n); repeat = false; continue; } //~ error[P0312]: cannot prove `(key(n) === key(7))`
-        let _ = write(&mut n);
+        prove(key(n) === key(7)); if repeat { let _ = write(n); repeat = false; continue; } //~ error[P0312]: cannot prove `(key(n) === key(7))`
+        let _ = write(n);
         return old;
     }
 }

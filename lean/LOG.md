@@ -1797,6 +1797,24 @@ Assumed, not proved:
 - The three protocols are proved step by step, not yet as Corps with blocks
   of their own.
 
+## Bytes read as another type, and `coerce` (RFC 0111, proposed)
+
+`Machine/ByteViews.lean` proves what `transmute` and the views promise in the
+machine model. Valid bytes decode to one value, for a target with padding too;
+`Gap` is such a type, and shows that `ByteRepr` leaves it out. A run of values
+is one list of bytes, so a view may cut its elements or join them. A write
+through a part of a view changes the bytes of that part alone, two apart may
+be done in either order, and the place then holds the values of the new bytes.
+
+`Coerce.lean` proves every row of `coerce.match`'s table and its laws from what
+the rule means by parts. It also shows what the rule must refuse: elements of
+empty arrays that match, and an array of empty arrays as an empty one.
+
+Not proved here: that a value's bytes and logical fields decode to the one with
+the same parts at the other type, that the bytes of the scalars are right, and
+`check`, which the derive writes. A type over the size limit is not in the
+model of `Coerce.lean`.
+
 ## 2026-12-26: shorter proofs that a result is in range
 
 `primValue` proves that a result fits its integer type from `x + 1 <= 2^w`

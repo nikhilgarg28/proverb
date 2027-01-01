@@ -26,7 +26,7 @@ impl Drop for Big {
             i = i + 1;
         }
         if let Some(mut cell) = SEEN.acquire() {
-            cell.get_mut() = cell.get().wrapping_add(s);
+            *cell.get_mut() = cell.get().wrapping_add(s);
             SEEN.release(cell);
         }
     }
@@ -36,7 +36,7 @@ fn count() -> u32 needs(&Globals) {
     let Some(cell) = SEEN.acquire() else {
         return 100;
     };
-    let n = cell.get();
+    let n = *cell.get();
     SEEN.release(cell);
     n
 }

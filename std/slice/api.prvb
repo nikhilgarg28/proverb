@@ -20,7 +20,23 @@ use std::range::Range;
 use std::cmp::Ordering;
 use std::result::Result;
 
+pub fn as_array<T: ?Discard + ?Send, const N: usize>(s: &[T]) -> (a: &[T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s));
+
+pub fn as_mut_array<T: ?Discard + ?Send, const N: usize>(s: &mut [T]) -> (a: &mut [T; N])
+    needs(h: @(s.len() === N))
+    gives(@(a[..] === s), @(final!(s) === final!(a)[..]));
+
 impl<T: ?Discard + ?Send> [T] {
+    pub fn as_array<const N: usize>(&self) -> (a: &[T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self));
+
+    pub fn as_mut_array<const N: usize>(&mut self) -> (a: &mut [T; N])
+        needs(h: @(self.len() === N))
+        gives(@(a[..] === self), @(final!(self) === final!(a)[..]));
+
     pub fn is_empty(&self) -> (empty: bool)
         gives(@(empty <==> self.len() === 0), @(!empty ==> 0 < self.len()));
 

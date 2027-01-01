@@ -9,7 +9,7 @@ fn read(s: &Slot) -> (v: u32)
     gives(@(s === Slot::Full(v)))
 {
     match s {
-        Slot::Full(v) => v,
+        Slot::Full(v) => *v,
         Slot::Empty => unreachable(_),
     }
 }

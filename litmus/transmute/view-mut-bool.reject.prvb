@@ -1,0 +1,12 @@
+//~ question: May a `bool` be changed through a view of it as a `u8`?
+//~ spec: transmute.view.mut
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn set(b: &mut bool) {
+    b.view_mut<u8>() = 2; //~ error[P0225]: `bool`
+}
+
+fn main() {}
+//~ if-run: leaves a `bool` that is neither `false` nor `true`

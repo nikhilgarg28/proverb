@@ -29,6 +29,8 @@ enum Arguments {
     Format,
     /// A configuration predicate (`cfg.helpers`), read by its own grammar.
     Predicate,
+    /// A struct type and one field name (`layout.offset`).
+    Offset,
     /// An expression, `,`, a pattern and an optional `if` guard
     /// (`logic.matches`), read as a `match` arm's pattern and guard.
     Match,
@@ -46,6 +48,11 @@ const fn exprs(min: usize, max: usize, what: &'static str) -> Arguments {
 
 /// The forms of chapter 20 whose name is not a keyword.
 const FORMS: &[Form] = &[
+    Form {
+        name: "offset_of",
+        kind: OffsetExpr,
+        arguments: Arguments::Offset,
+    },
     Form {
         name: "snap",
         kind: SnapExpr,
@@ -153,6 +160,15 @@ impl P<'_> {
                 );
             }
             Arguments::Predicate => self.cfg_arguments(),
+            Arguments::Offset => {
+                self.bump();
+                self.ty();
+                self.expect(Comma, "a comma before the field name");
+                if !self.eat(Int) {
+                    self.expect(Ident, "a field name");
+                }
+                self.expect(RParen, "a closing parenthesis after the field");
+            }
             Arguments::Match => {
                 let open = self.tok(0);
                 self.bump();

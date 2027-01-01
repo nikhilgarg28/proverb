@@ -1,0 +1,11 @@
+//~ question: May a number be coerced to another type of its size?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn bits(n: u32) -> f32 {
+    n.coerce() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

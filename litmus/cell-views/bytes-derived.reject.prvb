@@ -1,0 +1,20 @@
+//~ question: Can a struct with a cell derive one of the byte classes?
+//~ spec: cell.bytes, bytes.class.derive
+
+use foundation::mem::{FromBytes, IntoBytes, TryFromBytes};
+use std::cell::{Cell, PrimitiveCell};
+use std::sync::Atomic;
+
+#[repr(C)]
+#[derive(IntoBytes)] //~ error[P0341]: `IntoBytes`
+struct Entry { key: u32, hits: Atomic<u32> }
+
+#[repr(C)]
+#[derive(FromBytes)] //~ error[P0341]: `FromBytes`
+struct Counter { n: Cell<u32> }
+
+#[repr(transparent)]
+#[derive(TryFromBytes)] //~ error[P0341]: `TryFromBytes`
+struct Wrapped { v: PrimitiveCell<u32> }
+
+fn main() {}

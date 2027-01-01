@@ -57,7 +57,7 @@ impl PartMut<Pair> for Second {
 fn late() {
     let mut p = Pair { a: 1, b: 42 };
     let mut o = None;
-    using p.lend_mut() as r {
+    using *p.lend_mut() as r {
         o = Some(project_mut(r, Second {})); //~ error[P0234]: the key would leave the block that made it
     }
 }

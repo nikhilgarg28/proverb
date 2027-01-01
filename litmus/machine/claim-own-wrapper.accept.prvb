@@ -126,7 +126,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
                 Value::reads(self.cell.state, a, now, at);
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &borrow<T, HeapStake, Heap, Loc, Value<T>, a>(p, &self.cell, now) # (ok);
+        let out = &*borrow<T, HeapStake, Heap, Loc, Value<T>, a>(p, &self.cell, now) # (ok);
         out
     }
 
@@ -143,7 +143,7 @@ impl<T: ?Discard, a: Loc> Counted<T, a> {
                 Value::writes(self.cell.state, a, old, at);
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &mut borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
+        let out = &mut *borrow_mut<T, HeapStake, Heap, Loc, Value<T>, a>(p, &mut self.cell, old,
             |v: Snap<T>| holding<T>(v), |s: Snap<Value<T>>, v: Snap<T>| s.now === v) # (ok, holding_all<T>());
         out
     }
@@ -169,8 +169,8 @@ fn pointed<a: Loc>(p: Ptr<u32>, at: @(p.loc() === a), g: Grant<u32, a, FULL>) ->
     let start = snap!(g);
     let full: @(snap!(g).slot() === filled<u32>(snap!(five))) = now_filled<u32>(Grant::slot(start), snap!(five), _);
     let mut c = Counted::of(g, snap!(five));
-    c.get_mut(p, snap!(five)) = six;
-    let n = c.get(p, snap!(six));
+    *c.get_mut(p, snap!(five)) = six;
+    let n = *c.get(p, snap!(six));
     let g = c.end(snap!(six));
     let end = snap!(g);
     let has: @(snap!(g).slot() === Slot::Init(snap!(six))) = was_filled<u32>(Grant::slot(end), snap!(six), _);

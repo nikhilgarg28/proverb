@@ -1,7 +1,7 @@
 // `std::logical` re-exports `foundation::logical` (RFC 0085
 // `mod.foundation.basics`): one declaration, two paths.
 //
-// `Nat`, `Int`, `Seq`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
+// `Nat`, `Int`, `Set`, `Prop`, `Snap`, `Held`, `model`, `snap` and
 // `final` are declared by `mod.std.builtin` and have no source.
 
 use foundation::proof::Goal;
@@ -411,5 +411,22 @@ impl Int {
         } else {
             _
         }
+    }
+}
+
+// A collection's model is the sequence of its element models. It has
+// neither a capacity nor any facts about the allocation.
+#[derive(Logical, Copy)]
+pub struct Seq<T: Logical + Copy> {
+    pub items: List<T>,
+}
+
+impl<T: Logical + Copy> Seq<T> {
+    pub logic fn len(self) -> Nat {
+        len(self.items)
+    }
+
+    pub logic fn len_is(self) -> @(self.len() === len(self.items)) {
+        _
     }
 }

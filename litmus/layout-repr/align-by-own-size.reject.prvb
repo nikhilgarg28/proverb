@@ -1,0 +1,14 @@
+//~ question: May a struct be aligned to its own size?
+//~ spec: layout.repr.align, layout.repr
+//~ rfc: 0111
+
+use foundation::mem::size_of;
+
+const OWN: usize = size_of<Knot>();
+
+#[repr(align(OWN))] //~ error[P0296]: depends on the size of `Knot`
+struct Knot {
+    n: u32,
+}
+
+fn main() {}

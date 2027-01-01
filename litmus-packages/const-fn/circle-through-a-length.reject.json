@@ -1,0 +1,19 @@
+{
+  "question": "Is a constant refused if the body of its function needs a type that needs the constant?",
+  "spec": [
+    "const.fn.order"
+  ],
+  "rfc": "0243",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct S { bytes: [u8; N] }\nconst fn bytes() -> usize { size_of<S>() }\nconst N: usize = bytes();\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "`const fn` and `const { .. }` await a parser build"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "depends on itself"
+  }
+}
