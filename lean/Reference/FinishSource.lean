@@ -926,6 +926,7 @@ inductive Plan (T L : Type) where
   | prepare (steps : List (Construction T L)) (next : Plan T L)
   | done
   | ret (o : Operand T L) (exits : List (Cleanup T L)) (flow : Flow T L)
+      (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (ty : CTy T L) (o : Operand T L) (next : Plan T L)
   | declare (x : String) (ty : CTy T L) (next : Plan T L)
   | store (steps : List (Construction T L)) (next : Plan T L)
@@ -1617,22 +1618,22 @@ def sourceNode [JoinOps T L] (K : Logic T L) (rules : SourceRules T L) (w : Worl
       bindings := joinedBindings s histories}
     let (rest,u) ← k next
     return (.loop head exit b rest,u)
-  | .ret (.applied f x) =>
+  | .ret (.applied f x) .omitted =>
     Build.stage (scalarCallType w p f false) fun ty =>
     Build.stage (select K rules w s p (.localVar x)) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
     Build.stage (exits rules w p a.after) fun cs =>
     pure (.result c a.op ty cs,{s with flow := a.after, live := false})
-  | .ret (.callValue f arg) =>
+  | .ret (.callValue f arg) .omitted =>
     Build.stage (scalarCallType w p f false) fun ty =>
     Build.stage (select K rules w s p arg) fun a =>
     let c := {target := f,before := s.flow,after := a.after : Call T L}
     Build.stage (exits rules w p a.after) fun cs =>
     pure (a.wrap (.result c a.op ty cs),{s with flow := a.after, live := false})
-  | .ret a =>
+  | .ret a proofs =>
     Build.stage (select K rules w s p a) fun v =>
     Build.stage (exits rules w p v.after) fun cs =>
-    pure (v.wrap (.ret v.op cs v.after),{s with flow := v.after, live := false})
+    pure (v.wrap (.ret v.op cs v.after proofs),{s with flow := v.after, live := false})
   | .letPlace pat root k => do
     unless (s.flow.lookup root).any (fun l => l.access == .owned) do
       return ← .blocked (src p "ops.pat.let-place") "let pattern on borrowed place"

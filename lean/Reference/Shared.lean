@@ -121,7 +121,7 @@ inductive Tree where
   | done
   | implicitReturn
   | afterTerminal (terminal following : Tree)
-  | ret (a : Atom)
+  | ret (a : Atom) (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (value : Atom) (next : Tree) (mutable : Bool := false)
   | letPlace (pat : LetPlacePattern) (root : String) (next : Tree)
   | matchPlace (pat : LetPlacePattern) (root : String) (arm next : Tree)

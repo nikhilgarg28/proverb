@@ -51,9 +51,31 @@ private def pipeline (needs : Slots (Option String)) (slot := "pos") (useProof :
   checkedStatus ⟨{functions := [("keep",keepHeader)]},header,
     .bind "y" call (.statement (.prove (.positive "y") (some useProof)) (.ret (.localVar "y")))⟩
 
+-- The caller may still use the old proposition after updating y, but
+-- only a copy of the old value can use that proposition as evidence.
+private def afterWrite (subject : String) :=
+  let call := Atom.passing "keep" [.val] [.localVar "x"]
+    {gives := .named [("pos","known")]}
+  let finish := Tree.statement (.prove (.positive subject) (some "known")) (.ret (.localVar "old"))
+  let body := Tree.bind "y" call
+    (.bind "old" (.localVar "y") (.assign "y" (.num 0 32 false) finish)) true
+  checkedStatus ⟨{functions := [("keep",keepHeader)]},{keepHeader with gives := []},body⟩
+
 def check : Except String Unit := do
+  unless (afterWrite "old").isNone do throw "old fact lost after write"
+  let some (.reject "logic.prove") := afterWrite "y"
+    | throw "fact for old capture applied after write"
   unless (checkedStatus ⟨{},keepHeader,.ret (.localVar "x")⟩).isNone do
     throw "failed to prove named return"
+  let explicitReturn := fun (proofs : Slots (Option String)) =>
+    checkedStatus ⟨{},keepHeader,.ret (.localVar "x") proofs⟩
+  unless (explicitReturn (.named [("pos",some "h")])).isNone &&
+      (explicitReturn (.positional [none,some "h"])).isNone do
+    throw "failed to check supplied return evidence"
+  let some (.reject "fn.contract.return") := explicitReturn (.positional [some "h",none])
+    | throw "return evidence for the wrong slot silently replaced"
+  let some (.reject "fn.contract.explicit") := explicitReturn (.positional [none])
+    | throw "short positional return accepted"
   for args in [Slots.omitted,.positional [none],.positional [some "p"],
       .named [("h",some "p")],.named [("h",none)]] do
     unless (pipeline args).isNone do throw "call or postcondition failed Core checking"

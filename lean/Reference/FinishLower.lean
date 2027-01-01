@@ -320,7 +320,7 @@ private def callSlots (edge : String → Direction → List String) (p : String)
   | .transfer d => edge p d
   | .prepare steps k => stepSlots steps ++ callSlots edge p k
   | .store steps k => stepSlots steps ++ callSlots edge (p ++ ".next") k
-  | .ret _ cs _ => cleanupSlots cs
+  | .ret _ cs _ _ => cleanupSlots cs
   | .result _ _ _ cs => "" :: cleanupSlots cs
   | .unpack _ k => callSlots edge p k
   | .bind _ _ _ k | .declare _ _ k | .prove _ _ k _ => callSlots edge (p ++ ".next") k
@@ -368,15 +368,20 @@ def Emission.join (e : Emission T L) (j : JoinSummary T L) : JoinSummary T L :=
     args := j.args.map fun | .term t => .term (e.term t)}
 
 def returnProofs (emit : Emission T L) (K : Logic T L) (s : Search T L) (p : String) (h : Header)
-    (flow : Flow T L) (o : Operand T L) : Build (List (LArg T L)) := do
+    (flow : Flow T L) (o : Operand T L) (slots : Contract.Slots (Option String) := .omitted) :
+    Build (List (LArg T L)) := do
+  let .ok supplied := Contract.align ((h.sig K).gives.map Prod.fst) slots
+    | return ← .reject (lowerAt p "fn.contract.explicit")
+  unless supplied.length == h.finalEquals.length + h.gives.length do
+    return ← .blocked (lowerAt p "fn.contract.final") "unavailable postcondition type"
   let mut proofs := []
-  for (x,y) in h.finalEquals do
+  for ((x,y),name) in h.finalEquals.zip supplied do
     let some ⟨_,_,.whole v⟩ := flow.lookup x
       | return ← .blocked (lowerAt p "fn.contract.final") "unavailable output"
     let some goal := K.eqAt flow.logic v (K.var y)
       | return ← .blocked (lowerAt p "fn.contract.final") "final equality"
-    proofs := LArg.term (emit.term (← equalityProof K s p "fn.contract.final" flow goal)) :: proofs
-  for (_,q) in h.gives do
+    proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.final" flow goal name.join)) :: proofs
+  for ((_,q),name) in h.gives.zip (supplied.drop h.finalEquals.length) do
     let v ← match o with
       | .const c => Build.done (K.const c)
       | .copy (.loc x) => do
@@ -386,7 +391,7 @@ def returnProofs (emit : Emission T L) (K : Logic T L) (s : Search T L) (p : Str
       | _ => .blocked (lowerAt p "fn.contract.return") "result operand"
     let inst := ({} : Inst T L).bind h.resultName v
     let goal := K.subst inst (q.prop K ((h.resultName,.val,h.result)::h.params))
-    proofs := LArg.term (emit.term (← equalityProof K s p "fn.contract.return" flow goal)) :: proofs
+    proofs := LArg.term (emit.term (← proofAt K s p "fn.contract.return" flow goal name.join)) :: proofs
   return proofs.reverse
 
 -- spec: elab.element core.check.element values.exclusive.elements
@@ -489,8 +494,8 @@ def lowerWith (emit : Emission T L) (K : Logic T L) (s : Search T L) (h : Header
       return ← Build.act (coreAt p "core.check.loop") dead
     let rest ← lowerWith emit K s h edge (p ++ ".next") k live next
     Build.act (coreAt p "core.check.loop") (cycle p head exit b rest)
-  | .ret o cs flow =>
-    Build.stage (returnProofs emit K s p h flow o) fun proofs =>
+  | .ret o cs flow slots =>
+    Build.stage (returnProofs emit K s p h flow o slots) fun proofs =>
     Build.stage (operand p o) fun op =>
     if cs.isEmpty then
       Build.act (coreAt p "core.check.return") (.ret op proofs)

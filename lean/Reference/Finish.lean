@@ -115,7 +115,7 @@ inductive Layer (α : Type u) where
   | done
   | implicitReturn
   | afterTerminal (terminal following : α)
-  | ret (a : Atom)
+  | ret (a : Atom) (proofs : Contract.Slots (Option String) := .omitted)
   | bind (x : String) (a : Atom) (k : α) (mutable : Bool := false)
   | letPlace (pat : LetPlacePattern) (root : String) (k : α)
   | matchPlace (pat : LetPlacePattern) (root : String) (arm next : α)
@@ -181,7 +181,7 @@ def Tree.written : Tree → Paths
   | .transfer .again => {back := some []}
   | .transfer .leave => {leave := some []}
   | .done => {fall := some []}
-  | .ret _ | .implicitReturn => {}
+  | .ret .. | .implicitReturn => {}
 
 def Tree.writtenArms : List (EnumPattern × Tree) → Paths
   | [] => {}
@@ -195,7 +195,7 @@ def Tree.fold (alg : String → Layer α → α) (p : String) : Tree → α
   | .done => alg p .done
   | .implicitReturn => alg p .implicitReturn
   | .afterTerminal t k => alg p (.afterTerminal (t.fold alg (p ++ ".end")) (k.fold alg (p ++ ".next")))
-  | .ret a => alg p (.ret a)
+  | .ret a proofs => alg p (.ret a proofs)
   | .bind x a k m => alg p (.bind x a (k.fold alg (p ++ ".next")) m)
   | .letPlace pat root k => alg p (.letPlace pat root (k.fold alg (p ++ ".next")))
   | .matchPlace pat root arm k =>
@@ -266,7 +266,7 @@ def resolve (p : String) (layer : Layer (Bindings → Tree)) (env : Bindings) : 
   | .done => .done
   | .implicitReturn => .implicitReturn
   | .afterTerminal t k => .afterTerminal (t env) (k env)
-  | .ret a => .ret (use a)
+  | .ret a proofs => .ret (use a) proofs
   | .bind x a k m => .bind (fresh x) (use a) (k ((x,fresh x)::env)) m
   | .letPlace pat root k =>
     let binder := fun x => if (env.lookup x).isSome then "$local." ++ p ++ "." ++ x else x
@@ -687,7 +687,7 @@ def typeNode (implicit : List String) (w : World) (r : Ty) (p : String) (layer :
   | .loop _ b k => b env; k env
   | .implicitReturn => if implicit.contains p then check (some .unit) (some r) else pure ()
   | .afterTerminal t k => t env; k env
-  | .ret a => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
+  | .ret a _ => Build.stage (typeAtom w env p a) fun t => check (some t) (some r)
   | .bind x a k _ => Build.stage (typeAtom w env p a) fun t => k ((x,t)::env)
   | .letPlace pat root k =>
     let ty ← typeAtom w env p (.localVar root)
@@ -768,7 +768,7 @@ def Layer.syntax : Layer α → Layer Unit
   | .done => .done
   | .implicitReturn => .implicitReturn
   | .afterTerminal .. => .afterTerminal () ()
-  | .ret a => .ret a
+  | .ret a proofs => .ret a proofs
   | .bind x a _ m => .bind x a () m
   | .letPlace pat root _ => .letPlace pat root ()
   | .matchPlace pat root _ _ => .matchPlace pat root () ()
@@ -806,7 +806,7 @@ def reachNode (w : World) (p : String) (node : Layer Reach) : Reach :=
   | .done => {}
   | .implicitReturn => {implicit := [p]}
   | .afterTerminal a b => a.thenBlock b
-  | .ret _ => { statement with finishes := false }
+  | .ret .. => { statement with finishes := false }
   | .transfer d => { statement with finishes := false, breaksHere := d == .leave }
   | .loop _ body next =>
     (⟨body.breaksHere,false,fun r => check r *> body.check r,body.implicit⟩ : Reach).thenBlock next
@@ -900,7 +900,7 @@ def uses (w : World) (r : Ty) (p : String) (node : Layer (Env → List Use)) (en
     | _ => []
   let arg := childUses w env p
   match node with
-  | .ret a => ⟨op a,.known r,false⟩ :: arg a
+  | .ret a _ => ⟨op a,.known r,false⟩ :: arg a
   | .bind x (.annotated a t) k _ =>
     ⟨op a,.known t,true⟩ :: arg a ++ k ((x,op a)::env)
   | .bind x a k _ => arg a ++ k ((x,op a)::env)
@@ -1031,7 +1031,7 @@ def retype (choose : String → List Ty → Build Ty) (edges : List Use) (p : St
   | .done => pure .done
   | .implicitReturn => pure .implicitReturn
   | .transfer d => pure (.transfer d)
-  | .ret a => .ret <$> resolveAtom choose edges p a
+  | .ret a proofs => return .ret (← resolveAtom choose edges p a) proofs
   | .bind x a k m => return .bind x (← resolveAtom choose edges p a) (← k) m
   | .letPlace pat root k => .letPlace pat root <$> k
   | .matchPlace pat root arm k => return .matchPlace pat root (← arm) (← k)
@@ -1099,7 +1099,7 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.
   dropHeader p.header
   if p.header.dropDef then
     match p.body with
-    | .implicitReturn | .ret .unit => pure ()
+    | .implicitReturn | .ret .unit _ => pure ()
     | _ => return ← .blocked (atType "body" "core.check.drop-def") "Drop method body outside fragment"
   typeCheck "declarations" {node := .declarations,world := p.world} ["distinct declarations","finite inline records"] rules
   if p.world.glueSigs.any (fun (name,_) => (p.world.functions.lookup name).isSome) then
@@ -1129,7 +1129,7 @@ def typingDeclarations (p : Input) (rules := typingRules) : Build Unit := Build.
 -- the enclosing obligation. This guard only limits coverage. Ordinary
 -- typing, source selection and the Core checker still check every use.
 private def observesThenReturns (w : World) (x : String) (ty : Ty) : Tree → Bool
-  | .ret (.localVar y) => x == y
+  | .ret (.localVar y) _ => x == y
   | .letPlace pat root k =>
     root == x && (pat.boundTypes w ty).all (fun (y,t) => y != x && w.copyTy t) &&
       observesThenReturns w x ty k
@@ -1154,7 +1154,7 @@ private def intactTransfer (p : Input) (candidate : Tree) : Bool :=
 private def linearEnumFragment (w : World) (candidate : Tree) : Bool :=
   w.linearNames.all (fun name => (w.enums.lookup name).any fun e => !e.drop && !e.copy) &&
     candidate.fold (fun _ layer => match layer with
-      | .done | .implicitReturn | .ret _ => true
+      | .done | .implicitReturn | .ret .. => true
       | .call _ _ k | .letPlace (.tuple _) _ k | .bind _ (.localVar _) k false => k
       | .matchEnum _ arms k => k && arms.all Prod.snd
       | .branch _ l r k => l && r && k
@@ -1267,7 +1267,9 @@ def shape (w : World) (edges : List IntegerTyping.Use) (env : Names) (bindings :
     Tree → Tree → Build Unit
   | .done,.done | .implicitReturn,.implicitReturn => pure ()
   | .transfer a,.transfer b => requireShape p (a == b)
-  | .ret a,.ret b => atom w edges env bindings p b a
+  | .ret a x,.ret b y => do
+    requireShape p (x == y)
+    atom w edges env bindings p b a
   | .bind x a k m,.bind y b rest n => do
     requireShape p (!(env.any (·.1 == y)) && m == n)
     atom w edges env bindings p b a

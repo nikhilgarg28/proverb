@@ -162,6 +162,7 @@ private def inputs (f : File) (n : Nat) : Except String (Contract.Slots (Option 
     return (← ident f entry,← proofName f arg))
 
 private def outputs (f : File) (n : Nat) : Except String (Contract.Slots String) := do
+  if f.has n "Ident" && !f.has n "LParen" then return .positional [← ident f n]
   if f.has n "LParen" then
     unless (f.children n).all (fun i => ["LParen","RParen","Ident","Comma"].contains (f.kind i)) do
       throw "unsupported positional proof binder"
@@ -316,6 +317,16 @@ private def patternRoot (f : File) (n : Nat) : Except String (String × (Tree �
     let x := "$temporary." ++ toString n
     return (x,fun body => .bind x value body)
 
+-- A suffix on a call supplies its inputs. On a scalar return it
+-- supplies the enclosing function's outgoing proofs.
+private def returnTree (f : File) (n : Nat) : Except String Tree := do
+  let e ← unparen f n
+  if f.kind e == "WithPerms" then
+    let #[value,proofs] := f.nodes e | throw "expected result and return proofs"
+    if f.kind (← unparen f value) != "CallExpr" then
+      return .ret (← atom f value) (← inputs f proofs)
+  return .ret (← atom f e)
+
 partial def block (f : File) (cs : Lengths) (r : Ty) (outer : Bool) (n : Nat) : Except String Tree :=
   statements f cs r outer (f.nodes n).toList
 where
@@ -370,7 +381,7 @@ where
               -- Preserve the tail result so typing does not reject it as a
               -- discarded statement before the borrowed-pattern gap is reached.
               let body ← if f.kind b == "Block" then block f cs r returns b
-                else if returns then pure (.ret (← atom f b))
+                else if returns then returnTree f b
                 else pure (.statement (← atom f b) .done)
               let k ← if returns then pure .done else next ()
               return wrap (.matchPlace (← letPlacePattern f pat) root body k)
@@ -379,7 +390,7 @@ where
             let pattern ← enumPattern f (← node f arm 0)
             let b ← node f arm 1
             let body ← if f.kind b == "Block" then block f cs r returns b
-              else if returns then pure (.ret (← atom f b))
+              else if returns then returnTree f b
               else pure (.statement (← atom f b) .done)
             return (pattern,body)
           if returns then return wrap (.matchEnum root arms .done)
@@ -412,8 +423,9 @@ where
           return .assign x (← atom f (← node f e 1)) (← next ()) fields
         | "ReturnExpr" | "BreakExpr" | "ContinueExpr" =>
           let transfer ← if f.kind e == "ReturnExpr" then do
-            let value ← (f.nodes e)[0]?.mapM (atom f)
-            pure (.ret (value.getD .unit))
+            match (f.nodes e)[0]? with
+            | none => pure (.ret .unit)
+            | some value => returnTree f value
           else do
             unless (f.nodes e).isEmpty && (f.children e).size == 1 do throw "label or value on transfer"
             pure (.transfer (if f.kind e == "BreakExpr" then .leave else .again))
@@ -458,9 +470,9 @@ where
           | .localVar x => return .call name x (← next ())
           | value => return .statement (.callValue name value) (← next ())
         | _ =>
+          if rest.isEmpty && !f.has st "Semi" && outer then return ← returnTree f e
           let v ← atom f e
           if rest.isEmpty && !f.has st "Semi" then
-            if outer then return .ret v
             let .unit := v | throw "value-producing statement arm"
           return .statement v (← next ())
       | k => throw s!"unsupported statement {k}"
@@ -498,7 +510,8 @@ def fn (f : File) (cs : Lengths) (item : Nat) : Except String (String × Header 
         throw "expected leading final equality"
       finalEquals := finalEquals ++ [(← simplePath f (← node f left 0), ← simplePath f (← node f b 1))]
     else
-      gives := gives ++ [(← ident f g,← comparison f cs ((resultName,.val,r)::params) e)]
+      let label := ((f.child g "Ident").map f.text).getD ("$give." ++ toString gives.length)
+      gives := gives ++ [(label,← comparison f cs ((resultName,.val,r)::params) e)]
   let names := params.map Prod.fst ++ needNames.filterMap id ++ gives.map Prod.fst
   unless names.Nodup && (gives.isEmpty || !names.contains resultName) do
     throw "overlapping contract names"
