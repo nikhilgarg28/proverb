@@ -1,0 +1,245 @@
+import Proverb.CoreSpec.MemBlockLitmus
+
+/-!
+# The content of a cell (`cell.primitive`)
+
+```
+struct Content<T: ?Discard>;               // a cell's content: the bytes of a `T`, and no field
+struct Held<k: Nat> {}                     // linear, no run-time part
+```
+
+What a type's fields decide, such as whether a value may be dropped, the
+hidden `T` decides here. What needs a field is refused.
+-/
+namespace Proverb.CoreSpec.Kernel.CellLitmus
+open Proverb.CoreSpec Proverb.CoreSpec.Kernel Proverb.CoreSpec.Kernel.KernelLitmus
+open Proverb.CoreSpec.Kernel.MemRunLitmus (unit let_)
+open Proverb.CoreSpec.Kernel.GenericRunLitmus (int T)
+open Proverb.CoreSpec.Kernel.ConstParamLitmus (held)
+
+def content (t : Ty) : Ty := .named "Content" [t] [] []
+def contentDecl : StructDecl :=
+  { name := "Content", typeParams := [{ name := "T", maybeLinear := true }], fields := [], plain := true, sealed := some "cell", cell := some T }
+
+/-- `fn main(c: mode Content<t>) -> r { body }`, in the module of `Content`. -/
+def case_ (name : String) (t : Ty) (r : Ty) (body : S) (expect : String := "ok") (mode : Mode := .val)
+    (decl := contentDecl) (more : List StructDecl := []) : TraitCase :=
+  { name, body, expect, structs := [decl, ConstParamLitmus.heldDecl] ++ more
+    sig := { params := [("c", mode, content t)], ret := .owned r } }
+
+def ret : S := .ret (int 0 8 false) []
+
+def cases : List TraitCase := [
+  case_ "a content that may be dropped is dropped" u8 u8 ret,
+  case_ "a content is given back whole" (held (.nat 1)) (content (held (.nat 1))) (.ret (.move (loc "c")) []),
+  case_ "a linear content is dropped" (held (.nat 1)) u8 ret "core.check.return",
+  case_ "a content is copied" u8 (.tuple [content u8, content u8])
+    (let_ "d" (content u8) (.use (.copy (loc "c"))) <|
+      .ret (.move (loc "d")) []) "core.check.copy",
+  case_ "a content is built" u8 (content u8) (let_ "d" (content u8) (.struct (content u8) [] []) <| .ret (.move (loc "d")) []) "core.syntax.statements",
+  case_ "a content is taken apart" u8 u8 (.destruct (loc "c") ret) "core.check.destruct",
+  case_ "a cell's content with a field" u8 u8 ret "cell.primitive"
+    (decl := { contentDecl with fields := [("v", T)] }),
+  case_ "a cell's content declared Copy" u8 u8 ret "cell.primitive" (decl := { contentDecl with copy := true }),
+  case_ "a cell's content that is another type" u8 u8 ret "cell.primitive" (decl := { contentDecl with cell := some u8 }),
+  case_ "a cell's content that is not sealed" u8 u8 ret "cell.primitive" (decl := { contentDecl with sealed := none }),
+  -- a type that holds itself has no size, also through a cell
+  case_ "a struct inside its own cell" u8 u8 ret "types.decl.finite"
+    (more := [{ name := "Loop", fields := [("c", content (.named "Loop" [] [] []))] }])]
+
+/-! ## Runs
+
+`fn cell_new<T>(v: T) -> Content<T>`, `fn cell_into<T>(c: Content<T>) -> T` and
+`fn cell_at<T>(c: &Content<T>) -> Ptr<T>`, the operations on a content. As in
+`MemRunLitmus`, the contracts belong to `foundation`. -/
+
+section
+open Proverb.CoreSpec.Kernel.MemRunLitmus (u64 usize p_ op pairU64 permission endPermission)
+open Proverb.CoreSpec.Kernel.GenericRunLitmus (gopt)
+
+abbrev Sg := GenericRunLitmus.Sg
+
+def call := GenericRunLitmus.call
+
+def cellSig (op : MemOp) : Sg :=
+  let one (m : Mode) (p r : Ty) : Sg :=
+    { typeParams := [{ name := "T", maybeLinear := true }], params := [("c", m, p)], ret := .owned r, intrinsic := some (.mem op) }
+  match op with
+  | .cellNew => one .val T (content T)
+  | .cellInto => one .val (content T) T
+  | .cellGet | .cellGetMut =>
+    let right : Mode := if op == .cellGet then .shr else .mut
+    { one .shr (content T) T with
+      params := [("c", .shr, content T), ("r", right, permission)], ret := .places [(op == .cellGetMut, T)] }
+  | _ => one .shr (content T) (.ptr T)
+
+def opFns : List (String × Sg) :=
+  [("cell_new", cellSig .cellNew), ("cell_into", cellSig .cellInto), ("cell_at", cellSig .cellAt),
+   ("get", cellSig .cellGet), ("get_mut", cellSig .cellGetMut)]
+
+/-- `struct Held { tag: u32, c: Content<u32> }`: a cell beside a plain field. -/
+def beside : Ty := .named "Beside" [] [] []
+def besideDecl : StructDecl := { name := "Beside", fields := [("tag", u32), ("c", content u32)], plain := true }
+
+/-- `fn put<T>(c: &Content<T>, v: T) { store(cell_at(c), v) }` -/
+def putSig (t : Ty) (ps : List (CoreSpec.TyParam KTm KTy) := []) : Sg :=
+  { typeParams := ps, params := [("c", .shr, content t), ("v", .val, t)], ret := .owned unit }
+def putBody (t : Ty) (v : Operand KTm KTy) : S :=
+  let_ "p" (.ptr t) (call "cell_at" [t] [.shr (loc "c")]) <|
+  op "s" "store" t [p_ "p", .val v] <| .ret (.const .unit) []
+
+/-- `fn put_in(b: &Beside, v: u32) { store(cell_at(&b.c), v) }` -/
+def putInSig : Sg := { params := [("b", .shr, beside), ("v", .val, u32)], ret := .owned unit }
+def putInBody : S :=
+  let_ "p" (.ptr u32) (call "cell_at" [u32] [.shr (.field (loc "b") "c")]) <|
+  op "s" "store" u32 [p_ "p", p_ "v"] <| .ret (.const .unit) []
+
+/-- `fn optional<T>() -> usize { size_of::<GOpt<Content<T>>>() }` -/
+def optionalSig : Sg := { typeParams := [{ name := "T" }], params := [], ret := .owned usize }
+def optionalBody : S :=
+  let_ "n" usize (call "size_of" [gopt (content T)] []) <| .ret (.copy (loc "n")) []
+
+/-- `fn rewrap<T>(c: Content<T>) -> Content<T> { cell_new(cell_into(c)) }` -/
+def rewrapSig : Sg :=
+  { typeParams := [{ name := "T" }], params := [("c", .val, content T)], ret := .owned (content T) }
+def rewrapBody : S :=
+  let_ "v" T (call "cell_into" [T] [.val (.move (loc "c"))]) <|
+  let_ "d" (content T) (call "cell_new" [T] [.val (.move (loc "v"))]) <| .ret (.move (loc "d")) []
+
+/-- `fn exchange<T>(c: &Content<T>, r: &mut Permission, v: T) -> T { replace(get_mut(c, r), v) }` -/
+def exchangeSig (t : Ty) (ps : List (CoreSpec.TyParam KTm KTy) := []) : Sg :=
+  { typeParams := ps, params := [("c", .shr, content t), ("r", .mut, permission), ("v", .val, t)], ret := .owned t }
+def exchangeBody (t : Ty) (v : Operand KTm KTy) : S :=
+  .holdCall "h" { callee := .fn "get_mut", types := [t] } [.shr (loc "c"), .mut (loc "r")] [] [] [] <|
+  let_ "old" t (.use (match v with | .copy _ => .copy (loc "h") | _ => .move (loc "h"))) <|
+  (match v with | .copy _ => fun s => .clear (loc "h") s | _ => id : S → S) <| .assign (loc "h") (.use v) <| .release "h" [] <| .ret (match v with | .copy _ => .copy (loc "old") | _ => .move (loc "old")) []
+
+/-- `trait Put { fn put_both(t: &Self); }`, implemented for a tuple of two
+cells, whose first gets 9, and `trait Visit { fn go<U: Put>(t: &U); }`,
+implemented for `u8` by `fn visit<U: Put>(t: &U) { U::put_both(t) }`. -/
+def both : Ty := .tuple [content u32, content u32]
+def putTrait : TraitDecl :=
+  { name := "Put", interface := .lam (.sort 1) boolTy
+    members := [("put_both", { params := [("t", .shr, .param "Self")], ret := .owned unit })] }
+def putImpl : Impl :=
+  { name := "put_two", ty := both, trait := "Put", witness := star, members := [("put_both", "put_first")] }
+def putFirstBody : S :=
+  let_ "s" unit (call "put_u32" [] [.shr (.field (loc "t") "0"), .val (GenericRunLitmus.int 9 32 false)]) <|
+  .ret (.const .unit) []
+def visitSig : Sg :=
+  { typeParams := [{ name := "U", bounds := ["Put"] }], params := [("t", .shr, .param "U")], ret := .owned unit }
+def visitBody : S :=
+  let_ "s" unit (.call { callee := .member "Put" [.param "U"] "put_both", evidence := [.bound (.param "U") 0 []] }
+    [.shr (loc "t")] [] [] []) <|
+  .ret (.const .unit) []
+def visitTrait : TraitDecl :=
+  { name := "Visit", interface := .lam (.sort 1) boolTy, members := [("go", visitSig)] }
+def visitImpl : Impl :=
+  { name := "visit_u8", ty := u8, trait := "Visit", witness := star, members := [("go", "visit")] }
+/-- `fn through<X: Visit>(a: &Content<u32>, b: &Content<u32>) { X::go((a, b)) }`:
+the member takes the address of one tuple, and the two cells are at two
+places, so the call isn't made through the table. -/
+def throughSig : Sg :=
+  { typeParams := [{ name := "X", bounds := ["Visit"] }]
+    params := [("a", .shr, content u32), ("b", .shr, content u32)], ret := .owned unit }
+def throughBody : S :=
+  let_ "s" unit (.call { callee := .member "Visit" [.param "X"] "go", types := [both]
+                         evidence := [.bound (.param "X") 0 [], .impl "put_two" [] [] []] }
+    [.shrs [loc "a", loc "b"]] [] [] []) <|
+  .ret (.const .unit) []
+
+def helpers : List (String × Sg × S) :=
+  [("put_first", { params := [("t", .shr, both)], ret := .owned unit }, putFirstBody),
+   ("visit", visitSig, visitBody), ("through", throughSig, throughBody),
+   ("put", putSig T [{ name := "T" }], putBody T (.move (loc "v"))), ("put_u32", putSig u32, putBody u32 (.copy (loc "v"))),
+   ("put_in", putInSig, putInBody), ("rewrap", rewrapSig, rewrapBody), ("optional", optionalSig, optionalBody),
+   ("exchange", exchangeSig T [{ name := "T" }], exchangeBody T (.move (loc "v"))),
+   ("exchange_u32", exchangeSig u32, exchangeBody u32 (.copy (loc "v")))]
+
+def newU32 (c : String) (n : Int) (rest : S) : S :=
+  let_ c (content u32) (call "cell_new" [u32] [.val (GenericRunLitmus.int n 32 false)]) rest
+
+def u32c (n : Int) : Arg KTm KTy := .val (GenericRunLitmus.int n 32 false)
+
+/-- What is in the cell `c`, taken out. -/
+def takeOut (t : Ty) (rest : S) : S := let_ "x" t (call "cell_into" [t] [.val (.move (loc "c"))]) rest
+
+/-- 7 goes out and 9 goes in, and the sum of both is read. -/
+def lent (f : String) (ts : List Ty) : S :=
+  newU32 "c" 7 <|
+  let_ "r" permission (.struct permission [] []) <|
+  let_ "old" u32 (call f ts [.shr (loc "c"), .mut (loc "r"), u32c 9]) <|
+  .holdCall "h" { callee := .fn "get", types := [u32] } [.shr (loc "c"), .shr (loc "r")] [] [] [] <|
+  let_ "now" u32 (.use (.copy (loc "h"))) <| .release "h" [] <|
+  let_ "d" unit (call "drop" [permission] [.val (.move (loc "r"))]) <|
+  let_ "sum" u32 (call "add32" [] [p_ "old", p_ "now"]) <|
+  .ret (.copy (loc "sum")) []
+
+/-- Name, result type, body, and the number it gives. -/
+def runs : List (String × Ty × S × Int) := [
+  ("a value put in and taken out", u32,
+    newU32 "c" 7 <| takeOut u32 <| .ret (.copy (loc "x")) [], 7),
+  ("a cell written behind a shared borrow", u32,
+    newU32 "c" 7 <| let_ "u" unit (call "put_u32" [] [.shr (loc "c"), u32c 9]) <|
+    takeOut u32 <| .ret (.copy (loc "x")) [], 9),
+  ("a cell written behind a shared borrow by generic code", u32,
+    newU32 "c" 7 <| let_ "u" unit (call "put" [u32] [.shr (loc "c"), u32c 9]) <|
+    takeOut u32 <| .ret (.copy (loc "x")) [], 9),
+  ("two cells lent in a tuple to a member called through a bound", u32,
+    newU32 "c" 7 <| newU32 "d" 8 <|
+    let_ "u" unit (.call { callee := .fn "through", types := [u8], evidence := [.impl "visit_u8" [] [] []] }
+      [.shr (loc "c"), .shr (loc "d")] [] [] []) <|
+    takeOut u32 <| .ret (.copy (loc "x")) [], 9),
+  ("a cell in a struct written behind a shared borrow", u32,
+    newU32 "c" 7 <|
+    let_ "b" beside (.struct beside [("tag", GenericRunLitmus.int 1 32 false), ("c", .move (loc "c"))] []) <|
+    let_ "u" unit (call "put_in" [] [.shr (loc "b"), u32c 9]) <|
+    .destruct (loc "b") <|
+    let_ "x" u32 (call "cell_into" [u32] [.val (.move (.field (loc "b") "c"))]) <|
+    .ret (.copy (loc "x")) [], 9),
+  ("a struct in a cell taken out by generic code", u64,
+    let_ "v" pairU64 (call "mk" [u64] [.val (GenericRunLitmus.int 3 64 false), .val (GenericRunLitmus.int 4 64 false)]) <|
+    let_ "d" (content pairU64) (call "cell_new" [pairU64] [.val (.move (loc "v"))]) <|
+    let_ "c" (content pairU64) (call "rewrap" [pairU64] [.val (.move (loc "d"))]) <|
+    takeOut pairU64 <| .ret (.copy (.field (loc "x") "b")) [], 4),
+  ("a cell without bytes", u32,
+    let_ "c" (content unit) (call "cell_new" [unit] [.val (.const .unit)]) <|
+    takeOut unit <| .ret (GenericRunLitmus.int 5 32 false) [], 5),
+  ("a cell's content lent and changed", u32, lent "exchange_u32" [], 16),
+  ("a cell's content lent and changed by generic code", u32, lent "exchange" [u32], 16),
+  -- a pointer in a cell gives no spare value: the tag has a word of its own
+  ("the size of an optional cell with a pointer", usize,
+    let_ "n" usize (call "size_of" [gopt (content (.ptr u32))] []) <| .ret (.copy (loc "n")) [], 16),
+  ("the size of an optional cell with a pointer in generic code", usize,
+    let_ "n" usize (call "layout" [gopt (content (.ptr u32))] []) <| .ret (.copy (loc "n")) [], 816),
+  ("the size of an optional cell of a type parameter", usize,
+    let_ "n" usize (call "optional" [.ptr u32] []) <| .ret (.copy (loc "n")) [], 16)]
+
+def runProgram (base : Program) (R : Ty) (body : S) : Program :=
+  let P := MemRunLitmus.program base u32 R body
+  { P with
+    structs := P.structs ++ [contentDecl, besideDecl]
+    traits := P.traits ++ [putTrait, visitTrait]
+    impls := P.impls ++ [putImpl, visitImpl]
+    fns := ("add32", { params := [("a", .val, u32), ("b", .val, u32)], ret := .owned u32, intrinsic := some (.arith .add .wrapping) }) :: opFns ++ helpers.map (fun (n, g, _) => (n, g)) ++ P.fns
+    bodies := helpers.map (fun (n, _, b) => (n, b)) ++ P.bodies }
+
+/-- A signature that is not the operation's. -/
+def shapes : List (String × Sg) := [
+  ("a cell's address from a cell given by value", { cellSig .cellAt with params := [("c", .val, content T)] }),
+  ("a cell's address from a type that is no cell", { cellSig .cellAt with params := [("c", .shr, T)] }),
+  ("a value taken out at another type", { cellSig .cellInto with ret := .owned u32 }),
+  ("a content lent mutably by a shared right", { cellSig .cellGetMut with params := (cellSig .cellGet).params }),
+  ("a value put in that is no cell afterwards", { cellSig .cellNew with ret := .owned T })]
+
+def programs (base : Program) : List (String × Program) :=
+  let P := withDecls base
+  cases.map (fun t => (s!"cells, {t.name}", traitProgram P t))
+    ++ runs.map (fun (n, R, body, _) => (s!"cells, {n}", runProgram base R body))
+    ++ shapes.map (fun (n, sig) =>
+      let P := runProgram base u32 (.ret (GenericRunLitmus.int 0 32 false) [])
+      (s!"cells, {n}", { P with fns := ("odd", sig) :: P.fns }))
+
+end
+
+end Proverb.CoreSpec.Kernel.CellLitmus

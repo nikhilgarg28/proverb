@@ -361,6 +361,40 @@ pub fn main() -> u32 {{ kernel(7) }}"
     assert!(error.contains("two places overlap"), "{error}");
 }
 
+/// What lies in a cell may change behind `&` (`cell.holds`), so LLVM is told
+/// nothing about a `&` to a type with a cell.
+#[test]
+fn llvm_may_not_assume_that_a_cell_stays_the_same() {
+    let source = "use std::cell::{CellId, PrimitiveCell, Right};
+struct Counted { hits: PrimitiveCell<u32>, rest: [u32; 9] }
+fn step<i: CellId>(c: &Counted, plain: &[u32; 9], right: &mut Right<i, u32>) -> u32
+    needs(@(snap!(c).hits.id() === i))
+{
+    let was = c.hits.get(&right).wrapping_add(plain[0]);
+    c.hits.get_mut(&mut right) = was;
+    c.rest[0].wrapping_add(was)
+}
+pub fn kernel(n: u32) -> u32 {
+    let (_, hits, mut right) = PrimitiveCell::new(n);
+    let c = Counted { hits, rest: [5; 9] };
+    let plain = [1u32; 9];
+    let first = step(&c, &plain, &mut right);
+    first.wrapping_add(step(&c, &plain, &mut right))
+}
+pub fn main() -> u32 { kernel(7) }";
+    let text = llvm_kernel(source, false);
+    let step = text
+        .lines()
+        .find(|l| l.starts_with("define internal swiftcc i32") && l.contains("readonly"))
+        .unwrap_or_else(|| panic!("{text}"));
+    let params: Vec<&str> = step.split("ptr").skip(1).collect();
+    assert_eq!(params.len(), 2, "{step}");
+    for told in ["noalias", "readonly", "dereferenceable"] {
+        assert!(!params[0].contains(told), "{step}");
+        assert!(params[1].contains(told), "{step}");
+    }
+}
+
 /// Both sides of a `Merged` may be one place (`perm.merged`), so LLVM is told
 /// nothing about where they lie. The other places are still exclusive.
 #[test]
