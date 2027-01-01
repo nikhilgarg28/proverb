@@ -1,0 +1,92 @@
+//! The queue of `Env::Schedule`, from `util/env_posix.cc`. Any thread pushes
+//! a job, and one background thread runs them in order. C++ holds a
+//! `WorkQueue` by its address and starts that thread.
+use std::boxed::Box;
+use std::ffi::Foreign;
+use std::perm::{Abort, Heap};
+use std::sync::Mutex;
+use std::task::Cancelled;
+use std::thread::Suspend;
+use std::vec::Vec;
+
+import c "work_item_c.h" {
+    pub trusted "made by the thread that schedules it, run once by the background thread"
+    struct work_item;
+
+    trusted "calls the function, which may lock and wait, then deletes the item"
+    fn work_item_run(item: Foreign<work_item>) needs(&Heap, &Abort, &mut Suspend);
+}
+
+/// The jobs, oldest first: `front` reversed, then `back`.
+#[derive(!Discard)]
+pub struct Jobs {
+    front: Vec<Foreign<work_item>, Malloc>,
+    back: Vec<Foreign<work_item>, Malloc>,
+    count: usize,
+    started: bool,
+}
+
+#[derive(!Discard)]
+pub struct WorkQueue {
+    jobs: Mutex<Jobs>,
+}
+
+pub extern fn work_queue_new() -> Box<WorkQueue, Malloc> needs(&Heap, &Abort) {
+    let jobs = Jobs { front: Vec::new(), back: Vec::new(), count: 0, started: false };
+    Box::new(WorkQueue { jobs: Mutex::new(jobs) }).or_abort()
+}
+
+/// Puts a job at the end. True for the first one, whose caller starts the
+/// background thread.
+pub extern fn work_queue_push(q: &WorkQueue, item: Foreign<work_item>) -> bool
+    needs(&Heap, &Abort, &mut Suspend)
+{
+    using q.jobs.lock() as mut j {
+        j.back.push(item).or_abort();
+        j.count = j.count.wrapping_add(1);
+        let first = !j.started;
+        j.started = true;
+        first
+    }
+}
+
+/// The oldest job. `count` says that there is one.
+fn pop(j: &mut Jobs) -> Foreign<work_item> needs(&Heap, &Abort) {
+    if j.front.len() == 0 {
+        loop {
+            match j.back.pop() {
+                Some(item) => j.front.push(item).or_abort(),
+                None => break,
+            }
+        }
+    }
+    j.count = j.count.wrapping_sub(1);
+    match j.front.pop() {
+        Some(item) => item,
+        None => std::ops::abort(),
+    }
+}
+
+/// Waits until there is a job and takes it. Nothing signals: whoever frees the
+/// lock asks whether there is one now.
+fn take(q: &WorkQueue) -> Result<Foreign<work_item>, Cancelled>
+    needs(&Heap, &Abort, &mut Suspend)
+{
+    using q.jobs.lend() as r {
+        let w = r.lock_when(|j| j.count > 0);
+        using w as j {
+            let mut j = j?;
+            Ok(pop(&mut j.*))
+        }
+    }
+}
+
+/// The background thread: runs the jobs, each outside the lock.
+pub extern fn work_queue_run(q: &WorkQueue) needs(&Heap, &Abort, &mut Suspend) {
+    loop {
+        match take(&q) {
+            Ok(item) => work_item_run(item),
+            Err(_) => break,
+        }
+    }
+}

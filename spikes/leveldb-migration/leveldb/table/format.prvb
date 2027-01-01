@@ -3,7 +3,7 @@ use crate::util::coding::{coding_get_varint64, fixed32};
 
 /// Where a block is in the file. `len` is how many bytes were read, also when
 /// `ok` is false because the second number is missing.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct Handle {
     pub ok: bool,
     pub len: usize,
@@ -28,7 +28,7 @@ pub extern fn format_is_footer(s: &[u8]) -> bool {
 
 /// How many bytes to read for a block of `size` bytes and the five that follow
 /// it. `ok` is false for a size that no file can hold.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct ReadLength {
     pub ok: bool,
     pub len: usize,

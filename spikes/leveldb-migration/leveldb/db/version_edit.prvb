@@ -68,7 +68,7 @@ const BAD_TAG: u8 = 10;
 const LEVELS: u32 = 7;
 
 /// A number read at `end`, which is where the next field starts.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 struct Number {
     ok: bool,
     value: u64,
@@ -76,7 +76,7 @@ struct Number {
 }
 
 /// A string read at `start..end`.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 struct Span {
     ok: bool,
     start: usize,

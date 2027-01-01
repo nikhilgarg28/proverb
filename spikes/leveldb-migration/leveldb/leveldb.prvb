@@ -38,4 +38,6 @@ pub mod util {
     pub mod hash;
 
     pub mod logging;
+
+    pub mod work_queue;
 }

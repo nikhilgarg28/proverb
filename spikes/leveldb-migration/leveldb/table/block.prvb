@@ -5,7 +5,7 @@ use crate::util::coding::{coding_get_varint32, fixed32};
 /// A block is its entries, then `count` restart points of four bytes each
 /// starting at `restarts`, then `count` itself. `ok` is false if the restart
 /// points do not fit.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct BlockShape {
     pub ok: bool,
     pub restarts: u32,
@@ -70,7 +70,7 @@ fn point(base: usize, index: usize, room: usize, last: usize) -> (at: usize)
 
 /// One entry. Its key shares `shared` bytes with the key before it; the rest
 /// of the key is at `key`, and the value follows it.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct BlockEntry {
     pub ok: bool,
     pub shared: u32,
@@ -153,7 +153,7 @@ pub extern fn block_restart_entry(s: &[u8], restarts: u32, i: u32) -> (r: BlockE
 
 /// A step from one entry to the next. `more` is false at the end of the
 /// entries. `restart` is the last restart point that is not past the entry.
-#[derive(Copy, Discard)]
+#[derive(Copy)]
 pub extern struct BlockStep {
     pub more: bool,
     pub entry: BlockEntry,
