@@ -59,6 +59,9 @@ pub struct FileNames {
     /// Function declaration nodes inside blocks, in source order. Resolution
     /// already visits them; signature collection need not walk bodies again.
     pub local_functions: Vec<u32>,
+    /// The constants and statics inside blocks, in source order: what a body
+    /// says of them is part of the file's signatures, as for functions.
+    pub local_constants: Vec<u32>,
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,
