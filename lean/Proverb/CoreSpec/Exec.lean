@@ -656,7 +656,7 @@ def instantiate (L : List (String × LT)) (typeParams : List (TyParam Tm LT))
   need (f.types.length == typeParams.length) (err "core.check.call" "the number of type arguments differs")
   need (kindsMatch typeParams f.types)
     (err "core.check.const" "a const argument stands for a type, or a type for a const argument")
-  need (O.levelsOk L typeParams f.types) (err "core.level.check" "the type argument has the wrong level")
+  need (O.levelsOk L typeParams f.types) (err "core.level.check" "a type argument has the wrong level")
   need (O.memberBounds L f)
     (err "core.check.evidence" "the evidence for a member call's receiver does not prove its trait")
   let own := f.ownEvidence typeParams
