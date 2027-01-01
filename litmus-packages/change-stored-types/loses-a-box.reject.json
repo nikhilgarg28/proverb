@@ -1,0 +1,18 @@
+{
+  "question": "May the new type have a plain number where the old one owned a block?",
+  "spec": [
+    "corp.convert.values"
+  ],
+  "rfc": "0247",
+  "issue": "issues/change-cells-for-any-corp.md",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "use std::boxed::Box;\nuse std::heap::Malloc;\nuse std::vec::Vec;\n\n#[repr(C)]\nstruct Owner { n: u64, b: Box<u64, Malloc> }\n#[repr(C)]\nstruct Plain { n: u64, b: u64 }\n\nfn send(v: Vec<Owner, Malloc>) -> Vec<Plain, Malloc> {\n    v.reinterpret_inner(|x| Plain { n: x.n, b: 0 })\n}\n"
+  },
+  "error": {
+    "code": "P0312",
+    "path": "app/main.prvb",
+    "contains": "v.reinterpret_inner"
+  }
+}

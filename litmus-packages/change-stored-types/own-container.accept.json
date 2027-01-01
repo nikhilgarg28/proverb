@@ -8,6 +8,6 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::mem::{FULL, Loc};\nuse std::heap::{Grants, reinterpret_cells};\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\nstruct Run<T: ?Discard, a: Loc, n: Nat> { p: Ptr<T>, g: Grants<T, a, n, FULL>, at: @(p.loc() === a) }\n\nfn send<a: Loc, n: Nat>(r: Run<Local, a, n>) -> Run<Wire, a, n> {\n    let Run { p, g, at } = r;\n    let (q, g2) = reinterpret_cells(p, g, |l: Snap<Local>| Wire { x: l.a, y: l.b });\n    Run { p: q, g: g2, at: _ }\n}\n"
+    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::mem::{FULL, Loc};\nuse std::heap::{Grants, reinterpret_cells};\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\n#[derive(!Discard)]\nstruct Run<T: ?Discard, a: Loc, n: Nat> { p: Ptr<T>, g: Grants<T, a, n, FULL>, at: @(p.loc() === a) }\n\nfn send<a: Loc, n: Nat>(r: Run<Local, a, n>) -> Run<Wire, a, n> {\n    let Run { p, g, at } = r;\n    let (q, g2) = reinterpret_cells(p, g, |l: Snap<Local>| Wire { x: l.a, y: l.b });\n    Run { p: q, g: g2, at: _ }\n}\n"
   }
 }

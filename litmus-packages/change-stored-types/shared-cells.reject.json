@@ -8,7 +8,7 @@
   "entry": "app",
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
-    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::mem::{Frac, Loc};\nuse std::heap::{Grants, reinterpret_cells};\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\nfn send<a: Loc, n: Nat, f: Frac>(p: Ptr<Local>, g: Grants<Local, a, n, f>) needs(@(p.loc() === a)) {\n    let (q, g2) = reinterpret_cells(p, g, |l: Snap<Local>| Wire { x: l.a, y: l.b });\n}\n"
+    "app/main.prvb": "use foundation::logical::Nat;\nuse foundation::mem::{Frac, Loc};\nuse std::heap::{Grants, reinterpret_cells};\n\n#[repr(C)]\nstruct Local { a: u32, b: u32 }\n#[repr(C)]\nstruct Wire { x: u32, y: u32 }\n\nfn send<a: Loc, n: Nat, f: Frac>(\n    p: Ptr<Local>,\n    g: Grants<Local, a, n, f>,\n) -> (q: Ptr<Wire>, g2: Grants<Wire, a, n, f>)\n    needs(@(p.loc() === a))\n{\n    reinterpret_cells(p, g, |l: Snap<Local>| Wire { x: l.a, y: l.b })\n}\n"
   },
   "error": {
     "code": "P0200",
