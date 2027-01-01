@@ -984,6 +984,8 @@ struct Fcx<'c, 'r> {
     /// The carriers of the try blocks around, innermost last: where a `?`
     /// goes (`ops.try.control`).
     try_targets: Vec<Ty>,
+    /// The question mark of the head component being checked, if written.
+    using_question: Option<u32>,
     /// with the file each is in
     diags: Vec<(FileId, Diagnostic)>,
     /// integer literals to hold to their type's range: where, the type,
@@ -1449,6 +1451,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             stated: FastMap::default(),
             loops: Vec::new(),
             try_targets: Vec::new(),
+            using_question: None,
             diags: Vec::new(),
             literals: Vec::new(),
             repeats: Vec::new(),
@@ -7126,7 +7129,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
             }
             _ => c,
         };
+        let form = head_expression(c);
+        let question = (written.is_none() && form.kind() == K::TryExpr).then_some(form.index());
+        let before = std::mem::replace(&mut self.using_question, question);
         let ty = self.check_place(c, None, written == Some(true));
+        self.using_question = before;
         if written == Some(true) {
             self.require_mutable(c, "entered by `using &mut`");
         }
@@ -7136,6 +7143,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         // `&S` and `&mut S` name the place they refer to (`ops.using`)
         let shared =
             matches!(self.kind(ty), Kind::Adt(id, _) if Some(id) == self.cx.shared_reference);
+        let mut owned = false;
         let receiver = match self.kind(ty) {
             Kind::Adt(id, l)
                 if Some(id) == self.cx.shared_reference
@@ -7144,14 +7152,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.tys.list(l)[1]
             }
             _ => {
-                if let Some(value) = self.temporary_root(c) {
-                    self.report(Diagnostic::new(
-                        codes::NOT_A_PLACE,
-                        "the head of a `using` block must name a place",
-                        value.span(),
-                        "this expression does not name a place",
-                    ));
-                    return (self.error_ty(), self.error_ty(), false);
+                if !self.unsaid(ty)
+                    && let Some(value) = self.temporary_root(c)
+                {
+                    owned = written.is_none()
+                        && matches!(
+                            form.kind(),
+                            K::CallExpr | K::MethodCall | K::TryExpr | K::StructExpr
+                        )
+                        && !self.is_place(c);
+                    if !owned {
+                        self.report(Diagnostic::new(
+                            codes::NOT_A_PLACE,
+                            "the head of a `using` block must name a place",
+                            value.span(),
+                            "this expression does not name a place",
+                        ));
+                        return (self.error_ty(), self.error_ty(), false);
+                    }
                 }
                 ty
             }
@@ -7167,16 +7185,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             [false, true]
         };
-        let mut found = Ok(None);
-        let kinds = modes
-            .into_iter()
-            .flat_map(|exclusive| [false, true].map(|during| ScopeKind { during, exclusive }));
-        for kind in kinds {
-            found = self.scope_entry(receiver, id, kind, periods);
-            if !matches!(found, Ok(None)) {
-                break;
-            }
-        }
+        let found = self.select_scope(receiver, id, modes, periods);
         let mut entry = match found {
             Ok(Some(entry)) => entry,
             Ok(None) => {
@@ -7207,7 +7216,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     )
                     .help("name a place held by `&mut`"),
                 );
-            } else {
+            } else if !owned {
                 self.require_mutable(c, "entered by `using`");
             }
         }
@@ -7225,6 +7234,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let bound = (entry.key, entry.inside, entry.during);
         self.scopes.push((id, entry));
         bound
+    }
+
+    fn select_scope(
+        &mut self,
+        receiver: Ty,
+        id: u32,
+        modes: [bool; 2],
+        periods: &mut Vec<(Ty, u32)>,
+    ) -> Result<Option<ScopeEntry>, String> {
+        for exclusive in modes {
+            for during in [false, true] {
+                let kind = ScopeKind { during, exclusive };
+                if let Some(entry) = self.scope_entry(receiver, id, kind, periods)? {
+                    return Ok(Some(entry));
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// The entry of `receiver` as a scope of `kind`, with what makes it one. A tuple of scopes entered
@@ -9553,6 +9580,11 @@ impl<'c, 'r> Fcx<'c, 'r> {
         Some(self.tys.subst(ret, &[carrier]))
     }
 
+    fn standard_carrier(&self, ty: Ty) -> bool {
+        matches!(self.kind(ty), Kind::Adt(id, _) if
+            self.cx.reader.is_lang(id, "option") || self.cx.reader.is_lang(id, "result"))
+    }
+
     /// `e?`: the operand's output; its residual goes to the innermost try
     /// block's carrier, or else to the function's result, which must take
     /// the same residual (`ops.try`, `ops.try.residual`, `ops.try.control`).
@@ -9566,6 +9598,66 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let t = self.zonk(t);
         if self.unsaid(t) {
             return self.unknown();
+        }
+        if self.using_question == Some(n.index()) && !self.standard_carrier(t) {
+            let receiver = match self.kind(t) {
+                Kind::Adt(id, args)
+                    if Some(id) == self.cx.shared_reference
+                        || Some(id) == self.cx.mutable_reference =>
+                {
+                    self.tys.list(args)[1]
+                }
+                _ => t,
+            };
+            let entry = self
+                .select_scope(receiver, n.index(), [false, true], &mut vec![])
+                .ok()
+                .flatten();
+            let fallible_entry = entry
+                .as_ref()
+                .is_some_and(|entry| self.standard_carrier(entry.inside));
+            // A bound can identify a scope without resolving its
+            // key-indexed Inside projection at this use.
+            if entry.is_some()
+                || ["scope", "during", "scope_mut", "during_mut"]
+                    .into_iter()
+                    .any(|item| self.scope_evidence(item, receiver).is_some())
+            {
+                let written = operand.text(self.text);
+                let message = if fallible_entry {
+                    format!("`{written}` gives its result when the scope is entered")
+                } else {
+                    format!("`{written}` is a scope where `?` needs an `Option` or a `Result`")
+                };
+                let help = format!("write `using {written} as t {{ let x = t?; .. }}`");
+                let help = if fallible_entry {
+                    format!("{help} to propagate after entry")
+                } else {
+                    format!("if entering this scope gives a fallible value, {help}")
+                };
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        message,
+                        n.child(K::Question).unwrap_or(n).span(),
+                        "`?` here acts on the head before entry",
+                    )
+                    .help(help),
+                );
+                return self.error_ty();
+            }
+            if self.try_parts(t).is_ok_and(|parts| parts.is_some()) {
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "`?` in a `using` head needs an `Option` or a `Result`",
+                        operand.span(),
+                        "this is a different kind of carrier",
+                    )
+                    .help("propagate with `?` in a separate `let` before entering the scope"),
+                );
+                return self.error_ty();
+            }
         }
         let Ok(parts) = self.try_parts(t) else {
             return self.unknown();
@@ -18793,6 +18885,16 @@ fn proposition_of(proof: Node<'_>) -> Option<Node<'_>> {
 fn unparen(mut e: Node<'_>) -> Node<'_> {
     while e.kind() == K::ParenExpr
         && let Some(inner) = e.children().find(|c| !c.is_token())
+    {
+        e = inner;
+    }
+    e
+}
+
+/// The written form of a head, ignoring grouping and supplied permissions.
+fn head_expression(mut e: Node<'_>) -> Node<'_> {
+    while matches!(e.kind(), K::ParenExpr | K::WithPerms)
+        && let Some(inner) = first_expr(e)
     {
         e = inner;
     }

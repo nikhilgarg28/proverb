@@ -13532,6 +13532,169 @@ fn main() -> u32 {
     }
 }
 
+#[test]
+fn fallible_using_heads_run_before_entry_and_clean_up_across_backends() {
+    let w = Workspace::new();
+    w.write("main.prvb", include_str!("using-head/order.prvb"));
+    for backend in backends() {
+        for profile in ["dev", "release"] {
+            let out = w.run(&[
+                "run",
+                "main.prvb",
+                "--backend",
+                backend,
+                "--profile",
+                profile,
+            ]);
+            assert_eq!(
+                out.status.code(),
+                Some(42),
+                "{backend} {profile}: {}",
+                text(&out)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "a|abA|ab12!yxBA|12!yxBA|1xA|1xA|1xA|b1zA",
+                "{backend} {profile}",
+            );
+        }
+    }
+}
+
+#[test]
+fn fallible_using_head_diagnostics() {
+    let w = Workspace::new();
+    let cases = [
+        (
+            "fn run<S: std::lifetime::Scope<Inside = Result<u32, u8>>>(gate: &S) -> Result<u32, u8> {
+                using gate? as x { Ok(x) }
+            }",
+            "P0225",
+            "using gate as t { let x = t?; .. }",
+        ),
+        (
+            "#[derive(!Discard)] struct Ticket { n: u32 }
+             fn redeem(t: Ticket) -> u32 { let Ticket { n } = t; n }
+             fn run<S: std::lifetime::Scope<Needs = (), NeedsMut = (), Holds = ()>>
+                 (first: S, second: Option<S>, ticket: Ticket) -> Option<u32> {
+                 using (first, second?) as (_, _) { Some(redeem(ticket)) }
+             }",
+            "P0311",
+            "a linear value would be discarded here",
+        ),
+        (
+            "fn run<S: std::lifetime::ScopeMut<Needs = (), NeedsMut = (), Holds = ()>>
+                 (first: S, replacement: S, second: Option<S>) -> Option<()> {
+                 let mut first = first;
+                 using (first, ({ first = replacement; second })?) as (_, _) { Some(()) }
+             }",
+            "P0307",
+            "conflicting borrows",
+        ),
+        (
+            "fn run<S: std::lifetime::Scope<Needs = (), NeedsMut = (), Holds = ()>>(scope: S) {
+                using ({ scope }) as _ {}
+             }",
+            "P0220",
+            "this expression does not name a place",
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (source, code, message) in cases {
+        w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let out = w.run(&[
+                    "build",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                let log = text(&out);
+                if out.status.success()
+                    || !log.contains(code)
+                    || !log.contains(message)
+                    || log.matches("error[").count() != 1
+                {
+                    failures.push(format!("{backend} {profile}: {source}\n{log}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn using_head_permissions_and_linear_owners() {
+    let w = Workspace::new();
+    let mut failures = Vec::new();
+    for source in [
+        include_str!("using-head/suspend-before-lock.prvb"),
+        include_str!("using-head/permission-after-call.prvb"),
+    ] {
+        w.write("main.prvb", source);
+        let out = w.run(&["check", "main.prvb"]);
+        if !out.status.success() {
+            failures.push(format!("expected a valid using head:\n{}", text(&out)));
+        }
+    }
+    let cases = [
+        (
+            include_str!("using-head/suspend-after-lock.prvb"),
+            "P0224",
+            "is held by the `using` block",
+        ),
+        (
+            include_str!("using-head/permission-before-call.prvb"),
+            "P0224",
+            "a later head uses up the permission",
+        ),
+        (
+            include_str!("using-head/consume-chosen-permission.prvb"),
+            "P0316",
+            "a later head used up the permission",
+        ),
+        (
+            include_str!("using-head/linear-call.prvb"),
+            "P0311",
+            "Bind the scope to a local with `let`",
+        ),
+        (
+            include_str!("using-head/linear-question.prvb"),
+            "P0311",
+            "Bind the scope to a local with `let`",
+        ),
+    ];
+    for (source, code, message) in cases {
+        w.write("main.prvb", source);
+        for backend in backends() {
+            for profile in ["dev", "release"] {
+                let out = w.run(&[
+                    "build",
+                    "main.prvb",
+                    "--backend",
+                    backend,
+                    "--profile",
+                    profile,
+                ]);
+                let log = text(&out);
+                if out.status.success()
+                    || !log.contains(code)
+                    || !log.contains(message)
+                    || log.matches("error[").count() != 1
+                {
+                    failures.push(format!(
+                        "{backend} {profile}: expected {code} with {message}\n{log}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A package declares its own scopes, with its own key and permission, and
 /// another package enters them: directly, in a tuple, in generic functions,
 /// and in a block left early.

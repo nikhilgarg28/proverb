@@ -82,6 +82,12 @@ fn source_error(error: &SourceError, at: Node<'_>, tree: &Tree) -> Diagnostic {
     if let Some(by) = used {
         d = d.also(tree.node(by.0).span(), "this used the permission up");
     }
+    if let SourceMessage::LaterHeadPermission { by, .. } = error.message {
+        d = d.also(
+            tree.node(by.0).span(),
+            "this later head takes the permission",
+        );
+    }
     d.help(error.help.clone())
 }
 

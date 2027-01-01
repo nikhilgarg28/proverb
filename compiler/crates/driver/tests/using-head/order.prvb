@@ -1,0 +1,131 @@
+use std::lifetime::ScopeMut;
+use std::logical::ModelOf;
+
+import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+
+fn mark(c: i32) { let _ = putchar(c); }
+
+struct Gate { enter_mark: i32, exit_mark: i32, drop_mark: i32 }
+
+impl ScopeMut for Gate {
+    type Key = ();
+    type Inside<k: ()> = i32;
+    type Held<k: ()> = ();
+    type Needs = ();
+    type NeedsMut = ();
+    type Holds = ();
+
+    logic fn entered<k: ()>(s: ModelOf<Self>, x: ModelOf<i32>) -> Prop {
+        x === s.enter_mark
+    }
+
+    fn enter(&mut self) -> (k: (), x: i32) needs(&Needs, &mut NeedsMut, &mut Holds)
+        gives((), @(x === self.enter_mark))
+    {
+        mark(self.enter_mark);
+        ((), self.enter_mark)
+    }
+
+    fn exit<k: ()>(&mut self) needs(_held: (), &Needs, &mut NeedsMut, &mut Holds) {
+        mark(self.exit_mark);
+    }
+}
+
+impl Drop for Gate {
+    type Needs = ();
+    type NeedsMut = ();
+    type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {
+        mark(self.drop_mark);
+    }
+}
+
+fn first() -> Gate { Gate { enter_mark: 49, exit_mark: 120, drop_mark: 65 } }
+fn second() -> Gate { Gate { enter_mark: 50, exit_mark: 121, drop_mark: 66 } }
+
+fn left(ok: bool) -> Option<Gate> {
+    mark(97);
+    if ok { Some(first()) } else { None }
+}
+
+fn right(ok: bool) -> Option<Gate> {
+    mark(98);
+    if ok { Some(second()) } else { None }
+}
+
+fn result(ok: bool) -> Result<Gate, u8> {
+    if ok { Ok(first()) } else { Err(9u8) }
+}
+
+fn pair(a: bool, b: bool) -> Option<i32> {
+    using (left(a)?, ({ right(b) })?) as (x, _y) {
+        mark(33);
+        Some(x)
+    }
+}
+
+fn call_and_literal() {
+    using (first(), (Gate { enter_mark: 50, exit_mark: 121, drop_mark: 66 })) as (_x, y) {
+        prove!(y === 50i32);
+        mark(33);
+    }
+}
+
+fn exit_by_return() -> Result<i32, u8> {
+    using result(true)? as x {
+        return Ok(x);
+    }
+}
+
+fn exit_by_break() -> i32 {
+    loop {
+        using first() as x { break x; }
+    }
+}
+
+fn exit_by_question(step: Option<i32>) -> Option<i32> {
+    using first() as _x { Some(step?) }
+}
+
+#[derive(!Discard)]
+struct Ticket { value: u32 }
+
+fn transfer(step: Result<Gate, Ticket>) -> Result<i32, Ticket> {
+    using step? as x { Ok(x) }
+}
+
+fn retry() {
+    let mut s = first();
+    let r: Option<()> = try {
+        using (s, right(false)?) as (_, _) {};
+    };
+    match r { None => {}, _ => mark(63) }
+    s.exit_mark = 122;
+    using s as _ {}
+}
+
+fn main() -> u32 {
+    match pair(false, true) { None => {}, _ => return 1u32 }
+    mark(124);
+    match pair(true, false) { None => {}, _ => return 2u32 }
+    mark(124);
+    match pair(true, true) { Some(49i32) => {}, _ => return 3u32 }
+    mark(124);
+    call_and_literal();
+    mark(124);
+    match exit_by_return() { Ok(49i32) => {}, _ => return 4u32 }
+    mark(124);
+    if exit_by_break() != 49i32 { return 5u32; }
+    mark(124);
+    match exit_by_question(None) { None => {}, _ => return 6u32 }
+    mark(124);
+    retry();
+    let ticket = Ticket { value: 42u32 };
+    match transfer(Err(ticket)) {
+        Ok(_) => 7u32,
+        Err(ticket) => {
+            let Ticket { value } = ticket;
+            value
+        },
+    }
+}
