@@ -67,7 +67,13 @@ decision and its implemented limits, including counting plain steps
 under a projection. Between counted steps the argument above applies.
 
 `impl<T,U> Into<U> for T where U: From<T>` exchanges receivers.
-Reject it for now. In a separate program pair the swap with `impl<X,Y> From<Wrap<Wrap<X>>>
+Reject it for now. A blanket implementation may put plain trait bounds
+only on its implemented parameter. This also rules out
+`impl<T: A, X: A> B<X> for T {}` even when `A` has no requirements
+and the search would end. The first bound is on `T`. The second is on
+`X`, which is only a trait argument.
+
+In a separate program pair the swap with `impl<X,Y> From<Wrap<Wrap<X>>>
 for Wrap<Y> where Y: Into<Wrap<Wrap<Wrap<X>>>>`. That second step
 shrinks its receiver but can grow its argument. Write W² and W³ for
 two and three wraps. Then
@@ -130,7 +136,7 @@ dictionary is proposed.
 | `core.check.trait` | `litmus-packages/blanket/bound.accept.json`, `litmus-packages/blanket/missing.reject.json`, `litmus-packages/blanket/super-missing.reject.json`, `litmus-packages/blanket/super.accept.json` |
 | `gen.impl.no-blanket` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/discard.reject.json`, `litmus-packages/blanket/linear.accept.json`, `litmus-packages/blanket/model.reject.json`, `litmus-packages/blanket/module.accept.json`, `litmus-packages/blanket/sibling.reject.json` |
 | `gen.impl.coherence` | `litmus-packages/blanket/bounds.reject.json`, `litmus-packages/blanket/const-overlap.reject.json`, `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/diagonal-hit.reject.json`, `litmus-packages/blanket/diagonal.accept.json`, `litmus-packages/blanket/outputs.reject.json` |
-| `core.check.impl.founded` | `litmus-packages/blanket/chain.accept.json`, `litmus-packages/blanket/cycle.reject.json`, `litmus-packages/blanket/growth.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/ordinary-return.reject.json`, `litmus-packages/blanket/projection-head.reject.json`, `litmus-packages/blanket/self-cycle.reject.json`, `litmus-packages/blanket/strict-return.accept.json`, `litmus-packages/blanket/swap.reject.json` |
+| `core.check.impl.founded` | `litmus-packages/blanket/chain.accept.json`, `litmus-packages/blanket/cycle.reject.json`, `litmus-packages/blanket/growth.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/ordinary-return.reject.json`, `litmus-packages/blanket/other-parameter.reject.json`, `litmus-packages/blanket/projection-head.reject.json`, `litmus-packages/blanket/self-cycle.reject.json`, `litmus-packages/blanket/strict-return.accept.json`, `litmus-packages/blanket/swap.reject.json` |
 | `gen.impl.const` | `litmus-packages/blanket/const-param.accept.json`, `litmus-packages/blanket/const-value.reject.json` |
 | `mod.coherence` | `litmus-packages/blanket/downstream-hit.reject.json`, `litmus-packages/blanket/downstream.accept.json`, `litmus-packages/blanket/uncovered.reject.json` |
 | `core.check.impl.founded.assoc` | `litmus-packages/blanket/forward.accept.json`, `litmus-packages/blanket/mixed-cycle.reject.json`, `litmus-packages/blanket/nested.reject.json` |
