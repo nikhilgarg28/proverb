@@ -49,14 +49,31 @@ the original term. A single break must pass the same test.
 | One supplies a different term | Freshen n. A proof tied to d.n cannot justify a claim about the new n. |
 | Both supply the same new term | Freshen n even if both paths prove it equals d.n. |
 | No base term exists | Freshen n. A name local to a branch cannot escape. |
+| The statement already finds v partly moved | Compare with the terms of its surviving fields there. In `if c { take(v.a); } if d { take(v.b); }`, the second join starts from the first join’s result. |
 | One path returns | Compare only the paths reaching this join. |
 
 The comparison uses variable identities. Reordering the jumps cannot
-change the result. Every retained proof must type-check against the
-selected subject in the continuation. In particular, a path replacing
-the whole record cannot pair a new n with stale evidence for the old n.
-For a fresh proof parameter, each jump must establish its instantiated
-type. Missing fields, holds and obligations must still agree as before.
+change the result. Once the terms have been chosen, consider whole
+fields in declaration order.
+
+1. When the siblings named by the declaration are whole, compare each
+   incoming type with the declaration at that jump's sibling terms.
+   If all match structurally, use the declaration at the resulting terms.
+2. Otherwise keep the actual type if it is structurally identical on
+   every path and names only what is in scope at the statement.
+3. Otherwise mark a logical field moved-out, with no term. Reject the
+   merge for any other field. A permission is a struct and cannot vanish.
+
+A fresh variable in the first case is justified by the value each jump
+supplies at its own contents. A retained term satisfies the first or
+second case. The second case preserves evidence about an earlier value
+without treating it as evidence about a replacement. The last case also
+covers logical data, such as a function from a proposition to Bool.
+Incoming shapes, holds and obligations must still agree.
+
+The independent [checker repair](https://github.com/nikhilgarg28/proverb/pull/1298)
+applies these type checks with fresh variables throughout. The decision
+here concerns retaining the original terms.
 
 ### Boundary programs
 
@@ -64,7 +81,7 @@ The proposed new acceptances are refilling a beside p, doing so inside
 a wrapper after two breaks, and proving an untouched n still equals
 3 after moving a. A branch or break writing 4 to n still defeats that
 proof. Reading a before refilling it still fails. The examples are
-design fixtures. These outcomes await the owner's decision.
+design fixtures. These outcomes await Nikhil's decision.
 
 I checked the six source files against the ownership work at 798cfd93a7.
 The two refills received P0300, the three equations P0312, and the
@@ -72,11 +89,24 @@ missing field P0310. A straight-line refill and a proof without the
 move passed. The Lean source importer did not cover these programs.
 No implementation of the proposed rule was tested.
 
+Three existing acceptances guard the type rule. The second and third
+use `struct Q { a: G, p: @(a.n < 10u32), b: G }`.
+
+| Example | What happens to p |
+|---|---|
+| w moves a and changes n on one path | The same proof keeps its type about the old n. |
+| x conditionally moves a | Both paths give the same type about the original a, even though a has no term at the join. |
+| y replaces q before moving a on one path | The two proofs have different types. The program can still consume b because it never reads p. |
+
+All three passed on daefe2088e with the separate Rust type repair.
+The Lean source importer reported an unsupported proof type. The
+corresponding hand-written Core examples passed both checkers.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `core.check.join` | `litmus-packages/partial-join-facts/refill.accept.json`, `litmus-packages/partial-join-facts/unchanged.accept.json`, `litmus-packages/partial-join-facts/nested.accept.json`, `litmus-packages/partial-join-facts/changed.reject.json`, `litmus-packages/partial-join-facts/break-write.reject.json`, `litmus-packages/partial-join-facts/missing.reject.json` |
+| `core.check.join` | `litmus-packages/partial-join-facts/refill.accept.json`, `litmus-packages/partial-join-facts/unchanged.accept.json`, `litmus-packages/partial-join-facts/nested.accept.json`, `litmus-packages/partial-join-facts/changed.reject.json`, `litmus-packages/partial-join-facts/break-write.reject.json`, `litmus-packages/partial-join-facts/missing.reject.json`, `litmus-packages/partial-join-facts/w.accept.json`, `litmus-packages/partial-join-facts/x.accept.json`, `litmus-packages/partial-join-facts/y.accept.json` |
 | `core.check.loop` | `litmus-packages/partial-join-facts/nested.accept.json`, `litmus-packages/partial-join-facts/break-write.reject.json` |
 
 ## Interactions
@@ -109,9 +139,9 @@ explains why the proposal introduces no conditional equation.
 
 ## Unresolved questions
 
-[The owner decision](../../issues/partial-join-facts.md) is whether to
-adopt the structural comparison and dependent typing checks above.
-I recommend adoption if both checkers can validate the six examples
+[Nikhil's decision](../../issues/partial-join-facts.md) is whether to
+keep the original terms under the structural comparison above.
+I recommend adoption if both checkers can validate the nine examples
 independently of jump order and reject stale evidence in hand-written
 Core. Until then the existing rules govern.
 

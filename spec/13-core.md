@@ -920,13 +920,22 @@ bindings for their free variables. A proof of equality does not suffice.
 Otherwise give the component a fresh logical variable of its snapshot
 type, with no fact about its value. A moved-out component has no term.
 
-Check field types in declaration order with the resulting terms for
-earlier fields. A retained term must still have its declared type. For
-a fresh variable, each jump must supply a value of its declared type
-after substituting that jump's contents for the fresh variables. Reject
-a merge that fails these checks. No fact local to a jump enters `s1` by
-this rule. The same test applies at a loop exit
-([core.check.loop](#checking-statements)).
+With those terms chosen, determine the type of each whole component
+in declaration order. Use the first applicable rule.
+
+1. If every sibling named by the declared type is whole and the actual
+   type at every jump is structurally the declared type instantiated
+   with that jump's sibling terms, instantiate the declared type with
+   the resulting sibling terms.
+2. Otherwise, if every jump supplies the same actual type structurally
+   and all its free names are in scope at the statement, keep that type.
+   It may describe an earlier value of a sibling.
+3. Otherwise a component of a logical type becomes unavailable as if
+   moved out. It supplies no term. For any other type reject the merge.
+   In particular, a permission cannot disappear this way.
+
+No fact local to a jump enters `s1` by this rule. Apply the same tests
+at a loop exit ([core.check.loop](#checking-statements)).
 
 Where fields of a local are listed and not the local itself, the local has
 the same type and access at each jump as at the `join` statement, and each

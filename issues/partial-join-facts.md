@@ -14,6 +14,11 @@ can separate a proof field from the number it describes.
 keeping the original term under this test. Alternatives are to keep
 freshening every field, or to accept any equality provable on all paths.
 
+Nikhil's decision concerns retaining terms. The separate type repair
+checks the declaration at each jump, then falls back to a common type
+in scope. When neither works, a logical component becomes unavailable
+and any other component prevents the merge.
+
 ## Log
 
 - 2027-01-01: Opened for [#1284](https://github.com/nikhilgarg28/proverb/issues/1284).

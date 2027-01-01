@@ -1,0 +1,12 @@
+{
+  "question": "Can a proof keep its type when both paths move the same sibling?",
+  "spec": [
+    "core.check.join"
+  ],
+  "rfc": "0240",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct G { n: u32 }\nimpl Drop for G {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nfn take(_x: G) {}\nstruct Q { a: G, p: @(a.n < 10u32), b: G }\nfn mq() -> Q { Q { a: G { n: 1u32 }, p: _, b: G { n: 2u32 } } }\nfn x(c: bool) { let q = mq(); if c { take(q.a); } take(q.b); }\n"
+  }
+}
