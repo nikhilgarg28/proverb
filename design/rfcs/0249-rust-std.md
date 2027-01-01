@@ -103,7 +103,7 @@ In Cargo, `std` is there unless a crate writes `#![no_std]`. Proverb starts from
 
 ## Unresolved questions
 
-Whether to accept, in [the issue](../../issues/rust-std-without-a-crate.md). Two points are recommendations that Nikhil hasn't decided: how the line is written, and the name `rust::std`.
+Whether to accept, in [the issue](../../issues/rust-std-without-a-crate.md). Nikhil has agreed to how the line is written and to the name `rust::std`.
 
 After acceptance one build PR adds the manifest entry, the errors and the new name. The bridge's tests then build a program
 with `std` alone, and check that one without the line doesn't ask for Rust.
