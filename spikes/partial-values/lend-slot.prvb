@@ -1,0 +1,15 @@
+use foundation::mem::{reinterpret, view_as, reinterprets, view_mut_from, layout_size, layout_align, layout_fits};
+use foundation::logical::{length, read_at, snapshots};
+use foundation::logical::{subst, sym};
+use std::heap::Slot;
+logic fn full_image<T: ?Discard + ?Send>(s: Snap<Slot<T>>, v: Snap<T>, e: @(s === Slot::Init(v)),
+    filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v))) -> @(reinterprets<Slot<T>, T>(s, v)) {
+    subst(sym(e), |q: Snap<Slot<T>>| reinterprets<Slot<T>, T>(q, v), filled(v))
+}
+
+fn f<T: ?Discard + ?Send>(s: &mut Slot<T>, v: Snap<T>) -> &mut T
+    needs(e: @(snap!(s) === Slot::Init(v)), same: @(layout_size<Slot<T>>() === layout_size<T>()), al: @(layout_align<Slot<T>>() === layout_align<T>()), fits: @(layout_fits<Slot<T>>() ==> layout_fits<T>()), sz: @(layout_fits<T>() ==> layout_fits<Slot<T>>()), filled: @(forall |v: Snap<T>| reinterprets<Slot<T>, T>(Slot::Init(v), v)), back: @(forall |v: Snap<T>| reinterprets<T, Slot<T>>(v, Slot::Init(v)))) {
+    let w: Snap<T> -> Snap<Slot<T>> = |y: Snap<T>| Slot::Init(y);
+    let one: @(forall |y: Snap<T>| forall |z: Snap<T>| w(y) === w(z) ==> y === z) = _;
+    view_mut_from<Slot<T>, T>(&mut s, v, w) }
+fn main() {}

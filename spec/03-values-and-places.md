@@ -213,8 +213,20 @@ assigning a whole value. Where the shapes agree, the local retains the
 common shape under the ordinary join rules. An owned local that is not plain, with no outstanding
 borrow, may also be whole on some paths and moved-out on others: each
 path that has it whole drops it at its end, before the paths meet, and it
-is unavailable after the merge. Other nonplain places, and borrowed
-places, still require agreement. There are no run-time drop flags.
+is unavailable after the merge.
+
+At the same merges, this path-end drop also applies to a whole field
+of an owned struct or tuple that may be opened, including a nested
+field. Drop only the parts whole on this path and moved out on another.
+Visit them in declaration order within each local, descending into each
+product before its next sibling. Other fields retain their common state.
+Every such drop must be permitted there, with its permissions available
+and no conflicting borrow. A remaining linear field cannot be discarded.
+Every `break` and implicit exit to the same loop exit merges this way,
+as do normal completion and early exits from a `try` block. Entry, a
+back edge and `continue` must still satisfy the loop head. Other nonplain
+places and borrowed places, including fields behind `&mut`, still
+require agreement. There are no run-time drop flags.
 
 r[values.open.enum]
 An enum place has no open state. A payload leaves an enum only through a
