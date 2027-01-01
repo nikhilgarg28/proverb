@@ -116,6 +116,10 @@ pub(super) fn expand_file(world: &mut World, id: FileId) {
         }
         if let Some(bounds) = decl.child(K::Bounds) {
             for b in bounds.children().filter(|n| n.kind() == K::Bound) {
+                // `!` before a trait is an error of the type checker's
+                if b.child(K::Bang).is_some() {
+                    continue;
+                }
                 let Some(path) = b.child(K::PathType) else {
                     continue;
                 };
