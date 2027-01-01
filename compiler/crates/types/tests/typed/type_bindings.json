@@ -31,7 +31,7 @@
   ],
   "file": 86,
   "module": "type_bindings",
-  "node": 222,
+  "node": 220,
   "tys": [
     {
       "param": "I"
@@ -137,7 +137,7 @@
   ],
   "file": 86,
   "module": "type_bindings",
-  "node": 239,
+  "node": 237,
   "tys": [],
   "terms": [],
   "kind": {
@@ -253,7 +253,7 @@
   ],
   "file": 86,
   "module": "type_bindings",
-  "node": 245,
+  "node": 243,
   "tys": [
     {
       "int": "u32"
@@ -739,7 +739,7 @@
                     "borrow": {
                       "mode": "shr",
                       "place": {
-                        "node": 217,
+                        "node": 215,
                         "ty": 0,
                         "role": "runtime",
                         "kind": {
@@ -764,7 +764,7 @@
   ],
   "file": 86,
   "module": "type_bindings",
-  "node": 283,
+  "node": 281,
   "tys": [
     {
       "tuple": []
@@ -788,7 +788,7 @@
       },
       "locals": [],
       "body": {
-        "node": 289,
+        "node": 287,
         "ty": 0,
         "stmts": [],
         "tail": null
