@@ -5869,13 +5869,6 @@ def isSend (P : Program) (t : Ty) : Bool :=
 def hasClasses (P : Program) (q : TyParam) (t : Ty) : Bool :=
   q.const || ((!q.copy || isCopy P t) && (q.maybeLinear || isDiscardF P 64 t) && (q.maybeLocal || isSend P t))
 
-/-- `Decls.applied`. -/
-def isApplied (P : Program) (T : Ty) : Bool :=
-  match normTy P T with
-  | .named nm args _ _ => ((P.typeParamsOf nm).zip args).all fun (q, t) =>
-    hasClasses P q t && (!q.phantom || isPhantom P t)
-  | _ => true
-
 /-- The types an evidence gives to the parameters of the implementations it
 names have the classes those ask for (`core.check.evidence`). -/
 partial def evidenceClasses (P : Program) : Ev → Bool
@@ -6190,7 +6183,7 @@ def checkedLeaf (P : Program) (t : Ty) : Bool :=
 def record (P : Program) (m : Option String) (t : Ty) : Option (List (Nat × Ty)) := do
   let .named name .. := t | none
   let d ← P.structs.find? (·.name == name)
-  if opens d && !isSealedFrom P t m && isApplied P t then
+  if opens d && !isSealedFrom P t m then
     let fs ← fieldsOf P t
     if fs.all (fun f => checkedLeaf P f.2) then select 0 fs else none
   else none
@@ -6233,8 +6226,7 @@ def transparentField (P : Program) (m : Option String) (T : Ty) :
   let .named name .. := T | none
   let d ← P.structs.find? (·.name == name)
   let i ← d.coerceField
-  guard (d.plain && !d.linear && d.drop.isNone && !d.phantom && d.align.isNone && !isSealedFrom P T m &&
-    isApplied P T)
+  guard (d.plain && !d.linear && d.drop.isNone && !d.phantom && d.align.isNone && !isSealedFrom P T m)
   guard (d.fields.zipIdx.all fun ((f, t), j) =>
     (j == i) != (d.proofs.contains f || (t matches .tuple [] _)))
   let (f, u) ← (← fieldsOf P T)[i]?

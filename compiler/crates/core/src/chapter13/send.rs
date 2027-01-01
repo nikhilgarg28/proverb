@@ -327,25 +327,6 @@ impl<'p> Kernel<'p> {
                 && (q.maybe_local || self.send(st, t))
     }
 
-    /// The type may have values: each argument of a struct, an enum or a
-    /// union has the classes that the declaration's parameter asks for, as at
-    /// a call (`core.check.instance`, `Kernel.isApplied`).
-    pub fn applied(&self, st: &mut Store, t: &Ty) -> bool {
-        let Ty::Named { name, args, .. } = &self.norm_ty(st, t) else {
-            return true;
-        };
-        let program = self.program;
-        let params = match declared(&program.structs, name) {
-            Some(d) => &d.type_params,
-            None => match declared(&program.enums, name) {
-                Some(d) => &d.type_params,
-                None => return true,
-            },
-        };
-        (params.iter().zip(args.iter()))
-            .all(|(q, t)| self.has_classes(st, q, t) && (!q.phantom || self.phantom(st, t)))
-    }
-
     /// Each type argument in `t` has the classes its parameter asks for
     /// (`Kernel.argumentClasses`, `core.check.instance`), and so has each
     /// that its evidence names. It is asked of every type that a

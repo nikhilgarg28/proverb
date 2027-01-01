@@ -8,8 +8,14 @@ open Proverb.CoreSpec
 
 inductive Term where
   | var (x : String)
+  | boundProof (i n : Nat)
+  | apartProof (i j : Nat)
   | reflexivity (t : Term)
   | symmetry (proof : Term)
+  | trans (first second : Term)
+  | unfoldDef (name : String)
+  | project (proof : Term) (field : String)
+  | recordBase (name : String)
   | numeral (n : Nat)
   | value (c : Const)
   | field (base : Term) (f : String)
@@ -23,47 +29,325 @@ def Term.readField (f : String) : Term → Term
   | .setField base name v => if f == name then v else base.readField f
   | t => .field t f
 
+def Term.index : Term → Term
+  | .value (.int (.ofNat n) _ false _) => .numeral n
+  | t => t
+
 inductive SortOf where
   | equal (x y : Term)
-  | snap | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
+  | arbitrary (ty : Ty) | unknown (ty : Ty)
+  | definition (ty : Ty) (rhs : Term)
+  | snap (ty : Ty) | lt (i j : Term) | ne (i j : Term) | arm (cond : Term) (tag : String) | unavailable
   deriving DecidableEq
 
-def infer (ctx : List (String × SortOf)) : Term → Option SortOf
-  | .var x => ctx.lookup x
+def inferIn (world : World) (ctx : List (String × SortOf)) : Term → Option SortOf
+  | .var x => (ctx.lookup x).map fun
+    | .arbitrary ty | .unknown ty | .definition ty _ => .snap ty
+    | ty => ty
+  | .value (.int _ w s z) => some (.snap (.int w s z))
+  | .value (.bool _) => some (.snap .bool)
+  | .value _ => some (.snap .unit)
+  | .recordBase name => some (.snap (.record name))
+  | .field base f => do
+    let .snap (.record name) ← inferIn world ctx base | none
+    let owner ← world.records.lookup name
+    return .snap (← owner.fields.lookup f)
+  | .setField base _ _ => do
+    let .snap (.record name) ← inferIn world ctx base | none
+    return .snap (.record name)
+  | .project p f => do
+    let .equal a b ← inferIn world ctx p | none
+    return .equal (a.readField f) (b.readField f)
+  | .unfoldDef x => do
+    let .definition _ t ← ctx.lookup x | none
+    return .equal (.var x) t
+  | .boundProof i n => if i < n then some (.lt (.numeral i) (.numeral n)) else none
+  | .apartProof i j => if i ≠ j then some (.ne (.numeral i) (.numeral j)) else none
   | .reflexivity t => some (.equal t t)
   | .symmetry p => do
-    let .ne i j ← infer ctx p | none
-    return .ne j i
+    match ← inferIn world ctx p with
+    | .ne i j => return .ne j i
+    | .equal i j => return .equal j i
+    | _ => none
+  | .trans p q => do
+    let .equal a b ← inferIn world ctx p | none
+    match ← inferIn world ctx q with
+    | .equal c d => if b = c then some (.equal a d) else none
+    | .lt c d => if b.index = c then some (.lt a.index d) else none
+    | _ => none
   | _ => none
+
+abbrev infer := inferIn {}
 
 def lookup (ctx : List (String × SortOf)) (q : SortOf) : Option Term :=
   (ctx.find? fun p => decide (p.2 = q)).map (fun p => .var p.1)
 
+-- A partial interpretation. Missing inputs request a choice from the
+-- search. Unsupported syntax has no interpretation in this fragment.
+namespace Counter
+inductive Key where
+  | var (name : String)
+  | field (owner : Nat) (name : String)
+  | elem (owner index : Nat)
+  deriving DecidableEq
+
+abbrev Env := List (Key × Nat)
+abbrev Eval := Except (Option Key)
+
+def read (env : Env) (key : Key) : Eval Nat :=
+  match env.lookup key with
+  | some n => .ok n
+  | none => .error (some key)
+
+-- Composite values only identify projection owners. They cannot be
+-- compared directly, since equal fields would force equal records.
+def fits (ty : Ty) (n : Nat) : Bool :=
+  match ty with
+  | .bool => n <= 1
+  | .int w signed _ => n < 2^(if signed then w-1 else w)
+  | .record _ | .array .. => true
+  | _ => false
+
+abbrev Ctx := List (String × SortOf)
+
+def assigned (env : Env) (key : Key) (ty : Ty) : Eval (Ty × Nat) := do
+  let n ← read env key
+  if !fits ty n then throw none
+  return (ty,n)
+
+def value (w : World) (ctx : Ctx) (env : Env) : Term → Eval (Ty × Nat)
+  | .var x => match ctx.lookup x with
+    | some (.snap ty) | some (.arbitrary ty) | some (.definition ty _) => assigned env (.var x) ty
+    | _ => .error none
+  | .numeral n => .ok (Ty.word,n)
+  | .value (.int (.ofNat n) bits s z) =>
+    let t := Ty.int bits s z
+    if fits t n then .ok (t,n) else .error none
+  | .value (.bool b) => .ok (.bool,if b then 1 else 0)
+  | .field t f => do
+    let (.record name,id) ← value w ctx env t | throw none
+    let some record := w.records.lookup name | throw none
+    let some ty := record.fields.lookup f | throw none
+    assigned env (.field id f) ty
+  | .elem t i => do
+    let (.array elem len,id) ← value w ctx env t | throw none
+    let (.int ..,idx) ← value w ctx env i | throw none
+    if idx >= len then throw none
+    assigned env (.elem id idx) elem
+  | _ => .error none
+
+def scalar (w : World) (ctx : Ctx) (env : Env) (t : Term) : Eval Nat := do
+  match ← value w ctx env t with
+  | (.int ..,n) | (.bool,n) => return n
+  | _ => throw none
+
+def holds (w : World) (ctx : Ctx) (env : Env) : SortOf → Eval Bool
+  | .snap _ | .arbitrary _ => .ok true
+  | .equal a b => do return (← scalar w ctx env a) == (← scalar w ctx env b)
+  | .ne a b => do return (← scalar w ctx env a) != (← scalar w ctx env b)
+  | .lt a b => do return decide ((← scalar w ctx env a) < (← scalar w ctx env b))
+  | .arm t tag => do
+    if tag != "true" && tag != "false" then throw none
+    let (.bool,b) ← value w ctx env t | throw none
+    return b == (if tag == "true" then 1 else 0)
+  | .definition .. | .unknown _ | .unavailable => .error none
+
+def constraint (entry : String × SortOf) : SortOf :=
+  match entry.2 with
+  | .definition _ t => .equal (.var entry.1) t
+  | fact => fact
+
+def satisfies (w : World) (env : Env) (ctx : List (String × SortOf)) : Eval Bool :=
+  ctx.allM fun entry =>
+    match entry.2, env.lookup (.var entry.1) with
+    | .snap ty, some n | .arbitrary ty, some n => .ok (fits ty n)
+    | _, _ => holds w ctx env (constraint entry)
+
+def check (w : World) (env : Env) (ctx : List (String × SortOf)) (goal : SortOf) : Eval Bool := do
+  if ← satisfies w env ctx then return !(← holds w ctx env goal)
+  return false
+
+def Follows (w : World) (ctx : List (String × SortOf)) (goal : SortOf) : Prop :=
+  ∀ env, satisfies w env ctx = .ok true → holds w ctx env goal = .ok true
+
+theorem refutes {w env ctx goal} (ok : check w env ctx goal = .ok true) :
+    ¬ Follows w ctx goal := by
+  intro entails
+  cases h : satisfies w env ctx with
+  | error => simp [check,h,bind,Except.bind] at ok
+  | ok b =>
+    cases b with
+    | false => simp [check,h,bind,Except.bind,pure,Except.pure] at ok
+    | true => simp [check,h,entails env h,bind,Except.bind,pure,Except.pure] at ok
+
+def literals : Term → List Nat
+  | .numeral n | .value (.int (.ofNat n) ..) => [n,n+1,n-1]
+  | .field a _ => literals a
+  | .elem a b => literals a ++ literals b
+  | _ => []
+
+def choices : SortOf → List Nat
+  | .equal a b | .lt a b | .ne a b => literals a ++ literals b
+  | _ => []
+
+-- Stop after a bounded number of partial assignments, even for a
+-- contradictory context. Only a successful evaluation licenses refusal.
+def find (ctx : Ctx) (goal : SortOf) (w : World := {}) : Bool := Id.run do
+  let ns := ([0,1] ++ choices goal ++ ctx.flatMap (fun (pair : String × SortOf) => choices (constraint pair))).eraseDups
+  let mut todo : List Env := [[]]
+  for _ in [:256] do
+    let env :: rest := todo | break
+    todo := rest
+    match check w env ctx goal with
+    | .ok true => return true
+    | .error (some k) => todo := (ns.filter (· < 2^64)).map (fun n => (k,n)::env) ++ rest
+    | _ => pure ()
+  return false
+
+end Counter
+
+-- Explore the equivalence class of the requested left side. Each newly
+-- reached term carries its derivation. At most one edge per equality
+-- is needed on a simple path.
+def equalityChain (ctx : List (String × SortOf)) (x y : Term) : Option Term := Id.run do
+  if x = y then return none -- compute supplies reflexivity
+  let edges := ctx.flatMap fun (entry : String × SortOf) =>
+    let proof := match entry.2 with
+      | .definition .. => Term.unfoldDef entry.1
+      | _ => Term.var entry.1
+    match Counter.constraint entry with
+    | .equal a b =>
+      let fields := [x,y].filterMap fun t => match t with
+        | .field _ f => some f
+        | _ => none
+      let pairs := (a,b,proof) :: fields.map fun f => (a.readField f,b.readField f,Term.project proof f)
+      pairs.flatMap fun (l,r,p) => [(l,r,p),(r,l,Term.symmetry p)]
+    | _ => []
+  let mut reached := [(x,Term.reflexivity x)]
+  for _ in [:ctx.length] do
+    let count := reached.length
+    for (a,b,proof) in edges do
+      let some path := reached.lookup a | continue
+      if (reached.lookup b).isSome then continue
+      let next := if a = x then proof else Term.trans path proof
+      if b = y then return some next
+      reached := (b,next)::reached
+    if reached.length == count then break
+  return none
+
+-- Transport a bound along a chain of local definitions.
+def boundFromDef (ctx : List (String × SortOf)) (n : Term) : Nat → Term → Option Term
+  | 0, _ => none
+  | fuel+1, .var x => do
+    let .definition _ rhs ← ctx.lookup x | none
+    let i := rhs.index
+    let prior ← lookup ctx (.lt i n) <|> boundFromDef ctx n fuel i
+    return .trans (.unfoldDef x) prior
+  | _, .numeral i => do
+    let .numeral len := n | none
+    guard (i < len)
+    return .boundProof i len
+  | _, _ => none
+
 def search : Search Term SortOf where
   fact ctx q := lookup ctx q <|> match q with
+    | .lt (.var x) n => boundFromDef ctx n (ctx.length+1) (.var x)
+    | .equal x y => equalityChain ctx x y
     | .ne i j => (lookup ctx (.ne j i)).map Term.symmetry
     | _ => none
   compute
+    | .lt (.numeral i) (.numeral n) => if i < n then some (.boundProof i n) else none
+    | .ne (.numeral i) (.numeral j) => if i ≠ j then some (.apartProof i j) else none
     | .equal x y => if x = y then some (.reflexivity x) else none
     | _ => none
   linear _ _ := none
-  -- A join can lose facts, and lookup does not chain equalities. Distinct
-  -- integer literals still give a definite negative answer.
-  incomplete joined ctx goal := match goal with
-    | .equal (.value (.int x ..)) (.value (.int y ..)) => x == y
-    | .equal x y => joined || ctx.any fun (_,fact) => match fact with
-      | .equal a b => decide (x = a ∨ x = b ∨ y = a ∨ y = b)
-      | _ => false
-    | _ => false
+  counter w ctx q := Counter.find ctx q w
 
-def logic : Logic Term SortOf where
+def snapTy : CTy Term SortOf → Ty
+  | .int w s z => .int w s z
+  | .bool => .bool
+  | .named name .. => .record name
+  | .array t (.lit n) => .array (snapTy t) n
+  | _ => .unit
+
+-- Traverse supported data constructors. A variable may expand to a
+-- definition, so the number of declarations bounds the expansion depth.
+def Term.mapVars (resolve : String → Option Term) : Term → Option Term
+  | .var x => resolve x
+  | .field t f => (t.mapVars resolve).map (Term.readField f)
+  | .setField t f v => do return .setField (← t.mapVars resolve) f (← v.mapVars resolve)
+  | .elem t i => do return .elem (← t.mapVars resolve) (← i.mapVars resolve)
+  | .write t i v => do return .write (← t.mapVars resolve) (← i.mapVars resolve) (← v.mapVars resolve)
+  | t@(.recordBase _) | t@(.value _) | t@(.numeral _) => some t
+  | _ => none
+
+def expand (keep : String → Bool) (ctx : Counter.Ctx) : Nat → Term → Option Term
+  | 0, _ => none
+  | fuel+1, t => t.mapVars fun x =>
+    if keep x then some (.var x) else
+    match ctx.lookup x with
+    | some (.definition _ rhs) => expand keep ctx fuel rhs
+    | _ => none
+
+-- Rename proof references as well as data. In particular, unfoldDef
+-- carries its binder as a name rather than as a variable subterm.
+def Term.rename (f : String → String) : Term → Term
+  | .var x => .var (f x)
+  | .unfoldDef x => .unfoldDef (f x)
+  | .reflexivity t => .reflexivity (t.rename f)
+  | .symmetry t => .symmetry (t.rename f)
+  | .trans t u => .trans (t.rename f) (u.rename f)
+  | .project t x => .project (t.rename f) x
+  | .field t x => .field (t.rename f) x
+  | .setField t x u => .setField (t.rename f) x (u.rename f)
+  | .elem t i => .elem (t.rename f) (i.rename f)
+  | .write t i u => .write (t.rename f) (i.rename f) (u.rename f)
+  | t => t
+
+instance : JoinOps Term SortOf where
+  renameTerm := Term.rename
+  renameSort f
+    | .equal t u => .equal (t.rename f) (u.rename f)
+    | .definition ty t => .definition ty (t.rename f)
+    | .lt t u => .lt (t.rename f) (u.rename f)
+    | .ne t u => .ne (t.rename f) (u.rename f)
+    | .arm t tag => .arm (t.rename f) tag
+    | a => a
+  scope base edge t :=
+    let visible := fun x => (base.lookup x).isSome
+    let keep := fun x => match edge.lookup x with
+      | none | some (.unknown _) => false
+      | some (.arbitrary _) => true
+      | some _ => visible x
+    match expand keep edge (edge.length+1) t with
+    | none => .unknown
+    | some u =>
+      match u.mapVars (fun x => if visible x then some (.var x) else none) with
+      | some v => .known v
+      | none => .arbitrary
+  inferable w ctx t := match inferIn w ctx t with | some (.snap _) => true | _ => false
+  refl := Term.reflexivity
+  arbitrary := fun | .snap ty => .arbitrary ty | a => a
+  unknown := fun | .snap ty => .unknown ty | _ => .unavailable
+
+def sameValue (ctx : Counter.Ctx) (a b : Term) : Bool :=
+  let norm := expand (fun x => match ctx.lookup x with
+    | some (.definition ..) => false
+    | _ => true) ctx (ctx.length+1)
+  decide (a = b) || match norm a, norm b with
+    | some x, some y => decide (x = y)
+    | _, _ => false
+
+def logicFor (w : World) : Logic Term SortOf where
   var := .var
-  hasType ctx t A := infer ctx t = some A
-  snap _ := .snap
+  same ctx a b := sameValue ctx a b = true
+  hasType ctx t A := inferIn w ctx t = some A
+  snap t := .snap (snapTy t)
   eqAt _ x y := some (.equal x y)
   subst σ A := match A with
-    | .equal (.var x) (.var y) => .equal ((σ.terms.lookup x).getD (.var x)) ((σ.terms.lookup y).getD (.var y))
-    | .equal (.var x) y => .equal ((σ.terms.lookup x).getD (.var x)) y
+    | .equal a b =>
+      let sub := fun t => (Term.mapVars (fun x => some ((σ.terms.lookup x).getD (.var x))) t).getD t
+      .equal (sub a) (sub b)
     | other => other
   substTm _ t := t
   mentionsFinal _ := false
@@ -92,7 +376,9 @@ def logic : Logic Term SortOf where
   fixed _ _ _ _ := .opaque
   range _ _ _ _ _ := .opaque
   indexFits _ _ := .opaque
-  struct _ fields := fields.foldl (fun base (name,v) => .setField base name v) .opaque
+  struct ty fields :=
+    let start := match ty with | .named name .. => Term.recordBase name | _ => .opaque
+    fields.foldl (fun base (name,v) => .setField base name v) start
   variant _ _ _ := .opaque
   tuple _ _ := .opaque
   array _ _ := .opaque
@@ -101,14 +387,16 @@ def logic : Logic Term SortOf where
   isVariant _ _ _ := .unavailable
   variantEq _ t v _ := .arm t v
   falseProp := .unavailable
-  indexModel _ i := i
+  indexModel _ i := i.index
   primValue _ _ _ _ _ := none
-  defined A _ := A
+  defined A t := match A with | .snap ty => .definition ty t | _ => A
   inBounds := .lt
   rangeIn _ _ _ := .unavailable
   ne := .ne
   outside _ _ _ := .unavailable
   rangesApart _ _ _ _ := .unavailable
+
+abbrev logic := logicFor {}
 
 private theorem lookup_visible (hidden : List String) (ctx : List (String × SortOf)) (x : String)
     (found : (ctx.filter fun (name,_) => name ∉ hidden).lookup x = some ty) :
@@ -131,15 +419,34 @@ private theorem lookup_visible (hidden : List String) (ctx : List (String × Sor
       · simpa [List.lookup_cons,differs] using ih (by simpa [excluded] using found)
       · simpa [List.lookup_cons,differs] using ih (by simpa [excluded,List.lookup_cons,differs] using found)
 
-private theorem infer_visible (hidden : List String) (ctx : List (String × SortOf)) (proof : Term)
-    (found : infer (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
-    infer ctx proof = some ty := by
+private theorem infer_visible (w : World) (hidden : List String) (ctx : List (String × SortOf)) (proof : Term)
+    (found : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) proof = some ty) :
+    inferIn w ctx proof = some ty := by
   induction proof generalizing ty with
-  | var x => exact lookup_visible hidden ctx x found
+  | var x =>
+    unfold inferIn at found ⊢
+    cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
+    | none => rw [hv] at found; cases found
+    | some kind =>
+      rw [hv] at found
+      rw [lookup_visible hidden ctx x hv]
+      exact found
+  | value c => cases c <;> exact found
+  | unfoldDef x =>
+    unfold inferIn at found ⊢
+    cases hv : (ctx.filter fun (name,_) => name ∉ hidden).lookup x with
+    | none => rw [hv] at found; cases found
+    | some kind =>
+      rw [hv] at found
+      rw [lookup_visible hidden ctx x hv]
+      exact found
+  | boundProof i n => exact found
+  | apartProof i j => exact found
   | reflexivity t => exact found
-  | symmetry prior ih =>
-    unfold infer at found ⊢
-    cases premise : infer (ctx.filter fun (name,_) => name ∉ hidden) prior with
+  | recordBase _ => exact found
+  | field prior _ ih | project prior _ ih | setField prior _ _ ih _ | symmetry prior ih =>
+    unfold inferIn at found ⊢
+    cases premise : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) prior with
     | none =>
       rw [premise] at found
       cases found
@@ -147,28 +454,45 @@ private theorem infer_visible (hidden : List String) (ctx : List (String × Sort
       rw [premise] at found
       rw [ih premise]
       exact found
+  | trans p q ihp ihq =>
+    unfold inferIn at found ⊢
+    cases hp : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) p with
+    | none => rw [hp] at found; cases found
+    | some a =>
+      rw [hp] at found
+      rw [ihp hp]
+      cases hq : inferIn w (ctx.filter fun (name,_) => name ∉ hidden) q with
+      | none =>
+        rw [hq] at found
+        cases a <;> cases found
+      | some b =>
+        rw [hq] at found
+        rw [ihq hq]
+        exact found
   | _ => cases found
 
-theorem fragmentLogicLaws : LogicLaws logic := by
+theorem worldLogicLaws (w : World) : LogicLaws (logicFor w) := by
   refine ⟨fun _ _ => rfl,?_,?_⟩
   · intro σ ty
     induction ty using Ty.rec (motive_2 := fun ts =>
-      CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ) (Ty.coreFields ts)
+      CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ) (Ty.coreFields ts)
         = Ty.coreFields ts) with
     | array elem n ih =>
-      change CTy.array (logic.substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
+      change CTy.array ((logicFor w).substTy σ elem.core) (.lit n) = .array elem.core (.lit n)
       rw [ih]
     | tuple ts ih =>
-      change CTy.tuple (CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+      change CTy.tuple (CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ)
         (Ty.coreFields ts)) = CTy.tuple (Ty.coreFields ts)
       rw [ih]
     | cons t ts elem rest =>
-      change logic.substTy σ t.core ::
-        CTy.substAll σ.types (logic.substTm σ) (logic.subst σ) (logic.substEv σ)
+      change (logicFor w).substTy σ t.core ::
+        CTy.substAll σ.types ((logicFor w).substTm σ) ((logicFor w).subst σ) ((logicFor w).substEv σ)
           (Ty.coreFields ts) = t.core :: Ty.coreFields ts
       rw [elem, rest]
     | _ => rfl
-  · exact fun hidden ctx proof _ => infer_visible hidden ctx proof
+  · exact fun hidden ctx proof _ => infer_visible w hidden ctx proof
+
+theorem fragmentLogicLaws : LogicLaws logic := worldLogicLaws {}
 
 -- The executable oracle for this concrete logic and these declarations.
 -- This check is separate from the kernel-checked corpus certificates.
@@ -176,15 +500,15 @@ def oracle (w : World) : Oracle Term SortOf where
   memberBounds _ _ := true
   writtenLevelsOk _ _ := true
   levelsOk _ _ _ := true
-  proofType _ := fun | .snap => false | _ => true
-  hasType ctx t A := decide (infer ctx t = some A)
+  proofType _ := fun | .snap _ | .definition .. | .arbitrary _ | .unknown _ => false | _ => true
+  hasType ctx t A := decide (inferIn w ctx t = some A)
   conv _ _ a b := decide (a = b)
   convTy _ _ a b := a == b
-  same _ a b := decide (a = b)
+  same := sameValue
   implements _ _ := false
   proves _ _ _ _ := false
   copy := w.copies
-  plain t := !w.cleanup t
+  plain t := !w.nonPlain t
   droppable := w.cleanup
   dependedOn _ _ := false
   destructible _ _ := true
@@ -196,12 +520,13 @@ def oracle (w : World) : Oracle Term SortOf where
 def checkedCore (p : Input) (task : Work (Body Term SortOf)) : Status := Id.run do
   match task.result with
   | .accept body =>
-    match checkFn logic (declarations logic p.world) (oracle p.world) (p.header.sig logic) body with
+    let K := logicFor p.world
+    match checkFn K (declarations K p.world) (oracle p.world) (p.header.sig K) body with
     | .ok _ => return none
     | .error e => return some (.modelError s!"Core at {e.path}: {e}")
   | out => return status out
 
-def checkedStatus (p : Input) : Status := checkedCore p (program logic search p)
+def checkedStatus (p : Input) : Status := checkedCore p (program (logicFor p.world) search p)
 
 def verdict (ps : List Input) : Status := ps.findSome? checkedStatus
 

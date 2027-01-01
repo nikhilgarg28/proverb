@@ -75,9 +75,7 @@ fn opens(d: &StructDecl) -> bool {
         && !d.phantom
 }
 
-/// Only project the fields whose declaration the caller can open, and only
-/// of a type that may have values: a conversion builds one without its
-/// constructor.
+/// Only project the fields whose declaration the caller can open.
 /// No result confers the authority to change a place or free a block.
 pub fn record(
     k: &Kernel<'_>,
@@ -89,7 +87,7 @@ pub fn record(
         return None;
     };
     let decl = declared(&k.program.structs, name)?;
-    if !opens(decl) || !k.destructible(ty, module) || !k.applied(st, ty) {
+    if !opens(decl) || !k.destructible(ty, module) {
         return None;
     }
     let fields = k.fields_of_named(st, ty)?;
@@ -691,7 +689,7 @@ pub(super) fn alignment_note(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chapter13::{Len, Program, TyParam};
+    use crate::chapter13::{Len, Program};
     fn named(name: &str) -> Ty {
         Ty::Named {
             name: name.to_owned().into(),
@@ -815,51 +813,9 @@ mod tests {
             ],
             ..decl.clone()
         });
-        // No conversion builds `Once<Grant>`, whose declaration asks for
-        // `Copy`.
-        p.structs.push(StructDecl {
-            name: "Once".into(),
-            sealed: None,
-            coerce_field: Some(0),
-            type_params: vec![TyParam {
-                any_level: false,
-                name: "T".into(),
-                r#const: false,
-                bounds: vec![],
-                maybe_linear: false,
-                maybe_local: false,
-                copy: true,
-                phantom: false,
-                byte_extent: false,
-                maybe_foreign: false,
-            }],
-            fields: vec![("v".into(), Ty::Param { name: "T".into() })],
-            ..decl.clone()
-        });
         p.structs.push(decl);
         let mut st = Store::new();
         let k = Kernel::new(&mut st, &p);
-        let once = |t: Ty| {
-            let mut ty = named("Once");
-            if let Ty::Named { args, .. } = &mut ty {
-                *args = vec![t].into();
-            }
-            ty
-        };
-        assert!(record(&k, &mut st, None, &once(Ty::Bool)).is_some());
-        assert!(record(&k, &mut st, None, &once(named("Grant"))).is_none());
-        for (from, opens) in [(Ty::Bool, true), (named("Grant"), false)] {
-            let to = once(from.clone());
-            let mut at = crate::chapter13::coerce::At {
-                kernel: &k,
-                store: &mut st,
-                module: None,
-                equal: &[],
-                known: &[],
-            };
-            let step = crate::chapter13::coerce::propose(&mut at, &from, &to);
-            assert_eq!(step.is_some(), opens);
-        }
         assert_eq!(
             record(&k, &mut st, None, &named("Envelope")),
             Some(vec![(1, named("Grant")), (2, named("Grant"))])

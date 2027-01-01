@@ -161,7 +161,7 @@ theorem Related.hasType (K : Logic T L) (laws : LogicLaws K)
 
 /-- An accepted bare value use has the same effect in Core. In the move
 case both states mark the same root unavailable. -/
-theorem Related.selectLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+theorem Related.selectLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p x : String) (ty : Ty)
     (localHere : source.flow.lookup x = some ⟨ty.core,m,.whole value⟩)
@@ -188,7 +188,7 @@ private theorem takeExtended [DecidableEq T] (s : State T L) (entry : Local T L)
 
 /-- An operand is evaluated with the destination slot already in scope
 in Core. Its selection and state edit agree with the unframed source. -/
-theorem Related.framedLocal [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
+theorem Related.framedLocal [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p x tmp : String) (ty dest : Ty)
     (localHere : source.flow.lookup x = some ⟨ty.core,m,.whole value⟩)
@@ -370,7 +370,8 @@ theorem StraightState.addLocal {source : Context T L} {core : State T L}
     StraightState ((x,ty)::types) ((x,y)::names) {source with flow := source.flow.addLocal y entry}
       (core.addLocal y entry) (y::live) reserved := by
   have sourceFresh : source.flow.fresh y := fun mem => fresh (state.related.visibleNames mem)
-  refine ⟨state.related.addLocal fresh x entry,state.typesAgree.bind sourceFresh entry entryType,
+  have rel := state.related.addLocal fresh x entry
+  refine ⟨⟨rel.state,rel.bindings⟩,state.typesAgree.bind sourceFresh entry entryType,
     state.noHolds,state.noKnown,state.noPayloads,?_⟩
   intro z mem outside
   have different : z ≠ y := fun eq => outside (eq ▸ List.mem_cons_self ..)
@@ -1038,7 +1039,7 @@ theorem Related.ignoredCallFreshStep [DecidableEq T] (K : Logic T L) (laws : Log
     noHoldsBefore noHoldsAfter noKnown noPayloads
   exact ⟨ghost,disjoint.2.1,disjoint.2.2,continued,fun _ _ rest => step _ _ _ rest⟩
 
-theorem Related.acceptedIgnoredCall [DecidableEq T] [DecidableEq L]
+theorem Related.acceptedIgnoredCall [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (p f x param tmp : String) (argument : Ty)
@@ -1282,10 +1283,7 @@ theorem indexedArguments [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w
       (K.inBounds (K.indexModel 64 jv) (K.lenOf (.lit len)))) :
     let lp := (path x).push (.elem (K.indexModel 64 iv))
     let rp := (path x).push (.elem (K.indexModel 64 jv))
-    let atIndex := fun value proof => K.elem (.array element.core (.lit len)) contents
-      (K.indexModel 64 value) proof
-    let firstInst := (({} : Inst T L).bind a (atIndex iv p)).bind (finalName a) (K.var left)
-    let σ := (firstInst.bind b (atIndex jv q)).bind (finalName b) (K.var right)
+    let σ := pairInstantiation K (.array element.core (.lit len)) contents iv jv a b left right p q
     ArgsOk K (declarations K w) s
       [.mut (.elem (.loc x) (.copy (.loc i)) p),.mut (.elem (.loc x) (.copy (.loc j)) q)]
       [(a,.mut,element.core),(b,.mut,element.core)] {}
@@ -1360,7 +1358,7 @@ private theorem PrimitiveLiteral.correct {T L : Type}
   | bool => exact .bool
   | int => exact CoreStage.literalRange _ _ _ (number_fits typing)
 
-theorem PrimitiveLiteral.selected [DecidableEq T] [DecidableEq L] (K : Logic T L)
+theorem PrimitiveLiteral.selected [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (literal : PrimitiveLiteral atom primitive constant)
     (accepted : Build.Yields (select K (sourceRules K) w s p atom) picked) :
     picked = ⟨primitive.core,.const constant,K.const constant,s.flow,none⟩ := by
@@ -1386,10 +1384,10 @@ inductive LiteralBindings (w : World) (result : Ty) : Tree → Prop
       LiteralBindings w result k → LiteralBindings w result (.call f x k)
 
 private def PlainClosed (w : World) (s : State T L) : Prop :=
-  ∀ e ∈ s.locals, w.cleanup e.2.ty = false ∧ e.2.content.hasAnyOpen = false
+  ∀ e ∈ s.locals, w.nonPlain e.2.ty = false ∧ e.2.content.hasAnyOpen = false
 
 private theorem PlainClosed.addWhole {s : State T L} {ty : Ty} (quiet : PlainClosed w s)
-    (plain : w.cleanup (ty.core : CTy T L) = false) (x : String) (value : T) :
+    (plain : w.nonPlain (ty.core : CTy T L) = false) (x : String) (value : T) :
     PlainClosed w (s.addLocal x {ty := ty.core,content := .whole value}) := by
   intro e mem
   rcases List.mem_append.mp mem with old | added
@@ -1438,6 +1436,7 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
           rw [locals]
           simp
         have isPlain := (quiet _ present).1
+        unfold World.nonPlain at isPlain
         rw [needDrop] at isPlain
         cases isPlain
     case dropFields =>
@@ -1447,6 +1446,7 @@ private theorem plainClean [DecidableEq T] [DecidableEq L] (K : Logic T L) (w : 
         rw [locals]
         simp
       have isPlain := (quiet _ present).1
+      unfold World.nonPlain at isPlain
       rw [needDrop] at isPlain
       cases isPlain
 
@@ -1479,7 +1479,7 @@ private theorem quietReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K)
 private theorem quietSavedReturn [DecidableEq T] (K : Logic T L) (laws : LogicLaws K) (w : World)
     {source : Context T L} {core : State T L} (related : Related names source core)
     (ty : Ty) (tmp : String) (fresh : core.fresh tmp) (quiet : PlainClosed w core)
-    (copy : w.copies (ty.core : CTy T L) = true) (plain : w.cleanup (ty.core : CTy T L) = false)
+    (copy : w.copies (ty.core : CTy T L) = true) (plain : w.nonPlain (ty.core : CTy T L) = false)
     (noHolds : core.holds = []) (noKnown : core.known = []) (noPayloads : core.payloads = [])
     (operand : OperandOk K (declarations K w) (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)
       op ty.core value (core.addLocal tmp ⟨ty.core,.owned,.moved⟩)) :
@@ -1503,7 +1503,7 @@ private theorem typedLocal (accepted : Build.Yields (typeAtom w env p (.localVar
       rfl rfl (by simp [valuesPlace,atomType,localType])
     exact selected.symm.trans found
 
-private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
+private theorem literalBindingsBody [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World) (result : Ty)
     (fragment : LiteralBindings w result tree)
     (typed : Build.Yields (tree.fold (typeNode implicit w result) p types) ())
@@ -1646,7 +1646,7 @@ private theorem literalBindingsBody [DecidableEq T] [DecidableEq L]
 
 /-- Agreement for literal bindings and unit calls ending in a literal or
 local return. Candidate names, including a saved return slot, are free. -/
-theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
+theorem literalBindingsAgreement [JoinOps T L] [DecidableEq T] [DecidableEq L]
     (K : Logic T L) (laws : LogicLaws K) (w : World) (raw : Tree)
     (fragment : LiteralBindings w result typedTree)
     (typing : TypingStage.Valid ⟨w,{params := [],result},raw⟩ typedTree)
@@ -1662,7 +1662,7 @@ theorem literalBindingsAgreement [DecidableEq T] [DecidableEq L]
     (by intro _ impossible; cases impossible)
 
 /-- The one-return case of the literal binding agreement theorem. -/
-theorem literalAgreement [DecidableEq T] [DecidableEq L] (K : Logic T L)
+theorem literalAgreement [JoinOps T L] [DecidableEq T] [DecidableEq L] (K : Logic T L)
     (laws : LogicLaws K) (w : World) (raw : Tree) (literal : PrimitiveLiteral atom primitive constant)
     (typing : TypingStage.Valid ⟨w,{params := [], result := primitive},raw⟩ (.ret atom))
     (source : SourceStage.Valid K ⟨w,{params := [], result := primitive},.ret atom⟩ plan)

@@ -9,6 +9,8 @@ open Lean Proverb.CoreSpec
 deriving instance Lean.ToExpr for Mode
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Need
+deriving instance Lean.ToExpr for ArrayIndex
+deriving instance Lean.ToExpr for ProofValue
 deriving instance Lean.ToExpr for Atom
 deriving instance Lean.ToExpr for Direction
 deriving instance Lean.ToExpr for LetPlacePattern
@@ -78,11 +80,19 @@ def number (s : String) (neg : Bool) (hint : Ty) (child : Bool) : Parser Atom :=
     let explicit ← if suffix == "" then pure none else some <$> simpleTy suffix
     return .integer n neg explicit
   let t ← if suffix == "" then pure hint else simpleTy suffix
-  let .int w signed false := t | throw "expected fixed-width integer context"
+  let .int w signed size := t | throw "expected integer context"
   if neg && !signed then return .negativeUnsigned n w
-  return .num (if neg then -(Int.ofNat n) else n) w signed
+  return .num (if neg then -(Int.ofNat n) else n) w signed size
 
 partial def atom (hint : Ty) (child := false) : Parser Atom := do
+  if ← eat "{" then
+    let x ← pop
+    want "="
+    let n ← nat (← pop)
+    want ";"
+    let result ← atom hint true
+    want "}"
+    return .writeIndex x n result
   let neg ← eat "-"
   let x ← pop
   if neg || x.toList.head?.any Char.isDigit then return ← number x neg hint child
@@ -106,6 +116,10 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
       let m ← if ← eat "&" then do
         pure (if ← eat "mut" then Mode.mut else Mode.shr)
       else pure Mode.val
+      if m != .val then
+        if let root :: "[" :: i :: "]" :: rest ← get then
+          set rest
+          return (m,Atom.indexed root (i.toNat?.elim (.localVar i) .literal))
       return (m,← atom hint true)
     if actuals.any (·.1 != .val) then
       return .passing x (actuals.map Prod.fst) (actuals.map Prod.snd)
@@ -120,14 +134,6 @@ partial def atom (hint : Ty) (child := false) : Parser Atom := do
       return (f,value)
     return .record x fields
   return .localVar x
-
-def mutArg : Parser (String × String) := do
-  want "&"; want "mut"
-  let x ← pop
-  want "["
-  let i ← pop
-  want "]"
-  return (x,i)
 
 def localPattern (first : String) : Parser (Option LetPlacePattern) := do
   if first == "_" then return some .wildcard
@@ -152,12 +158,13 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
   if ← eat "prove!" then
     want "("
     let x ← pop
-    want "."
-    let f ← pop
+    let f ← if ← eat "." then some <$> pop else pure none
     want "="; want "="; want "="
-    let n ← nat (← pop)
+    let t ← pop
+    let rhs ← if t.toList.head?.any Char.isDigit then ProofValue.literal <$> nat t
+      else pure (.localVar t)
     want ")"; want ";"
-    return .statement (.proveField x f n) (← block result outer)
+    return .statement (.proveEq x f rhs) (← block result outer)
   if ← eat "loop" then
     want "{"
     let b ← block result false
@@ -203,7 +210,8 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
       discard (eat ";")
       return .matchPlace pat root arm (← block result outer)
     set (first :: (← get))
-    let arms ← commaList "}" do
+    let mut arms := []
+    while !(← eat "}") do
       let ty ← pop
       want ":"; want ":"
       let variant ← pop
@@ -211,9 +219,10 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
         commaList ")" (do let b ← pop; pure (if b == "_" then none else some b))
       else pure []
       want "="; want ">"; want "{"
-      return (⟨ty,variant,positions⟩,← block result false)
+      arms := (⟨ty,variant,positions⟩,← block result false) :: arms
+      discard (eat ",")
     discard (eat ";")
-    return .matchEnum root arms (← block result outer)
+    return .matchEnum root arms.reverse (← block result outer)
   if ← eat "let" then
     let mutable ← eat "mut"
     let x ← pop
@@ -243,15 +252,12 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     let a ← atom t
     want ";"
     return .bind x a (← block result outer) mutable
+  if let f :: "(" :: "&" :: "mut" :: a :: "[" :: i :: "]" :: "," ::
+      "&" :: "mut" :: b :: "[" :: j :: "]" :: ")" :: ";" :: rest ← get then
+    if a == b && i.toNat?.isNone && j.toNat?.isNone then
+      set rest
+      return .elements f a i j (← block result outer)
   match ← get with
-  | f :: "(" :: "&" :: "mut" :: _ :: "[" :: _ =>
-    want f; want "("
-    let (x,i) ← mutArg
-    want ","
-    let (y,j) ← mutArg
-    unless x == y do throw "two bases"
-    want ")"; want ";"
-    return .elements f x i j (← block result outer)
   | x :: "." :: _ => do
     let saved ← get
     want x
@@ -268,7 +274,7 @@ partial def block (result : Ty) (outer : Bool) : Parser Tree := do
     return .assign x value (← block result outer) path
   | x :: "=" :: _ =>
     want x; want "="
-    let v ← atom result
+    let v ← atom result true
     want ";"
     return .assign x v (← block result outer)
   | _ =>

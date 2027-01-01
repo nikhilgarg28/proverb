@@ -1,0 +1,15 @@
+//~ question: Can a conversion build a value of a newtype whose type parameter asks for `Copy`, around content that is not `Copy`?
+//~ spec: coerce.match, types.param.copy
+//~ rfc: 0111
+//~ error: P0225
+
+use foundation::mem::Coerce;
+
+#[repr(transparent)]
+struct Twice<T: Copy> {
+    value: T,
+}
+
+fn wrap(x: Box<u32, Malloc>) -> Twice<Box<u32, Malloc>> {
+    x.coerce()
+}

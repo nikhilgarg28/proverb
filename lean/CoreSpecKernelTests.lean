@@ -476,17 +476,6 @@ private def partsChecks (base : Program) : Bool := Id.run do
   let sealedP := {P with structs := [{decl with sealed := some "inside"}]}
   unless MatchParts.compare P none [] word W matches some (.field false .same) do return false
   if (MatchParts.compare sealedP none [] word W).isSome then return false
-  -- No conversion builds `Once<Owner>`, whose declaration asks for `Copy`.
-  let once (t : Ty) : Ty := .named "Once" [t] [] []
-  let owner : Ty := .named "Owner" [] [] []
-  let params : List TyParam := [{ name := "T", copy := true }]
-  let boundP := {base with structs := [
-    {decl with name := "Owner", coerceField := none},
-    {decl with name := "Once", fixedLayout := true, typeParams := params, fields := [("v", .param "T")]}]}
-  unless (MatchParts.compare boundP none [] word (once word)).isSome do return false
-  if (MatchParts.compare boundP none [] owner (once owner)).isSome then return false
-  unless (Protection.record boundP none (once word)).isSome do return false
-  if (Protection.record boundP none (once owner)).isSome then return false
   let row : Ty := .array W (.lit 3)
   let grid : Ty := .slice row
   let flat : Ty := .slice word

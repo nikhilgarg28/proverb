@@ -1,0 +1,14 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn f(n: N, c: bool, v: u32) {
+    let mut n = n;
+    if c {
+        n = N { x: v, y: 1 };
+    } else {
+        n.x = v;
+    }
+    prove!(n.x === v);
+}

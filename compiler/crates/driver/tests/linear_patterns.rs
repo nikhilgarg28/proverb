@@ -1,0 +1,156 @@
+//! RFC 0223. Retaining a place defers the obligation to its ordinary exits.
+#[path = "common/workspace.rs"]
+mod workspace;
+
+fn check(body: &str, expected: Option<&str>) {
+    let w = workspace::Workspace::new();
+    w.write(
+        "main.prvb",
+        format!(
+            "#[derive(!Discard)]
+struct Ticket {{ id: u32 }}
+#[derive(!Discard)]
+struct Pair {{ a: Ticket, b: Ticket }}
+fn eat(t: Ticket) {{ let Ticket {{ id: _ }} = t; }}
+{body}"
+        ),
+    );
+    let out = w.run(&["check", "main.prvb"]);
+    let errors = String::from_utf8_lossy(&out.stderr);
+    match expected {
+        None => assert!(out.status.success(), "{body}: {errors}"),
+        Some(code) => {
+            assert!(!out.status.success(), "{body}");
+            assert!(errors.contains(code), "{body}: {errors}");
+            for diagnostic in errors.lines().filter(|line| line.starts_with("error[")) {
+                assert!(diagnostic.contains(code), "{body}: {errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_a_sibling_leaves_the_other_field_available() {
+    check(
+        "fn f(p: Pair) { let Pair { a, .. } = p; eat(a); eat(p.b); }",
+        None,
+    );
+    check(
+        "fn f<T: ?Discard>(p: (Ticket, T)) -> T { let (a, _) = p; eat(a); p.1 }",
+        None,
+    );
+}
+
+#[test]
+fn a_remaining_field_is_owed_on_every_exit() {
+    check(
+        "fn f(p: Pair) { let Pair { a, .. } = p; eat(a); }",
+        Some("P0311"),
+    );
+    check(
+        "fn f(p: Pair, c: bool) { let Pair { a, .. } = p; eat(a); if c { eat(p.b); } }",
+        Some("P0305"),
+    );
+}
+
+#[test]
+fn a_temporary_does_not_retain_the_field() {
+    check(
+        "fn f(p: Pair) { let Pair { a, .. } = { p }; eat(a); }",
+        Some("P0245"),
+    );
+}
+
+#[test]
+fn a_for_item_does_not_retain_the_field() {
+    check(
+        "use std::iter::Iterator;
+fn f<I: Iterator<Item = Pair>>(xs: I) needs(&I::Needs, &mut I::NeedsMut) {
+    for Pair { a, .. } in xs { eat(a); }
+}",
+        Some("P0245"),
+    );
+}
+
+#[test]
+fn moving_a_payload_consumes_the_other_variant_too() {
+    check(
+        "#[derive(!Discard)] enum E { A(Ticket), B(Ticket) }
+fn f(e: E) { match e { E::A(t) => eat(t), E::B(_) => {} } }",
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn moving_a_nested_payload_loses_its_sibling() {
+    check(
+        "#[derive(!Discard)] enum E { A(Ticket, Ticket) }
+fn f(p: (E, u32)) { match p { (E::A(t, _), _) => eat(t) } }",
+        Some("P0245"),
+    );
+}
+
+#[test]
+fn a_nested_linear_record_opens_only_its_matched_fields() {
+    check(
+        "fn f(p: (Pair, Ticket)) {
+    let (Pair { a, .. }, t) = p;
+    eat(a); eat(t); eat(p.0.b);
+}",
+        None,
+    );
+    check(
+        "fn f(p: (Pair, Ticket)) {
+    let (Pair { a, .. }, t) = p;
+    eat(a); eat(t);
+}",
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn copying_a_field_allows_returning_the_whole_linear_record() {
+    check(
+        "#[derive(!Discard)] struct Envelope { n: u32, t: Ticket }
+fn f(p: Envelope) -> Envelope { let Envelope { n: _n, .. } = p; p }",
+        None,
+    );
+    check(
+        "#[derive(!Discard)] struct Envelope { n: u32, t: Ticket }
+fn f(p: (Envelope, u32)) -> Envelope { let (Envelope { n: _n, .. }, _) = p; p.0 }",
+        None,
+    );
+}
+
+#[test]
+fn a_projected_record_keeps_its_unmoved_fields() {
+    check(
+        "fn f(p: (Pair, Ticket)) { let Pair { a, .. } = p.0; eat(a); eat((p.0).b); eat(p.1); }",
+        None,
+    );
+    check(
+        "fn f(p: (Pair, Ticket)) { let Pair { a, .. } = p.0; eat(a); eat(p.1); }",
+        Some("P0311"),
+    );
+    // Field moves alone do not discharge Pair's enclosing obligation.
+    check(
+        "fn f(p: (Pair, Ticket)) { let a = (p.0).a; eat(a); eat((p.0).b); eat(p.1); }",
+        Some("P0311"),
+    );
+}
+
+#[test]
+fn copying_a_payload_keeps_the_enum() {
+    for guard in ["", " if n < 3"] {
+        check(
+            &format!(
+                "#[derive(!Discard)] enum E {{ A(Ticket, u32), B(Ticket), C }}
+fn f(e: E) -> E {{
+    match e {{ E::A(_, n){guard} => {{}}, _ => {{}} }}
+    e
+}}"
+            ),
+            None,
+        );
+    }
+}
