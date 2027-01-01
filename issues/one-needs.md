@@ -40,3 +40,7 @@ name a group's lifetime without a change to the core, so that is gone, that a bo
 
 It found no way to get two exclusive borrows, or to keep one past a call, with the new text. That is by reading and not a proof. Two gaps were left: a parameter whose type is unknown in a trait and known in an implementation had two
 meanings, and the bound `Copy` would have needed a change to the core for adapters. Both are changed: the declaration decides, and an adapter isn't `Copy`, as `NeedsMut = ()` fails for one today. Nobody has read these last changes.
+
+### 2027-01-01, Nikhil on choice 2
+
+"Sure", to keeping it refused for now: a part that reads what another part changes lists it with `&mut`. So (a) is agreed for choices 1 and 2. Choice 3 is open.

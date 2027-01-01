@@ -13,8 +13,5 @@
   "error": {
     "path": "app/main.prvb",
     "contains": "both sides"
-  },
-  "unparsed": {
-    "app/main.prvb": "lifetimes with a quote await a parser build"
   }
 }
