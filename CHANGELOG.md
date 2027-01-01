@@ -3,6 +3,15 @@
 What changed in the specification and why. The specification itself states
 only the current rules; the history lives here.
 
+## 2027-01-01
+
+### Naming all variants consumes a payload-free linear enum (RFC 0239, accepted)
+
+- A by-value match that names every variant in unguarded patterns consumes
+  a payload-free `!Discard` enum before the selected arm body runs
+  (`values.match.move`). Match on `&x` to keep x available.
+- An irrefutable `let` naming the only variant consumes it too.
+
 ## 2026-12-31
 
 ### Laws may name a value's model and a const parameter (RFC 0220, accepted)

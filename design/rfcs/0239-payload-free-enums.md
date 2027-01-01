@@ -1,6 +1,7 @@
 # RFC 0239: Naming every variant of a payload-free linear enum
 
-- **Status:** proposed
+- **Status:** accepted
+- **Decision:** [Nikhil’s acceptance](https://github.com/nikhilgarg28/proverb/pull/1272#issuecomment-8276855076), 2027-01-01
 - **Issue:** issues/payload-free-enums.md
 - **Supersedes:** none
 
@@ -8,7 +9,7 @@
 
 A by-value match that explicitly names every variant of a payload-free
 `!Discard` enum consumes the enum. This records [Nikhil’s decision](https://github.com/nikhilgarg28/proverb/issues/1266#issuecomment-8275725705)
-and asks when the value becomes unavailable inside an arm.
+and makes the value unavailable before the selected arm body runs.
 
 ## Motivation
 
@@ -43,7 +44,7 @@ and stays under RFC 0235.
 For `#[derive(!Discard)] enum O { A }`, the irrefutable pattern
 `let O::A = x;` names every variant and consumes x.
 
-The following function is accepted today and would be refused because
+The following function is refused because
 the last expression uses a consumed value.
 
 ```proverb
@@ -52,11 +53,15 @@ fn f(x: U) -> U { match x { U::A => {}, U::B => {}, } x }
 
 Use `match &x { U::A => {}, U::B => {}, }` to inspect x and return it.
 
+The arm cannot return the scrutinee either. In
+`match x { U::A => x, U::B => x }`, both uses of x come after
+consumption. Use `match &x` to keep x available.
+
 ## Rules
 
 | Rule | Examples |
 |---|---|
-| `values.match.move` | `litmus-packages/payload-free-enums/finish.accept.json`, `litmus-packages/payload-free-enums/one.accept.json`, `litmus-packages/payload-free-enums/reuse.reject.json`, `litmus-packages/payload-free-enums/look.accept.json`, `litmus-packages/payload-free-enums/look-only.reject.json`, `litmus-packages/payload-free-enums/guard.reject.json`, `litmus-packages/payload-free-enums/wildcard.reject.json`, `litmus-packages/payload-free-enums/if-let.reject.json`, `litmus-packages/payload-free-enums/nested.reject.json`, `litmus-packages/payload-free-enums/or.accept.json` |
+| `values.match.move` | `litmus-packages/payload-free-enums/finish.accept.json`, `litmus-packages/payload-free-enums/one.accept.json`, `litmus-packages/payload-free-enums/reuse.reject.json`, `litmus-packages/payload-free-enums/arm.reject.json`, `litmus-packages/payload-free-enums/look.accept.json`, `litmus-packages/payload-free-enums/look-only.reject.json`, `litmus-packages/payload-free-enums/guard.reject.json`, `litmus-packages/payload-free-enums/wildcard.reject.json`, `litmus-packages/payload-free-enums/if-let.reject.json`, `litmus-packages/payload-free-enums/nested.reject.json`, `litmus-packages/payload-free-enums/or.accept.json` |
 
 ## Interactions
 
@@ -84,9 +89,4 @@ obligation.
 
 ## Unresolved questions
 
-`fn choose(x: U) -> U { match x { U::A => x, U::B => x } }` is accepted
-today. I propose consuming x when an unguarded arm commits, before
-its body runs, as for a named consuming arm in RFC 0235. This would
-refuse both uses. Matching on `&x` leaves the original available.
-The [decision issue](../../issues/payload-free-enums.md) asks Nikhil
-to confirm this timing before implementation.
+None.
