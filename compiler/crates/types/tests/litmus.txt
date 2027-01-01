@@ -175,7 +175,7 @@ logic-call-infer/written-form-only.reject.prvb: P0281
 logic-capture/argument-not-switched.reject.prvb: P0200
 logic-capture/comparison-not-switched.reject.prvb: P0200
 logic-capture/field-not-switched.reject.prvb: P0200
-logic-capture/inherent-snapshot-first.accept.prvb: P0200
+logic-capture/inherent-snapshot-first.accept.prvb: P0200 P0200 P0200
 logic-capture/logical-receiver.reject.prvb: P0269
 logic-capture/model-method-hidden.reject.prvb: P0203
 logic-capture/model-self-over-model.reject.prvb: P0203
