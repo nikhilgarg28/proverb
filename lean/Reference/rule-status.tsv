@@ -297,6 +297,7 @@ fn.capture.names	outside the fragment
 fn.capture.storage	outside the fragment
 fn.closure	outside the fragment
 fn.closure.forward	outside the fragment
+fn.closure.function	outside the fragment
 fn.closure.generic	outside the fragment
 fn.closure.generics	outside the fragment
 fn.closure.move	outside the fragment
@@ -1042,6 +1043,7 @@ std.iter.sum	outside the fragment
 std.lock.block	outside the fragment
 std.lock.guard	outside the fragment
 std.lock.order	outside the fragment
+std.lock.when	outside the fragment
 std.sync.own	outside the fragment
 suspend.foreign	outside the fragment
 suspend.primitive	outside the fragment
