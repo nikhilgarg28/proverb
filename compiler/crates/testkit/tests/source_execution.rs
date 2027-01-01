@@ -1125,7 +1125,7 @@ fn copy(to: &mut (u32, u32), from: &(u32, u32)) { to.0 = from.0; }";
             "P0300",
         ),
         (
-            "match &mut p.both_mut() { (x, y) => { *x = 5; } } p.a",
+            "match p.both_mut() { (x, y) => { *x = 5; } } p.a",
             "P0300",
         ),
     ] {

@@ -44,8 +44,8 @@ fn capture_name(n: Node<'_>, src: &Input<'_>, prefix: &str) -> Tokens {
 fn held(ty: Node<'_>, mode: captures::Mode, src: &Input<'_>) -> Tokens {
     let ty = Tokens::capture(ty, src);
     match mode {
-        captures::Mode::Shared => quote!("&std::perm::held<" [ty] ">()"),
-        captures::Mode::Exclusive => quote!("&mut std::perm::held_mut<" [ty] ">()"),
+        captures::Mode::Shared => quote!("std::perm::held<" [ty] ">()"),
+        captures::Mode::Exclusive => quote!("std::perm::held_mut<" [ty] ">()"),
         _ => quote!("std::perm::taken<" [ty] ">()"),
     }
 }
