@@ -2959,3 +2959,26 @@ fn generated_arithmetic_cannot_search_for_a_bounds_proof() {
     run(&src.replace("b + 0u32", "b.wrapping_add(0u32)"), 43, None);
     run(&src, 1, Some(("error[P0312]", "matching fact in scope")));
 }
+
+#[test]
+fn generated_local_proof_holes_use_only_matching_facts() {
+    let src = include_str!("../../testkit/tests/source-runs/macro-proof-parameter.prvb");
+    let run = program_runner();
+    let src = src
+        .replace("{Struct, Impl}", "{Struct, Impl, Stmts}")
+        .replace(
+            "trait Choose",
+            "fn yes() -> (r: bool) gives(@(r)) { true }\ntrait Choose",
+        )
+        .replace(
+            "`impl Choose",
+            "let steps: Stmts = `let x # h = yes(); let q: @(x) = _;`;\n    `impl Choose",
+        )
+        .replace("let q: @(a) = k;", "$steps;");
+    run(&src, 43, None);
+    run(
+        &src.replace("q: @(x)", "q: @(x || x)"),
+        1,
+        Some(("error[P0312]", "matching fact in scope")),
+    );
+}
