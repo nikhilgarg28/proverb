@@ -83,10 +83,14 @@ fn main(c: bool, o: (Opt, Opt, bool)) -> (result: val bool) {
         var r: bool;
         r := sink(move o.1);
         end r;
+        clear o.2;
+        o.2 := true;
         jump again()
     } in
     var r: bool;
     r := sink(move o.0);
     end r;
+    clear o.2;
+    o.2 := true;
     jump first()
 }
