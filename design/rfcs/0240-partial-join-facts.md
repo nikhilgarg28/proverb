@@ -6,11 +6,11 @@
 
 ## Summary
 
-When control paths leave an owned product partly moved in the same
-shape, keep a whole field's original logical term if every path supplies
-that term and its chosen type matches its original type. Apply the same test to loop exits. This revises the fresh
-variable requirement in chapter 13. The path-end drops of RFC 0237
-and the rules for listing fields stay in force.
+When control paths leave an owned product partly moved in the same shape,
+keep a whole field's original logical term if every path supplies that
+term and its chosen type matches its original type. Apply the same test to
+loop exits. This revises the fresh variable requirement in chapter 13. The
+path-end drops of RFC 0237 and the rules for listing fields stay in force.
 
 ## Motivation
 
@@ -42,12 +42,13 @@ establish that n still equals 3.
 
 ## Design
 
-Use the state at the join statement as the common point of comparison.
-In the example, if v holds term d there, the candidate for n is d.n. No candidate for a enters the continuation because a is missing.
-The test works recursively for w.d.n and for a product already open at
-the statement. At a loop exit compare with the state before the loop.
-A loop-head variable introduced for a written place is distinct from
-the original term. A single break must pass the same test.
+Use the state at the join statement as the common point of comparison. In
+the example, if v holds term d there, the candidate for n is d.n. No
+candidate for a enters the continuation because a is missing. The test
+works recursively for w.d.n and for a product already open at the
+statement. At a loop exit compare with the state before the loop. A
+loop-head variable introduced for a written place is distinct from the
+original term. A single break must pass the same test.
 
 | Incoming contents for n | Result |
 |---|---|
@@ -142,7 +143,8 @@ independently of jump order and reject stale evidence in hand-written
 Core. Until then the existing rules govern.
 
 After acceptance, specify retention in Lean's Arrives and Enters, prove
-the executable check, then implement the Rust checker and elaboration.
-Add the Core case above where d.p must be freshened. Test both jump orders, a single break, repeated joins, shadowed names,
-a changed dependency and a missing obligation. Compare both checkers
-on those Core programs before lifting the source restriction.
+the executable check, then implement the Rust checker and elaboration. Add
+the Core case above where d.p must be freshened. Test both jump orders, a
+single break, repeated joins, shadowed names, a changed dependency and a
+missing obligation. Compare both checkers on those Core programs before
+lifting the source restriction.
