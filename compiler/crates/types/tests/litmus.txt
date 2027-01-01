@@ -175,8 +175,16 @@ logic-call-infer/written-form-only.reject.prvb: P0281
 logic-capture/argument-not-switched.reject.prvb: P0200
 logic-capture/comparison-not-switched.reject.prvb: P0200
 logic-capture/field-not-switched.reject.prvb: P0200
+logic-capture/inherent-snapshot-first.accept.prvb: P0200 P0200 P0200
+logic-capture/logical-receiver.reject.prvb: P0269
 logic-capture/model-method-hidden.reject.prvb: P0203
+logic-capture/model-self-over-model.reject.prvb: P0203
+logic-capture/receiver-and-argument.accept.prvb: P0200
+logic-capture/receiver-and-argument.reject.prvb: P0200 P0200
 logic-capture/receiver-not-switched.reject.prvb: P0200
+logic-capture/two-forms.accept.prvb: P0219 P0203
+logic-capture/two-forms.reject.prvb: P0219
+logic-capture/type-before-view.accept.prvb: P0200 P0200
 logic-decide/derived-over-a-field-without-it.reject.prvb: P0225
 logic-decide/proposition-condition.reject.prvb: P0200
 logic-eq/equivalence-builtin-scalars-variant-2.reject.prvb: P0206
