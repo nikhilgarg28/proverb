@@ -259,6 +259,22 @@ but they walk C++ vectors of files and compare keys through C++. Porting them
 before the file metadata moves to Proverb would add calls across the boundary
 and prove little.
 
+## Chunk 7: the background work queue
+
+`util/env_posix.cc`, `Env::Schedule`. The queue of jobs, their order and the
+background thread's wait are now in `util/work_queue.prvb`. The queue is a
+`Mutex`, and the thread waits with `lock_when` until there is a job. The
+original has a condition variable, and `Schedule` must remember to signal it.
+Here nothing signals: whoever frees the lock asks the condition. C++ still makes
+the job (a function and its argument) and starts the thread.
+
+LevelDB's tests pass. `compare/schedule_bench.cc` times the queue on a 4-core
+machine. With 1,000,000 jobs pushed as fast as possible, a job takes about
+375 ns against 165 ns in the original from one thread, and 220 ns against
+145 ns from four. Waking the sleeping thread for one job takes the same time in
+both, 4 to 9 microseconds. LevelDB schedules a job only to compact, so the
+difference does not show there.
+
 ## What stopped the rest
 
 - **Holding what C++ gave.** A C++ iterator, table or database keeps pointers to
@@ -267,8 +283,8 @@ and prove little.
 - **`Status`.** Errors go back as a number or a `bool`, and C++ makes the
   `Status` from it.
 - **Threads, locks and atomics.** Six files, with 45% of the code, need them.
-  `Mutex` now exists, and the cache uses it. There are no condition variables
-  yet, and no atomic pointers in place.
+  The cache uses `Mutex`, and the work queue uses `lock_when`. The skip list
+  still waits: a node needs a row of links whose length is known at run time.
 
 ## What Proverb lacked
 
