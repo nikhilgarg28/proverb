@@ -15912,19 +15912,38 @@ impl<'a> Body<'a> {
 
     /// What a join point after here lists of the locals `xs`: each part that
     /// the paths to it, which have `written`, wrote since here, with a name
-    /// for its value, which for the whole of a local `head` may give. A local
-    /// that is not whole here is listed as all of it: a part keeps the rest as
-    /// it is.
+    /// for its value, which for the whole of a local `head` may give.
+    /// When a product stays open in the same shape, list only writes
+    /// to whole fields. A repacked local gets a new name as a whole.
     fn listed<'x>(
         &mut self,
         xs: impl Iterator<Item = &'x String>,
         written: &Writes,
+        joined: &Flow,
         head: impl Fn(&str) -> Option<String>,
     ) -> Vec<c::Listed> {
         let mut out = vec![];
         for x in xs {
             let mut paths = written.since(&self.seg.flow.written, x);
-            if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
+            if !joined.whole.contains(x) {
+                let Some(open) = joined.open.get(x) else {
+                    continue;
+                };
+                if self.seg.flow.open.get(x) != Some(open) {
+                    continue;
+                }
+                paths.retain(|path| {
+                    let mut fields = open;
+                    for field in path {
+                        match fields.get(field) {
+                            None => return true,
+                            Some(Part::Moved) => return false,
+                            Some(Part::Open(next)) => fields = next,
+                        }
+                    }
+                    false
+                });
+            } else if !paths.is_empty() && !self.seg.flow.whole.contains(x) {
                 paths = vec![vec![]];
             }
             for fields in paths {
@@ -15959,8 +15978,8 @@ impl<'a> Body<'a> {
 
     /// The flow after a join of `arrivals` over the locals `base`: those
     /// whole at every arrival, and those open the same way at each
-    /// (`values.open.join`); with what they wrote on the way from here of the
-    /// whole ones, each place with a fresh name for its value.
+    /// (`values.open.join`), with a fresh name for each whole place written
+    /// on the way, including fields under an unchanged open shape.
     fn merge(&mut self, base: &[String], arrivals: &[Flow]) -> R<(Flow, Vec<c::Listed>)> {
         let mut flow = self.agree_linear(base, arrivals)?;
         self.joins_no_tuple(&flow.written)?;
@@ -15975,10 +15994,10 @@ impl<'a> Body<'a> {
         let places: Vec<String> = base
             .iter()
             .chain(holds)
-            .filter(|x| flow.whole.contains(*x))
+            .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
             .cloned()
             .collect();
-        let listed = self.listed(places.iter(), &flow.written, |_| None);
+        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None);
         // Core joins a partly moved product by its remaining shape.
         // After repacking it, the old projections need not be definitionally
         // equal to the new ones. An enclosing loop or join must therefore
@@ -18985,12 +19004,14 @@ impl<'a> Body<'a> {
             .scope
             .iter()
             .chain(holds)
-            .filter(|x| head.whole.contains(*x))
+            .filter(|x| head.whole.contains(*x) || head.open.contains_key(*x))
             .cloned()
             .collect();
         self.joins_no_tuple(&back)?;
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
-        let listed = self.listed(changed.iter(), &back, |x| Some(steps(x)?.head.clone()));
+        let listed = self.listed(changed.iter(), &back, &head, |x| {
+            Some(steps(x)?.head.clone())
+        });
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.

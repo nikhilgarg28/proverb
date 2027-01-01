@@ -567,6 +567,24 @@ fn again(mut s: S) {
     let _ = putchar(46i32);
     take(s.b);
 }
+fn refill(mut s: S, c: bool) {
+    take(s.a);
+    if c { take(s.b); s.b = G { tag: 97i32 }; }
+    take(s.b);
+}
+fn rounds(mut s: S) {
+    take(s.a);
+    let mut i = 0u32;
+    while i < 2u32 { i = i + 1u32; take(s.b); s.b = G { tag: 97i32 }; }
+}
+fn deep(mut w: W, c: bool) {
+    take(w.s.a);
+    if c { take(w.s.b); w.s.b = G { tag: 97i32 }; }
+    let mut i = 0u32;
+    while i < 2u32 { i = i + 1u32; take(w.s.b); w.s.b = G { tag: 98i32 }; }
+    take(w.s.b);
+    take(w.c);
+}
 fn early(s: S, o: Option<u32>) {
     let _x: Option<u32> = try { take(s.a); let v = o?; v };
     let _ = putchar(46i32);
@@ -588,6 +606,11 @@ fn main() -> u32 {
     subtree(wrap(), true);
     subtree(wrap(), false);
     again(pair());
+    refill(pair(), true);
+    refill(pair(), false);
+    rounds(pair());
+    deep(wrap(), true);
+    deep(wrap(), false);
     early(pair(), Some(1u32));
     early(pair(), None);
     0
@@ -610,6 +633,10 @@ fn main() -> u32 {
             "BA.AB.",   // explicit moves vs declaration order
             "AB.CAB.C", // part vs whole
             "Aa.B",     // two exits, with a refill
+            "ABaAB",    // refill with a missing sibling
+            "ABaa",     // two back edges
+            "ABabbC",   // nested refill and two back edges
+            "ABbbC",    // nested back edges only
             "A.BA.B",   // ? after the move
         );
         assert_eq!(out.stdout, expected.as_bytes(), "{profile}");
