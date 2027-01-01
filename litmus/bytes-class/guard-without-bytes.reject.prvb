@@ -1,0 +1,29 @@
+//~ question: Does a field without bytes count when bytes are to be a value?
+//~ spec: bytes.value
+//~ rfc: 0111
+
+use foundation::logical::{List, Snap};
+use foundation::mem::{layout_size, part, TryFromBytes};
+use std::logical::len;
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Guard {
+    #[check(false)]
+    h: @(1 === 2),
+}
+
+#[repr(C)]
+#[derive(TryFromBytes)]
+struct Outer {
+    b: u8,
+    guard: Guard,
+}
+
+// The last argument is a proof of `Guard::valid(part(b, 1, 0))`.
+logic fn make(b: List<Snap<u8>>, n: @(len(b) === layout_size<Outer>()),
+              x: @(u8::valid(part(b, 0, 1)))) -> @(Outer::valid(b)) {
+    Outer::valid_parts(b, n, x, _) //~ error[P0312]: cannot prove
+}
+
+fn main() {}

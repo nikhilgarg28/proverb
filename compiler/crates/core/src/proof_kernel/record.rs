@@ -101,7 +101,14 @@ impl Judgements {
         ty: Id,
     ) {
         let lineage = from.lineage();
-        if !matches!(&self.copying, Some((of, _)) if grown(of, &lineage)) {
+        if let Some((of, _)) = &mut self.copying
+            && grown(of, &lineage)
+        {
+            // This copy can add ids from the newest layer. A later
+            // sibling of that layer can reuse its numbers, even when
+            // both extend the store we first copied from.
+            *of = lineage;
+        } else {
             self.copying = Some((lineage, Copying::new(from, &self.store)));
         }
         let (_, copying) = self.copying.as_mut().expect("just made");
@@ -165,4 +172,30 @@ fn a_judgement_keeps_its_dependencies_but_shares_across_unused_binders() {
     k.bind(&mut context, nat, None).unwrap();
     record.typed(&mut k, &context, y, nat).unwrap();
     record.with(|r| assert_eq!(r.list.len(), 2));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_from_sibling_stores_distinguishes_reused_term_numbers() {
+        let mut record = Judgements::default();
+        let mut root = Store::new();
+        let nat = root.constant("Nat", &[]);
+        let succ = root.constant("Nat.succ", &[]);
+        let zero = root.nat("0");
+        let one = root.nat("1");
+        record.typed(0, &root, &[], zero, nat);
+        let parent = root.seal();
+        let mut first = Store::over_sealed(parent.clone());
+        let mut second = Store::over_sealed(parent);
+        let a = first.call(succ, &[zero]);
+        let b = second.call(succ, &[one]);
+        assert_eq!(a, b);
+        record.typed(0, &first, &[], a, nat);
+        record.typed(0, &second, &[], b, nat);
+        assert_eq!(record.list.len(), 3);
+        assert_ne!(record.list[1].term, record.list[2].term);
+    }
 }

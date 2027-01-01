@@ -1,0 +1,18 @@
+//~ question: Can a struct be viewed as another that has the same cell at the same place?
+//~ spec: cell.bytes, reprchange.image
+
+use foundation::mem::view_as;
+use std::sync::Atomic;
+
+#[repr(C)]
+struct Entry { key: u32, hits: Atomic<u32> }
+#[repr(C)]
+struct Row { key: u32, hits: Atomic<u32> }
+
+fn row(e: &Entry, y: Snap<Row>) -> &Row
+    needs(@(y.key === snap!(e).key), @(y.hits === snap!(e).hits))
+{
+    view_as(&e, y)
+}
+
+fn main() {}

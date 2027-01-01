@@ -1,0 +1,11 @@
+//~ question: May an array be coerced to one with fewer elements?
+//~ spec: coerce.match
+//~ rfc: 0111
+
+use foundation::mem::Coerce;
+
+fn flat(g: [[u8; 3]; 2]) -> [u8; 5] {
+    g.coerce() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

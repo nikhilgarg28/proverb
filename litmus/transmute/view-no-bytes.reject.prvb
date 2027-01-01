@@ -1,0 +1,11 @@
+//~ question: Is a slice of elements without bytes viewed as another?
+//~ spec: transmute.view, bytes.value
+//~ rfc: 0111
+
+use foundation::mem::IntoBytes;
+
+fn none(x: &[()]) -> &[[u8; 0]] {
+    x.view() //~ error[P0312]: cannot prove
+}
+
+fn main() {}

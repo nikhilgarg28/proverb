@@ -378,6 +378,11 @@ kinds! {
         PermEntry,
         CaptureList,
         Capture,
+        // Append new node kinds here. Their tags enter declaration
+        // identities, including those of existing impls.
+        // `check(e)` of a proof field (`bytes.class.derive`)
+        FieldCheck,
+        OffsetExpr,
     }
     selected {
         // the text of a branch that an `if cfg!(..)` leaves out (`cfg.helpers`)

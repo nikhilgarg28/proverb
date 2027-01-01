@@ -76,7 +76,7 @@ fn with_resolved<I, R>(
     let info = interface(&resolved, &typed.sigs);
     let root = resolved.world.packages[resolved.world.root_package().0 as usize].root;
     let main = format!("{}::main", resolved.world.module(root).path.join("::"));
-    verify(&resolved, typed, target, workers, |checked| {
+    verify(&resolved, typed, target, workers, |checked, _| {
         inspect(checked, main, info)
     })
     .map_err(Rejection::message)
@@ -150,19 +150,19 @@ pub(crate) fn verify<R>(
     typed: proverb_types::Checked,
     target: Target,
     workers: usize,
-    inspect: impl FnOnce(Checked13<'_>) -> R,
+    inspect: impl FnOnce(Checked13<'_>, &[proverb_elab::from_typed::FnOrigins]) -> R,
 ) -> Result<R, Rejection> {
     let lib = proverb_sysroot::ensure(target, &mut |warning| eprintln!("{warning}")).unwrap();
     let mut elaborated = declared(&lib, resolved, typed, workers)?;
-    checked(&lib, &mut elaborated, workers).map(inspect)
+    checked(&lib, &mut elaborated, workers).map(|(checked, origins)| inspect(checked, origins))
 }
 
 fn checked<'p>(
     lib: &proverb_sysroot::Library,
     (store, program, origins): &'p mut Elaborated,
     workers: usize,
-) -> Result<Checked13<'p>, Rejection> {
-    Checked13::filling_parallel(
+) -> Result<(Checked13<'p>, &'p [proverb_elab::from_typed::FnOrigins]), Rejection> {
+    let program = Checked13::filling_parallel(
         store,
         program,
         &proverb_elab::from_typed::FactSearch,
@@ -170,7 +170,8 @@ fn checked<'p>(
         lib.kernel.as_deref(),
         workers,
     )
-    .map_err(|e| Rejection::Core(Box::new(e), std::mem::take(origins)))
+    .map_err(|e| Rejection::Core(Box::new(e), std::mem::take(origins)))?;
+    Ok((program, origins))
 }
 
 type Elaborated = (Store, Program, Vec<proverb_elab::from_typed::FnOrigins>);

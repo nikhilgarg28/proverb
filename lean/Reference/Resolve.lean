@@ -1557,6 +1557,8 @@ partial def itemContents (n : Nat) (vis : Vis) (origin : DeclarationOrigin) : M 
           if visRank fv > visRank vis then report "P0106" ((f.child fld "Vis").getD fld)
           modify fun s => { s with signature := if fv == .file then none else some fv }
           for x in f.nodes fld do
+            if let some guard_ := f.child x "FieldCheck" then
+              for expr in f.nodes guard_ do visit expr
             if !skip.contains (f.kind x) then visit x
           if let some tok := f.child fld "Ident" then
             declare (f.text tok) (.loc tok "field")

@@ -1,12 +1,19 @@
 //! C11 generation from erased core. See README.md for the internal ABI.
 
 mod emit;
+mod fold;
 mod foreign;
+mod modules;
+mod names;
 pub use foreign::{header, header_prepared, namespace_types};
+use modules::Split;
+pub use modules::{Source, Sources};
+pub use names::function as c_function;
 use proverb_codegen::{Reference, references};
 use proverb_erase::*;
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use proverb_codegen::{Binding, Options, Prepared, Result};
 
@@ -20,11 +27,37 @@ pub const COMPILER_FLAGS: &[&str] = if cfg!(target_os = "macos") {
     &["-std=c11", "-fstack-clash-protection"]
 };
 
-pub fn c_type(ty: TypeId) -> String {
-    format!("pv_t{}", ty.0)
+/// Type spelling for code using the generated implementation ABI.
+pub fn c_type(p: &Program, ty: TypeId) -> String {
+    direct_type(p, ty).unwrap_or_else(|| {
+        let suffix = match p.types[ty.0] {
+            Type::Array(_, _) => "array",
+            Type::Slice(_) => "slice",
+            Type::Pointer(_) => "pointer",
+            Type::FnPtr(..) => "function",
+            _ => "type",
+        };
+        format!("pv_t{}_{suffix}", ty.0)
+    })
 }
-pub fn c_function(id: usize) -> String {
-    format!("pv_f{id}")
+
+fn direct_type(p: &Program, ty: TypeId) -> Option<String> {
+    if p.zero_sized(ty) {
+        return Some("void".into());
+    }
+    match p.types[ty.0] {
+        Type::Struct(id) => Some(names::aggregate(p, false, id)),
+        // The public header represents some enums differently. Keep their
+        // value typedef separate from the tag of the implementation struct.
+        Type::Enum(id) if p.enums[id].linkage.is_internal() => Some(names::aggregate(p, true, id)),
+        Type::Enum(_)
+        | Type::Array(..)
+        | Type::Slice(_)
+        | Type::Pointer(_)
+        | Type::FnPtr(..)
+        | Type::ForeignFn => None,
+        _ => Some(representation(p, ty)),
+    }
 }
 
 fn representation(p: &Program, ty: TypeId) -> String {
@@ -39,14 +72,14 @@ fn representation(p: &Program, ty: TypeId) -> String {
         Type::Char => "uint32_t".into(),
         Type::Float(w) => format!("uint{w}_t"),
         Type::Unit => "pv_unit".into(),
-        Type::Struct(i) => format!("pv_s{i}"),
-        Type::Enum(i) => format!("pv_e{i}"),
+        Type::Struct(i) => names::aggregate(p, false, i),
+        Type::Enum(i) => names::aggregate(p, true, i),
         Type::Array(_, _) | Type::Slice(_) => format!("struct pv_a{}", ty.0),
         Type::FnPtr(..) => unreachable!("function pointer typedef has its own declarator"),
         Type::ForeignFn => "pv_foreign".into(),
         // Pointee types are interned before pointers, so aliases keep even
         // deep reference chains linear in size.
-        Type::Pointer(t) => format!("{} *", c_type(t)),
+        Type::Pointer(t) => format!("{} *", c_type(p, t)),
     }
 }
 
@@ -76,7 +109,8 @@ fn declaration(
             for f in &d.fields {
                 declaration(p, f.ty, header, state, out)?;
             }
-            writeln!(out, "struct pv_s{id} {{").unwrap();
+            let name = names::aggregate(p, false, id);
+            writeln!(out, "struct {name} {{").unwrap();
             // The struct's own alignment, on its first field. C refuses one
             // below the field's, so the field's stands beside it.
             let mut align = d.align;
@@ -107,7 +141,8 @@ fn declaration(
                 state[ty.0] = 2;
                 return Ok(());
             }
-            writeln!(out, "struct pv_e{id} {{").unwrap();
+            let name = names::aggregate(p, true, id);
+            writeln!(out, "struct {name} {{").unwrap();
             // a union stores no tag (`types.union`), nor does an enum
             // stored as a nullable pointer
             if !d.untagged && p.nullable(id).is_none() {
@@ -131,24 +166,43 @@ fn declaration(
                         .enumerate()
                         .filter(|(_, t)| !p.zero_sized(**t))
                     {
-                        writeln!(out, "      {} f{j};", c_type(*t)).unwrap();
+                        writeln!(out, "      {} f{j};", c_type(p, *t)).unwrap();
                     }
-                    writeln!(out, "    }} v{i};").unwrap();
+                    let member = names::variant(p, id, i);
+                    writeln!(out, "    }} {member};").unwrap();
                 }
                 out.push_str("  } payload;\n");
             }
             out.push_str("};\n");
+            if !d.untagged {
+                for i in 0..d.variants.len() {
+                    let tag = names::tag(p, id, i);
+                    writeln!(
+                        out,
+                        "#define {tag} UINT{}_C({})",
+                        p.tag_bits(id),
+                        p.tag_value(id, i)
+                    )
+                    .unwrap();
+                }
+            }
         }
         Type::Array(t, n) => {
             declaration(p, t, header, state, out)?;
-            writeln!(out, "struct pv_a{} {{ {} data[{n}]; }};", ty.0, c_type(t)).unwrap();
+            writeln!(
+                out,
+                "struct pv_a{} {{ {} data[{n}]; }};",
+                ty.0,
+                c_type(p, t)
+            )
+            .unwrap();
         }
         Type::Slice(t) => {
             writeln!(
                 out,
                 "struct pv_a{} {{ {} *data; uint{}_t len; }};",
                 ty.0,
-                c_type(t),
+                c_type(p, t),
                 p.pointer_bits()
             )
             .unwrap();
@@ -168,19 +222,33 @@ fn declaration(
     Ok(())
 }
 
-pub(crate) fn prototype(p: &Program, f: &Function, name: &str) -> String {
+enum ParamNames<'a> {
+    Omit,
+    Numbered,
+    Source(&'a [String]),
+}
+
+fn prototype(p: &Program, f: &Function, name: &str, locals: ParamNames<'_>) -> String {
     let params = f
         .params
         .iter()
-        .filter(|a| !p.zero_sized(f.locals[a.local.0].ty))
-        .map(|p| {
-            let star = if p.mode == Mode::Value { "" } else { " *" };
-            format!("{}{star} pv_l{}", c_type(f.locals[p.local.0].ty), p.local.0)
+        .filter_map(|a| {
+            let ty = f.locals[a.local.0].ty;
+            if p.zero_sized(ty) {
+                return None;
+            }
+            let star = if a.mode == Mode::Value { "" } else { " *" };
+            let name = match locals {
+                ParamNames::Omit => String::new(),
+                ParamNames::Numbered => format!(" pv_l{}", a.local.0),
+                ParamNames::Source(names) => format!(" {} PV_UNUSED", names[a.local.0]),
+            };
+            Some(format!("{}{star}{name}", c_type(p, ty)))
         })
         .collect::<Vec<_>>();
     format!(
         "{} {name}({})",
-        c_type(f.result),
+        c_type(p, f.result),
         if params.is_empty() {
             "void".into()
         } else {
@@ -237,23 +305,29 @@ fn foreign_call(p: &Program, f: &Function, callee: &str) -> String {
     }
     format!(
         "  {} r;\n  {} = {callee}({args});\n  return r;\n",
-        c_type(f.result),
+        c_type(p, f.result),
         within(p, "r".into(), f.result, &p.c_value(f.result).0)
     )
 }
 
 /// A function that calls the address in its first parameter with the others.
-fn through(p: &Program, id: usize, address: &Param) -> String {
+fn through(p: &Program, id: usize, address: &Param, prefix: &str) -> String {
     let f = &p.functions[id];
     let ty = foreign::imported(p, f, "(*)");
     format!(
-        "static inline {} {{\n{}}}\n",
-        prototype(p, f, &c_function(id)),
+        "{prefix}{} {{\n{}}}\n",
+        prototype(p, f, &c_function(p, id), ParamNames::Numbered),
         foreign_call(p, f, &format!("(({ty})pv_l{})", address.local.0))
     )
 }
 
-fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) -> Result<String> {
+fn trusted(
+    p: &Program,
+    id: usize,
+    binding: &Binding,
+    has_wide_integer: bool,
+    prefix: &str,
+) -> Result<String> {
     let f = &p.functions[id];
     let mut out = String::new();
     if let Binding::External(symbol) = binding {
@@ -273,7 +347,12 @@ fn trusted(p: &Program, id: usize, binding: &Binding, has_wide_integer: bool) ->
         )
         .unwrap();
     }
-    writeln!(out, "static inline {} {{", prototype(p, f, &c_function(id))).unwrap();
+    writeln!(
+        out,
+        "{prefix}{} {{",
+        prototype(p, f, &c_function(p, id), ParamNames::Numbered)
+    )
+    .unwrap();
     let arg = |i: usize| format!("pv_l{}", f.params[i].local.0);
     match binding {
         Binding::AllocU32 => out.push_str("  uint32_t *p = malloc(sizeof(uint32_t));\n  if (!p) pv_abort(\"allocation failed\");\n  return p;\n"),
@@ -305,6 +384,26 @@ pub fn emit(p: &Program, options: &Options) -> Result<String> {
 
 /// Generate C after shared verification/preparation, timed separately by drivers.
 pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
+    emit_documented(prepared, &Sources::default())
+}
+
+pub fn emit_documented(prepared: &Prepared<'_>, sources: &Sources) -> Result<String> {
+    let mut files = generate(prepared, sources, None)?;
+    Ok(files.remove("program.c").unwrap())
+}
+
+pub fn emit_modules(
+    prepared: &Prepared<'_>,
+    sources: &Sources,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    generate(prepared, sources, Some(Split::new(prepared, sources)))
+}
+
+fn generate(
+    prepared: &Prepared<'_>,
+    sources: &Sources,
+    mut split: Option<Split>,
+) -> Result<std::collections::BTreeMap<String, String>> {
     let p = prepared.program();
     let options = prepared.options();
     let mut out = String::from(RUNTIME);
@@ -330,6 +429,29 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
 "#);
         out.push_str(include_str!("int128_native.c"));
         out.push_str("#else\n");
+        // Each limb is already in target byte order. Order the limbs as the
+        // target orders the bytes of a single 128-bit scalar (bytes.order).
+        let (first, second) = match p.target.unwrap_or_default().endian {
+            proverb_target::Endian::Little => ("lo", "hi"),
+            proverb_target::Endian::Big => ("hi", "lo"),
+        };
+        // The C compiler independently checks the target layout in
+        // layout_assertions. Do not take the fallback's alignment from
+        // the very table those assertions are meant to check. The wide
+        // integer ABI on s390x and AMDGPU uses eight-byte alignment.
+        writeln!(
+            out,
+            r#"typedef struct {{
+#if defined(__s390x__) || defined(__AMDGCN__) || defined(__amdgcn__)
+    _Alignas(8)
+#else
+    _Alignas(16)
+#endif
+    uint64_t {first};
+    uint64_t {second};
+}} pv_u128;"#
+        )
+        .unwrap();
         out.push_str(include_str!("int128_portable.c"));
         out.push_str("#endif\n");
         out.push_str(WIDE_SHIFTS);
@@ -340,8 +462,13 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str(ATOMICS);
     }
     if p.uses_slot_stack() {
-        slot_stack(&mut out);
+        if let Some(layout) = &split {
+            layout.alias("pv_slot_base", &mut out);
+            layout.alias("pv_slot_top", &mut out);
+        }
+        slot_stack(&mut out, split.is_some());
     }
+    out.push_str("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n");
     if p.uses_threads() {
         out.push_str(THREADS);
     }
@@ -349,6 +476,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         out.push_str(WAITS);
     }
     target_assertions(p, "_Static_assert", &mut out);
+    let runtime = split.as_ref().map(|_| std::mem::take(&mut out));
     for i in 0..p.structs.len() {
         if p.types
             .iter()
@@ -357,12 +485,17 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
         {
             continue;
         }
-        writeln!(out, "typedef struct pv_s{i} pv_s{i};").unwrap();
+        let name = names::aggregate(p, false, i);
+        writeln!(out, "typedef struct {name} {name};").unwrap();
     }
     for i in 0..p.enums.len() {
-        writeln!(out, "typedef struct pv_e{i} pv_e{i};").unwrap();
+        let name = names::aggregate(p, true, i);
+        writeln!(out, "typedef struct {name} {name};").unwrap();
     }
     for i in 0..p.types.len() {
+        if direct_type(p, TypeId(i)).is_some() {
+            continue;
+        }
         if let Type::FnPtr(args, ret) = &p.types[i] {
             let args = args
                 .iter()
@@ -370,7 +503,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 .map(|(m, t)| {
                     format!(
                         "{}{}",
-                        c_type(*t),
+                        c_type(p, *t),
                         if *m == Mode::Value { "" } else { " *" }
                     )
                 })
@@ -378,8 +511,8 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             writeln!(
                 out,
                 "typedef {} (*{})({});",
-                c_type(*ret),
-                c_type(TypeId(i)),
+                c_type(p, *ret),
+                c_type(p, TypeId(i)),
                 if args.is_empty() {
                     "void".into()
                 } else {
@@ -393,7 +526,7 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             out,
             "typedef {} {};",
             representation(p, TypeId(i)),
-            c_type(TypeId(i))
+            c_type(p, TypeId(i))
         )
         .unwrap();
     }
@@ -405,9 +538,28 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     foreign::enum_aliases(p, &mut out);
     foreign::type_aliases(p, &mut out);
     foreign::published_aliases(p, &mut out);
-    for (id, f) in p.functions.iter().enumerate() {
-        if prepared.emits(id) {
-            writeln!(out, "static inline {};", prototype(p, f, &c_function(id))).unwrap();
+    for id in prepared.emitted_functions() {
+        let f = &p.functions[id];
+        let name = c_function(p, id);
+        let locals = (split.is_some() && f.body.is_some()).then(|| names::locals(p, f));
+        let params = locals
+            .as_deref()
+            .map_or(ParamNames::Omit, ParamNames::Source);
+        let proto = prototype(p, f, &name, params);
+        if let Some(layout) = &mut split {
+            let prefix = layout.prefix(id);
+            if layout.external[id] {
+                layout.alias(&name, &mut out);
+            }
+            let module = layout.files.get_mut(&layout.homes[id]).unwrap();
+            let prototypes = if layout.external[id] {
+                &mut module.interface
+            } else {
+                &mut module.private
+            };
+            writeln!(prototypes, "{prefix}{proto};").unwrap();
+        } else {
+            writeln!(out, "static inline {proto};").unwrap();
         }
     }
     // Functions' bodies name statics, and the data of a static those whose
@@ -439,8 +591,21 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
     }
     // After the prototypes: a member table holds function addresses. A static
     // can also hold those of statics that follow it.
+    let mut data = String::new();
+    if split.is_some() && p.uses_slot_stack() {
+        data.push_str(
+            "PV_PRIVATE PV_THREAD_LOCAL unsigned char *pv_slot_base;\nPV_PRIVATE PV_THREAD_LOCAL uint64_t pv_slot_top;\n",
+        );
+    }
     for (i, s) in p.statics.iter().enumerate().filter(|(i, _)| written(*i)) {
-        writeln!(out, "static {}{} pv_static{i};", fixed(s), c_type(s.ty)).unwrap();
+        let name = names::data(p, i);
+        let storage = if let Some(layout) = &split {
+            layout.alias(&name, &mut out);
+            "extern PV_PRIVATE"
+        } else {
+            "static"
+        };
+        writeln!(out, "{storage} {}{} {name};", fixed(s), c_type(p, s.ty)).unwrap();
     }
     for (i, s) in p.statics.iter().enumerate() {
         if !written(i) {
@@ -455,14 +620,19 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                 Operand::Integer { .. } => emit::constant(o),
                 Operand::Bool(b) => b.to_string(),
                 Operand::Char(n) => format!("UINT32_C({n})"),
-                Operand::Function(id) => format!("(({})&{})", c_type(ty), c_function(id)),
+                Operand::Function(id) => format!("(({})&{})", c_type(p, ty), c_function(p, id)),
                 Operand::Address(i) if p.zero_sized(p.statics[i].ty) => "PV_NO_BYTES".into(),
-                Operand::Address(i) => match p.types[ty.0] {
-                    Type::Slice(t) => format!("(({} *)pv_static{i}.data)", c_type(t)),
-                    _ => format!("(({})&pv_static{i})", c_type(ty)),
-                },
+                Operand::Address(i) => {
+                    let data = names::data(p, i);
+                    match p.types[ty.0] {
+                        Type::Slice(t) => format!("(({} *){data}.data)", c_type(p, t)),
+                        _ => format!("(({})&{data})", c_type(p, ty)),
+                    }
+                }
                 // A witness in a member table.
-                Operand::SizeOf(t) | Operand::AlignOf(t) => emit::layout_word(p, o, t),
+                Operand::SizeOf(t) | Operand::AlignOf(t) | Operand::OffsetOf(t, _) => {
+                    emit::layout_word(p, o, t)
+                }
                 Operand::IsPointer(t) => p.is_pointer(t).to_string(),
                 _ => unreachable!("verified static initializer"),
             })
@@ -475,17 +645,32 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
             &constant,
         )?
         .unwrap_or_else(|| "{0}".into());
-        let ty = c_type(s.ty);
-        writeln!(out, "static {}{ty} pv_static{i} = {init};", fixed(s)).unwrap();
+        let ty = c_type(p, s.ty);
+        let name = names::data(p, i);
+        let storage = if split.is_some() {
+            "PV_PRIVATE "
+        } else {
+            "static "
+        };
+        writeln!(data, "{storage}{}{ty} {name} = {init};", fixed(s)).unwrap();
     }
+    if split.is_none() {
+        out.push_str(&data);
+    }
+    // A borrowed argument may point into an object of another effective
+    // type. Emit a reader only for types actually loaded through a loan.
+    let readers: Vec<_> = (0..p.types.len()).map(|_| AtomicBool::new(false)).collect();
+    let stores = AtomicBool::new(false);
     let mut views = false;
-    foreign::addresses(prepared, &mut views, &mut out);
+    foreign::addresses(prepared, split.as_ref(), &mut views, &mut out);
     let bodies = map_items(p.functions.len(), options.threads, |id| {
         let f = &p.functions[id];
         if !prepared.emits(id) {
-            Ok(String::new())
-        } else if f.body.is_some() {
-            Ok(emit::function(p, id))
+            return Ok(String::new());
+        }
+        let prefix = split.as_ref().map_or("static inline ", |s| s.prefix(id));
+        if f.body.is_some() {
+            Ok(emit::function(p, id, prefix, &readers, &stores))
         } else if let Some(address) = f.through() {
             if has_wide_integer && signature_uses_wide_integer(p, f) {
                 return Err(format!(
@@ -493,20 +678,73 @@ pub fn emit_prepared(prepared: &Prepared<'_>) -> Result<String> {
                     f.name
                 ));
             }
-            Ok(through(p, id, address))
+            Ok(through(p, id, address, prefix))
         } else {
             let binding = options
                 .bindings
                 .get(&f.name)
                 .ok_or_else(|| format!("{}: no trusted runtime binding was supplied", f.name))?;
-            trusted(p, id, binding, has_wide_integer)
+            trusted(p, id, binding, has_wide_integer, prefix)
         }
     });
-    for body in bodies {
+    if stores.into_inner() {
+        // Ubuntu GCC 13.3 at -O2 loses updates through projections of
+        // returned pointer pairs when the store uses fortified memcpy
+        // (source-runs/tuple-of-places). Character accesses are valid
+        // for every effective type. The source is a disjoint local.
+        out.push_str(
+            "static inline void pv_store_bytes(void *dst, const void *src, size_t n) {\n\
+              \x20 unsigned char *d = dst; const unsigned char *s = src;\n\
+              \x20 for (size_t i = 0; i < n; ++i) d[i] = s[i];\n\
+             }\n",
+        );
+        // GCC cannot vectorize a word loop containing the byte loop.
+        // Put may_alias on a typedef. On a cast alone GCC and Clang can
+        // still reuse a stale load after writing a different integer type.
+        out.push_str(
+            "#if defined(__GNUC__) || defined(__clang__)\n\
+             #define pv_store_scalar(T, dst, src) do { typedef T pv_alias_t __attribute__((__may_alias__)); *(pv_alias_t *)(dst) = (src); } while (0)\n\
+             #else\n\
+             #define pv_store_scalar(T, dst, src) pv_store_bytes((dst), &(src), sizeof(src))\n\
+             #endif\n",
+        );
+    }
+    for (i, used) in readers.into_iter().enumerate() {
+        if used.into_inner() {
+            let t = c_type(p, TypeId(i));
+            writeln!(out, "static inline {t} pv_read{i}(const void *p) {{ {t} x; memcpy(&x, p, sizeof x); return x; }}").unwrap();
+        }
+    }
+    if let Some(mut layout) = split {
+        for (id, body) in bodies.into_iter().enumerate() {
+            let body = body?;
+            if !prepared.emits(id) {
+                continue;
+            }
+            let module = layout.files.get_mut(&layout.homes[id]).unwrap();
+            sources.comment(&p.functions[id], &mut module.bodies);
+            module.bodies.push_str(&body);
+            foreign::definition(prepared, id, true, &mut views, &mut out, &mut module.bodies);
+            foreign::export_prototype(p, id, &mut module.interface);
+            module.bodies.push('\n');
+        }
+        return Ok(layout.finish(runtime.unwrap(), out, data));
+    }
+    for (id, body) in bodies.into_iter().enumerate() {
+        if prepared.emits(id) {
+            sources.comment(&p.functions[id], &mut out);
+        }
         out.push_str(&body?);
     }
-    foreign::definitions(prepared, &mut views, &mut out);
-    Ok(namespace_types(p, &out))
+    for id in prepared.emitted_functions() {
+        let mut wrapper = String::new();
+        foreign::definition(prepared, id, false, &mut views, &mut out, &mut wrapper);
+        out.push_str(&wrapper);
+    }
+    Ok(std::collections::BTreeMap::from([(
+        "program.c".into(),
+        namespace_types(p, &out),
+    )]))
 }
 
 /// The C initializer of a static's value of type `t`, from the scalars and
@@ -551,12 +789,13 @@ fn initializer(
             let v = *variants.next().expect("a verified static initializer");
             let mut parts = vec![];
             if !p.enums[id].untagged && p.nullable(id).is_none() {
-                parts.push(format!(".tag = UINT32_C({v})"));
+                parts.push(format!(".tag = {}", names::tag(p, id, v)));
             }
             for (i, t) in p.enums[id].variants[v].fields.iter().enumerate() {
                 let value = initializer(p, *t, scalars, variants, constant)?;
                 if let Some(value) = value.filter(|_| !p.zero_sized(*t)) {
-                    parts.push(format!(".payload.v{v}.f{i} = {value}"));
+                    let member = names::variant(p, id, v);
+                    parts.push(format!(".payload.{member}.f{i} = {value}"));
                 }
             }
             parts
@@ -581,7 +820,10 @@ fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String
     for &proj in path {
         out = match (proj, &p.types[ty.0]) {
             (Proj::Field(f), Type::Struct(s)) => format!("{out}.{}", field_name(p, *s, f)),
-            (Proj::Payload { variant, field }, _) => format!("({out}).payload.v{variant}.f{field}"),
+            (Proj::Payload { variant, field }, Type::Enum(id)) => {
+                let member = names::variant(p, *id, variant);
+                format!("({out}).payload.{member}.f{field}")
+            }
             (Proj::Tag, _) => format!("({out}).tag"),
             _ => unreachable!("verified place"),
         };
@@ -592,20 +834,26 @@ fn within(p: &Program, mut out: String, mut ty: TypeId, path: &[Proj]) -> String
 
 /// Field spelling in an emitted struct, for host code using the internal ABI.
 pub fn field_name(p: &Program, id: usize, field: usize) -> String {
-    let d = &p.structs[id];
-    if d.linkage.is_internal() {
-        format!("f{field}")
-    } else {
-        d.fields[field].name.clone()
-    }
+    names::field(p, id, field)
 }
 
 const RUNTIME: &str = r#"/* Generated from checked Proverb core. Internal C11 representation. */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(__GNUC__) || defined(__clang__)
+# define PV_UNUSED __attribute__((unused))
+#else
+# define PV_UNUSED
+#endif
+#if !defined(_WIN32) && (defined(__GNUC__) || defined(__clang__))
+# define PV_PRIVATE __attribute__((visibility("hidden")))
+#else
+# define PV_PRIVATE
+#endif
 typedef void pv_unit;
 typedef void (*pv_foreign)(void);
 #if defined(__clang__) || defined(__GNUC__)
@@ -626,9 +874,28 @@ typedef void (*pv_foreign)(void);
 #define PV_SYMBOL(name) __asm__(PV_TEXT_OF(__USER_LABEL_PREFIX__) #name)
 /* The address of a value with no bytes: a pointer is never null. */
 #define PV_NO_BYTES ((void *)(UINTPTR_MAX / 2 + 1))
+/* The arithmetic library includes all operations of each width.
+   Clang diagnoses even unused inline helpers in the main file. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#endif
 _Noreturn static inline void pv_abort(const char *reason) {
   fputs("proverb: ", stderr); fputs(reason, stderr); fputc('\n', stderr);
   abort();
+}
+/* Manipulate the pointer object's representation in native byte order.
+   This also works on null and on tags outside the allocation. No C
+   pointer arithmetic crosses an object boundary. */
+static inline void *pv_pointer_tag(void *p, uintptr_t add, uintptr_t clear) {
+  _Static_assert(sizeof p == sizeof add, "pointer tag word");
+  unsigned char *bytes = (unsigned char *)&p;
+  const unsigned char *set = (const unsigned char *)&add;
+  const unsigned char *unset = (const unsigned char *)&clear;
+  for (size_t i = 0; i < sizeof p; ++i) {
+    bytes[i] = (unsigned char)((bytes[i] | set[i]) & ~unset[i]);
+  }
+  return p;
 }
 static inline uint32_t pv_add(uint32_t a, uint32_t b) {
   uint64_t r = (uint64_t)a + b;
@@ -1312,13 +1579,19 @@ pub fn emit_executable_prepared(
     entry.check_program(prepared.program())?;
     let mut out = emit_prepared(prepared)?;
     let id = entry.function();
-    let f = &prepared.program().functions[id];
+    let p = prepared.program();
+    let f = &p.functions[id];
     out.push_str("\nint main(void) {\n");
     if prepared.program().types[f.result.0] == Type::Unit {
-        writeln!(out, "  (void){}();\n  return 0;", c_function(id)).unwrap();
+        writeln!(out, "  (void){}();\n  return 0;", c_function(p, id)).unwrap();
     } else {
         // The initial host launcher exposes POSIX's low-eight-bit exit status.
-        writeln!(out, "  return (int)({}() & UINT32_C(255));", c_function(id)).unwrap();
+        writeln!(
+            out,
+            "  return (int)({}() & UINT32_C(255));",
+            c_function(p, id)
+        )
+        .unwrap();
     }
     out.push_str("}\n");
     Ok(out)
@@ -1352,7 +1625,7 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
     let layouts = proverb_codegen::native_layout::layouts(p)?;
     for (i, l) in layouts.iter().enumerate() {
         if !p.zero_sized(TypeId(i)) {
-            let t = c_type(TypeId(i));
+            let t = c_type(p, TypeId(i));
             writeln!(
                 out,
                 "_Static_assert(sizeof({t}) == {} && _Alignof({t}) == {}, \"Proverb layout rule mismatch\");",
@@ -1367,11 +1640,12 @@ fn layout_assertions(p: &Program, out: &mut String) -> Result<()> {
 /// The slot stack (W5 of issues/witness-table-dictionaries.md): one region
 /// for each thread, made when the thread first uses it, and its top, an
 /// offset. A thread that the program started frees its own.
-fn slot_stack(out: &mut String) {
+fn slot_stack(out: &mut String, split: bool) {
+    let storage = if split { "extern PV_PRIVATE" } else { "static" };
     writeln!(
         out,
-        "static PV_THREAD_LOCAL unsigned char *pv_slot_base;
-static PV_THREAD_LOCAL uint64_t pv_slot_top;
+        "{storage} PV_THREAD_LOCAL unsigned char *pv_slot_base;
+{storage} PV_THREAD_LOCAL uint64_t pv_slot_top;
 static inline uint64_t pv_slot_mark(void) {{
   if (!pv_slot_base && !(pv_slot_base = malloc({bytes}))) pv_abort(\"allocation failed\");
   return pv_slot_top;
@@ -1407,7 +1681,11 @@ fn thread_entries(p: &Program, out: &mut String) {
         let Type::FnPtr(ref params, result) = p.types[t] else {
             unreachable!("verified thread")
         };
-        let (run, arg, ret) = (c_type(TypeId(t)), c_type(params[0].1), c_type(result));
+        let (run, arg, ret) = (
+            c_type(p, TypeId(t)),
+            c_type(p, params[0].1),
+            c_type(p, result),
+        );
         writeln!(
             out,
             "struct pv_job{0} {{ {run} run; {arg} arg; }};

@@ -43,8 +43,8 @@ fn harness(p: &Program) -> Result<String> {
                 }
                 out.push_str(&format!(
                     "{} test_mint(void) {{ return; }} /* {} */\n",
-                    c_type(f.result),
-                    c_type(f.result)
+                    c_type(p, f.result),
+                    c_type(p, f.result)
                 ));
             }
             "redeem" => {
@@ -54,8 +54,8 @@ fn harness(p: &Program) -> Result<String> {
                 let t = f.locals[f.params[0].local.0].ty;
                 out.push_str(&format!(
                     "{} test_redeem(void) {{ return; }} /* {} */\n",
-                    c_type(f.result),
-                    c_type(t)
+                    c_type(p, f.result),
+                    c_type(p, t)
                 ));
             }
             _ => (),
@@ -71,7 +71,7 @@ fn harness(p: &Program) -> Result<String> {
         return Err("the test entry needs runtime arguments".into());
     }
     out.push_str("int main(void) {\n");
-    let mut call = format!("{}()", c_function(id));
+    let mut call = format!("{}()", c_function(p, id));
     // A struct whose runtime payload is one value is observed as that
     // value, as Lean's run reports it.
     let mut result = f.result;
@@ -89,16 +89,16 @@ fn harness(p: &Program) -> Result<String> {
     }
     match p.types[result.0] {
         Type::Integer { bits: 128, signed } => {
-            // Print the actual result bits. Rust formats the result afterward;
-            // the C observer neither requires __int128 nor divides using the
-            // wide arithmetic helpers it is testing.
-            let bits = if signed {
-                format!("pv_i128_bits({call})")
+            // Observe storage directly. Going through the high/low accessors
+            // would hide a swapped pair of limbs in the portable C backend.
+            let ty = if signed { "pv_i128" } else { "pv_u128" };
+            let index = if cfg!(target_endian = "little") {
+                "15 - i"
             } else {
-                call
+                "i"
             };
             out.push_str(&format!(
-                "  pv_u128 bits = {bits};\n  printf(\"wide %016\" PRIx64 \"%016\" PRIx64 \"\\n\", pv_u128_hi(bits), pv_u128_lo(bits));\n"
+                "  {ty} bits = {call};\n  const unsigned char *bytes = (const unsigned char *)&bits;\n  printf(\"wide \");\n  for (int i = 0; i < 16; ++i) printf(\"%02x\", (unsigned)bytes[{index}]);\n  putchar('\\n');\n"
             ));
         }
         Type::Integer { signed, .. } => out.push_str(&format!(
@@ -212,6 +212,12 @@ pub fn run_c_with_objects(
             // constant, which is right and harmless.
             "-Wno-tautological-compare",
             "-Wno-type-limits",
+            // The body that a dev build shares between the types of a
+            // generic function has the reads of each layout, behind a test
+            // of the type's descriptor. GCC warns about the ones that a
+            // caller's constant descriptor rules out. The sanitizers check
+            // the reads that do run.
+            "-Wno-array-bounds",
             if optimized { "-O2" } else { "-O0" },
         ]);
         if cfg!(target_os = "macos") {
@@ -244,12 +250,19 @@ pub fn run_c_with_objects(
         }
         // Apple's address sanitizer finds no leaks and refuses to be asked.
         let leaks = u32::from(!cfg!(target_os = "macos"));
+        // The search for uses of a returned function's frame gives each frame
+        // with an address taken a block of its own. With GCC 13 on 64-bit
+        // ARM that takes about 40 microseconds a call, 19 seconds for a
+        // program that runs for 0.1 without it. The x86-64 runs keep it.
+        let returned = u32::from(cfg!(all(target_os = "linux", target_arch = "x86_64")));
         let mut command = Command::new(&bin);
         command
             .current_dir(&dir)
             .env(
                 "ASAN_OPTIONS",
-                format!("detect_leaks={leaks}:abort_on_error=1"),
+                format!(
+                    "detect_leaks={leaks}:detect_stack_use_after_return={returned}:abort_on_error=1"
+                ),
             )
             .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1");
         let ran = run_bounded(&mut command, 10, &dir, "run")?;

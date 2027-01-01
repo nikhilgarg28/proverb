@@ -564,9 +564,9 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     assert!(t["emit"].is_null());
     assert!(t["artifact"].is_null());
     assert!(!w.0.join("target").exists());
-    for artifact in ["c", "header"] {
+    for (artifact, output) in [("c", "lib.c"), ("c", "lib-c"), ("header", "header")] {
         success(
-            w.command(&["build", "main.prvb", "--emit", artifact, "-o", artifact])
+            w.command(&["build", "main.prvb", "--emit", artifact, "-o", output])
                 .env("CC", "/no/such/compiler")
                 .output()
                 .unwrap(),
@@ -574,8 +574,14 @@ fn library_artifacts_and_check_need_no_executable_entry() {
     }
     let header = fs::read_to_string(w.0.join("header")).unwrap();
     assert!(header.contains("answer"));
-    let source = fs::read_to_string(w.0.join("c")).unwrap();
+    let source = fs::read_to_string(w.0.join("lib.c")).unwrap();
     assert!(!source.contains("int main("));
+    for source in fs::read_dir(w.0.join("lib-c")).unwrap() {
+        let path = source.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "c") {
+            assert!(!fs::read_to_string(path).unwrap().contains("int main("));
+        }
+    }
     for backend in backends() {
         success(w.run(&[
             "build",
@@ -1245,6 +1251,29 @@ fn selected_target_reaches_source_checks_and_emitted_artifacts() {
         assert!(text(&rejected).contains("P0207"), "{}", text(&rejected));
         success(w.run(&[stage, "wide.prvb", "--pointer-width", "64"]));
     }
+    // The two outer runs reach the ends of an isize on a 32-bit
+    // target. The same premise admits other values on a 64-bit target.
+    w.write(
+        "limits.prvb",
+        "use foundation::mem::{TryFromBytes, IntoBytes};
+         #[repr(isize)]
+         #[derive(TryFromBytes)]
+         enum Distance { Start = -2147483648, Next, End = 2147483646, Last }
+         fn distance(n: isize) -> Distance
+             needs(@(n <= -2147483647 || 2147483646 <= n))
+         { n.transmute() }
+         #[repr(usize)]
+         #[derive(TryFromBytes)]
+         enum Length { Start = 4294967294, End }
+         fn length(n: usize) -> Length needs(@(4294967294 <= n)) { n.transmute() }",
+    );
+    success(w.run(&["check", "limits.prvb", "--pointer-width", "32"]));
+    let rejected = w.run(&["check", "limits.prvb", "--pointer-width", "64"]);
+    assert!(
+        !rejected.status.success() && text(&rejected).contains("P0312"),
+        "{}",
+        text(&rejected)
+    );
     w.write("fixed.prvb", "fn size(x: usize) -> usize { x }");
     let args = [
         "build",
@@ -3974,6 +4003,37 @@ fn trait_methods_require_lexical_access_and_inherent_methods_take_precedence() {
 
 /// The same rule for types that no crate declares.
 #[test]
+fn trait_methods_on_arrays_select_the_element_and_length_through_a_borrow() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        r#"
+trait One {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> One for [u8; N] {
+    fn one(&self) -> u32 { if N == 2 { 21 } else { 5 } }
+}
+trait Other {
+    fn one(&self) -> u32;
+}
+impl<const N: usize> Other for [u32; N] {
+    fn one(&self) -> u32 { 4 }
+}
+fn read(a: &[u8; 2]) -> u32 { a.one() }
+fn main() -> u32 {
+    let a: [u8; 2] = [0, 1];
+    if a.one() == 21 && read(&a) == 21 { 42 } else { 0 }
+}
+"#,
+    );
+    for backend in backends() {
+        let run = w.run(&["run", "--backend", backend, "main.prvb"]);
+        assert_eq!(run.status.code(), Some(42), "{}", text(&run));
+    }
+}
+
+#[test]
 fn trait_methods_of_primitive_types_require_lexical_access() {
     let w = Workspace::new();
     fs::create_dir(w.0.join("src")).unwrap();
@@ -6322,19 +6382,15 @@ uint32_t drive(void) {
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { A, B(u32) }",
-            "P0296]: a variant of `E` has a payload",
+            "P0296]: `B` has a payload with bytes",
         ),
         (
             "#[repr(u128)] #[derive(Copy)] extern enum E { A, B }",
-            "P0296]: a tag cannot be a `u128`",
+            "P0296]: a tag has at most 64 bits",
         ),
         (
             "#[repr(u8)] #[derive(Copy)] extern enum E { }",
-            "P0296]: `E` has no variant",
-        ),
-        (
-            "#[repr(u8)] #[derive(Copy)] enum E { A, B }",
-            "P0296]: `E` is not an `extern enum`",
+            "P0296]: `E` has no stored variant",
         ),
         (
             "struct P { x: u32 } #[repr(C, u8)] #[derive(Copy)] extern enum E { A, B((u32, u32)) }",
@@ -7194,9 +7250,10 @@ fn chapter13_reports_the_admitted_environment_and_actual_grants() {
         Some(1),
         "{report}"
     );
-    assert!(
-        report["grants"][0].to_string().contains("std::perm::Abort"),
-        "{report}"
+    // std::perm re-exports the authority. The report names its declaration.
+    assert_eq!(
+        report["grants"][0]["named"]["name"],
+        "foundation::perm::Abort"
     );
     assert!(report["entry"].as_str().unwrap().ends_with("main"));
     let out = w.run(&["check", "--trust-report", "main.prvb", "main.prvb"]);
@@ -7661,6 +7718,36 @@ fn chapter13_linear_uses_asserted_and_returned_decisions() {
 }
 
 #[test]
+fn chapter13_linear_uses_known_layout_measurements_as_coefficients() {
+    let w = Workspace::new();
+    let check = |ty: &str| {
+        w.write(
+            "main.prvb",
+            format!(
+                r#"use foundation::logical::Nat;
+use foundation::mem::{{layout_size, layout_align}};
+logic fn width<T>(a: Nat, b: Nat, h: @(a === b * layout_size<{ty}>())) -> @(a === 2 * b) {{
+    prove!(_) by linear
+}}
+logic fn stride(a: Nat, b: Nat, h: @(a === layout_align<[u32; 4]>() * b)) -> @(a === b * 4) {{
+    prove!(_) by linear
+}}"#
+            ),
+        );
+        w.run(&["check", "main.prvb"])
+    };
+    success(check("u16"));
+    for ty in ["u32", "T"] {
+        let wrong = check(ty);
+        assert!(
+            !wrong.status.success() && text(&wrong).contains("P0312"),
+            "{}",
+            text(&wrong)
+        );
+    }
+}
+
+#[test]
 fn chapter13_linear_uses_the_library_power_at_a_numeral() {
     let w = Workspace::new();
     let check = |bits| {
@@ -7793,7 +7880,13 @@ fn main() -> u32 {
         "main.c",
     ]));
     let c = fs::read_to_string(w.0.join("main.c")).unwrap();
-    assert!(c.contains(" pv_arg0 = (*pv_l0).f0;"), "{c}");
+    // The indirect load is a byte copy. The argument is still a local,
+    // evaluated before the call. Its type number depends on erasure.
+    assert!(
+        c.lines()
+            .any(|line| line.contains(" pv_arg0 = pv_read") && line.ends_with("(&(s->r));")),
+        "{c}"
+    );
     assert!(c.contains("(pv_arg0);"), "{c}");
 }
 
@@ -9496,22 +9589,19 @@ fn end(gate: Arc<Atomic<u32>>) needs(&Heap, m: &mut Malloc) {
 
 // The time that the process ran while a thread waited for half a second.
 fn waited(all: bool, deadlock: Deadlock) -> u64 needs(&Abort, &Heap, &Spawn, m: &mut Malloc, &mut Suspend) {
-    match Atomic::new(0u32) {
+    match Arc::new(Atomic::new(0u32)) {
         Err(_n) => std::ops::abort(),
-        Ok(n) => match Arc::new(n) {
-            Err(_n) => std::ops::abort(),
-            Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
-                Err(_job) => std::ops::abort(),
-                Ok(thread) => {
-                    let before = clock();
-                    let _ = usleep(500000);
-                    let ran = clock().wrapping_sub(before);
-                    gate.get().store(1, Release {});
-                    if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
-                    end(thread.join());
-                    end(gate);
-                    ran
-                }
+        Ok(gate) => match spawn(Sleeper { gate: gate.clone(), deadlock }) {
+            Err(_job) => std::ops::abort(),
+            Ok(thread) => {
+                let before = clock();
+                let _ = usleep(500000);
+                let ran = clock().wrapping_sub(before);
+                gate.get().store(1, Release {});
+                if all { wake_all(&gate.get()); } else { wake_one(&gate.get()); }
+                end(thread.join());
+                end(gate);
+                ran
             }
         }
     }
@@ -13323,6 +13413,17 @@ fn exercise_live_requests(jitter: bool, verify: bool) {
     assert!(child.wait().unwrap().success());
 }
 
+#[test]
+fn contract_result_determines_the_needed_lifetime() {
+    let w = Workspace::new();
+    w.write(
+        "example.prvb",
+        include_str!("../../../../litmus/fn-contract/result-index-from-context.accept.prvb"),
+    );
+    let output = w.run(&["check", "--json", "example.prvb"]);
+    assert!(output.status.success(), "{}", text(&output));
+}
+
 /// Keep the manifest, root module, and executable selection intact. A
 /// library check does not ask the launcher to grant any permissions.
 #[test]
@@ -13363,11 +13464,6 @@ fn chapter13_manifest_contracts_report_the_decided_source_and_reason() {
             Some("P0902"),
         ),
         ("fn-entry/main-lists-a-proof.reject", true, Some("P0902")),
-        (
-            "fn-determined/expected-result-does-not-fix.reject",
-            false,
-            Some("P0201"),
-        ),
         (
             "unfold-term/signature-private-field.reject",
             false,
@@ -15902,7 +15998,7 @@ fn step<T: ?Discard, a: Loc, n: Nat>(
     p: Ptr<T>, run: &Grants<T, a, n, FULL>, i: usize,
 ) -> (q: Ptr<T>)
     needs(@(p.loc() === a), @(i < n))
-    gives(@(q.loc() === a.elem<T>(i)), @(q.addr() === a.elem<T>(i).addr()))
+    gives(@(q.loc() === a.elem<T>(i)), @(q.block_addr() === a.elem<T>(i).addr()))
 {
     p.add(&run, i)
 }
@@ -18069,6 +18165,40 @@ fn main() {}
     assert_eq!(shown.matches("\"warning\"").count(), 4, "{shown}");
 }
 
+#[test]
+fn indexing_captured_arrays_uses_the_snapshot_and_checks_the_bound() {
+    let w = Workspace::new();
+    let source = "logic fn first(x: Snap<[u8; 2]>) -> Snap<u8> { x[0] }
+        logic fn second<T>(x: Snap<[T; 2]>) -> Snap<T> { x[1] }
+        fn main() {}";
+    w.write("main.prvb", source);
+    success(w.run(&["check", "main.prvb"]));
+    w.write("main.prvb", source.replace("x[1]", "x[2]"));
+    let output = w.run(&["check", "main.prvb"]);
+    assert!(!output.status.success());
+    assert!(text(&output).contains("P0312"), "{}", text(&output));
+}
+
+#[test]
+fn representation_changes_require_the_selected_visible_image() {
+    for name in [
+        "agreement",
+        "alignment",
+        "headers",
+        "history",
+        "mutable",
+        "padded",
+        "percent",
+        "regroup",
+        "seal",
+        "spare",
+        "ticket",
+    ] {
+        let topic = format!("representation-change/{name}.");
+        assert_eq!(packages_reach_their_verdicts(&topic, &[]), 2, "{name}");
+    }
+}
+
 /// The body of a function that takes a closure is followed as well where
 /// a trait or a specification states its signature again, and what is
 /// wrong with the closure there is reported as in a fresh build.
@@ -18164,6 +18294,156 @@ fn chapter13_live_callbacks_follow_the_bodies_of_stated_signatures() {
     }
     drop(request);
     child.wait().unwrap();
+}
+
+#[test]
+fn readable_c_modules_keep_exports_in_their_source_module() {
+    let w = Workspace::new();
+    w.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("src/lib.prvb", "pub mod helpers;\npub extern fn readable_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    w.write(
+        "src/helpers.prvb",
+        "/// The input survives this call.\n\
+         pub fn identity(value: u32) -> (answer: u32) gives(@(answer === value)) { value }\n\
+         pub extern fn readable_value(value: u32) -> u32 { identity(value) }\n",
+    );
+    let emit = [
+        "build",
+        ".",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "bundle",
+    ];
+    success(w.run(&emit));
+    let path = w.0.join("bundle");
+    let module = path.join("module_readable_helpers.c");
+    let source = fs::read_to_string(&module).unwrap();
+    assert!(source.contains("The input survives this call."), "{source}");
+    assert!(source.contains("Gives: answer === value"), "{source}");
+    assert!(source.contains("readable_value("), "{source}");
+    assert!(!path.join("exports.c").exists());
+    success(w.run(&emit));
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+    let other = Workspace::new();
+    fs::create_dir(other.0.join("src")).unwrap();
+    other.write("Proverb.toml", "[package]\nname = \"readable\"\n");
+    other.write("src/lib.prvb", "pub mod helpers;\npub extern fn other_root(value: u32) -> u32 { helpers::readable_value(value) }\n");
+    other.write(
+        "src/helpers.prvb",
+        "pub fn readable_value(value: u32) -> u32 { value.wrapping_add(1) }\n",
+    );
+    success(other.run(&emit));
+    w.write("caller.c", "#include <stdint.h>\nuint32_t readable_root(uint32_t);\nuint32_t other_root(uint32_t);\nint main(void) { return readable_root(41) != 41 || other_root(41) != 42; }\n");
+    let mut cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+    cc.current_dir(&w.0).args(proverb_backend_c::COMPILER_FLAGS);
+    for bundle in [path, other.0.join("bundle")] {
+        for entry in fs::read_dir(bundle).unwrap() {
+            let entry = entry.unwrap().path();
+            if entry.extension().is_some_and(|ext| ext == "c") {
+                cc.arg(entry);
+            }
+        }
+    }
+    success(cc.args(["caller.c", "-o", "caller"]).output().unwrap());
+    success(Command::new(w.0.join("caller")).output().unwrap());
+    w.write("bundle/notes.txt", "keep these notes");
+    let refused = w.run(&emit);
+    assert!(
+        !refused.status.success() && text(&refused).contains("contains other files"),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+#[test]
+fn c_release_preserves_a_side_effect_free_loop_that_never_ends() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn b(n: u32) -> bool {
+    let mut i = n;
+    let mut go = true;
+    while go { i = i.wrapping_mul(3u32); go = i != 0u32; }
+    true
+}
+
+fn main() -> u32 { if b(1u32) { 7 } else { 8 } }
+",
+    );
+    let mut build = w.command(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "-o",
+        "app",
+    ]);
+    if Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|v| v.status.success())
+    {
+        build.env("CC", "clang");
+    }
+    success(build.output().unwrap());
+
+    let mut child = Command::new(w.0.join("app")).spawn().unwrap();
+    let start = std::time::Instant::now();
+    while start.elapsed() < std::time::Duration::from_millis(500) {
+        assert_eq!(child.try_wait().unwrap(), None, "the loop returned");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    // Check the portable C contract even on a compiler that happens to
+    // leave the loop alone when its condition is not constant.
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--profile",
+        "release",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let source = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(
+        source.contains("while (true) {"),
+        "missing constant loop condition"
+    );
+    assert!(!source.contains("while (go) {"), "variable loop condition");
+}
+
+#[test]
+fn c_uses_the_receiver_name_for_primitive_impl_methods() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "fn main() -> u32 { 7u32.wrapping_mul(3u32) }\n",
+    );
+    success(w.run(&[
+        "build",
+        "main.prvb",
+        "--backend",
+        "c",
+        "--emit",
+        "c",
+        "-o",
+        "app.c",
+    ]));
+    let c = fs::read_to_string(w.0.join("app.c")).unwrap();
+    assert!(c.contains("_u32_wrapping_mul("), "{c}");
+    assert!(!c.contains("_impl_"), "{c}");
 }
 
 /// `type Part: Source<Item = Self::Item>` holds of every implementation, so a

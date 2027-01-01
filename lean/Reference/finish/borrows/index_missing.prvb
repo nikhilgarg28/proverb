@@ -1,0 +1,5 @@
+fn use_it(a: &u32) {}
+
+fn f(xs: &mut [u32; 3], i: usize) {
+    use_it(&xs[i]);
+}

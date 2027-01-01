@@ -1,0 +1,17 @@
+{
+  "question": "Can the payload keep its bytes while an erased history is forgotten?",
+  "spec": [
+    "reprchange.parts"
+  ],
+  "rfc": "0187",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n",
+    "app/src/main.prvb": "use foundation::mem::reinterpret;\n\n#[repr(transparent)]\nstruct Log { n: u32, history: Nat }\n\nimpl Drop for Log {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n\n    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}\n}\n\nfn extract(x: Log) -> u32 {\n    let y: Snap<u32> = snap!(x).n;\n    reinterpret(x, y)\n}\n\nfn main() {}\n"
+  },
+  "error": {
+    "path": "app/src/main.prvb",
+    "contains": "protected part",
+    "code": "P0312"
+  }
+}

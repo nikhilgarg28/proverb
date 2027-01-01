@@ -359,3 +359,12 @@ catch-all `Host`), with `Heap` widened to all memory from the operating
 system, follow in a separate RFC that extends `perm.root`. The decided
 examples change as the F23 audit lists when the build lands.
 
+
+### 2026-12-24 06:12Z, owner, on expected types
+
+What `fn.contract.determined` is to exclude is the caller's scope: the
+permissions and proofs in scope never fix an entry's type. A parameter that
+inference fixes from something the program has written, such as the type a
+result must have, is fine. The rule's "and not from an expected type", and the
+same part of F3 and F8 above, said more than that.
+[RFC 0111](../design/rfcs/0111-repr-and-transmute.md) proposes the corrected text.

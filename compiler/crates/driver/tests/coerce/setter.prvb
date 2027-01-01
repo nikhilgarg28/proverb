@@ -1,0 +1,35 @@
+use foundation::mem::view_mut_from;
+
+#[repr(C)]
+struct Counter {
+    n: u32,
+    epoch: Nat,
+}
+
+fn edit(owner: &mut Counter) -> (v: &mut u32)
+    gives(
+        @(snap!(owner) === Counter { n: snap!(v), epoch: snap!(owner).epoch }),
+        @(snap!(final!(owner)) === Counter { n: snap!(final!(v)), epoch: snap!(owner).epoch }),
+    )
+{
+    let original = snap!(owner);
+    let write: Snap<u32> -> Snap<Counter> = |n: Snap<u32>| Counter { n: n, epoch: original.epoch };
+    let read: Snap<Counter> -> Snap<u32> = |v: Snap<Counter>| v.n;
+    let one: @(forall |x: Snap<u32>| forall |y: Snap<u32>| write(x) === write(y) ==> x === y) =
+        |x: Snap<u32>| |y: Snap<u32>| |h: @(write(x) === write(y))| foundation::logical::congr(
+            h,
+            read,
+        );
+    view_mut_from<Counter, u32>(&mut owner, original.n, write) # (_, _, one, _, _)
+}
+
+fn main() -> u32 {
+    let mut owner = Counter { n: 1, epoch: 7 };
+    {
+        let n = &mut edit(&mut owner);
+        n = 27;
+        n = 42;
+    }
+    let _same: @(snap!(owner).epoch === 7) = _;
+    owner.n
+}
