@@ -24,9 +24,15 @@ structure Result where
   status : Status
   used : List String
   checks : List CheckResult
+  gapRule : Option String
 
 def collect (w : Work α) (s : Status := status w.result) : Result :=
-  ⟨s,w.used,w.checked⟩
+  let gapRule := match s with
+    | some (.gap _) => match w.result with
+      | .unspecified n _ => some n.rule
+      | _ => none
+    | _ => none
+  ⟨s,w.used,w.checked,gapRule⟩
 
 open Sample in
 def runPhase (phase : Phase) (p : Input) : Result :=
@@ -93,6 +99,7 @@ def resultFor (phase : Phase) (kinds : Array String) (tokens : Array Bool) (j : 
       Json.mkObj [("function",toJson n),("rule",toJson c.rule),("part",toJson c.part),
         ("passed",toJson c.passed)]
     return Json.mkObj [("name",toJson name),("verdict",toJson verdict),("detail",toJson detail),
+      ("gapRules",toJson (results.filterMap (·.gapRule))),
       ("rules",toJson (results.flatMap (·.used)).eraseDups),("checks",toJson checks)]
 
 def ruleChecks (phase : Phase) : List (String × String) :=

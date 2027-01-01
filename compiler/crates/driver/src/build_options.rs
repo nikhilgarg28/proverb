@@ -139,6 +139,8 @@ pub struct Options {
     pub locked: bool,
     pub offline: bool,
     pub refresh_sources: bool,
+    /// Whether `proverb cargo update` just changed what Cargo locks.
+    pub cargo_updated: bool,
     pub toolchain: Option<String>,
     pub packages: Vec<String>,
     pub workspace: bool,
@@ -212,6 +214,7 @@ impl Options {
             locked: false,
             offline: false,
             refresh_sources: false,
+            cargo_updated: false,
             toolchain: None,
             packages: vec![],
             workspace: false,

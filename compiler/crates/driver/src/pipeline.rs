@@ -179,7 +179,9 @@ pub struct Metadata {
     /// Each imported function's program path and C name.
     pub imports: Vec<(String, String)>,
     /// Linker arguments for the native libraries that the packages name.
-    pub link_arguments: Vec<String>,
+    link_arguments: Vec<String>,
+    /// The bridge to its Rust crates, if it uses any.
+    pub rust: Option<std::sync::Arc<crate::rust_bridge::Bridge>>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
     /// What tells whether the target without its tests needs its own check.
@@ -303,6 +305,45 @@ impl From<proverb_elab::diagnostics::Failure> for Failure {
 }
 
 impl Metadata {
+    /// Linker arguments for everything that isn't Proverb code.
+    pub fn link_arguments(&self) -> Vec<String> {
+        let mut all = self.link_arguments.clone();
+        all.extend(
+            self.rust
+                .iter()
+                .flat_map(|bridge| bridge.linked().arguments),
+        );
+        all
+    }
+
+    /// Whether it uses generic Rust code.
+    pub fn generic_rust(&self) -> bool {
+        let made = self.rust.as_ref().and_then(|bridge| bridge.made().ok()?);
+        made.is_some_and(|made| made.generic.is_some())
+    }
+
+    /// Erases the program with what it uses of Rust
+    /// ([`crate::rust_bridge::Bridge::settle`]), to run it or only to check it.
+    pub fn erase<E>(
+        &self,
+        mut erase: impl FnMut(
+            Option<&proverb_erase::Rust>,
+        ) -> std::result::Result<proverb_erase::Program, E>,
+        fail: impl Fn(E) -> Failure,
+        runs: bool,
+    ) -> Result<proverb_erase::Program> {
+        match &self.rust {
+            Some(bridge) => {
+                // what the package of the bridge is called in this program
+                let end = "::generic::nothing";
+                let mut names = self.imports.iter().map(|(path, _)| path);
+                let package = names.find_map(|path| path.strip_suffix(end));
+                bridge.settle(package.unwrap_or("rust"), erase, fail, runs)
+            }
+            None => erase(None).map_err(fail),
+        }
+    }
+
     /// Report a Chapter 13 failure at a statement or, for a declaration
     /// error, at the function itself. Fall back to the input file when
     /// the function has no source origin.
@@ -358,7 +399,12 @@ fn package_interface(
         let library = world.beside_std(proverb_resolve::FileId(i as u32));
         Ok::<_, Failure>(match library {
             true => Concern::default(),
-            false => Concern::of(file),
+            false => {
+                let mut concern = Concern::of(file);
+                // Rust's types say that the text and the slices are valid
+                concern.lends = proverb_resolve::made_for_rust(&file.path);
+                concern
+            }
         })
     })?;
     let concerns: Vec<_> = concerns.values().collect();
@@ -701,6 +747,18 @@ pub struct PackageInput<'a> {
     pub resolution: &'a crate::manifest::Resolution,
     pub graph: &'a crate::package_graph::PackageGraph,
     pub root: usize,
+}
+
+impl PackageInput<'_> {
+    /// Whether the program names generic Rust code.
+    pub fn generic_rust(&self) -> bool {
+        let units = &self.graph.reachable(self.root).units;
+        let bridge = (self.resolution.rust.as_ref())
+            .filter(|_| units.iter().any(|unit| !unit.rust.is_empty()));
+        // loading the program reports what is wrong
+        let made = bridge.and_then(|bridge| bridge.made().ok().flatten());
+        made.is_some_and(|made| made.generic.is_some())
+    }
 }
 
 /// Fail if a file is not a program, with only what is wrong in the text. The
@@ -1312,6 +1370,7 @@ pub fn load_in(
                 inputs: SourcePaths::from_iter([path.clone()]),
                 imports: vec![],
                 link_arguments: vec![],
+                rust: None,
                 cache: None,
                 frontend_key: None,
                 additions: None,
@@ -1335,9 +1394,16 @@ pub fn load_in(
     // the root package as it was selected, and how many files all have
     let mut added_from = None;
     let mut link_arguments = vec![];
+    let mut rust = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
+        if graph.units.iter().any(|unit| !unit.rust.is_empty())
+            && let Some(bridge) = &package.resolution.rust
+            && bridge.made()?.is_some()
+        {
+            rust = Some(bridge.clone());
+        }
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() && options.cache {
@@ -2013,6 +2079,7 @@ pub fn load_in(
             inputs,
             imports,
             link_arguments,
+            rust,
             cache,
             frontend_key,
             additions,

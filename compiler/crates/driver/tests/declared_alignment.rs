@@ -274,12 +274,21 @@ fn main() -> u32 {{ if offset_of!({record}, {field}) == 0 {{ 1 }} else {{ 2 }} }
 #[test]
 fn unsupported_alignment_identifies_the_expression() {
     refused(
-        "use std::mem::size_of;
-         struct B { x: u32 }
-         #[repr(align(size_of<B>()))] struct S { n: u8 }
+        "fn four() -> usize { 4 }
+         #[repr(align(four()))] struct S { n: u8 }
          fn main() {}",
         "P0300",
         "this alignment expression",
+    );
+}
+
+#[test]
+fn an_alignment_may_be_the_size_of_another_type() {
+    runs(
+        "use std::mem::{align_of, size_of};
+struct B { x: u32, y: u32 }
+#[repr(align(size_of<B>()))] struct S { n: u8 }
+fn main() -> u32 { if align_of<S>() == 8 && size_of<S>() == 8 { 42 } else { 1 } }",
     );
 }
 

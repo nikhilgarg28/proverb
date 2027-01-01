@@ -875,6 +875,12 @@ def Content.hasAnyOpen (c : Content Tm LT) : Bool :=
   | _ => false
 termination_by sizeOf c
 
+/-- A listed field of an open product can change its value, but cannot
+become available or disappear at a join (`core.check.join`). -/
+def Content.wholePair : Content Tm LT → Content Tm LT → Bool
+  | .whole _, .whole _ => true
+  | _, _ => false
+
 /-- Two contents have one shape: the same fields opened, with the same
 obligation, moved-out in the same places and whole in the same
 places, whatever the whole contents are (`core.check.join`). -/
@@ -1082,6 +1088,17 @@ def setContent (S : State Tm LT) (x : String) (c : Content Tm LT) : State Tm LT 
 
 def names (S : State Tm LT) : List String :=
   S.locals.map Prod.fst ++ S.holds.map Hold.name ++ S.logic.map Prod.fst
+
+/-- Choose a name for a whole component at a partial join. An earlier
+join can still bind the preferred path, even if its label is out of scope.
+Each collision consumes one of at most `names.length` distinct candidates.
+`Enters` also checks for collisions among the new binders. -/
+def leafName (S : State Tm LT) (x : String) (fields : List String) : String :=
+  let live := S.names
+  let rec choose (name : String) : Nat → String
+    | 0 => name
+    | n+1 => if name ∈ live then choose (name ++ "'") n else name
+  choose (x ++ "." ++ ".".intercalate fields) live.length
 
 def fresh (S : State Tm LT) (x : String) : Prop := x ∉ S.names
 

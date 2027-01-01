@@ -121,7 +121,7 @@ fn integer_equality() -> String {
         out.push_str(&format!(
             "\nimpl cmp::PartialEq for {name} {{\n\
              \x20   fn eq(&self, other: &Self) -> (r: bool) gives(@(r <==> self == other)) {{\n\
-             \x20       self == other\n\
+             \x20       *self == *other\n\
              \x20   }}\n\
              }}\n\
              \n\
@@ -299,22 +299,25 @@ fn fields(n: usize, f: impl Fn(usize) -> String) -> String {
 }
 
 // `{one}` of a single component, or `{many}_n` of `n`, where `a` and `b`
-// name the operands' components.
+// name the operands' components. Those of a borrowed tuple are lent, and a
+// parameter that is a borrow is passed as it is.
 fn componentwise(one: &str, many: &str, n: usize, a: &str, b: &str) -> String {
+    let lend = if a.ends_with('.') { "&" } else { "" };
     if n == 1 {
-        return format!("{a}0.{one}(&{b}0)");
+        return format!("{a}0.{one}({lend}{b}0)");
     }
-    format!("{many}_{n}({})", fields(n, |i| format!("&{a}{i}, &{b}{i}")))
+    let pair = |i| format!("{lend}{a}{i}, {lend}{b}{i}");
+    format!("{many}_{n}({})", fields(n, pair))
 }
 
 fn same_call(n: usize) -> String {
     if n == 1 {
-        return "<ModelOf<A0> as PartialEquiv>::equiv(a0, b0)".into();
+        return "<ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0)".into();
     }
     let types = fields(n, |i| format!("A{i}"));
     format!(
         "same_{n}<{types}>({})",
-        fields(n, |i| format!("a{i}, b{i}"))
+        fields(n, |i| format!("*a{i}, *b{i}"))
     )
 }
 
@@ -326,9 +329,9 @@ fn instantiate_comparison(template: &str, n: usize) -> String {
     let prefix_models = fields(last, |i| format!("ModelOf<A{i}>"));
     let prefix = |name: &str| {
         if last == 1 {
-            return format!("{name}0");
+            return format!("*{name}0");
         }
-        let values = fields(last, |i| format!("{name}{i}"));
+        let values = fields(last, |i| format!("*{name}{i}"));
         format!("models_{last}<{prefix_models}>({values})")
     };
     let equal = (0..n)
@@ -444,7 +447,7 @@ fn tuple_impls(n: usize) -> (String, String, String) {
                 format!("{equal} => ")
             };
             lines.push(format!(
-                "{}{arm}match a{i}.{call}(&b{i}) {{",
+                "{}{arm}match a{i}.{call}(b{i}) {{",
                 "    ".repeat(i)
             ));
         }
@@ -455,7 +458,7 @@ fn tuple_impls(n: usize) -> (String, String, String) {
         };
         let end = if last == 0 { "" } else { "," };
         lines.push(format!(
-            "{}{arm}a{last}.{call}(&b{last}){end}",
+            "{}{arm}a{last}.{call}(b{last}){end}",
             "    ".repeat(last)
         ));
         for i in (0..last).rev() {
@@ -668,7 +671,7 @@ fn tuple_impls(n: usize) -> (String, String, String) {
          }}\n",
         po_head = head("PartialOrd", "PartialOrd"),
         o_head = head("Ord", "Ord"),
-        po_body = body(partial, "&self", "&other"),
+        po_body = body(partial, "&*self", "&*other"),
         o_body = in_place("cmp", "compare", "Ordering::Equal"),
     );
     (logical, equality, order)

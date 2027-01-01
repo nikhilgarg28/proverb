@@ -212,6 +212,33 @@ fn indexed_argument_bound_uses_the_actual_index_even_under_shadowing() {
 }
 
 #[test]
+fn partial_join_types() {
+    use super::error::Rule::{CheckBind, CheckJoin};
+    for (case, expected) in [
+        ("break-claim.reject", Some(CheckJoin)),
+        ("break-claim-reversed.reject", Some(CheckJoin)),
+        ("break-single.reject", Some(CheckJoin)),
+        ("claim-branch-fact.reject", Some(CheckJoin)),
+        ("claim-branch-fact-reversed.reject", Some(CheckJoin)),
+        ("fresh-sibling.accept", None),
+        ("refill-permission.accept", None),
+        ("stale-proof-w.accept", None),
+        ("same-moved-sibling-x.accept", None),
+        ("different-moved-siblings-y.accept", None),
+        ("ignore-logical-data.accept", None),
+        ("read-logical-data.reject", Some(CheckBind)),
+    ] {
+        let path = corpus().join(format!("joins-partial-type-{case}.json"));
+        let mut st = super::new_store();
+        let fixture: Fixture = from_json(&mut st, read(&path));
+        let program = fixture.program.complete_after(&mut st, super::prelude());
+        let result = super::check::check_program(&mut st, &program);
+        assert_eq!(result.as_ref().err(), fixture.error.as_ref(), "{case}");
+        assert_eq!(result.err().map(|e| e.rule), expected, "{case}");
+    }
+}
+
+#[test]
 fn the_checker_agrees_with_the_model_on_every_program() {
     check_corpus(false);
 }

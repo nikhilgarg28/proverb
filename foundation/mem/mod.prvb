@@ -187,22 +187,12 @@ impl<T: ?Discard + ?Send> Ptr<T> {
         self.loc().block_addr()
     }
 
-    // The virtual address. Equal pointers have equal ones, and the converse
-    // has no proof: an address may be used again (RFC 0149 `mem.addr`).
+    // The address as a register of asm code holds it (`core.rval.addr`). Equal
+    // pointers have equal ones, and the converse has no proof. It is not yet
+    // tied to `addr` (issues/asm-register-address.md).
     #[attr(Lang { item: "ptr.addr" })]
-    pub logic fn addr(self) -> u64 {
+    pub logic fn register_address(self) -> u64 {
         ..
-    }
-}
-
-// The address of the pointer, and 0 where there is none: no `Ptr` has the
-// address 0 (RFC 0149 `mem.addr`).
-impl<T: ?Discard> Option<Ptr<T>> {
-    pub logic fn addr(self) -> u64 {
-        match self {
-            Option::None => 0,
-            Option::Some(p) => p.addr(),
-        }
     }
 
     #[attr(Lang { item: "mem.ptr_addr" })]
@@ -212,6 +202,16 @@ impl<T: ?Discard> Option<Ptr<T>> {
 
     #[attr(Lang { item: "mem.ptr_address" })]
     pub fn address(self) -> (n: usize) gives(@(n === self.addr()));
+}
+
+// The same, and 0 where there is no pointer.
+impl<T: ?Discard> Option<Ptr<T>> {
+    pub logic fn register_address(self) -> u64 {
+        match self {
+            Option::None => 0,
+            Option::Some(p) => p.register_address(),
+        }
+    }
 }
 
 impl<T: ?Discard + ?Send> Option<Ptr<T>> {
@@ -243,14 +243,14 @@ pub logic fn loc_aligned(a: Loc, al: Nat) -> Prop {
 
 // Whether the address of `p` is a multiple of `n` (`asm.mem.address`).
 pub logic fn aligned<T: ?Discard + ?Send>(p: Ptr<T>, n: Nat) -> Prop {
-    p.addr() % n === 0
+    p.register_address() % n === 0
 }
 
 // The address of a slice, as the machine has it (`core.rval.addr`). Only the
 // test below reads it: other code gets an address as the input of an `asm`
 // block.
 #[attr(Lang { item: "mem.address" })]
-fn address<T: ?Discard + ?Send>(xs: &[T]) -> (a: u64) gives(@(a === xs.ptr().addr()));
+fn address<T: ?Discard + ?Send>(xs: &[T]) -> (a: u64) gives(@(a === xs.ptr().register_address()));
 
 // `xs.is_aligned(n)` of `std::slice`.
 pub fn slice_is_aligned<T: ?Discard + ?Send>(xs: &[T], n: usize) -> (r: bool)
@@ -258,7 +258,7 @@ pub fn slice_is_aligned<T: ?Discard + ?Send>(xs: &[T], n: usize) -> (r: bool)
     gives(@(r ==> aligned(xs.ptr(), n)), @(aligned(xs.ptr(), n) ==> r))
 {
     let a = address(&xs);
-    prove!(a % n === xs.ptr().addr() % n);
+    prove!(a % n === xs.ptr().register_address() % n);
     let r = a % (n as u64) == 0;
     prove!(r ==> aligned(xs.ptr(), n)) by |g: Goal| g.open(names!(aligned)).search(names!());
     prove!(aligned(xs.ptr(), n) ==> r) by |g: Goal| g.open(names!(aligned)).search(names!());

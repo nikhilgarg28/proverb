@@ -10690,6 +10690,55 @@ fn chapter13_live_a_proof_follows_the_value_of_a_static() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
 
+/// An array length that names a constant of an implementation is another one
+/// after an edit of that constant, also where only its file was written.
+#[test]
+fn chapter13_live_a_length_follows_a_constant_of_an_implementation() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"lengths\"\n");
+    w.write(
+        "src/lib.prvb",
+        "mod head;
+         use head::Head;
+         struct Page { bytes: [u8; Head::SIZE] }
+         const ALL: usize = size_of<Page>();
+         fn read() -> u32 { if ALL == 4 { 4 } else if ALL == 8 { 8 } else { 1 } }
+         #[test] fn report() -> Result<(), u32> { Err(read()) }",
+    );
+    let command = w.command(&["test", "--session", "--timings", "report"]);
+    let (mut child, mut request) = live_session(command, w.0.join("stderr"));
+    let edits = [
+        ("pub const SIZE: usize = 4;", Some(4)),
+        ("pub const SIZE: usize = 8;", Some(8)),
+        ("pub const OTHER: usize = 8;", None),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = 8;",
+            Some(8),
+        ),
+        (
+            "pub const OTHER: usize = 4; pub const SIZE: usize = Self::OTHER;",
+            Some(4),
+        ),
+        (
+            "pub const OTHER: usize = 8; pub const SIZE: usize = Self::OTHER;",
+            Some(8),
+        ),
+    ];
+    for (i, (constants, size)) in edits.into_iter().enumerate() {
+        w.write(
+            "src/head.prvb",
+            format!("pub struct Head {{}}\nimpl Head {{ {constants} }}"),
+        );
+        let (events, _) = request();
+        let report = events.iter().find(|e| e["event"] == "finished");
+        let code = report.map(|e| e["code"].as_u64().unwrap());
+        assert_eq!(code, size, "revision {i}: {events:?}");
+    }
+    drop(request);
+    child.wait().unwrap();
+}
+
 /// A proof is found again when an edit changes a strategy that it runs, or a
 /// definition that the strategy opens. The closures of proofs are no
 /// callbacks, so none of these edits expands anything.
@@ -14405,7 +14454,7 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
@@ -16166,12 +16215,12 @@ fn main() -> u32 {
         (
             "const A: u8 = 200 + 56;",
             "P0207",
-            "`200 + 56` is not a value of `u8`",
+            "`200 + 56` overflows `u8`",
         ),
         (
             "const A: u8 = 200 + 100 - 100;",
             "P0207",
-            "`200 + 100` is not a value of `u8`",
+            "`200 + 100` overflows `u8`",
         ),
         (
             "const A: usize = 1; const B: usize = A - 2;",
@@ -16181,7 +16230,7 @@ fn main() -> u32 {
         (
             "const A: i32 = 0; const B: i32 = 5 / A;",
             "P0207",
-            "a division by 0",
+            "`5 / 0` divides by 0",
         ),
         (
             "const A: i8 = -128; const B: i8 = A % -1;",
@@ -16196,7 +16245,7 @@ fn main() -> u32 {
         (
             "fn f() -> u32 { 1 } const A: u32 = f() + 1;",
             "P0330",
-            "a call is not a constant",
+            "a constant cannot call a function",
         ),
         (
             "const A: u8 = 1u32 + 1;",
@@ -16208,6 +16257,22 @@ fn main() -> u32 {
             "const A: u8 = 200 + 56; const B: u8 = A + 1; const C: u8 = A;",
             "P0207",
             "`200 + 56`",
+        ),
+        // the values that it works on, whatever stands for them
+        (
+            "const A: (u8, [u8; 2]) = (200, [1, 100]); const B: u8 = A.0 + A.1[1];",
+            "P0207",
+            "`200 + 100` overflows `u8`",
+        ),
+        (
+            "const A: u32 = 300; const B: u8 = A as u8;",
+            "P0207",
+            "`300 as u8` overflows `u8`",
+        ),
+        (
+            "const A: i8 = -128; const B: i8 = -A;",
+            "P0207",
+            "`-(-128)` overflows `i8`",
         ),
     ] {
         w.write("main.prvb", format!("{source}\nfn main() {{}}\n"));
@@ -17126,6 +17191,179 @@ fn wrong_facts_in_a_closures_list_are_explained() {
         let out = w.run(&["check"]);
         assert!(!out.status.success(), "{body}");
         assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
+/// A closure's body is also the `logic fn` of the trait that it stands for
+/// (`fn.closure.function`), and its caller knows what it says.
+#[test]
+fn closures_are_also_read_as_logic() {
+    returns_42_everywhere(
+        "closure_read_as_logic",
+        include_str!("../../elab/tests/closure-read-as-logic.prvb"),
+    );
+}
+
+/// A closure without parameters is the job of a thread (`thread.start`), and
+/// may name what its method is given (`fn.closure.generics`,
+/// `fn.closure.needs.method`).
+#[test]
+fn closures_are_the_jobs_of_threads() {
+    returns_42_everywhere(
+        "closures_as_jobs",
+        include_str!("../../elab/tests/closures-as-jobs.prvb"),
+    );
+}
+
+/// Names that fit no parameter of the method, and entries that it isn't given.
+#[test]
+fn wrong_names_and_entries_of_a_job_are_explained() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"jobs\"\n");
+    for (body, said) in [
+        ("spawn([n]<t, u> || n).or_abort()", "`u` stands for nothing"),
+        (
+            "spawn([n]<> || n).or_abort()",
+            "this closure leaves out `t`",
+        ),
+        (
+            "spawn([n]<t: Lifetime> || n).or_abort()",
+            "`t` has another bound",
+        ),
+        ("spawn([n]<t, t> || n).or_abort()", "`t` is declared twice"),
+        (
+            "let f = [n]<t> || n; f(); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "call([n]<t> || n); spawn([n] || n).or_abort()",
+            "nothing says what the names in angle brackets stand for",
+        ),
+        (
+            "get([]<T> |x| x); spawn([n] || n).or_abort()",
+            "a closure cannot name the parameter `T` of `get` yet",
+        ),
+        (
+            "spawn([n] || needs(a: &Abort) { n }).or_abort()",
+            "no call supplies `a: &Abort`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &mut Current<t>) { n }).or_abort()",
+            "no call supplies `c: &mut Current<t>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<s>) { n }).or_abort()",
+            "no call supplies `c: &Current<s>`",
+        ),
+        (
+            "spawn([n]<t> || needs(c: &Current<t>, d: &Current<t>) { n }).or_abort()",
+            "`Current<t>` is listed twice",
+        ),
+        (
+            "spawn([n] || on<s>(n)).or_abort()",
+            "mentions `s`, which names something of this context",
+        ),
+        (
+            "spawn([&n] || n).or_abort()",
+            "cannot keep a closure with a borrowed capture of `n`",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::perm::Abort;\n\
+                 use std::thread::{{Current, Thread, ThreadId, spawn}};\n\
+                 trait Get {{ fn get<T>(&self, x: u32) -> u32; }}\n\
+                 fn get<F: Get>(f: F) -> u32 {{ f.get<u8>(1) }}\n\
+                 fn call(f: || -> u32) -> u32 {{ f() }}\n\
+                 fn on<t: ThreadId>(n: u32) -> u32 needs(&Current<t>) {{ n }}\n\
+                 fn start<s: ThreadId>(n: u32) -> Thread<u32> needs(&Spawn, &Abort, &Current<s>) {{\n\
+                 {body}\n}}\n\
+                 fn main() -> u32 {{ 42 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+    }
+}
+
+/// The caller imports neither the trait nor the names in its signatures.
+#[test]
+fn a_closure_answers_a_trait_of_another_module() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"elsewhere\"\n");
+    w.write(
+        "src/main.prvb",
+        "mod asks;\nuse asks::told;\n\
+         fn small(n: u32) -> (r: u32) needs(@(n < 9)) gives(@(r === n)) { n }\n\
+         fn main() -> u32 {\n\
+         let (n, most) = (5u32, 7u32);\n\
+         if told([most] |v| v < most && v < 9, &n) { small(n) + 37 } else { 0 }\n}\n",
+    );
+    w.write(
+        "src/asks.prvb",
+        "use std::logical::ModelOf;\n\
+         pub trait Condition<T: ?Discard> {\n\
+         open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+         fn holds(&self, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> Self::answer(self, v)));\n}\n\
+         pub fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+         gives(@(r === true <==> C::answer(c, v))) { c.holds(&v) }\n",
+    );
+    let out = w.run(&["run"]);
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out));
+}
+
+/// What the logic has no reading for is named at that part of the closure
+/// (`fn.closure.function`), and the caller knows only what the closure says.
+#[test]
+fn what_a_closure_says_is_read_from_its_body() {
+    let w = Workspace::new();
+    fs::create_dir(w.0.join("src")).unwrap();
+    w.write("Proverb.toml", "[package]\nname = \"conditions\"\n");
+    let unread = "proofs cannot follow this part of the closure's body";
+    let silent = "the contract of `silent` does not say what it returns";
+    for (body, said) in [
+        ("told(|v| silent(&v), &n)", silent),
+        ("told(|v| v > 3 && !silent(&v), &n)", silent),
+        ("told(|v| v < count(), &n)", "the contract of `count`"),
+        ("told(|v| (v as u8) > 3, &n)", unread),
+        ("told(|v| v >> 1 > 3, &n)", unread),
+        ("told(|v| (if v < 2 { 1 } else { v }) > 3, &n)", unread),
+        ("told(|v| { let low = v < 9; low }, &n)", unread),
+        (
+            "told([n] |v| match Some(v) { Some(v) => v < n, None => false }, &n)",
+            unread,
+        ),
+        (
+            "if told(|v| v < 10, &n) { let _ = small(n); } true",
+            "the facts in scope do not imply it",
+        ),
+    ] {
+        w.write(
+            "src/main.prvb",
+            format!(
+                "use std::logical::ModelOf;\n\
+                 trait Condition<T: ?Discard> {{\n\
+                 open logic fn answer(c: ModelOf<Self>, v: ModelOf<T>) -> Prop;\n\
+                 fn holds(&self, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> Self::answer(self, v)));\n}}\n\
+                 fn told<T, C: Condition<T>>(c: C, v: &T) -> (r: bool)\n\
+                 gives(@(r === true <==> C::answer(c, v))) {{ c.holds(&v) }}\n\
+                 fn silent(n: &u32) -> bool {{ n > 3 }}\n\
+                 fn count() -> u32 {{ 3 }}\n\
+                 fn small(n: u32) -> u32 needs(@(n < 9)) {{ n }}\n\
+                 fn run(n: u32) -> bool {{ {body} }}\n\
+                 fn main() -> u32 {{ 0 }}\n"
+            ),
+        );
+        let out = w.run(&["check"]);
+        assert!(!out.status.success(), "{body}");
+        assert!(text(&out).contains(said), "{body}: {}", text(&out));
+        assert_eq!(text(&out).matches("error[").count(), 1, "{body}");
     }
 }
 
@@ -19984,6 +20222,28 @@ fn readable_c_modules_keep_exports_in_their_source_module() {
         "{refused:?}"
     );
     assert_eq!(fs::read_to_string(&module).unwrap(), source);
+}
+
+/// `fn.closure.move.trait`: associated types are taken from the body, each of
+/// those in the result.
+#[test]
+fn a_closure_gives_each_associated_type_of_its_result() {
+    let w = Workspace::new();
+    w.write(
+        "main.prvb",
+        "trait Step { type Out; type Bad; fn run(&self, x: u32) -> Result<Out, Bad>; }
+trait Same { type Out; fn run(&self, x: u32) -> Result<Out, Out>; }
+fn step<F: Step>(f: F, x: u32) -> Result<F::Out, F::Bad> { f.run(x) }
+fn same<F: Same>(f: F, x: u32) -> Result<F::Out, F::Out> { f.run(x) }
+fn main() -> u32 {
+    let a = match step([] |x| -> Result<u64, bool> { if x == 1 { Ok(4) } else { Err(true) } }, 2) { Ok(_) => false, Err(e) => e };
+    let b = match same([] |x| -> Result<u64, u64> { if x == 1 { Ok(4) } else { Err(5) } }, 1) { Ok(n) => n == 4, Err(_) => false };
+    if a && b { 7u32 } else { 8u32 }
+}
+",
+    );
+    let run = w.run(&["run", "main.prvb"]);
+    assert_eq!(run.status.code(), Some(7), "{run:?}");
 }
 
 #[test]

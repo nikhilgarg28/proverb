@@ -600,6 +600,7 @@ impl Snapshot {
             let old = ir.functions.replace(i, self.index.empty());
             ir.generated_symbols.remove(&i);
             ir.imported_instances.remove(&i);
+            ir.rust_calls.remove(&i);
             due.written.entry(i).or_insert(Some(old));
             due.slots.remove(&i);
         }
@@ -818,7 +819,10 @@ impl Snapshot {
             let key = &entry.input.key;
             let own = matches!(
                 **key,
-                InstanceKey::Function { .. } | InstanceKey::Shared(_) | InstanceKey::Entry { .. }
+                InstanceKey::Function { .. }
+                    | InstanceKey::Shared(_)
+                    | InstanceKey::Entry { .. }
+                    | InstanceKey::CResult { .. }
             );
             if !own || !gone(key) {
                 return true;
@@ -907,6 +911,7 @@ impl LinkedPatch {
             &ir.imported_instances,
             &self.functions,
         );
+        symbols(&mut copy.rust_calls, &ir.rust_calls, &self.functions);
         copy.statics.update(&ir.statics, &self.statics);
         symbols(&mut copy.generated_data, &ir.generated_data, &self.statics);
         copy.types.extend_from_slice(&ir.types[self.before.types..]);

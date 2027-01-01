@@ -346,6 +346,7 @@ fn spacing(k: Kind, p: Kind, c: Kind, inside: bool) -> Gap {
         || (p == At && k == ProofType)
         || (p == Minus && matches!(k, Lit | LitPat | GenericArgs | GenericParam | Variant))
         || k == PrefixExpr
+        || (p == Star && matches!(k, DerefExpr | Capture))
         || (k == Bound && p == Question)
     {
         return Tight;

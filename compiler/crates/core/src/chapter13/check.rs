@@ -276,8 +276,10 @@ impl Filled {
 struct Jump {
     differ: Vec<String>,
     moved: Vec<String>,
-    /// The partly moved locals among `differ`, with their contents.
+    /// Include unchanged partial locals too: another jump may change one.
     partly: Vec<(String, Content)>,
+    /// Names unavailable at the join statement, including closed variables.
+    extra_names: Vec<String>,
     /// Where the join point leaves its common facts to elaboration
     /// (`elab.join.common`): what this jump knew.
     edge: Option<Edge>,
@@ -3665,6 +3667,29 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         if listed.iter().any(|fields| fields.is_empty()) || c == d {
             return true;
         }
+        let below = |f: &String| {
+            listed
+                .iter()
+                .filter_map(|fields| fields.split_first())
+                .filter(|(g, _)| *g == f)
+                .map(|(_, rest)| rest)
+                .collect::<Vec<_>>()
+        };
+        if let (Content::Opened(fs, ob), Content::Opened(gs, other)) = (c, d) {
+            // A listed leaf may change value, never availability. Keep the
+            // obligation and the field order, including moved-out siblings.
+            return !listed.is_empty()
+                && ob == other
+                && fs.len() == gs.len()
+                && fs.iter().zip(gs).all(|((f, t, a), (g, u, b))| {
+                    let paths = below(f);
+                    f == g
+                        && t == u
+                        && (!paths.iter().any(|p| p.is_empty())
+                            || matches!((a, b), (Content::Whole(_), Content::Whole(_))))
+                        && self.agree_but(l, &paths, t, a, b)
+                });
+        }
         let (Content::Whole(t), Content::Whole(u)) = (c, d) else {
             return false;
         };
@@ -3675,12 +3700,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             return false;
         };
         fields.iter().all(|(f, ty)| {
-            let below: Vec<&[String]> = listed
-                .iter()
-                .filter_map(|fields| fields.split_first())
-                .filter(|(g, _)| *g == f)
-                .map(|(_, rest)| rest)
-                .collect();
+            let below = below(f);
             let step = RProj::Field(f.clone());
             let c = Content::Whole(self.k.part(self.st, t, &step));
             let d = Content::Whole(self.k.part(self.st, u, &step));
@@ -3849,7 +3869,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         let partly: Vec<(String, Content)> = s
             .locals
             .iter()
-            .filter(|e| d.contains(&e.0) && e.1.content.partly_moved())
+            .filter(|e| e.1.content.partly_moved())
             .map(|e| (e.0.clone(), e.1.content.clone()))
             .collect();
         need!(
@@ -3874,6 +3894,21 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             Jump {
                 differ: d,
                 moved,
+                extra_names: if partly.is_empty() {
+                    vec![]
+                } else {
+                    s.open_params
+                        .iter()
+                        .map(|x| &**x)
+                        .chain(s.opened.iter().map(|e| &*e.0))
+                        .chain(s.logic.iter().map(|e| e.0.as_str()))
+                        .filter(|x| {
+                            !sig.base.logic.iter().any(|e| e.0 == *x)
+                                && !sig.base.open_names().any(|y| y == *x)
+                        })
+                        .map(str::to_owned)
+                        .collect()
+                },
                 partly,
                 edge,
             },
@@ -4096,6 +4131,119 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         }
     }
 
+    /// Instantiate a field only when every sibling it names has a value.
+    fn at_contents(&mut self, ty: &Ty, fs: &[(String, Ty, Content)]) -> Option<Ty> {
+        let mut inst = Inst::default();
+        for (f, _, c) in fs {
+            if let Content::Whole(t) = c {
+                inst.terms.push((field_name(f), *t));
+            } else if ty.mentions(self.st, &field_name(f)) {
+                return None;
+            }
+        }
+        Some(self.k.subst_ty(self.st, &inst, ty))
+    }
+
+    /// The arrivals agree on shape, but each may carry a different
+    /// instantiation of a dependent field. Rebuild types in declaration
+    /// order, before introducing any of the fresh leaves into logic.
+    fn join_fields(
+        &mut self,
+        ty: &Ty,
+        target: &mut Content,
+        arrivals: &[(&Content, &Jump)],
+    ) -> Chk<()> {
+        let Content::Opened(out, _) = target else {
+            fail!(Rule::CheckJoin, "expected an opened local");
+        };
+        let Some(declared) = self.k.fields_of(self.st, ty) else {
+            fail!(Rule::CheckJoin, "no fields for a partly moved local");
+        };
+        let mut rows = vec![];
+        for (c, jump) in arrivals {
+            let Content::Opened(fs, _) = c else {
+                fail!(Rule::CheckJoin, "different partial shapes");
+            };
+            rows.push((fs, *jump));
+        }
+        need!(
+            declared.iter().map(|e| &e.0).eq(out.iter().map(|e| &e.0)),
+            Rule::CheckJoin,
+            "different fields at a partial join"
+        );
+        for (i, (_, decl)) in declared.iter().enumerate() {
+            // A moved field needs a destination type for a later refill.
+            // It supplies no value, so there is no incoming evidence to check.
+            let moved = matches!(out[i].2, Content::Moved);
+            let selected = if moved
+                || rows
+                    .iter()
+                    .all(|(fs, _)| self.at_contents(decl, fs).as_ref() == Some(&fs[i].1))
+            {
+                self.at_contents(decl, out)
+            } else {
+                None
+            };
+            if let Some(t) = selected {
+                out[i].1 = t;
+            } else if rows.iter().all(|(fs, jump)| {
+                fs[i].1 == out[i].1
+                    && !jump
+                        .extra_names
+                        .iter()
+                        .any(|x| fs[i].1.mentions(self.st, x))
+            }) {
+                // The same (possibly stale) type is valid in the base scope.
+            } else if moved
+                || matches!(out[i].2, Content::Whole(_))
+                    && rows
+                        .iter()
+                        .all(|(fs, _)| matches!(&fs[i].1, Ty::Logical { .. }))
+            {
+                out[i].1 = decl.clone();
+                out[i].2 = Content::Moved;
+            } else {
+                fail!(Rule::CheckJoin, "no common field type at partial join");
+            }
+            if matches!(out[i].2, Content::Opened(..)) {
+                let nested: Vec<_> = rows.iter().map(|(fs, l)| (&fs[i].2, *l)).collect();
+                let (_, t, c) = &mut out[i];
+                self.join_fields(t, c, &nested)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Match State.leafName even when an earlier join's label has gone out of scope.
+    fn leaf_name(base: &State, x: &str, p: &[String]) -> String {
+        let mut name = format!("{x}.{}", p.join("."));
+        while base.has_name(&name) {
+            name.push('\'');
+        }
+        name
+    }
+
+    fn prepare_shapes(
+        &mut self,
+        s: &State,
+        jumps: &[Jump],
+        shaped: &mut [(String, Content)],
+    ) -> Chk<()> {
+        for (x, c) in shaped {
+            let Some(local) = s.lookup(x) else {
+                fail!(Rule::CheckJoin, "no local for partial join");
+            };
+            let rows: Vec<_> = jumps
+                .iter()
+                .filter_map(|jump| Some((lookup(&jump.partly, x.as_str())?, jump)))
+                .collect();
+            let mut name = |p: &[String]| var(self.st, &Self::leaf_name(s, x, p));
+            *c = c.rename_leaves(&mut name, &mut vec![]);
+            self.join_fields(&local.ty, c, &rows)?;
+        }
+        Ok(())
+    }
+
     /// `Enters`.
     fn enters(
         &mut self,
@@ -4107,22 +4255,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         shaped: &[(String, Content)],
     ) -> Chk<State> {
         let k = self.k;
-        let leaf_name = |x: &str, p: &[String]| format!("{x}.{}", p.join("."));
-        let shaped: Vec<(String, Content)> = shaped
-            .iter()
-            .map(|e| {
-                let mut name = |p: &[String]| var(self.st, &leaf_name(&e.0, p));
-                (e.0.clone(), e.1.rename_leaves(&mut name, &mut vec![]))
-            })
-            .collect();
         let mut shape_vars: Vec<(String, LogicalTy)> = vec![];
-        for e in &shaped {
+        for e in shaped {
             let mut paths = vec![];
             e.1.whole_paths(&Ty::Bool, &mut vec![], &mut paths);
             shape_vars.extend(
                 paths
                     .into_iter()
-                    .map(|(p, t)| (leaf_name(&e.0, &p), k.snap(self.st, &t))),
+                    .map(|(p, t)| (Self::leaf_name(base, &e.0, &p), k.snap(self.st, &t))),
             );
         }
         need!(
@@ -4199,7 +4339,7 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
             locals: at
                 .locals
                 .iter()
-                .map(|e| match lookup(&shaped, e.0.as_str()) {
+                .map(|e| match lookup(shaped, e.0.as_str()) {
                     Some(c) => (
                         e.0.clone(),
                         Local {
@@ -5480,24 +5620,12 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
         else {
             fail!(Rule::CheckConstruct, "the struct has no such field")
         };
-        let mut inst = Inst {
-            types: vec![],
-            terms: vec![],
-            params: vec![],
-            evidence: vec![],
+        let Some(expected) = self.at_contents(&declared, &fields) else {
+            fail!(
+                Rule::CheckConstruct,
+                "a field needed by the logical initializer is not whole"
+            );
         };
-        for (name, _, c) in &fields {
-            if let Content::Whole(t) = c {
-                inst.terms.push((field_name(name), *t));
-            } else {
-                need!(
-                    !declared.mentions(self.st, &field_name(name)),
-                    Rule::CheckConstruct,
-                    "a field needed by the logical initializer is not whole"
-                );
-            }
-        }
-        let expected = self.k.subst_ty(self.st, &inst, &declared);
         let (actual, value, s) = self.rval(s, &expected, r, false)?;
         let Some(slot) = fields.iter_mut().find(|e| e.0 == field) else {
             fail!(Rule::CheckConstruct, "the open struct has no such field")
@@ -5743,10 +5871,14 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     if actual == expected {
                         continue;
                     }
-                    fail!(
+                    let mut error = CoreError::new(
                         Rule::CheckPack,
-                        "a field's type is not its declared type at the fields' values"
+                        "a field's type is not its declared type at the fields' values",
                     );
+                    if matches!(expected, Ty::Logical { .. }) {
+                        error = error.because(Cause::BindingType);
+                    }
+                    return Err(error);
                 }
                 need!(
                     self.can_write(&s, &rp),
@@ -6065,7 +6197,8 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                 self.check_stmt(sig, Joins::Cons(name, &js, &j), s.clone(), rest)
                     .map_err(|e| e.here().child(1))?;
                 let jumps = self.take_jumps(name);
-                let (u, moved, shaped) = Self::diffs_of(&jumps);
+                let (u, moved, mut shaped) = Self::diffs_of(&jumps);
+                self.prepare_shapes(&s, &jumps, &mut shaped)?;
                 self.put_jumps(name, outer);
                 let (listed, params) = &self.common_params(&s, listed, params, &jumps, &[])?;
                 let sb = self.enters(&s, listed, params, &u, &moved, &shaped)?;
@@ -6136,17 +6269,17 @@ impl<'k, 'p, 'x> Checker<'k, 'p, 'x> {
                     Rule::CheckLoop,
                     "the locals unavailable at the loop head do not settle"
                 );
-                // A loop's exit takes no shapes: a partly moved local there
-                // merges as the plain rule says (`core.check.loop`).
+                // Breaks agree on partial shapes just like jumps. This
+                // leaves the fixed point for entry and continue unchanged.
                 let exits = self.take_jumps(&exit_name);
-                let (mut ue, moved_e, shaped_e) = Self::diffs_of(&exits);
-                ue.extend(shaped_e.into_iter().map(|e| e.0));
+                let (ue, moved_e, mut shaped_e) = Self::diffs_of(&exits);
+                self.prepare_shapes(&s, &exits, &mut shaped_e)?;
                 self.put_jumps(l, outer_head);
                 self.put_jumps(&exit_name, outer_exit);
                 let iteration: Vec<&str> = listed.iter().map(|l| l.var.as_str()).collect();
                 let (exit_listed, exit_params) =
                     &self.common_params(&s, exit_listed, exit_params, &exits, &iteration)?;
-                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &[])?;
+                let sa = self.enters(&s, exit_listed, exit_params, &ue, &moved_e, &shaped_e)?;
                 self.check_stmt(sig, j, sa, rest)
                     .map_err(|e| e.here().child(1))
                     .map(|()| None)

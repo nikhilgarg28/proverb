@@ -76,7 +76,9 @@ impl Options {
         let imports = imports
             .iter()
             .map(|(name, symbol)| (name.clone(), external(symbol)));
-        self.bindings.extend(imports.chain(instances));
+        let rust = (p.rust_calls.iter())
+            .map(|(&id, call)| (p.functions[id].name.clone(), external(&call.symbol)));
+        self.bindings.extend(imports.chain(instances).chain(rust));
         self
     }
 }

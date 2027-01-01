@@ -1665,12 +1665,15 @@ partial def comparisons (m : Nat) (first : Infix) (min : Nat) : P Nat := do
 partial def prefixExpr : P Nat := do
   let m ← openN
   let k ← nth 0
-  if k == "Minus" || k == "Bang" || k == "Star" then
-    -- a value is followed by `x.*` (`syntax.expr`)
-    if k == "Star" then fail OLD_SPELLING (← tok 0).start
+  if k == "Minus" || k == "Bang" then
     bump
     discard <| exprBp PREFIX
     close m "PrefixExpr"
+  else if k == "Star" then
+    -- the value that it leads to, as `x.*` (`ops.deref.star`)
+    bump
+    discard <| exprBp PREFIX
+    close m "DerefExpr"
   else if k == "Amp" then
     bump
     discard <| eat "Mut"

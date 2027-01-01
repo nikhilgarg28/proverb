@@ -136,7 +136,7 @@ impl<C: ?Discard + ?Send + Charter, prior: Asset<C>, old: C> Share<C, prior, old
         second: &Share<C, prior, other>,
         distinct: @(old !== other),
     ) -> @(C::valid(C::join(old, other))) {
-        let either = Share::one_or_two(&first, &second);
+        let either = Share::one_or_two(first, second);
         _
     }
 }

@@ -86,6 +86,18 @@ impl<'p> Erasure<'p> {
         self
     }
 
+    /// The program uses generic Rust code. Each function is compiled once for
+    /// each choice of type arguments then, since a shared body doesn't know
+    /// the sizes that rustc gave.
+    pub fn with_rust(mut self, rust: Option<&'p crate::Rust>) -> Self {
+        self.cx.rust = rust;
+        if rust.is_some() {
+            self.policy.specialization = Specialization::AlwaysSpecialize;
+            self.cx.specialization = Specialization::AlwaysSpecialize;
+        }
+        self
+    }
+
     /// Without any specialization constraints yet.
     pub(super) fn with(
         checked: &Checked13<'p>,

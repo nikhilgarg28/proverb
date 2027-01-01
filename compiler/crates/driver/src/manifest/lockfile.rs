@@ -19,6 +19,9 @@ struct File {
     version: u32,
     #[serde(default, rename = "package")]
     packages: Vec<Package>,
+    /// What Cargo.lock would hold for the program's Rust crates, as Cargo has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cargo: Option<toml::Table>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -172,6 +175,7 @@ fn valid_checksum(value: &str) -> bool {
 pub(super) struct Lock {
     pub path: PathBuf,
     packages: BTreeMap<String, Package>,
+    pub cargo: Option<toml::Table>,
     exists: bool,
     _guard: fs::File,
 }
@@ -202,6 +206,7 @@ impl Lock {
             Err(error) => return Err(Failure::io(&path, error)),
         };
         let mut packages = BTreeMap::new();
+        let mut cargo = None;
         if let Some(text) = &bytes {
             let table: toml::Table = text
                 .parse()
@@ -215,6 +220,7 @@ impl Lock {
             let lock: File = table
                 .try_into()
                 .map_err(|error| bad(&path, error.to_string()))?;
+            cargo = lock.cargo;
             for package in lock.packages {
                 if !package.valid() || packages.insert(package.id(), package).is_some() {
                     return Err(bad(
@@ -238,6 +244,7 @@ impl Lock {
         Ok(Self {
             path,
             packages,
+            cargo,
             exists: bytes.is_some(),
             _guard: guard,
         })
@@ -259,6 +266,7 @@ impl Lock {
     pub fn update(
         &self,
         packages: BTreeMap<String, Package>,
+        cargo: Option<toml::Table>,
         locked: bool,
     ) -> Result<Option<String>> {
         if locked {
@@ -280,7 +288,7 @@ impl Lock {
             }
             return Ok(None);
         }
-        if self.exists && packages == self.packages {
+        if self.exists && packages == self.packages && cargo == self.cargo {
             return Ok(None);
         }
         let mut text = String::from(PREAMBLE);
@@ -288,6 +296,7 @@ impl Lock {
             &toml::to_string_pretty(&File {
                 version: VERSION,
                 packages: packages.into_values().collect(),
+                cargo,
             })
             .map_err(|error| bad(&self.path, error.to_string()))?,
         );

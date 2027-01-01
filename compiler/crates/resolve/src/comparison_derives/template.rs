@@ -1171,20 +1171,20 @@ fn compare(
 ) -> Tokens {
     // Use the resolved derive path even if the type has an inherent eq.
     let comparison = |left: Tokens, right: Tokens| match runtime_trait {
-        Some(path) => quote!([path] "::eq(&" [left] ", &" [right] ")"),
+        Some(path) => quote!([path] "::eq(" [left] "," [right] ")"),
         None => quote!([left] "==" [right]),
     };
     let (a, b, borrow) = if runtime_trait.is_some() {
-        (quote!("self"), quote!("other"), quote!("&"))
+        (quote!("self"), quote!("other"), true)
     } else {
-        (quote!("a"), quote!("b"), Tokens::default())
+        (quote!("a"), quote!("b"), false)
     };
     fieldwise(decl, text, (a, b, borrow), &comparison, &|same| same, unit)
 }
 
 /// Two values of one variant with the same fields, decided.
 fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
-    let values = (quote!("a"), quote!("b"), Tokens::default());
+    let values = (quote!("a"), quote!("b"), false);
     let comparison = |left: Tokens, right: Tokens| quote!([left] "===" [right]);
     fieldwise(
         decl,
@@ -1198,16 +1198,26 @@ fn decided(decl: Node<'_>, text: &Input<'_>) -> Tokens {
 
 /// `a` and `b` have one variant, and each two of their compared fields are
 /// the same by `comparison`; `whole` is about all the fields of a variant,
-/// and `unit` is as [`compare`] has it.
+/// and `unit` is as [`compare`] has it. Where `a` and `b` are borrows, as
+/// `borrowed` says, so are the names that the patterns bind, and `comparison`
+/// is given borrows.
 fn fieldwise(
     decl: Node<'_>,
     text: &Input<'_>,
-    (a, b, borrow): (Tokens, Tokens, Tokens),
+    (a, b, borrowed): (Tokens, Tokens, bool),
     comparison: &dyn Fn(Tokens, Tokens) -> Tokens,
     whole: &dyn Fn(Tokens) -> Tokens,
     unit: &dyn Fn(usize) -> Option<Tokens>,
 ) -> Tokens {
     if let Some(variants) = decl.child(K::VariantList) {
+        // `&*self` means the same before and after a borrowed name becomes
+        // the borrow (RFC 0227)
+        let star = if borrowed {
+            quote!("&*")
+        } else {
+            Tokens::default()
+        };
+        let (a, b) = (quote!([star][a]), quote!([star][b]));
         let name = Tokens::capture(decl.child(K::Ident).unwrap(), text);
         let variants: Vec<_> = variants
             .children()
@@ -1256,9 +1266,11 @@ fn fieldwise(
             } else {
                 Tokens::default()
             };
-            arms.splice(&quote!([pattern("a")] "=> match" [borrow] [b] "{" [pattern("b")] "=>" [same] [other] "},"));
+            arms.splice(
+                &quote!([pattern("a")] "=> match" [b] "{" [pattern("b")] "=>" [same] [other] "},"),
+            );
         }
-        return quote!("match" [borrow] [a] "{" [arms] "}");
+        return quote!("match" [a] "{" [arms] "}");
     }
     let mut parts = decl
         .children()
@@ -1271,7 +1283,12 @@ fn fieldwise(
             let key = f
                 .child(K::Ident)
                 .map_or_else(|| Tokens::index(i), |n| Tokens::capture(n, text));
-            comparison(quote!([a] "." [key]), quote!([b] "." [key]))
+            let lend = if borrowed {
+                quote!("&")
+            } else {
+                Tokens::default()
+            };
+            comparison(quote!([lend][a] "." [key]), quote!([lend][b] "." [key]))
         });
     and(&mut parts, whole)
 }

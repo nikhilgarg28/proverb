@@ -91,6 +91,7 @@ impl PackageGraph {
         while let Some(path) = selection.pending.pop_first() {
             selection.advance(&path)?;
         }
+        selection.add_rust()?;
         selection.graph.check_cycles()?;
         for unit in &mut selection.graph.units {
             unit.features.configure(
@@ -175,6 +176,33 @@ impl PackageGraph {
 }
 
 impl Selection<'_> {
+    /// Each crate that lists Rust crates has a module `rust` with those: a
+    /// package that is made for it, over one for the whole program (`rust.names`).
+    fn add_rust(&mut self) -> Result<()> {
+        let Some(bridge) = &self.resolution.rust else {
+            return Ok(());
+        };
+        for id in 0..self.graph.units.len() {
+            if self.graph.units[id].rust.is_empty() {
+                continue;
+            }
+            let Some(made) = bridge.made()? else {
+                return Ok(());
+            };
+            let view = made.view(&self.graph.units[id].rust)?;
+            let all = PackageId(self.library(&made.manifest, &[])? as u32);
+            let view = self.library(&view, &[])?;
+            let below = &mut self.graph.edges[view].aliases;
+            below.insert(crate::rust_bridge::ALL.into(), (all, true));
+            let target = (PackageId(view as u32), true);
+            let own = &mut self.graph.edges[id].aliases;
+            own.insert("rust".into(), target);
+            // what the compiler writes for a closure names a trait where it is
+            own.insert(crate::rust_bridge::ALL.into(), (all, true));
+        }
+        Ok(())
+    }
+
     fn add_own_library(&mut self, id: usize, cfg: &[String]) -> Result<()> {
         let manifest = self.graph.units[id].manifest.clone();
         let library = self.library(&manifest, cfg)?;

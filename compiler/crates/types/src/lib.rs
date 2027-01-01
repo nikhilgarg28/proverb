@@ -36,6 +36,7 @@ mod members;
 mod objects;
 mod projection;
 mod queries;
+pub mod readings;
 pub mod record;
 mod recursive;
 pub mod replay;
@@ -43,6 +44,7 @@ mod revise;
 mod select;
 mod send;
 mod specs;
+pub use associated::implemented;
 pub use foreign::{ResultStruct, ViewNames, c_text};
 pub use specs::closure_restatement;
 pub mod ty;
@@ -3031,6 +3033,45 @@ pub(crate) fn is_added(
         .is_some_and(|map| map.shown(arg.span()).start < map.shown(before.span()).end)
 }
 
+/// What a trait says of a closure that stands for it (`fn.closure.move.trait`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClosureInterface {
+    /// the method that the closure's body is
+    pub method: FnId,
+    /// the open function of the logic that says what the method answers
+    /// (`fn.closure.function`)
+    pub answer: Option<FnId>,
+}
+
+/// The members of `interface` as those of a closure's trait: one method, and
+/// with it at most one open `logic fn` that gives a proposition about the
+/// closure and the method's arguments.
+pub fn closure_interface(sigs: &Sigs, interface: ItemId) -> Option<ClosureInterface> {
+    let members = sigs.traits.get(&interface)?.methods.as_slice();
+    if let &[method] = members {
+        let answer = None;
+        return Some(ClosureInterface { method, answer });
+    }
+    let &[a, b] = members else { return None };
+    let sig = |id: FnId| &sigs.fns[id.0 as usize];
+    let (answer, method) = if sig(a).logic { (a, b) } else { (b, a) };
+    let (f, m) = (sig(answer), sig(method));
+    let agree = f.logic
+        && f.open
+        && f.receiver.is_none()
+        && matches!(sigs.interner.kind(f.ret), Kind::Prop)
+        && f.params.len() == m.params.len() + 1
+        && !m.logic
+        && !m.erase
+        && matches!(m.receiver, Some((Mode::Shr, _)))
+        && m.params.iter().all(|p| p.mode != Mode::Mut)
+        && matches!(sigs.interner.kind(m.ret), Kind::Bool);
+    agree.then_some(ClosureInterface {
+        method,
+        answer: Some(answer),
+    })
+}
+
 /// What a callback passed at `position` of `f` is called with by `method`,
 /// the one method of its interface, without the places that it borrows.
 pub fn closure_inputs<'a>(
@@ -3470,6 +3511,15 @@ fn phantom_parts(reader: &Reader<'_>, sigs: &Sigs, adt: &AdtSig) -> Vec<(FileId,
 fn not_discard(sigs: &Sigs, t: Ty) -> Option<bool> {
     let mut store = ty::Types::new(&sigs.interner);
     dropping::ending(&mut store, sigs, &[], t).map(|e| e != dropping::Ending::Free)
+}
+
+/// Whether a value of one of `tys`, types of a body of `f`, must be used
+/// exactly once (`values.drop.discard`).
+pub fn any_linear(view: View<'_>, sigs: &Sigs, f: &FnSig, tys: &[Ty]) -> bool {
+    let mut store = ty::Types::with_local(view.global, view.local.clone());
+    (tys.iter()).any(|&t| {
+        dropping::ending(&mut store, sigs, &f.bounds, t) == Some(dropping::Ending::Linear)
+    })
 }
 
 /// What the class a struct or enum declares requires of its fields
@@ -4215,6 +4265,27 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                 ("constant", c.name.as_str(), imp.file, span)
             });
             for member @ (what, name, file, span) in methods.chain(constants) {
+                // a variant is named as the constant is, `Level::Low`
+                if what == "constant"
+                    && let Some(a) = sigs.adts.get(adt)
+                    && a.kind == AdtKind::Enum
+                    && let Some(variant) = a.variants.iter().find(|v| v.name == name)
+                {
+                    let item = world.item(*adt);
+                    let d = Diagnostic::new(
+                        codes::METHOD_CLASH,
+                        format!("`{}` already has a variant `{name}`", item.name),
+                        span,
+                        "a constant of the same name",
+                    );
+                    let d = if item.file == file {
+                        d.also(variant.span, "the variant")
+                    } else {
+                        d.related(&world.file(item.file).source(), variant.span, "the variant")
+                    };
+                    out.push((file, d.help("rename the constant")));
+                    continue;
+                }
                 match seen.iter().find(|(_, other, ..)| *other == name) {
                     Some(&(first, _, first_file, first_span)) => {
                         let second = if first == what {
@@ -4224,10 +4295,7 @@ fn own_clashes(reader: &Reader<'_>, sigs: &Sigs) -> Vec<(FileId, Diagnostic)> {
                         };
                         let mut d = Diagnostic::new(
                             codes::METHOD_CLASH,
-                            format!(
-                                "`{}` already has a {first} named `{name}`",
-                                world.item(*adt).name
-                            ),
+                            format!("`{}` already has a {first} `{name}`", world.item(*adt).name),
                             span,
                             second,
                         );

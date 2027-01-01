@@ -9,6 +9,8 @@
 //! without parameters does not grow with its fields. The two forms are
 //! convertible: folding saves the kernel the reduction and decides nothing.
 
+use proverb_target::layout as numbers;
+
 use super::tree::{apps, c, nat, var};
 use super::typeid;
 use super::{EnumDecl, Len, Name, StructDecl, TmTree as Tm, Ty};
@@ -44,10 +46,7 @@ pub trait Declarations<'d> {
     fn open(&mut self, t: &Ty) -> Option<Tm>;
 }
 
-/// The largest size of a value at the pointer width `w`.
-pub fn max_size(w: u32) -> u128 {
-    (1 << (w - 1)) - 1
-}
+pub use proverb_target::layout::max_size;
 
 /// The type of a layout at the pointer width `w` (`Kernel.layoutType`).
 pub fn layout_type(w: u32) -> Tm {
@@ -56,7 +55,7 @@ pub fn layout_type(w: u32) -> Tm {
 
 /// The layout of every logical type: none takes any bytes.
 pub fn logical(w: u32) -> Tm {
-    Rule(w, None, false).term(Layout::ZERO)
+    call(w, "Layout.zero", [])
 }
 
 /// The layout of `t` as a term; none where a part's is not known.
@@ -86,7 +85,7 @@ fn layout_term<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, written: bool) -> Opt
         written,
     };
     let layout = of(&mut walk, DEPTH, t.clone())?;
-    Some(Rule(walk.d.width(), None, written).term(layout))
+    Some(rule(walk.d, None, written).term(layout))
 }
 
 /// Concrete dimensions, with the same overflow checks as a runtime
@@ -99,10 +98,10 @@ pub fn dimensions<'d, D: Declarations<'d>>(d: &mut D, t: &Ty) -> Option<(u128, u
         exceeded: Some(&exceeded),
         written: false,
     };
-    let Layout::Known { log, count, .. } = of(&mut walk, DEPTH, t.clone())? else {
+    let Layout::Known(l) = of(&mut walk, DEPTH, t.clone())? else {
         return None;
     };
-    (!exceeded.get()).then_some((count << log, 1 << log))
+    (!exceeded.get()).then_some((l.size(), l.align()))
 }
 
 /// An accessor cannot lend storage for a type whose parts do not fit.
@@ -198,11 +197,11 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
     // Check the entire record even for an offset known to be zero.
     // A field after the requested one can make the record oversized.
     let whole = of(&mut walk, DEPTH, t.clone());
-    let rule = Rule(walk.d.width(), walk.exceeded, false);
+    let rule = rule(walk.d, walk.exceeded, false);
     let offset = |n| {
         Some(FieldOffset {
             bytes: Some(n),
-            layout: rule.term(rule.make(0, n)),
+            layout: rule.term(rule.sized(rule.numbers.make(0, n), n == 0)),
             exceeded: exceeded.get(),
         })
     };
@@ -213,20 +212,19 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
         }
         // Zero rounded to any alignment is still zero. This also
         // holds when the enclosing record exceeds the size limit.
-        if name == field && matches!(placed, Parts::Known { bytes: 0, .. }) {
+        if name == field && matches!(placed, Parts::Known(p) if p.bytes == 0) {
             return offset(0);
         }
         let ty = walk.d.part(&decl.type_params, &types, &evidence.0, ty);
         let next = of(&mut walk, DEPTH - 1, ty)?;
         if name == field {
             let whole = whole?;
-            if matches!(whole, Layout::Known { count: 0, .. }) {
+            if matches!(whole, Layout::Known(l) if l.count == 0) {
                 return offset(0);
             }
-            if let (Parts::Known { bytes, .. }, Layout::Known { log, .. }, Layout::Known { .. }) =
-                (&placed, &next, &whole)
+            if let (Parts::Known(p), Layout::Known(l), Layout::Known(_)) = (&placed, &next, &whole)
             {
-                return offset(units(*bytes, *log) << *log);
+                return offset(p.bytes.next_multiple_of(l.align()));
             }
             // The record may be oversized only at some instantiations.
             // The prelude tests it before returning the padded prefix.
@@ -244,73 +242,63 @@ pub fn offset_of<'d, D: Declarations<'d>>(d: &mut D, t: &Ty, field: &str) -> Opt
     None
 }
 
-/// A layout, `count * 2^log` bytes aligned to `2^log`, or a term for one.
-/// `pointer` says that a value is one pointer and nothing else: an enum of
-/// it or nothing stores no tag.
+/// A layout, or a term for one.
 #[derive(Clone)]
 enum Layout {
-    Known {
-        log: u32,
-        count: u128,
-        pointer: bool,
-    },
+    Known(numbers::Layout),
     Open(Tm),
 }
 
-/// Parts being placed (`Layout.Parts`): the bytes used so far, the exponent
-/// of the largest alignment and whether they are one pointer and nothing
-/// else, or a term for them.
+/// Parts being placed (`Layout.Parts`), or a term for them.
 enum Parts {
-    Known {
-        bytes: u128,
-        log: u32,
-        pointer: bool,
-    },
+    Known(numbers::Parts),
     Open(Tm),
 }
 
 impl Layout {
-    const ZERO: Layout = Layout::Known {
-        log: 0,
-        count: 0,
-        pointer: false,
-    };
-
-    /// `Layout.marked`.
-    fn marked(self, pointer: bool) -> Layout {
-        match self {
-            Layout::Known { log, count, .. } => Layout::Known {
-                log,
-                count,
-                pointer,
-            },
-            l => l,
-        }
-    }
+    const ZERO: Layout = Layout::Known(numbers::Layout::ZERO);
 }
 
 impl Parts {
-    const NONE: Parts = Parts::Known {
-        bytes: 0,
-        log: 0,
-        pointer: false,
-    };
+    const NONE: Parts = Parts::Known(numbers::Parts::NONE);
 }
 
-/// How many times `2^log` covers `bytes`.
-fn units(bytes: u128, log: u32) -> u128 {
-    bytes.div_ceil(1 << log)
+/// One of the prelude's `Layout` definitions at the pointer width `w`.
+fn call(w: u32, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
+    let max = std::iter::once(nat(max_size(w)));
+    apps(c(name, &[]), max.chain(args))
 }
 
-/// The prelude's `Layout` definitions at a pointer width.
+/// The prelude's `Layout` definitions for a target.
 #[derive(Clone, Copy)]
-struct Rule<'a>(u32, Option<&'a Cell<bool>>, bool);
+struct Rule<'a> {
+    numbers: numbers::Rule,
+    /// Set where a part is over the largest size, if the caller asks.
+    exceeded: Option<&'a Cell<bool>>,
+    /// Whether what a type argument may stand in is written out.
+    written: bool,
+}
+
+fn rule<'a, 'd, D: Declarations<'d>>(
+    d: &D,
+    exceeded: Option<&'a Cell<bool>>,
+    written: bool,
+) -> Rule<'a> {
+    Rule {
+        numbers: numbers::Rule {
+            pointer_bits: d.width(),
+            scalars: d.scalar_align(),
+        },
+        exceeded,
+        written,
+    }
+}
 
 impl Rule<'_> {
     /// Proof terms use the empty layout on overflow (mach.value.size).
     /// Keep the build decision separate from that reduction.
     fn oversized(self) -> Layout {
-        if let Some(exceeded) = self.1 {
+        if let Some(exceeded) = self.exceeded {
             // Offsets keep this information out of band so they can
             // still fold the empty extent and diagnose a runtime use.
             exceeded.set(true);
@@ -322,69 +310,45 @@ impl Rule<'_> {
         }
     }
 
+    /// A computed layout. It is empty where it is over the largest size, and
+    /// otherwise only where what it is made of is `empty`.
+    fn sized(self, l: numbers::Layout, empty: bool) -> Layout {
+        match l.count == 0 && !empty {
+            true => self.oversized(),
+            false => Layout::Known(l),
+        }
+    }
+
     fn call(self, name: &str, args: impl IntoIterator<Item = Tm>) -> Tm {
-        apps(
-            c(name, &[]),
-            std::iter::once(nat(max_size(self.0))).chain(args),
-        )
+        call(self.numbers.pointer_bits, name, args)
     }
 
     fn term(self, l: Layout) -> Tm {
         match l {
-            Layout::Known {
-                count: 0, log: 0, ..
-            } => self.call("Layout.zero", []),
-            Layout::Known {
-                log, pointer: true, ..
-            } => self.call("Layout.pointer", [nat(log.into())]),
-            Layout::Known { log, count, .. } => {
-                self.call("Layout.make", [nat(log.into()), nat(count)])
-            }
+            Layout::Known(l) if l.count == 0 && l.log == 0 => self.call("Layout.zero", []),
+            Layout::Known(l) if l.pointer => self.call("Layout.pointer", [nat(l.log.into())]),
+            Layout::Known(l) => self.call("Layout.make", [nat(l.log.into()), nat(l.count)]),
             Layout::Open(t) => t,
         }
     }
 
     fn parts(self, p: Parts) -> Tm {
         match p {
-            Parts::Known {
-                bytes,
-                log,
-                pointer,
-            } => {
-                let pointer = c(if pointer { "Bool.true" } else { "Bool.false" }, &[]);
+            Parts::Known(p) => {
+                let pointer = c(if p.pointer { "Bool.true" } else { "Bool.false" }, &[]);
                 apps(
                     c("Layout.placed", &[]),
-                    [nat(bytes), nat(log.into()), pointer],
+                    [nat(p.bytes), nat(p.log.into()), pointer],
                 )
             }
             Parts::Open(t) => t,
         }
     }
 
-    /// `Layout.make`: the empty layout where it is over the largest size.
-    fn make(self, log: u32, count: u128) -> Layout {
-        let max = max_size(self.0);
-        let fits = 1u128 << log <= max + 1 && count.checked_mul(1 << log).is_some_and(|n| n <= max);
-        match fits {
-            true => Layout::Known {
-                log,
-                count,
-                pointer: false,
-            },
-            false => self.oversized(),
-        }
-    }
-
-    /// A value of `bits` aligned to `align` bytes, which divide its size
-    /// (`ScalarAlign.valid`).
-    fn scalar(self, bits: u32, align: u32) -> Layout {
-        self.make(align.ilog2(), u128::from(bits / 8 / align))
-    }
-
     /// `Layout.aligned`: a struct of the layout `l` declared with the
     /// alignment `n` (`layout.repr.align`).
     fn aligned(self, n: Len, l: Layout) -> Layout {
-        if self.2 {
+        if self.written {
             let n = match &n {
                 Len::Lit { n } => nat(u128::from(*n)),
                 Len::Param { name } => var(name),
@@ -392,13 +356,9 @@ impl Rule<'_> {
             return Layout::Open(self.call("Layout.aligned", [n, self.term(l)]));
         }
         let n = match (&l, n) {
-            (Layout::Known { count: 0, .. }, _) => return l,
-            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
-                let raised = proverb_target::alignment(n).map_or(0, u64::ilog2);
-                return match raised <= *log {
-                    true => l,
-                    false => self.make(raised, units(count << log, raised)),
-                };
+            (Layout::Known(l), _) if l.count == 0 => return Layout::Known(*l),
+            (Layout::Known(l), Len::Lit { n }) => {
+                return self.sized(self.numbers.aligned(*l, n), false);
             }
             (_, Len::Lit { n }) => nat(u128::from(n)),
             (_, Len::Param { name }) => var(&name),
@@ -406,18 +366,8 @@ impl Rule<'_> {
         Layout::Open(self.call("Layout.aligned", [n, self.term(l)]))
     }
 
-    /// A pointer or a `usize`.
-    fn word(self) -> Layout {
-        self.scalar(self.0, self.0 / 8)
-    }
-
-    /// The address and the length of a slice or of text.
-    fn descriptor(self) -> Layout {
-        Rule(self.0, self.1, false).r#struct([self.word(), self.word()])
-    }
-
     fn array(self, l: Layout, n: &Len) -> Layout {
-        if self.2 {
+        if self.written {
             let n = match n {
                 Len::Lit { n } => nat(u128::from(*n)),
                 Len::Param { name } => var(name),
@@ -425,102 +375,48 @@ impl Rule<'_> {
             return Layout::Open(self.call("Layout.array", [self.term(l), n]));
         }
         let n = match (&l, n) {
-            (Layout::Known { count: 0, .. }, Len::Lit { .. }) => return Layout::ZERO,
-            (Layout::Known { log, count, .. }, Len::Lit { n }) => {
-                return match count.checked_mul(u128::from(*n)) {
-                    Some(0) => Layout::ZERO,
-                    None => self.oversized(),
-                    Some(count) => self.make(*log, count),
-                };
+            (Layout::Known(l), _) if l.count == 0 => return Layout::ZERO,
+            (Layout::Known(l), Len::Lit { n }) => {
+                return self.sized(self.numbers.array(*l, *n), *n == 0);
             }
             (_, Len::Lit { n }) => nat(u128::from(*n)),
             (_, Len::Param { name }) => var(name),
         };
-        match l {
-            Layout::Known { count: 0, .. } => Layout::ZERO,
-            l => Layout::Open(self.call("Layout.array", [self.term(l), n])),
-        }
+        Layout::Open(self.call("Layout.array", [self.term(l), n]))
     }
 
     fn field(self, p: Parts, l: Layout) -> Parts {
         match (p, l) {
-            (
-                Parts::Known {
-                    bytes,
-                    log: k,
-                    pointer: before,
-                },
-                Layout::Known {
-                    log,
-                    count,
-                    pointer,
-                },
-            ) => Parts::Known {
-                bytes: (units(bytes, log) + count) << log,
-                log: k.max(log),
-                pointer: match (bytes, count) {
-                    (_, 0) => before,
-                    (0, _) => pointer,
-                    _ => false,
-                },
-            },
+            (Parts::Known(p), Layout::Known(l)) => Parts::Known(p.field(l)),
             (p, l) => Parts::Open(self.call("Layout.field", [self.parts(p), self.term(l)])),
         }
     }
 
     fn variant(self, p: Parts, l: Layout) -> Parts {
         match (p, l) {
-            (Parts::Known { bytes, log: k, .. }, Layout::Known { log, count, .. }) => {
-                Parts::Known {
-                    bytes: bytes.max(count << log),
-                    log: k.max(log),
-                    pointer: false,
-                }
-            }
+            (Parts::Known(p), Layout::Known(l)) => Parts::Known(p.variant(l)),
             (p, l) => Parts::Open(self.call("Layout.variant", [self.parts(p), self.term(l)])),
         }
     }
 
     fn whole(self, p: Parts) -> Layout {
         match p {
-            Parts::Known {
-                bytes,
-                log,
-                pointer,
-            } => self.make(log, units(bytes, log)).marked(pointer),
+            Parts::Known(p) => self.sized(self.numbers.whole(p), p.bytes == 0),
             p => Layout::Open(self.call("Layout.whole", [self.parts(p)])),
         }
     }
 
-    /// The variants after a `u32` tag, at 4 rounded up to their alignment.
     fn tagged(self, p: Parts) -> Layout {
         match p {
-            Parts::Known { bytes: 0, .. } => self.scalar(32, 4),
-            Parts::Known { bytes, log, .. } => {
-                let align = log.max(2);
-                self.make(align, units((units(4, log) << log) + bytes, align))
-            }
+            Parts::Known(p) => self.sized(self.numbers.tagged(p), false),
             p => Layout::Open(self.call("Layout.tagged", [self.parts(p)])),
         }
     }
 
-    /// An enum of two variants: the pointer alone where one variant is a
-    /// pointer and the other has no bytes, which is stored as null.
     fn either(self, a: Layout, b: Layout) -> Layout {
-        let known = |l: &Layout| match *l {
-            Layout::Known { count, pointer, .. } => Some((count == 0, pointer)),
-            Layout::Open(_) => None,
-        };
-        match (known(&a), known(&b)) {
-            (Some((_, true)), Some((true, _))) => a.marked(false),
-            (Some((true, _)), Some((_, true))) => b.marked(false),
-            (Some(_), Some(_)) => {
-                let parts = [a, b]
-                    .into_iter()
-                    .fold(Parts::NONE, |p, l| self.variant(p, l));
-                self.tagged(parts)
-            }
-            _ => Layout::Open(self.call("Layout.either", [self.term(a), self.term(b)])),
+        match (a, b) {
+            (Layout::Known(a), Layout::Known(b)) => self.sized(self.numbers.either(a, b), false),
+            (a, b) => Layout::Open(self.call("Layout.either", [self.term(a), self.term(b)])),
         }
     }
 
@@ -529,7 +425,7 @@ impl Rule<'_> {
     /// use the array rule, including its check on the total size.
     fn record(self, mut fields: Vec<Layout>) -> Layout {
         if fields.iter().any(|l| matches!(l, Layout::Open(_))) {
-            fields.retain(|l| !matches!(l, Layout::Known { count: 0, .. }));
+            fields.retain(|l| !matches!(l, Layout::Known(l) if l.count == 0));
             if let [Layout::Open(first), rest @ ..] = &fields[..]
                 && rest
                     .iter()
@@ -548,7 +444,7 @@ impl Rule<'_> {
     }
 
     fn r#struct(self, fields: impl IntoIterator<Item = Layout>) -> Layout {
-        let start = if self.2 {
+        let start = if self.written {
             Parts::Open(self.parts(Parts::NONE))
         } else {
             Parts::NONE
@@ -601,8 +497,8 @@ fn of<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option
 
 /// The layout of `t`, whose associated types are resolved.
 fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> Option<Layout> {
-    let rule = Rule(w.d.width(), w.exceeded, w.written);
-    let align = w.d.scalar_align();
+    let rule = rule(w.d, w.exceeded, w.written);
+    let known = Layout::Known;
     // a declaration's parameters, and the types and evidence it is at
     type At<'t> = (&'t [super::TyParam], &'t [(Name, Ty)], &'t [super::Ev]);
     // the run-time fields in order, at `at` where they are a declaration's;
@@ -630,23 +526,23 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
         // a hidden type of a trait value around it has no layout here
         Ty::Param { name } if super::any_binder_depth(&name).is_some() => return None,
         t @ (Ty::Param { .. } | Ty::Assoc { .. }) => Layout::Open(w.d.open(&t)?),
-        Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => rule.word(),
-        Ty::Int { width, .. } => rule.scalar(width, align.int(width)),
-        Ty::Float { width } => rule.scalar(width, align.float(width)),
-        Ty::Bool => rule.scalar(8, 1),
-        Ty::Char => rule.scalar(32, 4),
+        Ty::Int { width: 0, .. } | Ty::Int { size: true, .. } => known(rule.numbers.word()),
+        Ty::Int { width, .. } => known(rule.numbers.int(width)),
+        Ty::Float { width } => known(rule.numbers.float(width)),
+        Ty::Bool => known(rule.numbers.bool()),
+        Ty::Char => known(rule.numbers.char()),
         // the address of a slice or text comes with its length, so nothing is
         // known of an address at a type parameter, which may stand for one
         Ty::Static { target } => match *target {
-            Ty::Slice { .. } | Ty::Str => rule.descriptor(),
+            Ty::Slice { .. } | Ty::Str => known(rule.numbers.slice()),
             Ty::Param { .. } | Ty::Assoc { .. } => return None,
-            _ => rule.word().marked(true),
+            _ => known(rule.numbers.pointer()),
         },
         // `fn.pointer.extern`: an `Option` of either is a nullable pointer
-        Ty::Ptr { .. } | Ty::ExternFn { .. } => rule.word().marked(true),
-        Ty::FnPtr { .. } => rule.word(),
+        Ty::Ptr { .. } | Ty::ExternFn { .. } => known(rule.numbers.pointer()),
+        Ty::FnPtr { .. } => known(rule.numbers.word()),
         Ty::Slice { elem } => {
-            let descriptor = rule.descriptor();
+            let descriptor = known(rule.numbers.slice());
             // Descriptor placement never inspects the borrowed storage.
             // In proofs a slice inherits its element's range condition
             // even when substituted for a trait's abstract Self.
@@ -661,7 +557,7 @@ fn compute<'d, D: Declarations<'d>>(w: &mut Walk<'_, D>, depth: u32, t: Ty) -> O
                 descriptor
             }
         }
-        Ty::Str => rule.descriptor(),
+        Ty::Str => known(rule.numbers.slice()),
         Ty::Never | Ty::Logical { .. } => Layout::ZERO,
         Ty::Const { .. } => return None,
         Ty::Array { elem, len } => {

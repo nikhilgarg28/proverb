@@ -106,6 +106,7 @@ said! {
     }
     sets {
         perms,
+        linear_tokens,
         drop_fns,
         accessors,
         element_projections,

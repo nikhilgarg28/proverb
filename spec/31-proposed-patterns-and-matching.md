@@ -99,6 +99,16 @@ linear parts must still be consumed as required by `types.class.discard`.
 The same rule applies to a type parameter marked `?Discard`
 (`types.param.discard`). Matching by `&` or `&mut` may ignore linear parts.
 
+When a pattern fails, an owned enum local or field may end implicitly
+if the enum itself is not marked `!Discard` and no remaining variant holds a
+value that must be used. Drop the active variant as usual.
+This applies to a fallback arm, `if let`, `let … else` and `while let`.
+Exclude an outer variant only when the failed test rules it out. A
+refutable subpattern, a guard or a later link that could have failed
+leaves it possible. At a merge include the possibilities from each path.
+An assignment on a failing path ends the old value under this same rule.
+The replacement has its own obligations.
+
 ```
 let (a, _) = p; eat(a); eat(p.1);     // both linear parts are consumed
 let (_, n) = make();                  // reject if the first part is linear

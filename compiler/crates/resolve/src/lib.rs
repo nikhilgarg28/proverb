@@ -34,7 +34,7 @@ mod specs;
 
 pub use package::{
     File, FileId, Item, ItemId, ItemKind, Module, ModuleId, PackageId, PackageSource, Vis, World,
-    erase_attr, instruction_attr, lang_attr, open_declaration,
+    erase_attr, generic_for_rust, instruction_attr, lang_attr, made_for_rust, open_declaration,
 };
 /// Later stages share it.
 pub use proverb_work::map_items as in_parallel;
@@ -63,6 +63,9 @@ pub struct FileNames {
     /// Top-level `derive impl` blocks. Only these can make a trait
     /// universal. Keep node indices so a reader still records each use.
     pub derive_impls: Vec<u32>,
+    /// The constants and statics inside blocks, in source order: what a body
+    /// says of them is part of the file's signatures, as for functions.
+    pub local_constants: Vec<u32>,
     pub owned_assumptions: Vec<AssumptionSite>,
     /// Trusted C declarations that still need a supported runtime binding.
     pub trusted_c_imports: Vec<u32>,

@@ -1240,7 +1240,7 @@ types.class.copy.param	outside the fragment
 types.class.default	partly	Reference.Shared.World.copies	An ordinary record is moved by value unless it explicitly derives Copy.
 types.class.derive	partly	Reference.Shared.JsonInput.convert	Reads the compiler's derive(Copy) syntax. Other derives are outside the fragment.
 types.class.derive.compiler	partly	Reference.Shared.typesClassCopy	Checks Copy field requirements and rejects an own Drop. Other class checks are deferred.
-types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Linear declarations are deferred.
+types.class.discard	partly	Reference.Shared.clean	The admitted records may be let go, emitting cleanup for records with Drop. Explicitly linear enums and tuple components must be consumed on every path in the supported fragment.
 types.class.discard.fields	outside the fragment
 types.class.discard.param	outside the fragment
 types.class.literal	outside the fragment
@@ -1342,7 +1342,7 @@ values.local	partly	Reference.Shared.valuesLocal	Owned local declarations, initi
 values.local.scope	partly	Reference.Shared.resolve	Initializers resolve before the new binder. Shadowed locals keep distinct binding identities.
 values.match.assign	outside the fragment
 values.match.modes	outside the fragment
-values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded enum variants and one-arm irrefutable struct and tuple matches. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
+values.match.move	partly	Reference.Shared.valuesMatchMove	Unguarded owned enum variants and one-arm irrefutable struct and tuple matches. Borrowed scrutinees are a named gap. Temporary scrutinees live through the selected arm. Nested patterns and guards are gaps.
 values.match.place	outside the fragment
 values.modes	partly	Reference.Shared.initial	Models value and mutable-borrow access in the initial state. Other modes and positions are deferred.
 values.modes.bare	partly	Reference.Shared.valuesModesBare	Copy and move of bare locals. Moved-local rejection is tracked in issues/moved-local-use-rule.md.
@@ -1358,7 +1358,7 @@ values.open.borrowed	partly	Reference.Shared.valuesOpenBorrowed	Checks that muta
 values.open.close	partly	Reference.Shared.valuesOpenClose	Whole use requires every field initialized. Packing restored shapes is a separate case.
 values.open.dependent	outside the fragment
 values.open.enum	outside the fragment
-values.open.join	partly	Reference.Shared.valuesOpenJoin	Whole and moved arrivals, identical partial shapes at branch joins, and differing shapes of unborrowed plain locals.
+values.open.join	partly	Reference.Shared.valuesOpenJoin	Ordinary joins and loop exits align owned Drop fields recursively and retain siblings. Back edges still have to satisfy the head.
 values.open.move	partly	Reference.Shared.valuesOpenMove	Moves of an owned record field preserve the remaining fields.
 values.open.owned	partly	Reference.Shared.valuesOpenOwned	Owned field moves forbidden for records with Drop. Accessor cases are deferred.
 values.open.sound	applies, not modelled		The fragment can emit unpack. No shared-state invariant yet proves that open places cannot be observed.

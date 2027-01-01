@@ -1227,8 +1227,9 @@ impl Fx<'_, '_> {
                     tag_values: vec![],
                 }
             }
-            // The pointee varies, but a pointer always occupies a word.
-            Ty::Ptr { .. } | Ty::Static { .. } => {
+            // The pointee or the signature varies, but a pointer always occupies
+            // a word.
+            Ty::Ptr { .. } | Ty::Static { .. } | Ty::FnPtr { .. } => {
                 let id = self.type_id(byte_ptr());
                 Layout {
                     size: Operand::SizeOf(id),

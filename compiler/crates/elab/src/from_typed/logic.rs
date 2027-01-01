@@ -3612,11 +3612,14 @@ impl Types<'_> {
                     }
                 };
                 let formal = ty.subst(&sub);
+                // A type parameter's own field is read as its argument. Another
+                // type may have the same model as the argument, as `Ref<k, T>`
+                // has that of `T`, and is read by its own.
                 let bound =
                     matches!(&formal, T::Var { x } if replacements.iter().any(|r| r.0 == *x));
                 let written = (declared.as_ref())
-                    .filter(|_| !bound)
-                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)));
+                    .and_then(|(of, types)| Some((*of, *types.get(i)?.get(j)?)))
+                    .filter(|(_, u)| !(bound && matches!(u, c::Ty::Param { .. })));
                 let inner = match written {
                     Some((of, u)) => match self.own_part(node, u, of) {
                         Some(OwnPart::Reader(f)) => {
@@ -7880,8 +7883,8 @@ impl Types<'_> {
 
     /// The model, of the type `model`, of a snapshot of a field's Core type
     /// `u` that is the innermost bound variable (`Self::model_of`), where it
-    /// is known: a struct or enum with a type parameter's value inside takes
-    /// a conversion that is not written yet.
+    /// is known: an array or a slice with a type parameter's value inside
+    /// takes a conversion that is not written yet.
     fn core_model_of(
         &self,
         node: t::NodeId,
@@ -7955,6 +7958,12 @@ impl Types<'_> {
                 self.aggregate_model(node, &shape, model, at, (&[], &[]), fields.as_ref())
                     .ok()
             }
+            // read from its snapshot, a type parameter's value inside it
+            // too (`Kernel::find_model_fn`)
+            c::Ty::Named { .. } => Some(c::TmTree::Model {
+                t: Arc::new(at),
+                r: Arc::new(model.clone()),
+            }),
             _ => None,
         }
     }

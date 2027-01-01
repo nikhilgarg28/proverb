@@ -6592,6 +6592,24 @@ pub(super) fn constructors_differ(
     if !is_const(st, goal, "False") {
         return None;
     }
+    // Apply the shared negative tag proof to this case equation.
+    for &(h, b) in known {
+        let Some([ty, x, y]) = eq_parts(st, b) else {
+            continue;
+        };
+        let Some((s, v, _)) = variant(st, y) else {
+            continue;
+        };
+        let Some(tags) = variants(k, st, s) else {
+            continue;
+        };
+        let motive = excluded_tag(st, s, &tags, v);
+        let prop = instantiate(st, motive, h);
+        let prop = instantiate(st, prop, x);
+        if let Some(&(proof, _)) = known.iter().find(|(_, p)| *p == prop) {
+            return Some(Along::new(ty, x, y, h).forward(st, motive, proof));
+        }
+    }
     if let Some(p) = variants_differ(k, st, known) {
         return Some(p);
     }
@@ -6610,6 +6628,48 @@ pub(super) fn constructors_differ(
     None
 }
 
+/// On an unmoved enum a case equation proves the absence of each
+/// other tag. The proposition is independent of the payload names, so
+/// paths with different actual tags can pass the same fact to a join.
+pub(super) fn exclusions(k: &c::kernel::Kernel<'_>, st: &mut Store, h: Tm, b: Tm) -> Vec<(Tm, Tm)> {
+    let Some([ty, x, y]) = eq_parts(st, b) else {
+        return vec![];
+    };
+    let Some((s, actual, _)) = variant(st, y) else {
+        return vec![];
+    };
+    let Some(tags) = variants(k, st, s) else {
+        return vec![];
+    };
+    let mut facts = vec![];
+    for (excluded, _) in &tags {
+        if *excluded == actual {
+            continue;
+        }
+        let motive = excluded_tag(st, s, &tags, *excluded);
+        let intro = konst(st, "True.intro");
+        let proof = Along::new(ty, x, y, h).transport(st, motive, intro);
+        let prop = instantiate(st, motive, h);
+        facts.push((instantiate(st, prop, x), proof));
+    }
+    facts
+}
+
+fn excluded_tag(st: &mut Store, s: c::Shape, tags: &[(Sym, Vec<Tm>)], excluded: Sym) -> Tm {
+    let arms: Vec<_> = tags
+        .iter()
+        .map(|(v, fields)| {
+            let body = konst(st, if *v == excluded { "False" } else { "True" });
+            lams(st, fields, body)
+        })
+        .collect();
+    let snap = mk::shape_ty(st, s);
+    let prop = mk::sort(st, 0);
+    let family = mk::lam(st, snap, prop);
+    let value = mk::bound(st, 1);
+    mk::cases(st, s, value, family, 1, &arms)
+}
+
 /// `False` from an equation of two written variants of one enum snapshot
 /// that differ at some variant, `V(..)` against `W(..)` or, through equal
 /// variants, inside a payload (`Item(Ready(..)) = Item(Later(..))`): the
@@ -6622,18 +6682,61 @@ fn variants_differ(k: &c::kernel::Kernel<'_>, st: &mut Store, known: &Facts) -> 
         let Some([ty, x, y]) = eq_parts(st, b) else {
             continue;
         };
-        let value = mk::bound(st, 1);
-        let Some(decide) = variant_decider(k, st, x, y, value) else {
+        if let Some(p) = refute_variants(k, st, Along::new(ty, x, y, h)) {
+            return Some(p);
+        }
+    }
+    // The test and the move bind the same payload under different names.
+    // Transport the tested field's tag along the payload equation before
+    // comparing it with the tag found when taking the field by value.
+    let mut tags = vec![];
+    for &(h, fact) in known {
+        if let Some([ty, field, value]) = eq_parts(st, fact)
+            && matches!(st.tm_view(field), View::Field { .. })
+            && let Some((_, tag, _)) = variant(st, value)
+        {
+            tags.push((field, tag, value, ty, h, fact));
+        }
+    }
+    if tags.len() < 2 {
+        return None;
+    }
+    for &(h, fact) in known {
+        let Some([_, x, y]) = eq_parts(st, fact) else {
             continue;
         };
-        let at = bool_eq(st, decide, true);
-        let refl = decided_as(st, true);
-        let is_left = Along::new(ty, x, y, h).forward(st, at, refl);
-        let decided = variant_decider(k, st, x, y, y)?;
-        let not_left = decided_as(st, false);
-        return Some(tm!(st, ["Bool.eq_false.ne" decided not_left is_left]));
+        for e in payload_equations(k, st, x, y, h) {
+            for &(field, tag, value, ty, proof, prop) in &tags {
+                let Some(other) = rewrite_term(st, field, e.t, e.v) else {
+                    continue;
+                };
+                let Some(&(_, _, right, _, rhs, _)) = tags
+                    .iter()
+                    .find(|&&(f, v, _, t, _, _)| other == f && v != tag && t == ty)
+                else {
+                    continue;
+                };
+                let body = abstract_term(st, prop, e.t, 1)?;
+                let at_other = e.forward(st, body, proof);
+                let equality = tm!(st, ["Eq" @[1] ty {1} right]);
+                let different = Along::new(ty, other, value, at_other).forward(st, equality, rhs);
+                return refute_variants(k, st, Along::new(ty, value, right, different));
+            }
+        }
     }
     None
+}
+
+fn refute_variants(k: &c::kernel::Kernel<'_>, st: &mut Store, eq: Along) -> Option<Tm> {
+    let Along { t: x, v: y, .. } = eq;
+    let value = mk::bound(st, 1);
+    let decide = variant_decider(k, st, x, y, value)?;
+    let at = bool_eq(st, decide, true);
+    let refl = decided_as(st, true);
+    let is_left = eq.forward(st, at, refl);
+    let decided = variant_decider(k, st, x, y, y)?;
+    let not_left = decided_as(st, false);
+    Some(tm!(st, ["Bool.eq_false.ne" decided not_left is_left]))
 }
 
 /// For written variants `x` and `y` that differ at a variant, the `Bool`

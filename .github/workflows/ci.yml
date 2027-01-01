@@ -324,6 +324,7 @@ jobs:
           if [ -f lean/shared-agreement.py ]; then
             cargo build --manifest-path compiler/Cargo.toml --locked -p proverb-driver -p xtask
             python3 lean/shared-agreement.py --seed 1004 --cases 2000 --certificates 10
+            python3 lean/owned-runs.py --ci
             for suite in eighth construction places; do
               python3 lean/shared-verdict.py --fixtures --only "/$suite/" --expect "lean/Reference/finish/$suite/verdicts.tsv"
             done

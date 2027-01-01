@@ -1,0 +1,12 @@
+{
+  "question": "Does an untouched sibling still equal its initial value?",
+  "spec": [
+    "core.check.join"
+  ],
+  "rfc": "0240",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct G { n: u32 }\nimpl Drop for G {\n    type Needs = ();\n    type NeedsMut = ();\n    type Gives = ();\n    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {}\n}\nfn take(_x: G) {}\nstruct S { a: G, n: u32 }\nfn f(c: bool) {\n    let mut v = S { a: G { n: 1u32 }, n: 3u32 };\n    if c { take(v.a); }\n    let n = v.n;\n    prove!(n === 3u32);\n}\n"
+  }
+}

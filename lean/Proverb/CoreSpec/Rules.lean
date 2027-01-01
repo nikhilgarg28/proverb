@@ -577,6 +577,12 @@ inductive AgreeBut (L : List (String × LT)) :
         (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
       AgreeBut L ps T (.whole t) (.whole u)
 
+  | opened {ps T} {fs gs : List (String × CTy Tm LT × Content Tm LT)} {ob} : fs.length = gs.length →
+      (∀ e ∈ fs.zip gs, e.1.1 = e.2.1 ∧ e.1.2.1 = e.2.2.1 ∧
+        ([] ∈ below e.1.1 ps → Content.wholePair e.1.2.2 e.2.2.2 = true)) →
+      (∀ e ∈ fs.zip gs, AgreeBut L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2) →
+      AgreeBut L ps T (.opened fs ob) (.opened gs ob)
+
 /-- Each listed local has the type and access it has in `base`, and every
 part of it that is not listed holds what it holds there. -/
 def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=
@@ -591,6 +597,57 @@ def unlisted (listed : List (Listed Tm)) (unavailable : List String) (S : State 
   (S.locals.filter fun e => e.1 ∉ listed.map (·.place)).map fun e =>
     if e.1 ∈ unavailable then (e.1, { e.2 with content := .moved }) else e
 
+/-- The declared field type at the values currently in the open record.
+An absent sibling must never resolve to an unrelated ambient variable. -/
+def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
+    Option (CTy Tm LT) := do
+  let mut terms := []
+  for (x, _, c) in fs do
+    match c with
+    | .whole t => terms := (x, t) :: terms
+    | _ =>
+      let x := fieldName x
+      if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
+  return K.substTy (.fields terms.reverse) U
+
+/-- A type kept literally may not name a variable introduced on the way
+to the jump, even if it was marked Closed. -/
+def jumpNames (S : State Tm LT) : List String :=
+  S.openParams ++ S.opened.map Prod.fst ++ S.logic.map Prod.fst
+
+mutual
+/-- Each jump justifies the types used by the continuation. Only a
+logical value may be forgotten when the shapes differ. -/
+inductive JoinContent (S base : State Tm LT) :
+    CTy Tm LT → Content Tm LT → Content Tm LT → Prop
+  | whole {T t u} : JoinContent S base T (.whole t) (.whole u)
+  | opened {T fs gs ob ds} :
+      D.fieldsOf T = some ds → JoinFields S base fs gs ds fs gs →
+      JoinContent S base T (.opened fs ob) (.opened gs ob)
+
+/-- Walk the declaration and both records in lockstep. A declared
+type is instantiated once at the incoming siblings and once at the
+fresh leaves bound by Enters. A common stale type must be in scope. -/
+inductive JoinFields (S base : State Tm LT) :
+    List (String × CTy Tm LT × Content Tm LT) → List (String × CTy Tm LT × Content Tm LT) →
+    List (String × CTy Tm LT) → List (String × CTy Tm LT × Content Tm LT) →
+    List (String × CTy Tm LT × Content Tm LT) → Prop
+  | nil {fs gs} : JoinFields S base fs gs [] [] []
+  | moved {fs gs f U A B ds xs ys} :
+      (initFieldType K gs U = some B ∨ (initFieldType K gs U = none ∧
+        (B = U ∨ (A = B ∧ ∀ x ∈ jumpNames S, x ∉ jumpNames base → ¬ tyMentions K A x)))) →
+      JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,A,.moved)::xs) ((f,B,.moved)::ys)
+  | forget {fs gs f U P F t ds xs ys} :
+      JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,.logical P F,.whole t)::xs) ((f,U,.moved)::ys)
+  | keep {fs gs f U A B c d ds xs ys} :
+      ((initFieldType K fs U = some A ∧ initFieldType K gs U = some B) ∨
+        (A = B ∧ ∀ x ∈ jumpNames S, x ∉ jumpNames base → ¬ tyMentions K A x)) →
+      JoinContent S base B c d → JoinFields S base fs gs ds xs ys →
+      JoinFields S base fs gs ((f,U)::ds) ((f,A,c)::xs) ((f,B,d)::ys)
+end
+
 /-- Leaving to a join point: the listed places are whole, each shaped
 local has its shape, the arguments check, and every other place and every
 hold are as at the join statement (`core.check.join`,
@@ -601,7 +658,7 @@ def Arrives (S : State Tm LT) (sig : JoinSig Tm LT) (args : List (LArg Tm LT)) :
     unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) S =
       unlisted sig.listed (sig.unavailable ++ sig.shaped.map Prod.fst) sig.base ∧
     (∀ x ∈ sig.moved, ∃ l, S.lookup x = some l ∧ l.content = .moved) ∧
-    (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ l.content.sameShape e.2 = true) ∧
+    (∀ e ∈ sig.shaped, ∃ l, S.lookup e.1 = some l ∧ JoinContent K D S sig.base l.ty l.content e.2) ∧
     S.holds = sig.base.holds ∧
     -- a pointer named at the join point is still named, so its variable did not end on the way
     ∀ e ∈ sig.base.ptrs, e ∈ S.ptrs
@@ -613,8 +670,9 @@ def Mergeable (S : State Tm LT) (x : String) : Prop :=
 
 /-- `entered` is the state at the start of a join point's body or after a
 loop: each listed place written with a fresh variable, the unavailable locals
-moved-out, each shaped local in its shape with its whole components at
-fresh variables, and `L` what was known at the statement with the
+moved-out, each shaped local with the types justified by Arrives and its whole components at
+fresh variables (including with respect to every earlier shape still in
+scope), and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
@@ -1276,19 +1334,6 @@ def labelSigs (S : State Tm LT) (mv : String → List String)
   ls.map fun l => (l.1.name, { listed := l.1.listed, params := l.1.params, base := S
                                unavailable := l.1.gone, moved := mv l.1.name })
 
-/-- The declared field type at the values currently in the open record.
-An absent sibling must never resolve to an unrelated ambient variable. -/
-def initFieldType (fs : List (String × CTy Tm LT × Content Tm LT)) (U : CTy Tm LT) :
-    Option (CTy Tm LT) := do
-  let mut terms := []
-  for (x, _, c) in fs do
-    match c with
-    | .whole t => terms := (x, t) :: terms
-    | _ =>
-      let x := fieldName x
-      if U.mentions x (K.occursTm x) (K.occurs x) then return ← none
-  return K.substTy (.fields terms.reverse) U
-
 /-- The judgement `D; J; G; L |- s : R` (chapter 13, "Checking
 statements"); `R` is the current function's signature. -/
 inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
@@ -1475,14 +1520,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       J.lookup j = some js → Arrives K D S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
-  head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
+  head's parameters. Breaks agree on the exit shape as at a join. -/
+  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sh Sb Sa} :
       Arrives K D S { listed, params, base := S, unavailable := U } inits →
       Enters K D S listed params U [] [] Sb →
-      Enters K D S exitListed exitParams Ue Me [] Sa →
+      Enters K D S exitListed exitParams Ue Me Sh Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue, moved := Me }) :: J) Sb body →
+                           unavailable := Ue, moved := Me, shaped := Sh }) :: J) Sb body →
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :

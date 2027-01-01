@@ -170,6 +170,8 @@ enum Reason<'r> {
     Plain,
     Returns,
     Annotated,
+    /// the type of a constant or a static
+    Declared,
     Param(&'r str),
     Field(&'r str),
     FirstBranch,
@@ -185,6 +187,7 @@ impl Reason<'_> {
             Reason::Plain => format!("`{want}` is expected because of this"),
             Reason::Returns => format!("the function returns `{want}`"),
             Reason::Annotated => format!("annotated as `{want}`"),
+            Reason::Declared => format!("declared as `{want}`"),
             // a function pointer's parameters have no names
             Reason::Param("") => format!("the parameter is `{want}`"),
             Reason::Param(name) => format!("the parameter `{name}` is `{want}`"),
@@ -375,6 +378,11 @@ pub(crate) fn each_last<'a>(e: Node<'a>, found: &mut impl FnMut(Node<'a>)) {
                 }
             }
         }
+        // the entries of `&x # (p)` and `*x # (p)` belong to the exit
+        K::RefExpr | K::DerefExpr => match first_expr(e) {
+            Some(v) if is_entries_after_value(v) && e.child(K::DotStar).is_none() => found(v),
+            _ => found(e),
+        },
         _ => found(e),
     }
 }
@@ -1399,7 +1407,11 @@ pub(crate) fn check_fn(cx: &Cx<'_>, id: FnId) -> FnResult {
     let why = f.ret_span.map(|span| Why {
         file: f.file,
         span,
-        reason: Reason::Returns,
+        reason: if decl.kind() == K::ConstItem {
+            Reason::Declared
+        } else {
+            Reason::Returns
+        },
     });
     if logic {
         fcx.definition_calls = Some(fcx.calls.len());
@@ -1851,13 +1863,17 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
     };
     let item = cx.reader.item(id);
     let decl = cx.reader.node(item.file, item.node);
-    let scope = item_scope(item, ty);
+    let scope = FnSig {
+        self_ty: self_of_local(cx, item, decl),
+        ..item_scope(item, ty)
+    };
     let mut fcx = Fcx::new(cx, &scope);
     // a constant that is a function was checked as its body
     if (item.kind == ItemKind::Static || cx.sigs.fn_of_item.get(&id).is_none())
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty, why: None }));
+        let why = declared_type(item.file, decl);
+        fcx.check(init, Some(&Exp { ty, why }));
     }
     if item.kind == ItemKind::Static && crate::not_discard(cx.sigs, ty) == Some(true) {
         fcx.report(Diagnostic::new(
@@ -1871,6 +1887,30 @@ pub(crate) fn check_initializer(cx: &Cx<'_>, id: ItemId) -> Vec<(FileId, Diagnos
         fcx.literal_type(ty, item.kind.noun(), item.name_span);
     }
     fcx.finish().diags
+}
+
+/// What `Self` stands for in a constant or a static that a function of an
+/// implementation declares (`const.local`), if it is written there.
+fn self_of_local(cx: &Cx<'_>, item: &proverb_resolve::Item, decl: Node<'_>) -> Option<Ty> {
+    if !item.local || !decl.subtree().any(|n| n.kind() == K::SelfUpper) {
+        return None;
+    }
+    let at = (item.file, crate::associated::around(decl)?.index());
+    let mut impls = cx.sigs.impls.unrecorded().iter();
+    let i = impls.position(|imp| !imp.gone() && (imp.file, imp.node) == at)?;
+    Some(cx.sigs.impls[i].self_ty)
+}
+
+/// Where the constant or static `decl` says its type.
+fn declared_type(file: FileId, decl: Node<'_>) -> Option<Why<'static>> {
+    let ty = decl
+        .children()
+        .find(|c| crate::items::is_type_node(c.kind()))?;
+    Some(Why {
+        file,
+        span: ty.span(),
+        reason: Reason::Declared,
+    })
 }
 
 /// The initializer of constant `k` of the implementation `id`, checked in
@@ -1891,7 +1931,8 @@ pub(crate) fn check_associated_constant(
     if imp.consts[k].function.is_none()
         && let Some(init) = crate::constants::initializer(decl)
     {
-        fcx.check(init, Some(&Exp { ty: *ty, why: None }));
+        let why = declared_type(imp.file, decl);
+        fcx.check(init, Some(&Exp { ty: *ty, why }));
     }
     fcx.literal_type(*ty, "constant", span);
     fcx.finish().diags
@@ -2462,11 +2503,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
                     self.resolved_type(t)
                 })
                 .collect();
-            let method = self.cx.sigs.traits.get(&bound.interface);
-            let method = method.and_then(|tr| match tr.methods.as_slice() {
-                [id] => Some(&self.cx.sigs.fns[id.0 as usize]),
-                _ => None,
-            });
+            let method = crate::closure_interface(self.cx.sigs, bound.interface);
+            let method = method.map(|i| &self.cx.sigs.fns[i.method.0 as usize]);
             if let Some(method) = method
                 && let Some(d) = self.closure_count(
                     c,
@@ -2490,6 +2528,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
             {
                 let mut sub = vec![self.unknown()];
                 sub.extend(&inputs);
+                sub.extend(self.closure_generics(c, method));
+                if c.child(K::Generics).is_some() {
+                    self.closure_needs(c);
+                }
                 for (pat, p) in params
                     .children()
                     .filter(|n| n.kind() == K::ClosureParam)
@@ -2532,6 +2574,22 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 let def = self.cx.reader.def(self.file, name.index());
                 matches!(def, Some(Def::Local(l)) if self.locals.contains_key(&l.decl))
             });
+            let star = entry.child(K::Star);
+            if let Some(star) = star
+                && !entry
+                    .captured_name()
+                    .is_some_and(|name| self.holds_borrow(name))
+            {
+                self.report(
+                    Diagnostic::new(
+                        codes::GENERIC_REQUIREMENT,
+                        "`*` in a closure's list follows a name that is a borrow",
+                        star.span(),
+                        "this is no borrow",
+                    )
+                    .help("list it without the `*`"),
+                );
+            }
             if local {
                 continue;
             }
@@ -2544,6 +2602,15 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 self.exprs.push((written.index(), ty));
             }
         }
+    }
+
+    /// Whether the local that `name` names is bound by `&` or `&mut`.
+    fn holds_borrow(&self, name: Node<'r>) -> bool {
+        let def = self.cx.reader.def(self.file, name.index());
+        matches!(def, Some(Def::Local(l))
+        if self.locals.get(&l.decl).is_some_and(|l| {
+            l.mode != Mode::Val && l.origin != Origin::ContractPermission
+        }))
     }
 
     /// Whether `ty`, written at `written`, is `Fungible`; reported if not.
@@ -2572,6 +2639,33 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.report(crate::not_fungible(&shown, written.span()).help(help));
         }
         known
+    }
+
+    /// What stands for the parameters of `method` itself in the body of a
+    /// closure that implements it, with the closure's names for them
+    /// (`fn.closure.generics`). Each is a value that nothing else names. The
+    /// driver reports names that fit no parameter.
+    fn closure_generics(&mut self, closure: Node<'r>, method: &FnSig) -> Vec<Ty> {
+        let own = &method.generics[method.inherited_generics..];
+        let named: Vec<_> = (closure.child(K::Generics).into_iter())
+            .flat_map(|l| l.children())
+            .filter_map(|p| p.child(K::Ident))
+            .collect();
+        let mut each = Vec::new();
+        for (i, parameter) in own.iter().enumerate() {
+            let key = named
+                .get(i)
+                .map_or(closure.index() + i as u32, |n| n.index());
+            let ty = match parameter.opaque_index {
+                Some(item) => self.mk(Kind::ScopedIndex(key, item)),
+                None => self.unknown(),
+            };
+            if parameter.opaque_index.is_some() && named.get(i).is_some() {
+                self.named_scope_keys.insert(key, ty);
+            }
+            each.push(ty);
+        }
+        each
     }
 
     /// The entries of a run-time closure's `needs` (`fn.closure.needs`), each
@@ -8174,7 +8268,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         (function.params.iter().zip(arguments))
             .filter(|(param, _)| about.contains(&param.decl))
             .find_map(|(_, mut argument)| {
-                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr) {
+                while matches!(argument.kind(), K::RefExpr | K::ParenExpr | K::FieldExpr)
+                    || self.same_place(argument)
+                {
                     argument = first_expr(argument)?;
                 }
                 let name = last_segment(argument)?;
@@ -8436,6 +8532,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         path.clear();
                     }
                 }
+                K::DerefExpr if self.same_place(e) => {}
                 K::IndexExpr | K::DerefExpr => path.clear(),
                 K::MethodCall if self.is_element(e) => path.clear(),
                 K::ParenExpr | K::WithPerms | K::ByExpr => {}
@@ -8728,7 +8825,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// step before its receiver `e` (`ops.deref.dot`).
     fn require_mutable_through(&mut self, own: Option<Node<'r>>, e: Node<'r>, doing: &str) {
         let mut place = e;
-        while matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+        while (matches!(place.kind(), K::ParenExpr | K::WithPerms | K::ByExpr)
+            || self.same_place(place))
             && let Some(inner) = first_expr(place)
         {
             place = inner;
@@ -8932,7 +9030,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             let logical = exp.is_some_and(|e| {
                 matches!(self.kind(self.shallow(e.ty)), Kind::Proof | Kind::Arrow(..))
             });
-            if !logical {
+            // its entries may mention the names of the method's parameters,
+            // which `closure_generics` gives their meaning
+            if !logical && n.child(K::Generics).is_none() {
                 self.closure_needs(n);
             }
         }
@@ -10516,10 +10616,24 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// the type's arguments here.
     fn associated_constant(&mut self, path: Node<'r>, last: Node<'r>) -> Ty {
         let sigs = self.cx.sigs;
-        let Some((imp, k)) =
-            crate::items::path_const(&self.cx.reader, sigs, self.file, path, self.f.owner)
-        else {
-            return self.size_value(path, last);
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, sigs);
+        let named = cx.member(self.file, path);
+        let Some((imp, k)) = named.and_then(|c| crate::items::declared_const(sigs, &c)) else {
+            let size = self.size_value(path, last);
+            if self.kind(size) != Kind::Unknown {
+                return size;
+            }
+            let of = crate::associated::qualifier(&self.cx.reader, self.file, path);
+            let Some(of) = of.filter(|of| !sigs.has_function(*of, last.text(self.text))) else {
+                return self.unknown();
+            };
+            self.report(crate::constants::no_constant(
+                &self.cx.reader,
+                of,
+                self.file,
+                path,
+            ));
+            return self.error_ty();
         };
         let owner = &sigs.impls[imp.0 as usize];
         let constant = &owner.consts[k];
@@ -10654,8 +10768,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
 
     /// The const argument written at `n` (`types.arg.const`).
     fn const_argument(&mut self, n: Node<'r>) -> Ty {
-        let target = self.cx.sigs.target;
-        match crate::count::read(&self.cx.reader, target, &self.f.generics, self.file, n) {
+        let cx = crate::constants::ConstCx::of_body(&self.cx.reader, self.cx.sigs);
+        match crate::count::read(cx, &self.f.generics, self.file, n) {
             Ok(count) => self.mk(count.kind()),
             Err(NoCount::Wrong(d)) => {
                 self.report(*d);
@@ -10778,6 +10892,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         .index_argument_with_binding(name, expected, binding)
                 };
             } else if f.generics[offset + i].counts {
+                for ty in crate::constants::measured(&self.cx.reader, self.file, given) {
+                    self.lower(ty);
+                }
                 arguments[offset + i] = self.const_argument(given);
             } else if f.generics[offset + i].kind == GenericKind::Type {
                 arguments[offset + i] = if is_type_node(given.kind()) {
@@ -12625,7 +12742,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
             self.undetermined(n, f, &targs);
         }
         self.record_input_indices(n, f, &targs);
-        if self.cx.locals || self.logic || !f.generics.is_empty() || self.f.ret_mode != Mode::Val {
+        // `*f(..)` is the place that an `f` which returns by a borrow returns
+        let borrows = self.f.ret_mode != Mode::Val || f.ret_mode != Mode::Val;
+        if self.cx.locals || self.logic || !f.generics.is_empty() || borrows {
             self.calls.push((n.index(), fid, targs.clone()));
         } else if self
             .contract_call
@@ -13523,6 +13642,19 @@ impl<'c, 'r> Fcx<'c, 'r> {
         } else {
             Some(a)
         };
+        // what a call returns by is known once it is checked, and a name
+        // that is a borrow is one already (`refs.reborrow`)
+        let reborrowed = written == Mode::Val && mode != Mode::Val;
+        let early = match inner {
+            Some(e) if reborrowed => Some(self.check_place(e, exp, mode == Mode::Mut)),
+            _ => None,
+        };
+        let held = inner.filter(|_| reborrowed).and_then(|e| self.borrowed(e));
+        let written = match held {
+            Some(held) if held == mode || mode == Mode::Shr => mode,
+            Some(held) => held,
+            None => written,
+        };
         if written != mode {
             self.wrong_mode(a, inner, fname, pname, mode, written, file, span);
         }
@@ -13553,7 +13685,10 @@ impl<'c, 'r> Fcx<'c, 'r> {
         if let Some(ty) = in_memory {
             return self.asm_written_place(e, ty, fname);
         }
-        let t = self.check_place(e, exp, written == Mode::Mut);
+        let t = match early {
+            Some(t) => t,
+            None => self.check_place(e, exp, written == Mode::Mut),
+        };
         if is_ref && !self.is_place(e) {
             self.report(
                 Diagnostic::new(
@@ -13619,7 +13754,8 @@ impl<'c, 'r> Fcx<'c, 'r> {
             (Mode::Shr, Mode::Val) => d.fix("borrow it", Span::at(start), "&"),
             (Mode::Mut, Mode::Val) => d.fix("borrow it exclusively", Span::at(start), "&mut "),
             (Mode::Shr, Mode::Mut) => d.fix("borrow it shared", Span::new(start, inner_start), "&"),
-            (Mode::Mut, Mode::Shr) => d.fix(
+            // a name held by `&` cannot be lent by `&mut` either
+            (Mode::Mut, Mode::Shr) if arg.kind() == K::RefExpr => d.fix(
                 "borrow it exclusively",
                 Span::new(start, inner_start),
                 "&mut ",
@@ -16559,11 +16695,9 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let def = self.cx.reader.def(self.file, last.index());
         let adt_id = match def {
             Some(Def::Item(id)) => self.cx.sigs.adts.get(&id).map(|_| id),
-            Some(Def::SelfType) => self.f.owner.and_then(|o| {
-                match self.tys.kind(self.cx.sigs.impls[o.0 as usize].self_ty) {
-                    Kind::Adt(id, _) => Some(id),
-                    _ => None,
-                }
+            Some(Def::SelfType) => self.f.self_ty.and_then(|ty| match self.tys.kind(ty) {
+                Kind::Adt(id, _) => Some(id),
+                _ => None,
             }),
             _ => None,
         };
@@ -17760,7 +17894,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
     /// Whether a place is a local by itself, not a part of one.
     fn whole_local(&self, e: Node<'r>) -> bool {
         let mut inner = e;
-        while inner.kind() == K::ParenExpr
+        while (inner.kind() == K::ParenExpr || self.same_place(inner))
             && let Some(of) = first_expr(inner)
         {
             inner = of;
