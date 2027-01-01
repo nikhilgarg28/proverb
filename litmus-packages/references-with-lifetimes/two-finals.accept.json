@@ -9,8 +9,5 @@
   "files": {
     "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
     "app/main.prvb": "fn f() -> (n: u32) gives(@(n === 42)) {\n    let mut x = 1u32;\n    let mut y = 1u32;\n    let a = &mut x;\n    let b = &mut y;\n    *b = 2;\n    *a = 40;\n    x.wrapping_add(y)\n}\n\n// f() => 42\n"
-  },
-  "unparsed": {
-    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
   }
 }

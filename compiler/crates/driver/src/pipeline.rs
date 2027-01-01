@@ -184,6 +184,8 @@ pub struct Metadata {
     pub imports: Vec<(String, String)>,
     /// Linker arguments for the native libraries that the packages name.
     pub link_arguments: Vec<String>,
+    /// The library with the Rust crates, for a program in memory.
+    pub rust: Option<crate::rust_bridge::Library>,
     pub cache: Option<crate::cache::TargetCache>,
     pub frontend_key: Option<[u8; 32]>,
     /// What tells whether the target without its tests needs its own check.
@@ -362,7 +364,12 @@ fn package_interface(
         let library = world.beside_std(proverb_resolve::FileId(i as u32));
         Ok::<_, Failure>(match library {
             true => Concern::default(),
-            false => Concern::of(file),
+            false => {
+                let mut concern = Concern::of(file);
+                // Rust's types say that the text and the slices are valid
+                concern.lends = crate::rust_bridge::is_made(Path::new(&file.path));
+                concern
+            }
         })
     })?;
     let concerns: Vec<_> = concerns.values().collect();
@@ -1316,6 +1323,7 @@ pub fn load_in(
                 inputs: SourcePaths::from_iter([path.clone()]),
                 imports: vec![],
                 link_arguments: vec![],
+                rust: None,
                 cache: None,
                 frontend_key: None,
                 additions: None,
@@ -1339,9 +1347,17 @@ pub fn load_in(
     // the root package as it was selected, and how many files all have
     let mut added_from = None;
     let mut link_arguments = vec![];
+    let mut rust = None;
     let (resolved, inputs) = if let Some(package) = package {
         let graph = package.graph.reachable(package.root);
         link_arguments = crate::native::link_arguments(&graph.units)?;
+        if graph.units.iter().any(|unit| !unit.rust.is_empty())
+            && let Some(bridge) = &package.resolution.rust
+            && let Some(made) = bridge.made()?
+        {
+            link_arguments.extend(made.link_arguments.iter().cloned());
+            rust = made.library.clone();
+        }
         // The cache keys on the compiler, whose standard library `--std`
         // replaces, so a build with `--std` is not cached.
         if options.standard.is_none() && options.cache {
@@ -2017,6 +2033,7 @@ pub fn load_in(
             inputs,
             imports,
             link_arguments,
+            rust,
             cache,
             frontend_key,
             additions,

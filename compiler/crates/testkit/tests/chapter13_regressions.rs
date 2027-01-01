@@ -1525,7 +1525,7 @@ fn shared_deed_validity_uses_explicit_record_equality() {
 }
 
 #[test]
-fn erased_charter_relay_must_reborrow_a_linear_record() {
+fn erased_charter_relay_lends_a_linear_record() {
     let source = "use std::perm::{Asset, Charter, Share};
         #[derive(Phantom, !Discard)]
         struct Right<R: ?Discard + Charter> {
@@ -1539,8 +1539,11 @@ fn erased_charter_relay_must_reborrow_a_linear_record() {
             certify<R>(&right)
         }";
     expect_accepted(source);
+    // the name is the borrow by itself, and `*right` is the record
+    expect_accepted(&source.replace("certify<R>(&right)", "certify<R>(right)"));
+    expect_accepted(&source.replace("certify<R>(&right)", "certify<R>(&*right)"));
     expect_source_error(
-        &source.replace("certify<R>(&right)", "certify<R>(right)"),
+        &source.replace("certify<R>(&right)", "certify<R>(*right)"),
         "P0202",
     );
 }

@@ -874,17 +874,17 @@ fn project_ref<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Part<T> + Copy>(
     gives(@(<P as Part<T>>::shows(part, whole, out)))
 {
     let given: @(<P as Part<T>>::ok(part, whole)) = _;
-    let s = &whole.deref();
+    let s = &*whole.deref();
     let link: @(s === whole) = _;
     let here: @(<P as Part<T>>::ok(part, s)) =
         subst(sym(link), |z: ModelOf<T>| <P as Part<T>>::ok(part, z), given);
-    let x = &part.get(&s);
+    let x = &*part.get(s);
     let shown: @(<P as Part<T>>::shows(part, s, x)) = _;
     let known: @(<P as Part<T>>::shows(part, whole, x)) =
         subst(link, |z: ModelOf<T>| <P as Part<T>>::shows(part, z, x), shown);
-    let view = &x.lend();
+    let view = &*x.lend();
     let lent: @(view.value === x) = _;
-    using view as r {
+    using *view as r {
         let entered: @(r === view.value) = _;
         let same: @(x === r) = sym(trans(entered, lent));
         let found: @(<P as Part<T>>::shows(part, whole, r)) =
@@ -921,10 +921,10 @@ fn project_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + PartMut<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let x = &mut part.get_mut(&mut s);
-            using x.lend_mut() as r {
+        let s = &mut *whole.deref_mut();
+        if part.check(s) {
+            let x = &mut *part.get_mut(s);
+            using *x.lend_mut() as r {
                 return Ok(RefMut { pointer: r.pointer, captured: r.captured })
             }
         }
@@ -941,11 +941,11 @@ fn split_mut<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Split<T> + Copy>(
     needs(&Alive<k>)
 {
     {
-        let s = &mut whole.deref_mut();
-        if part.check(&s) {
-            let (x, y) = &mut part.split(&mut s);
-            using x.lend_mut() as a {
-                using y.lend_mut() as b {
+        let s = &mut *whole.deref_mut();
+        if part.check(s) {
+            let (x, y) = &mut part.split(s);
+            using *x.lend_mut() as a {
+                using *y.lend_mut() as b {
                     return Ok(
                         (
                             RefMut { pointer: a.pointer, captured: a.captured },

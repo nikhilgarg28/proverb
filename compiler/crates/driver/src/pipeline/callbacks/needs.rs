@@ -26,7 +26,7 @@ impl<'a> Need<'a> {
 }
 
 /// The mode that a type begins with, and the type after it.
-fn mode_of(written: Node<'_>) -> Option<(Mode, Node<'_>)> {
+pub(super) fn mode_of(written: Node<'_>) -> Option<(Mode, Node<'_>)> {
     if written.kind() != K::RefType {
         return Some((Mode::Val, written));
     }
@@ -61,6 +61,53 @@ pub(super) fn of<'a>(closure: Node<'a>, body: &Body) -> Option<Vec<Need<'a>>> {
         })
     });
     entries.collect()
+}
+
+/// What the checker knows each of the `count` parameters of its method by in
+/// the body of `closure` (`fn.closure.generics`).
+pub(super) fn keys(closure: Node<'_>, count: usize) -> Vec<u32> {
+    match closure.child(K::Generics) {
+        Some(list) => (list.children())
+            .filter_map(|p| p.child(K::Ident))
+            .map(|name| name.index())
+            .collect(),
+        None => (closure.index()..).take(count).collect(),
+    }
+}
+
+/// The entry of the `needs` of `method` itself that a closure's entry, `ty`
+/// in `mode`, repeats to name it (`fn.closure.needs.method`). The trait's
+/// arguments are `inputs`.
+pub(super) fn repeated(
+    view: &View<'_>,
+    method: &FnSig,
+    inputs: &[Ty],
+    keys: &[u32],
+    mode: Mode,
+    ty: Ty,
+) -> Option<u32> {
+    fn same(view: &View<'_>, inputs: &[Ty], keys: &[u32], stated: Ty, ty: Ty) -> bool {
+        match (view.kind(stated), view.kind(ty)) {
+            (Kind::Param(0), _) => false,
+            (Kind::Param(i), kind) => match (inputs.get(i as usize - 1), kind) {
+                (Some(&input), kind) => input == ty || view.kind(input) == kind,
+                (None, Kind::ScopedIndex(key, _)) => {
+                    keys.get(i as usize - 1 - inputs.len()) == Some(&key)
+                }
+                (None, _) => false,
+            },
+            (Kind::Adt(a, x), Kind::Adt(b, y)) => {
+                let (x, y) = (view.list(x), view.list(y));
+                let mut parts = x.iter().zip(y);
+                a == b && x.len() == y.len() && parts.all(|(&x, &y)| same(view, inputs, keys, x, y))
+            }
+            (a, b) => stated == ty || a == b,
+        }
+    }
+    let slots = method.needs.iter().filter_map(|slot| slot.permission);
+    let mut entries = slots.filter_map(|i| method.contract_tys.get(i));
+    let found = entries.find(|e| e.mode == mode && same(view, inputs, keys, e.ty, ty));
+    found.map(|e| e.node)
 }
 
 /// An associated type through which the one method of a trait takes what a

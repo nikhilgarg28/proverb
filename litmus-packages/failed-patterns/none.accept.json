@@ -1,0 +1,12 @@
+{
+  "question": "May the empty variant end implicitly?",
+  "spec": [
+    "ops.pat.linear"
+  ],
+  "rfc": "0238",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "#[derive(!Discard)]\nstruct T { n: u32 }\nfn end(t: T) { let T { .. } = t; }\nfn f(x: Option<T>) { if let Some(t) = x { end(t); } }\n"
+  }
+}

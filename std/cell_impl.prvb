@@ -59,7 +59,7 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         needs(@(Self::id(snap!(self)) === i))
         gives(@(snap!(place) === r.value))
     {
-        let out = &look(&self.held, &r);
+        let out = &*look(&self.held, r);
         out
     }
 
@@ -67,15 +67,15 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
         needs(@(Self::id(snap!(self)) === i))
         gives(@(snap!(place) === r.value), @(final!(r).value === snap!(final!(place))))
     {
-        let out = &mut open(&self.held, &mut r);
+        let out = &mut *open(&self.held, r);
         out
     }
 
     fn replace_local<i: CellId>(&self, r: &LocalRight<i, Free>, v: T) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        let mut right = during_a_step<T, i>(&r);
-        replace(&mut self.get_mut(&mut right), v)
+        let mut right = during_a_step<T, i>(r);
+        replace(self.get_mut(&mut right), v)
     }
 
     fn swap_local<i: CellId, j: CellId>(
@@ -97,14 +97,14 @@ impl<T: ?Discard + ?Send> PrimitiveCell<T> {
     fn get_atomic_mut<i: CellId>(&self, r: &mut AtomicRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i))
     {
-        let out = &mut hold_atomic(&self.held, &mut r);
+        let out = &mut *hold_atomic(&self.held, r);
         out
     }
 
     fn get_local_mut<i: CellId>(&self, r: &mut LocalRight<i, Free>) -> (place: &mut T)
         needs(@(Self::id(snap!(self)) === i))
     {
-        let out = &mut hold(&self.held, &mut r);
+        let out = &mut *hold(&self.held, r);
         out
     }
 }
@@ -146,19 +146,19 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
     fn load<O: LoadOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_load(spot(&self.held), order, &r)
+        step_load(spot(&self.held), order, r)
     }
 
     fn store<O: StoreOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O)
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_store(spot(&self.held), v, order, &r)
+        step_store(spot(&self.held), v, order, r)
     }
 
     fn swap<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, v: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_swap(spot(&self.held), v, order, &r)
+        step_swap(spot(&self.held), v, order, r)
     }
 
     fn compare_exchange<O: StepOrder, F: LoadOrder, i: CellId>(
@@ -179,7 +179,7 @@ impl<T: Atom + Copy> PrimitiveCell<T> {
             ),
         )
     {
-        let (done, old) = step_exchange(spot(&self.held), expected, v, order, failed, &r);
+        let (done, old) = step_exchange(spot(&self.held), expected, v, order, failed, r);
         if done {
             Result::Ok(expected)
         } else {
@@ -192,43 +192,43 @@ impl<T: Atom + Counter + Copy> PrimitiveCell<T> {
     fn fetch_add<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_add(spot(&self.held), n, order, &r)
+        step_add(spot(&self.held), n, order, r)
     }
 
     fn fetch_sub<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_sub(spot(&self.held), n, order, &r)
+        step_sub(spot(&self.held), n, order, r)
     }
 
     fn fetch_and<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_and(spot(&self.held), n, order, &r)
+        step_and(spot(&self.held), n, order, r)
     }
 
     fn fetch_or<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_or(spot(&self.held), n, order, &r)
+        step_or(spot(&self.held), n, order, r)
     }
 
     fn fetch_xor<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_xor(spot(&self.held), n, order, &r)
+        step_xor(spot(&self.held), n, order, r)
     }
 
     fn fetch_min<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_min(spot(&self.held), n, order, &r)
+        step_min(spot(&self.held), n, order, r)
     }
 
     fn fetch_max<O: StepOrder, i: CellId>(&self, r: &AtomicRight<i, Free>, n: T, order: O) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        step_max(spot(&self.held), n, order, &r)
+        step_max(spot(&self.held), n, order, r)
     }
 }
 
@@ -246,8 +246,8 @@ impl<T: Copy + ?Send> PrimitiveCell<T> {
     fn get_local<i: CellId>(&self, r: &LocalRight<i, Free>) -> T
         needs(@(Self::id(snap!(self)) === i))
     {
-        let right = during_a_step<T, i>(&r);
-        self.get(&right)
+        let right = during_a_step<T, i>(r);
+        *self.get(&right)
     }
 }
 
@@ -289,7 +289,7 @@ impl<T: ?Discard + ?Send> Cell<T> {
     }
 
     fn get_mut(&mut self) -> (place: &mut T) {
-        let out = &mut self.cell.get_local_mut(&mut self.right) # (self.is);
+        let out = &mut *self.cell.get_local_mut(&mut self.right) # (self.is);
         out
     }
 
