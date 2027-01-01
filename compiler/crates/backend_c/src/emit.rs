@@ -912,6 +912,10 @@ fn last_statement(f: &Function, id: StmtId) -> Option<StmtId> {
     }
 }
 
+/// The C compiler sees that `id` leaves the function on every path. A `switch`
+/// never counts: where one is nested in another and every arm of both returns,
+/// GCC at `-O0` with the address sanitizer still warns that control reaches
+/// the end of the function.
 fn exits_function(f: &Function, id: StmtId) -> bool {
     let Some(id) = last_statement(f, id) else {
         return false;
@@ -919,10 +923,6 @@ fn exits_function(f: &Function, id: StmtId) -> bool {
     match &f.statements[id.0] {
         Stmt::Return(_) | Stmt::Abort | Stmt::Unreachable => true,
         Stmt::If(_, yes, no) => exits_function(f, *yes) && exits_function(f, *no),
-        Stmt::Case(_, arms)
-        | Stmt::CasePlace(_, arms)
-        | Stmt::CaseMove(_, arms)
-        | Stmt::CaseShared(_, arms) => arms.iter().all(|arm| exits_function(f, arm.body)),
         _ => false,
     }
 }

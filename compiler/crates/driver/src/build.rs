@@ -89,7 +89,8 @@ fn normalized(path: &Path) -> PathBuf {
     }
     out
 }
-fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
+/// Refuse a path where the output would take the place of an input.
+fn protect_inputs(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
     let target = normalized(path);
     if inputs.iter().any(|p| {
         normalized(p) == target
@@ -105,6 +106,10 @@ fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
         failure.file = Some(path.into());
         return Err(failure);
     }
+    Ok(())
+}
+fn protect(path: &Path, inputs: &pipeline::SourcePaths) -> Result<()> {
+    protect_inputs(path, inputs)?;
     if path.is_dir() {
         return Err(Failure::new(
             903,
@@ -719,7 +724,8 @@ fn emit(
     let output = options.artifact();
     let split_c = options.emit == Emit::C && output.extension().is_none_or(|ext| ext != "c");
     if split_c {
-        protect(&output.join(".proverb-c"), &loaded.inputs)?;
+        // The directory may exist. Publishing checks what is in it.
+        protect_inputs(&output, &loaded.inputs)?;
     } else {
         protect(&output, &loaded.inputs)?;
     }

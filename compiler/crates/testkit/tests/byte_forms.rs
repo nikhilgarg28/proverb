@@ -581,3 +581,75 @@ fn readable_c_omits_redundant_loop_and_function_tails() {
         "{c}"
     );
 }
+
+/// GCC warns at `-O0` with the address sanitizer that control reaches the end
+/// of a function after nested switches whose arms all return. The warning is
+/// wrong, and the abort at the end keeps it away.
+#[test]
+fn nested_matches_that_all_return_compile_without_a_warning() {
+    let u32_ = TypeId(0);
+    let value = Place::local(LocalId(0));
+    let case = |local, first, second| {
+        Stmt::Case(
+            Operand::Read(Place::local(LocalId(local))),
+            [first, second]
+                .into_iter()
+                .enumerate()
+                .map(|(variant, body)| Arm {
+                    variant,
+                    binds: vec![],
+                    body: StmtId(body),
+                })
+                .collect(),
+        )
+    };
+    let variant = |name: &str| Variant {
+        name: name.into(),
+        fields: vec![],
+    };
+    let p = Program {
+        types: vec![Type::U32, Type::Pointer(u32_), Type::Enum(0), Type::Unit],
+        enums: vec![Enum {
+            name: "Side".into(),
+            linkage: Linkage::Internal,
+            variants: vec![variant("Left"), variant("Right")],
+            tag: None,
+            untagged: false,
+        }],
+        functions: vec![Function {
+            name: "main".into(),
+            linkage: Linkage::Internal,
+            params: vec![],
+            result: u32_,
+            locals: [
+                ("value", u32_),
+                ("at", TypeId(1)),
+                ("outer", TypeId(2)),
+                ("inner", TypeId(2)),
+            ]
+            .map(|(name, ty)| Local {
+                name: name.into(),
+                ty,
+            })
+            .into(),
+            body: Some(StmtId(9)),
+            statements: vec![
+                Stmt::Assign(value.clone(), Value::Use(Operand::U32(3))),
+                Stmt::Assign(Place::local(LocalId(1)), Value::Address(value.clone())),
+                Stmt::Store(LocalId(1), Operand::U32(4)),
+                Stmt::Assign(Place::local(LocalId(2)), Value::Enum(0, 0, vec![])),
+                Stmt::Assign(Place::local(LocalId(3)), Value::Enum(0, 1, vec![])),
+                Stmt::Return(Operand::U32(1)),
+                Stmt::Return(Operand::Read(value)),
+                case(3, 5, 6),
+                case(2, 7, 5),
+                Stmt::Block([0, 1, 2, 3, 4, 8].map(StmtId).into()),
+            ],
+        }]
+        .into(),
+        ..Program::default()
+    };
+    for optimized in [false, true] {
+        assert_eq!(run_ir_c(&p, optimized, true).unwrap(), "returns 4");
+    }
+}
