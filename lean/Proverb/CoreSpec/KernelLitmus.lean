@@ -6220,6 +6220,7 @@ def coverCases : List TraitCase :=
   let listOf (T : Ty) (t : KTm) : KTm :=
     match T with
     | .array _ (.lit n) => seqList E (arrayRange E (.nat n)) t
+    | .array _ (.param n) => seqList E (arrayRange E (.var n)) t
     | _ => seqList E (sliceRange 64 E) t
   let sl : Ty := .slice u32
   let same (a b : KTm) : KTy := .ty (eq (listTy E) a b)
