@@ -2781,11 +2781,7 @@ impl<'tcx> Reader<'tcx> {
         // A lifetime is a key if a value has it. Otherwise it is a borrow for the call.
         let output = awaited.unwrap_or(sig.output());
         let place = match output.kind() {
-            ty::Ref(r, x, _)
-                if x.is_str() || matches!(x.kind(), ty::Slice(e) if e.is_integral()) =>
-            {
-                Some(*r)
-            }
+            ty::Ref(r, x, _) if text(*x) => Some(*r),
             _ => None,
         };
         let mut values = Vec::new();
@@ -2827,8 +2823,9 @@ impl<'tcx> Reader<'tcx> {
                 .extend(free(clause.skip_norm_wip()).filter(|r| !r.is_erased() && !r.is_static()));
         }
         for t in sig.inputs() {
-            if let ty::Ref(r, ..) = t.kind()
+            if let ty::Ref(r, x, m) = t.kind()
                 && r.is_static()
+                && !(m.is_not() && text(*x))
             {
                 return Err("a parameter that is borrowed for `'static`".into());
             }
@@ -2961,6 +2958,8 @@ impl<'tcx> Reader<'tcx> {
             let mode =
                 match t.kind() {
                     ty::Ref(..) if matches!(form, Form::Copied(_)) => "",
+                    // what every run of the program has, as a literal
+                    ty::Ref(r, x, _) if r.is_static() && text(*x) => "'static",
                     ty::Ref(r, _, m)
                         if self.key(*r).is_none()
                             || matches!(form, Form::Mirror { .. } | Form::Array(..)) =>
@@ -3265,6 +3264,8 @@ impl<'tcx> Reader<'tcx> {
                         crate::named!(ret.to_string())
                     )
                 }
+                // the program passes what lives forever
+                ty::Ref(r, x, _) if r.is_static() && text(*x) => t.to_string(),
                 _ => write(*t),
             };
             params.push(format!("a{i}: {of}"));
@@ -3659,6 +3660,11 @@ fn boxed(form: &Form) -> bool {
         Form::Tuple(xs) => xs.iter().any(boxed),
         _ => false,
     }
+}
+
+/// Whether it is text, or a slice of numbers.
+fn text(t: Ty<'_>) -> bool {
+    t.is_str() || matches!(t.kind(), ty::Slice(e) if e.is_integral())
 }
 
 /// Whether Rust lends it only to be read: a number, or an array of these.

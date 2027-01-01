@@ -1359,6 +1359,51 @@ fn go() -> u32 needs(&rust::Rust) {
     f.fails(&["check"], "the type `&[");
 }
 
+/// What Rust keeps for as long as the program runs is a `Static` in Proverb, as
+/// a literal is.
+const FOREVER: &str = "pub struct Names { all: Vec<&'static str> }
+impl Names {
+    pub fn new() -> Self { Names { all: vec![] } }
+    pub fn add(&mut self, name: &'static str) { self.all.push(name) }
+    pub fn total(&self) -> usize { self.all.iter().map(|x| x.len()).sum() }
+    pub fn first(&self) -> &'static str { self.all[0] }
+}
+pub fn bytes(all: &'static [u8]) -> u32 { all.iter().map(|x| *x as u32).sum() }
+pub fn keep<T>(x: T, name: &'static str) -> (T, usize) { (x, name.len()) }
+pub fn number(all: &'static u32) -> u32 { *all }";
+
+#[test]
+#[ignore = "needs rustc-dev"]
+fn rust_keeps_text_that_lives_forever() {
+    let f = Fixture::new(
+        FOREVER,
+        "use rust::helpers::{bytes, keep, Names};
+struct Point { x: u32 }
+fn go() -> u32 needs(&rust::Rust) {
+    let mut n = Names::new();
+    n.add(\"one\");
+    n.add(\"three\");
+    if n.total() != 8 { return 1; }
+    if n.first().len() != 3 { return 2; }
+    if bytes(b\"ab\") != 195 { return 3; }
+    let (p, l) = keep(Point { x: 4 }, \"four\");
+    if p.x != 4 || l != 4 { return 4; }
+    0
+}",
+        "    check(go() == 0);",
+    );
+    f.succeeds(&["run"]);
+    f.succeeds(&["run", "--backend", "c"]);
+    // text that the program may let go
+    f.main(
+        "use rust::helpers::Names;\nfn add(n: &mut Names, name: &str) needs(&rust::Rust) { n.add(name) }",
+        "",
+    );
+    f.fails(&["check"], "Static<str>");
+    f.main("use rust::helpers::number;", "");
+    f.fails(&["check"], "a parameter that is borrowed for `'static`");
+}
+
 /// A type whose parameter has a default has one implementation, and one with a
 /// bound on what borrows is left out.
 #[test]

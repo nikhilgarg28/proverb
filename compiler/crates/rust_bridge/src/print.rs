@@ -1561,6 +1561,8 @@ fn parameter(p: &Param, is_self: bool) -> (String, String) {
             };
             (format!("{name}: {}", lent(k, exclusive, of)), value)
         }
+        // `&'static str`, until a reference can say so (RFC 0227)
+        None if p.mode == "'static" => (format!("{name}: Static<{of}>"), format!("{name}.*")),
         None => (format!("{name}: {by}{of}"), name.clone()),
     }
 }
