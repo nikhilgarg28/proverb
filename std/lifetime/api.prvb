@@ -487,7 +487,7 @@ impl<T: ?Discard + ?Send> DuringMut for LendingMut<T> {
     fn exit<k: Lifetime>(&mut self) needs(@Dead(k));
 }
 
-// Every type lends shared, one way.
+#[attr(Lang { item: "lend" })]
 pub trait Lend: ?Send {
     fn lend(&self) -> (view: &Lending<Self>) gives(@(view.value === self));
 }
@@ -497,7 +497,7 @@ impl<T: ?Discard + ?Send> Lend for T {
     fn lend(&self) -> (view: &Lending<T>) gives(@(view.value === self));
 }
 
-// Every type lends exclusively, one way.
+#[attr(Lang { item: "lend_mut" })]
 pub trait LendMut: ?Send {
     fn lend_mut(&mut self) -> (view: &mut LendingMut<Self>) gives(@(view.value === self));
 }

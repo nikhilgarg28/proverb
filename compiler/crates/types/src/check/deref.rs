@@ -520,9 +520,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
         let sigs = self.cx.sigs;
         if sigs.derived_methods.contains_key(name)
             || sigs
-                .primitive_methods
-                .get(&Kind::Param(0))
-                .and_then(|m| m.get(name))
+                .blanket_methods(name)
                 .is_some_and(|ms| ms.iter().any(|&m| !holds || self.method_holds(ty, m)))
         {
             return true;

@@ -73,9 +73,12 @@ impl ReportReads {
     pub fn note(&self, row: Row) -> Option<Recording<impl FnMut(&[Dep]) + use<>>> {
         let rows = self.0.clone()?;
         Some(Recording::new(move |deps| {
-            let sets = deps
-                .iter()
-                .filter(|dep| matches!(dep, Dep::Whole | Dep::ImplsOf(_) | Dep::ImplsOfTrait(_)));
+            let sets = deps.iter().filter(|dep| {
+                matches!(
+                    dep,
+                    Dep::Whole | Dep::ImplsOf(_) | Dep::ImplsOfTrait(_) | Dep::Blanket(_)
+                )
+            });
             let mut rows = rows.lock().expect("no report panicked");
             for &dep in sets {
                 rows.entry(dep).or_default().insert(row);
@@ -372,7 +375,7 @@ impl Sigs {
             Some((Def::Item(id), _)) => Some(Dep::ImplsOfTrait(id)),
             _ => None,
         };
-        of.into_iter().chain(of_trait)
+        of.into_iter().chain(of_trait).chain(self.blanket_sets(i))
     }
 
     /// Go on to a revision in which only `changes` have other signatures.

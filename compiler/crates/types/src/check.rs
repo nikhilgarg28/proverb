@@ -11146,6 +11146,27 @@ impl<'c, 'r> Fcx<'c, 'r> {
                         return self.error_ty();
                     }
                     let candidates = self.bound_methods(receiver, &name);
+                    if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
+                        match self.find_primitive_method(receiver, &shown, &name, last, true) {
+                            Method::Fn(fid, selected) => {
+                                self.spec_closed_member(last, fid, selected);
+                                return self.call_selected_on(
+                                    n,
+                                    fid,
+                                    selected,
+                                    last,
+                                    &args,
+                                    None,
+                                    Some(receiver),
+                                );
+                            }
+                            Method::Missing => {
+                                self.unchecked_args(&args);
+                                return self.error_ty();
+                            }
+                            _ => {}
+                        }
+                    }
                     if let [(fid, bound)] = candidates.as_slice() {
                         let f = &self.cx.sigs.fns[fid.0 as usize];
                         if !self.visible(f.vis, f.visibility_file) {
@@ -13617,10 +13638,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .filter(|(iid, _)| receiver_matches(&sigs.impls[iid.0 as usize]))
             .map(|&(_, method)| method)
             .collect();
-        let blankets = sigs
-            .primitive_methods
-            .get(&Kind::Param(0))
-            .and_then(|m| m.get(name));
+        let blankets = sigs.blanket_methods(name);
         candidates.extend(blankets.into_iter().flatten().copied());
         // a trait to import is found again below, past the other sources
         let mut found = self
@@ -13841,10 +13859,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             .and_then(|m| m.get(name))
             .cloned()
             .unwrap_or_default();
-        let blankets = sigs
-            .primitive_methods
-            .get(&Kind::Param(0))
-            .and_then(|m| m.get(name));
+        let blankets = sigs.blanket_methods(name);
         if !matches!(self.kind(receiver), Kind::Param(_)) {
             candidates.extend(blankets.into_iter().flatten().copied());
         }
@@ -14855,14 +14870,7 @@ impl<'c, 'r> Fcx<'c, 'r> {
             },
             Kind::Param(_) | Kind::Associated(..) | Kind::Opaque(..) => {
                 let candidates = self.bound_methods(rty, &name);
-                if candidates.is_empty()
-                    && self
-                        .cx
-                        .sigs
-                        .primitive_methods
-                        .get(&Kind::Param(0))
-                        .is_some_and(|m| m.contains_key(&name))
-                {
+                if candidates.is_empty() && self.cx.sigs.blanket_methods(&name).is_some() {
                     let shown = self.show(rty);
                     match self.find_primitive_method(rty, &shown, &name, name_tok, false) {
                         Method::Fn(fid, owner) => {

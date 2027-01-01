@@ -912,6 +912,8 @@ pub struct Sigs {
     #[serde(skip)]
     pub(crate) impls_of_trait: crate::record::Map<crate::record::TraitImplsKey, TraitImpls>,
     #[serde(skip)]
+    pub(crate) blanket_by_name: FastMap<u32, Vec<ImplId>>,
+    #[serde(skip)]
     pub primitive_methods: crate::record::Map<crate::record::StdKey, PrimitiveMethods>,
     /// The methods of the derived traits, which every type has, by name:
     /// the one implementation's function of each (`gen.impl.no-blanket`),
@@ -1378,9 +1380,8 @@ impl<'r> Reader<'r> {
         crate::record::record(crate::record::Dep::Item(id));
         // life.lend provides the two place operations in every module.
         // This affects lookup only. Their bounds still require evidence.
-        let item = self.resolved.world.item(id);
-        (matches!(item.name.as_str(), "Lend" | "LendMut")
-            && self.std().std_module_name(item.module) == Some("lifetime"))
+        self.is_lang(id, "lend")
+            || self.is_lang(id, "lend_mut")
             || self.resolved.trait_in_scope(file, at, id)
     }
 
@@ -6210,6 +6211,7 @@ pub(crate) fn index_impls(out: &mut Sigs) {
     out.impls_of = Default::default();
     out.adt_methods = Default::default();
     out.primitive_methods = Default::default();
+    out.blanket_by_name.clear();
     out.derived_methods = Default::default();
     index_impls_from(out, 0);
 }
@@ -6231,6 +6233,32 @@ struct GivenMethods {
 }
 
 impl Sigs {
+    // The hash only partitions dependencies. Collisions include both
+    // headers in the revision and can only cause extra invalidations.
+    fn method_bucket(name: &str) -> u32 {
+        name.bytes()
+            .fold(2166136261, |n, b| (n ^ u32::from(b)).wrapping_mul(16777619))
+    }
+
+    pub(crate) fn blanket_methods(&self, name: &str) -> Option<&Vec<SelectedMethod>> {
+        crate::record::record(crate::record::Dep::Blanket(Self::method_bucket(name)));
+        self.primitive_methods
+            .get(&Kind::Param(0))
+            .and_then(|m| m.get(name))
+    }
+
+    pub(crate) fn blanket_sets(&self, i: usize) -> Vec<crate::record::Dep> {
+        let imp = &self.impls.unrecorded()[i];
+        if !matches!(self.interner.global_kind(imp.self_ty), Kind::Param(_)) {
+            return vec![];
+        }
+        self.given_methods(i)
+            .into_iter()
+            .flat_map(|g| g.methods)
+            .map(|(name, _)| crate::record::Dep::Blanket(Self::method_bucket(&name)))
+            .collect()
+    }
+
     fn given_methods(&self, i: usize) -> Option<GivenMethods> {
         let imp = &self.impls.unrecorded()[i];
         let head = match self.interner.global_kind(imp.self_ty) {
@@ -6300,6 +6328,14 @@ impl Sigs {
                 named.insert(at, (of, method));
             } else {
                 let named = self.primitive_methods.entry(head.method_key()).or_default();
+                if matches!(head, Kind::Param(_)) {
+                    insert_impl(
+                        self.blanket_by_name
+                            .entry(Self::method_bucket(&name))
+                            .or_default(),
+                        id,
+                    );
+                }
                 let named = std::sync::Arc::make_mut(named).entry(name).or_default();
                 let before = |(_, owner): &SelectedMethod| owner.is_none_or(|o| o.0 <= of.0);
                 let at = match method.1 {
@@ -6339,6 +6375,11 @@ impl Sigs {
                 }
             } else {
                 let named = self.primitive_methods.entry(head.method_key()).or_default();
+                if matches!(head, Kind::Param(_))
+                    && let Some(all) = self.blanket_by_name.get_mut(&Self::method_bucket(&name))
+                {
+                    all.retain(|other| *other != id);
+                }
                 let named = std::sync::Arc::make_mut(named);
                 if let Some(all) = named.get_mut(&name) {
                     all.retain(|other| *other != method);
