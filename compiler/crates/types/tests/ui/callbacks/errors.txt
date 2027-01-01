@@ -41,31 +41,31 @@ error[P0221]: `back` cannot be a C function
 help: take it behind `&` or `&mut`, or in a `Box`
 
 error[P0200]: expected `extern fn(&mut Seen, i32)`, found `extern fn(&mut (u32, u64), i32)`
-  --> app/main.prvb:30:49
+  --> app/main.prvb:30:44
    |
  2 |     trusted "calls f with ctx" fn each<C>(ctx: &mut C, f: extern fn(&mut C, i32));
    |                                                           ---------------------- the parameter `f` is `extern fn(&mut Seen, i32)`
 ...
-30 | fn of_another_type(s: &mut Seen) { each(&mut s, pair); }
-   |                                                 ^^^^ this is `extern fn(&mut (u32, u64), i32)`
+30 | fn of_another_type(s: &mut Seen) { each(s, pair); }
+   |                                            ^^^^ this is `extern fn(&mut (u32, u64), i32)`
 
 error[P0200]: `ordinary` is an ordinary function, and an ordinary function is not an extern function pointer
-  --> app/main.prvb:31:45
+  --> app/main.prvb:31:40
    |
 20 | fn ordinary(s: &mut Seen, x: i32) { s.n = x; }
    |    -------- declared here
 ...
-31 | fn of_ordinary(s: &mut Seen) { each(&mut s, ordinary); }
-   |                                             ^^^^^^^^ an ordinary function
+31 | fn of_ordinary(s: &mut Seen) { each(s, ordinary); }
+   |                                        ^^^^^^^^ an ordinary function
    |
    = C calls a callback with the C ABI, so a callback is an `extern fn`
 help: pass an `extern fn` that calls this function
 
 error[P0225]: `T` is not `Closed`, and the address of `any` requires it
-  --> app/main.prvb:32:48
+  --> app/main.prvb:32:43
    |
-32 | fn of_a_parameter<T>(t: &mut T) { each(&mut t, any); }
-   |                                                ^^^ `T` is given for `T`
+32 | fn of_a_parameter<T>(t: &mut T) { each(t, any); }
+   |                                           ^^^ `T` is given for `T`
    |
    = `T` mentions `T`, which names something of this context
 help: give an argument that mentions no parameter or key of this context

@@ -35,7 +35,8 @@ fn ends_agree(s: &[u32]) -> bool {
     let _front: @(tail.len() + 1 === s.len()) = _;
     let (end, init) = s.split_last();
     let _back: @(init.len() + 1 === s.len()) = _;
-    *head == s[0] && *end == s[n - 1] && *s.first() == *head && *s.last() == *end && tail.len() == n - 1
+    *head == s[0] && *end == s[n - 1] && *s.first() == *head && *s.last() == *end
+        && tail.len() == n - 1
         && init.len() == n - 1
         && read_or(&tail, 0, 0) == read_or(&s, 1, 0)
         && last_or(&init, 0)

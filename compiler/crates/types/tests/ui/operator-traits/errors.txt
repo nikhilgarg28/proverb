@@ -8,10 +8,10 @@ error[P0206]: no declared bound of `T` is `Add`, which `+` needs
 help: add the bound `T: Add`
 
 error[P0206]: no declared bound of `T` is `AddAssign`, which `+=` needs
-  --> app/main.prvb:33:51
+  --> app/main.prvb:33:52
    |
-33 | fn unbounded_assign<T: Copy>(x: &mut T, y: T) { x += y; }
-   |                                                   ^^ `+=` on `T`
+33 | fn unbounded_assign<T: Copy>(x: &mut T, y: T) { *x += y; }
+   |                                                    ^^ `+=` on `T`
    |
    = `+=` on a value of a generic type calls `add_assign` of `std::ops::AddAssign`
 help: add the bound `T: AddAssign`

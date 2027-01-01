@@ -312,8 +312,8 @@ error[P0225]: a borrowed loop head must be a mutable iterator place
 help: to borrow a collection, open an explicit `using` block and iterate over the handle's iterator
 
 error[P0220]: the head of a `using` block must name a place
-  --> app/main.prvb:71:35
+  --> app/main.prvb:71:36
    |
-71 | fn temporary_loan(x: u32) { using x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }
-   |                                   ^^^^^^^^^^^^^^^^^^^^ this expression does not name a place
+71 | fn temporary_loan(x: u32) { using *x.wrapping_add(1u32).lend() as r { let _v = r.get(); } }
+   |                                    ^^^^^^^^^^^^^^^^^^^^ this expression does not name a place
 

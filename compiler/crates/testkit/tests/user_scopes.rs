@@ -210,7 +210,7 @@ fn an_exclusive_scope_holds_its_place() {
             "P0307",
         ),
         (
-            "fn f(g: &mut Gate) -> u32 { using (g, g) as (_a, b) { b } }",
+            "fn f(g: &mut Gate) -> u32 { using (*g, *g) as (_a, b) { b } }",
             "P0307",
         ),
         ("fn f(g: &Gate) -> u32 { using *g as a { a } }", "P0210"),

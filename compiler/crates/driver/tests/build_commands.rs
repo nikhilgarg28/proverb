@@ -14483,14 +14483,12 @@ fn packages_that_follow_as_rust_does_reach_their_verdicts() {
         "leads-to-itself.reject.json",
         "nearest-member-first.accept.json",
         "nothing-known-without-shows.reject.json",
-        // `.*` is still read
-        "postfix.reject.json",
         // `&'a T` as a type
         "reference-implements-too.accept.json",
     ];
     assert_eq!(
         packages_reach_their_verdicts("deref-as-in-rust", &pending),
-        9
+        10
     );
 }
 

@@ -24,7 +24,7 @@ fn in_a_slice(_a: &[file]) {}
 fn in_a_function(_f: fn(list) -> u32) {}
 
 fn built() { let _l = list { len: 0 }; }
-fn moved(a: &mut list) { let _b = a; }
+fn moved(a: &mut list) { let _b = *a; }
 fn assigned(a: &mut list, b: &mut list) { *a = *b; }
 fn exchanged(a: &mut list, b: &mut list) { swap(a, b); }
 fn swap<T>(_a: &mut T, _b: &mut T) {}

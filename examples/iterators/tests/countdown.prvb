@@ -88,7 +88,7 @@ fn custom_source_overrides_max() needs(Abort) {
 fn custom_source_uses_std_defaults() needs(Abort) {
     let x = Countdown { remaining: 6 };
     assert(x.iter().map(|n| n.wrapping_add(n)).sum() == 42u32);
-    assert(x.iter().filter(|n| n > 3).take(2).sum() == 11u32);
+    assert(x.iter().filter(|n| *n > 3).take(2).sum() == 11u32);
     assert(x.iter().max() == Some(6u32));
     assert(!x.is_sorted());
 }

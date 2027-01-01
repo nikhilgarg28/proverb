@@ -859,7 +859,7 @@ ops.pat.or	outside the fragment
 ops.pat.range	outside the fragment
 ops.pat.refutable	outside the fragment
 ops.pat.slice	outside the fragment
-ops.precedence	outside the fragment
+ops.precedence	outside the fragment		No source text: the model reads typed programs, where precedence is settled.
 ops.precedence.chain	outside the fragment
 ops.proved.flow	partly	Reference.Shared.fill	Proves simple index obligations from facts in scope. Numeric guards and general proof search are deferred.
 ops.range	outside the fragment
@@ -1138,7 +1138,7 @@ syntax.capture.entry	outside the fragment
 syntax.closure.direct	outside the fragment
 syntax.closure.needs	outside the fragment
 syntax.data	outside the fragment
-syntax.expr	outside the fragment
+syntax.expr	outside the fragment		No grammar: the model reads typed programs.
 syntax.expr.builtin	outside the fragment
 syntax.expr.generic-args	outside the fragment
 syntax.expr.head	outside the fragment
@@ -1154,7 +1154,7 @@ syntax.lex.names	outside the fragment
 syntax.lex.numbers	outside the fragment
 syntax.lex.rewrite	outside the fragment
 syntax.lex.strings	outside the fragment
-syntax.lex.tokens	outside the fragment
+syntax.lex.tokens	outside the fragment		No tokens: the model reads typed programs.
 syntax.loop.label	outside the fragment
 syntax.pattern	outside the fragment
 syntax.rust	outside the fragment

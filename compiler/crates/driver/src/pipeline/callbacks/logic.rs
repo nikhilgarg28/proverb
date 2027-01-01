@@ -158,7 +158,7 @@ impl<'a> Context<'a> {
             // an argument, lent
             K::RefExpr => self.value(first(n)?, names),
             // the value of a borrow; that of a `Box` or a handle is another
-            K::PrefixExpr if self.operator(n) == "*" => {
+            K::DerefExpr => {
                 let inner = first(n)?;
                 match self.is_borrow(inner) {
                     true => self.value(inner, names),
