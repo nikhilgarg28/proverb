@@ -530,3 +530,24 @@ fn take(_r: R) {{}}
         );
     }
 }
+
+#[test]
+fn replacing_a_conditionally_moved_field_before_the_back_edge() {
+    for body in [
+        "loop { if c { take(s.a); } s.a = g(90u32); }",
+        "while run { if c { take(s.a); } s.a = g(90u32); }",
+    ] {
+        check(
+            &format!(
+                "struct G {{ tag: u32 }}
+impl Drop for G {{ type Needs = (); type NeedsMut = (); type Gives = ();
+    fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) {{}} }}
+fn g(tag: u32) -> G {{ G {{ tag: tag }} }}
+fn take(_x: G) {{}}
+struct P {{ a: G, b: G }}
+fn t(c: bool, run: bool, s0: P) {{ let mut s = s0; {body} }}"
+            ),
+            None,
+        );
+    }
+}

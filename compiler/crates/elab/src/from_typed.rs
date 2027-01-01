@@ -15994,6 +15994,15 @@ impl<'a> Body<'a> {
             .cloned()
             .collect();
         let listed = self.listed(places.iter(), &flow.written, |_| None);
+        // Core joins a partly moved product by its remaining shape.
+        // After repacking it, the old projections need not be definitionally
+        // equal to the new ones. An enclosing loop or join must therefore
+        // list the whole product if it becomes whole again.
+        for (x, fields) in &flow.open {
+            if self.seg.flow.whole.contains(x) && !all_there(fields) {
+                flow.written.write(x.clone(), vec![], self.write_time());
+            }
+        }
         // A local open before the join and whole after it has a new value as a
         // whole, so a join around this one lists all of it too.
         for l in listed.iter().filter(|l| l.fields.is_empty()) {
