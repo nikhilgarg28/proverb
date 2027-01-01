@@ -1470,6 +1470,53 @@ impl Own { fn map(&self) -> u32 { 1 } }",
 
 #[test]
 #[ignore = "needs rustc-dev"]
+fn open_type_parameters_get_usual_types() {
+    let f = Fixture::new(
+        "use std::collections::HashMap;
+         use std::hash::{BuildHasher, Hash};
+         pub struct Table<K, V, S = std::hash::RandomState>(HashMap<K, V, S>);
+         impl<K: Hash + Eq, V> Table<K, V> { pub fn new() -> Self { Table(HashMap::new()) } }
+         impl<K: Hash + Eq, V, S: BuildHasher> Table<K, V, S> {
+             pub fn add(&mut self, k: K, v: V) { self.0.insert(k, v); }
+             pub fn len(&self) -> usize { self.0.len() }
+             pub fn append<S2: BuildHasher>(&mut self, other: &mut Table<K, V, S2>) { self.0.extend(other.0.drain()) }
+         }
+         pub trait Number: Copy { fn up(self) -> Self; }
+         impl Number for u32 { fn up(self) -> Self { self + 1 } }
+         impl Number for u64 { fn up(self) -> Self { self + 2 } }
+         pub trait Span<T> { fn low(self) -> T; }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::Range<T> { fn low(self) -> T { self.start.up() } }
+         impl<T: Number + PartialOrd> Span<T> for std::ops::RangeInclusive<T> { fn low(self) -> T { self.start().up() } }
+         pub fn low<T: Number, R: Span<T>>(r: R) -> T { r.low() }
+         pub struct Name(String);
+         impl From<String> for Name { fn from(s: String) -> Self { Name(s) } }
+         impl From<&str> for Name { fn from(s: &str) -> Self { Name(s.into()) } }
+         pub fn both(a: impl Into<Name>, b: impl Into<Name>) -> u32 { (a.into().0.len() * 10 + b.into().0.len()) as u32 }
+         pub struct Words(&'static str);
+         impl Iterator for Words { type Item = &'static str; fn next(&mut self) -> Option<&'static str> { Some(self.0) } }
+         pub trait Copies: Iterator { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T>; }
+         impl<I: Iterator> Copies for I { fn same<'a, T: 'a + Copy>(self) -> u32 where Self: Sized + Iterator<Item = &'a T> { 0 } }",
+        "use rust::helpers::{Table, both, low, low_u64};",
+        "    let (mut a, mut b) = (Table<u8, u32>::new(), Table<u8, u32>::new());
+    a.add(1, 10); b.add(2, 20); b.add(3, 30);
+    a.append(&mut b);
+    check(a.len() == 3 && b.len() == 0);
+    check(low(4u32..9) == 5);
+    check(low_u64(4..9) == 6);
+    check(both(\"ab\", \"c\") == 21);",
+    );
+    f.succeeds(&["run"]);
+    f.main(
+        "use rust::helpers::{Copies, Words};",
+        "    Words::same(Words::next());",
+    );
+    let (_, said) = f.proverb(&["bridge", "show", "helpers"]);
+    assert!(said.contains("next: `'static` in a value"), "{said}");
+    assert!(said.contains("str: Sized`, which isn't true"), "{said}");
+}
+
+#[test]
+#[ignore = "needs rustc-dev"]
 fn text_is_kept_and_lent_twice() {
     // `T` is `&'k [u8]` or `&'k str` where the result keeps it
     let helpers = "pub trait Feed { fn poll(self: std::pin::Pin<&mut Self>) -> u32; }

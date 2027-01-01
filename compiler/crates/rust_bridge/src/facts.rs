@@ -2190,6 +2190,17 @@ impl<'tcx> Reader<'tcx> {
         if usual.any(|x| self.tcx.is_diagnostic_item(*x, def.did())) {
             return Some(Form::Unit);
         }
+        // `4..9` is a value of Proverb's own `Range`
+        if self.tcx.lang_items().range_struct() == Some(def.did()) {
+            let of = variants[0].fields[0].1.proverb();
+            return Some(Form::Mirror {
+                name: format!("std::range::Range<{of}>"),
+                rust: self.rust(t),
+                variants,
+                is_enum: false,
+                copy: false,
+            });
+        }
         Some(Form::Mirror {
             name: self.name(t, None),
             rust: self.rust(t),
@@ -2594,7 +2605,11 @@ impl<'tcx> Reader<'tcx> {
             "next" => {
                 let item = self.associated(id, t)?;
                 let some = Ty::new_option(tcx, item);
-                let item = match self.form(item) {
+                let found = self.form(item).and_then(|x| match needs_value(&x) {
+                    true => Err("`'static` in a value".into()),
+                    false => Ok(x),
+                });
+                let item = match found {
                     Ok(x) => x,
                     Err(e) => {
                         self.facts
@@ -2752,6 +2767,65 @@ impl<'tcx> Reader<'tcx> {
         kept
     }
 
+    /// A function's own type parameters that have only one type in Proverb: the
+    /// hasher of another map is the usual one, and what has `SampleRange<T>` is a
+    /// `Range<T>`.
+    fn usual_types(&self, id: DefId, whole: GenericArgs<'tcx>) -> GenericArgs<'tcx> {
+        let tcx = self.tcx;
+        let mut whole = whole;
+        for p in &tcx.generics_of(id).own_params {
+            let me = match whole[p.index as usize].as_type() {
+                Some(me) if me.is_param(p.index) => me,
+                _ => continue,
+            };
+            let sig = tcx.fn_sig(id).instantiate(tcx, whole).skip_norm_wip();
+            let sig = sig.skip_binder();
+            let hasher = sig.inputs_and_output.iter().flat_map(|t| t.walk());
+            let hasher = hasher.filter_map(|t| t.as_type()).find_map(|t| {
+                let ty::Adt(def, args) = t.kind() else {
+                    return None;
+                };
+                let at = args.iter().position(|x| x == me.into())?;
+                let ty::Adt(_, own) = self.identity(def.did()).kind() else {
+                    return None;
+                };
+                own[at].as_type().filter(|t| !t.has_non_region_param())
+            });
+            let range = || {
+                let clauses = tcx.clauses_of(id).instantiate(tcx, whole).into_iter();
+                let all: Vec<_> = clauses.map(|(c, _)| c.skip_norm_wip()).collect();
+                let asks = all.iter().find_map(|c| {
+                    let of = c.as_trait_clause()?.no_bound_vars()?.trait_ref;
+                    (of.self_ty() == me && of.args.len() == 2).then_some(of)
+                })?;
+                let other = asks.args[1].as_type()?;
+                let ty::Param(q) = other.kind() else {
+                    return None;
+                };
+                let own = q.index < OWN && whole[q.index as usize] == other.into();
+                let range = Ty::new_adt(
+                    tcx,
+                    tcx.adt_def(tcx.lang_items().range_struct()?),
+                    tcx.mk_args(&[other.into()]),
+                );
+                let number = |t| put(tcx, t, q.index, tcx.types.u32);
+                let args = tcx.mk_args(&[number(range).into(), tcx.types.u32.into()]);
+                let (infcx, env) = tcx.infer_ctxt().build_with_typing_env(self.env());
+                (own && infcx
+                    .type_implements_trait(asks.def_id, args, env)
+                    .must_apply_modulo_regions())
+                .then_some(range)
+            };
+            if let Some(is) = hasher.or_else(range) {
+                whole = tcx.mk_args_from_iter(whole.iter().map(|a| match a.as_type() {
+                    Some(t) => put(tcx, t, p.index, is).into(),
+                    None => a,
+                }));
+            }
+        }
+        whole
+    }
+
     /// With `lend`, a closure that Rust has no longer than the call is lent, so
     /// it may borrow. Without, each is a value.
     fn instances_with(
@@ -2811,6 +2885,7 @@ impl<'tcx> Reader<'tcx> {
                 }));
             }
         }
+        whole = self.usual_types(id, whole);
         // the `T` of `I: IntoIterator<Item = T>` is no choice beside `I`
         for p in &tcx.generics_of(id).own_params {
             let me = match whole[p.index as usize].as_type() {
@@ -3104,6 +3179,13 @@ impl<'tcx> Reader<'tcx> {
             });
             if let Some((found, untrue)) = decided {
                 // `unzip` of an iterator over characters isn't there in Rust either
+                // `copied` of an iterator over text, whose `T` would be `str`
+                if let Some(t) = found
+                    && !t.has_param()
+                    && !t.is_sized(tcx, self.env())
+                {
+                    return Err(format!("the bound `{t}: Sized`{UNTRUE}"));
+                }
                 let Some(found) = found.filter(|t| fits(t)) else {
                     let why = || {
                         let name = p.name;
@@ -3159,8 +3241,14 @@ impl<'tcx> Reader<'tcx> {
         if !callbacks.is_empty() && others {
             return Err("a closure that is kept beside one that is lent".into());
         }
-        if choices.len() > 1 {
-            return Err("more than one type parameter".into());
+        // only the last one has more than one form
+        let last = choices.pop();
+        for (p, fit) in choices {
+            let args = whole.iter().map(|a| match a.as_type() {
+                Some(t) => put(tcx, t, p.index, fit[0]).into(),
+                None => a,
+            });
+            whole = tcx.mk_args_from_iter(args);
         }
         let closures = |reader: &mut Self, args, types: &[TypeParam]| {
             let mut clauses = reader.clauses(id, args);
@@ -3173,7 +3261,7 @@ impl<'tcx> Reader<'tcx> {
             }
             Ok::<_, String>(types)
         };
-        let Some((p, fit)) = choices.pop() else {
+        let Some((p, fit)) = last else {
             let types = closures(self, whole, &types)?;
             let on_types = on_types(self, whole)?;
             return Ok(vec![
@@ -3212,12 +3300,9 @@ impl<'tcx> Reader<'tcx> {
             if taken || (!first && !self.calls(&name)) {
                 continue;
             }
-            let args = tcx.mk_args_from_iter(whole.iter().map(|a| {
-                if a.as_type().is_some_and(|x| x.is_param(p.index)) {
-                    t.into()
-                } else {
-                    a
-                }
+            let args = tcx.mk_args_from_iter(whole.iter().map(|a| match a.as_type() {
+                Some(x) => put(tcx, x, p.index, t).into(),
+                None => a,
             }));
             self.keys = before.clone();
             let made = closures(self, args, &types).and_then(|types| {
