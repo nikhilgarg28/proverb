@@ -13,7 +13,11 @@ witness deferredLoopReassign from fixture% "finish/owned/deferred_loop_reassign.
 witness partialSame from fixture% "finish/owned/partial_same.prvb"
     expect none
 witness partialDrop from fixture% "finish/owned/partial_drop.prvb"
-    expect (some (.reject "values.open.join"))
+    expect none
+witness partialSibling from fixture% "finish/owned/partial_sibling.prvb"
+    expect none
+witness partialBreak from fixture% "finish/owned/partial_break.prvb"
+    expect none
 witness partialPlain from fixture% "finish/owned/partial_plain.prvb"
     expect none
 
@@ -112,7 +116,7 @@ witness partialStore from fixture% "finish/places/review_a1.accept.prvb"
 #guard verdict (fixture% "finish/places/review_immutable.reject.prvb") == some (.reject "values.local")
 
 def ownedCases : List Case :=
-  [armCall,loopField,partialStore,deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialPlain,
+  [armCall,loopField,partialStore,deferredAssigned,deferredPaths,deferredLoopReassign,partialSame,partialDrop,partialSibling,partialBreak,partialPlain,
    fieldReinitialize,fieldUnderEmptyRoot,fieldUnderMovedRoot,
    letRecordRest,letRecordKeepsDrop,letTupleWildcard,letWholeWildcard,
    letWholeAfterField,letRootHasDrop,

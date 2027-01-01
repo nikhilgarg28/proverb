@@ -18,7 +18,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> Deref for Ref<k, T> {
         needs(&Self::Needs)
         gives(@(unfold!(Self::shows(snap!(self), snap!(r)))))
     {
-        Ref::deref(self)
+        Ref::deref(*self)
     }
 }
 
@@ -36,7 +36,7 @@ impl<k: Lifetime, T: ?Discard + ?Send> DerefMut for RefMut<k, T> {
             @(<Self as Deref>::shows(snap!(final!(self)), snap!(final!(r)))),
         )
     {
-        RefMut::deref_mut(&mut self)
+        RefMut::deref_mut(self)
     }
 }
 
@@ -885,9 +885,9 @@ fn find_ref<k: Lifetime, T: ?Discard + ?Send, P: ?Send + Part<T> + Copy>(
         ),
     )
 {
-    let s = &whole.deref();
+    let s = &*whole.deref();
     let link: @(s === whole) = _;
-    if part.check(&s) {
+    if part.check(s) {
         let here: @(<P as Part<T>>::ok(part, s)) = _;
         let h: @(<P as Part<T>>::ok(part, whole)) =
             subst(link, |z: ModelOf<T>| <P as Part<T>>::ok(part, z), here);

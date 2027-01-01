@@ -191,13 +191,13 @@ From loosest to tightest. Operators on one line hold equally.
 | `+` `-` | to the left |
 | `*` `/` `%` | to the left |
 | `as` type | to the left |
-| prefix `-` `!` `&` `&mut` `take` | |
+| prefix `-` `!` `*` `&` `&mut` `take` | |
 | postfix: call, index, `.name`, `.name(..)`, `.*`, `?`, `#(..)`, `@ proof` | |
 
 ```
-prefix      = (`-` | `!` | `&` `mut`? | `take`) prefix
+prefix      = (`-` | `!` | `*` | `&` `mut`? | `take`) prefix   -- `*x`: the value that `x` leads to
             | `..` expr? | `..=` expr
-            | (`move` | captures)? `|` list(alternative (`:` type)?) `|` (`->` type)?
+            | (`move` | captures generics?)? `|` list(alternative (`:` type)?) `|` (`->` type)?
               (needs block | expr)               -- a closure; needs only outside a condition or subject
             | (`forall` | `exists`) `|` list(alternative (`:` type)?) `|` expr
             | `return` expr? | `break` (expr | entries)?
@@ -206,7 +206,7 @@ postfix     = atom ( `(` list(expr) `)`
                    | `[` expr `]`
                    | `.` name generic-args? (`(` list(expr) `)`)?
                    | `.` number
-                   | `.*`                            -- the value that it leads to
+                   | `.*`                            -- the same as a prefix `*`, until no file uses it
                    | `?`
                    | entries                         -- permissions and proofs passed
                    | `@` ( name | `_` | `(` list(expr) `)` )   -- the proof it is built from
@@ -232,7 +232,7 @@ atom        = literal | `_` | path | `<` type `as` type `>` `::` path
             | `unfold` `!` `(` expr `)`
             | name `!` `(` bang-args `)`                -- a built-in form
             | format
-captures    = `[` list(`&`? `mut`? (name | `self`)) `]`    -- manifest builds only, move in loose sources only
+captures    = `[` list((`&` `mut`? `*`?)? (name | `self`) | `mut` name) `]`    -- manifest builds only, move in loose sources only
 format      = `f"` ( text | `{` expr (`:` format-spec)? `}` )* `"`
 format-spec = ([fill] (`<` | `^` | `>`))? `+`? `#`? `0`? digits? (`.` digits)?
               (`?` | `x` | `X` | `b` | `e`)?
@@ -353,6 +353,7 @@ fn capture(n: u32) {
             x + n
         },
     );
+    spawn([n]<t> || on<t>(n));
 }
 
 spec mod api {

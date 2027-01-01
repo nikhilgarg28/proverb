@@ -1,0 +1,27 @@
+// `*x` on a name that a borrow made is the value there, and the name by
+// itself is the borrow where one is wanted.
+struct Point { x: u32, y: u32 }
+
+fn read(n: &u32) -> u32 { *n }
+fn write(n: &mut u32) { *n = (*n).wrapping_add(1); }
+fn first(p: &Point) -> &u32 { &(*p).x }
+fn first_mut(p: &mut Point) -> &mut u32 { &mut p.x }
+fn pass(p: &mut Point) -> u32 {
+    write(first_mut(p));
+    *first_mut(p) = 3;
+    read(first(p)).wrapping_add(*first(&*p))
+}
+
+fn no_borrow(n: u32) -> u32 { *n }
+fn one_too_many(n: &u32) -> u32 { **n }
+fn shared_written(n: &u32) { *n = 1; }
+fn shared_as_exclusive(n: &u32) { write(n); }
+fn value_as_borrow(n: u32) -> u32 { read(n) }
+fn call_as_exclusive(p: &Point) { write(first(p)); }
+fn in_a_contract(n: &u32) needs(@(*n === 1)) {}
+
+fn main() {}
+
+// the proofs after `&x` and `*x` belong to the return
+fn lent(p: &Point) -> (r: &u32) gives(@(r === p.x)) { &p.x # (_) }
+fn returned(n: &u32) -> (r: u32) gives(@(r === n)) { return *n # (_); }

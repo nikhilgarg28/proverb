@@ -10,6 +10,7 @@ use super::{
     git_resolution::{self, ChoiceError, Exclusions, Request, SelectedGit},
     lockfile::{self, Lock},
     patches::Patches,
+    rust_crates,
     sources::Sources,
 };
 use crate::build_options::Options;
@@ -31,6 +32,8 @@ pub struct Resolution {
     selected_edges: BTreeMap<EdgeKey, PathBuf>,
     snapshots: BTreeMap<PathBuf, PathBuf>,
     versions: BTreeMap<PathBuf, String>,
+    /// The Rust crates, if some package lists one.
+    pub rust: Option<crate::rust_bridge::Bridge>,
 }
 
 struct Member {
@@ -61,6 +64,7 @@ pub(super) struct Metadata {
     member: Member,
     workspace: Option<PathBuf>,
     requirements: Vec<Dependency>,
+    rust: Vec<rust_crates::Entry>,
     pub lock_record: lockfile::Package,
 }
 
@@ -102,7 +106,7 @@ impl Metadata {
             RequirementScope::ResolveLibrary
         };
         let (configuration, _) = build_cfg(&manifest, options, &path)?;
-        let mut requirements = dependencies(
+        let (mut requirements, mut rust) = dependencies(
             &manifest,
             lib.map(|t| (t, "lib", "")),
             &configuration,
@@ -112,14 +116,20 @@ impl Metadata {
         )?;
         if root {
             for target in crate_tables {
-                requirements.extend(dependencies(
+                let (more, crates) = dependencies(
                     &manifest,
                     Some(target),
                     &configuration,
                     &path,
                     scope,
                     workspace.as_ref(),
-                )?);
+                )?;
+                requirements.extend(more);
+                for entry in crates {
+                    if !rust.contains(&entry) {
+                        rust.push(entry);
+                    }
+                }
             }
             requirements.sort();
             requirements.dedup();
@@ -163,6 +173,7 @@ impl Metadata {
             },
             workspace: workspace.map(|w| w.manifest),
             requirements,
+            rust,
         })
     }
 }
@@ -337,7 +348,33 @@ impl Resolution {
         let mut graph = Closure::new(&roots, root_packages, &options, workspace_path, lock_root);
         let chosen = graph.solve(&entry, &lock, &mut sources, &patches)?;
         let packages = graph.lock_packages(&chosen)?;
-        let lock_update = lock.update(packages, options.locked)?;
+        let listed: Vec<_> = graph
+            .packages
+            .iter()
+            .map(|(path, metadata)| rust_crates::Package {
+                manifest: path,
+                name: &metadata.member.name,
+                id: metadata.lock_record.id(),
+                entries: &metadata.rust,
+            })
+            .collect();
+        let cargo = rust_crates::resolve(
+            &listed,
+            &rust_crates::Request {
+                root: root_manifest,
+                before: lock.cargo.as_ref(),
+                lock: &lock.path,
+                cache_root: &cache_root,
+                target: options.platform.triple(),
+                whole_target: options.target == options.platform.target(),
+                locked: options.locked,
+                offline: options.offline,
+                refresh: options.refresh_sources,
+                updated: options.cargo_updated,
+            },
+        )?;
+        let cargo_lock = cargo.as_ref().map(|crates| crates.lock.clone());
+        let lock_update = lock.update(packages, cargo_lock, options.locked)?;
         if publish {
             if let Some(edit) = edit {
                 edit.commit(&lock, lock_update.as_deref())?;
@@ -352,6 +389,11 @@ impl Resolution {
         let mut members = BTreeMap::new();
         let mut snapshots = BTreeMap::new();
         let mut versions = BTreeMap::new();
+        let rust = cargo.map(|crates| {
+            let packages = graph.packages.iter();
+            let packages = packages.map(|(path, m)| (path.clone(), !m.rust.is_empty()));
+            crate::rust_bridge::Bridge::new(crates, packages.collect(), &options)
+        });
         for (path, metadata) in graph.packages {
             if let Some(version) = metadata.lock_record.version {
                 versions.insert(path.clone(), version);
@@ -377,6 +419,7 @@ impl Resolution {
             selected_edges,
             snapshots,
             versions,
+            rust,
         }))
     }
 
@@ -400,6 +443,12 @@ impl Resolution {
     }
 
     pub fn snapshot(&self, path: &Path) -> Option<&Path> {
+        // what the compiler makes is in no workspace of the program
+        if let Some(rust) = &self.rust
+            && path.starts_with(&rust.folder)
+        {
+            return Some(&rust.folder);
+        }
         self.snapshots.get(path).map(PathBuf::as_path)
     }
 

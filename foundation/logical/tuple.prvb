@@ -4198,15 +4198,15 @@ fn equals_2<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq>(
 ) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1))
 {
-    let first # h = a0.eq(&b0);
+    let first # h = a0.eq(b0);
     if same: first {
-        let last # k = a1.eq(&b1);
+        let last # k = a1.eq(b1);
         let decided =
             last_agrees(
                 first,
                 last,
-                <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
-                <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                <ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0),
+                <ModelOf<A1> as PartialEquiv>::equiv(*a1, *b1),
                 h,
                 same,
                 k,
@@ -4216,8 +4216,8 @@ fn equals_2<A0: ?Discard + ?Send + PartialEq, A1: ?Discard + ?Send + PartialEq>(
         let decided =
             first_differs(
                 first,
-                <ModelOf<A0> as PartialEquiv>::equiv(a0, b0),
-                <ModelOf<A1> as PartialEquiv>::equiv(a1, b1),
+                <ModelOf<A0> as PartialEquiv>::equiv(*a0, *b0),
+                <ModelOf<A1> as PartialEquiv>::equiv(*a1, *b1),
                 h,
                 same,
             );
@@ -4247,15 +4247,15 @@ fn equals_3<
 >(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2))
 {
-    let first # h = equals_2(&a0, &b0, &a1, &b1);
+    let first # h = equals_2(a0, b0, a1, b1);
     if same: first {
-        let last # k = a2.eq(&b2);
+        let last # k = a2.eq(b2);
         let decided =
             last_agrees(
                 first,
                 last,
-                same_2<A0, A1>(a0, b0, a1, b1),
-                <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                same_2<A0, A1>(*a0, *b0, *a1, *b1),
+                <ModelOf<A2> as PartialEquiv>::equiv(*a2, *b2),
                 h,
                 same,
                 k,
@@ -4265,8 +4265,8 @@ fn equals_3<
         let decided =
             first_differs(
                 first,
-                same_2<A0, A1>(a0, b0, a1, b1),
-                <ModelOf<A2> as PartialEquiv>::equiv(a2, b2),
+                same_2<A0, A1>(*a0, *b0, *a1, *b1),
+                <ModelOf<A2> as PartialEquiv>::equiv(*a2, *b2),
                 h,
                 same,
             );
@@ -4300,15 +4300,15 @@ fn equals_4<
 >(a0: &A0, b0: &A0, a1: &A1, b1: &A1, a2: &A2, b2: &A2, a3: &A3, b3: &A3) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3))
 {
-    let first # h = equals_3(&a0, &b0, &a1, &b1, &a2, &b2);
+    let first # h = equals_3(a0, b0, a1, b1, a2, b2);
     if same: first {
-        let last # k = a3.eq(&b3);
+        let last # k = a3.eq(b3);
         let decided =
             last_agrees(
                 first,
                 last,
-                same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
-                <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                same_3<A0, A1, A2>(*a0, *b0, *a1, *b1, *a2, *b2),
+                <ModelOf<A3> as PartialEquiv>::equiv(*a3, *b3),
                 h,
                 same,
                 k,
@@ -4318,8 +4318,8 @@ fn equals_4<
         let decided =
             first_differs(
                 first,
-                same_3<A0, A1, A2>(a0, b0, a1, b1, a2, b2),
-                <ModelOf<A3> as PartialEquiv>::equiv(a3, b3),
+                same_3<A0, A1, A2>(*a0, *b0, *a1, *b1, *a2, *b2),
+                <ModelOf<A3> as PartialEquiv>::equiv(*a3, *b3),
                 h,
                 same,
             );
@@ -4359,15 +4359,15 @@ fn equals_5<
 )
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4))
 {
-    let first # h = equals_4(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3);
+    let first # h = equals_4(a0, b0, a1, b1, a2, b2, a3, b3);
     if same: first {
-        let last # k = a4.eq(&b4);
+        let last # k = a4.eq(b4);
         let decided =
             last_agrees(
                 first,
                 last,
-                same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
-                <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                same_4<A0, A1, A2, A3>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3),
+                <ModelOf<A4> as PartialEquiv>::equiv(*a4, *b4),
                 h,
                 same,
                 k,
@@ -4377,8 +4377,8 @@ fn equals_5<
         let decided =
             first_differs(
                 first,
-                same_4<A0, A1, A2, A3>(a0, b0, a1, b1, a2, b2, a3, b3),
-                <ModelOf<A4> as PartialEquiv>::equiv(a4, b4),
+                same_4<A0, A1, A2, A3>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3),
+                <ModelOf<A4> as PartialEquiv>::equiv(*a4, *b4),
                 h,
                 same,
             );
@@ -4433,15 +4433,15 @@ fn equals_6<
 ) -> (r: bool)
     gives(@(r <==> a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5))
 {
-    let first # h = equals_5(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4);
+    let first # h = equals_5(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4);
     if same: first {
-        let last # k = a5.eq(&b5);
+        let last # k = a5.eq(b5);
         let decided =
             last_agrees(
                 first,
                 last,
-                same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
-                <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                same_5<A0, A1, A2, A3, A4>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3, *a4, *b4),
+                <ModelOf<A5> as PartialEquiv>::equiv(*a5, *b5),
                 h,
                 same,
                 k,
@@ -4451,8 +4451,8 @@ fn equals_6<
         let decided =
             first_differs(
                 first,
-                same_5<A0, A1, A2, A3, A4>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4),
-                <ModelOf<A5> as PartialEquiv>::equiv(a5, b5),
+                same_5<A0, A1, A2, A3, A4>(*a0, *b0, *a1, *b1, *a2, *b2, *a3, *b3, *a4, *b4),
+                <ModelOf<A5> as PartialEquiv>::equiv(*a5, *b5),
                 h,
                 same,
             );
@@ -4515,15 +4515,28 @@ fn equals_7<
         @(r <==> a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6),
     )
 {
-    let first # h = equals_6(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5);
+    let first # h = equals_6(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5);
     if same: first {
-        let last # k = a6.eq(&b6);
+        let last # k = a6.eq(b6);
         let decided =
             last_agrees(
                 first,
                 last,
-                same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
-                <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                same_6<A0, A1, A2, A3, A4, A5>(
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                ),
+                <ModelOf<A6> as PartialEquiv>::equiv(*a6, *b6),
                 h,
                 same,
                 k,
@@ -4533,8 +4546,21 @@ fn equals_7<
         let decided =
             first_differs(
                 first,
-                same_6<A0, A1, A2, A3, A4, A5>(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5),
-                <ModelOf<A6> as PartialEquiv>::equiv(a6, b6),
+                same_6<A0, A1, A2, A3, A4, A5>(
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                ),
+                <ModelOf<A6> as PartialEquiv>::equiv(*a6, *b6),
                 h,
                 same,
             );
@@ -4608,30 +4634,30 @@ fn equals_8<
         ),
     )
 {
-    let first # h = equals_7(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6);
+    let first # h = equals_7(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6);
     if same: first {
-        let last # k = a7.eq(&b7);
+        let last # k = a7.eq(b7);
         let decided =
             last_agrees(
                 first,
                 last,
                 same_7<A0, A1, A2, A3, A4, A5, A6>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
                 ),
-                <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                <ModelOf<A7> as PartialEquiv>::equiv(*a7, *b7),
                 h,
                 same,
                 k,
@@ -4642,22 +4668,22 @@ fn equals_8<
             first_differs(
                 first,
                 same_7<A0, A1, A2, A3, A4, A5, A6>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
                 ),
-                <ModelOf<A7> as PartialEquiv>::equiv(a7, b7),
+                <ModelOf<A7> as PartialEquiv>::equiv(*a7, *b7),
                 h,
                 same,
             );
@@ -4739,33 +4765,32 @@ fn equals_9<
         ),
     )
 {
-    let first # h =
-        equals_8(&a0, &b0, &a1, &b1, &a2, &b2, &a3, &b3, &a4, &b4, &a5, &b5, &a6, &b6, &a7, &b7);
+    let first # h = equals_8(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7);
     if same: first {
-        let last # k = a8.eq(&b8);
+        let last # k = a8.eq(b8);
         let decided =
             last_agrees(
                 first,
                 last,
                 same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
                 ),
-                <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                <ModelOf<A8> as PartialEquiv>::equiv(*a8, *b8),
                 h,
                 same,
                 k,
@@ -4776,24 +4801,24 @@ fn equals_9<
             first_differs(
                 first,
                 same_8<A0, A1, A2, A3, A4, A5, A6, A7>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
                 ),
-                <ModelOf<A8> as PartialEquiv>::equiv(a8, b8),
+                <ModelOf<A8> as PartialEquiv>::equiv(*a8, *b8),
                 h,
                 same,
             );
@@ -4884,53 +4909,34 @@ fn equals_10<
     )
 {
     let first # h =
-        equals_9(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-        );
+        equals_9(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8);
     if same: first {
-        let last # k = a9.eq(&b9);
+        let last # k = a9.eq(b9);
         let decided =
             last_agrees(
                 first,
                 last,
                 same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
                 ),
-                <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                <ModelOf<A9> as PartialEquiv>::equiv(*a9, *b9),
                 h,
                 same,
                 k,
@@ -4941,26 +4947,26 @@ fn equals_10<
             first_differs(
                 first,
                 same_9<A0, A1, A2, A3, A4, A5, A6, A7, A8>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
                 ),
-                <ModelOf<A9> as PartialEquiv>::equiv(a9, b9),
+                <ModelOf<A9> as PartialEquiv>::equiv(*a9, *b9),
                 h,
                 same,
             );
@@ -5059,57 +5065,36 @@ fn equals_11<
     )
 {
     let first # h =
-        equals_10(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-            &a9,
-            &b9,
-        );
+        equals_10(a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9);
     if same: first {
-        let last # k = a10.eq(&b10);
+        let last # k = a10.eq(b10);
         let decided =
             last_agrees(
                 first,
                 last,
                 same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
-                    a9,
-                    b9,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
+                    *a9,
+                    *b9,
                 ),
-                <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                <ModelOf<A10> as PartialEquiv>::equiv(*a10, *b10),
                 h,
                 same,
                 k,
@@ -5120,28 +5105,28 @@ fn equals_11<
             first_differs(
                 first,
                 same_10<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
-                    a9,
-                    b9,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
+                    *a9,
+                    *b9,
                 ),
-                <ModelOf<A10> as PartialEquiv>::equiv(a10, b10),
+                <ModelOf<A10> as PartialEquiv>::equiv(*a10, *b10),
                 h,
                 same,
             );
@@ -5249,60 +5234,60 @@ fn equals_12<
 {
     let first # h =
         equals_11(
-            &a0,
-            &b0,
-            &a1,
-            &b1,
-            &a2,
-            &b2,
-            &a3,
-            &b3,
-            &a4,
-            &b4,
-            &a5,
-            &b5,
-            &a6,
-            &b6,
-            &a7,
-            &b7,
-            &a8,
-            &b8,
-            &a9,
-            &b9,
-            &a10,
-            &b10,
+            a0,
+            b0,
+            a1,
+            b1,
+            a2,
+            b2,
+            a3,
+            b3,
+            a4,
+            b4,
+            a5,
+            b5,
+            a6,
+            b6,
+            a7,
+            b7,
+            a8,
+            b8,
+            a9,
+            b9,
+            a10,
+            b10,
         );
     if same: first {
-        let last # k = a11.eq(&b11);
+        let last # k = a11.eq(b11);
         let decided =
             last_agrees(
                 first,
                 last,
                 same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
-                    a9,
-                    b9,
-                    a10,
-                    b10,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
+                    *a9,
+                    *b9,
+                    *a10,
+                    *b10,
                 ),
-                <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                <ModelOf<A11> as PartialEquiv>::equiv(*a11, *b11),
                 h,
                 same,
                 k,
@@ -5313,30 +5298,30 @@ fn equals_12<
             first_differs(
                 first,
                 same_11<A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10>(
-                    a0,
-                    b0,
-                    a1,
-                    b1,
-                    a2,
-                    b2,
-                    a3,
-                    b3,
-                    a4,
-                    b4,
-                    a5,
-                    b5,
-                    a6,
-                    b6,
-                    a7,
-                    b7,
-                    a8,
-                    b8,
-                    a9,
-                    b9,
-                    a10,
-                    b10,
+                    *a0,
+                    *b0,
+                    *a1,
+                    *b1,
+                    *a2,
+                    *b2,
+                    *a3,
+                    *b3,
+                    *a4,
+                    *b4,
+                    *a5,
+                    *b5,
+                    *a6,
+                    *b6,
+                    *a7,
+                    *b7,
+                    *a8,
+                    *b8,
+                    *a9,
+                    *b9,
+                    *a10,
+                    *b10,
                 ),
-                <ModelOf<A11> as PartialEquiv>::equiv(a11, b11),
+                <ModelOf<A11> as PartialEquiv>::equiv(*a11, *b11),
                 h,
                 same,
             );

@@ -4087,7 +4087,7 @@ impl<'a> Emit<'a> {
     /// borrow of it.
     fn permission_local(&self, arg: Node<'a>) -> Option<t::LocalId> {
         let mut place = arg;
-        while matches!(place.kind(), K::RefExpr | K::ParenExpr) {
+        while matches!(self.plain(place), K::RefExpr | K::ParenExpr) {
             place = place.children().find(|c| !c.is_token())?;
         }
         let Some(Def::Local(local)) = self.def_of_path(place) else {
@@ -5521,9 +5521,13 @@ impl<'a> Emit<'a> {
             });
         }
         // parentheses change nothing of what stands in them
-        if n.kind() == K::ParenExpr
+        if self.plain(n) == K::ParenExpr
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // nor of the place that an accessor yields
+            if self.yields.contains(&n.index()) {
+                self.yields.insert(inner.index());
+            }
             return self.value(inner);
         }
         if [&self.body.models, &self.body.to_int]
@@ -5538,6 +5542,11 @@ impl<'a> Emit<'a> {
             && self.yields.contains(&n.index())
             && let Some(inner) = n.children().find(|c| !c.is_token())
         {
+            // `&x # (p)` yields `x`, and gives `p` beside it
+            if self.return_tails.contains(&inner.index()) {
+                self.yields.insert(inner.index());
+                return self.value(inner);
+            }
             return self.expr(inner);
         }
         if self.return_tails.contains(&n.index()) {
@@ -5622,12 +5631,22 @@ impl<'a> Emit<'a> {
         Ok(t::ExprKind::Deref(Box::new(self.node_expr(n, ty, call))))
     }
 
+    /// `n` without the parentheses around it, and without a `*` that makes
+    /// no step: `*x` for a borrowed `x` is the value there, which the name
+    /// stands for (`refs.value`).
+    fn plain(&self, n: Node<'_>) -> K {
+        match n.kind() {
+            K::DerefExpr if !self.body.calls.contains_key(&n.index()) => K::ParenExpr,
+            kind => kind,
+        }
+    }
+
     /// Whether the expression names a place.
     fn place_expr(&self, n: Node<'_>) -> bool {
         if self.body.handles.binary_search(&n.index()).is_ok() {
             return false;
         }
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => n
                 .child(K::Str)
                 .is_some_and(|tok| crate::check::text_literal(tok.text(self.text))),
@@ -5686,7 +5705,7 @@ impl<'a> Emit<'a> {
     /// yields its result by `&mut` (`fn.accessor`), or a field or index
     /// of one.
     fn mutable_accessor_place(&self, n: Node<'_>) -> bool {
-        match n.kind() {
+        match self.plain(n) {
             K::CallExpr | K::MethodCall | K::DerefExpr | K::Dot | K::LBracket => self
                 .body
                 .calls
@@ -5841,7 +5860,7 @@ impl<'a> Emit<'a> {
     /// projection through the written tuple type to keep each component's
     /// own proof, including when the tuple is forwarded to another call.
     fn evidence_place(&self, n: Node<'_>) -> Option<t::Expr> {
-        let (ty, kind) = match n.kind() {
+        let (ty, kind) = match self.plain(n) {
             K::PathExpr => {
                 let Def::Local(l) = self.def_of_path(n)? else {
                     return None;
@@ -5975,7 +5994,7 @@ impl<'a> Emit<'a> {
     }
 
     fn expr_inner(&mut self, n: Node<'a>) -> R<t::Expr> {
-        let kind = match n.kind() {
+        let kind = match self.plain(n) {
             K::ParenExpr => {
                 let inner = n
                     .children()
@@ -6452,7 +6471,7 @@ impl<'a> Emit<'a> {
         // logical arguments (`logic.transport`)
         let through = {
             let mut t = e;
-            while t.kind() == K::ParenExpr
+            while self.plain(t) == K::ParenExpr
                 && let Some(inner) = t.children().find(|c| !c.is_token())
             {
                 t = inner;
@@ -8340,7 +8359,7 @@ impl<'a> Emit<'a> {
     /// such operands.
     fn pure(&self, n: Node<'_>) -> bool {
         let base = || self.base(n).is_some_and(|base| self.pure(base));
-        match n.kind() {
+        match self.plain(n) {
             K::Lit => true,
             K::PathExpr => self.place_expr(n),
             K::ParenExpr | K::FieldExpr => base(),

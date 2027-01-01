@@ -11,7 +11,8 @@
 //! the same term on every arrival: each listed place's content there
 //! becomes the variable naming it at the join, and a primitive result
 //! named only on that path becomes its definition. Nothing else is
-//! proved: a fact that holds on each path for a different reason, or a
+//! proved except explicit tag exclusions for retained enum cleanup. A
+//! fact that holds on each path for a different reason, or a
 //! weaker consequence of each, is not found (decision 6). Facts naming
 //! what is not in scope after the join (a branch's own locals, the guard
 //! of a `case`, a loop's own names) are not kept, nor is a fact whose
@@ -33,6 +34,10 @@ use proverb_core::chapter13 as c;
 use proverb_core::chapter13::terms::{Terms, View, mk};
 use proverb_store::terms::Store;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// A case proof from which cleanup needs the excluded tags. Only
+/// exclusions proved on every arriving path pass the intersection.
+pub(super) const REMAINING: &str = "remaining";
 
 pub(super) const PLACEHOLDER: &str = "$common";
 
@@ -299,7 +304,7 @@ pub(super) fn common(
     let defined = common_values(st, join);
     let reading = Reading::of(st, join, first);
     let known = edge_facts(st, first, &reading);
-    let mut facts = common_facts(k, st, join, &known);
+    let mut facts = common_facts(k, st, join, &known, &reading);
     for f in value_facts(k, st, join, &defined) {
         // a fact whose statement names what is not in scope after the
         // join (a type parameter's shape, say) is not kept
@@ -499,6 +504,7 @@ fn common_facts(
     st: &mut Store,
     join: &c::check::CommonJoin<'_>,
     known: &[Known],
+    first_reading: &Reading,
 ) -> Vec<(c::Tm, Vec<c::Tm>)> {
     let Some((first, others)) = join.edges.split_first() else {
         return vec![];
@@ -513,13 +519,37 @@ fn common_facts(
             candidates.push((f.read, vec![mk::var(st, &f.name)], f.stated));
         }
     }
+    let exclusions = |st: &mut Store, facts: &[Known], reading: &Reading| {
+        let mut out = vec![];
+        for f in facts.iter().filter(|f| {
+            f.name
+                .strip_prefix('$')
+                .is_some_and(|n| n.starts_with(REMAINING))
+        }) {
+            let h = mk::var(st, &f.name);
+            for (p, q) in super::search::exclusions(k, st, h, f.stated) {
+                let read = reading.read(st, p);
+                if !read.any_var(st, &|y| !(join.visible)(y)) {
+                    out.push((read, q, p));
+                }
+            }
+        }
+        out
+    };
+    for (p, q, stated) in exclusions(st, known, first_reading) {
+        candidates.push((p, vec![q], stated));
+    }
     for e in others {
         if candidates.is_empty() {
             break;
         }
         let reading = Reading::of(st, join, e);
         let mut here: HashMap<c::Tm, c::Tm> = HashMap::new();
-        for f in edge_facts(st, e, &reading).into_iter().rev() {
+        let facts = edge_facts(st, e, &reading);
+        for (p, q, _) in exclusions(st, &facts, &reading) {
+            here.insert(p, q);
+        }
+        for f in facts.into_iter().rev() {
             if in_scope(st, &f) {
                 here.insert(f.read, mk::var(st, &f.name));
             }

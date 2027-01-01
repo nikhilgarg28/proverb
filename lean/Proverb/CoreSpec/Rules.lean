@@ -331,6 +331,12 @@ inductive AgreeBut (L : List (String × LT)) :
         (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))) →
       AgreeBut L ps T (.whole t) (.whole u)
 
+  | opened {ps T} {fs gs : List (String × CTy Tm LT × Content Tm LT)} {ob} : fs.length = gs.length →
+      (∀ e ∈ fs.zip gs, e.1.1 = e.2.1 ∧ e.1.2.1 = e.2.2.1 ∧
+        ([] ∈ below e.1.1 ps → Content.wholePair e.1.2.2 e.2.2.2 = true)) →
+      (∀ e ∈ fs.zip gs, AgreeBut L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2) →
+      AgreeBut L ps T (.opened fs ob) (.opened gs ob)
+
 /-- Each listed local has the type and access it has in `base`, and every
 part of it that is not listed holds what it holds there. -/
 def ListedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Prop :=
@@ -366,7 +372,8 @@ def Mergeable (S : State Tm LT) (x : String) : Prop :=
 /-- `entered` is the state at the start of a join point's body or after a
 loop: each listed place written with a fresh variable, the unavailable locals
 moved-out, each shaped local in its shape with its whole components at
-fresh variables, and `L` what was known at the statement with the
+fresh variables (including with respect to every earlier shape still in
+scope), and `L` what was known at the statement with the
 variables and the parameters. -/
 def Enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT))
@@ -1171,14 +1178,14 @@ inductive Checks : Joins Tm LT → State Tm LT → Stmt Tm LT → Prop
       J.lookup j = some js → Arrives K D S js args →
       Checks J S (.jump j args)
   /-- `core.check.loop`: entering is arriving at the head; the body knows the
-  head's parameters; the statement after knows only the exit's. -/
-  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sb Sa} :
+  head's parameters. Breaks agree on the exit shape as at a join. -/
+  | loop {J S l listed params inits exitListed exitParams body rest U Ue Me Sh Sb Sa} :
       Arrives K D S { listed, params, base := S, unavailable := U } inits →
       Enters K D S listed params U [] [] Sb →
-      Enters K D S exitListed exitParams Ue Me [] Sa →
+      Enters K D S exitListed exitParams Ue Me Sh Sa →
       Checks ((l, { listed, params, base := S, unavailable := U }) ::
           (l ++ ".exit", { listed := exitListed, params := exitParams, base := S,
-                           unavailable := Ue, moved := Me }) :: J) Sb body →
+                           unavailable := Ue, moved := Me, shaped := Sh }) :: J) Sb body →
       Checks J Sa rest →
       Checks J S (.loop l listed params inits exitListed exitParams body rest)
   | continue {J S l js args} :

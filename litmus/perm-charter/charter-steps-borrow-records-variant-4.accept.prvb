@@ -1,6 +1,5 @@
 //~ question: Can erased charter steps borrow logical records (a program with `relay`) (variant 4)?
 //~ spec: perm.charter, perm.record
-//~ rfc: 0080
 
 use std::proof::Goal;
 use std::perm::Charter;
@@ -52,7 +51,7 @@ struct Right<R: ?Discard + Charter> {
 }
 
 #[attr(Erase)] fn relay<R: ?Discard + Charter>(right: &Right<R>) {
-    certify<R>(right); //~ error[P0202]: `certify` takes `right` by `&`, and the argument is passed by value
+    certify<R>(right);
 }
 
 fn main() -> u32 {

@@ -431,7 +431,7 @@ impl<T: ?Discard + ?Send, a: Loc, f: Frac> Grant<T, a, f> {
             let step: @(p.loc() === a) = _;
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &corp::borrow<
+        let out = &*corp::borrow<
             T,
             HeapStake,
             Heap,
@@ -491,7 +491,7 @@ impl<T: ?Discard + ?Send, a: Loc> Grant<T, a, FULL> {
             forall |v: Snap<T>| cell_filled<T>(self.claim.state, v).slot === Slot::Init(v)
         ) =
             filled_state<T>(self.claim.state);
-        let out = &mut corp::borrow_mut<
+        let out = &mut *corp::borrow_mut<
             T,
             HeapStake,
             Heap,
@@ -5527,7 +5527,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
         let marks: @(len(self.claim.state.sides) === n) = self.paired();
         let right: @(i < len(self.claim.state.sides)) = _;
         let inside: @(i < n) = _;
-        let q = p.add(&self, i);
+        let q = p.add(self, i);
         let there: @(q.loc() === a.elem<T>(i)) = _;
         let ok: @(
             corp::may_read<T, HeapStake, Heap, (Loc, Nat, Frac), Run<T>>(
@@ -5548,7 +5548,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat, f: Frac> Grants<T, a, n, f> {
                 may_read_run<T>(self.claim.state, a, n, f, i, v, bound, at, right);
             prove!(_) by |g: Goal| g.substitute().check()
         };
-        let out = &corp::borrow<
+        let out = &*corp::borrow<
             T,
             HeapStake,
             Heap,
@@ -5603,7 +5603,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
                     (a, n, FULL)
                 },
             >(&self.claim);
-        let q = p.add(&self, i);
+        let q = p.add(self, i);
         let there: @(q.loc() === a.elem<T>(i)) = _;
         let ok: @(
             corp::may_write<T, HeapStake, Heap, (Loc, Nat, Frac), Run<T>>(
@@ -5631,7 +5631,7 @@ impl<T: ?Discard + ?Send, a: Loc, n: Nat> Grants<T, a, n, FULL> {
                 run_filled<T>(self.claim.state, i, v).slots === set(slots, i, Slot::Init(v))
         ) =
             run_filled_slots<T>(self.claim.state, i);
-        let out = &mut corp::borrow_mut<
+        let out = &mut *corp::borrow_mut<
             T,
             HeapStake,
             Heap,

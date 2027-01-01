@@ -244,7 +244,6 @@ logic-unreachable/diverging-initializers.reject.prvb: P0255 P0200
 logic-unreachable/empty-match-needs-false-variant-3.reject.prvb: P0214
 logic-unreachable/unreachable-member-calls-variant-2.reject.prvb: P0255
 logic-unreachable/unreachable-member-calls.reject.prvb: P0255
-machine/assign-replace-then-drop.accept.prvb: P0202
 machine/birth-foreign-grant.reject.prvb: P0290
 machine/birth-wrapped-grant.reject.prvb: P0216 P0200 P0290
 machine/claim-forge.reject.prvb: P0204
@@ -321,7 +320,6 @@ perm-charter/charter-calls-before-erasure-variant-4.reject.prvb: P0200
 perm-charter/charter-result-tuples-variant-2.reject.prvb: P0200
 perm-charter/charter-result-tuples-variant-4.reject.prvb: P0200 P0200
 perm-charter/charter-steps-borrow-records-variant-3.reject.prvb: P0230 P0230
-perm-charter/charter-steps-borrow-records-variant-4.reject.prvb: P0202
 perm-charter/charter-steps-borrow-records-variant-5.reject.prvb: P0230 P0200
 perm-charter/charter-steps-construct-records-variant-2.reject.prvb: P0200
 perm-charter/charter-steps-transfer-records-variant-3.reject.prvb: P0200

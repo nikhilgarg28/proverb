@@ -1217,7 +1217,42 @@ def agreeBut (L : List (String × LT)) :
       | some fs => fs.all fun e => agreeBut L depth (below e.1 ps) e.2
           (.whole (K.part t (.field e.1))) (.whole (K.part u (.field e.1)))
       | none => false
+    | depth + 1, .opened fs ob, .opened gs ob' =>
+      !ps.isEmpty && ob == ob' && fs.length == gs.length &&
+        (fs.zip gs).all fun (f, g) =>
+          let paths := below f.1 ps
+          f.1 == g.1 && f.2.1 == g.2.1 &&
+            (!paths.contains [] || f.2.2.wholePair g.2.2) &&
+            agreeBut L depth paths f.2.1 f.2.2 g.2.2
     | _, _, _ => false
+
+/-- The new open-product step preserves agreement, given agreement of
+each recursively checked field. Field declarations are identical for
+the two openings here (the executable type comparison erases evidence). -/
+theorem agreeBut_opened (L : List (String × LT)) (depth : Nat)
+    (ps : List (List String)) (T : CTy Tm LT)
+    (fs gs : List (String × CTy Tm LT × Content Tm LT)) (ob ob' : Bool)
+    (types : ∀ e ∈ fs.zip gs, e.1.2.1 = e.2.2.1)
+    (ih : ∀ e ∈ fs.zip gs,
+      agreeBut K D O L depth (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2 = true →
+      AgreeBut K D L (below e.1.1 ps) e.1.2.1 e.1.2.2 e.2.2.2)
+    (different : ((Content.opened fs ob) == .opened gs ob') = false)
+    (h : agreeBut K D O L (depth + 1) ps T (.opened fs ob) (.opened gs ob') = true) :
+    AgreeBut K D L ps T (.opened fs ob) (.opened gs ob') := by
+  rw [agreeBut] at h
+  simp only [different, Bool.or_false, Bool.or_eq_true, List.contains_iff_mem] at h
+  rcases h with listed | h
+  · exact .listed listed
+  simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨_, rfl⟩, len⟩, fields⟩ := h
+  apply AgreeBut.opened len
+  · intro e he
+    have hf := fields e he
+    refine ⟨?_, types e he, ?_⟩
+    · simpa using hf.1.1.1
+    · intro listed
+      simpa [listed] using hf.1.2
+  · exact fun e he => ih e he (fields e he).2
 
 /-- `ListedAgree`. -/
 def listedAgree (S : State Tm LT) (listed : List (Listed Tm)) (base : State Tm LT) : Chk Unit := do
@@ -1304,10 +1339,9 @@ def arrives (S : State Tm LT) (j : String) (sig : JoinSig Tm LT) (as : List (LAr
 def enters (base : State Tm LT) (listed : List (Listed Tm)) (params : List (String × LT))
     (unavailable moved : List String) (shaped : List (String × Content Tm LT) := []) :
     M Tm LT (State Tm LT) := do
-  let leafName := fun (x : String) (p : List String) => x ++ "." ++ ".".intercalate p
-  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (leafName e.1 p)) [])
+  let shaped := shaped.map fun e => (e.1, e.2.renameLeaves (fun p => K.var (base.leafName e.1 p)) [])
   let shapeVars := shaped.flatMap fun e =>
-    (e.2.wholePaths .bool []).map fun pT => (leafName e.1 pT.1, K.snap pT.2)
+    (e.2.wholePaths .bool []).map fun pT => (base.leafName e.1 pT.1, K.snap pT.2)
   need (shaped.all fun e => e.2.partlyMoved && e.1 ∉ listed.map (·.place) && e.1 ∉ unavailable &&
       (base.lookup e.1).isSome)
     (err "core.check.join" "a local partly moved at the jumps is listed, unavailable or not in scope")
@@ -2091,19 +2125,18 @@ def checkStmt (sig : FnSig Tm LT) (J : Joins Tm LT) (S : State Tm LT) : Stmt Tm 
         -- every arrival at the head that is not moved-out before it.
         let Sb ← enters K D O S listed params U []
         inChild 0 <| checkStmt sig ((l, head) :: (l ++ ".exit", exit) :: J) Sb body
-        -- the head takes no shapes either: a partly moved local merges as
+        -- the head takes no shapes: a partly moved local merges as
         -- unavailable there (`core.check.loop`)
         let (d0, _, sh) ← takeDiffs l
         let d := d0 ++ sh.map Prod.fst
         if d.all (U.contains ·) then stable := true else U := (U ++ d).eraseDups
     need stable (err "core.check.loop" "the locals unavailable at the loop head do not settle")
-    let (Ue0, movedE, shapedE) ← takeDiffs (l ++ ".exit")
-    -- a loop's exit takes no shapes: a partly moved local there merges as
-    -- the plain rule says (`core.check.loop`)
-    let Ue := Ue0 ++ shapedE.map Prod.fst
+    -- Breaks reaching this exit agree on partial shapes as at a join.
+    -- Only the final pass contributes, after the head has settled.
+    let (Ue, movedE, shapedE) ← takeDiffs (l ++ ".exit")
     putJumps l outerHead
     putJumps (l ++ ".exit") outerExit
-    let Sa ← enters K D O S exitListed exitParams Ue movedE
+    let Sa ← enters K D O S exitListed exitParams Ue movedE shapedE
     inChild 1 <| checkStmt sig J Sa rest
   | .continue l as => do
     let some js := J.lookup l | throw (err "core.check.loop" s!"no loop {l}")

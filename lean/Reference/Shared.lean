@@ -220,6 +220,8 @@ inductive Use (T L : Type) where
   | close (p : RPlace T) | call (selected : Call T L)
 
 inductive Cleanup (T L : Type) where
+  | unpack (place : Place T L)
+  | clear (place : Place T L)
   | drop (place : RPlace T) (call : Call T L)
   | exitScope (call : Call T L)
   | release (loan : Hold T L)

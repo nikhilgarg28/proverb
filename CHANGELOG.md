@@ -25,6 +25,14 @@ only the current rules; the history lives here.
 - Core checks the common shape at each exit. Entry and back edges retain
   the loop head rule (`core.check.join`, `core.check.loop`).
 
+### Owned enum patterns (RFCs 0236 and 0238, accepted)
+
+- After a successful pattern, named locals end newest first. Ignored enum
+  fields then drop in declaration order, including nested fields (`values.drop`).
+- A failed pattern can rule out variants when checking whether an enum
+  still needs explicit use. A failed guard alone cannot rule out its variant.
+  An explicitly linear enum still requires use (`ops.pat.linear`).
+
 ## 2026-12-31
 
 ### A value changes type with a proof (RFC 0187, accepted)
