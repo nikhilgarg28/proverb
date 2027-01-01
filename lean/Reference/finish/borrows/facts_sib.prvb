@@ -1,0 +1,15 @@
+struct N {
+    x: u32,
+    y: u32,
+}
+
+fn set(x: &mut u32, v: u32) {
+    x = v;
+}
+
+fn f(n: N) {
+    let mut n = n;
+    n.y = 3;
+    set(&mut n.x, 4);
+    prove!(n.y === 3);
+}

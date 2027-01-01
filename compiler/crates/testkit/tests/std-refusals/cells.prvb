@@ -1,0 +1,67 @@
+// What `PrimitiveCell` and `Cell` don't let a caller do (`cell.right`,
+// `std.cell.local`).
+use std::cell::{Cell, CellId, PrimitiveCell, Right};
+use std::sync::Arc;
+
+pub struct Loud {
+    n: u32,
+}
+
+pub struct Shout {
+    n: u32,
+}
+
+impl Drop for Shout {
+    type Needs = Abort;
+
+    type NeedsMut = ();
+
+    type Gives = ();
+
+    fn drop(&mut self) needs(&Self::Needs, &mut Self::NeedsMut) gives(Self::Gives) {}
+}
+
+fn a_right_is_for_one_cell() -> u32 {
+    let (_, a, right_a) = PrimitiveCell::new(1u32);
+    let (_, b, _r) = PrimitiveCell::new(1u32);
+    let _ = a;
+    b.get(&right_a).wrapping_add(0) //~ error[P0312]
+}
+
+fn a_read_ends_before_a_write() -> u32 {
+    let (_, c, mut right) = PrimitiveCell::new(1u32);
+    let p = &c.get(&right);
+    c.get_mut(&mut right) = 4; //~ error[P0307]
+    p.wrapping_add(0)
+}
+
+fn a_lent_right_only_reads<i: CellId>(c: &PrimitiveCell<u32>, right: &Right<i, u32>)
+    needs(@(snap!(c).id() === i))
+{
+    c.get_mut(&mut right) = 6; //~ error[P0210]
+}
+
+fn a_cell_stays_on_its_thread(c: Cell<u32>) -> Result<Arc<Cell<u32>>, Cell<u32>> needs(&Heap, m: &mut Malloc) { //~ error[P0225]
+    Arc::new(c)
+}
+
+fn a_copy_needs_copy(c: &Cell<Loud>) {
+    let _ = c.get(); //~ error[P0225]
+}
+
+fn set_drops_without_permissions(c: &Cell<Shout>) needs(&Abort) {
+    c.set(Shout { n: 2 }); //~ error[P0225]
+}
+
+fn a_cell_is_moved_once(c: Cell<u32>) -> u32 {
+    let d = c;
+    let _ = d.get();
+    c.get() //~ error[P0310]
+}
+
+fn two_reads_may_differ(c: &Cell<u32>) {
+    let x = c.get();
+    c.set(3);
+    let y = c.get();
+    prove!(x === y); //~ error[P0312]
+}

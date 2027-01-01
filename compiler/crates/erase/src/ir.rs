@@ -129,7 +129,8 @@ pub struct Struct {
     /// fields would align it to less.
     pub align: Option<u64>,
     /// Its bytes change behind a `&`: the place of a `static mut`
-    /// (`static.mut.handle`), which is written through its address.
+    /// (`static.mut.handle`), which is written through its address, and the
+    /// content of a cell (`cell.holds`).
     pub shared_writes: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -510,9 +511,22 @@ impl Program {
         self.shared_writes(s.ty)
     }
 
-    /// Whether the bytes of a `t` change behind a `&`.
+    /// Whether some byte of a `t` changes behind a `&`: a value of it holds
+    /// a cell (`cell.holds`) or is a `static mut`. What a pointer leads to
+    /// does not count.
     pub fn shared_writes(&self, t: TypeId) -> bool {
-        matches!(self.types[t.0], Type::Struct(i) if self.structs[i].shared_writes)
+        match &self.types[t.0] {
+            Type::Struct(i) => {
+                let s = &self.structs[*i];
+                s.shared_writes || s.fields.iter().any(|f| self.shared_writes(f.ty))
+            }
+            Type::Enum(i) => {
+                let mut held = self.enums[*i].variants.iter().flat_map(|v| &v.fields);
+                held.any(|&t| self.shared_writes(t))
+            }
+            Type::Array(t, _) | Type::Slice(t) => self.shared_writes(*t),
+            _ => false,
+        }
     }
 
     /// The width in bits of the target's pointers and of `usize`.
@@ -1244,7 +1258,8 @@ impl Program {
         for part in &path {
             if let (Type::Struct(s), Proj::Field(i)) = (&self.types[t.0], part) {
                 let s = &self.structs[*s];
-                if s.align.is_some_and(|n| n > word) {
+                // what lies in a cell gives no spare values (`cell.bytes`)
+                if s.shared_writes || s.align.is_some_and(|n| n > word) {
                     return None;
                 }
                 t = s.fields[*i].ty;
