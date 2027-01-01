@@ -15403,9 +15403,8 @@ impl<'a> Body<'a> {
                 read.push((*x, q.clone(), provisional));
             }
         }
-        if read.is_empty() {
-            // the arm binds nothing: the value it tested is taken apart
-            // and dropped
+        if read.is_empty() && !declare {
+            // A shared arm has no local case scope past the jump.
             self.moved(node, &p)?;
             return self.consume_enum(p, name, args);
         }
@@ -15425,7 +15424,16 @@ impl<'a> Body<'a> {
         binds: Vec<CommitBind>,
         declare: bool,
     ) -> R<()> {
-        let tested = binds.iter().find_map(|(_, q, _)| tested_variant(q, &p));
+        // An inline arm without bindings keeps the tested payload alive
+        // until its body exits, just like an arm with named fields.
+        let tested = if binds.is_empty() {
+            self.found.iter().rev().find_map(|f| match f {
+                Found::Variant { place, variant, .. } if place == &p => Some(variant.clone()),
+                _ => None,
+            })
+        } else {
+            binds.iter().find_map(|(_, q, _)| tested_variant(q, &p))
+        };
         let Some(v) = tested else {
             return unsupported(node, "a guarded arm that binds the whole value");
         };
@@ -15470,6 +15478,17 @@ impl<'a> Body<'a> {
                 }],
             );
             arms.push((w.clone(), names, Some(closed)));
+        }
+        // A discarded linear payload is already an error at the pattern.
+        // Diagnose it before a later use of the moved scrutinee masks it.
+        if binds.is_empty()
+            && payload.iter().any(|(_, ty)| {
+                self.linear(ty)
+                    || matches!(ty, c::Ty::Param { name }
+                if self.scope.iter().any(|q| q.name == *name && q.maybe_linear))
+            })
+        {
+            return Err(self.unconsumed_linear());
         }
         self.moved(node, &p)?;
         self.push(Frame::Commit {
@@ -15543,7 +15562,17 @@ impl<'a> Body<'a> {
                     "a guarded binding inside a payload that is not an enum",
                 );
             };
+            // Register the nested payload at its parent's position. Otherwise
+            // it would end before every earlier sibling (RFC 0236).
+            let scope = &self.seg.flow.scope;
+            let index = scope.iter().rposition(|x| x == &root);
+            let before = scope.len();
             self.commit_at(node, place, &name, &args, group, declare)?;
+            if let Some(i) = index {
+                let scope = &mut self.seg.flow.scope;
+                let added = scope.len() - before;
+                scope[i + 1..].rotate_right(added);
+            }
         }
         Ok(())
     }
@@ -23913,6 +23942,14 @@ impl<'a> Body<'a> {
                     types.extend(part);
                 }
             }
+            // A test without bindings never opens its product. The winning
+            // case transfers one intact value, just as for a wildcard.
+            P::Struct { .. } | P::Tuple(_) if payload && pat_locals(pat).is_empty() => {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                if !self.plain(&ty) {
+                    types.push(ty);
+                }
+            }
             P::Struct { fields, .. } if payload => {
                 let ty = self.body_ty(pat.node, pat.ty)?;
                 for (f, u) in self.fields_of(&ty)? {
@@ -25236,6 +25273,14 @@ impl<'a> Body<'a> {
             }
             match &exits[row.arm] {
                 ArmExit::Inline => {
+                    // The decision tree can collect nested bindings after
+                    // their siblings. Cleanup follows source binding order.
+                    if let Some(pat) = arm.pat {
+                        let names: Vec<_> =
+                            pat_locals(pat).into_iter().map(|x| fx.local(x)).collect();
+                        fx.seg.flow.scope[bound_from..]
+                            .sort_by_key(|x| names.iter().position(|n| n == x));
+                    }
                     let outer = fx.match_depths.last().copied().unwrap_or(depth);
                     if arm_scope && let ArmCode::Expr(body) = &arm.code {
                         fx.expr_into(body, dest.clone())?;
