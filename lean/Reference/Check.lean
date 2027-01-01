@@ -2659,6 +2659,25 @@ private def unsizedType (w : World) (t : Ty) : Bool := Id.run do
     return a.fields.back?.any (fun field => field.ty matches .str | .slice _)
   | _ => return false
 
+/-- Whether a cell lies in a value of the type, not only behind a pointer or a
+handle in it (`cell.bytes`). -/
+partial def holdsCell (w : World) (seen : List Ty) (t : Ty) : Bool :=
+  if seen.contains t then false else
+  let next := holdsCell w (t :: seen)
+  match t with
+  | .tuple ts => ts.any next
+  | .array t _ | .slice t => next t
+  | .adt key args => w.lang.get? "cell.content" == some key || (w.adts[key]?).any fun a =>
+      let fields := (a.fields.toList.filter (!·.logical)).map (·.ty)
+      (fields ++ a.variants.toList.flatMap (·.2)).any fun part => next (part.subst args.toArray)
+  | _ => false
+
+/-- Whether `key` is a shared static, one in whose value a cell lies
+(`static.shared`). -/
+def sharedStatic (w : World) (key : String) : Bool :=
+  w.kinds[key]? == some "StaticItem" && (w.values[key]?).any (holdsCell w []) &&
+    (w.locate key).any fun (fi, node) => !w.files[fi]!.src.has node "Mut"
+
 /-- How many `Static`s a type starts with. -/
 def handles : Ty → Nat
   | .static t => handles t + 1
@@ -3893,7 +3912,10 @@ partial def pathValue (n : Nat) (mexp : Option Ty := none) : B Ty := do
         modify fun st => { st with calls := (n, sig) :: st.calls }
         return sig.ret
     match w.values[key]? with
-    | some t => return t
+    | some t =>
+      -- what lies in its cells may change between two uses of its name
+      if (← get).logic && sharedStatic w key then report "P0230" n
+      return t
     | none =>
       if let some of := propDecl w key then
         applyProp n n key of #[]

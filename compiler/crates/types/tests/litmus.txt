@@ -409,6 +409,8 @@ perm-struct/remains-linear-dropped.reject.prvb: P0216
 range-loops/range-ends-differ.reject.prvb: P0200
 static-mut/static-mut-no-permission.reject.prvb: P0228 P0200
 static-read/static-written.reject.prvb: P0228
+static-shared/in-a-proposition.reject.prvb: P0230
+static-shared/written.reject.prvb: P0228
 text-lit/from-static.accept.prvb: P0200
 text-lit/literal-without-from-static.reject.prvb: P0200
 transmute/align-to-bool.reject.prvb: P0225
