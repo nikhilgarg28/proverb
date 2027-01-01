@@ -79,7 +79,8 @@ places too. Nothing else has to be said for:
 
 Naming it needs `&Globals`, as today. A function that is given `&LOG` doesn't need it.
 
-A proof knows nothing of the value but its type, and that it is the same at each use. In particular it doesn't learn that an
+A proof knows nothing of the value but its type. It doesn't know either that two uses of `LOG` give the same lock. Code that
+needs this lends it once, `let log = &LOG;`. A later RFC can add the fact without breaking anything. In particular a proof doesn't learn that an
 atomic started at 0, since another thread may have changed it. This holds of the plain fields too. They do keep their
 written value, but one rule for the whole static is simpler, and a constant can say the rest.
 
@@ -145,8 +146,8 @@ A bare `PrimitiveCell` can't be a static, and has no `Global`. Its right would h
 
 - `static.shared.globals` speaks of a shared static, in place of a static whose type implements `Global`. So a struct with an
   atomic needs `&Globals` although it has no `impl`.
-- In the core, the content of a static is the term of its initializer. For a shared one it is a term of which only the type is
-  known. Otherwise a proof would learn that an atomic still has its first value.
+- In the core, the content of a static is the term of its initializer. Naming a shared one is there a call
+  of a trusted accessor without a body, as `static_get` is today, so only the type is known. Otherwise a proof would learn that an atomic still has its first value.
 - A static whose type holds no cell stays in read-only memory, also where its type implements `Global`.
 - A `static mut` may be written with starting values too. It keeps its own rules for everything else.
 - `ThreadLocal<T>` keeps its rule (`static.thread`): it is written as a `T` and isn't a shared static. What is written may hold
@@ -183,13 +184,13 @@ Three accepted examples have to change:
 | Area | Effect |
 |---|---|
 | Types and interfaces | `Global` has a type and a function. `Stored` goes away. |
-| Contracts, logic and proofs | The value of a shared static is unknown to proofs, and the same at each use. |
+| Contracts, logic and proofs | The value of a shared static is unknown to proofs, at each use anew. |
 | Ownership and permissions | The permissions inside a lock in a static exist from the start, by the `trusted` reason of its type. |
 | Erasure and runtime behavior | No handle and no load of an address. The static lies in writable memory, aligned as its type. |
 | Modules, compilation and caching | The initializer is data, as for other statics. An edit of it changes only that data. |
 | C interoperability | An `Atomic<u64>` in a static has the address and the layout of an `_Atomic uint64_t`. Exporting one is left to chapter 115. |
 | Diagnostics | `Atomic::new(0)` in an initializer gets the advice to write `0`. |
-| Trust model and Lean model | One claim for each `impl` that needs one, in place of three. The core gets one more form of a static's data: a value made from its start. The Lean model comes first. |
+| Trust model and Lean model | One claim for each `impl` that needs one, in place of three. The core gets two more forms of a static's data, for a cell's content and for a part without bytes. The proof kernel gets nothing. The Lean model comes first. |
 
 ## Alternatives
 

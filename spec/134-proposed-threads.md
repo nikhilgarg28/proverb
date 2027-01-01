@@ -353,7 +353,9 @@ in a static, in an element of an array and in the copy of a machine or a thread 
 
 `NAME` is a place, and so are its parts. It can only be lent with `&`, and any number of threads may
 use it at once. So `LOG.lock()` works any number of times, and `LOG.into_inner()` and `LOG.get_mut()`
-are errors. The logic knows of its snapshot only the type, and that it is the same at each use.
+are errors. The logic knows of its snapshot only the type.
+Nothing follows about two uses of the name. A proof that needs one value lends it once, as with
+`let log = &LOG;`.
 
 r[static.shared.start]
 The body of `start` is a constant expression in which the parameter may also stand, and in which a
@@ -665,7 +667,7 @@ parts of a location have no declaration, so asm code cannot use them.
 | `const.eval.order` | a starting value needs the body of its type's `start` |
 | `syntax.body-to-come` | `..` may end a struct literal in a `trusted` `start` (`static.shared.start`) |
 | `static.read` | a shared static is named with `&Globals`, and what lies in its cells changes |
-| `core.check.static`, `core.dyn.static` | the content of a shared static is not the term of its initializer but one unknown term of its type; its block holds what the starting values stand for, and the permissions that a `trusted` `start` leaves out |
+| `core.check.static`, `core.dyn.static` | naming a shared static is a call of a trusted accessor without a body that needs `&Globals`, so its content is an unknown value of its type and not the term of its initializer; its block holds what the starting values stand for, and the permissions that a `trusted` `start` leaves out |
 | `types.class.literal` | the type of a shared static need not be `Literal`, as that of a `static mut` |
 | `static.class` | "holds no permission" becomes "holds no root permission"; `static.shared.class` says what else changes |
 | `static.mut.handle`, `static.mut.init` (RFC 0128) | "The program is sequential" goes, and `static.mut.shared` says why `acquire` is one step; the class is that of `static.shared.class` |
