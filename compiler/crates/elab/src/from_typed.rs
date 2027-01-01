@@ -15475,18 +15475,24 @@ impl<'a> Body<'a> {
             self.seg.flow.scope.push(x.to_string());
             self.seg.flow.whole.insert(x.to_string());
         }
-        // names inside an enum component of the payload commit it next
-        let mut nested: Vec<(usize, Vec<CommitBind>)> = vec![];
+        // Commit the outermost remaining enum first. It may be a field
+        // of a product in the payload, not just a direct case binder.
+        fn next_enum(q: &c::Place) -> Option<&c::Place> {
+            match q {
+                c::Place::Field { p, .. } => next_enum(p),
+                c::Place::Payload { p, .. } => Some(next_enum(p).unwrap_or(p)),
+                _ => None,
+            }
+        }
+        let mut nested: Vec<(c::Place, Vec<CommitBind>)> = vec![];
         for (x, q, provisional) in binds {
             let Some(from) = rebased(&q, &p, &v, &payload) else {
                 return unsupported(node, "a guarded binding outside the tested payload");
             };
-            if let Some(i) = payload.iter().position(|(y, _)| {
-                tested_variant(&from, &c::Place::Loc { x: y.to_string() }).is_some()
-            }) {
-                match nested.iter_mut().find(|(j, _)| *j == i) {
+            if let Some(place) = next_enum(&from) {
+                match nested.iter_mut().find(|(other, _)| other == place) {
                     Some((_, group)) => group.push((x, from, provisional)),
-                    None => nested.push((i, vec![(x, from, provisional)])),
+                    None => nested.push((place.clone(), vec![(x, from, provisional)])),
                 }
                 continue;
             }
@@ -15506,8 +15512,17 @@ impl<'a> Body<'a> {
                 },
             );
         }
-        for (i, group) in nested {
-            let (y, ty) = payload[i].clone();
+        for (place, group) in nested {
+            let Some((root, fields)) = variant_key(&place) else {
+                return unsupported(node, "a nested enum outside the tested payload");
+            };
+            let mut ty = self.owned[&root].clone();
+            for f in fields {
+                let Some((_, u)) = self.fields_of(&ty)?.into_iter().find(|(g, _)| *g == f) else {
+                    return bug(node, "a missing field in a tested payload");
+                };
+                ty = u;
+            }
             // a Copy enum's names were all copied; it is not moved
             if self.copy(&ty) {
                 continue;
@@ -15518,14 +15533,7 @@ impl<'a> Body<'a> {
                     "a guarded binding inside a payload that is not an enum",
                 );
             };
-            self.commit_at(
-                node,
-                c::Place::Loc { x: y.to_string() },
-                &name,
-                &args,
-                group,
-                declare,
-            )?;
+            self.commit_at(node, place, &name, &args, group, declare)?;
         }
         Ok(())
     }
@@ -15687,11 +15695,11 @@ impl<'a> Body<'a> {
         }
         if let Exit::Jump(j) = &exit {
             // An arm's own locals end before the fields of outer locals.
-            if self
-                .doomed
-                .get(j)
-                .is_some_and(|xs| xs.ends.iter().any(|(_, part)| matches!(part, Part::Open(_))))
-            {
+            if self.doomed.get(j).is_some_and(|xs| {
+                xs.ends
+                    .iter()
+                    .any(|(_, part)| matches!(part, Part::Open(_)))
+            }) {
                 self.end_to(depth)?;
             }
             self.drop_doomed(j)?;
@@ -24043,7 +24051,9 @@ impl<'a> Body<'a> {
         } else {
             None
         };
-        let by_value = by_value && commit.is_none();
+        // A conditional match tests in place but still moves the payload
+        // on success. Preserve ownership for the ignored slots below.
+        let test_by_value = by_value && commit.is_none();
         let mut arms = vec![ArmRef {
             commit,
             node: pat.node,
@@ -24059,7 +24069,7 @@ impl<'a> Body<'a> {
         let mut rows = vec![Row {
             cols: vec![Col {
                 place,
-                by_value,
+                by_value: test_by_value,
                 ty,
                 pat,
                 known: None,
