@@ -360,6 +360,23 @@ For example, `Option<Ticket>` fails if `Ticket` is `!Discard`. Report
 the path to the value. A generated cross-crate call that transfers such
 a value requires an unsafe entry and a checked disposition at the caller.
 
+Apply [`values.drop.discard` and `mem.containers.drop`](49-proposed-drop-contracts.md)
+before deciding which case applies. A value with a conditional drop
+can be neither linear nor `Discard`. The result must still meet
+[`rust.generic.types`](234-proposed-generic-rust.md). For example,
+`Box<u8, Malloc>` needs `&mut Malloc` to drop. A caller in Proverb
+can find that allocator implicitly. Safe Rust cannot lend it under
+`rustout.rights`. A mapping for internal use grants no export.
+
+For a record of counters and `Vec<u8, Malloc>`, replacing
+`#[derive(!Discard)]` with `#[derive(Drop)]` permits local cleanup.
+Deleting the attribute alone fails `values.drop.fields`. A written
+`Drop` with empty needs and gives can instead use the ambient allocator
+and leave the vectors to field cleanup. Consume any `Foreign<T>` with
+its foreign release function in that body under
+[`foreign.own`](115-proposed-foreign-boundary.md). Never rely on Rust
+running a destructor to maintain a proved fact.
+
 ## Dependencies
 
 r[rustout.crates]
