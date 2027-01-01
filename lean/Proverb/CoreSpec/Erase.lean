@@ -216,14 +216,15 @@ partial def rty (P : Kernel.Program) : Kernel.Ty → Except String RTy
   | .logical .. | .any _ _ (.logical ..) => pure .erased
   | .any bs _ body => return .package (← rty P body) (← packageGroups P bs)
 
-/-- Whether a runtime type leaves out a type that has no value at run time,
-at any depth: then distinct core types have it. -/
-partial def RTy.hides : RTy → Bool
-  | .erased => true
-  | .ptr t | .array t _ | .slice t | .package t _ => t.hides
-  | .tuple ts .. | .named _ ts => ts.any RTy.hides
-  | .fnPtr ps r => ps.any (·.2.hides) || r.hides
-  | _ => false
+/-- Whether another core type may have the runtime type of `t`: some part of
+`t` has no value at run time, or is a trait value, whose runtime type leaves
+out what its bounds say. The runtime type alone does not show it, since a
+pointer to such a part is a pointer to `()`. -/
+def sharesRuntimeType (P : Kernel.Program) : Kernel.Ty → Bool :=
+  anyComponent fun
+    | .logical .. | .any .. => true
+    | .named n .. => P.structs.any (fun d => d.name == n && d.phantom) || P.enums.any (fun d => d.name == n && d.phantom)
+    | _ => false
 
 def instanceName (g : String) (keys : List RTy) (chosen : List String := []) : String :=
   if keys.isEmpty then g else
@@ -234,22 +235,22 @@ mutual
 
 /-- The implementations that tell apart the instances of one definition at
 closed types `ts`, with the evidence `es` for its bounds there. The runtime
-types do, unless one of them leaves out a type: an implementation chosen for
-that type may still run. What a body does depends on such a type only
+types do, unless another core type may have one of them: an implementation
+chosen for that type may still run. What a body does depends on such a type only
 through evidence: its own, and that which a type it names carries
 (`core.check.evidence`). -/
 partial def chosen (P : Kernel.Program) (ts : List Kernel.Ty) (es : List Kernel.Ev) :
     Except String (List String) := do
-  if !(← ts.mapM (rty P)).any RTy.hides then return []
+  if !ts.any (sharesRuntimeType P) then return []
   return (← ts.mapM (chosenIn P)).flatten ++ (← es.filterMapM (chosenBy P))
 
 /-- The implementations in the evidence that the type `t` carries. -/
 partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List String) := do
   match t with
   | .ptr (.param _) => pure []
-  | .ptr u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
+  | .ptr u | .static u | .array u _ | .slice u | .any _ _ u => chosen P [u] []
   | .tuple ts .. => chosen P ts []
-  | .fnPtr _ ps r => chosen P (ps ++ [r]) []
+  | .fnPtr _ ps r | .externFn _ ps r => chosen P (ps ++ [r]) []
   | .named _ ts _ es =>
     -- The enclosing runtime type has already been checked. A parameter
     -- left in a tag is supplied by the package, not by this instance.
@@ -258,11 +259,15 @@ partial def chosenIn (P : Kernel.Program) (t : Kernel.Ty) : Except String (List 
     else chosen P ts es
   | _ => pure []
 
-/-- The implementation `e` names, at its types. -/
+/-- The implementation `e` names, at its types. A hidden type has one
+placeholder there, as in `rty`: what runs for it comes with the trait value. -/
 partial def chosenBy (P : Kernel.Program) (e : Kernel.Ev) : Except String (Option String) := do
   match e with
   | .impl name ts _ reqs =>
-    pure (some (instanceName name (← ts.mapM (rty P)) (← chosen P ts reqs)))
+    let key : Kernel.Ty → Except String RTy
+      | .param _ => pure (.int 8 false)
+      | t => rty P t
+    pure (some (instanceName name (← ts.mapM key) (← chosen P ts reqs)))
   | .bound .. => pure none
 
 end
