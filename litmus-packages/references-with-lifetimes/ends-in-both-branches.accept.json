@@ -1,0 +1,16 @@
+{
+  "question": "May a place be written after an `if` in whose branches its borrow ended?",
+  "spec": [
+    "refs.end",
+    "core.check.join.release"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn f(c: bool) -> u32 {\n    let mut n = 41u32;\n    let kept = Some(&n);\n    let mut seen = 0u32;\n    if c {\n        match kept { Some(r) => { seen = *r; } None => {} }\n        n = 1;\n    }\n    n = seen.wrapping_add(1);\n    n\n}\n\n// f(true) => 42\n"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
