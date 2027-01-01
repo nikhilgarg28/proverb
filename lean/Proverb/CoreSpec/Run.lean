@@ -807,6 +807,9 @@ partial def memOp (P : Kernel.Program) (op : MemOp) (types : List Kernel.Ty) (ar
     let p :: _ := args | stuck "invalid System deallocation"
     let some _ ← environment "free" [← read P p] | stuck "invalid System pointer"
     return .ret []
+  if let .sharedStatic x := op then
+    let some b := (← get).statics.lookup x | stuck s!"no static {x}"
+    return .retPlaces [b]
   let T :: _ := types | stuck "a memory operation without its type"
   let ptrAt (b : Binding) : M Loc := do
     let [.ptr blk off] ← read P b | stuck "a memory operation on a value that is not a pointer"

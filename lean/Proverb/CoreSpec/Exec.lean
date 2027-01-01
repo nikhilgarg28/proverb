@@ -500,6 +500,11 @@ def memOpOk (op : MemOp) (sig : FnSig Tm LT) (phantom : CTy Tm LT → Bool)
     (cell c).any (isParam T) && phantom right && (match sig.ret with | .places [(true, r)] => isParam T r | _ => false)
   | .staticGet, [T], [(.val, .static h)] =>
     isParam T h && (match sig.ret with | .places [(false, r)] => isParam T r | _ => false)
+  -- which static it is, and its type, is for the program to say
+  -- (`sharedPlaceOk`)
+  | .sharedStatic _, [], needs =>
+    needs.all (fun (m, t) => m == .shr && phantom t) && sig.generic.isEmpty && sig.needs.isEmpty && sig.gives.isEmpty &&
+      (match sig.ret with | .places [(false, _)] => true | _ => false)
   | .sizeOf, [_], [] | .alignOf, [_], [] =>
     match sig.ret with | .owned r => usize r | _ => false
   | _, _, _ => false

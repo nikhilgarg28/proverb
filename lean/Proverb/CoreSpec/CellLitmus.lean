@@ -224,6 +224,62 @@ def runProgram (base : Program) (R : Ty) (body : S) : Program :=
     fns := ("add32", { params := [("a", .val, u32), ("b", .val, u32)], ret := .owned u32, intrinsic := some (.arith .add .wrapping) }) :: opFns ++ helpers.map (fun (n, g, _) => (n, g)) ++ P.fns
     bodies := helpers.map (fun (n, _, b) => (n, b)) ++ P.bodies }
 
+/-! ## Shared statics (`static.shared`)
+
+```
+static LOG: Logged = (1, 7);               // struct Logged { tag: u32, c: Content<u32> }
+fn log(r: &Permission) -> &Logged          // the place, and what it needs
+```
+-/
+
+def loggedDatum (n : Int) : Datum := .fields [.const (.int 1 32 false false), .within "cell" (.fields [.const (.int n 32 false false)])]
+def logStatic : StaticDecl := { name := "LOG", ty := beside, init := loggedDatum 7, shared := true }
+def logSig : Sg := { params := [("r", .shr, permission)], ret := .places [(false, beside)], intrinsic := some (.mem (.sharedStatic "LOG")) }
+
+def withRight (s : S) : S := let_ "r" permission (.struct permission [] []) s
+def endRight (s : S) : S := let_ "d" unit (call "drop" [permission] [.val (.move (loc "r"))]) s
+def atLog (s : S) : S := .holdCall "l" { callee := .fn "log" } [.shr (loc "r")] [] [] [] s
+
+/-- `{ let p = log(&r); put_in(&p, 9) }`, then the cell read through a second call. -/
+def sharedRun : S :=
+  withRight <| atLog <| let_ "u" unit (call "put_in" [] [.shr (loc "l"), u32c 9]) <| .release "l" [] <|
+  atLog <| .holdCall "h" { callee := .fn "get", types := [u32] } [.shr (.field (loc "l") "c"), .shr (loc "r")] [] [] [] <|
+  let_ "x" u32 (.use (.copy (loc "h"))) <| let_ "t" u32 (.use (.copy (.field (loc "l") "tag"))) <|
+  .release "h" [] <| .release "l" [] <| endRight <|
+  let_ "sum" u32 (call "add32" [] [p_ "x", p_ "t"]) <| .ret (.copy (loc "sum")) []
+
+/-- The value of a shared static moved out of its place. -/
+def sharedMoved : S :=
+  withRight <| atLog <| let_ "x" beside (.use (.move (loc "l"))) <| .release "l" [] <| endRight <| .ret (GenericRunLitmus.int 0 32 false) []
+
+def zero32 : S := .ret (GenericRunLitmus.int 0 32 false) []
+
+/-- Name, the static, what gives its place, a body, and what the check says. -/
+def sharedCases : List (String × StaticDecl × Sg × S × String) := [
+  ("a shared static written behind its borrow", logStatic, logSig, sharedRun, "ok"),
+  ("a shared static moved out", logStatic, logSig, sharedMoved, "core.check.hold"),
+  ("a shared static read by its name", logStatic, logSig,
+    let_ "x" u32 (.use (.copy (.field (.stat "LOG") "tag"))) <| .ret (.copy (loc "x")) [], "core.check.static"),
+  ("the address of a shared static", logStatic, logSig,
+    let_ "x" (.static beside) (.use (.staticAddr (.stat "LOG"))) zero32, "core.check.static"),
+  ("a cell in a static that is not shared", { logStatic with shared := false }, { logSig with intrinsic := none }, zero32, "core.check.static"),
+  ("a shared static that is mutable too", { logStatic with mutable := true }, logSig, zero32, "core.check.static-mut"),
+  ("a cell filled outside its module",
+    { logStatic with init := .fields [.const (.int 1 32 false false), .fields [.const (.int 7 32 false false)]] }, logSig, zero32, "core.check.static"),
+  ("a cell filled with two values",
+    { logStatic with init := .fields [.const (.int 1 32 false false), .within "cell" (.fields [.const (.int 7 32 false false), .const (.int 7 32 false false)])] },
+    logSig, zero32, "core.check.static"),
+  ("the place of a static that is not shared", { logStatic with ty := u32, init := .const (.int 7 32 false false), shared := false },
+    { logSig with ret := .places [(false, u32)] }, zero32, "core.check.prim"),
+  ("the place of a shared static at another type", logStatic, { logSig with ret := .places [(false, u32)] }, zero32, "core.check.prim"),
+  ("the place of a shared static to write", logStatic, { logSig with ret := .places [(true, beside)] }, zero32, "core.check.prim"),
+  ("the place of a shared static with a promise", logStatic, { logSig with gives := [("h", .ty (c "True"))] }, zero32, "core.check.prim"),
+  ("the place of a shared static for a value", logStatic, { logSig with params := [("n", .val, u32)] }, zero32, "core.check.prim")]
+
+def sharedProgram (base : Program) (d : StaticDecl) (sig : Sg) (body : S) : Program :=
+  let P := runProgram base u32 body
+  { P with fns := ("log", sig) :: P.fns, statics := d :: P.statics }
+
 /-- A signature that is not the operation's. -/
 def shapes : List (String × Sg) := [
   ("a cell's address from a cell given by value", { cellSig .cellAt with params := [("c", .val, content T)] }),
@@ -236,6 +292,7 @@ def programs (base : Program) : List (String × Program) :=
   let P := withDecls base
   cases.map (fun t => (s!"cells, {t.name}", traitProgram P t))
     ++ runs.map (fun (n, R, body, _) => (s!"cells, {n}", runProgram base R body))
+    ++ sharedCases.map (fun (n, d, sig, body, _) => (s!"shared statics, {n}", sharedProgram base d sig body))
     ++ shapes.map (fun (n, sig) =>
       let P := runProgram base u32 (.ret (GenericRunLitmus.int 0 32 false) [])
       (s!"cells, {n}", { P with fns := ("odd", sig) :: P.fns }))
