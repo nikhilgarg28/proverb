@@ -29,6 +29,31 @@ def executeCaller (p : Program) (name : String) : Except String (List (String ×
   | .next _ => throw "unexpected step"
 
 def main (args : List String) : IO Unit := do
+  if let ["mutants",input,output] := args then
+    let env ← Proverb.ProofKernel.initial
+    let rows ← IO.FS.Handle.mk input .read
+    let rules ← IO.FS.Handle.mk ((System.FilePath.mk input).withFileName "rules.txt") .read
+    let out ← IO.FS.Handle.mk output .write
+    repeat
+      let line ← rows.getLine
+      if line.isEmpty then break
+      let json ← IO.ofExcept (Json.parse line)
+      let data ← IO.ofExcept (json.getObjValAs? Exported "program")
+      let p := linkRuntime (data.program env)
+      let [(name,b)] := p.bodies.filter (·.1.endsWith "::exercise")
+        | throw (IO.userError "expected one caller")
+      let result := match Owned.run p {pc := .exec b} 10000 with
+        | .ok (.returned ..) => "clean"
+        | .ok (.stuck f) => "fault " ++ (((reprStr f.fault).splitOn " ").headD "?")
+        | .ok .aborted => "abort"
+        | .error g => "gap " ++ g.form
+        | .ok (.next _) => "unexpected step"
+      out.putStrLn (name ++ " " ++ result)
+      let rule ← rules.getLine
+      if rule.trimAscii == "accept".toSlice && result.startsWith "fault " then
+        out.flush
+        throw (IO.userError s!"accepted fault in {name}: {result}")
+    return
   let [input,output] := args | throw (IO.userError "expected manifest, output")
   let env ← Proverb.ProofKernel.initial
   let files : Array String ← IO.ofExcept (fromJson? (← IO.ofExcept (Json.parse (← IO.FS.readFile input))))

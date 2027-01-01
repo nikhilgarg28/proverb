@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -240,6 +241,9 @@ def compare(args, work):
     if args.compiler_core or args.ci:
         callers.append(("counter", (HERE / "owned-compiler" / "counter.prvb").read_text()))
         compiler_runs(args, work, driver, callers[args.start:][:args.limit])
+        if args.ci:
+            subprocess.run([sys.executable, HERE / "owned-mutants.py", "--ci", "--work", work,
+                            "--cargo", args.cargo, "--lake", args.lake], check=True)
     if not args.compiler_core:
         compare_batches(args, rows[args.start:][:args.limit], driver, work)
 

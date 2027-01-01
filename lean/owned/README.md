@@ -73,3 +73,26 @@ The plan uses `Checks` directly. Executable checker success would need a separat
 The riskiest lemma shows that `Arrives` at a saved target plus its `Enters` derivation reestablishes the target invariant on the *same heap*. Reconcile listed values and logical arguments, moved and shaped fields, and unavailable plain locals without losing an obligation. A continue retains the head. A break switches to its distinct exit state. Induct on finite steps, avoiding recursion on loop syntax.
 
 Estimate 4,000–7,000 Lean lines, roughly half for stores, places and obligations, the rest for control, calls, glue and progress. This excludes proving the logic and checker bridges.
+
+## Mutation trial
+
+Run `owned-mutants.py` with the same --cargo and --lake options after
+`owned-runs.py --reuse --compiler-core`. The manifest must describe the
+current compiler, library and corpus. Seed 1004 picks one edit per
+available category per module. Each module has an unmodified control.
+The extra directed edits cover faults rarely reachable by substituting
+an existing operand. No mutated program is compiled to C.
+
+The Rust test checks every exported program against the stamped library.
+The full trial replays the Lean proof library and checks one body per
+edit category, plus a control. CI runs the smaller fixed caller set
+through Rust and the ownership machine. Each caller contains all sampled
+calls and stops on a fault or after 10,000 steps. Fuel exhaustion is
+reported separately from completion. A rejection with a clean execution
+need not be an error because the rules cover unexecuted branches too.
+
+The files in `.lake/owned/mutants` use the same order. Row i in
+cases.json identifies the edit and body, line i of inputs.jsonl is the
+corresponding portable program, rules.txt gives the Rust verdict and
+outcomes.txt records execution. The sample and its verdicts are in
+selected.json and kernel.json. An accepted fault fails the trial.
