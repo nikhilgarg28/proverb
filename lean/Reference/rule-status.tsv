@@ -639,17 +639,17 @@ mach.type.records	outside the fragment
 mach.value	outside the fragment
 mach.value.size	outside the fragment
 macro.attr	applies, not modelled
-macro.collision	applies, not modelled
+macro.collision	partly	Reference.MacroDecls.publish	Check generated slots against written, imported and generated headers
 macro.derive	applies, not modelled
 macro.derive.generated	applies, not modelled
-macro.error	applies, not modelled
-macro.error.atomic	applies, not modelled
+macro.error	partly	Reference.MacroDecls.Fallible.run	First refusing guard determines the result
+macro.error.atomic	partly	Reference.MacroDecls.Fallible.finish	Failed result contributes no batch
 macro.fn	applies, not modelled
 macro.fn.code	applies, not modelled
 macro.fn.no-macro	applies, not modelled
-macro.fn.tier	applies, not modelled
+macro.fn.tier	partly	Reference.MacroDecls.schedule	Availability of inputs before a declaring macro runs
 macro.model.derived	applies, not modelled
-macro.require	applies, not modelled
+macro.require	partly	Reference.MacroDecls.publish	Check header obligations after gathering the batch
 macro.require.bounds	applies, not modelled
 macro.template	applies, not modelled
 macro.template.fill	applies, not modelled
@@ -663,7 +663,7 @@ macro.use.attribute	applies, not modelled
 macro.use.call	applies, not modelled
 macro.use.const	applies, not modelled
 macro.use.expansion	applies, not modelled
-macro.use.function	applies, not modelled
+macro.use.function	partly	Reference.MacroDecls.FunctionInput.ByMode.place	Select and place parameter fragments by mode
 macro.use.options	applies, not modelled
 macro.use.params	applies, not modelled
 macro.use.variadic	applies, not modelled
@@ -673,11 +673,11 @@ macro.value.code	applies, not modelled
 macro.value.decl	applies, not modelled
 macro.value.generated	applies, not modelled
 macro.value.identity	applies, not modelled
-macro.value.impl	applies, not modelled
+macro.value.impl	partly	Reference.MacroDecls.mount	Admit a receiver shape and instantiate its methods
 macro.value.name	applies, not modelled
 macro.value.trait	applies, not modelled
 macro.value.type	applies, not modelled
-macro.value.var	applies, not modelled
+macro.value.var	partly	Reference.MacroDecls.Binding.bind	Bind payload variables in the variant layout
 mem.abandon	outside the fragment
 mem.addr	outside the fragment
 mem.alloc.arena	outside the fragment
