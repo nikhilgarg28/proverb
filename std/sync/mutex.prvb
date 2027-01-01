@@ -161,12 +161,10 @@ pub struct When<k: Lifetime, T: ?Discard, C> {
     ..,
 }
 
-// Waits until the lock is free and `c` holds of the value (`std.lock.when`).
-pub fn lock_when<k: Lifetime, T: ?Discard, C: Condition<T>>(m: Ref<k, Mutex<T>>, c: C) -> When<
-    k,
-    T,
-    C,
->;
+impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
+    // Waits until the lock is free and `c` holds of the value (`std.lock.when`).
+    pub fn lock_when<C: Condition<T>>(&self, c: C) -> When<k, T, C>;
+}
 
 // What its end takes back.
 pub struct Taken<k: Lifetime, T: ?Discard> {

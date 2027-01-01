@@ -258,12 +258,10 @@ struct When<k: Lifetime, T: ?Discard, C> {
     c: C,
 }
 
-fn lock_when<k: Lifetime, T: ?Discard, C: Condition<T>>(m: Ref<k, Mutex<T>>, c: C) -> When<
-    k,
-    T,
-    C,
-> {
-    When { m, c }
+impl<k: Lifetime, T: ?Discard> Ref<k, Mutex<T>> {
+    fn lock_when<C: Condition<T>>(&self, c: C) -> When<k, T, C> {
+        When { m: self, c }
+    }
 }
 
 // Waits, and lends the value for `k`.
