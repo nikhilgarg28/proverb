@@ -752,10 +752,9 @@ fn t(c: bool) {{ let mut v = dd(65i32); {body} }}"
     }
 }
 
-#[test]
-fn nested_enum_payloads_end_at_the_arm_exit() {
+fn assert_drop_trace(body: &str, expected: &str) {
     let w = workspace::Workspace::new();
-    w.write("main.prvb", r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
+    let declarations = r#"import c "stdio.h" { trusted "C standard" fn putchar(c: i32) -> i32; }
 struct G { tag: i32 }
 impl Drop for G { type Needs = (); type NeedsMut = (); type Gives = ();
  fn drop(&mut self) needs(&Needs, &mut NeedsMut) gives(Gives) { let _ = putchar(self.tag); } }
@@ -768,8 +767,23 @@ fn eate(x: E) { let _ = putchar(43i32); }
 enum F { X(G, G), Y(G), Z }
 struct P { a: F, b: G }
 enum E { A(F, G), B(P, G), C(G, F, G), D }
+"#;
+    w.write("main.prvb", format!("{declarations}{body}"));
+    for profile in ["dev", "release"] {
+        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
+        assert!(
+            out.status.success(),
+            "{profile}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{profile}");
+    }
+}
 
-fn m7(e: E) { let E::B(P { a: _, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
+#[test]
+fn nested_enum_payloads_end_at_the_arm_exit() {
+    assert_drop_trace(
+        r#"fn m7(e: E) { let E::B(P { a: _, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
 fn m1(e: E) { let E::B(P { a: F::Z, b: _ }, v1) = e else { pc(47i32); return; }; pc(46i32); }
 fn s389(e: E) { let E::B(P { a: F::X(_, _), b: _ }, v1) = e else { pc(47i32); return; }; eat(v1); pc(46i32); }
 
@@ -789,15 +803,87 @@ fn main() -> u32 {
     o5(E::C(g(65i32), F::X(g(66i32), g(67i32)), g(68i32)));
     o3(E::A(F::Y(g(65i32)), g(66i32)));
     0
-}"#);
-    for profile in ["dev", "release"] {
-        let out = w.run(&["run", "--backend", "c", "--profile", profile, "main.prvb"]);
-        assert!(
-            out.status.success(),
-            "{profile}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let expected = concat!(".CAB", ".CB", "(D.ABC", "-BA.", "-BA.", "(B-ACD.", "-AB.");
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{profile}");
+}"#,
+        concat!(".CAB", ".CB", "(D.ABC", "-BA.", "-BA.", "(B-ACD.", "-AB."),
+    );
+}
+
+#[test]
+fn alternative_payloads_end_after_the_shared_body() {
+    assert_drop_trace(
+        r#"fn wild(e: E) { match e { E::A(_, _) | E::B(_, _) => pc(45i32), E::C(v, _, _) => { eat(v); } E::D => {} } pc(46i32); }
+fn named(e: E) { match e { E::A(_, v) | E::B(_, v) => { eat(v); pc(45i32); } E::C(v, _, _) => { eat(v); } E::D => {} } pc(46i32); }
+fn main() -> u32 {
+wild(E::A(F::Z, g(65i32)));
+wild(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+named(E::A(F::Y(g(65i32)), g(66i32)));
+named(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+ 0
+}"#,
+        "-A.-AB.(B-A.(B-A.",
+    );
+}
+
+#[test]
+fn different_outer_variants_do_not_share_an_inner_test() {
+    assert_drop_trace(
+        r#"#[derive(!Discard)] struct L { n: i32 }
+fn end(l: L) { let L { n } = l; pc(n); }
+#[derive(!Discard)] enum Q { Y(L), Z }
+#[derive(!Discard)] enum W { A(Q), B(G), C }
+
+fn t(e: W) {
+  match e {
+    W::A(Q::Y(l)) => end(l),
+    W::A(Q::Z) => pc(49i32),
+    W::B(_) => pc(50i32),
+    W::C => pc(51i32),
+  }
+  pc(46i32);
+}
+
+fn main() -> u32 {
+t(W::A(Q::Y(L { n: 65i32 })));
+t(W::A(Q::Z));
+t(W::B(g(66i32)));
+t(W::C);
+ 0
+}"#,
+        "A.1.2B.3.",
+    );
+}
+
+#[test]
+fn whole_fallback_keeps_the_scrutinee_after_a_failed_inner_test() {
+    assert_drop_trace(
+        r#"fn fallback(e: E) {
+    match e {
+        E::A(F::Y(v2), v3) => { eat(v2); }
+        v4 => { eate(v4); }
     }
+}
+
+fn main() -> u32 {
+fallback(E::A(F::Y(g(65i32)), g(66i32)));
+fallback(E::A(F::X(g(65i32), g(66i32)), g(67i32)));
+fallback(E::A(F::Z, g(65i32)));
+fallback(E::B(P { a: F::Z, b: g(65i32) }, g(66i32)));
+ 0
+}"#,
+        "(AB+ABC+A+AB",
+    );
+}
+
+#[test]
+fn repacked_field_ends_before_rejoining_an_open_sibling() {
+    assert_drop_trace(
+        r#"struct Pair { a: G, b: G }
+fn d3(mut s: Pair, d: bool) { eat(s.a); if d { loop { s.a = g(97i32); break; } } eat(s.b); }
+fn main() -> u32 {
+d3(Pair { a: g(65i32), b: g(66i32) }, true);
+d3(Pair { a: g(65i32), b: g(66i32) }, false);
+ 0
+}"#,
+        "(Aa(B(A(B",
+    );
 }

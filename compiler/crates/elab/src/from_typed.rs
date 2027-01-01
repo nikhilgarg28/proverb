@@ -10439,13 +10439,13 @@ fn bool_case(o: c::Operand, h: String, yes: Closed, no: Closed) -> (c::Stmt, Vec
 /// where another arm tests a variant at or inside it (`Item(Ready(t))`
 /// and `Item(rest)`, `V(t)` and `_`), as paths of components.
 fn binds_above_a_test(arms: &[t::Arm]) -> bool {
-    fn walk(
-        p: &t::Pat,
-        at: &mut Vec<usize>,
-        tests: &mut Vec<Vec<usize>>,
-        binds: &mut Vec<Vec<usize>>,
+    fn walk<'p>(
+        p: &'p t::Pat,
+        at: &mut Vec<(&'p str, usize)>,
+        tests: &mut Vec<Vec<(&'p str, usize)>>,
+        binds: &mut Vec<Vec<(&'p str, usize)>>,
     ) {
-        let parts: &[t::Pat] = match &p.kind {
+        let (tag, parts) = match &p.kind {
             t::PatKind::Bind { mode, sub, .. } => {
                 if *mode == t::BindMode::ByValue && !at.is_empty() {
                     binds.push(at.clone());
@@ -10468,14 +10468,14 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
                 binds.push(at.clone());
                 return;
             }
-            t::PatKind::Variant { fields, .. } => {
+            t::PatKind::Variant { variant, fields } => {
                 tests.push(at.clone());
-                fields
+                (variant.as_str(), fields)
             }
-            t::PatKind::Tuple(fields) => fields,
+            t::PatKind::Tuple(fields) => ("", fields),
             t::PatKind::Struct { fields, .. } => {
                 for (i, (_, f)) in fields.iter().enumerate() {
-                    at.push(i);
+                    at.push(("", i));
                     walk(f, at, tests, binds);
                     at.pop();
                 }
@@ -10484,7 +10484,7 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
             _ => return,
         };
         for (i, f) in parts.iter().enumerate() {
-            at.push(i);
+            at.push((tag, i));
             walk(f, at, tests, binds);
             at.pop();
         }
@@ -10492,6 +10492,22 @@ fn binds_above_a_test(arms: &[t::Arm]) -> bool {
     let (mut tests, mut binds) = (vec![], vec![]);
     for a in arms {
         walk(&a.pat, &mut vec![], &mut tests, &mut binds);
+    }
+    // A whole fallback must wait for inner tests too. The outer tag
+    // alone cannot establish that a nested pattern won.
+    if tests.iter().any(|t| !t.is_empty())
+        && arms.iter().any(|a| {
+            matches!(
+                a.pat.kind,
+                t::PatKind::Bind {
+                    mode: t::BindMode::ByValue,
+                    sub: None,
+                    ..
+                }
+            )
+        })
+    {
+        return true;
     }
     binds.iter().any(|b| tests.iter().any(|t| t.starts_with(b)))
 }
@@ -16092,7 +16108,7 @@ impl<'a> Body<'a> {
         written: &Writes,
         joined: &Flow,
         head: impl Fn(&str) -> Option<String>,
-    ) -> Vec<c::Listed> {
+    ) -> R<Vec<c::Listed>> {
         let mut out = vec![];
         for x in xs {
             let mut paths = written.since(&self.seg.flow.written, x);
@@ -16102,6 +16118,16 @@ impl<'a> Body<'a> {
                 };
                 if self.seg.flow.open.get(x) != Some(open) {
                     continue;
+                }
+                // An inner join can repack the owner, then drop a refilled
+                // field on the way here. Its fresh whole name also changed
+                // every surviving projection, even if the shape is back
+                // to the original one (#1271).
+                if paths.iter().any(Vec::is_empty)
+                    && let Some(ty) = self.owned.get(x).cloned()
+                {
+                    paths.clear();
+                    self.whole_fields(&ty, open, &[], &mut paths)?;
                 }
                 paths.retain(|path| {
                     let mut fields = open;
@@ -16127,7 +16153,7 @@ impl<'a> Body<'a> {
                 });
             }
         }
-        out
+        Ok(out)
     }
 
     /// Refuse a join point after here where the paths to it, which have
@@ -16248,7 +16274,7 @@ impl<'a> Body<'a> {
             .filter(|x| flow.whole.contains(*x) || flow.open.contains_key(*x))
             .cloned()
             .collect();
-        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None);
+        let listed = self.listed(places.iter(), &flow.written, &flow, |_| None)?;
         // Core joins a partly moved product by its remaining shape.
         // After repacking it, the old projections need not be definitionally
         // equal to the new ones. An enclosing loop or join must therefore
@@ -19271,7 +19297,7 @@ impl<'a> Body<'a> {
         let steps = |x: &str| carried.as_ref().filter(|cr| x == cr.local);
         let listed = self.listed(changed.iter(), &back, &head, |x| {
             Some(steps(x)?.head.clone())
-        });
+        })?;
         let (flow, exit_listed) = self.merge(&base.scope, &cx.breaks)?;
         // No `break` leaves the loop, so its exit takes a proof of `False`
         // that nothing can give, and the code after it is that dead end.
@@ -23061,6 +23087,18 @@ impl<'a> Body<'a> {
         {
             commit = Some((place.clone(), name, args));
         }
+        let whole = |a: &t::Arm| {
+            commit.is_some()
+                && a.guard.is_none()
+                && matches!(
+                    a.pat.kind,
+                    t::PatKind::Bind {
+                        mode: t::BindMode::ByValue,
+                        sub: None,
+                        ..
+                    }
+                )
+        };
         let by_value = by_value && commit.is_none();
         // Where some arm moves the value, an arm that tests inside it
         // moves it too, binding names or not; an arm that is only `_` or
@@ -23072,6 +23110,9 @@ impl<'a> Body<'a> {
             .enumerate()
             .map(|(i, (a, states))| ArmRef {
                 commit: commit.clone().filter(|_| {
+                    if whole(a) {
+                        return false;
+                    }
                     !pat_locals(&a.pat).is_empty()
                         || moves
                             && !matches!(a.pat.kind, t::PatKind::Wild | t::PatKind::Bind { .. })
@@ -23096,7 +23137,7 @@ impl<'a> Body<'a> {
             .map(|(i, a)| Row {
                 cols: vec![Col {
                     place: place.clone(),
-                    by_value,
+                    by_value: by_value || whole(a),
                     ty: scrutinee.ty,
                     pat: &a.pat,
                     known: None,
@@ -23403,9 +23444,24 @@ impl<'a> Body<'a> {
             // Each arm with path holds has its own lexical roots. The
             // body must live inside those holds even for an or-pattern.
             let borrowed = matches!(a.code, ArmCode::Expr(_)) && a.pat.is_some_and(binds_alias);
-            if leaves[i] > 1 && !copied && !borrowed {
-                // An arm with unlike payload lists retains the existing
-                // per-path cleanup. Equal lists can cross the shared jump.
+            // A shared jump cannot carry different layouts, or a whole
+            // unnamed payload. Keep those bodies inside each case instead.
+            let local_cleanup = if let Some(pat) = a.pat
+                && leaves[i] > 1
+                && !copied
+                && !borrowed
+                && let t::PatKind::Or(parts) = &pat.kind
+                && parts.iter().any(
+                    |p| matches!(&p.kind, t::PatKind::Variant { fields, .. } if !fields.is_empty()),
+                ) {
+                let ty = self.body_ty(pat.node, pat.ty)?;
+                !self.plain(&ty)
+                    && (pat_locals(pat).is_empty() || self.ignored_types(pat, false)?.is_none())
+            } else {
+                false
+            };
+            if leaves[i] > 1 && !copied && !borrowed && !local_cleanup {
+                // Equal payload lists can cross the shared jump.
                 let slots = if let Some(pat) = a.pat {
                     self.ignored_slots(pat, false)?
                 } else {
