@@ -1,0 +1,65 @@
+use rust::Rust;
+use rust::helpers::nothing;
+use std::perm::{Abort, Globals, Heap};
+use std::thread::{Deadlock, Spawn};
+import c "t.h" {
+    trusted "trial" fn t_setup<T>(cmp: extern fn(&T, &T) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), hash: extern fn(&T, &mut Hs) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock), end: extern fn(Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock)) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_write(h: &mut Hs, n: u32);
+    trusted "trial" fn t_swap<T>(a: &mut T, b: &mut T) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_sort<T>(a: &mut T, n: usize) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_larger(a: &mut Name, b: &mut Name) -> &mut Name needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn m_new(m: &mut Map);
+    trusted "trial" fn m_insert<T>(m: &mut Map, k: Box<T, Malloc>, v: u32) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn m_get_mut<T>(m: &mut Map, k: &T) -> &mut u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn m_len(m: &Map) -> u32;
+    trusted "trial" fn m_drop(m: &mut Map);
+    trusted "trial" fn t_dropped(n: u64);
+    trusted "trial" fn t_drops() -> u32;
+    trusted "trial" fn t_distinct<T>(a: Box<T, Malloc>, b: Box<T, Malloc>, c: Box<T, Malloc>) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_count<T>(a: Box<T, Malloc>, b: Box<T, Malloc>) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_keep<T>(a: Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+    trusted "trial" fn t_take<T>(out: &mut T) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock);
+}
+// the bytes of a Rust `HashMap<Name, u32>`, in a Proverb place
+struct Map { w: [u64; 6] }
+impl Drop for Map { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) { m_drop(&mut self); } }
+// for the trial, an empty place that `m_new` fills
+fn map() -> Map { let mut m = Map { w: [0, 0, 0, 0, 0, 0] }; m_new(&mut m); m }
+struct Two { one: Map, other: Map }
+struct Hs { a: u64, b: u64 }
+trait Hasher { fn write_u32(&mut self, n: u32) needs(&Rust); }
+impl Hasher for Hs { fn write_u32(&mut self, n: u32) needs(&Rust) { t_write(&mut self, n); } }
+trait ROrd { fn cmp(&self, other: &Self) -> u32 needs(&Rust); }
+trait RHash { fn hash<H: Hasher>(&self, h: &mut H) needs(&Rust); }
+struct Name { text: u64, twin: u32 }
+impl Drop for Name { type Needs = (); type NeedsMut = (); type Gives = (); fn drop(&mut self) needs(&(), &mut ()) gives(()) { t_dropped(self.text); } }
+impl ROrd for Name { fn cmp(&self, other: &Self) -> u32 needs(&Rust) {
+    if self.text < other.text { 0 } else { if self.text == other.text { 1 } else { 2 } } } }
+impl RHash for Name { fn hash<H: Hasher>(&self, h: &mut H) needs(&Rust) { nothing(); h.write_u32((self.text % 1000) as u32); } }
+extern fn cmp<T: ROrd>(a: &T, b: &T) -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.cmp(&b) }
+extern fn hash<T: RHash + Closed>(a: &T, h: &mut Hs) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) { a.hash(&mut h) }
+extern fn end<T>(_a: Box<T, Malloc>) needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {}
+fn boxed<T>(t: T) -> Box<T, Malloc> needs(&Abort, &Heap) { match Box::new(t) { Ok(b) => b, Err(_) => std::ops::abort() } }
+fn name(n: u64, twin: u32) -> Name { Name { text: n, twin: twin } }
+fn work() -> u32 needs(&Abort, &Heap, &Globals, &Spawn, &Deadlock) {
+    let mut two = Two { one: map(), other: map() };
+    m_insert(&mut two.one, boxed(name(1, 10)), 100);
+    m_insert(&mut two.one, boxed(name(2, 20)), 200);
+    m_insert(&mut two.other, boxed(name(3, 30)), 300);
+    std::mem::swap(&mut two.one, &mut two.other);
+    if m_len(&two.one) != 1 || m_len(&two.other) != 2 { return 1; }
+    let key = name(2, 0);
+    m_get_mut(&mut two.other, &key) = 7;
+    if m_get_mut(&mut two.other, &key) != 7 { return 2; }
+    let mut moved = two;
+    if m_get_mut(&mut moved.other, &key) != 7 { return 3; }
+    0
+}
+fn main() -> u32 needs(Abort, Heap, Globals, Spawn, Deadlock) {
+    t_setup<Name>(cmp, hash, end);
+    let r = work();
+    if r != 0 { return r; }
+    // three keys in the maps, and the one that looks them up
+    if t_drops() != 4 { return 50; }
+    0
+}

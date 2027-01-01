@@ -83,6 +83,7 @@ gen-impl/model-head-written-model.reject.prvb: P0236
 gen-impl/overlapping.reject.prvb: P0235
 gen-impl/overrides-agree-variant-2.reject.prvb: P0200
 gen-impl/overrides-agree.reject.prvb: P0200
+gen-impl/snapshot-head-overlap.reject.prvb: P0235 P0235 P0235
 gen-impl/std-dictionary-selection-variant-2.reject.prvb: P0203
 gen-impl/std-dictionary-selection.reject.prvb: P0203
 gen-impl/std-member-contracts-variant-2.reject.prvb: P0203
@@ -396,6 +397,14 @@ type-numeric/statement-result.reject.prvb: P0200
 type-numeric/target-type-identity.reject.prvb: P0200
 type-numeric/tuple-arity.reject.prvb: P0206
 type-numeric/unsigned-negation.reject.prvb: P0206
+types-array/repeat-none-any-type.accept.prvb: P0225
+types-array/repeat-none-linear-dropped.reject.prvb: P0225
+types-array/repeat-none-linear.accept.prvb: P0225
+types-array/repeat-union-variant.accept.prvb: P0225
+types-array/repeat-variable-that-is-none.reject.prvb: P0225
+types-array/repeat-variant-with-a-permission.reject.prvb: P0225
+types-array/repeat-variant-with-a-value.reject.prvb: P0225
+types-array/repeat-variant-with-drop.accept.prvb: P0225
 types-class/copy-generic-bound.reject.prvb: P0225
 types-class/copy-generic-field.reject.prvb: P0215
 types-class/copy-generic-own-drop.reject.prvb: P0215 P0225
