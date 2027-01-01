@@ -1,0 +1,17 @@
+{
+  "question": "Does a mutable accessor exclude a later read of its receiver?",
+  "spec": [
+    "values.exclusive.extent"
+  ],
+  "rfc": "0224",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "struct P { a: u32, b: u32 }\nimpl P { fn one(&mut self) -> &mut u32 { self.a } }\nfn set(x: &mut u32, v: u32) { x = v; }\nfn f(p: P) { let mut p = p; set(&mut p.one(), p.b); }\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "held",
+    "code": "P0307"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "question": "May a closure list a fact about an exclusive reference that it captures?",
+  "spec": [
+    "refs.value",
+    "refs.closure"
+  ],
+  "rfc": "0227",
+  "entry": "app",
+  "files": {
+    "app/Proverb.toml": "manifest-version = 1\n[package]\nname = \"app\"\nversion = \"0.1.0\"\n[lib]\npath = \"main.prvb\"\n",
+    "app/main.prvb": "fn twice(f: || -> u32) -> u32 { f().wrapping_add(f()) }\n\nfn f(xs: &[u32; 4]) -> u32 {\n    let mut i = 0usize;\n    let r = &mut i;\n    twice([xs, r, @(r < 4)] || { let x = xs[*r]; *r = 9; x })\n}\n"
+  },
+  "error": {
+    "path": "app/main.prvb",
+    "contains": "`r`"
+  },
+  "unparsed": {
+    "app/main.prvb": "lifetimes with a quote and a prefix `*` await a parser build"
+  }
+}
