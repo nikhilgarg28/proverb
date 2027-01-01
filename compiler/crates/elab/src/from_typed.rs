@@ -15403,7 +15403,10 @@ impl<'a> Body<'a> {
                 .map(|t| (self.fresh("x"), t.subst_types(sigma)))
                 .collect();
             let (s, a) = self.arm(depth, Exit::Jump(j.clone()), |fx| {
-                for (x, t) in &xs {
+                // Cleanup visits locals newest first. Register the fields
+                // backwards so they drop in declaration order (values.drop).
+                // The case binders below still follow the variant layout.
+                for (x, t) in xs.iter().rev() {
                     fx.owned.insert(x.clone(), t.clone());
                     fx.seg.flow.scope.push(x.clone());
                     fx.seg.flow.whole.insert(x.clone());
