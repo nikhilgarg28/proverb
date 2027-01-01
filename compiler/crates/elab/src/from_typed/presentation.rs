@@ -413,6 +413,16 @@ impl Body<'_> {
         )
     }
 
+    /// The number of elements of a slice snapshot, as a function.
+    fn slice_count(&self, elem: &End) -> Term {
+        let ty = logic::shape_type(elem.shape.clone());
+        let xs = c::tree::slice_list(self.tys.env.pointer_width, ty.clone(), Term::Bound { i: 0 });
+        Term::Lam {
+            domain: self.slice_snapshot(elem).into(),
+            body: c::tree::list_len(ty, xs).into(),
+        }
+    }
+
     /// The builder of a whole slice from the builder of its elements.
     fn slice_builder(&self, elems: [t::TyId; 2], pair: &Pair, reverse: bool) -> Option<Term> {
         let mapper = self
@@ -581,22 +591,13 @@ impl Body<'_> {
                 6,
                 3,
             )?;
-            let width = self.tys.env.pointer_width;
-            let count = |end: &End| {
-                let elem = logic::shape_type(end.shape.clone());
-                let xs = c::tree::slice_list(width, elem.clone(), Term::Bound { i: 0 });
-                Term::Lam {
-                    domain: c::tree::slice_ty(width, elem.clone()).into(),
-                    body: c::tree::list_len(elem, xs).into(),
-                }
-            };
             f.callee = c::Callee::Fn {
                 g: "foundation::mem::view_preserving".into(),
             };
             f.indices = vec![
                 self.id(&y),
-                self.id(&count(&pair.right)),
-                self.id(&count(&pair.left)),
+                self.id(&self.slice_count(&pair.right)),
+                self.id(&self.slice_count(&pair.left)),
             ]
             .into();
             *largs = (0..4).map(|_| c::LArg::Term { t: self.hole() }).collect();
@@ -628,13 +629,21 @@ impl Body<'_> {
                 vec![b.clone(), (**u).clone(), (**t).clone()],
                 &[view, pair.map(true), pair.map(false)],
                 4,
-                4,
+                5,
             )?;
-            f.callee = c::Callee::Fn { g: op.into() };
-            f.indices = vec![self.id(&read), self.id(&write)].into();
-            *largs = (0..count)
-                .map(|_| c::LArg::Term { t: self.hole() })
-                .collect();
+            f.callee = c::Callee::Fn {
+                g: "foundation::mem::view_mut_preserving".into(),
+            };
+            f.indices = vec![
+                self.id(&read),
+                self.id(&write),
+                self.id(&self.slice_count(&pair.left)),
+                self.id(&self.slice_count(&pair.right)),
+            ]
+            .into();
+            // The count at entry. The release states its own facts.
+            binds.push(self.fresh("count"));
+            *largs = (0..6).map(|_| c::LArg::Term { t: self.hole() }).collect();
             return Ok(None);
         }
         let Some(pair) = self.presentations(a, b, &mut 128, Some((src, dst))) else {
