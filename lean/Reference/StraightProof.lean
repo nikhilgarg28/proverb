@@ -1,4 +1,5 @@
-import Reference.StraightSafety
+import Reference.StraightPack
+import Reference.StraightShape
 
 /-! Reduce the safety proof to constructing one terminating execution.
 The machine is deterministic, so the same execution accounts for every
