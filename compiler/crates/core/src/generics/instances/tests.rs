@@ -22,10 +22,10 @@ fn the_check_agrees_with_the_model_on_every_program() {
     paths.sort();
     let mut st = new_store();
     let prelude = read(&corpus().join("prelude.json"));
-    let prelude: Program = terms::with_store(&mut st, || serde_json::from_str(&prelude).unwrap());
+    let prelude: Program = terms::with_store(&mut st, || terms::from_json(&prelude).unwrap());
     for path in paths {
         let text = read(&path);
-        let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
+        let fixture: Fixture = terms::with_store(&mut st, || terms::from_json(&text).unwrap());
         let whole = fixture.program.complete_after(&mut st, &prelude);
         let found = check(&whole).map(Rejected::error);
         // a program that the rest of Core refuses may be refused here too
@@ -135,11 +135,11 @@ fn an_edited_declaration_leaves_no_instance_out() {
     paths.sort();
     let mut st = new_store();
     let prelude = read(&corpus().join("prelude.json"));
-    let prelude: Program = terms::with_store(&mut st, || serde_json::from_str(&prelude).unwrap());
+    let prelude: Program = terms::with_store(&mut st, || terms::from_json(&prelude).unwrap());
     let (mut edits, mut followed) = (0, 0);
     for path in paths {
         let text = read(&path);
-        let fixture: Fixture = terms::with_store(&mut st, || serde_json::from_str(&text).unwrap());
+        let fixture: Fixture = terms::with_store(&mut st, || terms::from_json(&text).unwrap());
         let whole = fixture.program.complete_after(&mut st, &prelude);
         let mut kept = Instances::default();
         if kept.check(&whole, Library::Follow).rejected.is_some() {
