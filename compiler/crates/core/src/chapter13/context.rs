@@ -493,6 +493,9 @@ pub struct JoinSig {
     pub listed: Vec<super::Listed>,
     pub params: Vec<(String, LogicalTy)>,
     pub base: State,
+    /// Names in the types of `params` and of the locals of `base` that are
+    /// not in scope at the statement. No jump may have bound one.
+    pub unscoped: Vec<String>,
 }
 
 /// `J`, innermost first. A loop contributes its head under its name and its

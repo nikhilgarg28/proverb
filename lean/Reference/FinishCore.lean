@@ -522,7 +522,7 @@ macro "arriveProof" : tactic => `(tactic| (
     | (apply ListedWhole.cons
        · borrowPlace
        · first | exact True.intro | rfl)
-  refine ⟨?_, ?_, rfl, ?_, ?_, rfl⟩
+  refine ⟨?_, ?_, rfl, ?_, ?_, rfl, rfl⟩
   · repeat' first | exact JumpArgsOk.nil | (apply JumpArgsOk.term; · rfl)
   · eachMember (first
       | exact ⟨_,_,rfl,rfl,rfl,rfl,AgreeBut.listed (by decide)⟩
