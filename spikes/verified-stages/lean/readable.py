@@ -9,7 +9,8 @@ OPS = {"Nat.add": "+", "Nat.sub": "-", "Nat.mul": "*", "Nat.le": "≤", "And": "
 # the constructors of the types whose case analysis is written as `match`:
 # how many fields each has, and which of them is the type itself
 CASES = {"List.rec": [("Nil", 0, None), ("Cons", 2, 1)],
-         "std::option::Option.model.rec": [("Some", 1, None), ("None", 0, None)]}
+         "std::option::Option.model.rec": [("Some", 1, None), ("None", 0, None)],
+         "foundation::option::Option.model.rec": [("Some", 1, None), ("None", 0, None)]}
 
 
 def app(t):
@@ -162,7 +163,7 @@ class Reader:
         proof, (head, args) = [f"rw [{f}.unfold]"], app(right)
         if name_of(head) in CASES:
             major = args[2 + len(CASES[name_of(head)])]
-            proof.append(f"cases {self(major)} <;> rfl")
+            proof.append(f"cases {self(major)} <;> first | rfl | exact Proverb.if_eq ..")
         elif name_of(head) == "Bool.rec":
             proof.append("exact Proverb.if_eq ..")
         else:
@@ -174,6 +175,6 @@ class Reader:
 def model_form(v, go):
     """`model t : R`, the logical value a runtime value stands for."""
     head, args = app(v["r"])
-    if name_of(head) == "std::option::Option.model" and name_of(args[0]) == "Nat":
+    if name_of(head) in ("std::option::Option.model", "foundation::option::Option.model") and name_of(args[0]) == "Nat":
         return f"(OptionModel.map (·.1) {go(v['t'])})"
     raise Unsupported("the logical value of this type")

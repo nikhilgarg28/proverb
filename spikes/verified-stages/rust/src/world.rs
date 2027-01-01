@@ -29,7 +29,19 @@ pub fn load(text: &str) -> R<World> {
     let checked = proverb_types::check_beside_prefix(&prefix.types, &resolved, 1, true, target);
     let decls = typed_out::emit_all(&resolved, &checked)
         .into_iter()
-        .map(|(_, tree)| tree.map_err(|e| format!("no typed tree: {}", e.what)))
+        .map(|(_, tree)| match tree {
+            Ok(mut tree) => {
+                // Much of what this knows by a path in `std` is declared in
+                // `foundation` now, and `std` hands it on.
+                for path in &mut tree.paths {
+                    if let Some(rest) = path.strip_prefix("foundation::") {
+                        *path = format!("std::{rest}");
+                    }
+                }
+                Ok(tree)
+            }
+            Err(e) => Err(format!("no typed tree: {}", e.what)),
+        })
         .collect::<R<Vec<_>>>()?;
     let mut world = World {
         resolved,
@@ -55,7 +67,7 @@ impl World {
     pub fn line(&self, d: &TypedDecl, node: u32) -> usize {
         let file = self.resolved.world.file(FileId(d.file));
         let at = file.parsed.tree.node(node).span().start as usize;
-        file.text[..at].matches('\n').count() + 1
+        file.text.as_str()[..at].matches('\n').count() + 1
     }
 
     pub fn type_decl(&self, path: &str) -> Option<&TypedDecl> {

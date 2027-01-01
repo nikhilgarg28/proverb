@@ -126,7 +126,12 @@ impl Cx<'_> {
                 let rest = self.ty_args(&args[1..])?;
                 format!("<{of} as {trait}{rest}>::{name}")
             }
-            Ty::FnPtr { modes, params, ret } => {
+            Ty::FnPtr { needs, gives, .. } if !needs.is_empty() || !gives.is_empty() => {
+                return Err("a function pointer with `needs` or `gives`".into());
+            }
+            Ty::FnPtr {
+                modes, params, ret, ..
+            } => {
                 let mut out = Vec::new();
                 for (mode, param) in modes.iter().zip(params) {
                     out.push(format!("{}{}", sigil(*mode), self.ty(*param)?));
@@ -134,6 +139,7 @@ impl Cx<'_> {
                 format!("fn({}) -> {}", out.join(", "), self.ty(*ret)?)
             }
             Ty::Ptr(_) => return Err("a raw pointer".into()),
+            Ty::Const(_) => return Err("a const argument".into()),
             Ty::Closure(_) => return Err("a closure's type".into()),
             Ty::Infer => "_".into(),
             Ty::Arrow { .. } | Ty::Nat | Ty::IntLogic | Ty::Prop | Ty::Proof(_) | Ty::Snap(_) => {

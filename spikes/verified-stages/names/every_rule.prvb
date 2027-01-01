@@ -1,0 +1,65 @@
+// Each kind of local declaration at least once, for the comparison with
+// mixed-up names (`--rename`). It is only parsed and resolved, not checked.
+enum Shape { Dot(u32), Line(u32, u32), Empty }
+
+fn before(n: u32) -> u32 {
+    let early = helper(n);
+    fn helper(m: u32) -> u32 { m + 1u32 }
+    let late = helper(early);
+    {
+        let deep = inner(late);
+        fn inner(k: u32) -> u32 { k }
+        deep + helper(late)
+    }
+}
+
+fn links(a: Option<u32>, b: Option<u32>) -> u32 {
+    let first = if let Option::Some(x) = a && x > 1u32 && let Option::Some(y) = b && y > x { x + y } else { helper(first_of(a, b)) + early };
+    let second = if known: first > 3u32 { use_it(known, first) } else { use_it(known, 2u32) };
+    let third = if (left: first < 9u32) && take(left, first) && take(left, second) { take(first, 2u32) } else { early };
+    let last: @(third > 0u32) = _;
+    held: let Option::Some(z) = a else { return third; };
+    use_it(held, z + second)
+}
+
+fn arms(s: Shape, k: u32) -> u32 {
+    match s {
+        seen: Shape::Dot(p) if p > k => use_it(seen, p),
+        Shape::Dot(q) if q > 2u32 => look(q),
+        Shape::Line(from, end) => from + end,
+        which: Shape::Empty => use_it(which, k),
+        whole @ _ => measure(whole),
+    }
+}
+
+fn tests(s: Shape, k: u32) -> bool {
+    let w = matches!(s, Shape::Dot(d) if d > k);
+    match s { Shape::Dot(e) | Shape::Line(e, _) => e > k, _ => w }
+}
+
+fn walks(xs: &[u32], n: u32) -> u32 {
+    let mut total = 0u32;
+    for x in pick(xs, n) { let y = x + n; total += y; }
+    while let Option::Some(top) = look(total) { total = top; }
+    while more: total < n { total = use_it(more, total); }
+    let add = |u: u32, v: u32| u + v + total;
+    let nested = |w: u32| add(w, w);
+    nested(total)
+}
+
+#[decreases(size)]
+logic fn counted(size: Nat, other: Nat) -> Nat { if size === 0 { other } else { counted(size - 1, other) } }
+
+fn promised<T, const N: usize>(n: u32, low: @(n > 1u32)) -> (r: u32, h: @(r > n))
+    needs(own: @(n < 9u32), also: @(use_it(own, n) > 0u32))
+    gives(out: @(r > 0u32), more: @(use_it(out, r) > n))
+{
+    let q = use_it(low, n) + use_it(own, n) + use_it(also, n);
+    (q, _)
+}
+
+struct Fields { size: Nat, bound: @(size > 0), again: @(size > 1) }
+
+trait Holds { type Item; fn first(&self) -> Self::Item; }
+
+logic fn all(p: Nat -> Prop) -> Prop { forall |i: Nat| forall |b: @(i > 0)| p(i) && forall |j: Nat| j > i ==> p(j) }

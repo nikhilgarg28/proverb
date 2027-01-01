@@ -1,0 +1,15 @@
+[package]
+name = "local-names"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Compares the rules for local names, stated as scopes, with the compiler's name resolution"
+
+[workspace]
+
+[dependencies]
+proverb-resolve = { path = "../../../compiler/crates/resolve" }
+proverb-syntax = { path = "../../../compiler/crates/syntax" }
+
+[profile.release]
+debug = false
