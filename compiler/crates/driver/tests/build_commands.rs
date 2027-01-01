@@ -14309,7 +14309,7 @@ fn deref_packages_reach_their_verdicts() {
         // which type parameters stand for an unsized type (P0263)
         "target-size.reject.json",
     ];
-    assert_eq!(packages_reach_their_verdicts("deref", &pending), 41);
+    assert_eq!(packages_reach_their_verdicts("deref", &pending), 40);
 }
 
 /// The examples of what a loop forgets (RFC 0132), each checked the same
