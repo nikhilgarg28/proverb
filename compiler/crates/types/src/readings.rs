@@ -10,7 +10,7 @@ use crate::codes;
 use crate::items::{FnSig, Sigs};
 use crate::ty::{Kind, View};
 use crate::{Checked, Mode};
-use proverb_resolve::{Def, FileId, Resolved};
+use proverb_resolve::{Def, File, FileId, Resolved};
 use proverb_syntax::diag::{Edit, Help};
 use proverb_syntax::{Diagnostic, Kind as K, Node, Span};
 
@@ -66,6 +66,15 @@ pub struct Reading {
     pub edits: Vec<(Span, String)>,
 }
 
+/// Whether the local declared at the token `decl` is bound by a borrow that
+/// only the compiler wrote, as the parameter for what a closure captures is.
+pub(crate) fn names_place(file: &File, decl: u32) -> bool {
+    file.text.map().is_some_and(|map| {
+        let name = file.parsed.tree.node(decl);
+        map.names_place(name.span(), name.text(&file.text))
+    })
+}
+
 /// Every such place in the bodies that were checked, in the order of the
 /// files. What a derive wrote is among them, behind the text of its file.
 pub fn readings(resolved: &Resolved, checked: &Checked) -> Vec<Reading> {
@@ -95,6 +104,12 @@ pub(crate) fn of_body(resolved: &Resolved, sigs: &Sigs, f: &FnSig, body: &Body) 
             out: &mut out,
         };
         finder.walk(block, Use::Result);
+    }
+    // in the test of a proof field, the name of a field is its place and
+    // not a borrow of it (`layout.bytes`)
+    let start = tree.node(f.node).span().start;
+    if !out.is_empty() && resolved.world.file(f.file).field_test(start).is_some() {
+        out.clear();
     }
     out.sort_by_key(|r| (r.span.start, r.span.end));
     out.dedup_by_key(|r| (r.span.start, r.span.end, r.form));
@@ -260,7 +275,8 @@ impl<'a> Finder<'a> {
             at = n.parent();
         }
         let mode = self.body.locals.get(&local.decl)?.mode;
-        (mode != Mode::Val).then_some(mode)
+        let file = self.resolved.world.file(self.file);
+        (mode != Mode::Val && !names_place(file, local.decl)).then_some(mode)
     }
 
     /// The mode of the borrow that `n` is: a name that holds one, or a call

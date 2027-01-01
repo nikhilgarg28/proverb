@@ -7828,7 +7828,12 @@ impl<'c, 'r> Fcx<'c, 'r> {
                 Some(p) if p.kind() != K::IdentPat => self.held_mode(init, Mode::Val),
                 // `let y = x;` of a borrow `x` is the borrow (`refs.value`)
                 Some(_) if !self.logic => {
-                    (init.and_then(|e| self.borrowed(e))).unwrap_or(Mode::Val)
+                    let held = init.filter(|e| {
+                        let file = self.cx.reader.unrecorded().world.file(self.file);
+                        let root = self.root(*e).map(|(decl, _)| decl);
+                        !root.is_some_and(|decl| crate::readings::names_place(file, decl))
+                    });
+                    (held.and_then(|e| self.borrowed(e))).unwrap_or(Mode::Val)
                 }
                 _ => Mode::Val,
             };

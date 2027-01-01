@@ -8964,7 +8964,10 @@ def checkFn (w : World) (tb : Founded.Tables) (s : FnSig) : Option (Except Strin
           if entriesAfterValue f t then
             modify fun st => { st with returnTails := [t] }
         let _ ← exprR b (some ret) true
-        borrowsAsValues s.retMode s.retPlaces b .result
+        -- In the test of a proof field, the name of a field is its place and
+        -- not a borrow of it. A derive writes such a test.
+        unless f.generatedFrom.any (· ≤ f.elems[s.node]!.start) do
+          borrowsAsValues s.retMode s.retPlaces b .result
     finishChecks w tb s sc
     -- the hidden types of `let`s' and of a result's `Some` types
     -- (`gen.some.let`, `gen.some.result`)
